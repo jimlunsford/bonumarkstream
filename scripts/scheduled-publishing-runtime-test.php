@@ -14,8 +14,10 @@
  *   post has, is skipped: it stays scheduled, the posts due after it are
  *   published, and the Dashboard and System Check name it and say why until
  *   it is published. However many due posts a published post's slug blocks,
- *   they are tried after the others, and a run that stops at its limit
- *   before it reaches them leaves the list the Dashboard shows as it was.
+ *   they are tried after the others. A run that stops at its limit before
+ *   it reaches them names them all the same, and keeps naming a post it
+ *   named for another reason until a run tries it again. A post moved to a
+ *   later time is no longer named.
  * - Quick Edit and the editor show a scheduled time to the minute. Saving
  *   either without changing that minute keeps the stored time's seconds,
  *   as the Remote API stores them, so the post is not published early. In
@@ -276,18 +278,50 @@ bts_section('A due post that cannot be published is skipped', static function ()
     bts_check(($first['published'] ?? null) === 1 && $post($reef['behind'])['status'] === 'published' && array_unique($stuck) === ['scheduled'],
         'Six due posts a published post\'s slug blocks, due before another, do not keep a run with a limit of two from publishing that one (' . bts_show($first) . ')');
     $named = $first['named'] ?? [];
-    $expected = [$reef['stuck-3'], $reef['stuck-4'], $reef['stuck-5']];
-    sort($expected);
-    bts_check($named === $expected, 'The Dashboard names the three posts that run tried and skipped, the earliest due (' . bts_show($named) . ')');
+    $six = array_values(array_map(static fn(int $n): int => $reef['stuck-' . $n], [1, 2, 3, 4, 5]));
+    $six[] = $ids['stuck'];
+    sort($six);
+    bts_check($named === $six, 'The Dashboard names all six: the three posts that run tried and skipped, the earliest due, and the three it stopped before, whose slug a published post has too (' . bts_show($named) . ')');
 
-    // A run that stops at its limit before it reaches them leaves that list.
+    // A run that stops at its limit before it reaches them still names them.
     $more = $seed(['next' => ['reef-next', 'Reef next', 'scheduled', -1], 'last' => ['reef-last', 'Reef last', 'scheduled', -1]]);
     $second = $run(1);
-    bts_check(($second['published'] ?? null) === 1 && (($second['named'] ?? null) === $expected),
-        'A run with a limit of one publishes one of the two posts due behind them, and the Dashboard still names the three (' . bts_show($second) . ')');
+    bts_check(($second['published'] ?? null) === 1 && (($second['named'] ?? null) === $six),
+        'A run with a limit of one publishes one of the two posts due behind them, and the Dashboard still names all six (' . bts_show($second) . ')');
     $third = $run(50);
-    bts_check(($third['published'] ?? null) === 1 && $post($more['next'])['status'] === 'published' && $post($more['last'])['status'] === 'published' && count($third['named'] ?? []) === 6,
+    bts_check(($third['published'] ?? null) === 1 && $post($more['next'])['status'] === 'published' && $post($more['last'])['status'] === 'published' && (($third['named'] ?? null) === $six),
         'The next run publishes the other, then reaches every post it cannot publish and names all six (' . bts_show($third) . ')');
+
+    // A named post moved to a time still to come is no longer named, though
+    // a run that stops at its limit does not reach the list's other posts.
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET scheduled_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE id = ' . $reef['stuck-1']);
+    $five = array_values(array_diff($six, [$reef['stuck-1']]));
+    $seed(['after' => ['reef-after', 'Reef after', 'scheduled', -1]]);
+    $fourth = $run(1);
+    bts_check(($fourth['published'] ?? null) === 1 && (($fourth['named'] ?? null) === $five),
+        'Once one of them is moved to tomorrow, the Dashboard no longer names it, and a run with a limit of one names the other five (' . bts_show($fourth) . ')');
+
+    // A post that could not be published for another reason stays named
+    // until a run tries it again, though the run that stops at its limit
+    // before it gets there skips a post due before it. A file name too long
+    // for the published folder makes these two fail where they are saved.
+    $failing = static function (int $id) use ($site): void {
+        bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET markdown_path = 'x/" . str_repeat('f', 250) . "' WHERE id = " . $id);
+    };
+    $odd = $seed(['odd' => ['reef-odd', 'Reef odd', 'scheduled', -2]])['odd'];
+    $failing($odd);
+    $fifth = $run(50);
+    $withOdd = array_merge($five, [$odd]);
+    sort($withOdd);
+    bts_check($post($odd)['status'] === 'scheduled' && (($fifth['named'] ?? null) === $withOdd),
+        'A post that cannot be published for another reason is skipped and named with the five (' . bts_show($fifth) . ')');
+    $before = $seed(['odd-first' => ['reef-odd-first', 'Reef odd first', 'scheduled', -30], 'early' => ['reef-early', 'Reef early', 'scheduled', -20]]);
+    $failing($before['odd-first']);
+    $sixth = $run(1);
+    $all = array_merge($withOdd, [$before['odd-first']]);
+    sort($all);
+    bts_check(($sixth['published'] ?? null) === 1 && $post($before['early'])['status'] === 'published' && (($sixth['named'] ?? null) === $all),
+        'A run with a limit of one that skips a post due before it, then publishes another, still names it with the others (' . bts_show($sixth) . ')');
 });
 
 bts_section('Quick Edit and the editor keep a scheduled time\'s seconds', static function () use ($site, &$owner, $post, $send, $form): void {

@@ -317,9 +317,11 @@ function bms_scheduled_utc_to_site_date(string $utc): string
  * it again. The due posts whose slug a published post already has are
  * tried after the others, so however many there are, they do not keep the
  * others from being published. bms_scheduled_posts_skipped() names the
- * posts the last run skipped, for the Dashboard and System Check; a run
- * that stops at its limit before it has tried every due post, and skipped
- * none, leaves that list as it was. A run tries at most twice $limit posts.
+ * posts the runs skipped, for the Dashboard and System Check. A run that
+ * stops at its limit before it has tried every due post names the due posts
+ * whose slug a published post has without trying them, and the posts the
+ * list named that it did not try stay named. A run tries at most twice
+ * $limit posts.
  */
 function bms_run_due_scheduled_posts(int $limit = 20): array
 {
@@ -371,9 +373,17 @@ function bms_run_due_scheduled_posts(int $limit = 20): array
                 }
             }
         }
-        if ($triedAll || $skipped !== []) {
-            bms_scheduled_posts_record_skipped($skipped);
+        if (!$triedAll) {
+            // The run stopped at its limit before it reached every due post.
+            // It tries the posts a published post's slug holds last, so it
+            // names those it did not reach without trying them.
+            try {
+                $skipped = array_merge($skipped, bms_scheduled_posts_slug_held($pdo, $tried));
+            } catch (Throwable $e) {
+                bms_log_lookup_failure('bms_scheduled_posts_slug_held', $e);
+            }
         }
+        bms_scheduled_posts_record_skipped($skipped, $triedAll ? null : $tried);
         bms_set_setting('scheduled_posts_last_due_check', (string)time());
         if ($published > 0) {
             bms_set_setting('public_output_stale', '1');
@@ -403,7 +413,7 @@ function bms_publish_scheduled_post(PDO $pdo, int $id): bool
     }
     $holder = bms_post_holding_slug((string)($row['slug'] ?? ''), ['published'], 'stream', $id);
     if ($holder !== null) {
-        throw new RuntimeException('The published post “' . bms_post_name_for_message($holder) . '” already uses its slug. Change the slug of one of them.');
+        throw new RuntimeException(bms_scheduled_post_slug_held_reason($holder));
     }
     $scheduledAt = (string)($row['scheduled_at'] ?? '');
     $publishedAt = $scheduledAt !== '' ? $scheduledAt : gmdate('Y-m-d H:i:s');
@@ -454,13 +464,59 @@ function bms_publish_scheduled_post(PDO $pdo, int $id): bool
     return true;
 }
 
-/**
- * Keep the posts this run skipped, each as its id and the reason, in the
- * setting scheduled_posts_skipped: the first 20, written only when they
- * change. Each run that reaches the due posts replaces them.
- */
-function bms_scheduled_posts_record_skipped(array $skipped): void
+/** Why a scheduled post cannot be published while the published post $holder has its slug. */
+function bms_scheduled_post_slug_held_reason(array $holder): string
 {
+    return 'The published post “' . bms_post_name_for_message($holder) . '” already uses its slug. Change the slug of one of them.';
+}
+
+/**
+ * The due scheduled posts, other than those whose ids are in $tried, whose
+ * slug a published post already has, oldest due first, at most 20: each as
+ * its id and the reason bms_publish_scheduled_post() gives for it. A run
+ * tries these posts after the others, so one that stops at its limit names
+ * them this way, without trying them.
+ */
+function bms_scheduled_posts_slug_held(PDO $pdo, array $tried): array
+{
+    $tried = array_map('intval', $tried);
+    // $tried holds only integer ids.
+    $stmt = $pdo->prepare("SELECT due.id, due.slug FROM " . bms_table('posts') . " AS due WHERE due.post_type = 'stream' AND due.status = 'scheduled' AND due.scheduled_at IS NOT NULL AND due.scheduled_at <= UTC_TIMESTAMP()"
+        . " AND EXISTS (SELECT 1 FROM " . bms_table('posts') . " AS holder WHERE holder.post_type = 'stream' AND holder.status = 'published' AND holder.slug = due.slug AND holder.id <> due.id)"
+        . ($tried !== [] ? ' AND due.id NOT IN (' . implode(', ', $tried) . ')' : '')
+        . ' ORDER BY due.scheduled_at ASC, due.id ASC LIMIT 20');
+    $stmt->execute();
+    $held = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+        $holder = bms_post_holding_slug((string)$row['slug'], ['published'], 'stream', (int)$row['id']);
+        if ($holder !== null) {
+            $held[] = ['id' => (int)$row['id'], 'reason' => bms_scheduled_post_slug_held_reason($holder)];
+        }
+    }
+    return $held;
+}
+
+/**
+ * Keep the posts the runs skipped, each as its id and the reason, in the
+ * setting scheduled_posts_skipped: the first 20, written only when they
+ * change. A run that tried every due post replaces them ($tried null). One
+ * that stopped at its limit, having tried the posts whose ids are in
+ * $tried, puts the posts it skipped first and keeps the others the setting
+ * named that it did not try: nothing it did says they can be published now.
+ */
+function bms_scheduled_posts_record_skipped(array $skipped, ?array $tried = null): void
+{
+    if ($tried !== null) {
+        $named = array_fill_keys(array_merge(array_map('intval', $tried), array_map(static fn(array $entry): int => (int)($entry['id'] ?? 0), $skipped)), true);
+        $stored = json_decode((string)bms_setting('scheduled_posts_skipped', ''), true);
+        foreach (is_array($stored) ? $stored : [] as $entry) {
+            $id = is_array($entry) ? (int)($entry['id'] ?? 0) : 0;
+            if ($id > 0 && !isset($named[$id])) {
+                $skipped[] = ['id' => $id, 'reason' => trim((string)($entry['reason'] ?? ''))];
+                $named[$id] = true;
+            }
+        }
+    }
     $value = $skipped === [] ? '' : (string)json_encode(array_slice($skipped, 0, 20), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if ((string)bms_setting('scheduled_posts_skipped', '') !== $value) {
         bms_set_setting('scheduled_posts_skipped', $value);
@@ -468,9 +524,10 @@ function bms_scheduled_posts_record_skipped(array $skipped): void
 }
 
 /**
- * The due posts the last run skipped that are still scheduled, oldest due
+ * The posts the runs skipped that are still scheduled and due, oldest due
  * first, each as its id, title, content_body, scheduled_at, and the reason
- * it was not published. Null when they could not be read.
+ * it was not published. A post moved to a time still to come is left out.
+ * Null when they could not be read.
  */
 function bms_scheduled_posts_skipped(): ?array
 {
@@ -490,7 +547,7 @@ function bms_scheduled_posts_skipped(): ?array
     }
     try {
         // The ids are integers.
-        $stmt = bms_db()->query("SELECT id, title, content_body, scheduled_at FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND id IN (" . implode(', ', array_keys($reasons)) . ') ORDER BY scheduled_at ASC, id ASC');
+        $stmt = bms_db()->query("SELECT id, title, content_body, scheduled_at FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP() AND id IN (" . implode(', ', array_keys($reasons)) . ') ORDER BY scheduled_at ASC, id ASC');
         $rows = $stmt === false ? [] : ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []);
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_scheduled_posts_skipped', $e);
