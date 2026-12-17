@@ -85,6 +85,28 @@ function bmr_is_git_checkout(string $tree): bool
     return $code === 0 && realpath(trim($stdout)) === realpath($tree);
 }
 
+/**
+ * Let the Git repository $tree read the objects of the Git checkout
+ * $source, as git clone --shared does, without copying them: build.sh in
+ * $tree then finds a commit $source holds, such as the build commit of the
+ * last delivered build, which it rebuilds first. Returns whether $source is
+ * a Git checkout whose objects $tree can now read.
+ */
+function bmr_share_objects(string $tree, string $source): bool
+{
+    if ($source === '' || !bmr_is_git_checkout($source)) {
+        return false;
+    }
+    $objects = trim(bmr_git($source, ['rev-parse', '--git-path', 'objects']));
+    $objects = (string)realpath(str_starts_with($objects, '/') ? $objects : $source . '/' . $objects);
+    $alternates = trim(bmr_git($tree, ['rev-parse', '--git-path', 'objects/info/alternates']));
+    $alternates = str_starts_with($alternates, '/') ? $alternates : $tree . '/' . $alternates;
+    if ($objects === '' || !is_dir(dirname($alternates))) {
+        return false;
+    }
+    return file_put_contents($alternates, $objects . "\n", FILE_APPEND) !== false;
+}
+
 /** A temporary folder that is removed when the process exits. */
 function bmr_temp_dir(string $label): string
 {
@@ -305,17 +327,19 @@ function bmr_package_differences(array $a, array $b): array
 /**
  * Build $commit of the Git checkout $tree with scripts/release/build.sh
  * into $output, or into a temporary folder that is removed when the process
- * exits.
+ * exits. build.sh first rebuilds the last delivered build in BUILDS.json;
+ * with $fetch, it fetches that build's commit from origin when $tree does
+ * not hold it. rebuilt is the line that names that build.
  *
- * @return array{ok:bool,error:string,zip:string,name:string,version:string,sha256:string,size:int}
+ * @return array{ok:bool,error:string,zip:string,name:string,version:string,sha256:string,size:int,rebuilt:string}
  */
-function bmr_build(string $tree, string $commit, ?string $output = null): array
+function bmr_build(string $tree, string $commit, ?string $output = null, bool $fetch = false): array
 {
-    $result = ['ok' => false, 'error' => '', 'zip' => '', 'name' => '', 'version' => '', 'sha256' => '', 'size' => 0];
-    [$code, $stdout, $stderr] = bmr_run(['bash', bmr_root() . '/scripts/release/build.sh', '-C', $tree, $commit, $output ?? bmr_temp_dir('build')]);
+    $result = ['ok' => false, 'error' => '', 'zip' => '', 'name' => '', 'version' => '', 'sha256' => '', 'size' => 0, 'rebuilt' => ''];
+    [$code, $stdout, $stderr] = bmr_run(array_merge(['bash', bmr_root() . '/scripts/release/build.sh', '-C', $tree], $fetch ? ['--fetch'] : [], [$commit, $output ?? bmr_temp_dir('build')]));
     $fields = [];
     foreach (explode("\n", $stdout) as $line) {
-        if (preg_match('/^(Commit|Version|ZIP|SHA-256|Size):\s+(.+)$/', $line, $match) === 1) {
+        if (preg_match('/^(Commit|Version|ZIP|SHA-256|Size|Rebuilt first):\s+(.+)$/', $line, $match) === 1) {
             $fields[$match[1]] = trim($match[2]);
         }
     }
@@ -331,6 +355,7 @@ function bmr_build(string $tree, string $commit, ?string $output = null): array
         'version' => $fields['Version'],
         'sha256' => $fields['SHA-256'],
         'size' => (int)$fields['Size'],
+        'rebuilt' => $fields['Rebuilt first'] ?? '',
     ];
 }
 

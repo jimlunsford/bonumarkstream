@@ -462,6 +462,9 @@ $docsClaims = [
     ['docs/REMOTE-POSTING-CLIENTS.md', 'client_request_id: shortcuts-, then the Hash from step 2', ['client_request_id: shortcuts-draft-001'], $requestIdKeyCheck],
     ['docs/REMOTE-POSTING-CLIENTS.md', 'Idempotency-Key: shortcuts-, then the Hash from step 2', ['Idempotency-Key: shortcuts-draft-001'], $requestIdKeyCheck],
     ['docs/REMOTE-POSTING-CLIENTS.md', '"client_request_id": "UNIQUE_ID_FROM_THE_TRIGGER"', ['"client_request_id": "ifttt-{{OccurredAt}}"'], $requestIdKeyCheck],
+    // A build starts by rebuilding the last delivered build.
+    ['CONTRIBUTING.md', 'Before it builds, `build.sh` rebuilds the last delivered build, the last entry in `BUILDS.json` with a build commit, from that commit, and refuses to build unless that ZIP has the SHA-256 and size the ledger records.',
+        ["with the build commit of the ledger's last entry, rebuilds the last delivered build. Its SHA-256 must be the ledger's."], ['scripts/release/release-tools-test.php', 'build.sh with that git refuses to build, makes no ZIP and no output folder']],
 ];
 foreach ($docsClaims as [$claimDoc, $claimSays, $claimOld, $claimSee]) {
     $claimText = $docsClaimText($claimDoc);

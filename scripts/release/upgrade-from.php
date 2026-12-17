@@ -225,7 +225,7 @@ function bmu_source_zip(array $entry): array
         if ($resolved === '') {
             bmr_fail('v' . $version . "'s build commit " . $commit . ' is not here and could not be fetched from origin.');
         }
-        $built = bmr_build(bmr_root(), $resolved);
+        $built = bmr_build(bmr_root(), $resolved, null, true);
         if (!$built['ok']) {
             bmr_fail('Could not rebuild v' . $version . ' from ' . $commit . ":\n" . $built['error']);
         }
@@ -279,6 +279,10 @@ function bmu_test_package(string $revision): string
     if ($code !== 0) {
         bmr_fail('Could not clone this repository to build a test package: ' . trim($stderr));
     }
+    // A clone of a shallow checkout, as CI's is, holds only what its branches
+    // reach. build.sh first rebuilds the last delivered build, whose commit
+    // the checkout may hold apart from them.
+    bmr_share_objects($clone, bmr_root());
     bmr_git($clone, ['checkout', '--quiet', '--detach', $commit]);
     $version = bmr_next_patch_version($clone);
     [$code, $stdout, $stderr] = bmr_run([PHP_BINARY, $clone . '/scripts/release/bump.php', $version], $clone);
@@ -288,7 +292,7 @@ function bmu_test_package(string $revision): string
     bmr_git($clone, ['add', '--all']);
     bmr_git($clone, ['-c', 'user.name=Bonumark test package', '-c', 'user.email=test-package@example.invalid', '-c', 'commit.gpgsign=false',
         'commit', '--quiet', '--no-verify', '--message', 'Test package v' . $version . ' of ' . $commit . ': never pushed or delivered']);
-    $built = bmr_build($clone, 'HEAD');
+    $built = bmr_build($clone, 'HEAD', null, true);
     if (!$built['ok']) {
         bmr_fail('Could not build the test package:' . "\n" . $built['error']);
     }

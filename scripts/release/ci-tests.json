@@ -54,7 +54,7 @@
     },
     {
       "name": "Check JavaScript syntax and JSON",
-      "seconds": {"php81-mysql": 43, "php81-mariadb": 40, "php83-mysql": 38, "php83-mariadb": 38, "php84-mariadb": 40, "php85-mysql": 40},
+      "seconds": {"php81-mysql": 49, "php81-mariadb": 46, "php83-mysql": 44, "php83-mariadb": 44, "php84-mariadb": 46, "php85-mysql": 46},
       "run": [
         "while IFS= read -r -d '' file; do",
         "  node --check \"$file\" >/dev/null",

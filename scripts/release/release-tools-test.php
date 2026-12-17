@@ -60,8 +60,14 @@ function rtt_git(string $tree, array $arguments): string
     return $stdout;
 }
 
-/** A Git repository holding a copy of this tree, committed once. */
-function rtt_fixture(string $label): string
+/**
+ * A Git repository holding a copy of this tree, committed once. Unless
+ * $shared is false, it reads the Git objects of this checkout, or of the one
+ * BMS_SOURCE_CHECKOUT names when this tree is not a checkout, as CI's test
+ * tree is not: build.sh finds there the build commit of the last delivered
+ * build, which it rebuilds first.
+ */
+function rtt_fixture(string $label, bool $shared = true): string
 {
     $root = bmr_root();
     $tree = bmr_temp_dir('test-' . $label);
@@ -87,6 +93,9 @@ function rtt_fixture(string $label): string
         copy($root . '/' . $relative, $tree . '/' . $relative);
     }
     rtt_git($tree, ['init', '-q', '-b', 'main']);
+    if ($shared) {
+        bmr_share_objects($tree, bmr_is_git_checkout($root) ? $root : (string)getenv('BMS_SOURCE_CHECKOUT'));
+    }
     rtt_git($tree, ['add', '-A']);
     rtt_git($tree, ['commit', '-q', '-m', 'Fixture']);
     return $tree;
@@ -227,7 +236,25 @@ function rtt_build(array $arguments): array
     return [$code, $stdout . $stderr];
 }
 
+// Work 68: before it builds, build.sh rebuilds the last delivered build,
+// the last build in BUILDS.json with a build commit, from that commit, and
+// refuses to build unless it has the SHA-256 and size BUILDS.json records.
+$lastDelivered = [];
+foreach (bmr_ledger_builds(bmr_root() . '/' . BMR_LEDGER) as $build) {
+    if (is_string($build['build_commit'] ?? null) && $build['build_commit'] !== '') {
+        $lastDelivered = $build;
+    }
+}
+$rebuiltFirst = 'Rebuilt first: v' . ($lastDelivered['version'] ?? '?') . ', the last delivered build, from ' . ($lastDelivered['build_commit'] ?? '?') . ', with the SHA-256 and size BUILDS.json records.';
 $repository = rtt_fixture('build');
+[$code] = bmr_run(['git', '-C', $repository, 'cat-file', '-e', ($lastDelivered['build_commit'] ?? '') . '^{commit}']);
+rtt_check($lastDelivered !== [] && $code === 0, 'The build commit of the last delivered build, v' . ($lastDelivered['version'] ?? '?') . ', is in this checkout, for the fixtures to rebuild',
+    'Fetch it here with: git fetch --depth=1 origin ' . ($lastDelivered['build_commit'] ?? '') . '. In a test tree, BMS_SOURCE_CHECKOUT names the checkout that holds it.');
+if ($lastDelivered === [] || $code !== 0) {
+    // Every build below would refuse.
+    fwrite(STDOUT, "\nRelease tools test: stopped, since build.sh cannot build without that commit. {$passes} passed, {$failures} failed.\n");
+    exit(1);
+}
 $commit = trim(rtt_git($repository, ['rev-parse', 'HEAD']));
 $out = bmr_temp_dir('test-build-out');
 $zipName = 'bonumark-stream-v' . $version . '.zip';
@@ -237,6 +264,8 @@ $digest = is_file($zipPath) ? (string)hash_file('sha256', $zipPath) : '';
 rtt_check($code === 0 && $digest !== '' && str_contains($output, 'SHA-256: ' . $digest) && str_contains($output, 'Size:    ' . filesize($zipPath) . ' bytes')
     && str_contains($output, 'Commit:  ' . $commit) && str_contains($output, 'the two ZIPs are identical'),
     'build.sh builds ' . $zipName . ' twice from the commit and prints its commit, SHA-256 and size', $output);
+rtt_check($code === 0 && str_contains($output, $rebuiltFirst),
+    'build.sh first rebuilds the last delivered build, v' . ($lastDelivered['version'] ?? '?') . ', from its build commit to the SHA-256 and size BUILDS.json records, and says so', $output);
 $entries = [];
 $zip = new ZipArchive();
 if ($digest !== '' && $zip->open($zipPath) === true) {
@@ -271,6 +300,42 @@ rtt_check($code === 1 && str_contains($output, 'is inside the repository') && !f
 rtt_check($code === 1 && str_contains($output, 'No such commit'), 'build.sh refuses a commit that does not exist', $output);
 [$code, $output] = rtt_build([]);
 rtt_check($code === 2 && str_contains($output, 'Usage:'), 'build.sh with no commit prints its usage', $output);
+
+// A git that compresses differently, as one built with another zlib library
+// does: this one adds -1, the fastest compression, to every git archive.
+$otherGit = bmr_temp_dir('test-build-other-git');
+[, $realGit] = bmr_run(['bash', '-c', 'command -v git']);
+file_put_contents($otherGit . '/git', "#!/usr/bin/env bash\narguments=()\nfor argument in \"\$@\"; do\n  arguments+=(\"\$argument\")\n"
+    . "  if [ \"\$argument\" = archive ]; then arguments+=(-1); fi\ndone\nexec " . escapeshellarg(trim($realGit)) . " \"\${arguments[@]}\"\n");
+chmod($otherGit . '/git', 0755);
+$otherPath = 'PATH=' . $otherGit . ':' . (string)getenv('PATH');
+[, $otherBytes] = bmr_run(['env', $otherPath, 'git', '-C', $repository, 'archive', '--format=zip', '--prefix=bonumark-stream-v' . ($lastDelivered['version'] ?? '') . '/', (string)($lastDelivered['build_commit'] ?? 'HEAD')]);
+rtt_check(hash('sha256', $otherBytes) !== ($lastDelivered['sha256'] ?? '') && strlen($otherBytes) > 0,
+    'That git makes other bytes of the last delivered build than BUILDS.json records');
+$otherOut = bmr_temp_dir('test-build-other-git-out') . '/new';
+[$code, $stdout, $stderr] = bmr_run(['env', $otherPath, 'bash', bmr_root() . '/scripts/release/build.sh', '-C', $repository, $commit, $otherOut]);
+rtt_check($code === 1 && str_contains($stdout . $stderr, 'does not make the bytes of the last delivered build, v' . ($lastDelivered['version'] ?? '?')) && !file_exists($otherOut) && rtt_changed($repository) === [],
+    'build.sh with that git refuses to build, makes no ZIP and no output folder, and changes nothing in the repository', 'exit ' . $code . ': ' . $stdout . $stderr);
+
+// The build commit of the last delivered build is not in the repository.
+$alone = rtt_fixture('build-alone', false);
+$aloneOut = bmr_temp_dir('test-build-alone-out') . '/new';
+[$code, $output] = rtt_build(['-C', $alone, 'HEAD', $aloneOut]);
+rtt_check($code === 1 && str_contains($output, 'was built from ' . ($lastDelivered['build_commit'] ?? '?') . ', which is not in ') && str_contains($output, '--fetch fetches it from origin') && !file_exists($aloneOut),
+    'build.sh refuses to build when the build commit of the last delivered build is not in the repository, names --fetch, and makes no ZIP', 'exit ' . $code . ': ' . $output);
+[$code, $output] = rtt_build(['-C', $alone, '--fetch', 'HEAD', $aloneOut]);
+rtt_check($code === 1 && str_contains($output, 'and origin did not give it') && !file_exists($aloneOut),
+    'build.sh --fetch refuses to build when origin does not give that commit either', 'exit ' . $code . ': ' . $output);
+$source = bmr_is_git_checkout(bmr_root()) ? bmr_root() : (string)getenv('BMS_SOURCE_CHECKOUT');
+rtt_git($alone, ['remote', 'add', 'origin', $source !== '' ? $source : bmr_root()]);
+[$code, $output] = rtt_build(['-C', $alone, '--fetch', 'HEAD', $aloneOut]);
+rtt_check($code === 0 && str_contains($output, $rebuiltFirst) && is_file($aloneOut . '/' . $zipName),
+    'build.sh --fetch fetches that commit from origin, rebuilds the last delivered build, then builds', 'exit ' . $code . ': ' . $output);
+rtt_git($alone, ['rm', '-q', BMR_LEDGER]);
+rtt_git($alone, ['commit', '-q', '-m', 'No ledger']);
+[$code, $output] = rtt_build(['-C', $alone, 'HEAD~1', bmr_temp_dir('test-build-no-ledger') . '/new']);
+rtt_check($code === 1 && str_contains($output, 'holds no BUILDS.json'),
+    'build.sh refuses to build when the repository\'s HEAD holds no ' . BMR_LEDGER . ', as it cannot rebuild the last delivered build', 'exit ' . $code . ': ' . $output);
 
 // Work 66D: the builder's git settings cannot change the ZIP's bytes.
 $rules = array_values(array_filter(array_map('trim', explode("\n", (string)file_get_contents(bmr_root() . '/.gitattributes'))),
@@ -532,6 +597,9 @@ $history = ['version' => '0.1.0', 'zip' => 'bonumark-stream-v0.1.0.zip', 'sha256
     'date' => '2026-01-01', 'delivered_to' => [], 'proof' => 'A build from before the ledger.'];
 file_put_contents($repository . '/' . BMR_LEDGER, rtt_git($repository, ['show', $ledgerCommit . ':' . BMR_LEDGER]));
 rtt_ledger_write($repository, [$history, $entry]);
+// Committed, as CI checks a commit: build.sh reads the ledger at HEAD.
+$git(['add', BMR_LEDGER]);
+$git(['commit', '-q', '-m', 'Create the ledger']);
 [$code, $output] = rtt_ledger_check($repository, ['--base', $noLedger]);
 rtt_check($code === 0 && str_contains($output, 'this change creates it') && str_contains($output, 'Reproduced bonumark-stream-v' . $next . '.zip'),
     'Creating the ledger passes: an older build without a build commit is allowed, and the one with a build commit reproduces', $output);
@@ -592,7 +660,7 @@ rtt_check($code === 2 && str_contains($output, 'Usage:'), 'strict-path.php witho
 // Item 6: scripts/release/delivered-migrations.php. The migrations of the
 // newest build in the ledger with a build commit keep their bytes.
 // ---------------------------------------------------------------------------
-$repository = rtt_fixture('migrations');
+$repository = rtt_fixture('migrations', false);
 $git = static fn(array $arguments): string => trim(rtt_git($repository, $arguments));
 $delivered = static fn(): array => rtt_tool('delivered-migrations.php', ['--tree', $repository]);
 // The fixture holds one commit, not the build commits this tree's ledger names.
@@ -674,6 +742,7 @@ $zip = new ZipArchive();
 $entries = $zip->open($work . '/package/' . $name . '.zip') === true ? $zip->numFiles : -1;
 rtt_check($code === 0 && $entries > 0 && str_contains($output, 'Commit:    ' . $commit) && str_contains($output, $entries . ' ZIP entries') && is_dir($packageRoot),
     'test-tree.php builds the ZIP of the commit with build.sh, counts its entries, and extracts its one folder', 'exit ' . $code . ': ' . $output);
+rtt_check($code === 0 && str_contains($output, $rebuiltFirst), 'test-tree.php names the delivered build build.sh rebuilt first', 'exit ' . $code . ': ' . $output);
 $packaged = rtt_files($packageRoot);
 $repositoryOnly = array_values(array_filter($committed, static fn(string $path): bool => bm_export_ignored($path, bm_export_ignored_paths($repository) ?? [])));
 rtt_check($packaged === array_values(array_diff($committed, $repositoryOnly)) && !in_array('.gitattributes', $packaged, true) && !in_array('CLAUDE.md', $packaged, true),

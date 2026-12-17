@@ -17,7 +17,8 @@
  * pipefail, in the test tree that scripts/release/test-tree.php builds, or,
  * where the list says checkout, in this repository's checkout, with the
  * list's variables added; ${RUNNER_TEMP} in a variable is the runner's
- * temporary folder.
+ * temporary folder. BMS_SOURCE_CHECKOUT names the checkout, whose Git
+ * objects the release tools test reads from the test tree.
  *
  * The parts. A setup's list is cut into N parts, by the time each test
  * took in that setup. Each test goes, the longest first, to the part with
@@ -351,6 +352,7 @@ function bmr_ci_run(array $tests, string $title, string $tree, string $checkout,
             continue;
         }
         $environment = getenv();
+        $environment['BMS_SOURCE_CHECKOUT'] = $checkout;
         foreach ($test['env'] ?? [] as $variable => $value) {
             $environment[$variable] = str_replace('${RUNNER_TEMP}', $runnerTemp, $value);
         }

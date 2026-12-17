@@ -3,7 +3,7 @@
  * Build the release package of a commit, and the test tree CI runs the
  * tests in.
  *
- *   php scripts/release/test-tree.php [--tree CHECKOUT] [--commit REVISION] [--github-env FILE] PACKAGE_FOLDER TEST_TREE
+ *   php scripts/release/test-tree.php [--tree CHECKOUT] [--commit REVISION] [--fetch] [--github-env FILE] PACKAGE_FOLDER TEST_TREE
  *
  * The package is what scripts/release/build.sh makes of the commit, HEAD
  * unless --commit names another: the ZIP, built twice and compared, in
@@ -21,6 +21,11 @@
  * must hold exactly the files of the commit: a repository-only file the
  * package holds, or a file of the commit that is neither packaged nor
  * repository-only, stops the tool.
+ *
+ * build.sh first rebuilds the last delivered build in BUILDS.json, and
+ * builds nothing unless that has the bytes the ledger records. --fetch lets
+ * it fetch that build's commit from origin, alone and without history,
+ * where CHECKOUT does not hold it, as in CI's shallow checkouts.
  *
  * CHECKOUT is this repository unless another is named. PACKAGE_FOLDER and
  * TEST_TREE must be outside it, and TEST_TREE must not exist yet or be an
@@ -47,16 +52,19 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/lib.php';
 
-const BMR_TEST_TREE_USAGE = 'Usage: php scripts/release/test-tree.php [--tree CHECKOUT] [--commit REVISION] [--github-env FILE] PACKAGE_FOLDER TEST_TREE';
+const BMR_TEST_TREE_USAGE = 'Usage: php scripts/release/test-tree.php [--tree CHECKOUT] [--commit REVISION] [--fetch] [--github-env FILE] PACKAGE_FOLDER TEST_TREE';
 
 $tree = bmr_root();
 $revision = 'HEAD';
 $githubEnv = (string)getenv('GITHUB_ENV');
 $folders = [];
+$fetch = false;
 $arguments = array_slice($argv, 1);
 while ($arguments !== []) {
     $argument = (string)array_shift($arguments);
-    if (in_array($argument, ['--tree', '--commit', '--github-env'], true)) {
+    if ($argument === '--fetch') {
+        $fetch = true;
+    } elseif (in_array($argument, ['--tree', '--commit', '--github-env'], true)) {
         $value = (string)array_shift($arguments);
         if ($value === '') {
             bmr_fail(BMR_TEST_TREE_USAGE, 2);
@@ -127,7 +135,7 @@ if (!is_dir($packageFolder) && !mkdir($packageFolder, 0755, true)) {
 
 // The package: build.sh builds the ZIP twice from the commit, and the two
 // must be identical. unzip extracts it as an owner would, with its modes.
-$built = bmr_build($tree, $commit, $packageFolder);
+$built = bmr_build($tree, $commit, $packageFolder, $fetch);
 if (!$built['ok']) {
     bmr_fail("build.sh could not build " . $commit . ":\n" . $built['error']);
 }
@@ -245,7 +253,8 @@ fwrite(STDOUT, 'Commit:    ' . $commit . "\n"
     . 'SHA-256:   ' . $built['sha256'] . "\n"
     . 'Size:      ' . $built['size'] . ' bytes, ' . $entries . " ZIP entries\n"
     . 'Extracted: ' . $packageRoot . ', ' . count($packaged) . " files\n"
-    . 'Test tree: ' . $testTree . ', the package and ' . $added . " repository-only files: every file of the commit\n");
+    . 'Test tree: ' . $testTree . ', the package and ' . $added . " repository-only files: every file of the commit\n"
+    . 'Rebuilt first: ' . $built['rebuilt'] . "\n");
 
 if ($githubEnv !== '') {
     $lines = 'BMS_PACKAGE_NAME=' . $name . "\nBMS_PACKAGE_ZIP=" . $built['zip'] . "\nBMS_PACKAGE_ROOT=" . $packageRoot . "\nBMS_TEST_TREE=" . $testTree . "\n";
