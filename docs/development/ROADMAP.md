@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-17.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-16.
 
 ## How To Use This File
 
@@ -22,7 +22,7 @@ Other records:
 
 ## Current State
 
-As of 2026-12-17:
+As of 2026-12-16:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.8 (`ed365ec`), a development build, delivered 2026-12-15. Not a public release. It packages Works 49–66H.
