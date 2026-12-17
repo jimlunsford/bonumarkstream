@@ -33,6 +33,12 @@
  *
  * Throughout, another application's key stays.
  *
+ * Where the base path names another folder than the one the web server runs
+ * the install from, as only a base path changed by hand can, the sign-in and
+ * account pages, where a sign-out lands, mark the sign-out script
+ * data-every-copy: the editor's keys carry the server's path, so signing out
+ * deletes every copy, as before (scripts/sign-out-copies-test.js).
+ *
  * BMS_BROWSER_COPIES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires Chrome and the
  * playwright-core module (NODE_PATH), and BMS_DB_* with
@@ -182,6 +188,36 @@ bts_section('Browser copies of two installs at one address', static function () 
 
     $pageErrors = array_values(array_filter(explode("\n", (string)@file_get_contents($log)), static fn(string $line): bool => str_starts_with($line, 'PAGE ERROR')));
     bts_check($pageErrors === [], 'No page reported a script error (' . ($pageErrors === [] ? 'none' : implode(' | ', $pageErrors)) . ')');
+});
+
+bts_section('Off its base path, signing out deletes every copy', static function () use ($source): void {
+    // The editor's copies carry the path the web server gives its Admin
+    // page, and the composer's and Quick edit's the install's base path.
+    // Where the base path was changed by hand to name another folder, the
+    // pages a sign-out lands on say so, and assets/sign-out.js deletes every
+    // copy, as before copies carried a path (scripts/sign-out-copies-test.js
+    // checks the script).
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    /** The attributes of each page's sign-out script, after its address. */
+    $attributes = static function (bool $admin) use ($site, &$owner): array {
+        $found = [];
+        $pages = ['the sign-in page' => '/admin/login.php', 'the account page' => '/account.php'] + ($admin ? ['an Admin page' => '/admin/index.php'] : []);
+        foreach ($pages as $page => $path) {
+            $signedOut = [];
+            $response = $page === 'an Admin page' ? bts_request($site, $path, $owner) : bts_request($site, $path, $signedOut);
+            $found[$page] = preg_match('#<script src="[^"]*assets/sign-out\.js[^"]*"([^>]*)>#', (string)$response['body'], $match) === 1 ? trim($match[1]) : 'missing';
+        }
+        return $found;
+    };
+    $at = $attributes(true);
+    bts_check($at === ['the sign-in page' => 'defer', 'the account page' => 'defer', 'an Admin page' => 'defer'],
+        'At its base path, the sign-in page, the account page and the Admin load the sign-out script with no data-every-copy (' . bts_show($at) . ')');
+    $settings = '`' . bts_site($site)['prefix'] . 'settings`';
+    bts_pdo()->exec('INSERT INTO ' . $settings . " (setting_key, setting_value, updated_at) VALUES ('base_path', '/elsewhere', NOW()) ON DUPLICATE KEY UPDATE setting_value = '/elsewhere', updated_at = NOW()");
+    $off = $attributes(false);
+    bts_check($off === ['the sign-in page' => 'data-every-copy defer', 'the account page' => 'data-every-copy defer'],
+        'With a base path that names another folder, the sign-in page and the account page, where a sign-out lands, mark it data-every-copy (' . bts_show($off) . ')');
 });
 
 if (!$keepReport) {

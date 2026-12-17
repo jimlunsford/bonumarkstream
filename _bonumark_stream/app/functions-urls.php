@@ -19,6 +19,20 @@ function bms_base_path(): string
     return '/' . trim($basePath, '/');
 }
 
+/**
+ * Whether the web server runs this install from the folder its base path
+ * names. Only a base path changed by hand names another, such as behind a
+ * proxy that changes the path. The editor's copies in the browser carry the
+ * path the server gives its Admin page (bms_editor_autosave_key()), and the
+ * composer's and Quick edit's the base path: where the two differ, the
+ * pages that load assets/sign-out.js tell it so (data-every-copy), and
+ * signing out deletes every copy, as it did before copies carried a path.
+ */
+function bms_request_at_base_path(): bool
+{
+    return bms_request_base_path() === bms_base_path();
+}
+
 function bms_url_path(string $path = ''): string
 {
     $base = bms_base_path();

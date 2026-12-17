@@ -263,6 +263,7 @@ function bms_handle_account_route(): void
         // The Profile editor's links, Featured work and photos.
         'profile_editor_script_url' => $user && $accountSection === 'profile' ? bms_asset_url('assets/profile-editor.js') : '',
         'sign_out_script_url' => bms_asset_url('assets/sign-out.js'),
+        'sign_out_every_copy' => !bms_request_at_base_path(),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
         'favicon_tags' => bms_site_favicon_tags(),
         'theme_script_tags' => bms_public_theme_script_tags(),

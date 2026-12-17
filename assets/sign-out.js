@@ -20,9 +20,13 @@
   // This install's base path, such as / or /blog/: the folder that holds
   // assets/, read from this script's own address. It is read in both of the
   // forms a path can take, as sent and with its %-escapes decoded, as the
-  // editor's keys can carry either. null when it cannot be read.
+  // editor's keys can carry either. null when it cannot be read, and when
+  // the page says the web server runs this install from another folder
+  // than its base path (data-every-copy): the editor's keys then carry the
+  // server's path, not the base path, and cannot be told apart.
   var installPaths = (function () {
     var script = document.currentScript || document.querySelector('script[src*="assets/sign-out.js"]');
+    if (script && script.hasAttribute('data-every-copy')) { return null; }
     try {
       var match = /^(\/(?:.*\/)?)assets\/sign-out\.js$/.exec(new URL(script.getAttribute('src'), window.location.href).pathname);
       if (!match) { return null; }
@@ -42,7 +46,8 @@
   // Quick edit's, under the base path itself (<path>:composer and
   // <path>:quick-edit:<id>). A copy whose key carries no path, from a build
   // before these keys carried one, cannot be told apart and is deleted, as
-  // it always was. So is every copy when the base path cannot be read.
+  // it always was. So is every copy when the base path cannot be read, or
+  // the page says the editor's keys do not carry it.
   function isThisInstallsCopy(key) {
     if (!key || key.indexOf(COPY) !== 0) { return false; }
     var rest = key.slice(COPY.length);

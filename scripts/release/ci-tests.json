@@ -65,6 +65,7 @@
         "node scripts/public-interactions-test.js",
         "node scripts/composer-mount-test.js",
         "node scripts/stream-endpoint-test.js",
+        "node scripts/sign-out-copies-test.js",
         "php scripts/activitypub-admin-ui-test.php",
         "php scripts/public-semantics-test.php",
         "php scripts/timestamp-regression-test.php",
