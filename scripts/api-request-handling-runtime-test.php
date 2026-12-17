@@ -664,33 +664,71 @@ bts_section('Request IDs, post times and content hashes are as docs/API.md and t
     }
 });
 
-bts_section('Without a usable security salt, content_hash is keyed with an empty key', static function (): void {
-    // A security_salt that is empty makes no key (secrets.php), as docs/API.md
-    // says. The site's other keys work the same way.
+bts_section('Without a usable security salt, the read API leaves content_hash out', static function (): void {
+    // A security_salt that is empty, the config.sample.php placeholder, or
+    // shorter than 32 characters makes no key (secrets.php), and an HMAC
+    // with an empty key says as much about the post as its stored hash, so
+    // the read API leaves content_hash out of each post, in a single read and
+    // in the list, as docs/API.md says. A salt of 32 characters is usable.
+    // config.php is read again for each request: the built-in server's
+    // opcache is off.
     $unsalted = bts_site_start([
         'config' => ['site_name' => 'API Requests Without A Salt', 'site_tagline' => 'No salt', 'security_salt' => '', 'remote_posting_enabled' => '1', 'remote_posting_rate_limit_per_minute' => '600'],
+        'php_ini' => ['opcache.enable=0'],
     ]);
     try {
-        $made = (array)bts_run($unsalted, <<<'PHP'
+        $root = bts_site($unsalted)['root'];
+        $configPath = $root . '/_bonumark_stream/config.php';
+        $postId = (int)bts_run($unsalted, <<<'PHP'
             require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
-            require_once __DIR__ . '/_bonumark_stream/app/api.php';
             $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
             $fields = ['title' => 'Without a salt', 'slug' => 'without-a-salt', 'status' => 'published', 'content_type' => 'stream', 'date' => '2026-12-15', 'stream_created_at' => '2026-12-15 08:00:00'];
             $page = bms_parse_markdown_string(bms_build_markdown_document($fields, 'A post on a site without a salt.'));
-            bts_out([
-                'id' => bms_upsert_database_content($page, 'published', 'without-a-salt.md', $owner),
-                'token' => (string)(bms_api_create_token('Reader', ['stream:read'], null, $owner)['plain_token'] ?? ''),
-                'key' => bms_secret_key('api-content-hash'),
-            ]);
+            bts_out(bms_upsert_database_content($page, 'published', 'without-a-salt.md', $owner));
             PHP);
-        $postId = (int)($made['id'] ?? 0);
-        $cookies = [];
-        $read = bts_request($unsalted, '/api/v1/stream/posts?id=' . $postId, $cookies, null, ['headers' => ['Authorization: Bearer ' . (string)($made['token'] ?? ''), 'Accept: application/json']]);
-        $answer = json_decode((string)$read['body'], true);
-        $hash = (string)(is_array($answer) ? ($answer['post']['content_hash'] ?? '') : '');
         $stored = (string)(bts_row($unsalted, 'posts', 'id = ?', [$postId])['content_hash'] ?? '');
-        bts_check($read['status'] === 200 && ($made['key'] ?? null) === '' && $stored !== '' && $hash === hash_hmac('sha256', $stored, '') && $hash !== $stored,
-            'Without a usable security salt the key is empty, and content_hash is the HMAC of the stored hash with an empty key (HTTP ' . $read['status'] . ', ' . $hash . ')');
+        foreach ([
+            'an empty salt' => ['', false],
+            'the config.sample.php placeholder' => ['replace-during-install', false],
+            'a salt of 31 characters' => [str_repeat('a1', 15) . 'b', false],
+            'a salt of 32 characters' => [str_repeat('c2', 16), true],
+        ] as $case => [$salt, $usable]) {
+            $config = require $configPath;
+            $config['security_salt'] = $salt;
+            file_put_contents($configPath, "<?php\nreturn " . var_export($config, true) . ";\n");
+            // A token's stored hash is keyed from the salt: one for each.
+            $made = (array)bts_run($unsalted, <<<'PHP'
+                require_once __DIR__ . '/_bonumark_stream/app/api.php';
+                $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+                bts_out([
+                    'token' => (string)(bms_api_create_token('Reader', ['stream:read'], null, $owner)['plain_token'] ?? ''),
+                    'keyed' => bms_secret_key('api-content-hash') !== '',
+                ]);
+                PHP);
+            $headers = ['headers' => ['Authorization: Bearer ' . (string)($made['token'] ?? ''), 'Accept: application/json']];
+            $cookies = [];
+            $single = bts_request($unsalted, '/api/v1/stream/posts?id=' . $postId, $cookies, null, $headers);
+            $list = bts_request($unsalted, '/api/v1/stream/posts', $cookies, null, $headers);
+            $singlePost = (array)(json_decode((string)$single['body'], true)['post'] ?? []);
+            $listPosts = (array)(json_decode((string)$list['body'], true)['posts'] ?? []);
+            $listPost = [];
+            foreach ($listPosts as $item) {
+                if ((int)($item['id'] ?? 0) === $postId) {
+                    $listPost = (array)$item;
+                }
+            }
+            $expected = $usable ? hash_hmac('sha256', $stored, hash_hkdf('sha256', $salt, 32, 'bonumark-stream-api-content-hash-v1')) : null;
+            $shown = [$singlePost['content_hash'] ?? null, $listPost['content_hash'] ?? null];
+            bts_check($single['status'] === 200 && $list['status'] === 200 && $stored !== ''
+                && ($singlePost['id'] ?? null) === $postId && ($listPost['id'] ?? null) === $postId
+                && ($made['keyed'] ?? null) === $usable
+                && array_key_exists('content_hash', $singlePost) === $usable && array_key_exists('content_hash', $listPost) === $usable
+                && $shown === [$expected, $expected]
+                && array_key_exists('is_pinned', $singlePost) && array_key_exists('content', $singlePost),
+                $usable
+                    ? 'With ' . $case . ', content_hash is the HMAC of the stored hash keyed from the salt, in a single read and in the list (HTTP ' . $single['status'] . ' and ' . $list['status'] . ', ' . bts_show($shown) . ')'
+                    : 'Without a usable security salt, ' . $case . ', the read API leaves content_hash out, in a single read and in the list (HTTP ' . $single['status'] . ' and ' . $list['status'] . ', ' . bts_show($shown) . ')');
+        }
     } finally {
         bts_site_stop($unsalted);
     }

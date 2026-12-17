@@ -1703,16 +1703,22 @@ function bms_api_stream_post_terms(int $postId): array
  * whenever either changes, and so does this; a post with no stored hash uses
  * the hash of its body. Keyed from a usable salt, it can be compared only with
  * an earlier content_hash from the same site, and gives nothing else of the
- * post. Without a usable salt, bms_secret_key() gives an empty key, as for the
- * site's other keys, and System Check's Security salt row warns.
+ * post. Without a usable salt, bms_secret_key() gives an empty key, and an
+ * HMAC with an empty key says as much about the post as the stored hash, so
+ * there is none: null, and the read API leaves content_hash out. System
+ * Check's Security salt row warns and says how to set a salt.
  */
-function bms_api_content_hash(array $row, string $body): string
+function bms_api_content_hash(array $row, string $body): ?string
 {
+    $key = bms_secret_key('api-content-hash');
+    if ($key === '') {
+        return null;
+    }
     $stored = trim((string)($row['content_hash'] ?? ''));
     if ($stored === '') {
         $stored = hash('sha256', $body);
     }
-    return hash_hmac('sha256', $stored, bms_secret_key('api-content-hash'));
+    return hash_hmac('sha256', $stored, $key);
 }
 
 function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false, ?array $terms = null): array
@@ -1760,7 +1766,7 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
             ];
         }
     }
-    return [
+    $payload = [
         'id' => $postId,
         'type' => 'stream',
         'title' => (string)($page['title'] ?? 'Untitled'),
@@ -1779,6 +1785,10 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
         'created_at' => bms_api_utc_datetime($page['created_at'] ?? ''),
         'metadata' => $publicMetadata,
     ];
+    if ($contentHash === null) {
+        unset($payload['content_hash']);
+    }
+    return $payload;
 }
 
 function bms_api_read_stream_posts(): array
