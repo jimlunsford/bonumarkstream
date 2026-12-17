@@ -27,6 +27,11 @@
  *
  * The test holds database locks and watches the database's process list to
  * pace the device's requests, so each case runs the same way every time.
+ * It sends a request while another is under way only once that one is busy
+ * in the site, so another worker of the test site's server takes it: a
+ * worker serves the connections it took one after the other. When a wait
+ * runs out, the test prints the site's server log, which names the worker
+ * that took each connection, and the database's process list.
  *
  * BMS_CREDENTIAL_CHANGE_TEST_SOURCE optionally selects the application tree
  * to test, for example a checkout of an earlier commit. Requires
@@ -106,8 +111,12 @@ function cu_hits(string $site, string $bucket): int
     return (int)$statement->fetchColumn();
 }
 
-/** Wait until $condition() holds, checking every 5 ms for at most $seconds. */
-function cu_wait(callable $condition, float $seconds = 20.0): bool
+/**
+ * Wait until $condition() holds, checking every 5 ms for at most $seconds.
+ * When the wait runs out, print what the site was doing: $what names what
+ * was waited for.
+ */
+function cu_wait(string $site, string $what, callable $condition, float $seconds = 20.0): bool
 {
     $until = microtime(true) + $seconds;
     while (microtime(true) < $until) {
@@ -116,7 +125,33 @@ function cu_wait(callable $condition, float $seconds = 20.0): bool
         }
         usleep(5000);
     }
-    return (bool)$condition();
+    if ($condition()) {
+        return true;
+    }
+    cu_report_wait($site, $what, $seconds);
+    return false;
+}
+
+/**
+ * Print what a wait that ran out needs to be understood: the test site's
+ * server log, which names the worker that took each connection and when,
+ * and the database's process list.
+ */
+function cu_report_wait(string $site, string $what, float $seconds): void
+{
+    $log = (string)@file_get_contents(bts_site($site)['root'] . '/http.log');
+    $lines = array_slice(explode("\n", rtrim($log, "\n")), -200);
+    fwrite(STDOUT, 'The wait for ' . $what . ' ran out after ' . $seconds . " s.\n");
+    fwrite(STDOUT, "The test site's server log (its last 200 lines):\n" . ($log === '' ? "(empty)\n" : implode("\n", $lines) . "\n"));
+    fwrite(STDOUT, "The database's process list:\n");
+    try {
+        foreach (bts_pdo()->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $row = array_change_key_case($row, CASE_LOWER);
+            fwrite(STDOUT, sprintf("  %s %s %s %ss %s: %s\n", (string)($row['id'] ?? ''), (string)($row['command'] ?? ''), (string)($row['db'] ?? ''), (string)($row['time'] ?? ''), (string)($row['state'] ?? ''), (string)($row['info'] ?? '')));
+        }
+    } catch (Throwable $e) {
+        fwrite(STDOUT, '  (could not be read: ' . bts_describe($e) . ")\n");
+    }
 }
 
 /**
@@ -124,14 +159,14 @@ function cu_wait(callable $condition, float $seconds = 20.0): bool
  * statement that names every one of $needles, such as a request's
  * statement waiting for a lock the test holds.
  */
-function cu_wait_for_statements(array $needles, int $count = 1, float $seconds = 20.0): bool
+function cu_wait_for_statements(string $site, string $what, array $needles, int $count = 1, float $seconds = 20.0): bool
 {
     $pdo = bts_pdo();
     $own = [(int)$pdo->query('SELECT CONNECTION_ID()')->fetchColumn()];
     foreach ($GLOBALS['cu_connections'] ?? [] as $connection) {
         $own[] = (int)$connection->query('SELECT CONNECTION_ID()')->fetchColumn();
     }
-    return cu_wait(static function () use ($pdo, $own, $needles, $count): bool {
+    return cu_wait($site, $what, static function () use ($pdo, $own, $needles, $count): bool {
         $running = 0;
         foreach ($pdo->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $row = array_change_key_case($row, CASE_LOWER);
@@ -269,7 +304,7 @@ function cu_start_sign_in(string $site, string $username, string $password, bool
  */
 function cu_wait_for_sign_in(string $site, int $attemptsBefore): bool
 {
-    $started = cu_wait(static fn(): bool => cu_hits($site, 'sign_in') > $attemptsBefore);
+    $started = cu_wait($site, 'the sign-in to record its attempt', static fn(): bool => cu_hits($site, 'sign_in') > $attemptsBefore);
     usleep(150000);
     return $started;
 }
@@ -343,7 +378,7 @@ bts_section('The owner changes the password in Admin → Account while signing i
     $changed = 'Owner-Changed-Own-66!';
     $checks = cu_hits($site, 'current_password');
     $change = cu_send($site, '/admin/user.php', $admin, ['csrf_token' => bts_token($page['body']), 'action' => 'password', 'current_password' => BTS_OWNER_PASSWORD, 'new_password' => $changed, 'confirm_password' => $changed]);
-    $checking = cu_wait(static fn(): bool => cu_hits($site, 'current_password') > $checks);
+    $checking = cu_wait($site, 'the change to check the current password', static fn(): bool => cu_hits($site, 'current_password') > $checks);
     cu_store_hash($site, $ownerId, $slow);
     [$signIn, $jar] = cu_start_sign_in($site, 'owner', BTS_OWNER_PASSWORD, true);
     $done = cu_answer($change, $admin);
@@ -428,7 +463,7 @@ bts_section('A remembered device signs back in while its account changes', stati
     $lock->exec('LOCK TABLES ' . $users . ' WRITE');
     try {
         $restore = cu_send($site, '/account.php', $device);
-        $waiting = cu_wait_for_statements([bts_site($site)['prefix'] . 'users']);
+        $waiting = cu_wait_for_statements($site, 'the device\'s request to read the account', [bts_site($site)['prefix'] . 'users']);
         // The change, as each credential change makes it: a new password
         // and a new generation on the account, and its devices forgotten.
         $lock->prepare('UPDATE ' . $users . ' SET password_hash = ?, session_version = session_version + 1 WHERE id = ?')->execute([$newHash, $readerId]);
@@ -449,7 +484,7 @@ bts_section('A remembered device signs back in while its account changes', stati
     $lock->beginTransaction();
     $lock->prepare('SELECT id FROM ' . $devices . ' WHERE selector = ? FOR UPDATE')->execute([cu_selector($device)]);
     $restore = cu_send($site, '/account.php', $device);
-    $waiting = cu_wait_for_statements(['UPDATE', bts_site($site)['prefix'] . 'remember_tokens']);
+    $waiting = cu_wait_for_statements($site, 'the device\'s request to renew the device', ['UPDATE', bts_site($site)['prefix'] . 'remember_tokens']);
     $lock->prepare('UPDATE ' . $users . ' SET password_hash = ?, session_version = session_version + 1 WHERE id = ?')->execute([password_hash(CU_READER_PASSWORD, PASSWORD_DEFAULT), $readerId]);
     $lock->prepare('DELETE FROM ' . $devices . ' WHERE user_id = ?')->execute([$readerId]);
     $lock->commit();
@@ -465,16 +500,21 @@ bts_section('A remembered device signs back in while its account changes', stati
 bts_section('Two pages opened at once by one remembered device', static function () use ($source): void {
     [$site, , $readerId] = cu_site($source);
     $devices = cu_table($site, 'remember_tokens');
+    $renewing = ['UPDATE', bts_site($site)['prefix'] . 'remember_tokens'];
     $device = ['bms_remember' => (string)cu_remembered($site, 'reader', CU_READER_PASSWORD, false)['bms_remember']];
 
     // Both pages read the device before either renews it: its row is held
-    // until both are waiting to renew it.
+    // until both are waiting to renew it. The second page is sent once the
+    // first is waiting, so another worker of the test site's server takes
+    // it. Sent together, both could go to one worker, which would serve the
+    // second only after the first, held here, had renewed the device.
     $lock = cu_connection();
     $lock->beginTransaction();
     $lock->prepare('SELECT id FROM ' . $devices . ' WHERE selector = ? FOR UPDATE')->execute([cu_selector($device)]);
     $first = cu_send($site, '/account.php', $device);
+    $waiting = cu_wait_for_statements($site, 'the first page to wait to renew the device', $renewing);
     $second = cu_send($site, '/account.php', $device);
-    $waiting = cu_wait_for_statements(['UPDATE', bts_site($site)['prefix'] . 'remember_tokens'], 2);
+    $waiting = $waiting && cu_wait_for_statements($site, 'both pages to wait to renew the device', $renewing, 2);
     $lock->commit();
     $firstJar = $device;
     $secondJar = $device;
