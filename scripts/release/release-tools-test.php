@@ -766,6 +766,21 @@ foreach ([
     [$code, $output] = rtt_tool('test-tree.php', array_merge(['--tree', $repository], $folders));
     rtt_check($code === 2 && str_contains($output, $message) && !is_dir($work . '/tree-2') && !is_dir($work . '/tree-3'), 'test-tree.php refuses ' . $label, 'exit ' . $code . ': ' . $output);
 }
+// Work 69: a build that fails, as on a machine whose git makes other bytes
+// of the last delivered build, leaves no folder behind: neither the package
+// folder test-tree.php made nor a folder it made it in. A package folder
+// that was there before stays.
+$failedBuild = static function (string $packageFolder, string $testTree) use ($otherPath, $repository): array {
+    [$code, $stdout, $stderr] = bmr_run(['env', $otherPath, PHP_BINARY, bmr_root() . '/scripts/release/test-tree.php', '--tree', $repository, $packageFolder, $testTree]);
+    return [$code, $stdout . $stderr];
+};
+[$code, $output] = $failedBuild($work . '/failed/package', $work . '/failed-tree');
+rtt_check($code === 1 && str_contains($output, 'does not make the bytes of the last delivered build') && !file_exists($work . '/failed') && !file_exists($work . '/failed-tree'),
+    'test-tree.php leaves no folder behind when the build fails', 'exit ' . $code . ': ' . $output);
+mkdir($work . '/package-6');
+[$code, $output] = $failedBuild($work . '/package-6', $work . '/tree-6');
+rtt_check($code === 1 && str_contains($output, 'does not make the bytes of the last delivered build') && is_dir($work . '/package-6') && !file_exists($work . '/tree-6'),
+    'test-tree.php keeps a package folder that was there before a build that fails', 'exit ' . $code . ': ' . $output);
 // A file that git archive leaves out but .gitattributes does not name, as a
 // line in another folder's .gitattributes would: the test tree would not
 // be the commit, so nothing runs on it.
