@@ -354,6 +354,12 @@ function bms_security_status(): array
             ? 'PHP cURL is available for safe link previews, remote media import, and the preferred read-only HTTP diagnostic transport.'
             : 'PHP cURL is unavailable. Core publishing still works, but safe link previews and remote media import are unavailable; HTTP diagnostics fall back to allow_url_fopen when enabled.',
     ];
+    // The libcurl PHP's cURL was built against, which outbound requests need
+    // to be 7.49 or later (outbound-request.php).
+    require_once __DIR__ . '/outbound-request.php';
+    if (bms_outbound_curl_state() !== 'missing') {
+        $items[] = bms_outbound_curl_check_item();
+    }
 
     $themeInstall = bms_theme_zip_install_capability();
     $items[] = [

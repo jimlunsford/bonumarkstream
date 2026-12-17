@@ -36,8 +36,10 @@ final class BmsOutboundRequestException extends RuntimeException
      * $reason says what was refused or failed:
      *   url, scheme, host, credentials, fragment, port   the URL
      *   local_name, unresolved, not_public                its host
-     *   curl, init, transfer, too_large, headers_too_large, connected_address, response
-     *                                                     the request
+     *   curl, curl_version, init, transfer, too_large, headers_too_large, connected_address, response
+     *                                                     the request: curl is PHP's
+     *                                                     cURL missing, curl_version a
+     *                                                     cURL older than libcurl 7.49
      *   redirect_location, redirect_form, redirect_limit  a redirect
      * $curlReason is cURL's general description of a transfer error, which
      * names no local file; $partial, for a transfer that failed after part
@@ -185,6 +187,42 @@ function bms_outbound_redirect_url(string $from, string $location, array $option
 }
 
 /**
+ * Whether PHP's cURL can make outbound requests: 'ready'; 'missing' without
+ * PHP's cURL extension; or 'old' for a cURL built against a libcurl older
+ * than 7.49, which has no CURLOPT_CONNECT_TO to hold a request to the
+ * address its host was checked at, so no request is made with it.
+ */
+function bms_outbound_curl_state(): string
+{
+    if (!function_exists('curl_init')) {
+        return 'missing';
+    }
+    return defined('CURLOPT_CONNECT_TO') ? 'ready' : 'old';
+}
+
+/** The version of libcurl PHP's cURL was built against, or '' when it does not say. */
+function bms_outbound_libcurl_version(): string
+{
+    $version = function_exists('curl_version') ? curl_version() : false;
+    return is_array($version) ? trim((string)($version['version'] ?? '')) : '';
+}
+
+/** System Check's row for libcurl's version, for a PHP that has cURL. */
+function bms_outbound_curl_check_item(): array
+{
+    $version = bms_outbound_libcurl_version();
+    $named = $version !== '' ? 'libcurl ' . $version : 'This cURL\'s libcurl';
+    if (bms_outbound_curl_state() === 'ready') {
+        return ['label' => 'libcurl version', 'status' => 'pass', 'message' => $named . ' meets the 7.49 floor for link previews, remote media imports and ActivityPub\'s requests.'];
+    }
+    return [
+        'label' => 'libcurl version',
+        'status' => 'warn',
+        'message' => $named . ' is older than 7.49, so link previews, remote media imports, the Remote API\'s included, and ActivityPub\'s requests are refused: they need 7.49 to connect only to the address they checked. Core publishing still works. Ask the host for PHP\'s cURL built with libcurl 7.49 or later.',
+    ];
+}
+
+/**
  * One request over cURL to a target bms_outbound_target() checked. $request
  * holds the caller's method, body, headers, user_agent, connect_timeout,
  * timeout, schemes, max_bytes and oversize: 'fail' refuses a larger body,
@@ -194,8 +232,10 @@ function bms_outbound_redirect_url(string $from, string $location, array $option
  */
 function bms_outbound_curl_transport(array $target, array $request): array
 {
-    if (!function_exists('curl_init')) {
-        throw new BmsOutboundRequestException('curl');
+    // CURLOPT_CONNECT_TO, below, needs libcurl 7.49 or later.
+    $curlState = bms_outbound_curl_state();
+    if ($curlState !== 'ready') {
+        throw new BmsOutboundRequestException($curlState === 'missing' ? 'curl' : 'curl_version');
     }
     $addresses = array_values(array_filter(array_map(static fn(mixed $ip): string => trim(is_scalar($ip) ? (string)$ip : '', '[] '), (array)($target['addresses'] ?? [])), static fn(string $ip): bool => $ip !== ''));
     if ($addresses === []) {

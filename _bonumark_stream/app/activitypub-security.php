@@ -89,6 +89,7 @@ function bms_activitypub_outbound_exception(BmsOutboundRequestException $e): Bms
         'unresolved' => ['The remote host could not be resolved.', 502],
         'not_public' => ['The remote host resolved to a non-public address.', 400],
         'curl' => ['Secure federation HTTP requires PHP cURL.', 503],
+        'curl_version' => ['Secure federation HTTP requires PHP cURL built with libcurl 7.49 or later.', 503],
         'init' => ['The remote request could not be initialized.', 502],
         'connected_address' => ['The connected address did not match the validated public destination.', 502],
         'redirect_limit' => ['The remote server exceeded the redirect limit.', 502],
