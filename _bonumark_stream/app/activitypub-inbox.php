@@ -1391,7 +1391,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         } catch (BmsActivityPubSecurityException $e) {
             // One bounded refresh handles legitimate rotation of the key material
             // at a stable key ID. Parse, coverage, date, and digest failures never
-            // cause an attacker-controlled refresh fetch.
+            // cause a refresh fetch, whatever the sender sends.
             if ($e->securityReason() !== 'signature_mismatch' || !$remoteActorWasCached) {
                 throw $e;
             }
