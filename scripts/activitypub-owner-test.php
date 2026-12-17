@@ -148,9 +148,10 @@ bms_ap_stage6_assert(
         && str_contains($ownerSource, '$deliveryType === \'actor_delete\' ? [\'Delete\']'),
     'The retired-actor worker must permit only the durable Actor Delete through the owner delivery boundary.'
 );
-foreach (['publishing system first', 'publication generations', 'Permanently deactivated', 'queue operations', 'Signing keys', 'Hosting requirements', 'Misskey.io', 'NodeInfo is intentionally not implemented'] as $documentedContract) {
+foreach (['publishing platform first', 'publication generations', 'Permanently deactivated', 'queue operations', 'Signing keys', 'Hosting requirements', 'Misskey.io', 'NodeInfo is intentionally not implemented'] as $documentedContract) {
     bms_ap_stage6_assert(str_contains($activityPubDocumentation, $documentedContract), 'ActivityPub operator documentation is missing: ' . $documentedContract);
 }
+bms_ap_stage6_assert(!str_contains($activityPubDocumentation, 'publishing system'), 'ActivityPub operator documentation calls Bonumark Stream a publishing platform, never a publishing system.');
 bms_ap_stage6_assert(
     str_contains($nginxExample, 'rewrite "^/activitypub/activities/owner/([a-z0-9-]+)/([a-f0-9]{32})/?$"'),
     'The Nginx owner-activity route must quote its regex so the fixed-length token quantifier parses safely.'

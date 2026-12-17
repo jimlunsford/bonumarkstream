@@ -1,6 +1,6 @@
 # ActivityPub in Bonumark Stream
 
-ActivityPub is an optional, default-off federation layer around Bonumark Stream. Bonumark remains a self-hosted personal publishing system first. The owner publishes normal Stream Posts from Bonumark, and federation observes those committed publication transitions without making remote delivery part of the local save transaction.
+ActivityPub is an optional, default-off federation layer around Bonumark Stream. Bonumark remains a self-hosted personal publishing platform first. The owner publishes normal Stream Posts from Bonumark, and federation observes those committed publication transitions without making remote delivery part of the local save transaction.
 
 ActivityPub does not create a multi-user social server, a public federated timeline, or a second federation-only post store. Remote users never become Bonumark accounts. The public site remains centered on the owner's own publishing.
 
