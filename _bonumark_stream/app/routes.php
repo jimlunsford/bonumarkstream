@@ -457,11 +457,7 @@ function bms_handle_stream_route(): void
                 bms_redirect($aliasTarget);
             }
             http_response_code(404);
-            echo bms_render_public_theme_template('empty', [
-                'context' => 'stream-single',
-                'title' => 'Stream post not found.',
-                'message' => 'The requested stream post could not be found.',
-            ]);
+            echo bms_render_public_not_found('stream-single', 'Stream post not found.', 'The requested stream post could not be found.');
             return;
         }
         echo bms_render_stream_single($page);

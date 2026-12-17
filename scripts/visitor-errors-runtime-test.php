@@ -12,6 +12,8 @@
  *   no PHP message.
  * - A database error on the profile route shows the visitor the notice the
  *   other public routes show, with HTTP 500, and the error log keeps it.
+ * - A missing Stream post or Page answers 404 inside the theme's layout,
+ *   with the site's header, menu and footer, as a missing Profile does.
  * - The command line keeps its own display_errors.
  *
  * BMS_VISITOR_ERRORS_TEST_SOURCE optionally selects the application tree to
@@ -119,6 +121,47 @@ bts_section('A database error on the profile route shows the notice the other pu
     bts_check(str_contains($logged, 'public-route'), 'The error log keeps the error');
     $jar = [];
     bts_check(bts_request($site, '/profile/owner/', $jar)['status'] === 200, 'Once the database answers again, the profile is shown');
+});
+
+bts_section('A missing Stream post or Page answers 404 inside the theme\'s layout, as a missing Profile does', static function () use ($site): void {
+    /** What a visitor's page has: a whole document, the theme's styles, the site's header, menu and footer. */
+    $document = static function (string $body): array {
+        return [
+            'document' => preg_match('/^\s*<!doctype html>\s*<html\b/i', $body) === 1 && str_contains($body, '</html>'),
+            'theme styles' => str_contains($body, '/assets/themes/default/assets/css/theme.css'),
+            'header' => str_contains($body, '<header class="site-header') && str_contains($body, 'Disposable Test Site</a>'),
+            'menu' => str_contains($body, 'id="site-primary-nav"'),
+            'footer' => str_contains($body, '<footer class="site-footer'),
+        ];
+    };
+    $missing = static fn(array $parts): string => implode(', ', array_keys(array_filter($parts, static fn(bool $has): bool => !$has))) ?: 'nothing';
+    // The menu shows the owner's navigation items.
+    bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/renderer.php';\n"
+        . "bms_save_navigation_items([['label' => 'Home', 'url' => '/'], ['label' => 'About', 'url' => '/pages/about/']]);\n"
+        . "bms_save_public_navigation_enabled(true);\nbts_out(true);");
+
+    $jar = [];
+    $profile = bts_request($site, '/profile/nobody-here/', $jar);
+    $parts = $document($profile['body']);
+    bts_check($profile['status'] === 404 && !in_array(false, $parts, true), 'A missing Profile answers 404 with the theme\'s page (HTTP ' . $profile['status'] . '; missing: ' . $missing($parts) . ')');
+    bts_check(str_contains($profile['body'], '<meta name="robots" content="noindex,nofollow">'), 'The missing Profile\'s page asks search engines not to index it');
+
+    foreach ([
+        ['/stream/no-such-post/', 'Stream post not found.', 'The requested stream post could not be found.'],
+        ['/pages/no-such-page/', 'Page not found.', 'The requested page could not be found.'],
+    ] as [$path, $heading, $message]) {
+        $jar = [];
+        $response = bts_request($site, $path, $jar);
+        $parts = $document($response['body']);
+        bts_check($response['status'] === 404 && !in_array(false, $parts, true), $path . ' answers 404 with the theme\'s page: its styles, header, menu and footer (HTTP ' . $response['status'] . '; missing: ' . $missing($parts) . ')');
+        $title = rtrim($heading, '.');
+        bts_check(preg_match('/<title>' . preg_quote($title, '/') . ' \| Disposable Test Site<\/title>/', $response['body']) === 1
+            && preg_match('/<h1>' . preg_quote($heading, '/') . '<\/h1>\s*<p>' . preg_quote($message, '/') . '<\/p>/', $response['body']) === 1,
+            $path . '\'s page is titled ' . $title . ', and its main heading and notice say ' . $heading . ' ' . $message);
+        bts_check(str_contains($response['body'], '<meta name="robots" content="noindex,nofollow">'), $path . '\'s page asks search engines not to index it, as the missing Profile\'s does');
+        $detail = ve_internal_detail($response['body']);
+        bts_check($detail === [], $path . ' shows no PHP message' . ($detail === [] ? '' : ' (shows: ' . implode(', ', $detail) . ')'));
+    }
 });
 
 bts_section('The command line keeps its own display_errors', static function () use ($root): void {

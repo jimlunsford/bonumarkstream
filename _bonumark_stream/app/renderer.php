@@ -1071,6 +1071,41 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1, bool 
 }
 
 /**
+ * The page a visitor sees for a Stream post or Page that is not published:
+ * the theme's layout, with the site's header, menu and footer, around the
+ * not-found notice, as a missing Profile has. The notice's heading is the
+ * page's main heading. The caller answers with HTTP 404.
+ */
+function bms_render_public_not_found(string $context, string $title, string $message): string
+{
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
+    $pageTitle = rtrim($title, '.');
+    $view = [
+        'site_name' => $siteNameRaw,
+        'title' => $pageTitle,
+        'page_title' => $pageTitle,
+        'style_url' => bms_asset_url('assets/style.css'),
+        'script_url' => bms_asset_url('assets/stream.js'),
+        'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
+        'favicon_tags' => bms_site_favicon_tags(),
+        'theme_script_tags' => bms_public_theme_script_tags(),
+        'robots_meta' => '<meta name="robots" content="noindex,nofollow">',
+        'body_class' => bms_public_theme_class('not-found'),
+        'header_html' => bms_render_public_header('not-found'),
+        'footer_html' => bms_render_public_footer(),
+        'home_url' => bms_url_path(),
+        'content_html' => (string)bms_render_public_theme_template('empty', [
+            'context' => $context,
+            'title' => $title,
+            'message' => $message,
+            'heading_level' => 1,
+        ]),
+    ];
+
+    return (string)bms_render_public_theme_template('layout', $view);
+}
+
+/**
  * The archive's pagination for page $pageNumber of the results for $query:
  * Load More fetches search.php?q=...&page=N, and without JavaScript the
  * link opens that page.
