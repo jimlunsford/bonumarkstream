@@ -1022,8 +1022,8 @@ function bms_activitypub_domain_actor_match(string $domain): array
         $sql[] = 'a.actor_uri = :host' . $index;
         $params['host' . $index] = $base;
         foreach (['/', ':', '?'] as $place => $separator) {
-            $sql[] = 'a.actor_uri LIKE :host' . $index . '_' . $place;
-            $params['host' . $index . '_' . $place] = $escaped . $separator . '%';
+            $sql[] = 'a.actor_uri LIKE :under' . $index . '_' . $place;
+            $params['under' . $index . '_' . $place] = $escaped . $separator . '%';
         }
     }
     return ['sql' => '(' . implode(' OR ', $sql) . ')', 'params' => $params];
