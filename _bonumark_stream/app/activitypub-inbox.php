@@ -1519,6 +1519,11 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     // components, the body digest, and the signature time.
     $prepared = bms_activitypub_prepare_http_signature($request, $now);
     $signatureKeyId = trim((string)$prepared['key_id']);
+    // The key id is kept with the activity's receipt, so it is held to 500
+    // bytes too, even where a key id an earlier version stored is longer.
+    if (strlen($signatureKeyId) > bms_activitypub_identifier_max_bytes()) {
+        throw new BmsActivityPubSecurityException('The ActivityPub identifier is invalid.', 400);
+    }
 
     // The network's places under its inbound limits, per ten minutes and
     // per day, are taken first, so a network past either gets 429 before
