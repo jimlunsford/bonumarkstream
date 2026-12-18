@@ -554,6 +554,7 @@ if ($isRepositoryTree) {
         'Run ActivityPub inbox lookup limits test' => ['activitypub', 'inbox lookup limits'],
         'Run ActivityPub inbox growth test' => ['activitypub', 'inbox growth'],
         'Run ActivityPub remote actors test' => ['activitypub', 'remote actors'],
+        'Run ActivityPub stored identifiers test' => ['activitypub', 'stored identifiers'],
         'Run ActivityPub inbox receipts test' => ['activitypub', 'inbox receipts'],
         'Run ActivityPub addresses and ids test' => ['activitypub', 'addresses and ids'],
         'Run ActivityPub folder addresses HTTP regression test' => ['http', "ActivityPub's folder addresses"],
