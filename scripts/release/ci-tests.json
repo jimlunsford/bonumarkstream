@@ -427,6 +427,13 @@
       ]
     },
     {
+      "name": "Run ActivityPub followed notes test",
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 7},
+      "run": [
+        "php scripts/activitypub-followed-notes-test.php"
+      ]
+    },
+    {
       "name": "Run migration/schema smoke test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [

@@ -1,0 +1,436 @@
+<?php
+/**
+ * Notes from accounts the owner follows: database regression test (Work 70).
+ *
+ * With ActivityPub on, the site keeps the notes of the accounts the owner
+ * follows, for the Following page. This test follows accounts and sends
+ * their signed activities to a disposable install, in process. The actor
+ * and note fetcher and the DNS resolver are local fixtures: nothing leaves
+ * the machine.
+ *
+ * Covers:
+ * - a followed account's note keeps at most 64 KiB of HTML once cleaned,
+ *   as a remote reply does: a Create or Update whose cleaned HTML is larger
+ *   is refused with HTTP 413, and an Update leaves the note as it was; its
+ *   text keeps 10,000 characters and its summary 1,000; the owner's like of
+ *   a note the site fetches is held to the same;
+ * - one followed account caches at most 200 new notes a day, and one
+ *   network 2,000, its followed accounts together; past either, 429,
+ *   before anything is fetched or stored; an Update or Delete of a note
+ *   the site has, and a reply to one of the owner's posts, take no place;
+ *   a request that caches nothing gives its places back; a note cached
+ *   because the account accepted the owner's follow while its request was
+ *   under way takes its places too; the account counts under any spelling
+ *   of its id that the site takes for it; a Create of a note that another
+ *   request caches while it is under way adds no note, and takes no place;
+ * - a followed account's note whose link is longer than 500 bytes is kept,
+ *   and links to its id instead, in the inbox and in the owner's like,
+ *   boost or reply of a note the site fetches.
+ *
+ * BMS_ACTIVITYPUB_FOLLOWED_NOTES_TEST_SOURCE optionally selects the
+ * application tree to test, for example a checkout of an earlier commit.
+ * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
+ * BMS_DB_DANGER_RESET=1. Only random bms_apfollowed_ci_* tables are created
+ * and removed.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+require __DIR__ . '/fixtures/activitypub-inbox.php';
+bts_require_database();
+
+$source = (string)getenv('BMS_ACTIVITYPUB_FOLLOWED_NOTES_TEST_SOURCE') ?: dirname(__DIR__);
+
+$root = apx_install($source, 'apfollowed');
+require_once $root . '/_bonumark_stream/app/routes.php';
+require_once $root . '/_bonumark_stream/app/following.php';
+require_once $root . '/_bonumark_stream/app/database-content-save.php';
+$keys = apx_key_pair();
+$documents = [];
+$fetches = [];
+// A step to run, once, while a document is fetched.
+$whileFetching = [];
+$fetcher = static function (string $url) use (&$documents, &$fetches, &$whileFetching): array {
+    $fetches[$url] = ($fetches[$url] ?? 0) + 1;
+    if (isset($whileFetching[$url])) {
+        $step = $whileFetching[$url];
+        unset($whileFetching[$url]);
+        $step();
+    }
+    if (isset($documents[$url])) {
+        return ['document' => $documents[$url], 'url' => $url];
+    }
+    throw new BmsActivityPubSecurityException('The remote document was not available.', 404);
+};
+$resolver = static fn(string $host): array => ['93.184.216.34'];
+$now = time();
+const AFN_PUBLIC = 'https://www.w3.org/ns/activitystreams#Public';
+
+// Answered as the route answers: a refusal with its status, anything else
+// with 503.
+$send = static function (array $activity, string $network) use ($keys, $fetcher, $resolver, $now): array {
+    try {
+        return apx_receive(apx_request($activity, (string)$activity['actor'], $keys['private'], $now, $network), $fetcher, $resolver, $now);
+    } catch (Throwable $e) {
+        return ['status' => 503, 'result' => get_class($e)];
+    }
+};
+// The owner follows $actorUri, and its server accepts from $network.
+$follow = static function (string $actorUri, string $network) use (&$documents, $keys, $fetcher, $resolver, $send): string {
+    $documents[$actorUri] = apx_actor_document($actorUri, $keys['public']);
+    $following = bms_activitypub_follow_remote_actor($actorUri, $fetcher, $resolver);
+    $accept = ['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $actorUri . '/accepts/1', 'type' => 'Accept', 'actor' => $actorUri,
+        'object' => (string)$following['following']['follow_activity_uri']];
+    $response = $send($accept, $network);
+    bts_expect($response['result'] === 'following_accepted', 'The owner follows ' . $actorUri . ' (' . bts_show($response) . ')');
+    return $actorUri;
+};
+/** A public Note by $actorUri. */
+$note = static fn(string $actorUri, string $suffix, array $extra = []): array => $extra + [
+    'id' => $actorUri . '/notes/' . $suffix, 'type' => 'Note', 'attributedTo' => $actorUri, 'to' => [AFN_PUBLIC],
+    'content' => '<p>Note ' . $suffix . '.</p>', 'published' => gmdate('Y-m-d\TH:i:s\Z', $now - 60),
+];
+/** A Create, Update or Delete of $note. */
+$wrap = static fn(string $type, array $note, string $suffix): array => [
+    '@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $note['attributedTo'] . '/' . strtolower($type) . 's/' . $suffix, 'type' => $type,
+    'actor' => $note['attributedTo'], 'object' => $type === 'Delete' ? (string)$note['id'] : $note, 'to' => [AFN_PUBLIC],
+];
+/** The site's cached note $objectUri, or none. */
+$cached = static function (string $objectUri): array {
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = ?');
+    $stmt->execute([$objectUri]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : [];
+};
+/** How many places the limit $bucket holds for $value. */
+$places = static function (string $bucket, string $value): int {
+    $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('throttle_hits') . ' WHERE bucket = ? AND key_one = ?');
+    $stmt->execute([$bucket, bms_throttle_key($bucket, 1, $value)]);
+    return (int)$stmt->fetchColumn();
+};
+$accountPlaces = static fn(string $actorUri): int => $places('activitypub_new_note_actor', bms_text_lower($actorUri));
+$networkPlaces = static fn(string $network): int => $places('activitypub_new_note', bms_client_network_key($network));
+/** $count places of the limit $bucket for $value, taken an hour ago. */
+$fill = static function (string $bucket, string $value, int $count): void {
+    $key = bms_throttle_key($bucket, 1, $value);
+    for ($done = 0; $done < $count; $done += 1000) {
+        bms_db()->exec('INSERT INTO ' . bms_table('throttle_hits') . ' (bucket, key_one, succeeded, hit_at, expires_at) VALUES '
+            . implode(', ', array_fill(0, min(1000, $count - $done), '(' . bms_db()->quote($bucket) . ', ' . bms_db()->quote($key) . ', 0, UTC_TIMESTAMP() - INTERVAL 1 HOUR, UTC_TIMESTAMP() + INTERVAL 23 HOUR)')));
+    }
+};
+/** Whether the site keeps a receipt of activity $activityUri. */
+$received = static function (string $activityUri): bool {
+    $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE activity_uri = ?');
+    $stmt->execute([$activityUri]);
+    return (int)$stmt->fetchColumn() > 0;
+};
+/** The site's cache of actor $actorUri is out of date, so the inbox fetches it again. */
+$expire = static function (string $actorUri): void {
+    bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_actors') . ' SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE actor_uri = ?')->execute([$actorUri]);
+};
+/** A value as a check's label shows it, at most 300 bytes of it. */
+$brief = static function (mixed $value): string {
+    $shown = bts_show($value);
+    return strlen($shown) > 300 ? substr($shown, 0, 300) . '... (' . number_format(strlen($shown)) . ' bytes)' : $shown;
+};
+
+bts_section('A note from an account the owner follows keeps at most 64 KiB of HTML once cleaned', static function () use ($follow, $send, $note, $wrap, $cached, $brief, &$documents, $fetcher, $resolver): void {
+    $network = '198.51.100.70';
+    $writer = $follow('https://long.example/users/writer', $network);
+    // A paragraph of $quotes quotation marks, which cleaning writes as
+    // &quot;, six bytes each, then letters to $bytes bytes once cleaned.
+    $content = static fn(int $quotes, int $bytes): string => '<p>' . str_repeat('"', $quotes) . str_repeat('a', $bytes - 7 - 6 * $quotes) . '</p>';
+
+    $fits = $note($writer, 'fits', ['content' => $content(10000, 65536), 'summary' => str_repeat('A summary. ', 150)]);
+    $response = $send($wrap('Create', $fits, 'fits'), $network);
+    $row = $cached((string)$fits['id']);
+    bts_check($response['result'] === 'remote_note_cached' && strlen((string)($row['content_html'] ?? '')) === 65536,
+        'A note of ' . number_format(strlen((string)$fits['content'])) . ' bytes whose HTML is 65,536 bytes once cleaned is taken and kept whole (' . $brief($response) . '; ' . number_format(strlen((string)($row['content_html'] ?? ''))) . ' bytes kept)');
+    bts_check(mb_strlen((string)($row['content_text'] ?? ''), 'UTF-8') === 10000, 'Its text keeps 10,000 characters (' . number_format(mb_strlen((string)($row['content_text'] ?? ''), 'UTF-8')) . ')');
+    $summary = (string)(json_decode((string)($row['metadata_json'] ?? '{}'), true)['summary'] ?? '');
+    bts_check(mb_strlen($summary, 'UTF-8') === 1000, 'Its summary of 1,650 characters keeps 1,000 (' . number_format(mb_strlen($summary, 'UTF-8')) . ')');
+
+    $over = $note($writer, 'over', ['content' => $content(10000, 65537)]);
+    $response = $send($wrap('Create', $over, 'over'), $network);
+    bts_check($response['status'] === 413 && $cached((string)$over['id']) === [], 'A note whose HTML is 65,537 bytes once cleaned is refused with HTTP 413, and not stored (' . $brief($response) . ')');
+    $quotes = $note($writer, 'quotes', ['content' => '<p>' . str_repeat('"', 60000) . '</p>']);
+    $response = $send($wrap('Create', $quotes, 'quotes'), $network);
+    bts_check($response['status'] === 413 && $cached((string)$quotes['id']) === [], 'So is a note of 60,007 bytes that cleaning would make 360,007 (' . $brief($response) . ')');
+    $media = $note($writer, 'media', ['content' => $content(10000, 65537), 'attachment' => [['type' => 'Document', 'mediaType' => 'image/png', 'url' => 'https://long.example/media/1.png', 'name' => 'A picture.']]]);
+    $response = $send($wrap('Create', $media, 'media'), $network);
+    bts_check($response['status'] === 413 && $cached((string)$media['id']) === [], 'So is a note with a picture (' . $brief($response) . ')');
+
+    $before = $cached((string)$fits['id']);
+    $response = $send($wrap('Update', ['content' => $content(10000, 65537)] + $fits, 'fits-1'), $network);
+    $row = $cached((string)$fits['id']);
+    bts_check($response['status'] === 413 && strlen((string)($row['content_html'] ?? '')) === 65536 && ($row['content_hash'] ?? '') === ($before['content_hash'] ?? null),
+        'An Update that would make its HTML larger than that is refused with HTTP 413, and the note keeps what it had (' . $brief($response) . ')');
+    $response = $send($wrap('Update', ['content' => '<p>Edited.</p>'] + $fits, 'fits-2'), $network);
+    bts_check($response['result'] === 'remote_note_updated' && ($cached((string)$fits['id'])['content_html'] ?? '') === '<p>Edited.</p>', 'An Update within it is taken (' . $brief($response) . ')');
+
+    // The owner likes notes the site fetches, as the Following page does.
+    $large = $note($writer, 'fetched-over', ['content' => $content(10000, 65537)]);
+    $documents[(string)$large['id']] = $large;
+    try {
+        bms_activitypub_owner_interact('Like', (string)$large['id'], $fetcher, $resolver);
+        $refused = null;
+    } catch (Throwable $e) {
+        $refused = $e;
+    }
+    $status = $refused instanceof BmsActivityPubSecurityException ? $refused->httpStatus() : 0;
+    $notice = $refused !== null ? bms_public_safe_exception_notice($refused, 'The Following action could not be completed.') : '';
+    $interactions = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('activitypub_owner_interactions') . ' WHERE target_object_uri = ?');
+    $interactions->execute([(string)$large['id']]);
+    bts_check($status === 413 && $cached((string)$large['id']) === [] && (int)$interactions->fetchColumn() === 0,
+        'The owner\'s like of a note the site fetches is refused with HTTP 413 when its HTML is 65,537 bytes once cleaned; nothing is cached or liked (' . $brief($refused !== null ? get_class($refused) . ': ' . $refused->getMessage() : 'liked') . ')');
+    bts_check($notice === 'The remote Note content is too large.', 'The owner is told why (' . $brief($notice) . ')');
+    $fitting = $note($writer, 'fetched-fits', ['content' => $content(10000, 65536)]);
+    $documents[(string)$fitting['id']] = $fitting;
+    try {
+        $liked = bms_activitypub_owner_interact('Like', (string)$fitting['id'], $fetcher, $resolver);
+    } catch (Throwable $e) {
+        $liked = ['error' => get_class($e) . ': ' . $e->getMessage()];
+    }
+    bts_check((string)($liked['interaction']['state'] ?? '') === 'active' && strlen((string)($cached((string)$fitting['id'])['content_html'] ?? '')) === 65536,
+        'At 65,536 bytes once cleaned, the note is liked and kept whole (' . $brief($liked['error'] ?? 'liked') . ')');
+});
+
+bts_section('One account the owner follows caches at most 200 new notes a day', static function () use ($follow, $send, $note, $wrap, $cached, $brief, $accountPlaces, $networkPlaces, $fill, $received, $expire, &$fetches, &$documents, $keys, $fetcher, $resolver, $now): void {
+    $network = '203.0.113.70';
+    $poster = $follow('https://busy.example/users/poster', $network);
+    $neighbour = $follow('https://busy.example/users/neighbour', $network);
+    // 198 new notes from the account earlier today.
+    $fill('activitypub_new_note_actor', bms_text_lower($poster), 198);
+
+    // A request that caches nothing gives its places back.
+    $large = $note($poster, 'large', ['content' => '<p>' . str_repeat('"', 60000) . '</p>']);
+    $response = $send($wrap('Create', $large, 'large'), $network);
+    bts_check($response['status'] === 413 && $accountPlaces($poster) === 198 && $networkPlaces($network) === 0, 'A note refused as too large takes no place (' . $brief($response) . ')');
+    $stranger = apx_key_pair();
+    $refused = apx_receive(apx_request($wrap('Create', $note($poster, 'unsigned'), 'unsigned'), $poster, $stranger['private'], $now, $network), $fetcher, $resolver, $now);
+    bts_check($refused['status'] === 401 && $accountPlaces($poster) === 198 && $networkPlaces($network) === 0, 'Nor does a request signed with another key (' . $brief($refused) . ')');
+    $first = $note($poster, 'n199');
+    $response = $send($wrap('Create', $first, 'n199'), $network);
+    bts_check($response['result'] === 'remote_note_cached' && $accountPlaces($poster) === 199 && $networkPlaces($network) === 1, 'Its 199th new note of the day is cached and takes a place, and one of the network\'s (' . $brief($response) . ')');
+    $response = $send($wrap('Create', $first, 'n199-again'), $network);
+    bts_check($response['result'] === 'remote_note_create_duplicate' && $accountPlaces($poster) === 199, 'A Create of a note the site has caches nothing and takes no place (' . $brief($response) . ')');
+    $response = $send(['summary' => 'Sent again.'] + $wrap('Create', $first, 'n199'), $network);
+    bts_check($response['result'] === 'duplicate_activity' && $accountPlaces($poster) === 199, 'Nor does the same activity sent again (' . $brief($response) . ')');
+    $second = $note($poster, 'n200');
+    $response = $send($wrap('Create', $second, 'n200'), $network);
+    bts_check($response['result'] === 'remote_note_cached' && $accountPlaces($poster) === 200, 'Its 200th is cached (' . $brief($response) . ')');
+
+    $over = $note($poster, 'n201');
+    $activity = $wrap('Create', $over, 'n201');
+    $expire($poster);
+    $before = $fetches[$poster] ?? 0;
+    $response = $send($activity, $network);
+    bts_check($response['status'] === 429 && $response['result'] === 'Too many new notes from this actor today. Try again later.' && $cached((string)$over['id']) === [] && !$received((string)$activity['id']),
+        'Its 201st is refused with HTTP 429, and nothing of it is stored (' . $brief($response) . ')');
+    bts_check(($fetches[$poster] ?? 0) === $before, 'The account is not fetched for it, though the site\'s copy of it is out of date');
+    $response = $send($wrap('Create', $over, 'n201-elsewhere'), '198.51.100.71');
+    bts_check($response['status'] === 429 && $cached((string)$over['id']) === [], 'From another network too (' . $brief($response) . ')');
+    // The account's own server may spell its id another way that the site
+    // takes for the same account: it is still that account.
+    $spelled = 'https://busy.example/users/p' . "\u{00F6}" . 'ster';
+    $documents[$spelled] = apx_actor_document($spelled, $keys['public']);
+    $response = $send(['actor' => $spelled] + $wrap('Create', $note($poster, 'n201-spelled'), 'n201-spelled'), $network);
+    bts_check($response['status'] === 429 && $cached($poster . '/notes/n201-spelled') === [] && ($fetches[$spelled] ?? 0) === 0,
+        'So is one sent under a spelling of its id that the site takes for the same account, before anything is fetched (' . $brief($response) . ')');
+
+    $response = $send($wrap('Update', ['content' => '<p>Edited.</p>'] + $first, 'n199-1'), $network);
+    bts_check($response['result'] === 'remote_note_updated', 'An Update of a note the site has is taken (' . $brief($response) . ')');
+    $response = $send($wrap('Delete', $second, 'n200-1'), $network);
+    bts_check($response['result'] === 'remote_note_deleted' && $accountPlaces($poster) === 200, 'So is a Delete, and neither takes a place (' . $brief($response) . ')');
+    $response = $send($wrap('Create', $note($neighbour, 'n1'), 'n1'), $network);
+    bts_check($response['result'] === 'remote_note_cached' && $networkPlaces($network) === 3, 'Another account the owner follows, on the same network, is taken; the network counts the notes of both (' . $brief($response) . ', ' . $networkPlaces($network) . ' places)');
+});
+
+bts_section('One network caches at most 2,000 new notes a day, its followed accounts together', static function () use ($follow, $send, $note, $wrap, $cached, $brief, $accountPlaces, $networkPlaces, $fill): void {
+    // Three accounts the owner follows, at addresses of one IPv6 /64.
+    $network = '2001:db8:70:1::1';
+    $accounts = [];
+    foreach (['one', 'two', 'three'] as $index => $name) {
+        $accounts[$name] = $follow('https://crowd.example/users/' . $name, '2001:db8:70:1::' . dechex($index + 2));
+    }
+    // 1,998 new notes from them earlier today.
+    $fill('activitypub_new_note', bms_client_network_key($network), 1998);
+    $response = $send($wrap('Create', $note($accounts['one'], 'c1'), 'c1'), $network);
+    bts_check($response['result'] === 'remote_note_cached', 'The network\'s 1,999th new note of the day is cached (' . $brief($response) . ')');
+    $response = $send($wrap('Create', $note($accounts['two'], 'c1'), 'c1'), '2001:db8:70:1::ff');
+    bts_check($response['result'] === 'remote_note_cached' && $networkPlaces($network) === 2000, 'Its 2,000th, from another account at another address of the network, is cached (' . $brief($response) . ')');
+    $over = $note($accounts['three'], 'c1');
+    $response = $send($wrap('Create', $over, 'c1'), '2001:db8:70:1::fe');
+    bts_check($response['status'] === 429 && $response['result'] === 'Too many new notes from this network today. Try again later.' && $cached((string)$over['id']) === [] && $accountPlaces($accounts['three']) === 0,
+        'Its 2,001st, from a third account, is refused with HTTP 429 and not stored; the account\'s place is given back (' . $brief($response) . ')');
+    $response = $send($wrap('Create', $over, 'c1-elsewhere'), '2001:db8:70:2::1');
+    bts_check($response['result'] === 'remote_note_cached', 'The third account\'s note is cached from another network (' . $brief($response) . ')');
+    $response = $send($wrap('Update', ['content' => '<p>Edited.</p>'] + $note($accounts['one'], 'c1'), 'c1-1'), $network);
+    bts_check($response['result'] === 'remote_note_updated', 'An Update of a note the site has is taken from the network (' . $brief($response) . ')');
+    $response = $send($wrap('Delete', $note($accounts['two'], 'c1'), 'c1-2'), $network);
+    bts_check($response['result'] === 'remote_note_deleted', 'So is a Delete (' . $brief($response) . ')');
+
+    // A published post, with the object followers received, to reply to.
+    $owner = (int)bms_db()->query('SELECT id FROM ' . bms_table('users') . " WHERE username = 'owner'")->fetchColumn();
+    bms_db()->prepare('INSERT INTO ' . bms_table('posts') . " (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Replied post', 'replied-post', 'published', 'stream', '', 'A post.', '{}', 'Stream', 'stream', 'content/published/replied-post.md', NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')")
+        ->execute([$owner, hash('sha256', 'A post.')]);
+    $postId = (int)bms_db()->lastInsertId();
+    $postObject = 'https://example.test/activitypub/objects/' . $postId;
+    bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_local_objects') . " (post_id, object_uri, object_type, content_hash, publication_generation, published_at, updated_at, created_at) VALUES (?, ?, 'Note', '', 1, UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+        ->execute([$postId, $postObject]);
+    $response = $send($wrap('Create', $note($accounts['one'], 'reply', ['inReplyTo' => $postObject]), 'reply'), $network);
+    bts_check($response['result'] === 'reply_pending' && $networkPlaces($network) === 2000, 'A followed account\'s reply to one of the owner\'s posts is taken as a reply, and takes no place of a note (' . $brief($response) . ')');
+});
+
+bts_section('A note cached because its account accepted the owner\'s follow while its request was under way takes its places too', static function () use ($send, $note, $wrap, $cached, $brief, $accountPlaces, $networkPlaces, $fill, $expire, &$documents, &$whileFetching, $keys, $fetcher, $resolver): void {
+    // The owner follows an account. Its first note comes in before its
+    // acceptance does; the site's copy of the account is out of date, and
+    // the acceptance comes in while the site fetches the account again.
+    $sendDuring = static function (string $actorUri, string $network) use ($send, $note, $wrap, $expire, &$documents, &$whileFetching, $keys, $fetcher, $resolver): array {
+        $documents[$actorUri] = apx_actor_document($actorUri, $keys['public']);
+        $followUri = (string)bms_activitypub_follow_remote_actor($actorUri, $fetcher, $resolver)['following']['follow_activity_uri'];
+        $expire($actorUri);
+        $whileFetching[$actorUri] = static function () use ($send, $actorUri, $followUri): void {
+            bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_actors') . ' SET expires_at = UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE actor_uri = ?')->execute([$actorUri]);
+            $accept = ['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $actorUri . '/accepts/1', 'type' => 'Accept', 'actor' => $actorUri, 'object' => $followUri];
+            $response = $send($accept, '203.0.113.99');
+            bts_expect($response['result'] === 'following_accepted', 'The account accepts the owner\'s follow (' . bts_show($response) . ')');
+        };
+        $first = $note($actorUri, 'first');
+        return [$send($wrap('Create', $first, 'first'), $network), (string)$first['id']];
+    };
+
+    $room = '203.0.113.90';
+    $late = 'https://late.example/users/room';
+    [$response, $noteId] = $sendDuring($late, $room);
+    bts_check($response['result'] === 'remote_note_cached' && $cached($noteId) !== [] && $accountPlaces($late) === 1 && $networkPlaces($room) === 1,
+        'From a network with room, the note is cached and takes its places (' . $brief($response) . ', ' . $accountPlaces($late) . ' and ' . $networkPlaces($room) . ' taken)');
+
+    $full = '203.0.113.91';
+    $fill('activitypub_new_note', bms_client_network_key($full), 2000);
+    $later = 'https://late.example/users/full';
+    [$response, $noteId] = $sendDuring($later, $full);
+    bts_check($response['status'] === 429 && $cached($noteId) === [] && $accountPlaces($later) === 0 && $networkPlaces($full) === 2000,
+        'From a network past its limit, it is refused with HTTP 429 and not cached (' . $brief($response) . ', ' . $networkPlaces($full) . ' taken)');
+});
+
+/**
+ * Runs $GLOBALS['afn_before_lock'] once, just before the site locks a
+ * cached note to write it, as another request would cache the note at that
+ * moment.
+ */
+final class AfnCachedMeanwhile extends PDOStatement
+{
+    protected function __construct()
+    {
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        $step = $GLOBALS['afn_before_lock'] ?? null;
+        if (is_callable($step) && str_contains($this->queryString, 'activitypub_remote_objects WHERE object_uri = :object_uri LIMIT 1 FOR UPDATE')) {
+            $GLOBALS['afn_before_lock'] = null;
+            $step();
+        }
+        return parent::execute($params);
+    }
+}
+
+bts_section('A Create of a note that another request caches while it is under way adds no note, and gives its places back', static function () use ($follow, $note, $wrap, $cached, $brief, $accountPlaces, $networkPlaces, $keys, $fetcher, $resolver, $now): void {
+    $network = '203.0.113.110';
+    $racer = $follow('https://race.example/users/poster', $network);
+    $raced = $note($racer, 'raced');
+    $first = $racer . '/creates/raced-first';
+    // The account sends the note's Create twice. The first to arrive caches
+    // the note just before the second locks it to write it.
+    $GLOBALS['afn_before_lock'] = static function () use ($racer, $raced, $first): void {
+        $actorId = bts_pdo()->prepare('SELECT id FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = ?');
+        $actorId->execute([$racer]);
+        bts_pdo()->prepare('INSERT INTO ' . bms_table('activitypub_remote_objects') . ' (remote_actor_id, actor_uri, object_uri, object_type, source_activity_uri, last_activity_uri,'
+            . ' content_html, content_text, content_hash, human_url, metadata_json, lifecycle_state, fetched_at, expires_at, created_at, updated_at)'
+            . " VALUES (?, ?, ?, 'Note', ?, ?, '<p>The first Create.</p>', 'The first Create.', ?, NULL, '{}', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP() + INTERVAL 15 MINUTE, UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([(int)$actorId->fetchColumn(), $racer, (string)$raced['id'], $first, $first, hash('sha256', '<p>The first Create.</p>')]);
+    };
+    bms_db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [AfnCachedMeanwhile::class, []]);
+    try {
+        $response = apx_receive(apx_request($wrap('Create', $raced, 'raced-second'), $racer, $keys['private'], $now, $network), $fetcher, $resolver, $now);
+    } catch (PDOException $e) {
+        // A database that refuses to lock a row changed since the request
+        // began (error 1020) fails the request instead; its server sends it
+        // again later.
+        $response = ['status' => 503, 'result' => 'database error ' . (int)($e->errorInfo[1] ?? 0)];
+    } finally {
+        bms_db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PDOStatement::class]);
+        $ran = $GLOBALS['afn_before_lock'] === null;
+        $GLOBALS['afn_before_lock'] = null;
+    }
+    bts_expect($ran, 'The first Create caches the note while the second is under way');
+    bts_check(in_array($response['result'], ['remote_note_updated', 'database error 1020'], true)
+        && ($cached((string)$raced['id'])['source_activity_uri'] ?? '') === $first && $accountPlaces($racer) === 0 && $networkPlaces($network) === 0,
+        'The second adds no note, and keeps no places: the note is the first\'s (' . $brief($response) . ', ' . $accountPlaces($racer) . ' and ' . $networkPlaces($network) . ' taken)');
+});
+
+bts_section('A note whose link is longer than 500 bytes is kept, and links to its id', static function () use ($follow, $send, $note, $wrap, $cached, $brief, &$documents, $fetcher, $resolver): void {
+    $network = '203.0.113.120';
+    $writer = $follow('https://links.example/users/writer', $network);
+    // The link the note gives, its url, of $bytes bytes.
+    $linked = static fn(string $suffix, int $bytes): array => $note($writer, $suffix, ['url' => apx_sized('https://links.example/@writer/' . $suffix . '/', $bytes)]);
+
+    $fits = $linked('fits', 500);
+    $response = $send($wrap('Create', $fits, 'fits'), $network);
+    bts_check($response['result'] === 'remote_note_cached' && ($cached((string)$fits['id'])['human_url'] ?? '') === $fits['url'], 'A note whose link is 500 bytes is cached with its link (' . $brief($response) . ')');
+    foreach ([501, 2048] as $bytes) {
+        $long = $linked('long-' . $bytes, $bytes);
+        $response = $send($wrap('Create', $long, 'long-' . $bytes), $network);
+        $row = $cached((string)$long['id']);
+        bts_check($response['status'] === 202 && ($row['human_url'] ?? '') === $long['id'], 'A note whose link is ' . number_format($bytes) . ' bytes is cached, and links to its id (' . $brief($response) . '; ' . $brief($row['human_url'] ?? null) . ')');
+    }
+    $response = $send($wrap('Update', ['url' => apx_sized('https://links.example/@writer/fits/', 501), 'content' => '<p>Edited.</p>'] + $fits, 'fits-1'), $network);
+    $row = $cached((string)$fits['id']);
+    bts_check($response['result'] === 'remote_note_updated' && ($row['content_html'] ?? '') === '<p>Edited.</p>' && ($row['human_url'] ?? '') === $fits['id'], 'An Update that gives it a link of 501 bytes is taken, and the note links to its id (' . $brief($response) . ')');
+
+    // The owner likes, boosts and replies to notes the site fetches, each
+    // with a link of 501 bytes.
+    foreach (['Like', 'Announce'] as $type) {
+        $target = $linked('owner-' . strtolower($type), 501);
+        $documents[(string)$target['id']] = $target;
+        try {
+            $result = bms_activitypub_owner_interact($type, (string)$target['id'], $fetcher, $resolver);
+            $error = '';
+        } catch (Throwable $e) {
+            $result = [];
+            $error = get_class($e) . ': ' . bms_public_safe_exception_notice($e, 'The Following action could not be completed.');
+        }
+        bts_check((string)($result['interaction']['state'] ?? '') === 'active' && ($cached((string)$target['id'])['human_url'] ?? '') === $target['id'],
+            'The owner\'s ' . ($type === 'Like' ? 'like' : 'boost') . ' of such a note is stored, and the note links to its id' . ($error !== '' ? ' (' . $error . ')' : ''));
+    }
+    // The reply checks the note's address before anything else, so its
+    // account is at an address, which needs no name to be looked up.
+    $neighbour = $follow('https://93.184.216.34/users/linked', $network);
+    $target = $note($neighbour, 'owner-reply', ['url' => apx_sized('https://93.184.216.34/@linked/owner-reply/', 501)]);
+    $documents[(string)$target['id']] = $target;
+    try {
+        // The fetch the owner's reply makes, here through the local fetcher,
+        // then the reply, as Quick Post saves it.
+        bms_activitypub_fetch_remote_object((string)$target['id'], true, $fetcher, $resolver);
+        $page = bms_parse_markdown_string(bms_build_markdown_document([
+            'title' => 'followed-notes-reply', 'slug' => 'followed-notes-reply', 'status' => 'published', 'content_type' => 'stream',
+            'date' => gmdate('Y-m-d'), 'description' => '', 'category' => 'Stream', 'tags' => [], 'stream_created_at' => gmdate('Y-m-d H:i:s'),
+        ], 'A reply to a note with a long link.'));
+        $postId = bms_activitypub_save_owner_reply_post($page, 'published', 'followed-notes-reply.md', 1, (string)$target['id']);
+        $error = '';
+    } catch (Throwable $e) {
+        $postId = 0;
+        $error = get_class($e) . ': ' . bms_public_safe_exception_notice($e, 'The reply could not be saved.');
+    }
+    $replyTarget = $postId > 0 ? bms_activitypub_reply_target_for_post($postId) : null;
+    bts_check(is_array($replyTarget) && (string)$replyTarget['in_reply_to_uri'] === $target['id'] && ($cached((string)$target['id'])['human_url'] ?? '') === $target['id'],
+        'The owner\'s reply to such a note is saved and attached to it, and the note links to its id' . ($error !== '' ? ' (' . $error . ')' : ''));
+});
+
+bts_finish('ActivityPub followed notes test');

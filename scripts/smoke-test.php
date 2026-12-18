@@ -557,6 +557,7 @@ if ($isRepositoryTree) {
         'Run ActivityPub stored identifiers test' => ['activitypub', 'stored identifiers'],
         'Run ActivityPub inbox receipts test' => ['activitypub', 'inbox receipts'],
         'Run ActivityPub addresses and ids test' => ['activitypub', 'addresses and ids'],
+        'Run ActivityPub followed notes test' => ['activitypub', 'followed notes'],
         'Run ActivityPub folder addresses HTTP regression test' => ['http', "ActivityPub's folder addresses"],
         'Run ActivityPub stored activities HTTP regression test' => ['http', 'stored activities'],
         'Run remote reply text HTTP regression test' => ['http', 'remote reply text'],

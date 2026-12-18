@@ -299,26 +299,29 @@ function bms_activitypub_note_actor(array $note): string
 }
 
 /**
- * The most bytes a remote reply keeps of its HTML once cleaned: 64 KiB, as
- * much as its content may have before.
+ * The most bytes of HTML a remote note keeps once cleaned, a remote reply
+ * and a note cached from an account the owner follows alike: 64 KiB, as
+ * much as its content may have before cleaning.
  */
-function bms_activitypub_reply_html_max_bytes(): int
+function bms_activitypub_remote_note_html_max_bytes(): int
 {
     return 65536;
 }
 
 /**
- * $note's content as a remote reply keeps it: cleaned
+ * $note's content as the site keeps a remote note, a remote reply and a
+ * note cached from an account the owner follows alike: cleaned
  * (bms_activitypub_sanitize_remote_html()), and refused with 413 when its
- * cleaned HTML is larger than a reply keeps, as content larger than that
- * is before.
+ * cleaned HTML is larger than a note keeps, as content larger than that is
+ * before cleaning. With $allowEmpty, for a note with media, a note with no
+ * text is kept with none.
  *
  * @return array{html:string,text:string}
  */
-function bms_activitypub_reply_content(array $note): array
+function bms_activitypub_remote_note_content(array $note, bool $allowEmpty = false): array
 {
-    $content = bms_activitypub_sanitize_remote_html(is_string($note['content'] ?? null) ? (string)$note['content'] : '');
-    if (strlen((string)$content['html']) > bms_activitypub_reply_html_max_bytes()) {
+    $content = bms_activitypub_sanitize_remote_html(is_string($note['content'] ?? null) ? (string)$note['content'] : '', $allowEmpty);
+    if (strlen((string)$content['html']) > bms_activitypub_remote_note_html_max_bytes()) {
         throw new BmsActivityPubSecurityException('The remote Note content is too large.', 413);
     }
     return $content;
@@ -350,7 +353,7 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
     }
     $local = $target['local'];
     $retired = !empty($local['deleted_at']);
-    $content = bms_activitypub_reply_content($note);
+    $content = bms_activitypub_remote_note_content($note);
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
     $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_remote_replies') . ' (remote_actor_id, actor_uri, remote_object_uri, create_activity_uri, last_activity_uri, created_receipt_id, last_receipt_id, target_post_id, target_publication_generation, target_object_uri, parent_reply_id, in_reply_to_uri, content_html, content_text, content_hash, moderation_state, lifecycle_state, remote_published_at, remote_updated_at, deleted_at, moderated_at, moderator_user_id, created_at, updated_at) VALUES (:remote_actor_id, :actor_uri, :remote_object_uri, :create_activity_uri, :last_activity_uri, :created_receipt_id, :last_receipt_id, :target_post_id, :target_generation, :target_object_uri, :parent_reply_id, :in_reply_to_uri, :content_html, :content_text, :content_hash, :moderation_state, :lifecycle_state, :remote_published_at, :remote_updated_at, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
     $stmt->execute([
@@ -391,7 +394,7 @@ function bms_activitypub_process_reply_update(array $activity, int $receiptId): 
     if (isset($note['inReplyTo']) && !hash_equals((string)$reply['in_reply_to_uri'], bms_activitypub_identifier_uri(bms_activitypub_target_object_id($note['inReplyTo']), false))) {
         throw new BmsActivityPubSecurityException('A remote reply cannot change its parent or publication generation.', 400);
     }
-    $content = bms_activitypub_reply_content($note);
+    $content = bms_activitypub_remote_note_content($note);
     $hash = hash('sha256', (string)$content['html']);
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, content_html = :content_html, content_text = :content_text, content_hash = :content_hash, remote_updated_at = :remote_updated_at, updated_at = UTC_TIMESTAMP() WHERE id = :id');

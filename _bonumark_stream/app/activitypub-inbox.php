@@ -604,6 +604,99 @@ function bms_activitypub_result_adds_reply(string $resultCode): bool
 }
 
 /**
+ * The limits on new notes from the accounts the owner follows: 200 a day
+ * from one account, and 2,000 a day from one network (an IPv4 address or
+ * an IPv6 /64), its followed accounts together. Their places are taken
+ * before anything about the activity is fetched or stored, and given back
+ * when the activity caches no new note. A note the site would not have
+ * kept when its request came in, as from an account whose acceptance of
+ * the owner's follow is stored while the request is under way, takes its
+ * places when it is stored. An Update or a Delete of a note the site has
+ * takes none, and neither does a remote reply. Past either limit the
+ * request gets 429, which servers retry later. The places are kept in the
+ * shared rate limit store. The account counts as the site keeps the owner's
+ * follow of it: every spelling of its id that the database takes for that
+ * account counts as that account.
+ *
+ * @return list<int> The places' hits.
+ */
+function bms_activitypub_take_new_followed_note_places(string $actorUri, string $clientAddress): array
+{
+    $following = bms_activitypub_following_row_by_actor($actorUri);
+    $accountUri = is_array($following) ? (string)$following['actor_uri'] : $actorUri;
+    $account = bms_throttle_take('activitypub_new_note_actor', [bms_text_lower($accountUri)], 200, 86400, ['inclusive' => true]);
+    if (!$account['allowed']) {
+        throw new BmsActivityPubSecurityException('Too many new notes from this actor today. Try again later.', 429);
+    }
+    try {
+        $network = bms_throttle_take('activitypub_new_note', [bms_client_network_key($clientAddress)], 2000, 86400, ['inclusive' => true]);
+    } catch (Throwable $e) {
+        bms_throttle_release_quietly((int)$account['id']);
+        throw $e;
+    }
+    if (!$network['allowed']) {
+        bms_throttle_release_quietly((int)$account['id']);
+        throw new BmsActivityPubSecurityException('Too many new notes from this network today. Try again later.', 429);
+    }
+    return [(int)$account['id'], (int)$network['id']];
+}
+
+/**
+ * Whether $activity is a Create that would cache a new note from an
+ * account the owner follows: a Note by that account that the site does
+ * not have, from an account that accepted the owner's follow and is not
+ * blocked, and not a remote reply. The account is found as the site keeps
+ * it, by any spelling of its id that the database takes for it, and the
+ * note is its own when its author is the account as kept.
+ * bms_activitypub_process_create_or_cache() makes the full checks.
+ */
+function bms_activitypub_activity_adds_followed_note(array $activity): bool
+{
+    $note = $activity['object'] ?? null;
+    if (trim((string)($activity['type'] ?? '')) !== 'Create' || !is_array($note) || array_is_list($note)
+        || strcasecmp(trim((string)($note['type'] ?? '')), 'Note') !== 0) {
+        return false;
+    }
+    try {
+        $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
+        $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+        $noteActor = bms_activitypub_note_actor($note);
+        $inReplyTo = bms_activitypub_target_object_id($note['inReplyTo'] ?? null);
+        $inReplyTo = $inReplyTo !== '' ? bms_activitypub_identifier_uri($inReplyTo, false) : '';
+    } catch (BmsActivityPubSecurityException $e) {
+        return false;
+    }
+    $following = bms_activitypub_following_row_by_actor($actorUri);
+    if (!is_array($following) || (string)$following['state'] !== 'accepted'
+        || !hash_equals((string)$following['actor_uri'], $noteActor) || bms_activitypub_actor_is_blocked($actorUri)) {
+        return false;
+    }
+    // A Create in reply to one of the site's posts or to a reply to one, or
+    // of a note the site has as a reply, is a remote reply's; one in reply
+    // to an address of the site's own that it does not know caches nothing.
+    if ($inReplyTo !== '') {
+        if (str_starts_with($inReplyTo, bms_activitypub_absolute_url('/activitypub/objects/'))
+            || is_array(bms_activitypub_remote_reply_by_uri($objectUri))
+            || is_array(bms_activitypub_local_generation_by_uri($inReplyTo))) {
+            return false;
+        }
+        $parent = bms_activitypub_remote_reply_by_uri($inReplyTo);
+        if (is_array($parent) && is_array(bms_activitypub_local_generation_by_uri((string)$parent['target_object_uri']))) {
+            return false;
+        }
+    }
+    $stmt = bms_db()->prepare('SELECT 1 FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1');
+    $stmt->execute(['object_uri' => $objectUri]);
+    return $stmt->fetchColumn() === false;
+}
+
+/** The result of a Create that caches a new note from an account the owner follows. */
+function bms_activitypub_result_adds_followed_note(string $resultCode): bool
+{
+    return $resultCode === 'remote_note_cached';
+}
+
+/**
  * The remote actor for an inbox request. A fresh cached actor is returned
  * with no lookup limit. Any fetch, including a refresh of a cached actor,
  * first passes the failure cache and the per-network and per-host limits,
@@ -1530,14 +1623,20 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     // any actor is fetched or stored. Every place taken is given back when
     // no new receipt is stored. So is the network's place under its limit
     // on new replies, for a Create that would add one: given back when no
-    // reply is added.
+    // reply is added. And so are the places under the limits on new notes
+    // from accounts the owner follows, the account's and the network's, for
+    // a Create that would cache one: given back when no note is cached.
     $clientAddress = (string)($request['remote_address'] ?? bms_client_address());
     $activityHits = [bms_activitypub_enforce_inbound_network_limit($clientAddress)];
+    $replyPlaces = [];
+    $notePlaces = [];
     try {
         $activityHits[] = bms_activitypub_take_inbound_network_day_place($clientAddress);
         $replyPlaces = bms_activitypub_activity_adds_reply($activity) ? [bms_activitypub_take_new_reply_place($clientAddress)] : [];
+        $notePlaces = $replyPlaces === [] && bms_activitypub_activity_adds_followed_note($activity)
+            ? bms_activitypub_take_new_followed_note_places($actorUri, $clientAddress) : [];
     } catch (Throwable $e) {
-        array_map('bms_throttle_release_quietly', $activityHits);
+        array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces));
         throw $e;
     }
     // Discovery is bounded and SSRF-safe, and every fetch passes the
@@ -1590,16 +1689,18 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         $activityHits[] = bms_activitypub_enforce_inbound_actor_limit($actorUri);
         $activityHits[] = bms_activitypub_enforce_stage5_rate_limit($actorUri, $type);
     } catch (Throwable $e) {
-        array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces, $discovery['new_actor_places']));
+        array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces, $notePlaces, $discovery['new_actor_places']));
         throw $e;
     }
 
     $pdo = bms_db();
     try {
-        // At most twice: a reply to a reply stored while this request was
-        // under way took no place above. Its transaction is rolled back, it
-        // takes its place, outside any transaction, and it is stored again;
-        // past the limit, nothing is stored.
+        // A reply to a reply stored while this request was under way took
+        // no place above, and nor did a note from an account whose
+        // acceptance of the owner's follow was stored meanwhile. Its
+        // transaction is rolled back, it takes its places, outside any
+        // transaction, and it is stored again; past a limit, nothing is
+        // stored. Each kind of place is taken here at most once.
         while (true) {
             $pdo->beginTransaction();
             if (!bms_activitypub_insert_replay_fingerprint($verification)) {
@@ -1608,7 +1709,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
             $insert = bms_activitypub_insert_receipt($activity, $verification, $body);
             if (!empty($insert['duplicate'])) {
                 $pdo->commit();
-                array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces));
+                array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces, $notePlaces));
                 return ['status' => 'duplicate', 'result_code' => 'duplicate_activity', 'receipt_id' => (int)$insert['receipt']['id']];
             }
             $receiptId = (int)$insert['receipt']['id'];
@@ -1618,6 +1719,11 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
                 $replyPlaces = [bms_activitypub_take_new_reply_place($clientAddress)];
                 continue;
             }
+            if ($notePlaces === [] && bms_activitypub_result_adds_followed_note($resultCode)) {
+                $pdo->rollBack();
+                $notePlaces = bms_activitypub_take_new_followed_note_places((string)$remoteActor['actor_uri'], $clientAddress);
+                continue;
+            }
             bms_activitypub_settle_receipt_json($receiptId, $type, $resultCode);
             $receiptStatus = bms_activitypub_result_is_ignored($resultCode) ? 'ignored' : 'processed';
             bms_activitypub_finish_receipt($receiptId, $receiptStatus, $resultCode);
@@ -1625,13 +1731,16 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
             if (!bms_activitypub_result_adds_reply($resultCode)) {
                 array_map('bms_throttle_release_quietly', $replyPlaces);
             }
+            if (!bms_activitypub_result_adds_followed_note($resultCode)) {
+                array_map('bms_throttle_release_quietly', $notePlaces);
+            }
             return ['status' => $receiptStatus, 'result_code' => $resultCode, 'receipt_id' => $receiptId];
         }
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces));
+        array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces, $notePlaces));
         throw $e;
     }
 }

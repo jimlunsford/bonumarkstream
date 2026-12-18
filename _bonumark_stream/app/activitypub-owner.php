@@ -543,12 +543,17 @@ function bms_activitypub_remote_note_data(array $note, string $actorUri): array
     }
     // Only supported, safe attachments can make an otherwise textless Note usable.
     // Keep the shared sanitizer's strict default for text-only inbound replies.
+    // A cached note keeps what a remote reply keeps: at most 64 KiB of HTML
+    // once cleaned, else 413, wherever it is cached, the owner's own fetch
+    // included.
     $media = bms_activitypub_remote_media_items($note['attachment'] ?? []);
-    $content = bms_activitypub_sanitize_remote_html(
-        is_string($note['content'] ?? null) ? (string)$note['content'] : '',
-        $media !== []
-    );
+    $content = bms_activitypub_remote_note_content($note, $media !== []);
+    // The note's link is kept where an identifier is, in at most 500 bytes;
+    // a longer one links to the note's id instead, and the note is kept.
     $humanUrl = bms_activitypub_remote_link_url(is_string($note['url'] ?? null) ? (string)$note['url'] : $objectUri);
+    if (strlen($humanUrl) > bms_activitypub_identifier_max_bytes()) {
+        $humanUrl = bms_activitypub_remote_link_url($objectUri);
+    }
     $metadata = [
         'inReplyTo' => is_string($note['inReplyTo'] ?? null) ? bms_activitypub_remote_link_url((string)$note['inReplyTo']) : '',
         'sensitive' => !empty($note['sensitive']),
@@ -708,7 +713,13 @@ function bms_activitypub_process_followed_note_create(array $activity, array $re
         }
         return (string)$existingRow['lifecycle_state'] === 'deleted' ? 'remote_note_create_after_delete' : 'remote_note_create_duplicate';
     }
-    bms_activitypub_store_remote_object($note, $remoteActor, (string)$activity['id']);
+    $stored = bms_activitypub_store_remote_object($note, $remoteActor, (string)$activity['id']);
+    // Another request may cache the note while this one is under way, after
+    // the check above. This Create then changes the note as an Update would,
+    // and adds no note: only the request that adds it is its source.
+    if (!hash_equals((string)($stored['source_activity_uri'] ?? ''), bms_activitypub_identifier_uri((string)$activity['id'], true))) {
+        return 'remote_note_updated';
+    }
     return 'remote_note_cached';
 }
 
