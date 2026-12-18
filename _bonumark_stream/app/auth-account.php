@@ -24,17 +24,19 @@ const BMS_CURRENT_PASSWORD_WINDOW = 900;
  * minutes from one network, as bms_client_network_key() names it. Past
  * either, a check is refused, without the password being checked, with a
  * message that says how long to wait. A check that matches does not count.
- * The checks are kept in the shared rate limit store, the network in the
- * first place and the account's id in the second; see throttle.php. When
- * the store cannot be used, as before migration 0039 has created it, the
- * password is checked without a limit, as sign-in does.
+ * The owner's account, the admin, has only its own limit: commenters on
+ * the owner's network do not use up the owner's checks. The checks are
+ * kept in the shared rate limit store, the network in the first place and
+ * the account's id in the second; see throttle.php. When the store cannot
+ * be used, as before migration 0039 has created it, the password is
+ * checked without a limit, as sign-in does.
  */
 function bms_check_current_password(array $user, string $password, string $wrong): void
 {
-    $limits = [
-        [[null, (string)(int)($user['id'] ?? 0)], BMS_CURRENT_PASSWORD_ACCOUNT_FAILURES],
-        [[bms_client_network_key(bms_client_address()), null], BMS_CURRENT_PASSWORD_NETWORK_FAILURES],
-    ];
+    $limits = [[[null, (string)(int)($user['id'] ?? 0)], BMS_CURRENT_PASSWORD_ACCOUNT_FAILURES]];
+    if (bms_normalize_role((string)($user['role'] ?? 'commenter')) !== 'admin') {
+        $limits[] = [[bms_client_network_key(bms_client_address()), null], BMS_CURRENT_PASSWORD_NETWORK_FAILURES];
+    }
     $hits = [];
     try {
         foreach ($limits as [$values, $limit]) {
@@ -168,7 +170,7 @@ function bms_update_current_user_account(string $username, string $email = '', s
             }
             // Counted before the address is looked up, so the answer that an
             // address is in use is limited as the confirmations are.
-            $emailPlaces = bms_account_email_change_take($currentId);
+            $emailPlaces = bms_account_email_change_take($current);
             if (bms_email_in_use($email, $currentId)) {
                 throw new RuntimeException(bms_email_in_use_message());
             }

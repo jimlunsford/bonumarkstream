@@ -24,7 +24,8 @@
  *   day from one network, counted once the password is checked: a change
  *   to an address another account has counts, so an account cannot test
  *   addresses without limit. Registration still says when an address is in
- *   use.
+ *   use. The owner's account has only its own limit (Work 71): Commenters
+ *   who use up their network's changes do not refuse the owner's on it.
  * - A password reset request or a resend whose text holds an @ names that
  *   email address and finds an account by its address only; other text
  *   finds one by its username only. An address such as sam@example.test
@@ -344,6 +345,33 @@ bts_section('Email address changes are limited per account and per network, 5 a 
         $answers[] = aml_change_email($site, '2001:db8:66b:8::' . $account, 'neighbor' . $account, AML_PASSWORD, 'neighbor' . $account . '-new@example.test');
     }
     bts_check(count(aml_mail_since($before)) === 5 && str_contains($answers[5], 'Too many email address changes in the last day. Try again later.'), 'Of six accounts changing their address from one /64, five send a confirmation and the sixth is refused (' . count(aml_mail_since($before)) . ' sent)');
+});
+
+bts_section('The owner\'s email changes are limited for the owner\'s account only', static function () use ($site): void {
+    aml_clear($site);
+    $before = count(aml_mail());
+    for ($account = 1; $account <= 5; $account++) {
+        aml_commenter($site, 'resident' . $account);
+        aml_change_email($site, '2001:db8:71:9::' . $account, 'resident' . $account, AML_PASSWORD, 'resident' . $account . '-new@example.test');
+    }
+    $sent = aml_mail_since($before);
+    bts_check(count(array_filter($sent, static fn(string $to): bool => str_ends_with($to, '-new@example.test'))) === 5, 'Five Commenters on one /64 change their address, and each is sent a confirmation');
+    aml_commenter($site, 'resident6');
+    $refused = aml_change_email($site, '2001:db8:71:9::6', 'resident6', AML_PASSWORD, 'resident6-new@example.test');
+    bts_check(str_contains($refused, 'Too many email address changes in the last day. Try again later.'), 'A sixth Commenter on that /64 is refused: Commenters keep the network\'s limit');
+
+    $confirmations = 0;
+    for ($change = 1; $change <= 5; $change++) {
+        $before = count(aml_mail());
+        $answer = aml_change_email($site, '2001:db8:71:9::' . (10 + $change), 'owner', BTS_OWNER_PASSWORD, 'owner' . $change . '@example.test');
+        if (str_contains($answer, 'to confirm your new email address') && in_array('owner' . $change . '@example.test', aml_mail_since($before), true)) {
+            $confirmations++;
+        }
+    }
+    bts_check($confirmations === 5, 'The owner, on the same /64, changes the owner\'s address five times, and each is sent a confirmation: the network\'s changes are not the owner\'s (' . $confirmations . ')');
+    $before = count(aml_mail());
+    $sixth = aml_change_email($site, '2001:db8:71:9::20', 'owner', BTS_OWNER_PASSWORD, 'owner6@example.test');
+    bts_check(str_contains($sixth, 'Too many email address changes in the last day. Try again later.') && !in_array('owner6@example.test', aml_mail_since($before), true), 'The owner\'s sixth change in a day is refused by the owner\'s own limit and sends nothing');
 });
 
 bts_section('Text with an @ names an email address only; other text, a username only', static function () use ($site): void {

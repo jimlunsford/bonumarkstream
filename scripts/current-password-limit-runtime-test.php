@@ -13,8 +13,11 @@
  *   right password works again.
  * - One network may type 10 wrong current passwords in 15 minutes, for any
  *   accounts, where every IPv6 address of one /64 is the same network. Past
- *   them, a check from that network is refused for any account; a check
+ *   them, a check from that network is refused for any Commenter; a check
  *   from another network is not.
+ * - The owner's account has only its own limit (Work 71): Commenters who
+ *   use up their network's checks do not refuse the owner's on it, and the
+ *   owner's sixth check in 15 minutes is still refused.
  * - A right current password does not count.
  * - Every place that asks for the current password is limited: changing the
  *   password or the email address on the account page and in Admin →
@@ -207,6 +210,37 @@ bts_section('One network may type ten wrong current passwords in 15 minutes, an 
     bts_check(cp_account($site, $erinId) === $before, 'The refused check leaves its password as it was');
     $allowed = cp_account_password($site, $otherNetwork, '2001:db8:66b:11::1', CP_PASSWORD, 'Erin-New-Pass-66');
     bts_check(str_contains($allowed, 'Password updated.'), 'The same account, from another /64, changes its password (' . cp_excerpt($allowed) . ')');
+});
+
+bts_section('The owner\'s checks are limited for the owner\'s account only', static function () use ($site, $ownerId): void {
+    cp_clear($site);
+    $wrong = [];
+    foreach (['henry' => '2001:db8:71:20::1', 'iris' => '2001:db8:71:20::2'] as $username => $client) {
+        cp_commenter($site, $username);
+        $jar = bts_login($site, $username, CP_PASSWORD, ['path' => '/account.php', 'request' => cp_from($client)]);
+        for ($try = 1; $try <= 5; $try++) {
+            $wrong[] = cp_account_password($site, $jar, $client, 'Wrong-Guess-' . $try . '-71', ucfirst($username) . '-New-Pass-71');
+        }
+    }
+    bts_check(count(array_filter($wrong, static fn(string $text): bool => str_contains($text, CP_WRONG))) === 10, 'Two Commenters type five wrong current passwords each, from one /64');
+    cp_commenter($site, 'jack');
+    $neighbor = bts_login($site, 'jack', CP_PASSWORD, ['path' => '/account.php', 'request' => cp_from('2001:db8:71:20::3')]);
+    $refused = cp_account_password($site, $neighbor, '2001:db8:71:20::3', CP_PASSWORD, 'Jack-New-Pass-71');
+    bts_check(str_contains($refused, CP_LIMITED), 'A third Commenter on that /64 is refused: Commenters keep the network\'s limit (' . cp_excerpt($refused) . ')');
+
+    $here = '2001:db8:71:20::4';
+    $stored = cp_account($site, $ownerId);
+    $owner = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['request' => cp_from($here)]);
+    $change = static fn(string $current): string => cp_admin($site, $owner, $here, '/admin/user.php', ['action' => 'password', 'current_password' => $current, 'new_password' => 'Owner-New-Pass-71', 'confirm_password' => 'Owner-New-Pass-71']);
+    $answers = [];
+    for ($try = 1; $try <= 5; $try++) {
+        $answers[] = $change('Wrong-Guess-' . $try . '-71');
+    }
+    $told = count(array_filter($answers, static fn(string $text): bool => str_contains($text, CP_WRONG)));
+    bts_check($told === 5, 'The owner, on the same /64, types five wrong current passwords in Admin → Account, and each is told it did not match: the network\'s checks are not the owner\'s (' . $told . ' were)');
+    $limited = $change(BTS_OWNER_PASSWORD);
+    bts_check(str_contains($limited, CP_LIMITED), 'The owner\'s sixth check, with the right password, is refused by the owner\'s own limit (' . cp_excerpt($limited) . ')');
+    bts_check(cp_account($site, $ownerId) === $stored, 'The owner\'s password is as it was');
 });
 
 bts_section('A right current password does not count', static function () use ($site): void {

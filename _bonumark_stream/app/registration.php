@@ -626,7 +626,9 @@ function bms_account_pending_email(array $user): string
 /**
  * Email address changes are limited per account and per network: at most 5
  * in a day for one account, and 5 in a day from one network, as
- * bms_client_network_key() names it. A change counts once its password is
+ * bms_client_network_key() names it. The owner's account, the admin, has
+ * only its own limit: commenters on the owner's network do not use up the
+ * owner's changes. A change counts once its password is
  * checked, whether its new address turns out to be in use or its
  * confirmation link is sent, so an account cannot test which addresses
  * have accounts without limit. A change whose confirmation could not be
@@ -638,11 +640,12 @@ function bms_account_pending_email(array $user): string
  *
  * @return list<int> The ids of the places taken.
  */
-function bms_account_email_change_take(int $userId): array
+function bms_account_email_change_take(array $user): array
 {
+    $owner = bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin';
     try {
-        $network = bms_throttle_take('email_change', [bms_client_network_key(bms_client_address()), null], 5, 86400);
-        $account = $network['allowed'] ? bms_throttle_take('email_change', [null, (string)$userId], 5, 86400) : ['allowed' => false, 'id' => 0];
+        $network = $owner ? ['allowed' => true, 'id' => 0] : bms_throttle_take('email_change', [bms_client_network_key(bms_client_address()), null], 5, 86400);
+        $account = $network['allowed'] ? bms_throttle_take('email_change', [null, (string)(int)($user['id'] ?? 0)], 5, 86400) : ['allowed' => false, 'id' => 0];
     } catch (BmsThrottleUnavailableException $e) {
         throw new RuntimeException($e->tableMissing() ? 'Email changes are available after the pending database upgrade completes.' : 'Your email address cannot be changed right now. Try again later.');
     }
