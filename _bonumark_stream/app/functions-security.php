@@ -87,25 +87,63 @@ function bms_validate_password_policy(string $password, string $username = '', s
  * 8.4 raised from 10 to 12, so checking a password against it takes as long
  * as checking one against an account's hash made on the same PHP.
  */
-function bms_password_dummy_hash(): string
+function bms_password_dummy_hash(?int $cost = null): string
 {
-    $cost = defined('PASSWORD_BCRYPT_DEFAULT_COST') ? (int)PASSWORD_BCRYPT_DEFAULT_COST : 10;
+    $cost ??= bms_password_dummy_cost();
     return '$2y$' . sprintf('%02d', $cost) . '$' . BMS_PASSWORD_DUMMY_HASH_TAIL;
+}
+
+/** The bcrypt cost PHP gives a new password, which bms_password_dummy_hash() is checked at. */
+function bms_password_dummy_cost(): int
+{
+    return defined('PASSWORD_BCRYPT_DEFAULT_COST') ? (int)PASSWORD_BCRYPT_DEFAULT_COST : 10;
 }
 
 /**
  * Whether $password is the password $hash was made from. Every call does the
  * same work: an empty $hash, as for a username no active account has, is
- * checked against bms_password_dummy_hash() and never matches. A password
- * holding a NUL byte never matches, after the same check: bcrypt reads a
- * password only up to a NUL, so the text after one would otherwise be
- * ignored.
+ * checked against bms_password_dummy_hash() and never matches, and a wrong
+ * password for a hash checked in less time does the rest of that work
+ * (bms_password_failed_check_rest()). A password holding a NUL byte never
+ * matches, after the same check: bcrypt reads a password only up to a NUL,
+ * so the text after one would otherwise be ignored.
  */
 function bms_password_matches(string $password, string $hash): bool
 {
     $known = $hash !== '';
     $matches = password_verify($password, $known ? $hash : bms_password_dummy_hash());
+    if ($known && !$matches) {
+        bms_password_failed_check_rest($password, $hash);
+    }
     return $known && $matches && !str_contains($password, "\0");
+}
+
+/**
+ * The rest of a failed check of $password against $hash, so it takes as
+ * long as a check against bms_password_dummy_hash(): a wrong password then
+ * fails no faster than a username no account has, on every PHP version.
+ *
+ * An account keeps the hash it was given until its next sign-in stores a
+ * new one (bms_rehash_password_at_sign_in()), and a hash made at a lower
+ * bcrypt cost, as PHP made them before 8.4 raised the cost from 10 to 12,
+ * is checked in less time. For such a hash the password is also checked
+ * against the dummy hash at each cost from the hash's own up to the
+ * dummy's: bcrypt's work doubles with each step of cost, so those checks
+ * and the first add up to one at the dummy's cost. A hash of another kind
+ * is checked against the dummy hash once more, and one at the dummy's cost
+ * or above needs nothing.
+ */
+function bms_password_failed_check_rest(string $password, string $hash): void
+{
+    $target = bms_password_dummy_cost();
+    $info = password_get_info($hash);
+    if (($info['algoName'] ?? '') !== 'bcrypt') {
+        password_verify($password, bms_password_dummy_hash());
+        return;
+    }
+    for ($cost = max(4, (int)($info['options']['cost'] ?? $target)); $cost < $target; $cost++) {
+        password_verify($password, bms_password_dummy_hash($cost));
+    }
 }
 
 /**
