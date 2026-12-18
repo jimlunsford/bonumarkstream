@@ -248,6 +248,13 @@ function bms_start_secure_session(): void
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
+    // A page with a session goes out with PHP's nocache headers whatever
+    // session.cache_limiter the host sets, so neither a shared cache nor the
+    // browser keeps it. A page that sends headers of its own after this,
+    // such as no-store, private, still sends them.
+    if (!headers_sent()) {
+        session_cache_limiter('nocache');
+    }
     session_start();
 }
 
