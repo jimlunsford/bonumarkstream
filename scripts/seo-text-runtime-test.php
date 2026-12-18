@@ -546,7 +546,8 @@ bts_section('Approximate area never shows the place\'s name', static function ()
 
     // The previews follow: Local Places' place editor (assets/admin-places.js)
     // and the Stream Post editor's place picker (assets/local-places.js) show
-    // a place as Approximate area with the labels the post shows.
+    // a place as Approximate area, and as City only (Work 69), with the
+    // labels the post shows.
     $places = [
         ['name' => 'Hartley Family Clinic', 'region' => 'Indiana', 'country' => 'United States'],
         ['name' => 'Saint Brigid Recovery House', 'country' => 'Ireland'],
@@ -557,13 +558,27 @@ bts_section('Approximate area never shows the place\'s name', static function ()
         ['name' => 'Island Inn', 'region' => 'Ireland', 'country' => 'Ireland'],
     ];
     $places = array_map(static fn(array $place): array => array_merge(['area_label' => '', 'locality' => '', 'region' => '', 'country' => '', 'default_display_mode' => 'area'], $place), $places);
-    $expectedLabels = array_map(static fn(array $labels): array => ['mode' => 'area', 'primary' => $labels[0], 'secondary' => $labels[1]], [
-        ['Indiana', 'United States'], ['Ireland', ''], ['', ''], ['Medical District', 'Springfield, Illinois'], ['New York', 'New York'], ['Portland', 'United States'], ['Ireland', ''],
-    ]);
+    $expected = [
+        'area' => [['Indiana', 'United States'], ['Ireland', ''], ['', ''], ['Medical District', 'Springfield, Illinois'], ['New York', 'New York'], ['Portland', 'United States'], ['Ireland', '']],
+        'city' => [['Indiana', 'United States'], ['Ireland', ''], ['', ''], ['Springfield', 'Illinois'], ['New York', 'New York'], ['Portland', 'United States'], ['Ireland', '']],
+    ];
+    foreach ($expected as $mode => $labels) {
+        $expectedLabels = array_map(static fn(array $labels): array => ['mode' => $mode, 'primary' => $labels[0], 'secondary' => $labels[1]], $labels);
+        seo_text_place_previews($site, $places, $mode, $expectedLabels);
+    }
+});
+
+/**
+ * Local Places' preview and the Stream Post editor's place picker show each
+ * of $places in $mode with $expectedLabels, the labels the server gives it.
+ */
+function seo_text_place_previews(string $site, array $places, string $mode, array $expectedLabels): void
+{
+    $shown = ['area' => 'Approximate area', 'city' => 'City only'][$mode];
     $server = (array)bts_run($site, <<<'PHP'
         require_once __DIR__ . '/_bonumark_stream/app/places.php';
-        bts_out(array_map(static fn(array $place): array => bms_place_public_labels($place, 'area'), $arguments['places']));
-        PHP, ['places' => $places]);
+        bts_out(array_map(static fn(array $place): array => bms_place_public_labels($place, $arguments['mode']), $arguments['places']));
+        PHP, ['places' => $places, 'mode' => $mode]);
     $script = <<<'JS'
         const fs = require('fs');
         const vm = require('vm');
@@ -577,22 +592,22 @@ bts_section('Approximate area never shows the place\'s name', static function ()
         for (const [script, name] of [['admin-places.js', 'publicLabels'], ['local-places.js', 'labelsFor']]) {
           const context = {};
           vm.runInNewContext(read(input.assets + '/' + script, 'locationLine') + read(input.assets + '/' + script, name) + '\nthis.labels = ' + name + ';', context);
-          labels[script] = input.places.map((place) => { const shown = context.labels(place, 'area'); return { mode: shown.mode, primary: shown.primary, secondary: shown.secondary }; });
+          labels[script] = input.places.map((place) => { const shown = context.labels(place, input.mode); return { mode: shown.mode, primary: shown.primary, secondary: shown.secondary }; });
         }
         process.stdout.write(JSON.stringify(labels));
         JS;
     $previews = null;
     try {
-        $run = bts_capture(['node', '-e', $script], json_encode(['assets' => bts_site($site)['root'] . '/assets', 'places' => $places], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), 120);
+        $run = bts_capture(['node', '-e', $script], json_encode(['assets' => bts_site($site)['root'] . '/assets', 'places' => $places, 'mode' => $mode], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), 120);
         $previews = $run['status'] === 0 ? json_decode($run['stdout'], true) : trim($run['stderr']);
     } catch (RuntimeException $e) {
-        bts_skip('The place previews show a place as Approximate area as the post does', 'Node.js did not start: ' . $e->getMessage());
+        bts_skip('The place previews show a place as ' . $shown . ' as the post does', 'Node.js did not start: ' . $e->getMessage());
     }
     if ($previews !== null) {
         bts_check(is_array($previews) && $server === $expectedLabels && ($previews['admin-places.js'] ?? null) === $expectedLabels && ($previews['local-places.js'] ?? null) === $expectedLabels,
-            'Local Places\' preview and the Stream Post editor\'s place picker show each place as Approximate area as the post does, never by its name (server ' . bts_show(array_map(static fn(array $labels): string => $labels['primary'] . ' / ' . $labels['secondary'], $server)) . ', previews ' . bts_show($previews) . ')');
+            'Local Places\' preview and the Stream Post editor\'s place picker show each place as ' . $shown . ' as the post does, never by its name (server ' . bts_show(array_map(static fn(array $labels): string => $labels['primary'] . ' / ' . $labels['secondary'], $server)) . ', previews ' . bts_show($previews) . ')');
     }
-});
+}
 
 bts_site_stop($site);
 bts_finish('Text for titles, descriptions, and feeds from HTML test');

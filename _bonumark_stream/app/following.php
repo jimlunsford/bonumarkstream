@@ -178,7 +178,7 @@ function bms_activitypub_following_cached_rows(bool $includeDeleted = false, int
 
 function bms_activitypub_following_conversation(string $objectUri): array
 {
-    $objectUri = bms_activitypub_identifier_uri($objectUri, false);
+    $objectUri = bms_activitypub_stored_identifier_uri($objectUri, false);
     $rows = bms_activitypub_following_cached_rows(true, 500);
     $byUri = [];
     foreach ($rows as $row) {
@@ -243,7 +243,7 @@ function bms_activitypub_following_redirect_url(string $objectUri = ''): string
 {
     if ($objectUri !== '') {
         try {
-            $objectUri = bms_activitypub_identifier_uri($objectUri, false);
+            $objectUri = bms_activitypub_stored_identifier_uri($objectUri, false);
             return bms_url_path('following/conversation/?object=' . rawurlencode($objectUri));
         } catch (Throwable $e) {
         }
@@ -276,7 +276,7 @@ function bms_handle_activitypub_following_route(bool $conversation = false): voi
         try {
             bms_verify_csrf();
             $action = strtolower(trim((string)($_POST['following_action'] ?? '')));
-            $objectUri = bms_activitypub_identifier_uri((string)($_POST['object_uri'] ?? ''), false);
+            $objectUri = bms_activitypub_stored_identifier_uri((string)($_POST['object_uri'] ?? ''), false);
             if ($action === 'like' || $action === 'boost') {
                 $type = $action === 'like' ? 'Like' : 'Announce';
                 bms_activitypub_owner_interact($type, $objectUri);
@@ -301,7 +301,7 @@ function bms_handle_activitypub_following_route(bool $conversation = false): voi
     $conversationItems = [];
     if ($conversation) {
         try {
-            $objectUri = bms_activitypub_identifier_uri($objectUri, false);
+            $objectUri = bms_activitypub_stored_identifier_uri($objectUri, false);
             $conversationItems = bms_activitypub_following_conversation($objectUri);
             if ($conversationItems === []) {
                 http_response_code(404);
@@ -401,7 +401,7 @@ function bms_activitypub_post_reaction_presentation(array $rows): array
             continue;
         }
         try {
-            $actor = bms_activitypub_identifier_uri((string)($row['actor_uri'] ?? ''), false);
+            $actor = bms_activitypub_stored_identifier_uri((string)($row['actor_uri'] ?? ''), false);
         } catch (Throwable $e) {
             continue;
         }

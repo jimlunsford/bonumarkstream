@@ -244,40 +244,84 @@ function bms_activitypub_enforce_stage5_rate_limit(string $actorUri, string $typ
 }
 
 /**
- * The inbound limit on activities of every type, the six above included:
- * 120 in ten minutes from one actor, and 300 in ten minutes from one
- * network, whatever the actors (bms_client_network_key(): an IPv4 address,
- * or an IPv6 /64). Returns the hits taken, which the inbox gives back when
- * an activity stores no new receipt.
- *
- * @return list<int>
+ * The inbound limits on activities of every type, the six above included:
+ * 300 in ten minutes from one network, whatever the actors
+ * (bms_client_network_key(): an IPv4 address, or an IPv6 /64), and 120 in
+ * ten minutes from one actor; and 20,000 a day from one network
+ * (bms_activitypub_take_inbound_network_day_place()). The inbox takes the
+ * network's places before it fetches or stores any actor, and the actor's
+ * once the request has authenticated. Each returns the hit taken, which
+ * the inbox gives back when an activity stores no new receipt.
  */
-function bms_activitypub_enforce_inbound_limit(string $actorUri, string $clientAddress): array
+function bms_activitypub_enforce_inbound_network_limit(string $clientAddress): int
 {
-    $hits = [];
-    try {
-        foreach ([
-            ['activitypub_inbound_actor', bms_text_lower($actorUri), 120],
-            ['activitypub_inbound_network', bms_client_network_key($clientAddress), 300],
-        ] as [$bucket, $key, $limit]) {
-            $take = bms_throttle_take($bucket, [$key], $limit, 600, ['inclusive' => true]);
-            if (!$take['allowed']) {
-                throw new BmsActivityPubSecurityException('The remote actor has exceeded the inbound activity rate limit.', 429);
-            }
-            $hits[] = (int)$take['id'];
-        }
-    } catch (Throwable $e) {
-        foreach ($hits as $hit) {
-            bms_throttle_release_quietly($hit);
-        }
-        throw $e;
+    return bms_activitypub_take_inbound_place('activitypub_inbound_network', bms_client_network_key($clientAddress), 300);
+}
+
+/** The inbound limit per actor: see bms_activitypub_enforce_inbound_network_limit(). */
+function bms_activitypub_enforce_inbound_actor_limit(string $actorUri): int
+{
+    return bms_activitypub_take_inbound_place('activitypub_inbound_actor', bms_text_lower($actorUri), 120);
+}
+
+/**
+ * The inbound limit on activities a day: 20,000 of every type from one
+ * network (an IPv4 address or an IPv6 /64), whatever the actors, those
+ * the site knows included. The inbox takes its place with the network's
+ * place under its limit per ten minutes, before it fetches or stores
+ * anything, and gives it back when an activity stores no new receipt.
+ * Past the limit the request gets 429, which servers retry later. The
+ * places are kept in the shared rate limit store.
+ *
+ * @return int The place's hit.
+ */
+function bms_activitypub_take_inbound_network_day_place(string $clientAddress): int
+{
+    $take = bms_throttle_take('activitypub_inbound_network_day', [bms_client_network_key($clientAddress)], 20000, 86400, ['inclusive' => true]);
+    if (!$take['allowed']) {
+        throw new BmsActivityPubSecurityException('Too many activities from this network today. Try again later.', 429);
     }
-    return $hits;
+    return (int)$take['id'];
+}
+
+function bms_activitypub_take_inbound_place(string $bucket, string $key, int $limit): int
+{
+    $take = bms_throttle_take($bucket, [$key], $limit, 600, ['inclusive' => true]);
+    if (!$take['allowed']) {
+        throw new BmsActivityPubSecurityException('The remote actor has exceeded the inbound activity rate limit.', 429);
+    }
+    return (int)$take['id'];
 }
 
 function bms_activitypub_note_actor(array $note): string
 {
     return bms_activitypub_actor_reference($note['attributedTo'] ?? $note['actor'] ?? null);
+}
+
+/**
+ * The most bytes a remote reply keeps of its HTML once cleaned: 64 KiB, as
+ * much as its content may have before.
+ */
+function bms_activitypub_reply_html_max_bytes(): int
+{
+    return 65536;
+}
+
+/**
+ * $note's content as a remote reply keeps it: cleaned
+ * (bms_activitypub_sanitize_remote_html()), and refused with 413 when its
+ * cleaned HTML is larger than a reply keeps, as content larger than that
+ * is before.
+ *
+ * @return array{html:string,text:string}
+ */
+function bms_activitypub_reply_content(array $note): array
+{
+    $content = bms_activitypub_sanitize_remote_html(is_string($note['content'] ?? null) ? (string)$note['content'] : '');
+    if (strlen((string)$content['html']) > bms_activitypub_reply_html_max_bytes()) {
+        throw new BmsActivityPubSecurityException('The remote Note content is too large.', 413);
+    }
+    return $content;
 }
 
 function bms_activitypub_process_reply_create(array $activity, array $remoteActor, int $receiptId): string
@@ -306,7 +350,7 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
     }
     $local = $target['local'];
     $retired = !empty($local['deleted_at']);
-    $content = bms_activitypub_sanitize_remote_html(is_string($note['content'] ?? null) ? (string)$note['content'] : '');
+    $content = bms_activitypub_reply_content($note);
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
     $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_remote_replies') . ' (remote_actor_id, actor_uri, remote_object_uri, create_activity_uri, last_activity_uri, created_receipt_id, last_receipt_id, target_post_id, target_publication_generation, target_object_uri, parent_reply_id, in_reply_to_uri, content_html, content_text, content_hash, moderation_state, lifecycle_state, remote_published_at, remote_updated_at, deleted_at, moderated_at, moderator_user_id, created_at, updated_at) VALUES (:remote_actor_id, :actor_uri, :remote_object_uri, :create_activity_uri, :last_activity_uri, :created_receipt_id, :last_receipt_id, :target_post_id, :target_generation, :target_object_uri, :parent_reply_id, :in_reply_to_uri, :content_html, :content_text, :content_hash, :moderation_state, :lifecycle_state, :remote_published_at, :remote_updated_at, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
     $stmt->execute([
@@ -347,11 +391,12 @@ function bms_activitypub_process_reply_update(array $activity, int $receiptId): 
     if (isset($note['inReplyTo']) && !hash_equals((string)$reply['in_reply_to_uri'], bms_activitypub_identifier_uri(bms_activitypub_target_object_id($note['inReplyTo']), false))) {
         throw new BmsActivityPubSecurityException('A remote reply cannot change its parent or publication generation.', 400);
     }
-    $content = bms_activitypub_sanitize_remote_html(is_string($note['content'] ?? null) ? (string)$note['content'] : '');
+    $content = bms_activitypub_reply_content($note);
     $hash = hash('sha256', (string)$content['html']);
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, content_html = :content_html, content_text = :content_text, content_hash = :content_hash, remote_updated_at = :remote_updated_at, updated_at = UTC_TIMESTAMP() WHERE id = :id');
     $stmt->execute(['activity_uri' => $activityUri, 'receipt_id' => $receiptId, 'content_html' => (string)$content['html'], 'content_text' => (string)$content['text'], 'content_hash' => $hash, 'remote_updated_at' => bms_activitypub_remote_datetime($note['updated'] ?? null), 'id' => (int)$reply['id']]);
+    bms_activitypub_clear_receipt_json((int)$reply['last_receipt_id'], $receiptId);
     return hash_equals((string)$reply['content_hash'], $hash) ? 'reply_update_unchanged' : 'reply_updated';
 }
 
@@ -371,6 +416,7 @@ function bms_activitypub_process_reply_delete(array $activity, int $receiptId): 
     }
     $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET lifecycle_state = 'deleted', last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, deleted_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id");
     $stmt->execute(['activity_uri' => bms_activitypub_identifier_uri((string)$activity['id'], true), 'receipt_id' => $receiptId, 'id' => (int)$reply['id']]);
+    bms_activitypub_clear_receipt_json((int)$reply['last_receipt_id'], $receiptId);
     return 'reply_deleted';
 }
 
@@ -484,14 +530,42 @@ function bms_activitypub_moderate_remote_reply(int $replyId, string $action, int
     return $state;
 }
 
+/** A blocked actor keeps its row, with its stored profile cleared. */
+function bms_activitypub_clear_remote_actor_profile(string $actorUri): void
+{
+    bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET document_json = '{}', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND CAST(document_json AS BINARY) <> CAST('{}' AS BINARY)")->execute(['actor_uri' => $actorUri]);
+}
+
+/**
+ * The actor id a block by the owner names. An id longer than 500 bytes is
+ * one an earlier version stored, so it is taken only for an actor the site
+ * has a row for, and spelled as that row has it: a block never stores a new
+ * identifier longer than 500 bytes.
+ */
+function bms_activitypub_block_target_actor_uri(string $actorUri): string
+{
+    $actorUri = bms_activitypub_stored_identifier_uri($actorUri, false);
+    if (strlen($actorUri) <= bms_activitypub_identifier_max_bytes()) {
+        return $actorUri;
+    }
+    $known = bms_db()->prepare('SELECT actor_uri FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
+    $known->execute(['actor_uri' => $actorUri]);
+    $stored = $known->fetchColumn();
+    if ($stored === false) {
+        throw new BmsActivityPubSecurityException('The ActivityPub identifier is invalid.', 400);
+    }
+    return (string)$stored;
+}
+
 function bms_activitypub_block_actor(string $actorUri, string $reason = ''): void
 {
-    $actorUri = bms_activitypub_identifier_uri($actorUri, false);
+    $actorUri = bms_activitypub_block_target_actor_uri($actorUri);
     $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_blocks') . ' (block_type, block_value, reason, created_at, updated_at) VALUES (:block_type, :block_value, :reason, UTC_TIMESTAMP(), UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE reason = VALUES(reason), updated_at = UTC_TIMESTAMP()');
     $stmt->execute(['block_type' => 'actor', 'block_value' => $actorUri, 'reason' => bms_activitypub_remote_plain_text($reason, 255)]);
     bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $actorUri]);
     bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'blocked', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'active'")->execute(['actor_uri' => $actorUri]);
     bms_db()->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'blocked', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'blocked'")->execute(['actor_uri' => $actorUri]);
+    bms_activitypub_clear_remote_actor_profile($actorUri);
     if (bms_database_table_exists(bms_db(), bms_table('activitypub_remote_objects'))) {
         bms_db()->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = UTC_TIMESTAMP(), last_error = 'Actor blocked locally.', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['actor_uri' => $actorUri]);
         bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'blocked', content_html = '', content_text = '', metadata_json = '{}', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $actorUri]);
@@ -501,7 +575,7 @@ function bms_activitypub_block_actor(string $actorUri, string $reason = ''): voi
 
 function bms_activitypub_block_domain_for_actor(string $actorUri, string $reason = ''): string
 {
-    $actorUri = bms_activitypub_identifier_uri($actorUri, false);
+    $actorUri = bms_activitypub_block_target_actor_uri($actorUri);
     $domain = bms_activitypub_actor_domain($actorUri);
     if ($domain === '') {
         throw new InvalidArgumentException('The remote actor domain is invalid.');
@@ -515,6 +589,7 @@ function bms_activitypub_block_domain_for_actor(string $actorUri, string $reason
             bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $candidate]);
             bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'blocked', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'active'")->execute(['actor_uri' => $candidate]);
             bms_db()->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'blocked', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'blocked'")->execute(['actor_uri' => $candidate]);
+            bms_activitypub_clear_remote_actor_profile($candidate);
             if (bms_database_table_exists(bms_db(), bms_table('activitypub_remote_objects'))) {
                 bms_db()->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = UTC_TIMESTAMP(), last_error = 'Domain blocked locally.', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['actor_uri' => $candidate]);
                 bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'blocked', content_html = '', content_text = '', metadata_json = '{}', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $candidate]);
@@ -550,9 +625,21 @@ function bms_activitypub_cancel_blocked_owner_deliveries(string $actorUri, strin
     }
 }
 
-/** Public presentation requires explicit public addressing on the Note itself. */
-function bms_activitypub_note_is_public(array $note): bool
+/** The addresses that make a Note public, in its to, cc or audience. */
+function bms_activitypub_public_addresses(): array
 {
+    return ['https://www.w3.org/ns/activitystreams#Public', 'as:Public', 'Public'];
+}
+
+/**
+ * The public addresses in a Note's to, cc and audience, by field: all that
+ * bms_activitypub_note_is_public() reads of it.
+ *
+ * @return array<string,list<string>>
+ */
+function bms_activitypub_note_public_addressing(array $note): array
+{
+    $addressing = [];
     foreach (['to', 'cc', 'audience'] as $field) {
         $values = $note[$field] ?? [];
         if (!is_array($values) || !array_is_list($values)) {
@@ -560,12 +647,18 @@ function bms_activitypub_note_is_public(array $note): bool
         }
         foreach ($values as $value) {
             $id = is_string($value) ? $value : (is_array($value) ? ($value['id'] ?? '') : '');
-            if (in_array($id, ['https://www.w3.org/ns/activitystreams#Public', 'as:Public', 'Public'], true)) {
-                return true;
+            if (in_array($id, bms_activitypub_public_addresses(), true)) {
+                $addressing[$field][] = $id;
             }
         }
     }
-    return false;
+    return $addressing;
+}
+
+/** Public presentation requires explicit public addressing on the Note itself. */
+function bms_activitypub_note_is_public(array $note): bool
+{
+    return bms_activitypub_note_public_addressing($note) !== [];
 }
 
 /** One eligibility path for public reply lists and aggregate counts. */

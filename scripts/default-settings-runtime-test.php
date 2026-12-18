@@ -10,7 +10,9 @@
  *   site with only the migrations run holds;
  * - config.php holds bms_default_config(), with the values entered in the
  *   installer, a random security_salt and the database details;
- * - each setting reads what was stored.
+ * - each setting reads what was stored;
+ * - no setting named version: fresh_install_baseline names the version
+ *   that installed the site.
  *
  * bms_db_insert_initial_data(), which tests use to set up a site, stores the
  * same settings as the installer. scripts/default-settings-test.php checks
@@ -114,7 +116,7 @@ bts_section('A site installed by its installer', static function () use ($source
         foreach (bms_default_settings() as $key => $value) {
             $reads[$key] = (string)bms_setting_or_config($key);
         }
-        bts_out(['initial' => $initial, 'site' => $site, 'config' => $config, 'defaults' => bms_default_config(), 'settings' => bms_default_settings(), 'reads' => $reads]);
+        bts_out(['initial' => $initial, 'site' => $site, 'config' => $config, 'defaults' => bms_default_config(), 'settings' => bms_default_settings(), 'reads' => $reads, 'version' => bms_version()]);
         PHP, ['site' => DS_SITE, 'owner' => DS_OWNER]);
 
     $expected = array_merge($migrationRows, $data['initial']);
@@ -126,6 +128,10 @@ bts_section('A site installed by its installer', static function () use ($source
     bts_check($entered === ['author_name' => DS_OWNER['display_name'], 'mail_from_email' => DS_OWNER['email'], 'mail_from_name' => DS_SITE['site_name'],
         'site_admin_email' => DS_OWNER['email'], 'site_name' => DS_SITE['site_name'], 'site_tagline' => DS_SITE['site_tagline'], 'timezone' => DS_SITE['timezone']],
         'The settings hold the values entered in the installer');
+    // Work 69: no version setting, which nothing reads and an upgrade never changed (migration 0044 removes it).
+    $baseline = array_intersect_key($installed, array_flip(['fresh_install_baseline', 'version']));
+    bts_check($baseline === ['fresh_install_baseline' => $data['version']],
+        'The settings hold no version setting, and fresh_install_baseline names the version that installed the site (' . bts_show($baseline) . ')');
     // Work 63: the installer offers the default tagline, and PACKAGE.json names the same one.
     $offered = preg_match('/<input [^>]*name="site_tagline" value="([^"]*)"/', $setupForm, $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : null;
     $packageTagline = json_decode((string)@file_get_contents($source . '/_bonumark_stream/PACKAGE.json'), true)['tagline'] ?? null;

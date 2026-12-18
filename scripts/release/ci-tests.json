@@ -399,6 +399,27 @@
       ]
     },
     {
+      "name": "Run ActivityPub remote actors test",
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 8, "php85-mysql": 8},
+      "run": [
+        "php scripts/activitypub-remote-actors-test.php"
+      ]
+    },
+    {
+      "name": "Run ActivityPub stored identifiers test",
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 8, "php85-mysql": 8},
+      "run": [
+        "php scripts/activitypub-stored-identifiers-test.php"
+      ]
+    },
+    {
+      "name": "Run ActivityPub inbox receipts test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 6},
+      "run": [
+        "php scripts/activitypub-inbox-receipts-test.php"
+      ]
+    },
+    {
       "name": "Run ActivityPub addresses and ids test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
@@ -680,6 +701,15 @@
       "run": [
         "node --check scripts/sign-in-lifetime-text-browser-test.cjs",
         "php scripts/sign-in-lifetime-text-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run install folder with a space browser regression",
+      "seconds": {"php81-mysql": 20, "php81-mariadb": 20, "php83-mysql": 20, "php83-mariadb": 20, "php84-mariadb": 20, "php85-mysql": 20},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/folder-with-space-browser-test.cjs",
+        "php scripts/folder-with-space-runtime-test.php"
       ]
     },
     {
@@ -1084,6 +1114,13 @@
       ]
     },
     {
+      "name": "Run migration 0044 upgrade test",
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "run": [
+        "php scripts/version-setting-upgrade-test.php"
+      ]
+    },
+    {
       "name": "Run entry points test on a fresh and an upgraded site",
       "seconds": {"php81-mysql": 37, "php81-mariadb": 29, "php83-mysql": 30, "php83-mariadb": 30, "php84-mariadb": 33, "php85-mysql": 31},
       "needs": ["earlier sources"],
@@ -1098,19 +1135,19 @@
       ]
     },
     {
-      "name": "Run upgrades from v0.8.3 and v0.8.7",
+      "name": "Run upgrades from v0.8.3 and v0.8.9",
       "seconds": {"php81-mysql": 80, "php81-mariadb": 64, "php83-mysql": 66, "php83-mariadb": 67, "php84-mariadb": 72, "php85-mysql": 68},
       "strict": false,
       "directory": "checkout",
       "run": [
         "# In the repository checkout, which upgrade-from.php needs. v0.8.3,",
-        "# the latest public release, and v0.8.7, the last delivered build,",
+        "# the latest public release, and v0.8.9, the last delivered build,",
         "# each rebuilt from its build commit and checked against BUILDS.json,",
         "# are installed in disposable sites and upgraded to a test package of",
         "# this commit, each with its own owner-run helper and, in another",
         "# site, its own Admin > Upgrade. The test package is bumped and built",
         "# in a disposable clone, never pushed or delivered, and removed.",
-        "php scripts/release/upgrade-from.php --path=both 0.8.3 0.8.7"
+        "php scripts/release/upgrade-from.php --path=both 0.8.3 0.8.9"
       ]
     },
     {
@@ -1341,7 +1378,7 @@
       "name": "Run upgrades from every public release to the release package",
       "seconds": {"php81-mysql": 213, "php81-mariadb": 182, "php83-mysql": 318, "php83-mariadb": 319, "php84-mariadb": 200, "php85-mysql": 258},
       "strict": true,
-      "instead of": ["Run upgrades from v0.8.3 and v0.8.7"],
+      "instead of": ["Run upgrades from v0.8.3 and v0.8.9"],
       "needs": ["release ZIPs"],
       "directory": "checkout",
       "run": [

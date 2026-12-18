@@ -91,6 +91,7 @@ function bms_activitypub_outbound_exception(BmsOutboundRequestException $e): Bms
         'curl' => ['Secure federation HTTP requires PHP cURL.', 503],
         'curl_version' => ['Secure federation HTTP requires PHP cURL built with libcurl 7.49 or later.', 503],
         'init' => ['The remote request could not be initialized.', 502],
+        'options' => ['This server\'s PHP cURL refused a setting secure federation HTTP needs' . ($reason !== '' ? ': ' . $reason : '') . '.', 503],
         'connected_address' => ['The connected address did not match the validated public destination.', 502],
         'redirect_limit' => ['The remote server exceeded the redirect limit.', 502],
         'redirect_location' => ['The remote redirect is invalid.', 502],

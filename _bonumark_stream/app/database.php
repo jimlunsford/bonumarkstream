@@ -942,7 +942,6 @@ function bms_initial_settings(array $site, array $admin): array
         ], JSON_UNESCAPED_SLASHES),
         // The version that installed the site.
         'fresh_install_baseline' => bms_version(),
-        'version' => bms_version(),
     ]);
 }
 

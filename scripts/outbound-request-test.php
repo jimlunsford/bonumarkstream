@@ -320,6 +320,7 @@ bts_section('Each refusal and failure reaches the fetcher\'s own message', stati
         'curl' => ['Safe link previews require the PHP cURL extension. Ask the host to enable cURL.', 'Safe remote media imports require the PHP cURL extension. Ask the host to enable cURL.', 'Secure federation HTTP requires PHP cURL.'],
         'curl_version' => ['Safe link previews require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.', 'Safe remote media imports require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.', 'Secure federation HTTP requires PHP cURL built with libcurl 7.49 or later.'],
         'init' => ['Could not start the preview request.', 'Could not initialize remote image download.', 'The remote request could not be initialized.'],
+        'options' => ['This server\'s PHP cURL refused a setting safe link previews need: An unknown option was passed in to libcurl. Ask the host to update cURL.', 'This server\'s PHP cURL refused a setting safe remote media imports need: An unknown option was passed in to libcurl. Ask the host to update cURL.', 'This server\'s PHP cURL refused a setting secure federation HTTP needs: An unknown option was passed in to libcurl.'],
         'connected_address' => ['Preview request connected to an unsafe address.', 'Remote image request connected to an unsafe address.', 'The connected address did not match the validated public destination.'],
         'transfer' => ['Preview request failed.', 'Remote image download failed: Timeout was reached.', 'The remote request failed within the transport limits. Timeout was reached.'],
         'too_large' => ['Preview request failed.', 'Remote image exceeds the import size limit.', 'The remote request failed within the transport limits.'],
@@ -327,7 +328,8 @@ bts_section('Each refusal and failure reaches the fetcher\'s own message', stati
     ];
     foreach ($messages as $reason => $expected) {
         foreach (array_keys($fetchers) as $index => $fetcher) {
-            [$transport, $resolver] = bor_network([new BmsOutboundRequestException($reason, $reason === 'transfer' ? 'Timeout was reached' : '')]);
+            $curlReason = ['transfer' => 'Timeout was reached', 'options' => 'An unknown option was passed in to libcurl'][$reason] ?? '';
+            [$transport, $resolver] = bor_network([new BmsOutboundRequestException($reason, $curlReason)]);
             $message = bor_attempt($fetchers[$fetcher], 'https://public.example/image.png', $transport, $resolver);
             bts_check($message === $expected[$index], $fetcher . ': ' . $reason . ' says ' . bts_show($message));
         }
@@ -412,6 +414,8 @@ bts_section('A cURL built with a libcurl older than 7.49 makes no request', stat
         $result['ActivityPub'] = $attempt(static fn() => bms_activitypub_http_request('https://public.example/actor', [], null, $resolver));
         $result['calls'] = $GLOBALS['curl_calls'];
         $result['row'] = function_exists('bms_outbound_curl_check_item') ? bms_outbound_curl_check_item() : null;
+        $result['requirement'] = function_exists('bms_outbound_curl_requirement') ? bms_outbound_curl_requirement() : null;
+        $result['importWarning'] = function_exists('bms_import_remote_media_curl_warning') ? bms_import_remote_media_curl_warning('WordPress') : null;
         $result['activitypubRows'] = function_exists('bms_activitypub_outbound_http_check_item') ? [bms_activitypub_outbound_http_check_item(false), bms_activitypub_outbound_http_check_item(true)] : null;
         echo json_encode($result);
         PHP);
@@ -444,6 +448,135 @@ bts_section('A cURL built with a libcurl older than 7.49 makes no request', stat
     ], 'System Check\'s ActivityPub outbound HTTP rows fail and say why: ' . bts_show($result['activitypubRows'] ?? null));
     $systemCheck = (string)file_get_contents($root . '/_bonumark_stream/app/functions-system-check.php');
     bts_check(str_contains($systemCheck, "if (bms_outbound_curl_state() !== 'missing') {\n        \$items[] = bms_outbound_curl_check_item();"), 'System Check lists the libcurl version row for a PHP that has cURL');
+    bts_check(($result['requirement'] ?? null) === 'built with libcurl 7.29.0, older than 7.49, so link previews and remote media are unavailable', 'The installer\'s requirements say the cURL is too old for link previews and remote media: ' . bts_show($result['requirement'] ?? null));
+    bts_check(($result['importWarning'] ?? null) === 'This server\'s PHP cURL is built with a libcurl older than 7.49. Remote WordPress media import will fail until the host updates cURL.', 'A WordPress import with remote images warns that the cURL is too old: ' . bts_show($result['importWarning'] ?? null));
+    bor_check_curl_lines_use_the_transport_check($root);
+});
+
+/**
+ * The installer's requirements and the WordPress importer's remote media
+ * line read the transport's own check, as System Check does, not whether
+ * PHP has cURL at all.
+ */
+function bor_check_curl_lines_use_the_transport_check(string $root): void
+{
+    $installer = (string)file_get_contents($root . '/install.php');
+    $importer = (string)file_get_contents($root . '/_bonumark_stream/app/importers/WordPressWxrImporter.php');
+    bts_check(str_contains($installer, '<li>PHP cURL: <?= htmlspecialchars(bms_outbound_curl_requirement(), ENT_QUOTES, \'UTF-8\') ?></li>') && !str_contains($installer, "function_exists('curl_init')"), 'The installer\'s requirements read the transport\'s own check');
+    bts_check(str_contains($importer, "bms_import_remote_media_curl_warning('WordPress')") && !str_contains($importer, "function_exists('curl_init')"), 'The WordPress importer\'s remote media line reads the transport\'s own check');
+}
+
+bts_section('A cURL that refuses one of a request\'s options makes no request', static function () use ($root): void {
+    // A PHP built against a libcurl that has CURLOPT_CONNECT_TO, running
+    // with an older one, defines the option but refuses it: cURL stops at
+    // it and leaves the options after it unset. The child stands in such a
+    // cURL in a PHP started without its ini files, with every constant
+    // outbound-request.php uses. Its curl_setopt_array() sets the options
+    // in order and refuses CURLOPT_CONNECT_TO, as cURL does, with libcurl's
+    // error 48. It also stands in a PHP without cURL.
+    preg_match_all('/\\bCURL(?:OPT|INFO|PROTO)_[A-Z_]+\\b/', (string)file_get_contents($root . '/_bonumark_stream/app/outbound-request.php'), $used);
+    $constants = array_values(array_unique($used[0]));
+    $child = bts_temp_file('refusing-curl', '.php');
+    file_put_contents($child, <<<'PHP'
+        <?php
+        declare(strict_types=1);
+        if (extension_loaded('curl')) {
+            echo json_encode(['builtIn' => true]);
+            exit;
+        }
+        [, $root, $constants, $mode] = $argv;
+        $GLOBALS['curl_names'] = [];
+        $GLOBALS['curl_calls'] = [];
+        $GLOBALS['curl_set'] = [];
+        $GLOBALS['curl_errno'] = 0;
+        if ($mode === 'refusing') {
+            foreach (json_decode($constants, true) as $index => $name) {
+                define($name, 1000 + $index);
+                $GLOBALS['curl_names'][1000 + $index] = $name;
+            }
+            function curl_init(?string $url = null): object { $GLOBALS['curl_calls'][] = __FUNCTION__; return new stdClass(); }
+            function curl_setopt_array(object $handle, array $options): bool
+            {
+                $GLOBALS['curl_calls'][] = __FUNCTION__;
+                foreach ($options as $option => $value) {
+                    if ($option === CURLOPT_CONNECT_TO) {
+                        $GLOBALS['curl_errno'] = 48;
+                        return false;
+                    }
+                    $GLOBALS['curl_set'][] = $GLOBALS['curl_names'][$option];
+                }
+                return true;
+            }
+            function curl_setopt(object $handle, int $option, mixed $value): bool { $GLOBALS['curl_calls'][] = __FUNCTION__; $GLOBALS['curl_set'][] = $GLOBALS['curl_names'][$option]; return true; }
+            function curl_exec(object $handle): bool { $GLOBALS['curl_calls'][] = __FUNCTION__; return false; }
+            function curl_getinfo(object $handle, ?int $option = null): mixed { $GLOBALS['curl_calls'][] = __FUNCTION__; return 0; }
+            function curl_errno(object $handle): int { $GLOBALS['curl_calls'][] = __FUNCTION__; return $GLOBALS['curl_errno']; }
+            function curl_error(object $handle): string { $GLOBALS['curl_calls'][] = __FUNCTION__; return $GLOBALS['curl_errno'] === 48 ? 'An unknown option was passed in to libcurl' : ''; }
+            function curl_strerror(int $code): string { return $code === 48 ? 'An unknown option was passed in to libcurl' : 'Unknown error'; }
+            function curl_version(): array { return ['version' => '7.48.0', 'version_number' => 0x073000]; }
+        }
+        define('BMS_STATELESS_PROTOCOL_REQUEST', true);
+        require $root . '/_bonumark_stream/app/functions.php';
+        require_once $root . '/_bonumark_stream/app/link-preview.php';
+        require_once $root . '/_bonumark_stream/app/import-media.php';
+        require_once $root . '/_bonumark_stream/app/activitypub.php';
+        $resolver = static fn(string $host): array => ['93.184.216.34'];
+        $attempt = static function (callable $fetch): string {
+            try {
+                $fetch();
+                return 'made';
+            } catch (BmsOutboundRequestException $e) {
+                return 'refused: ' . $e->reason() . ($e->curlReason() !== '' ? ' (' . $e->curlReason() . ')' : '');
+            } catch (RuntimeException $e) {
+                return $e->getMessage();
+            } catch (Throwable $e) {
+                return get_class($e) . ': ' . $e->getMessage();
+            }
+        };
+        $result = ['builtIn' => false, 'state' => bms_outbound_curl_state()];
+        if ($mode === 'refusing') {
+            $result['request'] = $attempt(static fn() => bms_outbound_request('https://public.example/', ['resolver' => $resolver]));
+            $result['set'] = $GLOBALS['curl_set'];
+            $result['link preview'] = $attempt(static fn() => bms_link_preview_fetch_html('https://public.example/', 262144, null, $resolver));
+            $result['remote media import'] = $attempt(static fn() => bms_import_download_remote_image('https://public.example/image.png', null, $resolver));
+            $result['ActivityPub'] = $attempt(static fn() => bms_activitypub_http_request('https://public.example/actor', ['method' => 'POST', 'body' => '{}'], null, $resolver));
+            $result['calls'] = array_values(array_unique($GLOBALS['curl_calls']));
+        }
+        $result['requirement'] = function_exists('bms_outbound_curl_requirement') ? bms_outbound_curl_requirement() : null;
+        $result['importWarning'] = function_exists('bms_import_remote_media_curl_warning') ? bms_import_remote_media_curl_warning('WordPress') : null;
+        echo json_encode($result);
+        PHP);
+    $run = bts_capture([PHP_BINARY, '-n', $child, $root, json_encode($constants), 'refusing'], null, 60);
+    $result = json_decode((string)$run['stdout'], true);
+    if (!bts_check(is_array($result), 'A PHP started without its ini files answers (' . trim($run['stdout'] . ' ' . $run['stderr']) . ')')) {
+        return;
+    }
+    if (($result['builtIn'] ?? false) === true) {
+        bts_skip('A cURL that refuses one of a request\'s options makes no request', 'cURL is built into this PHP');
+        return;
+    }
+    bts_check(($result['state'] ?? '') === 'ready' && in_array('CURLOPT_CONNECT_TO', $constants, true), 'The stand-in cURL defines CURLOPT_CONNECT_TO, so the transport takes it as ready');
+    bts_check(($result['request'] ?? '') === 'refused: options (An unknown option was passed in to libcurl)', 'An outbound request whose options cURL refuses is refused, with cURL\'s reason (' . ($result['request'] ?? '') . ')');
+    $set = (array)($result['set'] ?? []);
+    bts_check($set !== [] && !in_array('CURLOPT_PROXY', $set, true) && !in_array('CURLOPT_WRITEFUNCTION', $set, true), 'cURL took the options before CURLOPT_CONNECT_TO and none after it (' . implode(', ', $set) . ')');
+    foreach ([
+        'link preview' => 'This server\'s PHP cURL refused a setting safe link previews need: An unknown option was passed in to libcurl. Ask the host to update cURL.',
+        'remote media import' => 'This server\'s PHP cURL refused a setting safe remote media imports need: An unknown option was passed in to libcurl. Ask the host to update cURL.',
+        'ActivityPub' => 'This server\'s PHP cURL refused a setting secure federation HTTP needs: An unknown option was passed in to libcurl.',
+    ] as $fetcher => $expected) {
+        bts_check(($result[$fetcher] ?? '') === $expected, ucfirst($fetcher) . ' says why (' . ($result[$fetcher] ?? '') . ')');
+    }
+    bts_check(!in_array('curl_exec', (array)($result['calls'] ?? ['curl_exec']), true), 'No request is made: curl_exec() is never called (' . implode(', ', (array)($result['calls'] ?? [])) . ')');
+
+    $run = bts_capture([PHP_BINARY, '-n', $child, $root, json_encode($constants), 'missing'], null, 60);
+    $result = json_decode((string)$run['stdout'], true);
+    bts_check(is_array($result) && ($result['state'] ?? '') === 'missing', 'Without cURL, the transport says cURL is missing (' . trim($run['stdout'] . ' ' . $run['stderr']) . ')');
+    bts_check(($result['requirement'] ?? null) === 'optional feature unavailable', 'Without cURL, the installer\'s requirements say so, as before: ' . bts_show($result['requirement'] ?? null));
+    bts_check(($result['importWarning'] ?? null) === 'This server does not have the PHP cURL extension enabled. Remote WordPress media import will fail until cURL is enabled by the host.', 'Without cURL, a WordPress import with remote images warns, as before: ' . bts_show($result['importWarning'] ?? null));
+    if (function_exists('curl_init') && defined('CURLOPT_CONNECT_TO')) {
+        require_once $root . '/_bonumark_stream/app/import-media.php';
+        bts_check(bms_outbound_curl_requirement() === 'available for link previews and remote media' && bms_import_remote_media_curl_warning('WordPress') === '', 'With a ready cURL, the installer says it is available and an import gives no warning, as before');
+    }
 });
 
 bts_section('cURL against a loopback server', static function (): void {

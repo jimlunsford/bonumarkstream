@@ -56,8 +56,7 @@ function bms_remember_cookie_name(): string
 
 function bms_remember_cookie_path(): string
 {
-    $base = bms_base_path();
-    return $base !== '' ? rtrim($base, '/') . '/' : '/';
+    return bms_cookie_path(bms_base_path());
 }
 
 /**

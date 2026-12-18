@@ -29,7 +29,8 @@
  *
  * CHECKOUT is this repository unless another is named. PACKAGE_FOLDER and
  * TEST_TREE must be outside it, and TEST_TREE must not exist yet or be an
- * empty folder.
+ * empty folder. A build that fails leaves no folder behind: the tool
+ * removes PACKAGE_FOLDER if it made it.
  *
  * It prints the package's name, SHA-256, size and number of ZIP entries,
  * and how many files the package holds and the test tree adds. With
@@ -129,15 +130,28 @@ if ($testTree === $packageFolder || str_starts_with($testTree . '/', $packageFol
 if (file_exists($testTree) && (!is_dir($testTree) || array_diff(scandir($testTree) ?: [], ['.', '..']) !== [])) {
     bmr_fail('TEST_TREE ' . $testTree . ' already holds files. Name a new or empty folder.', 2);
 }
-if (!is_dir($packageFolder) && !mkdir($packageFolder, 0755, true)) {
-    bmr_fail('Could not create ' . $packageFolder . '.');
+// The first folder of PACKAGE_FOLDER's path that is not there yet. A build
+// that fails removes it, with the folders this run made in it, so it leaves
+// no folder behind; a folder that was there before stays.
+$madeFolder = '';
+for ($folder = $packageFolder; $folder !== '/' && !file_exists($folder); $folder = dirname($folder)) {
+    $madeFolder = $folder;
+}
+$failBuild = static function (string $message) use ($madeFolder): never {
+    if ($madeFolder !== '') {
+        bmr_remove_tree($madeFolder);
+    }
+    bmr_fail($message);
+};
+if (!is_dir($packageFolder) && !@mkdir($packageFolder, 0755, true)) {
+    $failBuild('Could not create ' . $packageFolder . '.');
 }
 
 // The package: build.sh builds the ZIP twice from the commit, and the two
 // must be identical. unzip extracts it as an owner would, with its modes.
 $built = bmr_build($tree, $commit, $packageFolder, $fetch);
 if (!$built['ok']) {
-    bmr_fail("build.sh could not build " . $commit . ":\n" . $built['error']);
+    $failBuild("build.sh could not build " . $commit . ":\n" . $built['error']);
 }
 $zip = new ZipArchive();
 if ($zip->open($built['zip']) !== true) {

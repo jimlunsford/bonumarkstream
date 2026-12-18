@@ -77,6 +77,7 @@ function bms_link_preview_fetch_html(string $url, int $limit = 262144, ?callable
                 'curl' => 'Safe link previews require the PHP cURL extension. Ask the host to enable cURL.',
                 'curl_version' => 'Safe link previews require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.',
                 'init' => 'Could not start the preview request.',
+                'options' => 'This server\'s PHP cURL refused a setting safe link previews need' . ($e->curlReason() !== '' ? ': ' . $e->curlReason() : '') . '. Ask the host to update cURL.',
                 'connected_address' => 'Preview request connected to an unsafe address.',
                 default => 'Preview request failed.',
             }, 0, $e);

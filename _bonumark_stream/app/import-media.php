@@ -9,6 +9,23 @@ function bms_import_remote_image_max_bytes(): int
 }
 
 /**
+ * The warning an import of $source with remote images gives when this
+ * server's PHP cURL cannot fetch them, by the transport's own check
+ * (bms_outbound_curl_state()); '' when it can.
+ */
+function bms_import_remote_media_curl_warning(string $source): string
+{
+    $state = bms_outbound_curl_state();
+    if ($state === 'missing') {
+        return 'This server does not have the PHP cURL extension enabled. Remote ' . $source . ' media import will fail until cURL is enabled by the host.';
+    }
+    if ($state === 'old') {
+        return 'This server\'s PHP cURL is built with a libcurl older than 7.49. Remote ' . $source . ' media import will fail until the host updates cURL.';
+    }
+    return '';
+}
+
+/**
  * The remote images of $body, as an import with Import media into Media
  * copies them (bms_import_apply_media_policy_to_body()): an address without
  * angle brackets can hold spaces, as an image's address can.
@@ -110,6 +127,7 @@ function bms_import_download_remote_image(string $url, ?callable $transport = nu
             'curl' => 'Safe remote media imports require the PHP cURL extension. Ask the host to enable cURL.',
             'curl_version' => 'Safe remote media imports require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.',
             'init' => 'Could not initialize remote image download.',
+            'options' => 'This server\'s PHP cURL refused a setting safe remote media imports need' . ($reason !== '' ? ': ' . $reason : '') . '. Ask the host to update cURL.',
             'connected_address' => 'Remote image request connected to an unsafe address.',
             'too_large' => 'Remote image exceeds the import size limit.',
             default => $reason !== '' ? 'Remote image download failed: ' . $reason . '.' : 'Remote image download failed.',

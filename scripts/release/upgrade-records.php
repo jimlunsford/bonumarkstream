@@ -48,6 +48,8 @@ function bmu_setting_after_upgrade(string $key, string $value): ?string
         // Migration 0035 moves the PWA colours off their old defaults, and keeps any other.
         'pwa_theme_color' => strtolower($value) === '#111827' ? '#000000' : $value,
         'pwa_background_color' => strtolower($value) === '#0f172a' ? '#000000' : $value,
+        // Migration 0044 removes it: the version that installed the site, which nothing read.
+        'version' => null,
         default => $value,
     };
 }

@@ -906,10 +906,10 @@ function bts_site_start(array $options = []): string
         throw new InvalidArgumentException('A site id is s and 8 hex digits, not already in use.');
     }
     $source = rtrim((string)($options['source'] ?? dirname(__DIR__, 2)), '/');
-    // The folder the site is installed in, such as /blog; '' for the root.
+    // The folder the site is installed in, such as /blog or /my blog; '' for the root.
     $path = (string)($options['path'] ?? '');
-    if ($path !== '' && preg_match('#^/[a-z0-9-]+$#D', $path) !== 1) {
-        throw new InvalidArgumentException('A site folder is one name after a slash, such as /blog.');
+    if ($path !== '' && preg_match('#^/[a-z0-9-]+(?: [a-z0-9-]+)*$#D', $path) !== 1) {
+        throw new InvalidArgumentException('A site folder is one name after a slash, such as /blog or /my blog.');
     }
     // A site at a fixed place, with the id and the address a tour gives it,
     // gets a fixed folder too: in the system's temporary folder, not the
@@ -930,14 +930,17 @@ function bts_site_start(array $options = []): string
         }
     }
     $address = (string)($options['address'] ?? bts_free_address());
-    $base = 'http://' . $address . $path;
+    // Requests send the folder as a browser does, a space as %20. The
+    // configuration holds the folder and the site's address as the installer
+    // stores them, from the server's decoded script path, with the space.
+    $base = 'http://' . $address . str_replace(' ', '%20', $path);
     $site = ['id' => $id, 'source' => $source, 'root' => $root, 'docroot' => $docroot, 'path' => $path, 'prefix' => $prefix, 'address' => $address, 'origin' => 'http://' . $address, 'base' => $base, 'process' => null];
     $GLOBALS['bts_sites'][$id] = $site;
 
     if (($options['install'] ?? true) !== false) {
         $config = array_merge([
             'site_name' => 'Disposable Test Site', 'site_tagline' => 'Disposable', 'site_admin_email' => 'owner@example.test',
-            'timezone' => (string)($options['timezone'] ?? 'UTC'), 'base_url' => $base, 'base_path' => $path, 'security_salt' => bin2hex(random_bytes(24)),
+            'timezone' => (string)($options['timezone'] ?? 'UTC'), 'base_url' => 'http://' . $address . $path, 'base_path' => $path, 'security_salt' => bin2hex(random_bytes(24)),
             'scheduled_tasks_public_traffic_enabled' => '0', 'scheduled_tasks_heartbeat_enabled' => '0',
             'activitypub_enabled' => '0', 'pwa_enabled' => '0', 'mail_transport' => 'disabled', 'remote_media_import_enabled' => '0',
         ], (array)($options['config'] ?? []));
@@ -953,8 +956,10 @@ function bts_site_start(array $options = []): string
             bms_database_require_supported($pdo);
             bms_install_schema($pdo, $prefix);
             $insert = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+            // The installer stores neither of these: migrations 0029 and 0044
+            // remove them.
             foreach (bms_config() as $key => $value) {
-                if (is_string($value) && $key !== 'mail_sendmail_path') {
+                if (is_string($value) && $key !== 'mail_sendmail_path' && $key !== 'version') {
                     $insert->execute([$key, $value]);
                 }
             }

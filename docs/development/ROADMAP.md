@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-16.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-17.
 
 ## How To Use This File
 
@@ -28,14 +28,22 @@ As of 2026-12-17:
 - **Latest delivered build:** v0.8.9 (`852b361`), a development build, delivered 2026-12-17. Not a public release. It packages Works 67 and 68.
 - **`main`:** `VERSION` reads 0.8.9.
 - **Next build number:** 0.8.10.
-- **Active Work:** none. v0.8.9 is built and delivered. Next: the area-by-area reviews: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean. A public release is the owner's call.
+- **Active Work:** none. Work 69 fixed the backlog decided for 0.8.10. Next: the area-by-area reviews: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, Accounts and Sessions first. When to build 0.8.10, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
-**Version:** 0.8.9, delivered as a development build on 2026-12-17 (see [`BUILDS.json`](../../BUILDS.json)). Whether it becomes a public release is the owner's decision.
+**Version:** 0.8.10, not built yet. When to build it is the owner's call. v0.8.9 was delivered as a development build on 2026-12-17 (see [`BUILDS.json`](../../BUILDS.json)); whether a build becomes a public release is the owner's decision.
 
-**Scope:** Works 67 and 68, merged since v0.8.8 (see Done Since v0.8.8). v0.8.8 packaged everything merged since v0.8.7, plus every remaining code-health audit item, as the owner decided on 2026-12-06 and confirmed on 2026-12-07 (see the Decision Log).
+**Scope:** Work 69, merged since v0.8.9 (see Done Since v0.8.9).
+
+### Done Since v0.8.9
+
+These ship in v0.8.10.
+
+| Work | PR | What |
+|---|---|---|
+| 69 | [#123](https://github.com/jimlunsford/bonumarkstream/pull/123) | The backlog decided for 0.8.10: with ActivityPub on, the inbox keeps of a remote actor's profile only what the site uses, at most 16 KiB, and of each activity only what it reads later; it checks the limit of 300 activities in 10 minutes from one network before it fetches or stores anything, and takes at most 5,000 new actors and 1,000 new replies a day from one network; a new scheduled task removes a remote actor nothing refers to, 30 days after it was last fetched, and the scheduled tasks bring what earlier versions kept down to the same rules; a site in a folder whose name has a space can be signed in to, as its cookies now have the folder's path as a browser sends it; a request PHP's cURL cannot set up is not made, and the installer and the WordPress importer say when PHP's cURL is too old; Markdown Folders leaves out a file whose slug a scheduled post has, and names that post; the place previews show a City only place as the post does; the installer no longer stores the unused setting `version`, and migration 0044 removes it; every pull request's upgrade test upgrades from v0.8.3 and v0.8.9; a test tree whose build fails leaves no folder behind; two tests that failed now and then no longer do |
 
 ### Done Since v0.8.8
 
@@ -111,7 +119,8 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 4. **The build, 0.8.8.** Done: delivered on 2026-12-15 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 5. **The backlog decided for 0.8.9.** Done, in Work 68.
 6. **The build, 0.8.9.** Done: delivered on 2026-12-17 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
-7. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done.
+7. **The backlog decided for 0.8.10.** Done, in Work 69. When to build 0.8.10, right after it or after the first area's review, is the owner's call.
+8. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 

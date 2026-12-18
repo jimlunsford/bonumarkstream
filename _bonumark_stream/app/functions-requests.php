@@ -129,8 +129,21 @@ function bms_is_https_from(string $https, string $forwardedProto, string $remote
 
 function bms_session_cookie_path(): string
 {
-    $base = bms_base_path();
-    return $base !== '' ? rtrim($base, '/') . '/' : '/';
+    return bms_cookie_path(bms_base_path());
+}
+
+/**
+ * The path of a cookie for the install's folder $base: the folder as a
+ * browser sends it in its requests, which is what a browser matches a
+ * cookie's path against. A browser sends a space as %20, and so each byte
+ * of the WHATWG URL standard's path percent-encode set: controls, space,
+ * the quotation mark, #, <, >, ?, `, {, } and every byte outside ASCII. A
+ * folder of other characters is its own path, so /blog stays /blog/.
+ */
+function bms_cookie_path(string $base): string
+{
+    $path = $base !== '' ? rtrim($base, '/') . '/' : '/';
+    return (string)preg_replace_callback('/[\x00-\x20"#<>?`{}\x7f-\xff]/', static fn(array $byte): string => sprintf('%%%02X', ord($byte[0])), $path);
 }
 
 function bms_session_cookie_name(): string

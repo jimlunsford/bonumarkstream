@@ -115,24 +115,26 @@ bts_section('The records the upgrade check compares', static function (): void {
         urt_setting($site, 'pwa_theme_color', '#111827');
         urt_setting($site, 'pwa_background_color', '#0F172A');
         urt_setting($site, 'mail_sendmail_path', '/usr/sbin/sendmail');
+        urt_setting($site, 'version', '0.8.3');
         foreach (BMU_RUNNING_SETTINGS as $key) {
             urt_setting($site, $key, 'before');
         }
         $before = bmu_records($site);
-        // What migrations 0029 and 0035 do, and the site as it runs.
+        // What migrations 0029, 0035 and 0044 do, and the site as it runs.
         urt_setting($site, 'pwa_theme_color', '#000000');
         urt_setting($site, 'pwa_background_color', '#000000');
         urt_setting($site, 'mail_sendmail_path', null);
+        urt_setting($site, 'version', null);
         foreach (BMU_RUNNING_SETTINGS as $key) {
             urt_setting($site, $key, 'after');
         }
         $after = bmu_records($site);
         $changes = bmu_records_changes($before, $after);
-        bts_check($changes === [], 'Migration 0035 moving the PWA colours off their old defaults, migration 0029 removing mail_sendmail_path, and the site rewriting '
+        bts_check($changes === [], 'Migration 0035 moving the PWA colours off their old defaults, migrations 0029 and 0044 removing mail_sendmail_path and version, and the site rewriting '
             . implode(', ', BMU_RUNNING_SETTINGS) . ' are not named' . ($changes === [] ? '' : ":\n    " . implode("\n    ", $changes)));
         $onPurpose = bmu_settings_changed_on_purpose($before, $after);
         sort($onPurpose);
-        bts_check($onPurpose === ['mail_sendmail_path', 'pwa_background_color', 'pwa_theme_color'],
+        bts_check($onPurpose === ['mail_sendmail_path', 'pwa_background_color', 'pwa_theme_color', 'version'],
             'The check reports the settings the migrations changed on purpose: ' . implode(', ', $onPurpose));
 
         // A PWA colour moved off a value the owner chose, or to another colour, is named.
