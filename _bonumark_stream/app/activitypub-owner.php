@@ -543,11 +543,11 @@ function bms_activitypub_remote_note_data(array $note, string $actorUri): array
     }
     // Only supported, safe attachments can make an otherwise textless Note usable.
     // Keep the shared sanitizer's strict default for text-only inbound replies.
+    // A cached note keeps what a remote reply keeps: at most 64 KiB of HTML
+    // once cleaned, else 413, wherever it is cached, the owner's own fetch
+    // included.
     $media = bms_activitypub_remote_media_items($note['attachment'] ?? []);
-    $content = bms_activitypub_sanitize_remote_html(
-        is_string($note['content'] ?? null) ? (string)$note['content'] : '',
-        $media !== []
-    );
+    $content = bms_activitypub_remote_note_content($note, $media !== []);
     $humanUrl = bms_activitypub_remote_link_url(is_string($note['url'] ?? null) ? (string)$note['url'] : $objectUri);
     $metadata = [
         'inReplyTo' => is_string($note['inReplyTo'] ?? null) ? bms_activitypub_remote_link_url((string)$note['inReplyTo']) : '',
