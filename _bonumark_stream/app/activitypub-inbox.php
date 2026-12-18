@@ -24,11 +24,16 @@ function bms_activitypub_identifier_max_bytes(): int
     return 500;
 }
 
-function bms_activitypub_identifier_uri(string $value, bool $allowFragment = true): string
+/**
+ * $value as an ActivityPub identifier: an https address with a host and no
+ * user name or password, at most $maxBytes long, or, when $maxBytes is 0, as
+ * long as the inbox keeps one.
+ */
+function bms_activitypub_identifier_uri(string $value, bool $allowFragment = true, int $maxBytes = 0): string
 {
     $value = trim($value);
     $parts = parse_url($value);
-    if ($value === '' || strlen($value) > bms_activitypub_identifier_max_bytes() || preg_match('/[\x00-\x20\x7f]/', $value) === 1
+    if ($value === '' || strlen($value) > ($maxBytes > 0 ? $maxBytes : bms_activitypub_identifier_max_bytes()) || preg_match('/[\x00-\x20\x7f]/', $value) === 1
         || !is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
         || trim((string)($parts['host'] ?? '')) === '' || isset($parts['user']) || isset($parts['pass'])
         || (!$allowFragment && isset($parts['fragment']))) {
@@ -57,6 +62,7 @@ function bms_activitypub_public_key_from_document(array $document, string $actor
     if (!is_array($keys)) {
         $keys = [];
     }
+    $passedOver = false;
     foreach ($keys as $candidate) {
         if (!is_array($candidate)) {
             continue;
@@ -64,8 +70,15 @@ function bms_activitypub_public_key_from_document(array $document, string $actor
         if (!is_string($candidate['id'] ?? null) || !is_string($candidate['owner'] ?? null) || !is_string($candidate['publicKeyPem'] ?? null)) {
             continue;
         }
-        $keyId = bms_activitypub_identifier_uri((string)($candidate['id'] ?? ''), true);
-        $owner = bms_activitypub_identifier_uri((string)($candidate['owner'] ?? ''), false);
+        // An entry's addresses may be up to 2,048 bytes, as those of an entry
+        // the site can't use may be. One longer than the inbox keeps is passed
+        // over, and a later entry may still be the key.
+        $keyId = bms_activitypub_identifier_uri((string)($candidate['id'] ?? ''), true, 2048);
+        $owner = bms_activitypub_identifier_uri((string)($candidate['owner'] ?? ''), false, 2048);
+        if (strlen($keyId) > bms_activitypub_identifier_max_bytes() || strlen($owner) > bms_activitypub_identifier_max_bytes()) {
+            $passedOver = true;
+            continue;
+        }
         $pem = trim((string)($candidate['publicKeyPem'] ?? ''));
         if (!hash_equals($actorUri, $owner) || $pem === '') {
             continue;
@@ -78,6 +91,10 @@ function bms_activitypub_public_key_from_document(array $document, string $actor
         }
         // The key as OpenSSL exports it: text around it is not kept.
         return ['id' => $keyId, 'owner' => $owner, 'public_key_pem' => (string)$details['key']];
+    }
+    if ($passedOver) {
+        // No other entry is the key: refused as an identifier too long to keep.
+        throw new BmsActivityPubSecurityException('The ActivityPub identifier is invalid.', 400);
     }
     throw new BmsActivityPubSecurityException('The remote actor has no acceptable owned RSA signing key.', 502);
 }

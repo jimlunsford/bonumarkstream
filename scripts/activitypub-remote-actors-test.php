@@ -284,6 +284,30 @@ bts_section('An actor\'s identifiers are at most 500 bytes, and its names are cu
     $response = $report($keyed, apx_sized($keyed . '#', 501));
     bts_check($refused($response, $keyed), 'An actor whose key id is 501 bytes is refused with HTTP 400, and nothing of it is stored (' . bts_show($response) . ')');
 
+    // A profile may list more than one key. An entry longer than the inbox
+    // keeps is passed over, as an entry it can't use is, so the actor's key
+    // can come after it; an entry past 2,048 bytes is refused, as before.
+    $listed = static function (string $actorUri, int $size) use ($sendWithKey, $keys, &$documents, &$number): array {
+        $number++;
+        $document = apx_actor_document($actorUri, $keys['public']);
+        $document['publicKey'] = [
+            ['id' => apx_sized($actorUri . '#other-', $size), 'owner' => $actorUri, 'publicKeyPem' => 'Not a key the site can use.'],
+            $document['publicKey'],
+        ];
+        $documents[$actorUri] = $document;
+        return $sendWithKey(['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => 'https://' . parse_url($actorUri, PHP_URL_HOST) . '/flags/' . $number, 'type' => 'Flag',
+            'actor' => $actorUri, 'object' => 'https://example.test/activitypub/actor'], $actorUri . '#main-key', '198.51.100.' . (130 + $number));
+    };
+    foreach ([501, 2048] as $size) {
+        $listedActor = 'https://key-list.example/users/entry-' . $size;
+        $response = $listed($listedActor, $size);
+        bts_check($response['status'] === 202 && ($stored($listedActor)['public_key_id'] ?? null) === $listedActor . '#main-key',
+            'An actor whose profile lists a key entry of ' . number_format($size) . ' bytes before its key is taken, with its key (' . bts_show($response) . ')');
+    }
+    $listedActor = 'https://key-list.example/users/entry-2049';
+    $response = $listed($listedActor, 2049);
+    bts_check($refused($response, $listedActor), 'An actor whose profile lists a key entry of 2,049 bytes is refused with HTTP 400, as before (' . bts_show($response) . ')');
+
     // Characters past ASCII take more than one byte each: an id of fewer
     // than 500 characters can be longer than 500 bytes.
     $known = 'https://unicode.example/users/known';
