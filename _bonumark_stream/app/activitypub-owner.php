@@ -548,7 +548,12 @@ function bms_activitypub_remote_note_data(array $note, string $actorUri): array
     // included.
     $media = bms_activitypub_remote_media_items($note['attachment'] ?? []);
     $content = bms_activitypub_remote_note_content($note, $media !== []);
+    // The note's link is kept where an identifier is, in at most 500 bytes;
+    // a longer one links to the note's id instead, and the note is kept.
     $humanUrl = bms_activitypub_remote_link_url(is_string($note['url'] ?? null) ? (string)$note['url'] : $objectUri);
+    if (strlen($humanUrl) > bms_activitypub_identifier_max_bytes()) {
+        $humanUrl = bms_activitypub_remote_link_url($objectUri);
+    }
     $metadata = [
         'inReplyTo' => is_string($note['inReplyTo'] ?? null) ? bms_activitypub_remote_link_url((string)$note['inReplyTo']) : '',
         'sensitive' => !empty($note['sensitive']),

@@ -20,7 +20,10 @@
  *   the site has, and a reply to one of the owner's posts, take no place;
  *   a request that caches nothing gives its places back; a note cached
  *   because the account accepted the owner's follow while its request was
- *   under way takes its places too.
+ *   under way takes its places too;
+ * - a followed account's note whose link is longer than 500 bytes is kept,
+ *   and links to its id instead, in the inbox and in the owner's like,
+ *   boost or reply of a note the site fetches.
  *
  * BMS_ACTIVITYPUB_FOLLOWED_NOTES_TEST_SOURCE optionally selects the
  * application tree to test, for example a checkout of an earlier commit.
@@ -43,6 +46,8 @@ $source = (string)getenv('BMS_ACTIVITYPUB_FOLLOWED_NOTES_TEST_SOURCE') ?: dirnam
 
 $root = apx_install($source, 'apfollowed');
 require_once $root . '/_bonumark_stream/app/routes.php';
+require_once $root . '/_bonumark_stream/app/following.php';
+require_once $root . '/_bonumark_stream/app/database-content-save.php';
 $keys = apx_key_pair();
 $documents = [];
 $fetches = [];
@@ -303,6 +308,64 @@ bts_section('A note cached because its account accepted the owner\'s follow whil
     [$response, $noteId] = $sendDuring($later, $full);
     bts_check($response['status'] === 429 && $cached($noteId) === [] && $accountPlaces($later) === 0 && $networkPlaces($full) === 2000,
         'From a network past its limit, it is refused with HTTP 429 and not cached (' . $brief($response) . ', ' . $networkPlaces($full) . ' taken)');
+});
+
+bts_section('A note whose link is longer than 500 bytes is kept, and links to its id', static function () use ($follow, $send, $note, $wrap, $cached, $brief, &$documents, $fetcher, $resolver): void {
+    $network = '203.0.113.120';
+    $writer = $follow('https://links.example/users/writer', $network);
+    // The link the note gives, its url, of $bytes bytes.
+    $linked = static fn(string $suffix, int $bytes): array => $note($writer, $suffix, ['url' => apx_sized('https://links.example/@writer/' . $suffix . '/', $bytes)]);
+
+    $fits = $linked('fits', 500);
+    $response = $send($wrap('Create', $fits, 'fits'), $network);
+    bts_check($response['result'] === 'remote_note_cached' && ($cached((string)$fits['id'])['human_url'] ?? '') === $fits['url'], 'A note whose link is 500 bytes is cached with its link (' . $brief($response) . ')');
+    foreach ([501, 2048] as $bytes) {
+        $long = $linked('long-' . $bytes, $bytes);
+        $response = $send($wrap('Create', $long, 'long-' . $bytes), $network);
+        $row = $cached((string)$long['id']);
+        bts_check($response['status'] === 202 && ($row['human_url'] ?? '') === $long['id'], 'A note whose link is ' . number_format($bytes) . ' bytes is cached, and links to its id (' . $brief($response) . '; ' . $brief($row['human_url'] ?? null) . ')');
+    }
+    $response = $send($wrap('Update', ['url' => apx_sized('https://links.example/@writer/fits/', 501), 'content' => '<p>Edited.</p>'] + $fits, 'fits-1'), $network);
+    $row = $cached((string)$fits['id']);
+    bts_check($response['result'] === 'remote_note_updated' && ($row['content_html'] ?? '') === '<p>Edited.</p>' && ($row['human_url'] ?? '') === $fits['id'], 'An Update that gives it a link of 501 bytes is taken, and the note links to its id (' . $brief($response) . ')');
+
+    // The owner likes, boosts and replies to notes the site fetches, each
+    // with a link of 501 bytes.
+    foreach (['Like', 'Announce'] as $type) {
+        $target = $linked('owner-' . strtolower($type), 501);
+        $documents[(string)$target['id']] = $target;
+        try {
+            $result = bms_activitypub_owner_interact($type, (string)$target['id'], $fetcher, $resolver);
+            $error = '';
+        } catch (Throwable $e) {
+            $result = [];
+            $error = get_class($e) . ': ' . bms_public_safe_exception_notice($e, 'The Following action could not be completed.');
+        }
+        bts_check((string)($result['interaction']['state'] ?? '') === 'active' && ($cached((string)$target['id'])['human_url'] ?? '') === $target['id'],
+            'The owner\'s ' . ($type === 'Like' ? 'like' : 'boost') . ' of such a note is stored, and the note links to its id' . ($error !== '' ? ' (' . $error . ')' : ''));
+    }
+    // The reply checks the note's address before anything else, so its
+    // account is at an address, which needs no name to be looked up.
+    $neighbour = $follow('https://93.184.216.34/users/linked', $network);
+    $target = $note($neighbour, 'owner-reply', ['url' => apx_sized('https://93.184.216.34/@linked/owner-reply/', 501)]);
+    $documents[(string)$target['id']] = $target;
+    try {
+        // The fetch the owner's reply makes, here through the local fetcher,
+        // then the reply, as Quick Post saves it.
+        bms_activitypub_fetch_remote_object((string)$target['id'], true, $fetcher, $resolver);
+        $page = bms_parse_markdown_string(bms_build_markdown_document([
+            'title' => 'followed-notes-reply', 'slug' => 'followed-notes-reply', 'status' => 'published', 'content_type' => 'stream',
+            'date' => gmdate('Y-m-d'), 'description' => '', 'category' => 'Stream', 'tags' => [], 'stream_created_at' => gmdate('Y-m-d H:i:s'),
+        ], 'A reply to a note with a long link.'));
+        $postId = bms_activitypub_save_owner_reply_post($page, 'published', 'followed-notes-reply.md', 1, (string)$target['id']);
+        $error = '';
+    } catch (Throwable $e) {
+        $postId = 0;
+        $error = get_class($e) . ': ' . bms_public_safe_exception_notice($e, 'The reply could not be saved.');
+    }
+    $replyTarget = $postId > 0 ? bms_activitypub_reply_target_for_post($postId) : null;
+    bts_check(is_array($replyTarget) && (string)$replyTarget['in_reply_to_uri'] === $target['id'] && ($cached((string)$target['id'])['human_url'] ?? '') === $target['id'],
+        'The owner\'s reply to such a note is saved and attached to it, and the note links to its id' . ($error !== '' ? ' (' . $error . ')' : ''));
 });
 
 bts_finish('ActivityPub followed notes test');
