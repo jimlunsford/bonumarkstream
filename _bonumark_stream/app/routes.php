@@ -202,7 +202,7 @@ function bms_handle_account_route(): void
             if ($action === 'cancel_email_change' && bms_is_logged_in()) {
                 $_SESSION['bms_account_notice'] = bms_account_cancel_email_change()
                     ? ['message' => 'Email change cancelled. Its confirmation link no longer works, and your account keeps its current address.', 'type' => 'success']
-                    : ['message' => 'No email change is waiting for confirmation.', 'type' => 'success'];
+                    : ['message' => 'No email change is waiting for confirmation.', 'type' => 'info'];
                 bms_redirect(bms_url_path('account.php'));
             }
             if ($action === 'sign_out_other_devices' && bms_is_logged_in()) {

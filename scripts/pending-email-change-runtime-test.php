@@ -395,6 +395,10 @@ bts_section('Account and Admin → Account cancel a change; the account editor s
     $text = pec_text($answer['body']);
     bts_check(str_contains($text, 'Email change cancelled.') && !str_contains($text, 'Waiting for confirmation'), 'Cancel email change in Admin → Account says the change is cancelled, and no change waits');
     pec_cancelled($site, 'owner', $token, 'owner-cancel@example.test', 'Cancel email change in Admin → Account');
+    $page = pec_request($site, $owner, '/admin/user.php');
+    $again = pec_request($site, $owner, '/admin/user.php', ['csrf_token' => bts_token($page['body']), 'action' => 'cancel_email_change']);
+    bts_check(preg_match('/<div class="flash notice info"[^>]*>.*?<strong>Note<\/strong><p>No email change is waiting for confirmation\.<\/p>/s', $again['body']) === 1,
+        'Cancelling in Admin → Account with no change waiting says so in a note, not as done');
 });
 
 bts_section('The current address is told of a change, without the new address', static function () use ($site, $ownerId): void {

@@ -38,7 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (bms_account_cancel_email_change()) {
                 bms_flash('Email change cancelled. Its confirmation link no longer works, and the account keeps its current address.', 'success');
             } else {
-                bms_flash('No email change is waiting for confirmation.', 'success');
+                bms_flash('No email change is waiting for confirmation.', 'info');
             }
             bms_redirect(bms_admin_url('user.php'));
         }
