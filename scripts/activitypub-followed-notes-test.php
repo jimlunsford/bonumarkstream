@@ -21,7 +21,8 @@
  *   a request that caches nothing gives its places back; a note cached
  *   because the account accepted the owner's follow while its request was
  *   under way takes its places too; the account counts under any spelling
- *   of its id that the site takes for it;
+ *   of its id that the site takes for it; a Create of a note that another
+ *   request caches while it is under way adds no note, and takes no place;
  * - a followed account's note whose link is longer than 500 bytes is kept,
  *   and links to its id instead, in the inbox and in the owner's like,
  *   boost or reply of a note the site fetches.
@@ -316,6 +317,62 @@ bts_section('A note cached because its account accepted the owner\'s follow whil
     [$response, $noteId] = $sendDuring($later, $full);
     bts_check($response['status'] === 429 && $cached($noteId) === [] && $accountPlaces($later) === 0 && $networkPlaces($full) === 2000,
         'From a network past its limit, it is refused with HTTP 429 and not cached (' . $brief($response) . ', ' . $networkPlaces($full) . ' taken)');
+});
+
+/**
+ * Runs $GLOBALS['afn_before_lock'] once, just before the site locks a
+ * cached note to write it, as another request would cache the note at that
+ * moment.
+ */
+final class AfnCachedMeanwhile extends PDOStatement
+{
+    protected function __construct()
+    {
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        $step = $GLOBALS['afn_before_lock'] ?? null;
+        if (is_callable($step) && str_contains($this->queryString, 'activitypub_remote_objects WHERE object_uri = :object_uri LIMIT 1 FOR UPDATE')) {
+            $GLOBALS['afn_before_lock'] = null;
+            $step();
+        }
+        return parent::execute($params);
+    }
+}
+
+bts_section('A Create of a note that another request caches while it is under way adds no note, and gives its places back', static function () use ($follow, $note, $wrap, $cached, $brief, $accountPlaces, $networkPlaces, $keys, $fetcher, $resolver, $now): void {
+    $network = '203.0.113.110';
+    $racer = $follow('https://race.example/users/poster', $network);
+    $raced = $note($racer, 'raced');
+    $first = $racer . '/creates/raced-first';
+    // The account sends the note's Create twice. The first to arrive caches
+    // the note just before the second locks it to write it.
+    $GLOBALS['afn_before_lock'] = static function () use ($racer, $raced, $first): void {
+        $actorId = bts_pdo()->prepare('SELECT id FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = ?');
+        $actorId->execute([$racer]);
+        bts_pdo()->prepare('INSERT INTO ' . bms_table('activitypub_remote_objects') . ' (remote_actor_id, actor_uri, object_uri, object_type, source_activity_uri, last_activity_uri,'
+            . ' content_html, content_text, content_hash, human_url, metadata_json, lifecycle_state, fetched_at, expires_at, created_at, updated_at)'
+            . " VALUES (?, ?, ?, 'Note', ?, ?, '<p>The first Create.</p>', 'The first Create.', ?, NULL, '{}', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP() + INTERVAL 15 MINUTE, UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([(int)$actorId->fetchColumn(), $racer, (string)$raced['id'], $first, $first, hash('sha256', '<p>The first Create.</p>')]);
+    };
+    bms_db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [AfnCachedMeanwhile::class, []]);
+    try {
+        $response = apx_receive(apx_request($wrap('Create', $raced, 'raced-second'), $racer, $keys['private'], $now, $network), $fetcher, $resolver, $now);
+    } catch (PDOException $e) {
+        // A database that refuses to lock a row changed since the request
+        // began (error 1020) fails the request instead; its server sends it
+        // again later.
+        $response = ['status' => 503, 'result' => 'database error ' . (int)($e->errorInfo[1] ?? 0)];
+    } finally {
+        bms_db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PDOStatement::class]);
+        $ran = $GLOBALS['afn_before_lock'] === null;
+        $GLOBALS['afn_before_lock'] = null;
+    }
+    bts_expect($ran, 'The first Create caches the note while the second is under way');
+    bts_check(in_array($response['result'], ['remote_note_updated', 'database error 1020'], true)
+        && ($cached((string)$raced['id'])['source_activity_uri'] ?? '') === $first && $accountPlaces($racer) === 0 && $networkPlaces($network) === 0,
+        'The second adds no note, and keeps no places: the note is the first\'s (' . $brief($response) . ', ' . $accountPlaces($racer) . ' and ' . $networkPlaces($network) . ' taken)');
 });
 
 bts_section('A note whose link is longer than 500 bytes is kept, and links to its id', static function () use ($follow, $send, $note, $wrap, $cached, $brief, &$documents, $fetcher, $resolver): void {

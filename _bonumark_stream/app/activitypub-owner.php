@@ -713,7 +713,13 @@ function bms_activitypub_process_followed_note_create(array $activity, array $re
         }
         return (string)$existingRow['lifecycle_state'] === 'deleted' ? 'remote_note_create_after_delete' : 'remote_note_create_duplicate';
     }
-    bms_activitypub_store_remote_object($note, $remoteActor, (string)$activity['id']);
+    $stored = bms_activitypub_store_remote_object($note, $remoteActor, (string)$activity['id']);
+    // Another request may cache the note while this one is under way, after
+    // the check above. This Create then changes the note as an Update would,
+    // and adds no note: only the request that adds it is its source.
+    if (!hash_equals((string)($stored['source_activity_uri'] ?? ''), bms_activitypub_identifier_uri((string)$activity['id'], true))) {
+        return 'remote_note_updated';
+    }
     return 'remote_note_cached';
 }
 
