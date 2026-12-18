@@ -507,6 +507,32 @@ bts_section('Blocking by name and by domain', static function () use (&$ids, $ke
         $status = $e->httpStatus();
     }
     bts_check($status === 400 && asi_count('activitypub_blocks', 'block_value = :value', ['value' => $unknown]) === 0, 'A long id the site has not stored is refused with 400 and not blocked');
+    // The database compares ids without regard to letter case: a block by
+    // an id in other letter case keeps the stored spelling, never a new one.
+    $cased = asi_long_id('93.184.216.41');
+    asi_actor($cased, $keys['public']);
+    $variant = str_replace('a', 'A', $cased);
+    try {
+        bms_activitypub_block_actor($variant);
+        $error = '';
+    } catch (Throwable $e) {
+        $error = $e->getMessage();
+    }
+    bts_check($error === '' && asi_count('activitypub_blocks', "block_type = 'actor' AND CAST(block_value AS BINARY) = CAST(:value AS BINARY)", ['value' => $variant]) === 0
+        && asi_count('activitypub_blocks', "block_type = 'actor' AND CAST(block_value AS BINARY) = CAST(:value AS BINARY)", ['value' => $cased]) === 1,
+        'An actor blocked by its id in other letter case is blocked as stored, with no new spelling' . ($error !== '' ? ' (' . $error . ')' : ''));
+    $longHost = 'https://' . str_repeat('漢', 170) . '.example/users/someone';
+    foreach (['on an ordinary host' => asi_long_id('93.184.216.42'), 'whose host alone is past 500 bytes' => $longHost] as $label => $unknownId) {
+        try {
+            $domain = bms_activitypub_block_domain_for_actor($unknownId);
+            $status = 0;
+        } catch (BmsActivityPubSecurityException $e) {
+            $domain = '';
+            $status = $e->httpStatus();
+        }
+        bts_check($status === 400 && $domain === '' && asi_count('activitypub_blocks', "block_type = 'domain' AND block_value = :value", ['value' => (string)bms_activitypub_actor_domain($unknownId)]) === 0,
+            'A long id the site has not stored, ' . $label . ', blocks no domain (' . $status . ')');
+    }
 
     $other = asi_long_id('93.184.216.35');
     $otherId = asi_actor($other, $keys['public']);
@@ -624,11 +650,11 @@ bts_section('The Following page and Admin → ActivityPub, signed in', static fu
     $token = bts_token($timeline['body']);
     $response = bts_request($site, $conversationPath, $owner, ['csrf_token' => $token, 'following_action' => 'like', 'object_uri' => $note]);
     $liked = bts_row($site, 'activitypub_owner_interactions', "interaction_type = 'Like' AND target_object_uri = ?", [$note]);
-    bts_check((string)($liked['state'] ?? '') === 'active', 'Liking the note on its conversation stores the like');
+    bts_check((string)($liked['state'] ?? '') === 'active', 'A like posted to its conversation with the stored id stores the like');
     bts_check($response['status'] === 302 && str_contains($response['location'], 'following/conversation/?object='), 'The page returns to the conversation');
     bts_request($site, '/following/', $owner, ['csrf_token' => $token, 'following_action' => 'unlike', 'object_uri' => $note, 'interaction_id' => (string)(int)($liked['id'] ?? 0)]);
     $undone = bts_row($site, 'activitypub_owner_interactions', "interaction_type = 'Like' AND target_object_uri = ?", [$note]);
-    bts_check((string)($undone['state'] ?? '') === 'undone', 'Undoing the like on the Following page undoes it');
+    bts_check((string)($undone['state'] ?? '') === 'undone', 'An undo posted to the Following page undoes the like');
 
     $admin = bts_request($site, '/admin/activitypub.php', $owner);
     $block = bts_form_fields($admin['body'], 'value="block_reply_actor"');
