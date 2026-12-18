@@ -74,8 +74,8 @@ A new site starts empty, with no sample posts or Pages. The [install guide](docs
 ## Status
 
 - **Latest public release:** v0.8.3, published November 4, 2026. [Download it](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3) and read its [release notes](docs/releases/v0.8.3.md).
-- **Current development build:** v0.8.9, Reliable Scheduling and Themed Not-Found Pages. It is not a public release, and v0.8.3 stays the official download. Read the owner actions in its [release notes](docs/releases/v0.8.9.md) before upgrading.
-- **Current version:** 0.8.9, the version `main` carries until the next build. A site should run a release, not `main`.
+- **Current development build:** v0.8.10, ActivityPub Storage Limits. It is not a public release, and v0.8.3 stays the official download. Read the owner actions in its [release notes](docs/releases/v0.8.10.md) before upgrading.
+- **Current version:** 0.8.10, the version `main` carries until the next build. A site should run a release, not `main`.
 - **Pre-1.0:** Bonumark Stream is under active pre-1.0 development. v0.8.x is the current development line, so APIs, internals, installer behavior, and other pre-1.0 details may still change before 1.0. Back up and test before running it on a site that matters.
 - **Not done yet:** what is left before the next public release, and the backlog, are in the [roadmap](https://github.com/jimlunsford/bonumarkstream/blob/main/docs/development/ROADMAP.md).
 

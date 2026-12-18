@@ -2,6 +2,12 @@
 
 This file lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased. Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up.
 
+## 0.8.10 - ActivityPub Storage Limits Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Includes everything in the unreleased v0.8.9 build.
+
+Packages Works 69 and 70. With ActivityPub on, the inbox keeps only what Bonumark uses of remote profiles and activities; remote replies and the notes of accounts the owner follows keep at most 64 KiB of HTML once cleaned; each network has daily limits on activities, new actors, new replies and new notes; every identifier the inbox keeps is at most 500 bytes, and those stored before keep working; and the scheduled tasks trim what earlier versions kept, a batch at a time. On every site: signing in to a site in a folder whose name has a space, outbound requests that PHP's cURL cannot set up refused with cURL's reason, Markdown Folders leaving out a file whose slug a scheduled post has, City only previews that match the post, and database migration 0044, which removes the unused `version` setting. Read the owner actions in the [v0.8.10 development build notes](docs/releases/v0.8.10.md) before upgrading.
+
 ## 0.8.9 - Reliable Scheduling and Themed Not-Found Pages Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Includes everything in the unreleased v0.8.8 build.
