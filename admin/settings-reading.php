@@ -141,9 +141,9 @@ bms_admin_header('Reading Settings', [
     </div>
     <div class="settings-field-grid">
       <div class="settings-field-card">
-        <label for="remember_login_days">Remember device for up to</label>
+        <label for="remember_login_days">Remember device for</label>
         <input id="remember_login_days" type="number" name="remember_login_days" min="1" max="90" value="<?= htmlspecialchars((string)$rememberLoginDays, ENT_QUOTES, 'UTF-8') ?>">
-        <p class="field-help">Allowed range is 1 to 90 days. The default is 30.</p>
+        <p class="field-help">Days after the device was last used. Allowed range is 1 to 90 days. The default is 30.</p>
       </div>
     </div>
   </section>
