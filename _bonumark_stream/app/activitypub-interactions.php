@@ -247,10 +247,11 @@ function bms_activitypub_enforce_stage5_rate_limit(string $actorUri, string $typ
  * The inbound limits on activities of every type, the six above included:
  * 300 in ten minutes from one network, whatever the actors
  * (bms_client_network_key(): an IPv4 address, or an IPv6 /64), and 120 in
- * ten minutes from one actor. The inbox takes the network's place before
- * it fetches or stores any actor, and the actor's once the request has
- * authenticated. Each returns the hit taken, which the inbox gives back
- * when an activity stores no new receipt.
+ * ten minutes from one actor; and 20,000 a day from one network
+ * (bms_activitypub_take_inbound_network_day_place()). The inbox takes the
+ * network's places before it fetches or stores any actor, and the actor's
+ * once the request has authenticated. Each returns the hit taken, which
+ * the inbox gives back when an activity stores no new receipt.
  */
 function bms_activitypub_enforce_inbound_network_limit(string $clientAddress): int
 {
@@ -261,6 +262,26 @@ function bms_activitypub_enforce_inbound_network_limit(string $clientAddress): i
 function bms_activitypub_enforce_inbound_actor_limit(string $actorUri): int
 {
     return bms_activitypub_take_inbound_place('activitypub_inbound_actor', bms_text_lower($actorUri), 120);
+}
+
+/**
+ * The inbound limit on activities a day: 20,000 of every type from one
+ * network (an IPv4 address or an IPv6 /64), whatever the actors, those
+ * the site knows included. The inbox takes its place with the network's
+ * place under its limit per ten minutes, before it fetches or stores
+ * anything, and gives it back when an activity stores no new receipt.
+ * Past the limit the request gets 429, which servers retry later. The
+ * places are kept in the shared rate limit store.
+ *
+ * @return int The place's hit.
+ */
+function bms_activitypub_take_inbound_network_day_place(string $clientAddress): int
+{
+    $take = bms_throttle_take('activitypub_inbound_network_day', [bms_client_network_key($clientAddress)], 20000, 86400, ['inclusive' => true]);
+    if (!$take['allowed']) {
+        throw new BmsActivityPubSecurityException('Too many activities from this network today. Try again later.', 429);
+    }
+    return (int)$take['id'];
 }
 
 function bms_activitypub_take_inbound_place(string $bucket, string $key, int $limit): int

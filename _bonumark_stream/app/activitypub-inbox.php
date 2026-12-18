@@ -1434,14 +1434,16 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     $prepared = bms_activitypub_prepare_http_signature($request, $now);
     $signatureKeyId = trim((string)$prepared['key_id']);
 
-    // The network's place under its inbound limit is taken first, so a
-    // network past its limit gets 429 before any actor is fetched or
-    // stored. Every place taken is given back when no new receipt is stored.
+    // The network's places under its inbound limits, per ten minutes and
+    // per day, are taken first, so a network past either gets 429 before
+    // any actor is fetched or stored. Every place taken is given back when
+    // no new receipt is stored. So is the network's place under its limit
+    // on new replies, for a Create that would add one: given back when no
+    // reply is added.
     $clientAddress = (string)($request['remote_address'] ?? bms_client_address());
     $activityHits = [bms_activitypub_enforce_inbound_network_limit($clientAddress)];
-    // So is the network's place under its limit on new replies, for a
-    // Create that would add one: given back when no reply is added.
     try {
+        $activityHits[] = bms_activitypub_take_inbound_network_day_place($clientAddress);
         $replyPlaces = bms_activitypub_activity_adds_reply($activity) ? [bms_activitypub_take_new_reply_place($clientAddress)] : [];
     } catch (Throwable $e) {
         array_map('bms_throttle_release_quietly', $activityHits);

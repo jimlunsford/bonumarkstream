@@ -11,6 +11,9 @@
  * - every activity type counts toward one limit per actor, 120 in ten
  *   minutes, and one per network, 300 in ten minutes, whatever the actors;
  *   types the inbox does not act on are counted too;
+ * - one network sends at most 20,000 activities a day, of every type and
+ *   from actors the site knows too; past that, 429; a request that does
+ *   not authenticate, or a duplicate, takes no place;
  * - an activity of a type the inbox does not act on keeps only its id, its
  *   type and the hash of its body; so does a Like, which nothing reads
  *   later (Work 69; scripts/activitypub-inbox-receipts-test.php covers what
@@ -109,6 +112,42 @@ bts_section('Every activity type counts toward one limit per network, whatever t
     $over = $send($flag($fourth, 'n1'), '2001:db8:66c:7::ffff');
     bts_check($over['status'] === 429, 'The network\'s 301st, from a fourth actor, is refused with HTTP 429 (' . bts_show($over) . ')');
     bts_check($send($flag($fourth, 'n2'), '2001:db8:66c:8::1')['status'] === 202, 'The fourth actor is taken from another network');
+});
+
+bts_section('One network sends at most 20,000 activities a day, whatever their types and actors', static function () use ($actor, $send, $flag, $follow, $fetcher, $resolver, $now): void {
+    $known = $actor('https://busy.example/users/known');
+    bts_expect($send($flag($known, 'd0'), '198.51.100.200')['status'] === 202, 'An actor is first seen from another network');
+    // The network's places for the day, 19,998 of them taken earlier today.
+    $network = '203.0.113.50';
+    $key = bms_throttle_key('activitypub_inbound_network_day', 1, bms_client_network_key($network));
+    $insert = 'INSERT INTO ' . bms_table('throttle_hits') . ' (bucket, key_one, succeeded, hit_at, expires_at) VALUES ';
+    foreach (array_merge(array_fill(0, 19, 1000), [998]) as $rows) {
+        bms_db()->exec($insert . implode(', ', array_fill(0, $rows, "('activitypub_inbound_network_day', " . bms_db()->quote($key) . ", 0, UTC_TIMESTAMP() - INTERVAL 1 HOUR, UTC_TIMESTAMP() + INTERVAL 23 HOUR)")));
+    }
+    $places = static function () use ($key): int {
+        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('throttle_hits') . " WHERE bucket = 'activitypub_inbound_network_day' AND key_one = ?");
+        $stmt->execute([$key]);
+        return (int)$stmt->fetchColumn();
+    };
+    $like = static fn(string $suffix): array => ['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $known . '/likes/' . $suffix, 'type' => 'Like', 'actor' => $known, 'object' => 'https://example.test/activitypub/objects/999'];
+
+    bts_check($send($like('d1'), $network)['status'] === 202, 'Its 19,999th activity of the day, a Like, is taken');
+    // A request that does not authenticate, and a duplicate, give their places back.
+    $stranger = apx_key_pair();
+    $refused = apx_receive(apx_request($flag($known, 'unsigned'), $known, $stranger['private'], $now, $network), $fetcher, $resolver, $now);
+    bts_check($refused['status'] === 401, 'A request signed with another key is refused (' . bts_show($refused) . ')');
+    // The same Like again, in a request of its own.
+    bts_check($send(['summary' => 'Sent again.'] + $like('d1'), $network)['status'] === 202 && $places() === 19999, 'A duplicate is taken, and neither takes a place (' . number_format($places()) . ' places)');
+    bts_check($send($flag($known, 'd2'), $network)['status'] === 202, 'Its 20,000th, a Flag, is taken');
+
+    $over = $send($follow($known, 'd3'), $network);
+    bts_check($over['status'] === 429, 'Its 20,001st, a Follow from an actor the site knows, is refused with HTTP 429 (' . bts_show($over) . ')');
+    $new = $actor('https://busy.example/users/new');
+    $over = $send($flag($new, 'd1'), $network);
+    $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = ?');
+    $stmt->execute([$new]);
+    bts_check($over['status'] === 429 && (int)$stmt->fetchColumn() === 0, 'So is an activity from a new actor, which is not stored (' . bts_show($over) . ')');
+    bts_check($send($follow($known, 'd4'), '203.0.113.51')['status'] === 202, 'The actor is taken from another network');
 });
 
 bts_section('A type the inbox does not act on keeps only its id, its type and its hash', static function () use ($actor, $send, $flag, $receipt): void {
