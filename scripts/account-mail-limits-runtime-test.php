@@ -30,6 +30,9 @@
  *   email address and finds an account by its address only; other text
  *   finds one by its username only. An address such as sam@example.test
  *   never reaches the account named sam-example.test (Work 66C).
+ * - A verification email resend that cannot be sent gets the usual answer,
+ *   is written to the error log, and leaves the link already sent working
+ *   (Work 71).
  *
  * BMS_ACCOUNT_MAIL_LIMITS_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -55,10 +58,12 @@ const AML_REGISTERED = 'Account created. Check your email to verify the account 
 const AML_IN_USE = 'That email address is already in use by another account.';
 const AML_PASSWORD = 'Limits-Passphrase-66';
 
-// A fake Sendmail program captures every message as a file.
+// A fake Sendmail program captures every message as a file. While the file
+// "refuse" is in the mail folder, it takes each message and fails instead.
 $mail = bts_temp_dir('mail');
 $sendmail = $mail . '/capture-sendmail';
-file_put_contents($sendmail, "#!/bin/sh\nn=\$(date +%s%N)\ncat > " . escapeshellarg($mail) . "/message-\$n.eml\nexit 0\n");
+file_put_contents($sendmail, "#!/bin/sh\nif [ -f " . escapeshellarg($mail . '/refuse') . " ]; then\n  cat > /dev/null\n  echo 'Mail server refused the message.' >&2\n  exit 75\nfi\n"
+    . "n=\$(date +%s%N)\ncat > " . escapeshellarg($mail) . "/message-\$n.eml\nexit 0\n");
 chmod($sendmail, 0700);
 
 /** The recipient of each message captured so far, oldest first. */
@@ -73,6 +78,16 @@ function aml_mail(): array
         $recipients[] = preg_match('/^To:\s*(.+)$/mi', (string)file_get_contents($file), $match) === 1 ? trim($match[1]) : '';
     }
     return $recipients;
+}
+
+/** The text of each message captured so far, oldest first. */
+function aml_messages(): array
+{
+    global $mail;
+    clearstatcache();
+    $files = glob($mail . '/*.eml') ?: [];
+    sort($files);
+    return array_map(static fn(string $file): string => (string)file_get_contents($file), $files);
 }
 
 /** The recipients of the messages captured after the first $before. */
@@ -276,6 +291,38 @@ bts_section('Verification email resends are limited per network, an IPv6 /64 cou
     bts_check(str_contains($refused['body'], AML_RESEND_REFUSED) && aml_mail_since($before) === [], 'A sixth from that /64 is refused: ' . AML_RESEND_REFUSED);
     $other = aml_resend($site, '2001:db8:66b:4::1', 'waiting');
     bts_check(str_contains($other['body'], AML_RESEND_ANSWER) && aml_mail_since($before) === ['waiting@example.test'], 'A resend from another /64 sends its email');
+});
+
+bts_section('A verification email that cannot be sent leaves the link already sent working', static function () use ($site, $mail): void {
+    aml_clear($site);
+    $id = aml_pending($site, 'unsent');
+    $before = count(aml_mail());
+    aml_resend($site, '2001:db8:71:30::1', 'unsent');
+    $first = aml_messages()[$before] ?? '';
+    $link = preg_match('~account\.php\?action=verify&token=([a-f0-9]+)~', $first, $match) === 1 ? $match[1] : '';
+    bts_check(aml_mail_since($before) === ['unsent@example.test'] && $link !== '', 'A resend sends a verification link');
+
+    $root = bts_site($site)['root'];
+    clearstatcache(true, $root . '/http.log');
+    $logged = (int)@filesize($root . '/http.log');
+    touch($mail . '/refuse');
+    try {
+        $failed = aml_resend($site, '2001:db8:71:31::1', 'unsent');
+    } finally {
+        unlink($mail . '/refuse');
+    }
+    $text = aml_text($failed['body']);
+    bts_check(str_contains($text, AML_RESEND_ANSWER), 'A resend whose email cannot be sent gets the usual answer');
+    bts_check(!str_contains($text, 'Sendmail') && !str_contains($text, 'exit code') && !str_contains($text, 'refused the message'), 'The answer does not show the mail error');
+    bts_check(aml_mail_since($before) === ['unsent@example.test'], 'Nothing more is sent');
+    clearstatcache(true, $root . '/http.log');
+    $log = substr((string)@file_get_contents($root . '/http.log'), $logged);
+    bts_check(preg_match('/Bonumark Stream mail error \[verification-resend\]: Sendmail failed/', $log) === 1, 'The failed send is written to the error log');
+
+    $jar = [];
+    $verified = bts_request($site, '/account.php?action=verify&token=' . $link, $jar);
+    $row = bts_row($site, 'users', 'id = ?', [$id]);
+    bts_check($verified['status'] < 500 && trim((string)($row['email_verified_at'] ?? '')) !== '', 'The link sent before the failed resend still verifies the account');
 });
 
 bts_section('Registration creates at most 10 accounts a day from one network', static function () use ($site): void {

@@ -585,10 +585,21 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
             $mailAllowed = true;
         }
         if ($mailAllowed) {
+            // The new link is stored once its email is sent, so a send that
+            // fails leaves the link already sent working. A failed send is
+            // logged and gets the usual answer, as a password reset request
+            // does.
             $token = bms_registration_verification_token();
-            bms_registration_store_verification_token((int)$user['id'], $token);
-            $user = bms_find_user_by_id_any((int)$user['id']) ?? $user;
-            bms_registration_send_verification_email($user, $token);
+            try {
+                bms_registration_send_verification_email($user, $token);
+                $sent = true;
+            } catch (Throwable $e) {
+                bms_log_sanitized_exception('verification-resend', $e, 'mail error');
+                $sent = false;
+            }
+            if ($sent) {
+                bms_registration_store_verification_token((int)$user['id'], $token);
+            }
         }
     }
 
