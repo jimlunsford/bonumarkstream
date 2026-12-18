@@ -614,14 +614,17 @@ function bms_activitypub_result_adds_reply(string $resultCode): bool
  * places when it is stored. An Update or a Delete of a note the site has
  * takes none, and neither does a remote reply. Past either limit the
  * request gets 429, which servers retry later. The places are kept in the
- * shared rate limit store; the account counts ignoring letter case, as
- * the inbox's other limits per actor do.
+ * shared rate limit store. The account counts as the site keeps the owner's
+ * follow of it: every spelling of its id that the database takes for that
+ * account counts as that account.
  *
  * @return list<int> The places' hits.
  */
 function bms_activitypub_take_new_followed_note_places(string $actorUri, string $clientAddress): array
 {
-    $account = bms_throttle_take('activitypub_new_note_actor', [bms_text_lower($actorUri)], 200, 86400, ['inclusive' => true]);
+    $following = bms_activitypub_following_row_by_actor($actorUri);
+    $accountUri = is_array($following) ? (string)$following['actor_uri'] : $actorUri;
+    $account = bms_throttle_take('activitypub_new_note_actor', [bms_text_lower($accountUri)], 200, 86400, ['inclusive' => true]);
     if (!$account['allowed']) {
         throw new BmsActivityPubSecurityException('Too many new notes from this actor today. Try again later.', 429);
     }
@@ -640,10 +643,12 @@ function bms_activitypub_take_new_followed_note_places(string $actorUri, string 
 
 /**
  * Whether $activity is a Create that would cache a new note from an
- * account the owner follows: a Note by its actor that the site does not
- * have, from an account that accepted the owner's follow and is not
- * blocked, and not a remote reply. bms_activitypub_process_create_or_cache()
- * makes the full checks.
+ * account the owner follows: a Note by that account that the site does
+ * not have, from an account that accepted the owner's follow and is not
+ * blocked, and not a remote reply. The account is found as the site keeps
+ * it, by any spelling of its id that the database takes for it, and the
+ * note is its own when its author is the account as kept.
+ * bms_activitypub_process_create_or_cache() makes the full checks.
  */
 function bms_activitypub_activity_adds_followed_note(array $activity): bool
 {
@@ -655,14 +660,15 @@ function bms_activitypub_activity_adds_followed_note(array $activity): bool
     try {
         $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
         $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
-        $owned = hash_equals($actorUri, bms_activitypub_note_actor($note));
+        $noteActor = bms_activitypub_note_actor($note);
         $inReplyTo = bms_activitypub_target_object_id($note['inReplyTo'] ?? null);
         $inReplyTo = $inReplyTo !== '' ? bms_activitypub_identifier_uri($inReplyTo, false) : '';
     } catch (BmsActivityPubSecurityException $e) {
         return false;
     }
-    $following = $owned ? bms_activitypub_following_row_by_actor($actorUri) : null;
-    if (!is_array($following) || (string)$following['state'] !== 'accepted' || bms_activitypub_actor_is_blocked($actorUri)) {
+    $following = bms_activitypub_following_row_by_actor($actorUri);
+    if (!is_array($following) || (string)$following['state'] !== 'accepted'
+        || !hash_equals((string)$following['actor_uri'], $noteActor) || bms_activitypub_actor_is_blocked($actorUri)) {
         return false;
     }
     // A Create in reply to one of the site's posts or to a reply to one, or
@@ -1715,7 +1721,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
             }
             if ($notePlaces === [] && bms_activitypub_result_adds_followed_note($resultCode)) {
                 $pdo->rollBack();
-                $notePlaces = bms_activitypub_take_new_followed_note_places($actorUri, $clientAddress);
+                $notePlaces = bms_activitypub_take_new_followed_note_places((string)$remoteActor['actor_uri'], $clientAddress);
                 continue;
             }
             bms_activitypub_settle_receipt_json($receiptId, $type, $resultCode);

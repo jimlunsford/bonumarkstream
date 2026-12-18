@@ -20,7 +20,8 @@
  *   the site has, and a reply to one of the owner's posts, take no place;
  *   a request that caches nothing gives its places back; a note cached
  *   because the account accepted the owner's follow while its request was
- *   under way takes its places too;
+ *   under way takes its places too; the account counts under any spelling
+ *   of its id that the site takes for it;
  * - a followed account's note whose link is longer than 500 bytes is kept,
  *   and links to its id instead, in the inbox and in the owner's like,
  *   boost or reply of a note the site fetches.
@@ -198,7 +199,7 @@ bts_section('A note from an account the owner follows keeps at most 64 KiB of HT
         'At 65,536 bytes once cleaned, the note is liked and kept whole (' . $brief($liked['error'] ?? 'liked') . ')');
 });
 
-bts_section('One account the owner follows caches at most 200 new notes a day', static function () use ($follow, $send, $note, $wrap, $cached, $brief, $accountPlaces, $networkPlaces, $fill, $received, $expire, &$fetches, $fetcher, $resolver, $now): void {
+bts_section('One account the owner follows caches at most 200 new notes a day', static function () use ($follow, $send, $note, $wrap, $cached, $brief, $accountPlaces, $networkPlaces, $fill, $received, $expire, &$fetches, &$documents, $keys, $fetcher, $resolver, $now): void {
     $network = '203.0.113.70';
     $poster = $follow('https://busy.example/users/poster', $network);
     $neighbour = $follow('https://busy.example/users/neighbour', $network);
@@ -233,6 +234,13 @@ bts_section('One account the owner follows caches at most 200 new notes a day', 
     bts_check(($fetches[$poster] ?? 0) === $before, 'The account is not fetched for it, though the site\'s copy of it is out of date');
     $response = $send($wrap('Create', $over, 'n201-elsewhere'), '198.51.100.71');
     bts_check($response['status'] === 429 && $cached((string)$over['id']) === [], 'From another network too (' . $brief($response) . ')');
+    // The account's own server may spell its id another way that the site
+    // takes for the same account: it is still that account.
+    $spelled = 'https://busy.example/users/p' . "\u{00F6}" . 'ster';
+    $documents[$spelled] = apx_actor_document($spelled, $keys['public']);
+    $response = $send(['actor' => $spelled] + $wrap('Create', $note($poster, 'n201-spelled'), 'n201-spelled'), $network);
+    bts_check($response['status'] === 429 && $cached($poster . '/notes/n201-spelled') === [] && ($fetches[$spelled] ?? 0) === 0,
+        'So is one sent under a spelling of its id that the site takes for the same account, before anything is fetched (' . $brief($response) . ')');
 
     $response = $send($wrap('Update', ['content' => '<p>Edited.</p>'] + $first, 'n199-1'), $network);
     bts_check($response['result'] === 'remote_note_updated', 'An Update of a note the site has is taken (' . $brief($response) . ')');
