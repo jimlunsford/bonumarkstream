@@ -38,6 +38,16 @@ bms_send_security_headers();
  * A resumed session's sign-in ends when the session has been idle longer
  * than a sign-in lasts (bms_end_idle_sign_in()).
  *
+ * A cookie that matches nothing leaves nothing behind either. When the
+ * session cookie names no session the site has, or only the
+ * remembered-device cookie came, PHP starts a new session. It is kept when
+ * the remembered-device cookie names a device that can sign this browser
+ * back in, which it does when the page asks who is signed in
+ * (bms_restore_remembered_login()). Otherwise it is removed with the cookie
+ * PHP was about to send for it (bms_discard_new_session()), so the request
+ * leaves no session file and sets no new session cookie. A
+ * remembered-device cookie that matches no device is removed, as before.
+ *
  * A request without a session still gets the no-cache headers PHP sends for
  * a session: pages differ for signed-in visitors, and a page's form token
  * expires, so neither may be kept by a cache.
@@ -47,17 +57,61 @@ function bms_resume_session(): void
     if (session_status() === PHP_SESSION_ACTIVE) {
         return;
     }
-    foreach ([bms_session_cookie_name(), bms_remember_cookie_name()] as $cookie) {
-        if ((string)($_COOKIE[$cookie] ?? '') !== '') {
-            bms_start_secure_session();
-            bms_end_idle_sign_in();
-            return;
+    $sessionCookie = (string)($_COOKIE[bms_session_cookie_name()] ?? '');
+    $rememberCookie = (string)($_COOKIE[bms_remember_cookie_name()] ?? '');
+    if ($sessionCookie === '' && $rememberCookie === '') {
+        if (!headers_sent()) {
+            header('Expires: Thu, 19 Nov 1981 08:52:00 GMT');
+            header('Cache-Control: no-store, no-cache, must-revalidate');
+            header('Pragma: no-cache');
+        }
+        return;
+    }
+    bms_start_secure_session();
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        return;
+    }
+    // PHP resumes the session the cookie names when the site has it, and
+    // starts a new one under a new ID otherwise.
+    if ($sessionCookie !== '' && session_id() === $sessionCookie) {
+        bms_end_idle_sign_in();
+        return;
+    }
+    if ($rememberCookie !== '' && bms_is_installed() && bms_remember_cookie_names_device()) {
+        bms_end_idle_sign_in();
+        return;
+    }
+    bms_discard_new_session();
+}
+
+/**
+ * Remove the new session this request started for a cookie that matched
+ * nothing: the session PHP created for it, and the cookie PHP was about to
+ * send for it. The browser's own session cookie, which names no session,
+ * is deleted, so it stops sending it. The request's other cookies, such as
+ * the removal of a remembered-device cookie that matched no device, are
+ * still sent. A later sign-in on this request starts a session of its own.
+ */
+function bms_discard_new_session(): void
+{
+    $name = session_name();
+    $_SESSION = [];
+    session_destroy();
+    if (headers_sent()) {
+        return;
+    }
+    $kept = [];
+    foreach (headers_list() as $line) {
+        if (stripos($line, 'Set-Cookie:') === 0 && preg_match('/^Set-Cookie:\s*' . preg_quote($name, '/') . '=/i', $line) !== 1) {
+            $kept[] = $line;
         }
     }
-    if (!headers_sent()) {
-        header('Expires: Thu, 19 Nov 1981 08:52:00 GMT');
-        header('Cache-Control: no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
+    header_remove('Set-Cookie');
+    foreach ($kept as $line) {
+        header($line, false);
+    }
+    if ((string)($_COOKIE[$name] ?? '') !== '') {
+        bms_delete_session_cookie();
     }
 }
 

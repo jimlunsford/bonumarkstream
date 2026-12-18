@@ -446,12 +446,12 @@ bts_expect($securityComments === $pdo->query("SELECT * FROM `{$prefix}comments` 
 // this test, so no verification or recovery message leaves the fixture.
 $insertSetting->execute(['registration_mode', 'open']);
 $insertSetting->execute(['registration_require_email_verification', '1']);
-// The page shows no registration form then, so the request is crafted. A
-// browser that brings back a session cookie gets a session, and its token
-// is good for any form, so this request reaches the registration handler.
-$returning = ['bms_session_root' => 'returningvisitor0123456789'];
-$publicAccount = bts_request($site, '/account.php', $returning);
-$response = bts_request($site, '/account.php', $returning, ['csrf_token' => bts_token($publicAccount['body']), 'action' => 'register', 'username' => 'publicsignup', 'display_name' => 'Public Signup', 'email' => 'public@example.test', 'password' => 'public-signup-orchid-73', 'confirm_password' => 'public-signup-orchid-73', 'role' => 'admin']);
+// The page shows no registration form then, so the request is crafted,
+// with the signed token the registration form carries, so it reaches the
+// registration handler.
+$registerToken = (string)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/auth.php'; bts_out(bms_form_token('account-register'));");
+$crafted = [];
+$response = bts_request($site, '/account.php', $crafted, ['csrf_token' => $registerToken, 'action' => 'register', 'username' => 'publicsignup', 'display_name' => 'Public Signup', 'email' => 'public@example.test', 'password' => 'public-signup-orchid-73', 'confirm_password' => 'public-signup-orchid-73', 'role' => 'admin']);
 bts_expect($response['status'] === 200 && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}users` WHERE username='publicsignup'")->fetchColumn() === 0, 'Public registration cannot bypass required verification when delivery is unavailable');
 // A pending account cannot sign in, and sign-in shows the same message
 // for it as for a wrong password or an unknown username.

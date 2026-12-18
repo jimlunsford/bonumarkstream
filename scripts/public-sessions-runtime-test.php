@@ -20,6 +20,15 @@
  * visitors; and the signed form tokens are refused when cross-site, for
  * another form, expired, or altered.
  *
+ * A cookie that matches nothing (Work 71): a session cookie that names no
+ * session the site has, or one PHP would never issue, and a
+ * remembered-device cookie that names no device, alone or together, write
+ * no session file and set no new cookie on any page. The session cookie is
+ * deleted, so the browser stops sending it, and the remembered-device
+ * cookie is removed, as before. Signing in with such a cookie still starts
+ * a session, and a remembered device whose session the host's cleanup has
+ * removed still signs the browser back in.
+ *
  * The owner's Following pages (Work 62C): Following and a conversation are
  * not stored by caches, not indexed, send no referrer, and get none of the
  * search and sharing metadata public pages get; the Like and Boost forms of
@@ -70,6 +79,25 @@ function ps_cookie_names(array $response): array
     return array_map(static fn(string $line): string => trim((string)strtok(substr($line, 11), '=')), bts_set_cookies($response));
 }
 
+/** The names of the cookies a response sets with a value, leaving out those it deletes. */
+function ps_cookies_set(array $response): array
+{
+    $names = [];
+    foreach (bts_set_cookies($response) as $line) {
+        if (preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i', $line, $match) === 1 && $match[2] !== '' && $match[2] !== 'deleted') {
+            $names[] = trim($match[1]);
+        }
+    }
+    return $names;
+}
+
+/** True when a response deletes the cookie $name. */
+function ps_deletes_cookie(array $response, string $name): bool
+{
+    $value = bts_set_cookie($response, $name);
+    return $value !== '' && preg_match('/^(?:deleted)?;/', $value) === 1;
+}
+
 /** The session files the site's PHP server has written. */
 function ps_session_files(string $site): array
 {
@@ -117,6 +145,56 @@ bts_section('Anonymous page views start no session', static function () use ($si
     $visitor = [];
     $home = bts_request($site, '/', $visitor);
     bts_check(str_contains(bts_header($home, 'Cache-Control'), 'no-store'), 'An anonymous page is still not stored by caches (' . bts_header($home, 'Cache-Control') . ')');
+});
+
+bts_section('A cookie that matches no session or remembered device leaves nothing behind', static function () use ($site): void {
+    $session = 'bms_session_root';
+    $cookies = [
+        'a session cookie that names no session' => [$session => str_repeat('a', 26)],
+        'a session cookie PHP would never issue' => [$session => 'not!a!session'],
+        'a remembered-device cookie that names no device' => ['bms_remember' => str_repeat('a', 24) . ':' . str_repeat('b', 64)],
+        'a remembered-device cookie of another shape' => ['bms_remember' => 'not-a-device'],
+        'both, matching nothing' => [$session => str_repeat('c', 26), 'bms_remember' => str_repeat('d', 24) . ':' . str_repeat('e', 64)],
+    ];
+    $pages = ['Home' => ['/', 200], 'Account' => ['/account.php', 200], 'Admin sign-in' => ['/admin/login.php', 200], 'an Admin page' => ['/admin/', 302]];
+    $filesBefore = ps_session_files($site);
+    foreach ($cookies as $what => $sent) {
+        foreach ($pages as $label => [$path, $status]) {
+            $jar = $sent;
+            $response = bts_request($site, $path, $jar);
+            $set = ps_cookies_set($response);
+            bts_check($response['status'] === $status && $set === [], "{$label} with {$what} answers HTTP {$status} and sets no new cookie (HTTP {$response['status']}" . ($set === [] ? '' : ', sets ' . implode(', ', $set)) . ')');
+            if (isset($sent[$session])) {
+                bts_check(ps_deletes_cookie($response, $session), "{$label} with {$what} deletes the session cookie");
+            }
+            if (isset($sent['bms_remember']) && $path === '/account.php') {
+                bts_check(ps_deletes_cookie($response, 'bms_remember'), "{$label} with {$what} removes the remembered-device cookie, as before");
+            }
+        }
+    }
+    bts_check(ps_session_files($site) === $filesBefore, 'Cookies that match nothing write no session file');
+
+    // Signing in with a session cookie that names no session starts a session.
+    $fresh = [];
+    $form = bts_request($site, '/admin/login.php', $fresh);
+    $visitor = [$session => str_repeat('f', 26)];
+    $signIn = bts_request($site, '/admin/login.php', $visitor, ['csrf_token' => bts_token($form['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD]);
+    $sessionCookies = array_values(array_filter(bts_set_cookies($signIn), static fn(string $line): bool => stripos($line, 'Set-Cookie: ' . $session . '=') === 0));
+    bts_check($signIn['status'] === 302 && count($sessionCookies) === 1 && ps_cookies_set($signIn) === [$session], 'Signing in with a session cookie that names no session starts a session, with one session cookie (' . count($sessionCookies) . ')');
+    bts_check(($visitor[$session] ?? '') !== str_repeat('f', 26) && ps_signed_in($site, $visitor), 'The new session is signed in');
+
+    // A remembered device signs back in after the host's cleanup removed its session.
+    $remembered = [];
+    $form = bts_request($site, '/account.php', $remembered);
+    bts_request($site, '/account.php', $remembered, ['csrf_token' => bts_token($form['body'], 'login'), 'action' => 'login', 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD, 'remember_me' => '1']);
+    $file = bts_site($site)['root'] . '/sessions/sess_' . (string)($remembered[$session] ?? '');
+    bts_expect(is_file($file) && (string)($remembered['bms_remember'] ?? '') !== '', 'The owner signs in with Remember this device');
+    unlink($file);
+    $before = ps_session_files($site);
+    $stale = $remembered[$session];
+    $returning = bts_request($site, '/account.php', $remembered);
+    bts_check(str_contains($returning['body'], 'Your account') && ($remembered[$session] ?? '') !== $stale && in_array($session, ps_cookies_set($returning), true), 'The remembered device signs the browser back in, with a new session cookie');
+    bts_check(count(ps_session_files($site)) === count($before) + 1 && ps_signed_in($site, $remembered), 'Its new session is kept');
 });
 
 bts_section('Forms shown without a session carry a signed token', static function () use ($site): void {
