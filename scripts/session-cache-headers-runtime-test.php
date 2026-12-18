@@ -21,6 +21,11 @@
  * without a session gets the same no-cache headers, and a feed keeps its
  * own public ones.
  *
+ * The same holds with session.auto_start, which starts a session on every
+ * request before the site's code runs, under public, private and an empty
+ * session.cache_limiter: there a visitor's pages and a feed have a session
+ * too, and get the no-cache headers.
+ *
  * BMS_SESSION_CACHE_HEADERS_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
  * BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
@@ -112,6 +117,37 @@ foreach (['public', 'private', '', 'nocache'] as $limiter) {
             sch_check(bts_request($site, '/', $visitor), 'The home page without a session');
             $feed = bts_request($site, '/feed.xml', $visitor);
             bts_check(str_starts_with(bts_header($feed, 'Cache-Control'), 'public, max-age='), 'A feed keeps its own public Cache-Control (' . bts_header($feed, 'Cache-Control') . ')');
+        } finally {
+            bts_site_stop($site);
+        }
+    });
+}
+
+// With session.auto_start, PHP starts a session on every request before the
+// site's code runs, with the host's session.cache_limiter, which the site
+// cannot change for that session.
+foreach (['public', 'private', ''] as $limiter) {
+    $name = $limiter === '' ? 'an empty session.cache_limiter' : 'session.cache_limiter ' . $limiter;
+    bts_section('With session.auto_start and ' . $name . ', no page with a session can be kept by a cache', static function () use ($source, $limiter): void {
+        $site = bts_site_start(['source' => $source, 'php_ini' => ['session.auto_start=1', 'session.cache_limiter=' . $limiter]]);
+        try {
+            $signIn = bts_sign_in($site, 'owner', BTS_OWNER_PASSWORD);
+            bts_expect($signIn['response']['status'] === 302, 'The owner signs in on the Admin form');
+            sch_check($signIn['response'], 'The sign-in');
+            $owner = $signIn['cookies'];
+            foreach (['/admin/' => 'The Dashboard', '/admin/user.php' => 'Admin → Account', '/admin/mail.php' => 'Admin → Mail',
+                '/' => 'The home page, for the signed-in owner', '/account.php' => 'The account page, for the signed-in owner'] as $path => $label) {
+                $response = bts_request($site, $path, $owner);
+                bts_check($response['status'] === 200, $label . ' answers');
+                sch_check($response, $label);
+            }
+            $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+            bts_check(bts_header($composer, 'Cache-Control') === 'no-store, no-cache, must-revalidate, max-age=0', 'The composer keeps its own Cache-Control (' . bts_header($composer, 'Cache-Control') . ')');
+
+            // Every request has a session here, a visitor's included.
+            $visitor = [];
+            sch_check(bts_request($site, '/', $visitor), 'The home page for a visitor');
+            sch_check(bts_request($site, '/feed.xml', $visitor), 'A feed');
         } finally {
             bts_site_stop($site);
         }
