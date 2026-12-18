@@ -15,6 +15,16 @@ function bms_admin_mail_clean_encryption(string $encryption): string
     return array_key_exists($encryption, bms_mail_encryption_options()) ? $encryption : 'tls';
 }
 
+/**
+ * Whether the mail transports would sign in with a saved SMTP password: one
+ * stored in the settings, readable or not, or, while the settings hold
+ * none, one in _bonumark_stream/config.php.
+ */
+function bms_admin_mail_password_saved(array $settings): bool
+{
+    return bms_mail_smtp_password_state() !== 'none' || (string)($settings['mail_smtp_password'] ?? '') !== '';
+}
+
 $settings = bms_mail_settings();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
@@ -50,13 +60,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // server it signs in to stays as saved: the same transport, host,
         // port, encryption and username. A change to any of them needs the
         // password again, so a stored password is never sent to a server it
-        // was not entered for.
+        // was not entered for. That holds for a password config.php holds
+        // as well (bms_admin_mail_password_saved()).
         $serverChanged = $transport !== bms_admin_mail_clean_transport((string)($settings['mail_transport'] ?? 'disabled'))
             || strtolower($smtpHost) !== strtolower(trim((string)($settings['mail_smtp_host'] ?? '')))
             || $smtpPort !== (int)($settings['mail_smtp_port'] ?? 587)
             || $smtpEncryption !== bms_admin_mail_clean_encryption((string)($settings['mail_smtp_encryption'] ?? 'tls'))
             || $smtpUsername !== trim((string)($settings['mail_smtp_username'] ?? ''));
-        if (!$clearPassword && $smtpPassword === '' && $serverChanged && bms_mail_smtp_password_state() !== 'none') {
+        if (!$clearPassword && $smtpPassword === '' && $serverChanged && bms_admin_mail_password_saved($settings)) {
             bms_flash('Enter the SMTP password again to save a new transport, host, port, encryption or username. The saved password is kept only while those stay the same. Nothing was changed.', 'error');
             bms_redirect(bms_admin_url('mail.php'));
         }
@@ -129,7 +140,7 @@ $settings = bms_mail_settings();
 $transport = (string)($settings['mail_transport'] ?? 'disabled');
 $encryption = (string)($settings['mail_smtp_encryption'] ?? 'tls');
 $passwordState = bms_mail_smtp_password_state();
-$hasPassword = $passwordState !== 'none';
+$hasPassword = bms_admin_mail_password_saved($settings);
 $sendmailPath = bms_mail_sendmail_path();
 $recentTests = bms_mail_recent_test_deliveries(8);
 $defaultTestRecipient = (string)(bms_current_user()['email'] ?? '');

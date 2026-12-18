@@ -13,6 +13,8 @@
  * - The change saves with the password entered again, or with the stored
  *   password cleared, and with no password stored.
  * - The help text says when a blank field keeps the password.
+ * - A password _bonumark_stream/config.php holds, with none in the
+ *   settings, is kept the same way, and can be cleared.
  *
  * The passwords are made up for the test.
  *
@@ -35,6 +37,7 @@ $source = rtrim((string)getenv('BMS_MAIL_PASSWORD_TEST_SOURCE') ?: dirname(__DIR
 
 const MSP_STORED = 'Made-Up-Stored-Secret-71';
 const MSP_SECOND = 'Made-Up-Second-Secret-71';
+const MSP_CONFIG = 'Made-Up-Config-Secret-71';
 const MSP_REFUSED = 'Enter the SMTP password again to save a new transport, host, port, encryption or username.';
 
 // Each server greets, offers AUTH LOGIN and accepts any sign-in and any
@@ -174,7 +177,8 @@ function msp_settings(string $site): array
 
 $first = msp_server($serverScript, 'first');
 $second = msp_server($serverScript, 'second');
-$site = bts_site_start(['source' => $source, 'config' => ['site_name' => 'Mail Password Fixture']]);
+// OPcache off: a section rewrites config.php and needs each request to read it.
+$site = bts_site_start(['source' => $source, 'config' => ['site_name' => 'Mail Password Fixture'], 'php_ini' => ['opcache.enable=0']]);
 $jar = bts_login($site);
 $saved = [
     'mail_transport' => 'smtp', 'mail_from_name' => 'Mail Password Fixture', 'mail_from_email' => 'sender@example.test', 'mail_reply_to' => '',
@@ -228,6 +232,38 @@ bts_section('A change to the server saves with the password entered again, or cl
 
     $page = msp_save($site, $jar, array_merge($saved, ['mail_smtp_host' => 'localhost', 'mail_smtp_password' => '']));
     bts_check(str_contains($page, 'Mail settings saved.') && msp_settings($site)['host'] === 'localhost', 'With no password stored, a new host saves with the field blank');
+});
+
+bts_section('A password config.php holds is kept the same way', static function () use ($site, &$jar, $saved, $first, $second): void {
+    $page = msp_save($site, $jar, array_merge($saved, ['mail_smtp_password' => '']));
+    bts_expect(str_contains($page, 'Mail settings saved.') && msp_settings($site)['state'] === 'none', 'The saved server is back, with no password stored');
+    // The password is in config.php alone, as an owner may put it there.
+    bts_run($site, <<<'PHP'
+        $pdo->prepare('DELETE FROM `' . $prefix . 'settings` WHERE setting_key = ?')->execute(['mail_smtp_password']);
+        bts_out(true);
+        PHP);
+    $configFile = bts_site($site)['root'] . '/_bonumark_stream/config.php';
+    $config = require $configFile;
+    $config['mail_smtp_password'] = MSP_CONFIG;
+    file_put_contents($configFile, "<?php\nreturn " . var_export($config, true) . ";\n");
+    bts_expect(msp_settings($site)['password'] === MSP_CONFIG, 'The transports read the password config.php holds');
+
+    $page = msp_text(bts_request($site, '/admin/mail.php', $jar)['body']);
+    bts_check(str_contains($page, 'A password is stored. Leave this blank to keep it while the transport, host, port, encryption and username stay the same') && str_contains($page, 'Clear the saved SMTP password'),
+        'Admin → Mail says a password is stored, and offers to clear it');
+
+    $before = count(msp_sign_ins($second));
+    $page = msp_save($site, $jar, array_merge($saved, ['mail_smtp_port' => (string)$second['port'], 'mail_smtp_password' => '']));
+    $settings = msp_settings($site);
+    bts_check(str_contains($page, MSP_REFUSED) && (int)$settings['port'] === $first['port'] && $settings['password'] === MSP_CONFIG, 'Saving a new port with the field blank says to enter the password again, and changes nothing');
+    $answer = msp_test($site, $jar, 'config-kept@example.test');
+    $signIns = msp_sign_ins($first);
+    bts_check(str_contains($answer, 'Test email sent.') && end($signIns) === ['mailer', MSP_CONFIG] && count(msp_sign_ins($second)) === $before,
+        'Send test still signs in to the saved server, and the other server has received no sign-in');
+
+    $page = msp_save($site, $jar, array_merge($saved, ['mail_smtp_port' => (string)$second['port'], 'mail_smtp_password' => '', 'clear_smtp_password' => '1']));
+    $settings = msp_settings($site);
+    bts_check(str_contains($page, 'Mail settings saved.') && (int)$settings['port'] === $second['port'] && $settings['password'] === '', 'The new port saves with the saved password cleared, and the transports then have no password');
 });
 
 bts_site_stop($site);
