@@ -46,6 +46,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_flash('SMTP port must be between 1 and 65535.', 'error');
             bms_redirect(bms_admin_url('mail.php'));
         }
+        // A blank password field keeps the stored password only while the
+        // server it signs in to stays as saved: the same transport, host,
+        // port, encryption and username. A change to any of them needs the
+        // password again, so a stored password is never sent to a server it
+        // was not entered for.
+        $serverChanged = $transport !== bms_admin_mail_clean_transport((string)($settings['mail_transport'] ?? 'disabled'))
+            || strtolower($smtpHost) !== strtolower(trim((string)($settings['mail_smtp_host'] ?? '')))
+            || $smtpPort !== (int)($settings['mail_smtp_port'] ?? 587)
+            || $smtpEncryption !== bms_admin_mail_clean_encryption((string)($settings['mail_smtp_encryption'] ?? 'tls'))
+            || $smtpUsername !== trim((string)($settings['mail_smtp_username'] ?? ''));
+        if (!$clearPassword && $smtpPassword === '' && $serverChanged && bms_mail_smtp_password_state() !== 'none') {
+            bms_flash('Enter the SMTP password again to save a new transport, host, port, encryption or username. The saved password is kept only while those stay the same. Nothing was changed.', 'error');
+            bms_redirect(bms_admin_url('mail.php'));
+        }
         if (!$clearPassword && $smtpPassword !== '' && !bms_mail_secret_storage_available()) {
             bms_flash('The SMTP password was not saved. Bonumark Stream stores it encrypted, which needs the PHP OpenSSL extension and a security_salt of at least 32 characters in _bonumark_stream/config.php. Nothing was changed.', 'error');
             bms_redirect(bms_admin_url('mail.php'));
@@ -186,7 +200,7 @@ bms_admin_header('Mail Settings', [
         <div class="settings-field-card">
           <label for="mail_smtp_password">SMTP password</label>
           <input type="password" id="mail_smtp_password" name="mail_smtp_password" value="" autocomplete="new-password" placeholder="<?= $hasPassword ? 'Password is saved, enter a new value to replace it' : 'No password saved' ?>">
-          <p class="field-help"><?= $passwordState === 'encrypted' ? 'A password is stored encrypted. Leave this blank to keep it. Exports never include it.' : ($hasPassword ? 'A password is stored. Leave this blank to keep it.' : 'No SMTP password is stored.') ?></p>
+          <p class="field-help"><?= $passwordState === 'encrypted' ? 'A password is stored encrypted. Leave this blank to keep it while the transport, host, port, encryption and username stay the same; to change any of them, enter the password again. Exports never include it.' : ($hasPassword ? 'A password is stored. Leave this blank to keep it while the transport, host, port, encryption and username stay the same; to change any of them, enter the password again.' : 'No SMTP password is stored.') ?></p>
         </div>
         <div class="settings-field-card">
           <span class="field-label">Sendmail path</span>
