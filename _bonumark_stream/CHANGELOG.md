@@ -2,6 +2,12 @@
 
 Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up. The root [CHANGELOG.md](../CHANGELOG.md) lists the public releases.
 
+## 0.8.10 - ActivityPub Storage Limits Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `322f3b11d752724e4fd71392aa29120f595678de` with Works 69 and 70; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
+
+Covers the work completed since v0.8.9. With ActivityPub on, the inbox keeps only what Bonumark uses of remote profiles and activities; remote replies and the notes of accounts the owner follows keep at most 64 KiB of HTML once cleaned; each network has daily limits on activities, new actors, new replies and new notes; every identifier the inbox keeps is at most 500 bytes, and those stored before keep working; and the scheduled tasks trim what earlier versions kept, a batch at a time. On every site: signing in to a site in a folder whose name has a space, outbound requests that PHP's cURL cannot set up refused with cURL's reason, Markdown Folders leaving out a file whose slug a scheduled post has, City only previews that match the post, and database migration 0044, which removes the unused `version` setting. Read the owner actions in the [v0.8.10 development build notes](../docs/releases/v0.8.10.md) before upgrading.
+
 ## 0.8.9 - Reliable Scheduling and Themed Not-Found Pages Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `c5ef1764f3888e8f4bc0f5ad178ea62b1ede1a24` with Works 67 and 68; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
