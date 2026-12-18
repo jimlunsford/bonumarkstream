@@ -129,21 +129,26 @@ function bms_password_matches(string $password, string $hash): bool
  * is checked in less time. For such a hash the password is also checked
  * against the dummy hash at each cost from the hash's own up to the
  * dummy's: bcrypt's work doubles with each step of cost, so those checks
- * and the first add up to one at the dummy's cost. A hash of another kind
- * is checked against the dummy hash once more, and one at the dummy's cost
- * or above needs nothing.
+ * and the first add up to one at the dummy's cost. A bcrypt hash is read
+ * by its cost whichever of $2a$, $2b$, $2x$ or $2y$ it starts with, and one
+ * at the dummy's cost or above needs nothing. An Argon2 hash PHP can check
+ * gets nothing more: its own settings decide how long its check takes. A
+ * hash of any other kind is checked against the dummy hash once more.
  */
 function bms_password_failed_check_rest(string $password, string $hash): void
 {
     $target = bms_password_dummy_cost();
-    $info = password_get_info($hash);
-    if (($info['algoName'] ?? '') !== 'bcrypt') {
-        password_verify($password, bms_password_dummy_hash());
+    if (preg_match('/^\$2[abxy]\$(\d{2})\$/', $hash, $match) === 1) {
+        for ($cost = max(4, (int)$match[1]); $cost < $target; $cost++) {
+            password_verify($password, bms_password_dummy_hash($cost));
+        }
         return;
     }
-    for ($cost = max(4, (int)($info['options']['cost'] ?? $target)); $cost < $target; $cost++) {
-        password_verify($password, bms_password_dummy_hash($cost));
+    $algo = password_get_info($hash)['algo'] ?? null;
+    if ($algo === 'argon2i' || $algo === 'argon2id') {
+        return;
     }
+    password_verify($password, bms_password_dummy_hash());
 }
 
 /**
