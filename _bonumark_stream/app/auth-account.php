@@ -128,7 +128,8 @@ function bms_profile_social_links_for_user(array $user): array
  * Changing the email address needs the current password. A new address takes
  * effect only after the person opens the confirmation link sent to it; until
  * then the account keeps its current address. Removing the address applies
- * at once.
+ * at once. Either way, the current address is told
+ * (bms_account_send_email_change_notice()).
  *
  * @return array{user:array,email_change:string,pending_email:string}
  *   email_change is 'none', 'pending', or 'removed'.
@@ -218,6 +219,7 @@ function bms_update_current_user_account(string $username, string $email = '', s
 
     if ($emailChange === 'removed') {
         bms_users_claim_unique_emails();
+        bms_account_send_email_change_notice($current, 'removed');
     }
 
     return [
@@ -241,15 +243,17 @@ function bms_update_current_user_password(string $currentPassword, string $newPa
     }
 
     // Every remembered device and unused reset link of the account is
-    // forgotten with the old password. This session made the change, so it
-    // stays signed in, and this browser stays remembered, under a new
-    // cookie, when it was.
+    // forgotten with the old password, and an email change waiting for
+    // confirmation is cancelled. This session made the change, so it stays
+    // signed in, and this browser stays remembered, under a new cookie, when
+    // it was.
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
         $version = bms_store_user_password($currentId, $newPassword);
         $cookie = bms_remember_renew_devices($currentId);
         bms_retire_password_reset_links($currentId);
+        bms_cancel_pending_email_change($currentId);
         if ($startedTransaction) {
             $pdo->commit();
         }

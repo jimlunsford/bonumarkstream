@@ -199,6 +199,12 @@ function bms_handle_account_route(): void
                 $_SESSION['bms_account_notice'] = ['message' => $saved, 'type' => 'success'];
                 bms_redirect(bms_url_path('account.php'));
             }
+            if ($action === 'cancel_email_change' && bms_is_logged_in()) {
+                $_SESSION['bms_account_notice'] = bms_account_cancel_email_change()
+                    ? ['message' => 'Email change cancelled. Its confirmation link no longer works, and your account keeps its current address.', 'type' => 'success']
+                    : ['message' => 'No email change is waiting for confirmation.', 'type' => 'success'];
+                bms_redirect(bms_url_path('account.php'));
+            }
             if ($action === 'sign_out_other_devices' && bms_is_logged_in()) {
                 bms_sign_out_other_devices();
                 $notice = 'Every other device is signed out, including remembered devices. This browser stays signed in.';

@@ -279,6 +279,13 @@
       ]
     },
     {
+      "name": "Run pending email change HTTP regression test",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 11},
+      "run": [
+        "php scripts/pending-email-change-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run session cache headers HTTP regression test",
       "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 9, "php85-mysql": 10},
       "run": [

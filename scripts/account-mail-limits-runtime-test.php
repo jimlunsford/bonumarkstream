@@ -367,10 +367,14 @@ bts_section('Email address changes are limited per account and per network, 5 a 
     for ($change = 1; $change <= 5; $change++) {
         $answers[] = aml_change_email($site, '198.51.100.' . (110 + $change), 'mover', AML_PASSWORD, 'mover' . $change . '@example.test');
     }
+    // Each change also tells the current address (Work 71), so confirmations
+    // are counted by the new addresses they go to.
     $confirmations = count(array_filter($answers, static fn(string $text): bool => str_contains($text, 'to confirm your new email address')));
-    bts_check($confirmations === 5 && count(aml_mail_since($before)) === 5, 'Five email changes for one account, from five networks, each send a confirmation (' . $confirmations . ')');
+    $sent = array_values(array_filter(aml_mail_since($before), static fn(string $to): bool => $to !== 'mover@example.test'));
+    bts_check($confirmations === 5 && $sent === ['mover1@example.test', 'mover2@example.test', 'mover3@example.test', 'mover4@example.test', 'mover5@example.test'], 'Five email changes for one account, from five networks, each send a confirmation (' . $confirmations . ')');
+    $afterFive = count(aml_mail());
     $refused = aml_change_email($site, '198.51.100.120', 'mover', AML_PASSWORD, 'mover6@example.test');
-    bts_check(str_contains($refused, 'Too many email address changes in the last day. Try again later.') && count(aml_mail_since($before)) === 5, 'The sixth for that account is refused and sends nothing');
+    bts_check(str_contains($refused, 'Too many email address changes in the last day. Try again later.') && count(aml_mail()) === $afterFive, 'The sixth for that account is refused and sends nothing');
 
     // An account testing which addresses have accounts.
     aml_commenter($site, 'prober');
@@ -391,7 +395,8 @@ bts_section('Email address changes are limited per account and per network, 5 a 
     for ($account = 1; $account <= 6; $account++) {
         $answers[] = aml_change_email($site, '2001:db8:66b:8::' . $account, 'neighbor' . $account, AML_PASSWORD, 'neighbor' . $account . '-new@example.test');
     }
-    bts_check(count(aml_mail_since($before)) === 5 && str_contains($answers[5], 'Too many email address changes in the last day. Try again later.'), 'Of six accounts changing their address from one /64, five send a confirmation and the sixth is refused (' . count(aml_mail_since($before)) . ' sent)');
+    $sent = array_values(array_filter(aml_mail_since($before), static fn(string $to): bool => str_ends_with($to, '-new@example.test')));
+    bts_check(count($sent) === 5 && str_contains($answers[5], 'Too many email address changes in the last day. Try again later.'), 'Of six accounts changing their address from one /64, five send a confirmation and the sixth is refused (' . count($sent) . ' sent)');
 });
 
 bts_section('The owner\'s email changes are limited for the owner\'s account only', static function () use ($site): void {

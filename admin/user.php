@@ -34,6 +34,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('user.php'));
         }
 
+        if ($action === 'cancel_email_change') {
+            if (bms_account_cancel_email_change()) {
+                bms_flash('Email change cancelled. Its confirmation link no longer works, and the account keeps its current address.', 'success');
+            } else {
+                bms_flash('No email change is waiting for confirmation.', 'success');
+            }
+            bms_redirect(bms_admin_url('user.php'));
+        }
+
         if ($action === 'sign_out_other_devices') {
             bms_sign_out_other_devices();
             bms_flash('Every other device is signed out, including remembered devices. This browser stays signed in.', 'success');
@@ -94,6 +103,14 @@ bms_admin_header('Account', [
 
     <button type="submit">Save account details</button>
   </form>
+  <?php if ($pendingEmail !== ''): ?>
+  <form method="post" class="settings-form">
+    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="action" value="cancel_email_change">
+    <p class="field-help">Did not ask for this change, or no longer want it? Cancel it, and its confirmation link stops working.</p>
+    <button type="submit" class="secondary-button">Cancel email change</button>
+  </form>
+  <?php endif; ?>
 </section>
 
 <section class="panel">

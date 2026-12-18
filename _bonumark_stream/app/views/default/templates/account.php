@@ -465,6 +465,14 @@ $formatDate = static function ($value): string {
                 <p class="field-help account-profile-help">Needed only to change your email address. A new address takes effect after you open the confirmation link sent to it.</p>
                 <button type="submit">Save account details</button>
               </form>
+              <?php if ((string)($data['account_pending_email'] ?? '') !== ''): ?>
+                <form method="post" class="account-form account-pending-email-form">
+                  <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+                  <input type="hidden" name="action" value="cancel_email_change">
+                  <p class="field-help account-profile-help">Did not ask for this change, or no longer want it? Cancel it, and its confirmation link stops working.</p>
+                  <button type="submit">Cancel email change</button>
+                </form>
+              <?php endif; ?>
             </section>
 
             <section class="stream-state-card account-card account-activity-card ledger-panel ledger-account-panel ledger-account-activity">

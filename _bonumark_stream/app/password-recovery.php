@@ -195,7 +195,9 @@ function bms_password_recovery_reset_password(string $token, string $newPassword
         ]);
 
         bms_retire_password_reset_links((int)$row['user_id']);
-        // Every session signed in with the old password is signed out.
+        // An email change waiting for confirmation is cancelled, and every
+        // session signed in with the old password is signed out.
+        bms_cancel_pending_email_change((int)$row['user_id']);
         $version = bms_bump_user_session_version((int)$row['user_id']);
         bms_revoke_user_remember_tokens((int)$row['user_id']);
 
