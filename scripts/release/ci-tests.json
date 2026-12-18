@@ -287,7 +287,7 @@
     },
     {
       "name": "Run session cache headers HTTP regression test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 9, "php85-mysql": 10},
+      "seconds": {"php81-mysql": 13, "php81-mariadb": 12, "php83-mysql": 13, "php83-mariadb": 12, "php84-mariadb": 15, "php85-mysql": 17},
       "run": [
         "php scripts/session-cache-headers-runtime-test.php"
       ]
