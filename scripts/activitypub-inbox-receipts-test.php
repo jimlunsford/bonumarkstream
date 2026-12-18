@@ -21,6 +21,9 @@
  *   and nothing of the activity is kept;
  * - the Accept quotes the Follow's id, type, actor and object, and a reply
  *   is shown, or not, as the whole activity says;
+ * - a reply keeps at most 64 KiB of HTML once cleaned: a Create or Update
+ *   whose cleaned HTML is larger is refused with HTTP 413, as content
+ *   larger than that is before cleaning; its text keeps 10,000 characters;
  * - one network adds at most 1,000 new replies a day; past that, 429, and
  *   an activity that adds no reply gives its place back; a reply to a
  *   reply stored while the request was under way takes its place too;
@@ -409,6 +412,41 @@ bts_section('An object id longer than 500 bytes is refused, as an invalid one is
         $response = $send(['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $id, 'actor' => $writer] + $activity, $network);
         bts_check($response['status'] === 400 && $receipt($id) === [], $label . ' whose id is 501 bytes is refused with HTTP 400, and no receipt is kept (' . rct_brief($response) . ')');
     }
+});
+
+bts_section('A reply keeps at most 64 KiB of HTML once cleaned', static function () use ($actor, $send, $reply, $postObject): void {
+    $writer = $actor('https://html.example/users/writer');
+    $network = '198.51.100.76';
+    // Answered as the route answers: anything but a refusal is 503.
+    $send = static function (array $activity, string $network) use ($send): array {
+        try {
+            return $send($activity, $network);
+        } catch (Throwable $e) {
+            return ['status' => 503, 'result' => get_class($e)];
+        }
+    };
+    // A paragraph of $quotes quotation marks, which cleaning writes as
+    // &quot;, six bytes each, then letters to $bytes bytes once cleaned.
+    $content = static fn(int $quotes, int $bytes): string => '<p>' . str_repeat('"', $quotes) . str_repeat('a', $bytes - 7 - 6 * $quotes) . '</p>';
+    $note = static fn(string $suffix, string $html): array => ['content' => $html] + rct_note($writer, $suffix, $postObject, ['to' => [RCT_PUBLIC]]);
+
+    $fits = $note('html-fits', $content(10000, 65536));
+    $response = $send(rct_wrap('Create', $fits, 'html-fits'), $network);
+    $row = $reply((string)$fits['id']);
+    bts_check($response['status'] === 202 && strlen((string)($row['content_html'] ?? '')) === 65536, 'A reply of ' . number_format(strlen((string)$fits['content'])) . ' bytes whose HTML is 65,536 bytes once cleaned is taken and kept whole ('
+        . rct_brief($response) . '; ' . number_format(strlen((string)($row['content_html'] ?? ''))) . ' bytes kept)');
+    bts_check(mb_strlen((string)($row['content_text'] ?? ''), 'UTF-8') === 10000, 'Its text keeps 10,000 characters (' . number_format(mb_strlen((string)($row['content_text'] ?? ''), 'UTF-8')) . ')');
+
+    $over = $note('html-over', $content(10000, 65537));
+    $response = $send(rct_wrap('Create', $over, 'html-over'), $network);
+    bts_check($response['status'] === 413 && $reply((string)$over['id']) === [], 'A reply of ' . number_format(strlen((string)$over['content'])) . ' bytes whose HTML is 65,537 bytes once cleaned is refused with HTTP 413, and not stored (' . rct_brief($response) . ')');
+    $quotes = $note('html-quotes', '<p>' . str_repeat('"', 60000) . '</p>');
+    $response = $send(rct_wrap('Create', $quotes, 'html-quotes'), $network);
+    bts_check($response['status'] === 413 && $reply((string)$quotes['id']) === [], 'So is a reply of 60,007 bytes that cleaning would make 360,007 (' . rct_brief($response) . ')');
+
+    $response = $send(rct_wrap('Update', ['content' => $content(10000, 65537)] + $fits, 'html-fits-1'), $network);
+    $row = $reply((string)$fits['id']);
+    bts_check($response['status'] === 413 && strlen((string)($row['content_html'] ?? '')) === 65536, 'An Update that would make a reply\'s HTML larger than that is refused with HTTP 413, and the reply keeps what it had (' . rct_brief($response) . ')');
 });
 
 bts_section('One network adds at most 1,000 new replies a day', static function () use ($actor, $send, $reply, $postObject, &$fetches, &$documents, $keys): void {
