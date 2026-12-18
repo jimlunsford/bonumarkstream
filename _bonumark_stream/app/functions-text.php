@@ -225,6 +225,35 @@ function bms_text_substr(string $value, int $start, ?int $length = null): string
     return implode('', array_slice($characters, $start, $length));
 }
 
+/**
+ * The start of the UTF-8 text $value that is at most $bytes bytes long and
+ * ends at a character boundary: a character the cut would split is left
+ * out whole. $value is returned as it is when it is no longer than that.
+ */
+function bms_text_cut_bytes(string $value, int $bytes): string
+{
+    $bytes = max(0, $bytes);
+    if (strlen($value) <= $bytes) {
+        return $value;
+    }
+    if (function_exists('mb_strcut')) {
+        return (string)mb_strcut($value, 0, $bytes, 'UTF-8');
+    }
+    $cut = substr($value, 0, $bytes);
+    // The bytes after the cut's last lead byte: when they are fewer than the
+    // character it starts needs, that character is left out.
+    $start = strlen($cut);
+    while ($start > 0 && (ord($cut[$start - 1]) & 0xC0) === 0x80) {
+        $start--;
+    }
+    if ($start === 0) {
+        return $cut;
+    }
+    $lead = ord($cut[$start - 1]);
+    $length = $lead >= 0xF0 ? 4 : ($lead >= 0xE0 ? 3 : ($lead >= 0xC0 ? 2 : 1));
+    return strlen($cut) - ($start - 1) < $length ? substr($cut, 0, $start - 1) : $cut;
+}
+
 function bms_text_lower(string $value): string
 {
     return function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value);

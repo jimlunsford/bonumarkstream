@@ -13,11 +13,22 @@ function bms_activitypub_follow_policy(): string
     return in_array($policy, ['manual', 'automatic'], true) ? $policy : 'manual';
 }
 
+/**
+ * The most bytes an ActivityPub identifier may have: an activity, object,
+ * actor, key or inbox address. Each column that keeps one holds 500
+ * characters, which may take up to four bytes each; an identifier is held
+ * to 500 bytes, and a longer one is refused as invalid.
+ */
+function bms_activitypub_identifier_max_bytes(): int
+{
+    return 500;
+}
+
 function bms_activitypub_identifier_uri(string $value, bool $allowFragment = true): string
 {
     $value = trim($value);
     $parts = parse_url($value);
-    if ($value === '' || strlen($value) > 2048 || preg_match('/[\x00-\x20\x7f]/', $value) === 1
+    if ($value === '' || strlen($value) > bms_activitypub_identifier_max_bytes() || preg_match('/[\x00-\x20\x7f]/', $value) === 1
         || !is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
         || trim((string)($parts['host'] ?? '')) === '' || isset($parts['user']) || isset($parts['pass'])
         || (!$allowFragment && isset($parts['fragment']))) {
@@ -61,12 +72,45 @@ function bms_activitypub_public_key_from_document(array $document, string $actor
         }
         $key = openssl_pkey_get_public($pem);
         $details = $key !== false ? openssl_pkey_get_details($key) : false;
-        if ($key === false || !is_array($details) || (int)($details['type'] ?? -1) !== OPENSSL_KEYTYPE_RSA || (int)($details['bits'] ?? 0) < 2048) {
+        if ($key === false || !is_array($details) || (int)($details['type'] ?? -1) !== OPENSSL_KEYTYPE_RSA || (int)($details['bits'] ?? 0) < 2048
+            || !is_string($details['key'] ?? null) || trim((string)$details['key']) === '') {
             continue;
         }
-        return ['id' => $keyId, 'owner' => $owner, 'public_key_pem' => $pem . "\n"];
+        // The key as OpenSSL exports it: text around it is not kept.
+        return ['id' => $keyId, 'owner' => $owner, 'public_key_pem' => (string)$details['key']];
     }
     throw new BmsActivityPubSecurityException('The remote actor has no acceptable owned RSA signing key.', 502);
+}
+
+/**
+ * $pem as OpenSSL exports it, or $pem as it is when OpenSSL cannot read it:
+ * the same key, without anything around it.
+ */
+function bms_activitypub_exported_public_key(string $pem): string
+{
+    if (trim($pem) === '') {
+        return $pem;
+    }
+    $key = openssl_pkey_get_public($pem);
+    $details = $key !== false ? openssl_pkey_get_details($key) : false;
+    return is_array($details) && is_string($details['key'] ?? null) && trim((string)$details['key']) !== '' ? (string)$details['key'] : $pem;
+}
+
+/**
+ * The most bytes each name of a remote actor keeps: its column's limit in
+ * characters, as bytes.
+ *
+ * @return array{preferred_username:int,display_name:int}
+ */
+function bms_activitypub_remote_actor_name_bytes(): array
+{
+    return ['preferred_username' => 190, 'display_name' => 255];
+}
+
+/** A remote actor's name as it is kept: cut to $column's limit in bytes, at a character boundary. */
+function bms_activitypub_remote_actor_name(string $name, string $column): string
+{
+    return bms_text_cut_bytes($name, bms_activitypub_remote_actor_name_bytes()[$column] ?? 0);
 }
 
 function bms_activitypub_validate_remote_actor_document(array $document, string $requestedActorUri, ?callable $resolver = null): array
@@ -94,8 +138,8 @@ function bms_activitypub_validate_remote_actor_document(array $document, string 
     $actor = [
         'actor_uri' => $actorUri,
         'actor_type' => $type,
-        'preferred_username' => bms_text_substr(is_string($document['preferredUsername'] ?? null) ? trim((string)$document['preferredUsername']) : '', 0, 190),
-        'display_name' => bms_text_substr(is_string($document['name'] ?? null) ? trim((string)$document['name']) : '', 0, 255),
+        'preferred_username' => bms_activitypub_remote_actor_name(is_string($document['preferredUsername'] ?? null) ? trim((string)$document['preferredUsername']) : '', 'preferred_username'),
+        'display_name' => bms_activitypub_remote_actor_name(is_string($document['name'] ?? null) ? trim((string)$document['name']) : '', 'display_name'),
         'inbox_url' => $inbox,
         'shared_inbox_url' => $sharedInbox,
         'public_key_id' => (string)$key['id'],
@@ -1045,6 +1089,8 @@ function bms_activitypub_domain_actor_match(string $domain): array
  *   row's own columns; one larger is cleared, with the key when the
  *   columns alone are larger, and is fetched again the next time it is
  *   used, which refuses it if it is still too large;
+ * - every stored key is kept as OpenSSL exports it, and every stored name
+ *   cut to its column's limit in bytes, a batch of rows at a time;
  * - an actor nothing refers to (bms_activitypub_remote_actor_references(),
  *   and no delivery) is removed 30 days after it was last fetched, unless
  *   it is deleted or the owner blocked it by name. A domain block is kept
@@ -1096,47 +1142,76 @@ function bms_activitypub_tidy_remote_actors(int $limit = 200): array
     }
 
     // Profiles stored whole by earlier versions (every actor document has
-    // an inbox, and a profile never does), and profiles larger than a new
-    // actor's may be. A row whose own columns alone are larger loses its
-    // key as well, and is fetched again the next time it is used, when the
-    // fetch refuses it if it is still too large.
+    // an inbox, and a profile never does), profiles larger than a new
+    // actor's may be, and, a batch at a time from where the last run
+    // stopped (the setting activitypub_remote_actors_trimmed_through), every
+    // stored row: earlier versions kept a key as it came, with any text
+    // around it, and cut names in characters. Each row's key is kept as
+    // OpenSSL exports it, the same key, and its names are cut to their
+    // columns' limits in bytes, as a new actor's are; a key whose form alone
+    // changes is not fetched again. A row whose own columns alone are still
+    // larger than a profile may be, such as one whose key OpenSSL cannot
+    // read, loses its key as well, and is fetched again the next time it is
+    // used, when the fetch refuses it if it is still too large. A deleted
+    // actor's profile is left to the clearing above.
+    // Stored identifiers stay as they are.
     $max = bms_activitypub_remote_actor_profile_max_bytes();
     $rowBytes = implode(' + ', array_map(static fn(string $column): string => 'COALESCE(OCTET_LENGTH(a.' . $column . '), 0)', bms_activitypub_remote_actor_row_columns()));
     $trim = $pdo->query('SELECT a.id FROM ' . $actors . " a WHERE a.lifecycle_state <> 'deleted' AND (a.document_json LIKE '%\"inbox\"%' OR " . $rowBytes . ' + OCTET_LENGTH(a.document_json) > ' . $max . ') ORDER BY a.id ASC LIMIT ' . $limit);
+    $trimIds = array_map('intval', $trim ? ($trim->fetchAll(PDO::FETCH_COLUMN) ?: []) : []);
+    $after = max(0, (int)bms_setting('activitypub_remote_actors_trimmed_through', '0'));
+    $batch = $pdo->prepare('SELECT id FROM ' . $actors . ' WHERE id > :after ORDER BY id ASC LIMIT ' . $limit);
+    $batch->execute(['after' => $after]);
+    $batchIds = array_map('intval', $batch->fetchAll(PDO::FETCH_COLUMN) ?: []);
     $trimmed = 0;
     $read = $pdo->prepare('SELECT * FROM ' . $actors . ' WHERE id = :id');
     // A row changed since it was read, such as one fetched again, is left
     // as it is.
-    $write = $pdo->prepare('UPDATE ' . $actors . ' SET document_json = :profile, public_key_pem = :pem, expires_at = IF(:expire = 1, UTC_TIMESTAMP(), expires_at), updated_at = UTC_TIMESTAMP() WHERE id = :id AND OCTET_LENGTH(document_json) = :profile_bytes AND OCTET_LENGTH(public_key_pem) = :pem_bytes');
-    foreach (array_map('intval', $trim ? ($trim->fetchAll(PDO::FETCH_COLUMN) ?: []) : []) as $id) {
+    $write = $pdo->prepare('UPDATE ' . $actors . ' SET document_json = :profile, public_key_pem = :pem, preferred_username = :username, display_name = :name, expires_at = IF(:expire = 1, UTC_TIMESTAMP(), expires_at), updated_at = UTC_TIMESTAMP()'
+        . ' WHERE id = :id AND SHA2(document_json, 256) = :stored_profile AND CAST(public_key_pem AS BINARY) = CAST(:stored_pem AS BINARY)'
+        . ' AND CAST(preferred_username AS BINARY) = CAST(:stored_username AS BINARY) AND CAST(display_name AS BINARY) = CAST(:stored_name AS BINARY)');
+    foreach (array_values(array_unique(array_merge($trimIds, $batchIds))) as $id) {
         $read->execute(['id' => $id]);
         $row = $read->fetch();
         if (!is_array($row)) {
             continue;
         }
-        $stored = (string)$row['document_json'];
-        $storedPem = (string)$row['public_key_pem'];
-        $columns = bms_activitypub_remote_actor_row_bytes($row);
-        $pem = $storedPem;
+        $stored = ['profile' => (string)$row['document_json'], 'pem' => (string)$row['public_key_pem'], 'username' => (string)$row['preferred_username'], 'name' => (string)$row['display_name']];
+        $kept = [
+            'profile' => $stored['profile'],
+            'pem' => bms_activitypub_exported_public_key($stored['pem']),
+            'username' => bms_activitypub_remote_actor_name($stored['username'], 'preferred_username'),
+            'name' => bms_activitypub_remote_actor_name($stored['name'], 'display_name'),
+        ];
+        $columns = bms_activitypub_remote_actor_row_bytes(['public_key_pem' => $kept['pem'], 'preferred_username' => $kept['username'], 'display_name' => $kept['name']] + $row);
         $expire = 0;
-        if ($columns > $max) {
-            $profile = '{}';
-            $pem = '';
+        // A deleted actor is never fetched again: only its key and names
+        // are brought to the rules.
+        $deleted = (string)$row['lifecycle_state'] === 'deleted';
+        if (!$deleted && $columns > $max) {
+            $kept['profile'] = '{}';
+            $kept['pem'] = '';
             $expire = 1;
-        } else {
+        } elseif (!$deleted && (in_array($id, $trimIds, true) || strlen($kept['profile']) + $columns > $max)) {
             // A stored profile is its own profile.
-            $document = json_decode($stored, true, bms_activitypub_json_max_depth());
+            $document = json_decode($stored['profile'], true, bms_activitypub_json_max_depth());
             try {
-                $profile = bms_activitypub_remote_actor_profile_json(bms_activitypub_remote_actor_profile(is_array($document) && !array_is_list($document) ? $document : []), $columns);
+                $kept['profile'] = bms_activitypub_remote_actor_profile_json(bms_activitypub_remote_actor_profile(is_array($document) && !array_is_list($document) ? $document : []), $columns);
             } catch (BmsActivityPubSecurityException $e) {
-                $profile = '{}';
+                $kept['profile'] = '{}';
             }
         }
-        if ($profile === $stored && $pem === $storedPem) {
+        if ($kept === $stored) {
             continue;
         }
-        $write->execute(['profile' => $profile, 'pem' => $pem, 'expire' => $expire, 'id' => $id, 'profile_bytes' => strlen($stored), 'pem_bytes' => strlen($storedPem)]);
+        $write->execute([
+            'profile' => $kept['profile'], 'pem' => $kept['pem'], 'username' => $kept['username'], 'name' => $kept['name'], 'expire' => $expire, 'id' => $id,
+            'stored_profile' => hash('sha256', $stored['profile']), 'stored_pem' => $stored['pem'], 'stored_username' => $stored['username'], 'stored_name' => $stored['name'],
+        ]);
         $trimmed += $write->rowCount();
+    }
+    if ($batchIds !== []) {
+        bms_set_setting('activitypub_remote_actors_trimmed_through', (string)max($batchIds));
     }
 
     // Actors nothing refers to, 30 days after their last fetch. The DELETE

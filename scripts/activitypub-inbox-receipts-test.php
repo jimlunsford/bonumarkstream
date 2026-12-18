@@ -16,6 +16,9 @@
  *   id, its type and the hash of its body;
  * - a new follower's Follow is stored without holding up another new
  *   follower's at the same moment;
+ * - an object id longer than 500 bytes, a reply's or the object of a Like,
+ *   Undo, Delete or Update, is refused with HTTP 400, as an invalid one is,
+ *   and nothing of the activity is kept;
  * - the Accept quotes the Follow's id, type, actor and object, and a reply
  *   is shown, or not, as the whole activity says;
  * - one network adds at most 1,000 new replies a day; past that, 429, and
@@ -369,6 +372,43 @@ bts_section('A reply is shown or not as its whole activity says', static functio
     bts_expect($send($delete, $network)['status'] === 202, 'A Delete removes it');
     bts_check(!$isShown() && ($receipt($writer . '/updates/changing-2')['activity_json'] ?? null) === '' && ($receipt($writer . '/deletes/changing')['activity_json'] ?? null) === '',
         'It is not shown, and neither its last Update nor the Delete keeps any JSON');
+});
+
+bts_section('An object id longer than 500 bytes is refused, as an invalid one is', static function () use ($actor, $send, $receipt, $reply, $postObject): void {
+    $writer = $actor('https://objects.example/users/writer');
+    $network = '198.51.100.75';
+    // Answered as the route answers: anything but a refusal is 503.
+    $send = static function (array $activity, string $network) use ($send): array {
+        try {
+            return $send($activity, $network);
+        } catch (Throwable $e) {
+            return ['status' => 503, 'result' => get_class($e)];
+        }
+    };
+    $note = static function (string $id) use ($writer, $postObject): array {
+        return ['id' => $id] + rct_note($writer, 'sized', $postObject, ['to' => [RCT_PUBLIC]]);
+    };
+    $fits = $note(apx_sized($writer . '/notes/', 500));
+    $response = $send(rct_wrap('Create', $fits, 'fits'), $network);
+    bts_check($response['status'] === 202 && $reply((string)$fits['id']) !== [], 'A reply whose id is 500 bytes is taken and stored (' . bts_show($response) . ')');
+    foreach (['in ASCII' => 'a', 'in characters past ASCII' => 'é'] as $label => $fill) {
+        $long = $note(apx_sized($writer . '/notes/', 501, $fill));
+        $suffix = 'long-' . strlen($fill);
+        $response = $send(rct_wrap('Create', $long, $suffix), $network);
+        bts_check($response['status'] === 400 && $reply((string)$long['id']) === [] && $receipt($writer . '/creates/' . $suffix) === [],
+            'A reply whose id is 501 bytes ' . $label . ' is refused with HTTP 400, and nothing of it is kept (' . rct_brief($response) . ')');
+    }
+    $activities = [
+        'A Like of an object' => ['type' => 'Like', 'object' => apx_sized($postObject . '?', 501)],
+        'An Undo of an activity' => ['type' => 'Undo', 'object' => apx_sized($writer . '/likes/', 501)],
+        'A Delete of an object' => ['type' => 'Delete', 'object' => apx_sized($writer . '/notes/', 501)],
+        'An Update of a reply' => ['type' => 'Update', 'object' => $note(apx_sized($writer . '/notes/', 501))],
+    ];
+    foreach ($activities as $label => $activity) {
+        $id = $writer . '/activities/' . strtolower((string)$activity['type']);
+        $response = $send(['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $id, 'actor' => $writer] + $activity, $network);
+        bts_check($response['status'] === 400 && $receipt($id) === [], $label . ' whose id is 501 bytes is refused with HTTP 400, and no receipt is kept (' . rct_brief($response) . ')');
+    }
 });
 
 bts_section('One network adds at most 1,000 new replies a day', static function () use ($actor, $send, $reply, $postObject, &$fetches, &$documents, $keys): void {

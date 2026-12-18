@@ -81,6 +81,16 @@ function apx_inbox(string $actorUri): string
     return 'https://93.184.216.34/inboxes/' . substr(hash('sha256', $actorUri), 0, 16);
 }
 
+/** An address of $bytes bytes: $prefix, then $fill as often as it fits, then "a" to the length. */
+function apx_sized(string $prefix, int $bytes, string $fill = 'a'): string
+{
+    $address = $prefix;
+    while (strlen($address) + strlen($fill) <= $bytes) {
+        $address .= $fill;
+    }
+    return $address . str_repeat('a', max(0, $bytes - strlen($address)));
+}
+
 /** An inbox request carrying $activity, signed with $privateKey as $actorUri's main key. */
 function apx_request(array $activity, string $actorUri, string $privateKey, int $now, string $remoteAddress): array
 {
