@@ -224,7 +224,7 @@ function bms_activitypub_owner_activity_document(string $activityUri): ?array
 
 function bms_activitypub_owner_original_activity_document(string $activityUri, string $expectedType): array
 {
-    $activityUri = bms_activitypub_identifier_uri($activityUri, true);
+    $activityUri = bms_activitypub_stored_identifier_uri($activityUri, true);
     $expectedType = trim($expectedType);
     if (!in_array($expectedType, ['Follow', 'Like', 'Announce'], true)) {
         throw new InvalidArgumentException('Unsupported original owner activity type.');
@@ -441,7 +441,7 @@ function bms_activitypub_unfollow_remote_actor(int $followingId, ?callable $fetc
         return ['following' => $lookupRow, 'duplicate' => true, 'delivery_id' => null];
     }
     $actorUri = (string)$lookupRow['actor_uri'];
-    $freshActor = bms_activitypub_discover_remote_actor($actorUri, false, $fetcher, $resolver, true);
+    $freshActor = bms_activitypub_known_remote_actor($actorUri, false, $fetcher, $resolver);
     $pdo = bms_db();
     $pdo->beginTransaction();
     try {
@@ -623,9 +623,27 @@ function bms_activitypub_store_remote_object(array $note, array $remoteActor, st
     }
 }
 
+/**
+ * The active cached note an earlier version stored with an id, or an actor
+ * id, longer than 500 bytes. The site uses it as stored and does not fetch
+ * it again, as it does not fetch such an actor again. Null for any other
+ * note.
+ */
+function bms_activitypub_remote_object_stored_with_long_identifier(string $objectUri): ?array
+{
+    $stmt = bms_db()->prepare("SELECT * FROM " . bms_table('activitypub_remote_objects') . " WHERE object_uri = :object_uri AND lifecycle_state = 'active' LIMIT 1");
+    $stmt->execute(['object_uri' => $objectUri]);
+    $object = $stmt->fetch();
+    if (!is_array($object)) {
+        return null;
+    }
+    $maxBytes = bms_activitypub_identifier_max_bytes();
+    return strlen((string)$object['object_uri']) > $maxBytes || strlen((string)$object['actor_uri']) > $maxBytes ? $object : null;
+}
+
 function bms_activitypub_fetch_remote_object(string $objectUri, bool $force = false, ?callable $fetcher = null, ?callable $resolver = null): array
 {
-    $objectUri = bms_activitypub_identifier_uri($objectUri, false);
+    $objectUri = bms_activitypub_stored_identifier_uri($objectUri, false);
     bms_activitypub_validate_remote_url($objectUri, $resolver, false);
     $known = bms_db()->prepare('SELECT lifecycle_state FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1');
     $known->execute(['object_uri' => $objectUri]);
@@ -635,6 +653,18 @@ function bms_activitypub_fetch_remote_object(string $objectUri, bool $force = fa
     }
     if ($knownState === 'blocked') {
         throw new BmsActivityPubSecurityException('The remote object is blocked.', 403);
+    }
+    $stored = bms_activitypub_remote_object_stored_with_long_identifier($objectUri);
+    if (is_array($stored)) {
+        if (bms_activitypub_actor_is_blocked((string)$stored['actor_uri'])) {
+            throw new BmsActivityPubSecurityException('The remote actor or domain is blocked.', 403);
+        }
+        return $stored;
+    }
+    // An id longer than 500 bytes that the site has not stored is not
+    // fetched: its note would not be kept.
+    if (strlen($objectUri) > bms_activitypub_identifier_max_bytes()) {
+        throw new BmsActivityPubSecurityException('The ActivityPub identifier is invalid.', 400);
     }
     if (!$force) {
         $stmt = bms_db()->prepare("SELECT * FROM " . bms_table('activitypub_remote_objects') . " WHERE object_uri = :object_uri AND lifecycle_state = 'active' AND expires_at > UTC_TIMESTAMP() LIMIT 1");
@@ -653,7 +683,7 @@ function bms_activitypub_fetch_remote_object(string $objectUri, bool $force = fa
         throw new BmsActivityPubSecurityException('The remote object document was not served at its own address.', 502);
     }
     $actorUri = bms_activitypub_note_actor($note);
-    $actor = bms_activitypub_discover_remote_actor($actorUri, false, $fetcher, $resolver, true);
+    $actor = bms_activitypub_known_remote_actor($actorUri, false, $fetcher, $resolver);
     return bms_activitypub_store_remote_object($note, $actor);
 }
 
@@ -751,7 +781,7 @@ function bms_activitypub_owner_interact(string $type, string $targetUri, ?callab
         throw new InvalidArgumentException('Unsupported owner interaction.');
     }
     $object = bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
-    $actor = bms_activitypub_discover_remote_actor((string)$object['actor_uri'], false, $fetcher, $resolver, true);
+    $actor = bms_activitypub_known_remote_actor((string)$object['actor_uri'], false, $fetcher, $resolver);
     if (bms_activitypub_actor_is_blocked((string)$actor['actor_uri'])) {
         throw new BmsActivityPubSecurityException('The target actor is unavailable or blocked.', 403);
     }
@@ -812,7 +842,7 @@ function bms_activitypub_owner_undo_interaction(int $interactionId, ?callable $f
         return ['interaction' => $lookupRow, 'duplicate' => true, 'delivery_id' => null];
     }
     $actorUri = (string)$lookupRow['actor_uri'];
-    $freshActor = bms_activitypub_discover_remote_actor($actorUri, false, $fetcher, $resolver, true);
+    $freshActor = bms_activitypub_known_remote_actor($actorUri, false, $fetcher, $resolver);
     $pdo = bms_db();
     $pdo->beginTransaction();
     try {
@@ -877,8 +907,8 @@ function bms_activitypub_attach_owner_reply_target(int $postId, array $object): 
     if ($postId < 1) {
         throw new InvalidArgumentException('The reply post identity is invalid.');
     }
-    $objectUri = bms_activitypub_identifier_uri((string)($object['object_uri'] ?? ''), false);
-    $actorUri = bms_activitypub_identifier_uri((string)($object['actor_uri'] ?? ''), false);
+    $objectUri = bms_activitypub_stored_identifier_uri((string)($object['object_uri'] ?? ''), false);
+    $actorUri = bms_activitypub_stored_identifier_uri((string)($object['actor_uri'] ?? ''), false);
     $remoteObjectId = max(0, (int)($object['id'] ?? 0));
     $remoteActorId = max(0, (int)($object['remote_actor_id'] ?? 0));
     if ($remoteObjectId < 1 || $remoteActorId < 1) {

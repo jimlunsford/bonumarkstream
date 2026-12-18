@@ -42,6 +42,27 @@ function bms_activitypub_identifier_uri(string $value, bool $allowFragment = tru
     return $value;
 }
 
+/**
+ * $value as an identifier the site reads back from its own tables. Each
+ * column that keeps one holds 500 characters, and earlier versions kept
+ * any identifier that fit, so one stored before may be longer than 500
+ * bytes. It is taken here when it has at most 500 characters, with the same
+ * check of its form. Every identifier the inbox takes is still held to 500
+ * bytes (bms_activitypub_identifier_uri()).
+ */
+function bms_activitypub_stored_identifier_uri(string $value, bool $allowFragment = true): string
+{
+    $value = trim($value);
+    if (strlen($value) <= bms_activitypub_identifier_max_bytes()) {
+        return bms_activitypub_identifier_uri($value, $allowFragment);
+    }
+    $maxCharacters = 500;
+    if (preg_match('//u', $value) !== 1 || bms_text_length($value) > $maxCharacters) {
+        throw new BmsActivityPubSecurityException('The ActivityPub identifier is invalid.', 400);
+    }
+    return bms_activitypub_identifier_uri($value, $allowFragment, 4 * $maxCharacters);
+}
+
 function bms_activitypub_actor_reference(mixed $value): string
 {
     if (is_string($value)) {
@@ -277,7 +298,7 @@ function bms_activitypub_cached_remote_actor(string $actorUri, bool $allowExpire
 
 function bms_activitypub_mark_remote_actor_deleted(string $actorUri, string $reason, ?int $httpStatus = null): bool
 {
-    $actorUri = bms_activitypub_identifier_uri($actorUri, false);
+    $actorUri = bms_activitypub_stored_identifier_uri($actorUri, false);
     $pdo = bms_db();
     $known = $pdo->prepare('SELECT id FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
     $known->execute(['actor_uri' => $actorUri]);
@@ -380,6 +401,54 @@ function bms_activitypub_discover_remote_actor(string $actorUri, bool $force = f
         return $actor;
     }
     return bms_activitypub_store_remote_actor($actor);
+}
+
+/**
+ * The row of a remote actor an earlier version stored with an identifier
+ * longer than 500 bytes: its id, an inbox, its key, or its key's owner.
+ * The site uses such a row as stored and does not fetch the actor again,
+ * since a profile with such an identifier is not kept now. Null when the
+ * actor has no row, or every identifier in its row has at most 500 bytes.
+ */
+function bms_activitypub_remote_actor_stored_with_long_identifier(string $actorUri): ?array
+{
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
+    $stmt->execute(['actor_uri' => $actorUri]);
+    $actor = $stmt->fetch();
+    if (!is_array($actor)) {
+        return null;
+    }
+    $long = array_filter(
+        ['actor_uri', 'inbox_url', 'shared_inbox_url', 'public_key_id', 'key_owner_uri'],
+        static fn(string $column): bool => strlen((string)($actor[$column] ?? '')) > bms_activitypub_identifier_max_bytes()
+    );
+    if ($long === []) {
+        return null;
+    }
+    $document = json_decode((string)($actor['document_json'] ?? ''), true, bms_activitypub_json_max_depth());
+    $actor['document'] = is_array($document) ? $document : [];
+    return $actor;
+}
+
+/**
+ * The remote actor whose id the site read back from its own tables, for a
+ * delivery or one of the owner's actions: found as
+ * bms_activitypub_discover_remote_actor() finds it, or, for an actor
+ * stored with an identifier longer than 500 bytes, its row as stored,
+ * which is not fetched again. A deleted actor stays deleted.
+ */
+function bms_activitypub_known_remote_actor(string $actorUri, bool $force = false, ?callable $fetcher = null, ?callable $resolver = null): array
+{
+    $actorUri = bms_activitypub_stored_identifier_uri($actorUri, false);
+    $stored = bms_activitypub_remote_actor_stored_with_long_identifier($actorUri);
+    if (!is_array($stored)) {
+        return bms_activitypub_discover_remote_actor($actorUri, $force, $fetcher, $resolver, true);
+    }
+    bms_activitypub_validate_remote_url($actorUri, $resolver, false);
+    if ((string)($stored['lifecycle_state'] ?? '') === 'deleted') {
+        throw new BmsActivityPubSecurityException('The remote actor is permanently deleted.', 410);
+    }
+    return $stored;
 }
 
 /**

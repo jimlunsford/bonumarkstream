@@ -538,7 +538,16 @@ function bms_activitypub_clear_remote_actor_profile(string $actorUri): void
 
 function bms_activitypub_block_actor(string $actorUri, string $reason = ''): void
 {
-    $actorUri = bms_activitypub_identifier_uri($actorUri, false);
+    $actorUri = bms_activitypub_stored_identifier_uri($actorUri, false);
+    // An id longer than 500 bytes is one an earlier version stored: only an
+    // actor the site has a row for is blocked by it.
+    if (strlen($actorUri) > bms_activitypub_identifier_max_bytes()) {
+        $known = bms_db()->prepare('SELECT 1 FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
+        $known->execute(['actor_uri' => $actorUri]);
+        if ($known->fetchColumn() === false) {
+            throw new BmsActivityPubSecurityException('The ActivityPub identifier is invalid.', 400);
+        }
+    }
     $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_blocks') . ' (block_type, block_value, reason, created_at, updated_at) VALUES (:block_type, :block_value, :reason, UTC_TIMESTAMP(), UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE reason = VALUES(reason), updated_at = UTC_TIMESTAMP()');
     $stmt->execute(['block_type' => 'actor', 'block_value' => $actorUri, 'reason' => bms_activitypub_remote_plain_text($reason, 255)]);
     bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $actorUri]);
@@ -554,7 +563,7 @@ function bms_activitypub_block_actor(string $actorUri, string $reason = ''): voi
 
 function bms_activitypub_block_domain_for_actor(string $actorUri, string $reason = ''): string
 {
-    $actorUri = bms_activitypub_identifier_uri($actorUri, false);
+    $actorUri = bms_activitypub_stored_identifier_uri($actorUri, false);
     $domain = bms_activitypub_actor_domain($actorUri);
     if ($domain === '') {
         throw new InvalidArgumentException('The remote actor domain is invalid.');

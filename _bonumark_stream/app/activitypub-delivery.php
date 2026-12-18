@@ -571,7 +571,7 @@ function bms_activitypub_reconcile_publication_delivery_target(array $delivery, 
         }
         $actor = bms_activitypub_cached_remote_actor($actorUri, false);
         if (!is_array($actor)) {
-            $actor = bms_activitypub_discover_remote_actor($actorUri, true, $fetcher, $resolver, true);
+            $actor = bms_activitypub_known_remote_actor($actorUri, true, $fetcher, $resolver);
         }
         $target = trim((string)($actor['shared_inbox_url'] ?? '')) ?: trim((string)($actor['inbox_url'] ?? ''));
         bms_activitypub_validate_remote_url($target, $resolver, false);
