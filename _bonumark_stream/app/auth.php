@@ -62,8 +62,8 @@ function bms_resume_session(): void
         bms_send_session_no_cache_headers(true);
         return;
     }
-    $sessionCookie = (string)($_COOKIE[bms_session_cookie_name()] ?? '');
-    $rememberCookie = (string)($_COOKIE[bms_remember_cookie_name()] ?? '');
+    $sessionCookie = bms_cookie_text(bms_session_cookie_name());
+    $rememberCookie = bms_cookie_text(bms_remember_cookie_name());
     if ($sessionCookie === '' && $rememberCookie === '') {
         bms_send_session_no_cache_headers();
         return;
@@ -104,7 +104,7 @@ function bms_discard_new_session(): void
         return;
     }
     bms_take_back_session_cookies();
-    if ((string)($_COOKIE[bms_session_cookie_name()] ?? '') !== '') {
+    if (bms_cookie_text(bms_session_cookie_name()) !== '') {
         bms_remove_session_cookie(true);
     }
 }
@@ -150,7 +150,7 @@ function bms_end_idle_sign_in(): void
     $latest = $_SESSION['bms_active_at'] ?? null;
     if (bms_session_holds_sign_in() && is_int($latest) && $now - $latest > bms_sign_in_idle_seconds()) {
         bms_clear_session_work();
-        if (bms_remember_login_enabled() && (string)($_COOKIE[bms_remember_cookie_name()] ?? '') !== '') {
+        if (bms_remember_login_enabled() && bms_cookie_text(bms_remember_cookie_name()) !== '') {
             $_SESSION = ['bms_handed_to_device_at' => $now];
             if (!bms_regenerate_session(false, [])) {
                 // PHP couldn't give the browser a new session, as after

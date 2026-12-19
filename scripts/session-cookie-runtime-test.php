@@ -38,6 +38,11 @@
  * - a request for a session PHP can't read sends no session cookie, and
  *   the session is signed in again once PHP can read it, under PHP-FPM
  *   with PHP's warnings shown on the page and no output buffer too;
+ * - there, the site's session and remembered-device cookies sent in shapes
+ *   PHP reads as a list, alone, together and beside a sign-in, show no PHP
+ *   warning on any page, which keeps the site's headers, and System
+ *   Check's PHP error messages row warns that display_errors is on, where
+ *   in every other pool it passes (Work 74);
  * - each step of the installer that starts a session or changes its ID
  *   sets the site's cookie, and the new owner is signed in with it.
  *
@@ -161,11 +166,11 @@ function sct_sign_in(string $site, array &$cookies, array $request, bool $rememb
     return bts_request($site, '/admin/login.php', $cookies, $form, $request);
 }
 
-/** The status and message of System Check's PHP sessions row. */
-function sct_system_check_row(string $site, array $cookies, array $request): array
+/** The status and message of System Check's row $label, PHP sessions by default. */
+function sct_system_check_row(string $site, array $cookies, array $request, string $label = 'PHP sessions'): array
 {
     $page = bts_request($site, '/admin/system-check.php', $cookies, null, $request);
-    if (preg_match('#<span class="operation-risk-label [^"]*">([A-Z]+)</span>\s*<div><h3>PHP sessions</h3><p>([^<]*)</p>#', $page['body'], $match) !== 1) {
+    if (preg_match('#<span class="operation-risk-label [^"]*">([A-Z]+)</span>\s*<div><h3>' . preg_quote($label, '#') . '</h3><p>([^<]*)</p>#', $page['body'], $match) !== 1) {
         return ['', ''];
     }
     return [$match[1], html_entity_decode($match[2], ENT_QUOTES, 'UTF-8')];
@@ -221,6 +226,75 @@ function sct_check_unreadable_session(string $site, string $path, bool $warningS
     $dashboard = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
     bts_check($dashboard['status'] === 200, 'Once PHP can read the session again, the Dashboard answers the signed-in owner (' . $dashboard['status'] . ')');
     sct_check_none($dashboard, $name, 'It sends no new session cookie');
+}
+
+/**
+ * Whether $response shows none of PHP's warnings, and has the site's own
+ * headers, as a page sent after one is printed without an output buffer
+ * would not.
+ */
+function sct_clean_page(array $response): bool
+{
+    return !str_contains($response['body'], 'Warning') && !str_contains($response['body'], 'Array to string conversion')
+        && str_contains(bts_header($response, 'Content-Security-Policy'), "default-src 'self'")
+        && bts_header($response, 'X-Frame-Options') === 'DENY' && bts_header($response, 'X-Content-Type-Options') === 'nosniff';
+}
+
+/**
+ * With PHP's warnings shown on the page and no output buffer, both locked,
+ * send $site, in the folder $path, the site's session and remembered-device
+ * cookies in shapes PHP reads as a list, such as bms_session_root[]=x,
+ * alone, together and beside a sign-in: a visitor's page, the sign-in
+ * form, the Dashboard, Account, the page after a sign-in idles out and
+ * signing out each answer as for no such cookie, show no PHP warning, keep
+ * the site's headers, and leave no session file. System Check's PHP error
+ * messages row warns that display_errors is on.
+ */
+function sct_check_cookie_shapes(string $site, string $path): void
+{
+    $name = sct_name($path);
+    $sessions = bts_site($site)['root'] . '/sessions';
+    $shapes = [
+        'the session cookie as a list' => [$name . '[]' => 'x'],
+        'the session cookie with a key' => [$name . '[a]' => 'x'],
+        'the remembered-device cookie as a list' => ['bms_remember[]' => 'x'],
+        'both, with keys' => [$name . '[a]' => 'x', 'bms_remember[b]' => 'y'],
+    ];
+    foreach ($shapes as $label => $cookies) {
+        $files = glob($sessions . '/sess_*') ?: [];
+        foreach (['/' => 200, '/admin/login.php' => 200, '/admin/' => 302] as $page => $status) {
+            $jar = $cookies;
+            $response = bts_request($site, $page, $jar, null, SCT_HTTPS);
+            bts_check($response['status'] === $status && sct_clean_page($response) && bts_set_cookies($response) === [], 'With ' . $label . ', ' . $page . ' answers as for no such cookie, shows no PHP warning, keeps the site\'s headers and sets no cookie (' . $response['status'] . ')');
+        }
+        bts_check_same(glob($sessions . '/sess_*') ?: [], $files, 'With ' . $label . ', the session files left');
+    }
+
+    $jar = [];
+    bts_expect(sct_sign_in($site, $jar, SCT_HTTPS)['status'] === 302, 'The owner signs in');
+    $id = (string)($jar[$name] ?? '');
+    foreach (['/admin/' => 'The Dashboard', '/account.php' => 'Account', '/admin/user.php' => 'Admin, Account'] as $page => $pageLabel) {
+        $signedIn = $jar + ['bms_remember[]' => 'x'];
+        $response = bts_request($site, $page, $signedIn, null, SCT_HTTPS);
+        bts_check($response['status'] === 200 && sct_clean_page($response), $pageLabel . ' answers the signed-in owner beside a remembered-device cookie as a list, shows no PHP warning and keeps the site\'s headers (' . $response['status'] . ')');
+    }
+    [$status, $message] = sct_system_check_row($site, $jar, SCT_HTTPS, 'PHP error messages');
+    bts_check($status === 'WARN' && str_starts_with($message, 'display_errors is on: the host keeps it on'), 'System Check\'s PHP error messages row warns that display_errors is on: ' . $status . ' ' . $message);
+
+    // The sign-in idles out: its session's last request is long past.
+    $file = sct_session_file($sessions, $id);
+    file_put_contents($file, (string)preg_replace('/bms_active_at\|i:\d+;/', 'bms_active_at|i:' . (time() - 86400) . ';', (string)file_get_contents($file)));
+    $idle = $jar + ['bms_remember[]' => 'x'];
+    $response = bts_request($site, '/admin/', $idle, null, SCT_HTTPS);
+    bts_check($response['status'] === 302 && sct_clean_page($response), 'After the sign-in idles out, the Dashboard beside a remembered-device cookie as a list asks to sign in, shows no PHP warning and keeps the site\'s headers (' . $response['status'] . ')');
+
+    $jar = [];
+    bts_expect(sct_sign_in($site, $jar, SCT_HTTPS)['status'] === 302, 'The owner signs in again');
+    $page = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
+    $signOut = $jar + ['bms_remember[]' => 'x'];
+    $response = bts_request($site, '/admin/logout.php', $signOut, ['csrf_token' => bts_token($page['body'])], SCT_HTTPS);
+    bts_check($response['status'] === 302 && !str_contains($response['body'], 'Warning') && bts_header($response, 'X-Frame-Options') === 'DENY', 'Signing out beside a remembered-device cookie as a list shows no PHP warning and keeps the site\'s headers (' . $response['status'] . ')');
+    sct_check_removes($response, $name, [sct_path($path)], true, 'Signing out removes the session cookie');
 }
 
 /**
@@ -455,6 +529,7 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s session cookie settings loc
                 fwrite(STDOUT, "\n== Under PHP-FPM, with PHP's warnings shown on the page and no output buffer, both locked, at the root, over HTTPS\n");
                 try {
                     sct_check_unreadable_session($site['id'], $site['path'], true);
+                    sct_check_cookie_shapes($site['id'], $site['path']);
                 } catch (Throwable $e) {
                     bts_check(false, 'The steps ran without error (' . bts_describe($e) . ')');
                 }
@@ -468,6 +543,8 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s session cookie settings loc
             $names = $lockedNames[$site['lock']];
             try {
                 sct_check_session_steps($site['id'], $path, true, SCT_HTTPS, $phpName, $removedAt, false, static function (array $jar) use ($site, $names): void {
+                [$status, $message] = sct_system_check_row($site['id'], $jar, SCT_HTTPS, 'PHP error messages');
+                bts_check($status === 'PASS' && str_starts_with($message, 'display_errors is off'), 'System Check\'s PHP error messages row passes where the site turns display_errors off: ' . $status . ' ' . $message);
                 [$status, $message] = sct_system_check_row($site['id'], $jar, SCT_HTTPS);
                 if ($names === []) {
                     bts_check($status === 'PASS' && !str_contains($message, 'locks'), 'System Check\'s PHP sessions row names no locked setting: ' . $status . ' ' . $message);

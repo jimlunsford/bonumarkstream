@@ -172,7 +172,7 @@ function bms_delete_expired_remember_tokens(): void
 
 function bms_revoke_current_remember_token(): void
 {
-    $cookie = (string)($_COOKIE[bms_remember_cookie_name()] ?? '');
+    $cookie = bms_cookie_text(bms_remember_cookie_name());
     if ($cookie !== '') {
         $parts = explode(':', $cookie, 2);
         $selector = $parts[0] ?? '';
@@ -219,7 +219,7 @@ function bms_remembered_device_of_this_browser(int $userId): ?array
     if ($userId < 1 || (int)($_SESSION['bms_user_id'] ?? 0) !== $userId) {
         return null;
     }
-    $parts = explode(':', (string)($_COOKIE[bms_remember_cookie_name()] ?? ''), 2);
+    $parts = explode(':', bms_cookie_text(bms_remember_cookie_name()), 2);
     $selector = $parts[0] ?? '';
     $validator = $parts[1] ?? '';
     if (!preg_match('/^[a-f0-9]{24}$/', $selector) || !preg_match('/^[a-f0-9]{64}$/', $validator)) {
@@ -382,7 +382,7 @@ function bms_remember_cookie_names_device(): bool
     if (!bms_remember_login_enabled()) {
         return false;
     }
-    $parts = explode(':', (string)($_COOKIE[bms_remember_cookie_name()] ?? ''), 2);
+    $parts = explode(':', bms_cookie_text(bms_remember_cookie_name()), 2);
     $selector = $parts[0] ?? '';
     $validator = $parts[1] ?? '';
     if (!preg_match('/^[a-f0-9]{24}$/', $selector) || !preg_match('/^[a-f0-9]{64}$/', $validator)) {
@@ -418,7 +418,7 @@ function bms_restore_remembered_login(): bool
         return false;
     }
 
-    $cookie = (string)($_COOKIE[bms_remember_cookie_name()] ?? '');
+    $cookie = bms_cookie_text(bms_remember_cookie_name());
     if ($cookie === '') {
         return false;
     }

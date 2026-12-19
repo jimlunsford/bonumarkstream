@@ -454,14 +454,26 @@ function bms_leave_session_the_site_did_not_make(): bool
 }
 
 /**
+ * The cookie $name the browser sent, as the text it holds: '' when it sent
+ * none, or sent it as a list, as with name[]=value, which PHP reads as an
+ * array. The site never sends a cookie of that shape, and reads its own
+ * cookies this way, so another shape is one that names nothing.
+ */
+function bms_cookie_text(string $name): string
+{
+    $value = $_COOKIE[$name] ?? '';
+    return is_string($value) ? $value : '';
+}
+
+/**
  * The session ID the browser sent in the site's session cookie, when it is
  * one PHP's session IDs can be: 1 to 256 letters, digits, commas and
  * hyphens. '' when it sent none, or another value.
  */
 function bms_sent_session_id(): string
 {
-    $value = $_COOKIE[bms_session_cookie_name()] ?? '';
-    return is_string($value) && preg_match('/^[A-Za-z0-9,-]{1,256}$/D', $value) === 1 ? $value : '';
+    $value = bms_cookie_text(bms_session_cookie_name());
+    return preg_match('/^[A-Za-z0-9,-]{1,256}$/D', $value) === 1 ? $value : '';
 }
 
 /**
