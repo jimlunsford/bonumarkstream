@@ -29,7 +29,9 @@
  *   browser's, with a removal at PHP's cookie path in a folder, whether its
  *   first request is a page, a Stream composer post, Sign out all other
  *   devices or the idle hand-over; it stays signed in, and a copy of its
- *   earlier cookie no longer signs in and gets no cookie; signing out as its
+ *   earlier cookie no longer signs in and gets no cookie; sent first from
+ *   another browser, the earlier cookie keeps the sign-in there, and no
+ *   longer signs in from the browser it came from; signing out as its
  *   first request removes the cookie at both paths; a sign-in made over
  *   HTTP gets Secure the first time it comes over HTTPS;
  * - where PHP's cookie path is a longer one within the site's, each
@@ -704,6 +706,17 @@ bts_section('A sign-in whose cookie the site didn\'t send gets a new ID and the 
             bts_check(bts_request($site, '/admin/', $jar, null, SCT_HTTPS)['status'] === 200, 'The browser stays signed in');
 
             $replaced = $removedAt !== [] ? ', after removing one at PHP\'s cookie path, /' : '';
+            // The first request that brings the earlier cookie keeps the
+            // sign-in, whichever browser sends it.
+            $jar = [];
+            $id = sct_check_sets(sct_sign_in($site, $jar, SCT_HTTPS), $name, sct_path($path), true, 'The owner signs in again' . $where);
+            sct_forget_cookie($sessions, $id);
+            $other = [$name => $id];
+            $first = bts_request($site, '/admin/', $other, null, SCT_HTTPS);
+            $moved = sct_check_sets($first, $name, sct_path($path), true, 'Sent first from another browser, the earlier cookie gets the site\'s cookie' . $replaced, $removedAt);
+            bts_check($first['status'] === 200 && $moved !== '' && $moved !== $id, 'It opens the Dashboard under a new ID (' . $first['status'] . ')');
+            bts_check(bts_request($site, '/admin/', $jar, null, SCT_HTTPS)['status'] === 302, 'After it, the earlier cookie no longer signs in from the browser it came from');
+            bts_check(bts_request($site, '/admin/', $other, null, SCT_HTTPS)['status'] === 200, 'The browser that sent it first stays signed in');
             // The Stream composer's post closes the session and starts it
             // again before it saves.
             $jar = [];
