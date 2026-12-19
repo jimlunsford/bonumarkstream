@@ -97,7 +97,8 @@ $refused = static function (string $html, string $reason, string $success, strin
 $mailKeys = ['mail_transport', 'mail_from_name', 'mail_from_email', 'mail_reply_to', 'mail_smtp_host', 'mail_smtp_port', 'mail_smtp_encryption', 'mail_smtp_username', 'mail_smtp_password'];
 $mailSnapshot = static fn(): array => array_combine($mailKeys, array_map($setting, $mailKeys));
 $mailForm = ['mail_action' => 'save', 'mail_transport' => 'smtp', 'mail_from_name' => 'Refused Sender', 'mail_from_email' => 'sender@example.test', 'mail_reply_to' => 'reply@example.test',
-    'mail_smtp_host' => 'smtp.example.test', 'mail_smtp_port' => '2525', 'mail_smtp_encryption' => 'tls', 'mail_smtp_username' => 'refused-user', 'mail_smtp_password' => 'refused-smtp-password'];
+    'mail_smtp_host' => 'smtp.example.test', 'mail_smtp_port' => '2525', 'mail_smtp_encryption' => 'tls', 'mail_smtp_username' => 'refused-user', 'mail_smtp_password' => 'refused-smtp-password',
+    'current_password' => BTS_OWNER_PASSWORD];
 $before = $mailSnapshot();
 file_put_contents($root . '/_bonumark_stream/mail-encrypt-fault', 'on');
 $response = $post('/admin/mail.php', $mailForm);

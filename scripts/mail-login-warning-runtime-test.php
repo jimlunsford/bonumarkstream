@@ -31,11 +31,11 @@ $source = rtrim((string)getenv('BMS_MAIL_WARNING_TEST_SOURCE') ?: dirname(__DIR_
 const MW_NATIVE = 'The SMTP login is sent unencrypted.';
 const MW_PHPMAILER = 'The SMTP login can be sent unencrypted.';
 
-/** Save Admin → Mail's settings form with $fields over the fields it shows; returns Mail as it then renders. */
+/** Save Admin → Mail's settings form with $fields over the fields it shows, and the owner's current password; returns Mail as it then renders. */
 function mw_save(string $site, array &$jar, array $fields): string
 {
     $page = bts_request($site, '/admin/mail.php', $jar);
-    $form = array_merge(bts_form_fields($page['body'], 'name="mail_action" value="save"'), $fields);
+    $form = array_merge(bts_form_fields($page['body'], 'name="mail_action" value="save"'), ['current_password' => BTS_OWNER_PASSWORD], $fields);
     bts_request($site, '/admin/mail.php', $jar, $form);
     return bts_request($site, '/admin/mail.php', $jar)['body'];
 }

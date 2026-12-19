@@ -62,11 +62,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // password again, so a stored password is never sent to a server it
         // was not entered for. That holds for a password config.php holds
         // as well (bms_admin_mail_password_saved()).
-        $serverChanged = $transport !== bms_admin_mail_clean_transport((string)($settings['mail_transport'] ?? 'disabled'))
-            || strtolower($smtpHost) !== strtolower(trim((string)($settings['mail_smtp_host'] ?? '')))
+        $savedTransport = bms_admin_mail_clean_transport((string)($settings['mail_transport'] ?? 'disabled'));
+        $serverDetailsChanged = strtolower($smtpHost) !== strtolower(trim((string)($settings['mail_smtp_host'] ?? '')))
             || $smtpPort !== (int)($settings['mail_smtp_port'] ?? 587)
             || $smtpEncryption !== bms_admin_mail_clean_encryption((string)($settings['mail_smtp_encryption'] ?? 'tls'))
             || $smtpUsername !== trim((string)($settings['mail_smtp_username'] ?? ''));
+        $serverChanged = $transport !== $savedTransport || $serverDetailsChanged;
+        // A new host, port, encryption or username, or a new transport other
+        // than Disabled, needs the account's current password too, as an
+        // email change does: mail carries the site's password reset and
+        // email change links. Turning mail off doesn't.
+        if ($serverDetailsChanged || ($transport !== $savedTransport && $transport !== 'disabled')) {
+            try {
+                bms_check_current_password(bms_current_user(), (string)($_POST['current_password'] ?? ''), 'Enter your current password to save a new transport, host, port, encryption or username. Nothing was changed.');
+            } catch (Throwable $e) {
+                if (!$e instanceof RuntimeException) {
+                    bms_log_admin_exception('mail', $e);
+                }
+                bms_admin_flash_exception($e, 'Your current password could not be checked. Nothing was changed.');
+                bms_redirect(bms_admin_url('mail.php'));
+            }
+        }
         if (!$clearPassword && $smtpPassword === '' && $serverChanged && bms_admin_mail_password_saved($settings)) {
             bms_flash('Enter the SMTP password again to save a new transport, host, port, encryption or username. The saved password is kept only while those stay the same. Nothing was changed.', 'error');
             bms_redirect(bms_admin_url('mail.php'));
@@ -220,6 +236,13 @@ bms_admin_header('Mail Settings', [
         </div>
       </div>
       <?php if ($hasPassword): ?><label class="settings-option-card"><input type="checkbox" name="clear_smtp_password" value="1"><span class="settings-option-copy"><strong>Clear the saved SMTP password</strong><small>The password is removed when these settings are saved.</small></span></label><?php endif; ?>
+      <div class="settings-field-grid">
+        <div class="settings-field-card">
+          <label for="mail_current_password">Your current password</label>
+          <input type="password" id="mail_current_password" name="current_password" autocomplete="current-password">
+          <p class="field-help">The password you sign in to this site with, not the SMTP password. Needed only to save a new transport, host, port, encryption or username.</p>
+        </div>
+      </div>
       <div class="settings-save-bar"><div><strong>Save mail settings</strong><p class="meta">Test delivery always uses the saved configuration.</p></div><button type="submit">Save mail settings</button></div>
     </form>
   </section>

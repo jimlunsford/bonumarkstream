@@ -142,10 +142,10 @@ $relaySettings = [
     'mail_smtp_password' => '',
 ];
 
-/** Save Mail Settings as the owner does: the form as the page gives it, with $changes. Returns the page after the save. */
+/** Save Mail Settings as the owner does: the form as the page gives it, with their current password and $changes. Returns the page after the save. */
 $save = static function (string $site, array &$cookies, array $changes): array {
     $page = bts_request($site, '/admin/mail.php', $cookies);
-    $form = array_merge(bts_form_fields($page['body'], 'name="mail_action" value="save"'), $changes);
+    $form = array_merge(bts_form_fields($page['body'], 'name="mail_action" value="save"'), ['current_password' => BTS_OWNER_PASSWORD], $changes);
     $response = bts_request($site, '/admin/mail.php', $cookies, $form);
     return ['status' => $response['status'], 'page' => bts_request($site, '/admin/mail.php', $cookies)];
 };

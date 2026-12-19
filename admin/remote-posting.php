@@ -31,6 +31,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $confirmationRequired = !empty($_POST['remote_posting_publish_confirmation_required']) ? '1' : '0';
             $rateLimit = max(5, min(600, (int)($_POST['remote_posting_rate_limit_per_minute'] ?? 60)));
             $remoteMediaUpload = !empty($_POST['remote_media_upload_enabled']) ? '1' : '0';
+            // Turning on the Remote API, direct publishing or remote image
+            // uploads, or turning off publish confirmation, needs the
+            // account's current password, as an email change does. Turning
+            // any of them back, the default status and the rate limit don't.
+            $widens = ($enabled === '1' && (string)bms_setting_or_config('remote_posting_enabled') !== '1')
+                || ($directPublish === '1' && !bms_api_direct_publish_enabled())
+                || ($remoteMediaUpload === '1' && !bms_api_remote_media_upload_enabled())
+                || ($confirmationRequired === '0' && bms_api_publish_confirmation_required());
+            if ($widens) {
+                bms_check_current_password(bms_current_user(), (string)($_POST['current_password'] ?? ''), 'Enter your current password to turn on the Remote API, direct publishing or remote image uploads, or to turn off publish confirmation. Nothing was changed.');
+            }
             bms_set_setting('remote_posting_enabled', $enabled);
             bms_set_setting('remote_posting_direct_publish_enabled', $directPublish);
             bms_set_setting('remote_posting_default_status', $defaultStatus);
@@ -41,6 +52,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('remote-posting.php'));
         }
         if ($action === 'create_token') {
+            // A new token needs the account's current password; revoking one doesn't.
+            $current = bms_current_user();
+            bms_check_current_password($current, (string)($_POST['current_password'] ?? ''), 'Enter your current password to create an API token. No token was created.');
             $name = (string)($_POST['token_name'] ?? '');
             $scopes = is_array($_POST['scopes'] ?? null) ? $_POST['scopes'] : [];
             $expiresAt = null;
@@ -52,7 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $expiresAt = $date->format('Y-m-d H:i:s');
             }
-            $createdBy = (int)(bms_current_user()['id'] ?? 0);
+            $createdBy = (int)($current['id'] ?? 0);
             $result = bms_api_create_token($name, $scopes, $expiresAt, $createdBy > 0 ? $createdBy : null);
             $newPlainToken = (string)($result['plain_token'] ?? '');
             $token = is_array($result['token'] ?? null) ? $result['token'] : [];
@@ -152,6 +166,7 @@ bms_admin_header('Remote Posting', [
       <div class="settings-field-grid">
         <div class="settings-field-card"><label for="remote_posting_default_status">Default remote post status</label><select id="remote_posting_default_status" name="remote_posting_default_status"><option value="draft" <?= $defaultStatus === 'draft' ? 'selected' : '' ?>>Draft</option><option value="published" <?= $defaultStatus === 'published' ? 'selected' : '' ?> <?= $directPublishEnabled ? '' : 'disabled' ?>>Published</option></select><p class="field-help">Explicit published and scheduled requests still require direct publishing and the publish scope.</p></div>
         <div class="settings-field-card"><label for="remote_posting_rate_limit_per_minute">Rate limit per token per minute</label><input type="number" id="remote_posting_rate_limit_per_minute" name="remote_posting_rate_limit_per_minute" min="5" max="600" value="<?= (int)$rateLimit ?>"><p class="field-help">The requests one token may send to each endpoint in a minute, from 5 to 600. Protects endpoints from loops and abuse.</p></div>
+        <div class="settings-field-card"><label for="remote_settings_current_password">Your current password</label><input type="password" id="remote_settings_current_password" name="current_password" autocomplete="current-password"><p class="field-help">Needed only to turn on the Remote API, direct publishing or remote image uploads, or to turn off publish confirmation.</p></div>
       </div>
       <div class="settings-save-bar"><div><strong>Save remote posting settings</strong><p class="meta">The API uses the updated rules immediately.</p></div><button type="submit">Save remote posting settings</button></div>
     </form>
@@ -165,7 +180,7 @@ bms_admin_header('Remote Posting', [
 <section class="panel settings-section-panel">
   <div class="settings-section-header"><div><p class="eyebrow">Tokens</p><h2>Create a scoped API token</h2><p class="meta">Name the client, grant only the scopes it needs, and set an expiration when practical.</p></div></div>
   <form method="post"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="action" value="create_token">
-    <div class="settings-field-grid"><div class="settings-field-card"><label for="token_name">Token name</label><input type="text" id="token_name" name="token_name" maxlength="120" placeholder="Example: ChatGPT Action" required></div><div class="settings-field-card"><label for="expires_date">Expiration date, optional</label><input type="date" id="expires_date" name="expires_date"><p class="field-help">The token expires at the end of this date.</p></div></div>
+    <div class="settings-field-grid"><div class="settings-field-card"><label for="token_name">Token name</label><input type="text" id="token_name" name="token_name" maxlength="120" placeholder="Example: ChatGPT Action" required></div><div class="settings-field-card"><label for="expires_date">Expiration date, optional</label><input type="date" id="expires_date" name="expires_date"><p class="field-help">The token expires at the end of this date.</p></div><div class="settings-field-card"><label for="token_current_password">Your current password</label><input type="password" id="token_current_password" name="current_password" autocomplete="current-password" required><p class="field-help">Needed to create a token.</p></div></div>
     <p class="field-label"><strong>Scopes</strong></p><div class="settings-scope-grid"><?php foreach ($scopeDefinitions as $scope => $definition): ?><?php $available = !empty($definition['available']); ?><label class="settings-scope-card <?= $available ? '' : 'is-reserved' ?>"><input type="checkbox" name="scopes[]" value="<?= htmlspecialchars($scope, ENT_QUOTES, 'UTF-8') ?>" <?= $scope === 'status:read' ? 'checked' : '' ?> <?= $available ? '' : 'disabled' ?>><span><strong><?= htmlspecialchars((string)($definition['label'] ?? $scope), ENT_QUOTES, 'UTF-8') ?></strong><small><?= htmlspecialchars((string)($definition['description'] ?? ''), ENT_QUOTES, 'UTF-8') ?></small></span></label><?php endforeach; ?></div>
     <div class="settings-form-actions"><button type="submit">Create API token</button></div>
   </form>

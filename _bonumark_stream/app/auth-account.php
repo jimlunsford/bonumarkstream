@@ -16,9 +16,12 @@ const BMS_CURRENT_PASSWORD_WINDOW = 900;
 
 /**
  * Check $password, typed as the current password of $user, before a change
- * that asks for it: changing your email address or your password, or the
- * owner resetting their own password in Admin. Throws RuntimeException
- * with $wrong when it does not match.
+ * that asks for it: changing your email address or your password, the
+ * owner resetting their own password in Admin, turning on the Remote API,
+ * direct publishing or remote image uploads or turning off publish
+ * confirmation in Admin → Remote posting, making an API token, and saving
+ * a new transport, host, port, encryption or username in Admin → Mail.
+ * Throws RuntimeException with $wrong when it does not match.
  *
  * Failed checks are limited: 5 in 15 minutes for one account, and 10 in 15
  * minutes from one network, as bms_client_network_key() names it. Past
