@@ -35,7 +35,8 @@
  *   session cookie the site sends, and each removal, removes the one there
  *   too, so a cookie an earlier build left there never comes first;
  * - a request for a session PHP can't read sends no session cookie, and
- *   the session is signed in again once PHP can read it;
+ *   the session is signed in again once PHP can read it, under PHP-FPM
+ *   with PHP's warnings shown on the page and no output buffer too;
  * - each step of the installer that starts a session or changes its ID
  *   sets the site's cookie, and the new owner is signed in with it.
  *
@@ -188,6 +189,40 @@ function sct_forget_cookie(string $sessions, string $id): void
 }
 
 /**
+ * Sign in to $site, in the folder $path, over HTTPS, then ask for the
+ * Dashboard once while PHP can't read the session, as when a session store
+ * fails or times out: it isn't signed in and sends no session cookie, so
+ * the browser keeps the site's, and once PHP can read the session again the
+ * Dashboard answers the signed-in owner. With $warningShown, the host shows
+ * PHP's warnings on the page, and the answer shows PHP's after the site's
+ * headers.
+ */
+function sct_check_unreadable_session(string $site, string $path, bool $warningShown): void
+{
+    $where = $path !== '' ? ' in the folder ' . $path : ' at the root';
+    $name = sct_name($path);
+    $jar = [];
+    $id = sct_check_sets(sct_sign_in($site, $jar, SCT_HTTPS), $name, sct_path($path), true, 'The owner signs in' . $where);
+    // For one request the session's file is a folder, so PHP can't read it.
+    $file = sct_session_file(bts_site($site)['root'] . '/sessions', $id);
+    bts_expect(is_file($file) && rename($file, $file . '.kept') && mkdir($file, 0700), 'The session can\'t be read');
+    try {
+        $failed = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
+    } finally {
+        @rmdir($file);
+        @rename($file . '.kept', $file);
+    }
+    bts_check($failed['status'] === 302, 'The Dashboard asked for then isn\'t signed in (' . $failed['status'] . ')');
+    if ($warningShown) {
+        bts_check(str_contains($failed['body'], 'session_start()'), 'The answer shows PHP\'s warning');
+    }
+    sct_check_none($failed, $name, 'It sends no session cookie, so the browser keeps the site\'s');
+    $dashboard = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
+    bts_check($dashboard['status'] === 200, 'Once PHP can read the session again, the Dashboard answers the signed-in owner (' . $dashboard['status'] . ')');
+    sct_check_none($dashboard, $name, 'It sends no new session cookie');
+}
+
+/**
  * Sign in, and check each step that keeps a session the way an owner meets
  * it: no cookie for a visitor's page or the sign-in form; the sign-in sets
  * the site's cookie; the Dashboard resumes it without a new one; Sign out
@@ -337,6 +372,9 @@ $lockedSettings['all'][] = 'php_admin_value[session.name] = PHPSESSID';
 $lockedSettings['all'][] = 'php_admin_flag[session.use_cookies] = off';
 $lockedSettings['auto start'] = array_merge($lockedSettings['all'], ['php_admin_flag[session.auto_start] = on']);
 $lockedSettings['php_value'] = ['php_value[session.cookie_path] = /'];
+// Not a session cookie setting: PHP's warnings shown on the page, with no
+// output buffer, which the site can't change either.
+$lockedSettings['display errors'] = ['php_admin_flag[display_errors] = on', 'php_admin_value[output_buffering] = 0', 'php_admin_value[error_reporting] = ' . E_WARNING];
 $lockedNames = [
     'lifetime' => ['session.cookie_lifetime'],
     'path' => ['session.cookie_path'],
@@ -345,11 +383,12 @@ $lockedNames = [
     'samesite' => ['session.cookie_samesite'],
     'all' => ['session.name', 'session.use_cookies', 'session.cookie_lifetime', 'session.cookie_path', 'session.cookie_secure', 'session.cookie_httponly', 'session.cookie_samesite'],
     'php_value' => [],
+    'display errors' => [],
 ];
 $lockedNames['auto start'] = $lockedNames['all'];
 $fpmSites = [
     ['lifetime', ''], ['path', ''], ['path', '/blog'], ['secure', ''], ['httponly', ''], ['samesite', ''],
-    ['all', ''], ['all', '/blog'], ['auto start', '/blog'], ['php_value', ''], ['php_value', '/blog'],
+    ['all', ''], ['all', '/blog'], ['auto start', '/blog'], ['php_value', ''], ['php_value', '/blog'], ['display errors', ''],
 ];
 
 bts_section('Under PHP-FPM behind Nginx, with PHP\'s session cookie settings locked, the site sends its own session cookie', static function () use ($source, $isRoot, $lockedSettings, $lockedNames, $fpmSites): void {
@@ -408,6 +447,15 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s session cookie settings loc
         }
 
         foreach ($sites as $site) {
+            if ($site['lock'] === 'display errors') {
+                fwrite(STDOUT, "\n== Under PHP-FPM, with PHP's warnings shown on the page and no output buffer, both locked, at the root, over HTTPS\n");
+                try {
+                    sct_check_unreadable_session($site['id'], $site['path'], true);
+                } catch (Throwable $e) {
+                    bts_check(false, 'The steps ran without error (' . bts_describe($e) . ')');
+                }
+                continue;
+            }
             $label = $site['lock'] === 'php_value' ? 'session.cookie_path set with php_value, which locks nothing' : 'PHP\'s ' . implode(', ', $lockedNames[$site['lock']]) . ' locked' . ($site['lock'] === 'auto start' ? ', with session.auto_start on' : '');
             fwrite(STDOUT, "\n== Under PHP-FPM, " . $label . ($site['path'] !== '' ? ', in the folder ' . $site['path'] : ', at the root') . ", over HTTPS\n");
             $path = $site['path'];
@@ -534,28 +582,9 @@ bts_section('Where PHP\'s cookie path is a longer one within the site\'s, each s
 
 bts_section('A session PHP can\'t read gets no session cookie, and the browser keeps the site\'s', static function () use ($source): void {
     foreach (['', '/blog'] as $path) {
-        $where = $path !== '' ? ' in the folder ' . $path : ' at the root';
-        $name = sct_name($path);
         $site = bts_site_start(['source' => $source, 'path' => $path, 'config' => ['trusted_proxies' => ['127.0.0.1']], 'php_ini' => ['display_errors=0', 'log_errors=1']]);
         try {
-            $sessions = bts_site($site)['root'] . '/sessions';
-            $jar = [];
-            $id = sct_check_sets(sct_sign_in($site, $jar, SCT_HTTPS), $name, sct_path($path), true, 'The owner signs in' . $where);
-            // For one request the session's file is a folder, so PHP can't
-            // read it, as when a session store fails or times out.
-            $file = sct_session_file($sessions, $id);
-            bts_expect(is_file($file) && rename($file, $file . '.kept') && mkdir($file, 0700), 'The session can\'t be read');
-            try {
-                $failed = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
-            } finally {
-                @rmdir($file);
-                @rename($file . '.kept', $file);
-            }
-            bts_check($failed['status'] === 302, 'The Dashboard asked for then isn\'t signed in (' . $failed['status'] . ')');
-            sct_check_none($failed, $name, 'It sends no session cookie, so the browser keeps the site\'s');
-            $dashboard = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
-            bts_check($dashboard['status'] === 200, 'Once PHP can read the session again, the Dashboard answers the signed-in owner (' . $dashboard['status'] . ')');
-            sct_check_none($dashboard, $name, 'It sends no new session cookie');
+            sct_check_unreadable_session($site, $path, false);
         } finally {
             bts_site_stop($site);
         }

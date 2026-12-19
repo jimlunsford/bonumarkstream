@@ -254,7 +254,9 @@ function bms_admin_step_json(string $state, array $payload = []): never
  *   the same ID, and the cookie lines the site sent for it earlier in this
  *   request stay.
  * - A session PHP can't start, such as when its session store can't be
- *   read, gets no cookie: the browser keeps the one it has.
+ *   read, gets no cookie: the browser keeps the one it has. A warning PHP
+ *   prints meanwhile, where the host shows them, goes out with the page,
+ *   after the site's headers.
  */
 function bms_start_secure_session(): void
 {
@@ -284,6 +286,11 @@ function bms_start_secure_session(): void
     // PHP sends a cookie of its own for a session it is given the ID of, as
     // it starts it and before it reads it, with its own settings.
     $earlier = bms_session_cookie_lines();
+    // What PHP prints as it starts the session, such as a warning where the
+    // host shows them, waits in a buffer: printing it would send PHP's
+    // cookie with the headers.
+    $level = ob_get_level();
+    ob_start();
     // With strict mode, PHP starts a new session under a new ID when it has
     // no session of this ID.
     session_start();
@@ -298,6 +305,15 @@ function bms_start_secure_session(): void
         bms_keep_session_cookie_lines($earlier);
     }
     bms_send_session_no_cache_headers();
+    // What PHP printed goes into the buffer around this one. With none, this
+    // one stays until the page ends, so the request can still send its own
+    // headers.
+    while (ob_get_level() > max($level, 1)) {
+        ob_end_flush();
+    }
+    if ($level === 0 && ob_get_level() === 1 && ob_get_length() === 0) {
+        ob_end_clean();
+    }
 }
 
 /**
