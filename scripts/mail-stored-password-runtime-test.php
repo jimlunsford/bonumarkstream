@@ -140,11 +140,11 @@ function msp_recipients(array $server): array
     return $recipients;
 }
 
-/** Save Admin → Mail with $fields over the fields it shows; returns the page that answers, in one line. */
+/** Save Admin → Mail with $fields over the fields it shows, and the owner's current password; returns the page that answers, in one line. */
 function msp_save(string $site, array &$jar, array $fields): string
 {
     $page = bts_request($site, '/admin/mail.php', $jar);
-    $form = array_merge(bts_form_fields($page['body'], 'name="mail_action" value="save"'), $fields);
+    $form = array_merge(bts_form_fields($page['body'], 'name="mail_action" value="save"'), ['current_password' => BTS_OWNER_PASSWORD], $fields);
     bts_request($site, '/admin/mail.php', $jar, $form);
     return msp_text(bts_request($site, '/admin/mail.php', $jar)['body']);
 }

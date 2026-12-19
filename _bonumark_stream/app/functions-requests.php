@@ -259,10 +259,10 @@ function bms_start_secure_session(): void
  * shared cache nor the browser keeps a page that has a session. They are
  * sent whatever session.cache_limiter the host sets, a value the site
  * cannot change included, each time bms_start_secure_session() starts a
- * session. A session PHP started before the site's code ran, as with
- * session.auto_start, gets them the first time the site finds it ($once).
- * A page that sends headers of its own after this, such as no-store,
- * private, still sends them.
+ * session. A session the site finds already started, such as its own when
+ * a sign-in starts one again, gets them once ($once). A page that sends
+ * headers of its own after this, such as no-store, private, still sends
+ * them.
  */
 function bms_send_session_no_cache_headers(bool $once = false): void
 {
@@ -275,6 +275,141 @@ function bms_send_session_no_cache_headers(bool $once = false): void
     header('Cache-Control: no-store, no-cache, must-revalidate');
     header('Pragma: no-cache');
     header_remove('Last-Modified');
+}
+
+/**
+ * End a session PHP started before the site's code ran, as PHP does on
+ * every request when the host turns session.auto_start on. functions.php
+ * calls this once, before anything uses a session, so the rest of the
+ * request runs as it does with session.auto_start off: a request that uses
+ * a session gets the site's own (bms_start_secure_session()), with its
+ * name, cookie path, Secure, HttpOnly, SameSite and strict mode, and a
+ * request that doesn't leaves no session file and gets no session cookie.
+ *
+ * Nothing is saved to PHP's session:
+ *
+ * - A session PHP made for this request, or one that holds nothing, is
+ *   removed with its file.
+ * - A session the browser named that holds a sign-in to the site, made in
+ *   PHP's session before the site started one of its own, is removed too.
+ *   That sign-in ends: the browser signs in again, or its remembered device
+ *   signs it back in.
+ * - Any other session the browser named, such as one that another
+ *   application on the same host keeps, is closed and left as it was. So
+ *   is one named by a cookie of the site's own name, where the host gives
+ *   PHP's sessions that name: the site resumes it as its own. PHP keeps the
+ *   ID of a session it closed, and would resume it under the site's session
+ *   name, so a session started and removed at once under a new ID clears
+ *   it.
+ *
+ * The cookie and the cache headers PHP sent for its session
+ * (session.cache_limiter) are taken back, and so is the rewriting of links
+ * PHP started to carry its session ID (session.use_trans_sid). The
+ * browser's own cookie, which another application may use, is left alone.
+ */
+function bms_end_session_started_by_php(): void
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        return;
+    }
+    $name = session_name();
+    $limiter = strtolower(trim((string)session_cache_limiter()));
+    $data = is_array($_SESSION ?? null) ? $_SESSION : [];
+    $named = bms_request_names_session_id($name, (string)session_id());
+    $signedIn = !empty($data['bms_logged_in']) || !empty($data['bms_user_id']);
+    // Where the host gives PHP's sessions a cookie name of the site's own,
+    // the session the browser named is the site's, and the site resumes it.
+    $sites = str_starts_with($name, 'bms_session_');
+    if (!$named || (!$sites && ($data === [] || $signedIn))) {
+        $_SESSION = [];
+        session_destroy();
+    } else {
+        session_abort();
+        $_SESSION = [];
+        // Without the headers, no session can start on this request, so the
+        // ID PHP kept is never used.
+        if (!headers_sent()) {
+            $transient = session_create_id();
+            session_id(is_string($transient) && $transient !== '' ? $transient : bin2hex(random_bytes(16)));
+            if (@session_start()) {
+                $_SESSION = [];
+                session_destroy();
+            }
+        }
+    }
+    $_SESSION = [];
+    if (filter_var(ini_get('session.use_trans_sid'), FILTER_VALIDATE_BOOLEAN) && !filter_var(ini_get('session.use_only_cookies'), FILTER_VALIDATE_BOOLEAN)) {
+        $handlers = ob_list_handlers();
+        if (end($handlers) === 'URL-Rewriter') {
+            ob_end_flush();
+        }
+    }
+    if (headers_sent()) {
+        return;
+    }
+    $kept = [];
+    foreach (headers_list() as $line) {
+        if (stripos($line, 'Set-Cookie:') === 0 && preg_match('/^Set-Cookie:\s*' . preg_quote($name, '/') . '=/i', $line) !== 1) {
+            $kept[] = $line;
+        }
+    }
+    header_remove('Set-Cookie');
+    foreach ($kept as $line) {
+        header($line, false);
+    }
+    bms_take_back_session_cache_headers($limiter);
+}
+
+/**
+ * Whether this request named the session ID $id for the session $name: in
+ * its cookie, or, where the host lets PHP take an ID from the URL or a form
+ * (session.use_only_cookies off), there.
+ */
+function bms_request_names_session_id(string $name, string $id): bool
+{
+    if ($id === '') {
+        return false;
+    }
+    $sent = [$_COOKIE[$name] ?? null];
+    if (!filter_var(ini_get('session.use_only_cookies'), FILTER_VALIDATE_BOOLEAN)) {
+        $sent[] = $_GET[$name] ?? null;
+        $sent[] = $_POST[$name] ?? null;
+    }
+    foreach ($sent as $value) {
+        if (is_string($value) && $value === $id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Remove the cache headers PHP sent when it started a session with the
+ * session.cache_limiter $limiter, each only while it still holds what PHP
+ * sent: nocache sends Expires in 1981, Cache-Control: no-store, no-cache,
+ * must-revalidate and Pragma: no-cache; private sends Expires in 1981,
+ * Cache-Control: private with a max-age and Last-Modified; private_no_expire
+ * the same without Expires; public sends Expires and Last-Modified dates
+ * and Cache-Control: public with a max-age.
+ */
+function bms_take_back_session_cache_headers(string $limiter): void
+{
+    $date = '[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT';
+    $past = 'Thu, 19 Nov 1981 08:52:00 GMT';
+    $sent = match ($limiter) {
+        'nocache' => ['Expires' => preg_quote($past, '/'), 'Cache-Control' => 'no-store, no-cache, must-revalidate', 'Pragma' => 'no-cache'],
+        'private' => ['Expires' => preg_quote($past, '/'), 'Cache-Control' => 'private, max-age=-?\d+', 'Last-Modified' => $date],
+        'private_no_expire' => ['Cache-Control' => 'private, max-age=-?\d+', 'Last-Modified' => $date],
+        'public' => ['Expires' => $date, 'Cache-Control' => 'public, max-age=-?\d+', 'Last-Modified' => $date],
+        default => [],
+    };
+    $lines = headers_list();
+    foreach ($sent as $header => $value) {
+        $found = array_values(array_filter($lines, static fn(string $line): bool => stripos($line, $header . ':') === 0));
+        if (count($found) === 1 && preg_match('/^' . preg_quote($header, '/') . ':\s*' . $value . '$/i', $found[0]) === 1) {
+            header_remove($header);
+        }
+    }
 }
 
 function bms_send_security_headers(): void

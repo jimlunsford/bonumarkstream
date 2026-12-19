@@ -236,8 +236,8 @@ bts_check(!str_contains($status['body'], bms_version()) && !str_contains($status
 
 $remote = bts_request($site, '/admin/remote-posting.php', $owner);
 $csrf = bts_token($remote['body']);
-bts_request($site, '/admin/remote-posting.php', $owner, ['csrf_token' => $csrf, 'action' => 'save_settings', 'remote_posting_enabled' => 1, 'remote_posting_rate_limit_per_minute' => 60]);
-$created = bts_request($site, '/admin/remote-posting.php', $owner, ['csrf_token' => $csrf, 'action' => 'create_token', 'token_name' => 'Security fixture', 'scopes' => ['status:read'], 'expires_date' => '2099-01-01']);
+bts_request($site, '/admin/remote-posting.php', $owner, ['csrf_token' => $csrf, 'action' => 'save_settings', 'remote_posting_enabled' => 1, 'remote_posting_rate_limit_per_minute' => 60, 'current_password' => BTS_OWNER_PASSWORD]);
+$created = bts_request($site, '/admin/remote-posting.php', $owner, ['csrf_token' => $csrf, 'action' => 'create_token', 'token_name' => 'Security fixture', 'scopes' => ['status:read'], 'expires_date' => '2099-01-01', 'current_password' => BTS_OWNER_PASSWORD]);
 preg_match('/<textarea[^>]*id="new_api_token"[^>]*>([^<]+)<\/textarea>/', $created['body'], $tokenMatch);
 $apiToken = html_entity_decode($tokenMatch[1] ?? '', ENT_QUOTES, 'UTF-8');
 $authenticated = bts_request($site, '/api/v1/status.php', $guest, null, ['headers' => ['Authorization: Bearer ' . $apiToken]]);
@@ -367,7 +367,7 @@ bts_section('Theme layouts installed through Admin', static function () use ($si
 $mailPage = bts_request($site, '/admin/mail.php', $owner);
 $csrf = bts_token($mailPage['body']);
 bts_check(!str_contains($mailPage['body'], 'name="mail_sendmail_path"') && str_contains($mailPage['body'], htmlspecialchars($configSendmail, ENT_QUOTES, 'UTF-8')), 'Admin Mail shows the config.php Sendmail path read-only');
-bts_request($site, '/admin/mail.php', $owner, ['csrf_token' => $csrf, 'mail_action' => 'save', 'mail_transport' => 'sendmail', 'mail_from_name' => 'Security Fixture', 'mail_from_email' => 'sender@example.test', 'mail_reply_to' => '', 'mail_smtp_host' => '', 'mail_smtp_port' => 587, 'mail_smtp_encryption' => 'tls', 'mail_smtp_username' => '', 'mail_smtp_password' => '', 'mail_sendmail_path' => $adminSendmail]);
+bts_request($site, '/admin/mail.php', $owner, ['csrf_token' => $csrf, 'mail_action' => 'save', 'mail_transport' => 'sendmail', 'mail_from_name' => 'Security Fixture', 'mail_from_email' => 'sender@example.test', 'mail_reply_to' => '', 'mail_smtp_host' => '', 'mail_smtp_port' => 587, 'mail_smtp_encryption' => 'tls', 'mail_smtp_username' => '', 'mail_smtp_password' => '', 'mail_sendmail_path' => $adminSendmail, 'current_password' => BTS_OWNER_PASSWORD]);
 bts_check($setting('mail_transport') === 'sendmail' && $setting('mail_sendmail_path') !== $adminSendmail, 'A submitted Sendmail path is not stored');
 bts_request($site, '/admin/mail.php', $owner, ['csrf_token' => $csrf, 'mail_action' => 'test', 'test_recipient' => 'recipient@example.test']);
 $configMessages = glob($mail . '/config-*.eml') ?: [];
@@ -397,7 +397,7 @@ bts_check(str_contains($mailPage['body'], 'A password is stored encrypted'), 'Ad
 require_once $root . '/_bonumark_stream/app/mail.php';
 bts_check(function_exists('bms_mail_decrypt_secret') && bms_mail_decrypt_secret($stored) === $legacySecret, 'The encrypted legacy password decrypts to the original for the SMTP transport');
 $freshSecret = 'fresh-smtp-' . bin2hex(random_bytes(8));
-$mailForm = ['csrf_token' => bts_token($mailPage['body']), 'mail_action' => 'save', 'mail_transport' => 'sendmail', 'mail_from_name' => 'Security Fixture', 'mail_from_email' => 'sender@example.test', 'mail_reply_to' => '', 'mail_smtp_host' => 'smtp.example.test', 'mail_smtp_port' => 587, 'mail_smtp_encryption' => 'tls', 'mail_smtp_username' => 'fixture'];
+$mailForm = ['csrf_token' => bts_token($mailPage['body']), 'mail_action' => 'save', 'mail_transport' => 'sendmail', 'mail_from_name' => 'Security Fixture', 'mail_from_email' => 'sender@example.test', 'mail_reply_to' => '', 'mail_smtp_host' => 'smtp.example.test', 'mail_smtp_port' => 587, 'mail_smtp_encryption' => 'tls', 'mail_smtp_username' => 'fixture', 'current_password' => BTS_OWNER_PASSWORD];
 bts_request($site, '/admin/mail.php', $owner, $mailForm + ['mail_smtp_password' => $freshSecret]);
 $stored = (string)$setting('mail_smtp_password');
 bts_check(str_starts_with($stored, 'bms-enc:v1:') && !str_contains($stored, $freshSecret) && bms_mail_decrypt_secret($stored) === $freshSecret, 'Saving a new SMTP password in Admin Mail stores it encrypted');

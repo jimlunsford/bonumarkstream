@@ -23,8 +23,9 @@
  *
  * The same holds with session.auto_start, which starts a session on every
  * request before the site's code runs, under public, private and an empty
- * session.cache_limiter: there a visitor's pages and a feed have a session
- * too, and get the no-cache headers.
+ * session.cache_limiter. The site ends PHP's session before it does
+ * anything else (Work 72), so a visitor's page gets the same no-cache
+ * headers, and a feed its own public ones, as without session.auto_start.
  *
  * BMS_SESSION_CACHE_HEADERS_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -124,8 +125,8 @@ foreach (['public', 'private', '', 'nocache'] as $limiter) {
 }
 
 // With session.auto_start, PHP starts a session on every request before the
-// site's code runs, with the host's session.cache_limiter, which the site
-// cannot change for that session.
+// site's code runs, with the host's session.cache_limiter. The site ends it
+// and takes back its headers, and its own sessions get the no-cache headers.
 foreach (['public', 'private', ''] as $limiter) {
     $name = $limiter === '' ? 'an empty session.cache_limiter' : 'session.cache_limiter ' . $limiter;
     bts_section('With session.auto_start and ' . $name . ', no page with a session can be kept by a cache', static function () use ($source, $limiter): void {
@@ -144,10 +145,11 @@ foreach (['public', 'private', ''] as $limiter) {
             $composer = bts_request($site, '/admin/stream-composer.php', $owner);
             bts_check(bts_header($composer, 'Cache-Control') === 'no-store, no-cache, must-revalidate, max-age=0', 'The composer keeps its own Cache-Control (' . bts_header($composer, 'Cache-Control') . ')');
 
-            // Every request has a session here, a visitor's included.
+            // A visitor's request has no session, as without session.auto_start.
             $visitor = [];
             sch_check(bts_request($site, '/', $visitor), 'The home page for a visitor');
-            sch_check(bts_request($site, '/feed.xml', $visitor), 'A feed');
+            $feed = bts_request($site, '/feed.xml', $visitor);
+            bts_check(str_starts_with(bts_header($feed, 'Cache-Control'), 'public, max-age='), 'A feed keeps its own public Cache-Control (' . bts_header($feed, 'Cache-Control') . ')');
         } finally {
             bts_site_stop($site);
         }

@@ -187,8 +187,8 @@ $fields=[
     'theme'=>[], 'theme-settings'=>['active_public_theme','theme_settings[accent]','theme_settings[density]','theme_settings[content_width]','theme_settings[show_page_updated_date]','theme_settings[menu_label]'],
     'navigation'=>['nav_action','primary_navigation_enabled','public_navigation_account_links_enabled','custom_label','custom_url','custom_target'],
     'security'=>[], 'registration'=>['action','registration_mode','registration_require_email_verification','registration_require_admin_approval','registration_honeypot_enabled','label','max_uses','expires_at'],
-    'mail'=>['mail_action','mail_transport','mail_from_name','mail_from_email','mail_reply_to','mail_smtp_host','mail_smtp_port','mail_smtp_encryption','mail_smtp_username','mail_smtp_password','test_recipient'],
-    'remote-posting'=>['action','remote_posting_enabled','remote_posting_direct_publish_enabled','remote_posting_publish_confirmation_required','remote_media_upload_enabled','remote_posting_default_status','remote_posting_rate_limit_per_minute','token_name','expires_date','scopes[]'],
+    'mail'=>['mail_action','mail_transport','mail_from_name','mail_from_email','mail_reply_to','mail_smtp_host','mail_smtp_port','mail_smtp_encryption','mail_smtp_username','mail_smtp_password','current_password','test_recipient'],
+    'remote-posting'=>['action','remote_posting_enabled','remote_posting_direct_publish_enabled','remote_posting_publish_confirmation_required','remote_media_upload_enabled','remote_posting_default_status','remote_posting_rate_limit_per_minute','current_password','token_name','expires_date','scopes[]'],
     'activitypub'=>['activitypub_action','actor_uri','activitypub_enabled','activitypub_paused','activitypub_delivery_suspended','activitypub_follow_policy','permanent_deactivation_confirmation'],
 ];
 foreach($fields as $route=>$names){
@@ -286,7 +286,8 @@ bts_expect($pdo->query("SELECT status FROM `{$prefix}registration_invites` WHERE
 bts_check_same($records(bms_settings_test_screen($get('registration')['body'])),[['Synthetic invite',['0 / 2','Revoked','Closed']]],'Revoked invite record');
 
 $secret=bin2hex(random_bytes(24));
-$mail=['mail_action'=>'save','mail_transport'=>'disabled','mail_from_name'=>'Fixture sender','mail_from_email'=>'sender@example.test','mail_reply_to'=>'reply@example.test','mail_smtp_host'=>'smtp.example.test','mail_smtp_port'=>2525,'mail_smtp_encryption'=>'tls','mail_smtp_username'=>'fixture-user','mail_smtp_password'=>$secret,'mail_sendmail_path'=>'/nonexistent/disposable-sendmail'];
+// A new host, port or username asks for the owner's current password.
+$mail=['mail_action'=>'save','mail_transport'=>'disabled','mail_from_name'=>'Fixture sender','mail_from_email'=>'sender@example.test','mail_reply_to'=>'reply@example.test','mail_smtp_host'=>'smtp.example.test','mail_smtp_port'=>2525,'mail_smtp_encryption'=>'tls','mail_smtp_username'=>'fixture-user','mail_smtp_password'=>$secret,'mail_sendmail_path'=>'/nonexistent/disposable-sendmail','current_password'=>BTS_OWNER_PASSWORD];
 $post('mail',$mail);$html=$get('mail')['body'];$storedSecret=(string)$setting('mail_smtp_password');
 bts_expect(str_starts_with($storedSecret,'bms-enc:v1:')&&!str_contains($storedSecret,$secret)&&!str_contains($html,$secret)&&str_contains($html,'name="mail_smtp_password" value=""'),'Saved SMTP password is stored encrypted and never appears in markup');
 bts_expect(str_contains($html,'name="clear_smtp_password"'),'Saved password clearing remains available');
@@ -306,11 +307,13 @@ bts_check_same(bms_settings_test_texts($s,'.//div['.bms_settings_test_class('set
 bts_check(bms_settings_test_nodes($s,'.//table')===[],'Mail shows no table');
 
 $api=['action'=>'save_settings','remote_posting_enabled'=>1,'remote_posting_direct_publish_enabled'=>1,'remote_posting_publish_confirmation_required'=>1,'remote_media_upload_enabled'=>1,'remote_posting_default_status'=>'published','remote_posting_rate_limit_per_minute'=>123];
-$post('remote-posting',$api);foreach($api as $key=>$value){if($key!=='action')bts_expect($setting($key)===(string)$value,'Remote API saves '.$key);}
-$post('remote-posting',['action'=>'save_settings','remote_posting_default_status'=>'published','remote_posting_rate_limit_per_minute'=>1]);
+// Turning the Remote API, direct publishing or remote image uploads on, or
+// publish confirmation off, asks for the owner's current password.
+$post('remote-posting',$api+['current_password'=>BTS_OWNER_PASSWORD]);foreach($api as $key=>$value){if($key!=='action')bts_expect($setting($key)===(string)$value,'Remote API saves '.$key);}
+$post('remote-posting',['action'=>'save_settings','remote_posting_default_status'=>'published','remote_posting_rate_limit_per_minute'=>1,'current_password'=>BTS_OWNER_PASSWORD]);
 bts_expect($setting('remote_posting_default_status')==='draft'&&$setting('remote_posting_rate_limit_per_minute')==='5'&&$setting('remote_posting_enabled')==='0'&&$setting('remote_media_upload_enabled')==='0','Remote API preserves absent controls, publishing restriction and rate floor');
 $post('remote-posting',['action'=>'save_settings','remote_posting_rate_limit_per_minute'=>1000]);bts_expect($setting('remote_posting_rate_limit_per_minute')==='600','Remote rate ceiling');
-$r=$post('remote-posting',['action'=>'create_token','token_name'=>'Disposable client','scopes'=>['status:read','stream:read','stream:draft','stream:publish','media:upload'],'expires_date'=>'2099-01-01']);
+$r=$post('remote-posting',['action'=>'create_token','token_name'=>'Disposable client','scopes'=>['status:read','stream:read','stream:draft','stream:publish','media:upload'],'expires_date'=>'2099-01-01','current_password'=>BTS_OWNER_PASSWORD]);
 preg_match('/<textarea[^>]*id="new_api_token"[^>]*>([^<]+)<\/textarea>/',$r['body'],$match);$plain=html_entity_decode($match[1]??'',ENT_QUOTES,'UTF-8');
 $row=$pdo->query("SELECT * FROM `{$prefix}api_tokens` ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
 bts_expect($r['status']===200&&strlen($plain)>30&&is_array($row)&&$row['token_hash']!==$plain&&!str_contains(json_encode($row),$plain),'Token is visible once and stored only as a hash');
@@ -348,7 +351,7 @@ bts_check_same($rows,[['Event'=>'token_created','Token'=>'Disposable client','St
 bts_check_same([bms_settings_test_texts($s,'.//div['.bms_settings_test_class('settings-record-header').']['.bms_settings_test_class('settings-token-record').']/span'),bms_settings_test_texts($s,'.//div['.bms_settings_test_class('settings-record-header').']['.bms_settings_test_class('settings-audit-record').']/span')],[['Token','Scopes','Status','Use and expiration','Action'],['Time','Event','Token','Status','Route','Message']],'Remote Posting record columns');
 bts_check(bms_settings_test_nodes($s,'.//table')===[],'Remote Posting shows no table');
 $count=(int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_tokens`")->fetchColumn();
-$r=$post('remote-posting',['action'=>'create_token','token_name'=>'','scopes'=>[]]);bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_tokens`")->fetchColumn()===$count&&str_contains($r['body'],'Token name is required.')&&!str_contains($r['body'],'Please try again.'),'Invalid token creation says why, cannot report success or add a token');
+$r=$post('remote-posting',['action'=>'create_token','token_name'=>'','scopes'=>[],'current_password'=>BTS_OWNER_PASSWORD]);bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_tokens`")->fetchColumn()===$count&&str_contains($r['body'],'Token name is required.')&&!str_contains($r['body'],'Please try again.'),'Invalid token creation says why, cannot report success or add a token');
 
 $post('site-identity',['site_name'=>'New identity','site_tagline'=>'<a href="https://example.test">Safe</a><script>unsafe()</script>','homepage_eyebrow'=>'Hello','site_footer_text'=>'Footer','show_powered_by'=>1,'favicon_action'=>'keep']);
 bts_expect($setting('site_name')==='New identity'&&$setting('homepage_eyebrow')==='Hello'&&$setting('site_footer_text')==='Footer'&&$setting('show_powered_by')==='1'&&!str_contains($setting('site_tagline'),'<script'),'Site identity persists text, credit and sanitization');

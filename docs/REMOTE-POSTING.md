@@ -52,6 +52,8 @@ Admin → Settings → Remote Posting
 
 The API is disabled by default. Create a token first, then enable the API only when you are ready to connect a trusted client.
 
+Creating a token needs your current password, the one you sign in with, and so does saving settings that turn the API, direct publishing or remote image uploads on, or turn publish confirmation off. It is checked as for an email change, under the same limit on wrong passwords. Turning any of them off, the default status, the rate limit and revoking a token need no password.
+
 ## Recommended setup
 
 The safest setup is:
@@ -265,7 +267,8 @@ This does not automatically create or update a post. Use the returned `markdown`
 ## Security notes
 
 - The API is off by default.
-- Tokens are created by the Admin only.
+- Tokens are created by the Admin only, with the Admin's current password.
+- Changing your password and Sign out all other devices leave tokens working. After either, check the tokens listed here and revoke any you do not recognize.
 - Tokens are stored as hashes.
 - Tokens can be revoked.
 - API activity is logged.

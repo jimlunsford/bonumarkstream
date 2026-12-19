@@ -148,7 +148,13 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
         throw new RuntimeException('User was not found.');
     }
 
-    $currentId = (int)(bms_current_user()['id'] ?? 0);
+    $current = bms_current_user();
+    $currentId = (int)($current['id'] ?? 0);
+    if ($currentId < 1) {
+        // This session was signed out after the permission check, as by Sign
+        // out all other devices elsewhere.
+        throw new RuntimeException('The account could not be updated. Sign in again and retry.');
+    }
     $username = bms_normalize_username($username);
     $email = strtolower(trim($email));
     $existingRole = bms_normalize_role((string)($existing['role'] ?? 'commenter'));
@@ -204,11 +210,25 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
         $claimSql = ', email_normalized = :email_normalized' . bms_users_pending_email_clear_sql();
         $params['email_normalized'] = $email !== '' ? $email : null;
     }
+    // Your own address changes only while your account is still on the
+    // credential generation this request was checked against, as on Account
+    // (bms_account_request_email_change()): a password change, a reset or
+    // Sign out all other devices that lands while the password is checked
+    // leaves the account as it was.
+    $ownAddress = $emailChanged && $id === $currentId;
+    $versionSql = '';
+    if ($ownAddress && bms_users_has_column('session_version')) {
+        $versionSql = ' AND session_version = :session_version';
+        $params['session_version'] = bms_user_session_version($current);
+    }
     $pdo = bms_db();
-    $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET username = :username, display_name = :display_name, email = :email' . $claimSql . ', role = :role, status = :status, profile_visibility = :profile_visibility, email_verified_at = :email_verified_at, verification_token_hash = NULL, verification_token_expires_at = NULL, updated_at = NOW() WHERE id = :id');
+    $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET username = :username, display_name = :display_name, email = :email' . $claimSql . ', role = :role, status = :status, profile_visibility = :profile_visibility, email_verified_at = :email_verified_at, verification_token_hash = NULL, verification_token_expires_at = NULL, updated_at = NOW() WHERE id = :id' . $versionSql);
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
         $stmt->execute($params);
+        if ($versionSql !== '' && $stmt->rowCount() < 1) {
+            throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
+        }
         bms_end_user_sessions_on_status_change($id, (string)($existing['status'] ?? ''), $status);
         if ($emailChanged) {
             // A reset link sent to the earlier address stops working.
@@ -234,7 +254,7 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
     if ($emailChanged) {
         bms_users_claim_unique_emails();
     }
-    if ($emailChanged && $id === $currentId) {
+    if ($ownAddress) {
         // Your own address changed here at once: the address it had is told,
         // as when a change made on Account is applied.
         require_once __DIR__ . '/registration.php';

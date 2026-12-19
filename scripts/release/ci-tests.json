@@ -293,6 +293,27 @@
       ]
     },
     {
+      "name": "Run session auto start HTTP regression test",
+      "seconds": {"php81-mysql": 16, "php81-mariadb": 15, "php83-mysql": 16, "php83-mariadb": 15, "php84-mariadb": 19, "php85-mysql": 21},
+      "run": [
+        "php scripts/session-auto-start-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run current password for wider access HTTP regression test",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 11},
+      "run": [
+        "php scripts/current-password-wider-access-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run email change under way HTTP regression test",
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 9},
+      "run": [
+        "php scripts/email-change-under-way-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run signed-in session binding HTTP regression test",
       "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 10, "php85-mysql": 11},
       "run": [

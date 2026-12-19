@@ -680,8 +680,15 @@ function bms_account_email_change_release(array $places): void
  * address. The account keeps its current address until the link is opened,
  * and that address is told of the change. A newer request replaces an older
  * one.
+ *
+ * $sessionVersion is the account's credential generation the request was
+ * checked against (bms_user_session_version()). The change is stored only
+ * while the account is still on it: a password change, a reset or Sign out
+ * all other devices that lands while the request is checked ends the
+ * change too, with the answer that the account could not be updated, and
+ * no link or notice is sent.
  */
-function bms_account_request_email_change(int $userId, string $newEmail): void
+function bms_account_request_email_change(int $userId, string $newEmail, ?int $sessionVersion = null): void
 {
     $newEmail = bms_normalize_email($newEmail);
     if ($userId < 1 || $newEmail === '' || !filter_var($newEmail, FILTER_VALIDATE_EMAIL)) {
@@ -692,12 +699,18 @@ function bms_account_request_email_change(int $userId, string $newEmail): void
     }
 
     $token = bin2hex(random_bytes(32));
-    $stmt = bms_db()->prepare("UPDATE " . bms_table('users') . " SET pending_email = :pending_email, pending_email_token_hash = :hash, pending_email_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id AND status = 'active'");
-    $stmt->execute([
+    $params = [
         'pending_email' => $newEmail,
         'hash' => bms_registration_token_hash($token),
         'id' => $userId,
-    ]);
+    ];
+    $versionSql = '';
+    if ($sessionVersion !== null && bms_users_has_column('session_version')) {
+        $versionSql = ' AND session_version = :session_version';
+        $params['session_version'] = $sessionVersion;
+    }
+    $stmt = bms_db()->prepare("UPDATE " . bms_table('users') . " SET pending_email = :pending_email, pending_email_token_hash = :hash, pending_email_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id AND status = 'active'" . $versionSql);
+    $stmt->execute($params);
     $user = bms_find_user_by_id_any($userId);
     if (!$user || $stmt->rowCount() < 1) {
         throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
