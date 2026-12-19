@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-18.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-19.
 
 ## How To Use This File
 
@@ -22,20 +22,20 @@ Other records:
 
 ## Current State
 
-As of 2026-12-18:
+As of 2026-12-19:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.10 (`a226a72`), a development build, delivered 2026-12-18. Not a public release. It packages Works 69 and 70.
 - **`main`:** `VERSION` reads 0.8.10.
 - **Next build number:** 0.8.11.
-- **Active Work:** none. Work 71 made the fixes from the review of the first area, Accounts and Sessions. Next: that area is checked again, by a fresh review, until it comes back clean. When to build 0.8.11, and a public release, are the owner's call.
+- **Active Work:** none. Works 71 and 72 made the fixes for the first area, Accounts and Sessions. Next: that area is checked again, by a fresh review, until it comes back clean. When to build 0.8.11, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
 **Version:** 0.8.11, not built yet. When to build it is the owner's call. v0.8.10 was delivered as a development build on 2026-12-18 (see [`BUILDS.json`](../../BUILDS.json)); whether a build becomes a public release is the owner's decision.
 
-**Scope:** Work 71, merged since v0.8.10 (see Done Since v0.8.10).
+**Scope:** Works 71 and 72, merged since v0.8.10 (see Done Since v0.8.10).
 
 ### Done Since v0.8.10
 
@@ -43,6 +43,7 @@ These ship in v0.8.11.
 
 | Work | PR | What |
 |---|---|---|
+| 72 | [#127](https://github.com/jimlunsford/bonumarkstream/pull/127) | Accounts and Sessions, its second fixes: with PHP's `session.auto_start` on, the site ends the session PHP starts before the site runs without saving it, takes back its cookie and cache headers, and uses its own session, with its own cookie settings, only when a request needs one, and System Check warns while it is on; creating a Remote API token, turning on the Remote API, direct publishing or remote image uploads, turning off publish confirmation, and saving a new transport, host, port, encryption or username in Admin → Mail ask for the owner's current password; an email change, a removal of the address and the owner's change of their own address in the account editor are not stored when a password change, a reset or Sign out all other devices lands while they are checked; the docs say to check the tokens and the mail settings after a password change or Sign out all other devices. |
 | 71 | [#126](https://github.com/jimlunsford/bonumarkstream/pull/126) | Accounts and Sessions, the first area reviewed: every page that starts or resumes a session is sent with no-cache headers, whatever PHP's `session.cache_limiter` says; every password change and reset, Sign out all other devices and every status change cancel an email change waiting for confirmation, and a status change also stops the account's unused password reset links; Account and Admin → Account can cancel a waiting change, and the account editor shows it; the site emails an account's current address when a change of it is asked for and when it takes effect, without the new address; Admin → Mail asks for the SMTP password again before it saves a new transport, host, port, encryption or username; a verification email that cannot be sent gets the usual answer, and the link sent before keeps working; commenters on the owner's network no longer count toward the owner's current-password and email-change limits; a wrong password for a stored hash made at a lower cost does the same work as any other; a cookie that matches no session and no remembered device leaves no session behind; the sign-in forms and Settings → Reading say a remembered device lasts its days after it was last used, and the install guide says how to check that the host's session cleanup reaches the session folder |
 
 ### Done Since v0.8.9
@@ -130,7 +131,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 6. **The build, 0.8.9.** Done: delivered on 2026-12-17 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 7. **The backlog decided for 0.8.10.** Done, in Works 69 and 70.
 8. **The build, 0.8.10.** Done: delivered on 2026-12-18 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
-9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first: reviewed, and its fixes made in Work 71; its check again is next.
+9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first: reviewed, and its fixes made in Works 71 and 72; its check again is next.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 

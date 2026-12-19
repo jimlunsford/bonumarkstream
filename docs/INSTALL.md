@@ -124,6 +124,8 @@ Change it in `config.php` if the host's Sendmail-compatible program lives elsewh
 
 The SMTP password is saved encrypted and never shown again. Leaving its field blank keeps the saved password only while the transport, host, port, encryption and username stay the same. To save a change to any of them, enter the password again, or select **Clear the saved SMTP password**; with the field blank, the change is refused and nothing is saved. **Send test email** sends with the settings already saved. Changing or resetting an account's password does not change the SMTP password. To change it, change it with the mail provider first, then here.
 
+Saving a new transport, host, port, encryption or username also needs your current password, the one you sign in with, not the SMTP password, as changing your email address does, and under the same limit on wrong passwords. That holds while mail is off too. Turning mail off, the sender's name and address, Reply-To and **Send test email** need no password.
+
 ## Behind a reverse proxy or load balancer
 
 Rate limits for sign-in, comments, registration, verification e-mails, password reset, search, the Remote API, Likes, mobile sharing, analytics page views, the setup key, and the ActivityPub inbox count requests by the visitor's address. Behind a reverse proxy, CDN, or load balancer, every request reaches the web server from the proxy, so unless the visitor's address is restored, all visitors share the proxy's limits.
@@ -204,17 +206,27 @@ Image/file sharing through Web Share Target is not enabled in this release. Once
 
 A sign-in lasts until it goes longer than PHP's `session.gc_maxlifetime` without a request: 1440 seconds, 24 minutes, unless the host sets another value. Every request counts, so an open Admin page, the full editor and the Stream composer keep it going, and text being written in the editor, the composer, a comment form or Quick edit is kept when it ends. Bonumark Stream supports app-friendly login persistence through a Remember this device checkbox on login forms: a remembered device signs its browser back in on the next request after a sign-in ends. The feature stores a rotating device token in the database, keeps the cookie HttpOnly, uses SameSite=Lax, and uses Secure on HTTPS. A remembered device is tied to its browser family and platform, so a browser update does not sign it out. Signing out forgets this browser's device. Changing your password, or choosing Sign out all other devices, forgets every device of the account and remembers this browser again under a new cookie; a password reset by email forgets them all. A remembered device stays signed in for 30 days after it was last used, and each use starts the days again; the number of days can be adjusted in **Admin → Settings → Reading**.
 
+Changing your password and Sign out all other devices end sign-ins and forget remembered devices. They leave the Remote API's tokens and the mail settings as they are. After either, check the tokens in **Admin → Settings → Remote Posting** and the server in **Admin → Settings → Mail**, and revoke a token or change a setting you do not recognize. Creating a token, turning on the Remote API, direct publishing or remote image uploads, turning off publish confirmation, and saving a new mail server each need your current password.
+
 PHP keeps each session in a file in its session folder, `session.save_path`, until the host's session cleanup removes it, so the file of a sign-in that has ended stays until then. A browser whose cookie matches no session and no remembered device leaves no file. PHP's own cleanup runs on a share of requests when `session.gc_probability` is above 0. Some systems set it to 0 and clear their default session folder with a scheduled job of their own, which does not reach a folder set elsewhere. To check, look at `session.gc_probability` and `session.save_path` in the PHP settings the site runs with: when `session.gc_probability` is 0, make sure the system's own cleanup clears that folder, or ask the host.
+
+## PHP sessions
+
+Bonumark Stream starts a session of its own only when a request needs one, such as a sign-in, with its own cookie name and settings ([Cookies](../SECURITY.md#cookies) lists them). Keep PHP's `session.auto_start` off, as it is by PHP's default.
+
+When a host turns `session.auto_start` on, PHP starts a session with its own settings on every request, before Bonumark Stream runs. Bonumark Stream ends that session without saving it, takes back its cookie and the cache headers PHP sent with it, and starts its own session only when the request needs one, as with `session.auto_start` off. That holds when the host sets it with `php_admin_value` too. A session another application on the same address keeps under PHP's own cookie is left as it was. A sign-in made in PHP's own session before the upgrade ends once: sign in again. Where the host gives PHP's sessions Bonumark Stream's own cookie name, the site keeps that session.
+
+PHP still opens a session on every request while `session.auto_start` is on, so turn it off unless other software on the site needs it. **Admin → System Check** shows **PHP sessions**, a warning while `session.auto_start` is on.
 
 ## Email address changes
 
 Changing your own email address, on Account or in Admin → Account, needs your current password. The new address takes effect only once the confirmation link sent to it is opened, within 24 hours. Until then the account keeps its current address, and the page shows the address waiting for confirmation, with a **Cancel email change** button that ends the change and stops its link. The account editor, in Admin → Comments → Commenter accounts, shows a waiting change too.
 
-A waiting change is also cancelled, and its link stops working, when the account's password is changed, or reset by email or in the account editor, when Sign out all other devices is used, and when the account's status changes. A status change also stops the account's unused password reset links.
+A waiting change is also cancelled, and its link stops working, when the account's password is changed, or reset by email or in the account editor, when Sign out all other devices is used, and when the account's status changes. A status change also stops the account's unused password reset links. A change that is still being checked when one of these lands, after its current password was accepted, is not stored either: it answers that the account could not be updated, and no link or notice is sent. The same holds for removing the address.
 
 When a change is asked for, and again when the address changes or is removed, the site emails the account's current address. The email says what happened and when, and what to do if it was not you, and does not show the new address. While mail is off, no email is sent. An email that cannot be sent goes to the site's error log and does not stop the change, since an address that no longer works is a common reason to change it.
 
-In the account editor the owner sets an account's address directly, and it takes effect at once. When it is the owner's own address, the address it replaces gets the email; when it is a commenter's, no email is sent.
+In the account editor the owner sets an account's address directly, and it takes effect at once. When it is the owner's own address, the address it replaces gets the email; when it is a commenter's, no email is sent. When a password change, a reset or Sign out all other devices lands while the owner's change of their own address is being checked, the address stays as it was and no email is sent.
 
 ## Pinned posts
 
