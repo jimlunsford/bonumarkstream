@@ -21,6 +21,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_flash('Enter a valid admin email address or leave it blank.', 'error');
         bms_redirect(bms_admin_url('settings.php'));
     }
+    // Mail is sent from the Admin email while Mail's From Email is blank
+    // (bms_mail_settings()), so a new one needs the account's current
+    // password, as a new From Email does. The saved one is the one this
+    // page shows.
+    if ($adminEmail !== trim((string)bms_setting_or_config('site_admin_email', (string)(bms_current_user()['email'] ?? '')))) {
+        try {
+            bms_check_current_password(bms_current_user(), (string)($_POST['current_password'] ?? ''), 'Enter your current password to save a new Admin email. Nothing was changed.');
+        } catch (Throwable $e) {
+            if (!$e instanceof RuntimeException) {
+                bms_log_admin_exception('settings', $e);
+            }
+            bms_admin_flash_exception($e, 'Your current password could not be checked. Nothing was changed.');
+            bms_redirect(bms_admin_url('settings.php'));
+        }
+    }
     try {
         bms_set_setting('site_name', $siteName);
         bms_set_setting('site_tagline', $tagline);
@@ -60,6 +75,11 @@ bms_admin_header('General settings');
       <label for="site_admin_email">Admin email</label>
       <input type="email" id="site_admin_email" name="site_admin_email" value="<?= htmlspecialchars($adminEmail, ENT_QUOTES, 'UTF-8') ?>" maxlength="190" aria-describedby="site-admin-email-help">
       <p class="field-help" id="site-admin-email-help">Default contact and fallback for Mail. Optional.</p>
+    </div>
+    <div class="settings-general-field">
+      <label for="general_current_password">Your current password</label>
+      <input type="password" id="general_current_password" name="current_password" autocomplete="current-password" aria-describedby="general-current-password-help">
+      <p class="field-help" id="general-current-password-help">Needed only to save a new Admin email.</p>
     </div>
     <div class="settings-general-field">
       <label for="timezone">Timezone</label>

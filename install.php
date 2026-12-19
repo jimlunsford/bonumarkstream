@@ -313,7 +313,7 @@ if (!bm_install_key_verified($setupKey)) {
     }
     $outcome = bms_install_key_check((string)($_POST['setup_key'] ?? ''), $setupKey, bms_client_address());
     if ($outcome === 'accepted') {
-        session_regenerate_id(true);
+        bms_regenerate_session();
         $_SESSION['bm_install_setup_key'] = bms_install_key_fingerprint($setupKey);
         bms_redirect(bm_install_url());
     }
@@ -452,7 +452,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             // The new owner is signed in as a sign-in signs them in: with
             // this install's fingerprint and a new form token.
             require_once __DIR__ . '/_bonumark_stream/app/auth.php';
-            session_regenerate_id(true);
+            bms_regenerate_session();
             bms_bind_login_session(['id' => $userId, 'session_version' => 1]);
             unset($_SESSION['bm_install_db'], $_SESSION['bm_install_db_info'], $_SESSION['bm_install_setup_key']);
             bms_redirect(bms_admin_url());

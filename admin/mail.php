@@ -68,13 +68,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             || $smtpEncryption !== bms_admin_mail_clean_encryption((string)($settings['mail_smtp_encryption'] ?? 'tls'))
             || $smtpUsername !== trim((string)($settings['mail_smtp_username'] ?? ''));
         $serverChanged = $transport !== $savedTransport || $serverDetailsChanged;
-        // A new host, port, encryption or username, or a new transport other
-        // than Disabled, needs the account's current password too, as an
-        // email change does: mail carries the site's password reset and
-        // email change links. Turning mail off doesn't.
-        if ($serverDetailsChanged || ($transport !== $savedTransport && $transport !== 'disabled')) {
+        // The address mail is sent from: From Email, or the Admin email while
+        // From Email is blank (bms_mail_settings()). $settings holds the one
+        // this page showed.
+        $fromEmailChanged = ($fromEmail !== '' ? $fromEmail : trim((string)bms_setting_or_config('site_admin_email', ''))) !== trim((string)($settings['mail_from_email'] ?? ''));
+        // A new From Email, host, port, encryption or username, or a new
+        // transport other than Disabled, needs the account's current password
+        // too, as an email change does: mail carries the site's password
+        // reset and email change links, and replies and returned mail go to
+        // the sender. Turning mail off doesn't.
+        if ($fromEmailChanged || $serverDetailsChanged || ($transport !== $savedTransport && $transport !== 'disabled')) {
             try {
-                bms_check_current_password(bms_current_user(), (string)($_POST['current_password'] ?? ''), 'Enter your current password to save a new transport, host, port, encryption or username. Nothing was changed.');
+                bms_check_current_password(bms_current_user(), (string)($_POST['current_password'] ?? ''), 'Enter your current password to save a new From email, transport, host, port, encryption or username. Nothing was changed.');
             } catch (Throwable $e) {
                 if (!$e instanceof RuntimeException) {
                     bms_log_admin_exception('mail', $e);
@@ -240,7 +245,7 @@ bms_admin_header('Mail Settings', [
         <div class="settings-field-card">
           <label for="mail_current_password">Your current password</label>
           <input type="password" id="mail_current_password" name="current_password" autocomplete="current-password">
-          <p class="field-help">The password you sign in to this site with, not the SMTP password. Needed only to save a new transport, host, port, encryption or username.</p>
+          <p class="field-help">The password you sign in to this site with, not the SMTP password. Needed only to save a new From email, transport, host, port, encryption or username.</p>
         </div>
       </div>
       <div class="settings-save-bar"><div><strong>Save mail settings</strong><p class="meta">Test delivery always uses the saved configuration.</p></div><button type="submit">Save mail settings</button></div>

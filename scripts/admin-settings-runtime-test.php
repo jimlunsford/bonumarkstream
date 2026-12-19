@@ -161,8 +161,8 @@ bts_check_same([$screen['title'], $screen['h1']], ['General settings | Bonumark 
 $general = bms_settings_test_nodes($screen, './div[' . bms_settings_test_class('settings-general') . ']')[0] ?? null;
 bts_check_same(array_map(static fn(DOMElement $node): string => trim($node->nodeName . ' ' . $node->getAttribute('class')), $general === null ? [] : bms_settings_test_nodes($screen, './*', $general)), ['form settings-general-form', 'details settings-installation-details', 'p settings-general-identity'], 'General Settings shows its form, then the installation details and the Site Identity link');
 $generalForm = bms_settings_test_nodes($screen, './div/form[' . bms_settings_test_class('settings-general-form') . ']')[0] ?? null;
-bts_check_same(bms_settings_test_texts($screen, './/label', $generalForm), ['Site name', 'Tagline', 'Admin email', 'Timezone'], 'General Settings form labels');
-bts_check_same(array_keys(bms_settings_test_form($screen, $generalForm)), ['csrf_token', 'site_name', 'site_tagline', 'site_admin_email', 'timezone'], 'General Settings form fields');
+bts_check_same(bms_settings_test_texts($screen, './/label', $generalForm), ['Site name', 'Tagline', 'Admin email', 'Your current password', 'Timezone'], 'General Settings form labels');
+bts_check_same(array_keys(bms_settings_test_form($screen, $generalForm)), ['csrf_token', 'site_name', 'site_tagline', 'site_admin_email', 'current_password', 'timezone'], 'General Settings form fields');
 bts_check($generalForm !== null && bms_settings_test_nodes($screen, './/section | .//fieldset | .//details', $generalForm) === [], 'General Settings form is flat, with no sections inside');
 bts_check_same(bms_settings_test_texts($screen, './/button | .//input[@type="submit"]'), ['Save changes'], 'General Settings has one save action');
 bts_check_same(bms_settings_test_texts($screen, './/button[not(@type) or @type="submit"] | .//input[@type="submit"]', $generalForm), ['Save changes'], 'General Settings save action submits the form');
@@ -186,7 +186,7 @@ $rendered = bts_request($site, '/admin/settings.php', $sessions['owner'], bms_se
 $after = bts_request($site, '/admin/settings.php', $sessions['owner']);
 bts_check($rendered['status'] === 302 && str_ends_with($rendered['location'], '/admin/settings.php') && str_contains($after['body'], 'General settings saved.') && bms_settings_test_values($pdo, $prefix) === $original, 'General Settings form as rendered saves its values unchanged');
 $token = bts_token($response['body']);
-$form = ['csrf_token' => $token, 'site_name' => '  Saved & Updated  ', 'site_tagline' => '<script>alert(1)</script><a href="https://example.test/safe" onclick="evil()">Safe</a><a href="javascript:evil()">Bad</a>', 'site_admin_email' => '  new@example.test  ', 'timezone' => 'Pacific/Auckland', 'base_url' => 'https://unexpected.example', 'base_path' => '/unexpected'];
+$form = ['csrf_token' => $token, 'site_name' => '  Saved & Updated  ', 'site_tagline' => '<script>alert(1)</script><a href="https://example.test/safe" onclick="evil()">Safe</a><a href="javascript:evil()">Bad</a>', 'site_admin_email' => '  new@example.test  ', 'current_password' => BTS_OWNER_PASSWORD, 'timezone' => 'Pacific/Auckland', 'base_url' => 'https://unexpected.example', 'base_path' => '/unexpected'];
 foreach (['missing' => '', 'invalid' => 'wrong-token'] as $kind => $badToken) {
     $response = bts_request($site, '/admin/settings.php', $sessions['owner'], array_replace($form, ['csrf_token' => $badToken]));
     bts_expect($response['status'] === 403 && bms_settings_test_values($pdo, $prefix) === $original, ucfirst($kind) . ' CSRF token cannot save');

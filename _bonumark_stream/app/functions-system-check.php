@@ -154,6 +154,35 @@ function bms_probe_private_folder_exposure(?string $baseUrl = null): array
     );
 }
 
+/**
+ * The settings of PHP's session cookie that the host locks, so no site can
+ * change them: set with php_admin_value or php_admin_flag, in a PHP-FPM
+ * pool or under mod_php. php_value, php.ini and .user.ini don't lock a
+ * setting. Bonumark Stream sends its own session cookie whatever these are
+ * (bms_send_session_cookie()). PHP's session.cookie_domain is left out: the
+ * site's cookie follows it, locked or not.
+ *
+ * @return list<string>
+ */
+function bms_locked_session_cookie_settings(): array
+{
+    if (!function_exists('ini_get_all')) {
+        return [];
+    }
+    $settings = @ini_get_all('session');
+    if (!is_array($settings)) {
+        return [];
+    }
+    $locked = [];
+    foreach (['session.name', 'session.use_cookies', 'session.cookie_lifetime', 'session.cookie_path', 'session.cookie_secure', 'session.cookie_httponly', 'session.cookie_samesite'] as $setting) {
+        $access = $settings[$setting]['access'] ?? null;
+        if (is_int($access) && ($access & INI_USER) === 0) {
+            $locked[] = $setting;
+        }
+    }
+    return $locked;
+}
+
 function bms_security_status(): array
 {
     $items = [];
@@ -168,12 +197,17 @@ function bms_security_status(): array
         'message' => bms_is_https() ? 'Admin requests appear to be using HTTPS.' : 'HTTPS was not detected. Use HTTPS for real sites.',
     ];
     $autoStart = filter_var(ini_get('session.auto_start'), FILTER_VALIDATE_BOOLEAN);
+    require_once __DIR__ . '/server-rules.php';
+    $locked = bms_locked_session_cookie_settings();
     $items[] = [
         'label' => 'PHP sessions',
         'status' => $autoStart ? 'warn' : 'pass',
-        'message' => $autoStart
+        'message' => ($autoStart
             ? 'session.auto_start is on: PHP starts a session of its own on every request, before Bonumark Stream runs. Bonumark Stream ends that session without saving it, takes back its cookie, and uses its own session, with its own cookie settings, only when a request needs one. PHP still opens a session on every request, so turn session.auto_start off in PHP\'s settings unless other software on this site needs it.'
-            : 'session.auto_start is off. Bonumark Stream starts its own session only when a request needs one.',
+            : 'session.auto_start is off. Bonumark Stream starts its own session only when a request needs one.')
+            . ($locked !== []
+                ? ' The host locks ' . bms_server_rules_list($locked) . ' in PHP\'s settings, so no site can change ' . (count($locked) === 1 ? 'it' : 'them') . '. Bonumark Stream sends its own session cookie anyway, in place of PHP\'s, with its own name and path, Secure on HTTPS, HttpOnly and SameSite=Lax.'
+                : ''),
     ];
     $webServer = bms_web_server_capability();
     $items[] = [

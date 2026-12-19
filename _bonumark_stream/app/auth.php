@@ -44,8 +44,8 @@ bms_send_security_headers();
  * the remembered-device cookie names a device that can sign this browser
  * back in, which it does when the page asks who is signed in
  * (bms_restore_remembered_login()). Otherwise it is removed with the cookie
- * PHP was about to send for it (bms_discard_new_session()), so the request
- * leaves no session file and sets no new session cookie. A
+ * the site was about to send for it (bms_discard_new_session()), so the
+ * request leaves no session file and sets no new session cookie. A
  * remembered-device cookie that matches no device is removed, as before.
  *
  * A request without a session still gets the no-cache headers PHP sends for
@@ -86,32 +86,25 @@ function bms_resume_session(): void
 
 /**
  * Remove the new session this request started for a cookie that matched
- * nothing: the session PHP created for it, and the cookie PHP was about to
- * send for it. The browser's own session cookie, which names no session,
- * is deleted, so it stops sending it. The request's other cookies, such as
- * the removal of a remembered-device cookie that matched no device, are
- * still sent. A later sign-in on this request starts a session of its own.
+ * nothing: the session PHP created for it, and the cookie the site was
+ * about to send for it. The browser's own session cookie, which names no
+ * session, is deleted, so it stops sending it, at the site's path and at
+ * the path PHP's session.cookie_path names, where a build that left the
+ * cookie to PHP could have set it (bms_remove_session_cookie()). The
+ * request's other cookies, such as the removal of a remembered-device
+ * cookie that matched no device, are still sent. A later sign-in on this
+ * request starts a session of its own.
  */
 function bms_discard_new_session(): void
 {
-    $name = session_name();
     $_SESSION = [];
     session_destroy();
     if (headers_sent()) {
         return;
     }
-    $kept = [];
-    foreach (headers_list() as $line) {
-        if (stripos($line, 'Set-Cookie:') === 0 && preg_match('/^Set-Cookie:\s*' . preg_quote($name, '/') . '=/i', $line) !== 1) {
-            $kept[] = $line;
-        }
-    }
-    header_remove('Set-Cookie');
-    foreach ($kept as $line) {
-        header($line, false);
-    }
-    if ((string)($_COOKIE[$name] ?? '') !== '') {
-        bms_delete_session_cookie();
+    bms_take_back_session_cookies();
+    if ((string)($_COOKIE[bms_session_cookie_name()] ?? '') !== '') {
+        bms_remove_session_cookie(true);
     }
 }
 
@@ -158,8 +151,11 @@ function bms_end_idle_sign_in(): void
         bms_clear_session_work();
         if (bms_remember_login_enabled() && (string)($_COOKIE[bms_remember_cookie_name()] ?? '') !== '') {
             $_SESSION = ['bms_handed_to_device_at' => $now];
-            session_regenerate_id(false);
-            $_SESSION = [];
+            if (!bms_regenerate_session(false, [])) {
+                // PHP couldn't give the browser a new session, as after
+                // output: this one is emptied instead.
+                $_SESSION = [];
+            }
         } else {
             $_SESSION = [];
             bms_delete_session_cookie();
@@ -211,21 +207,14 @@ function bms_clear_session_work(): void
     }
 }
 
-/** Delete this browser's session cookie, as signing out does. */
+/**
+ * Delete this browser's session cookie, as signing out does: the site's
+ * cookie, by its name and path, whatever PHP's session cookie settings are
+ * (bms_remove_session_cookie()).
+ */
 function bms_delete_session_cookie(): void
 {
-    if (!ini_get('session.use_cookies')) {
-        return;
-    }
-    $params = session_get_cookie_params();
-    setcookie(session_name(), '', [
-        'expires' => time() - 42000,
-        'path' => (string)($params['path'] ?? bms_session_cookie_path()),
-        'domain' => (string)($params['domain'] ?? ''),
-        'secure' => (bool)($params['secure'] ?? bms_is_https()),
-        'httponly' => (bool)($params['httponly'] ?? true),
-        'samesite' => 'Lax',
-    ]);
+    bms_remove_session_cookie();
 }
 
 function bms_clear_login_session(): void
@@ -406,9 +395,7 @@ function bms_rebind_current_session(int $userId, ?int $version): void
     if ($version === null || empty($_SESSION['bms_logged_in']) || (int)($_SESSION['bms_user_id'] ?? 0) !== $userId) {
         return;
     }
-    if (session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
-        session_regenerate_id(true);
-    }
+    bms_regenerate_session();
     $_SESSION['bms_session_version'] = $version;
     bms_renew_csrf_token();
 }
@@ -737,7 +724,7 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
         bms_rehash_password_at_sign_in((int)$user['id'], $password, $hash);
         // Signing in is what starts a session for a visitor without one.
         bms_start_secure_session();
-        session_regenerate_id(true);
+        bms_regenerate_session();
         bms_bind_login_session($user);
         if ($remember) {
             // Stored only while the account is still on the generation of

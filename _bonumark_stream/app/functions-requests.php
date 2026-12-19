@@ -230,6 +230,34 @@ function bms_admin_step_json(string $state, array $payload = []): never
     exit;
 }
 
+/**
+ * Start the site's session, or resume the one its cookie names.
+ *
+ * The site keeps its session cookie itself, whatever PHP's session cookie
+ * settings are and whether the host locks them. PHP is given the session
+ * ID to use, so it never looks for a cookie of its own, and the cookie PHP
+ * would send for the session is taken back: the browser gets only the
+ * site's (bms_send_session_cookie()), with the site's name and path, Secure
+ * on HTTPS, HttpOnly and SameSite=Lax.
+ *
+ * - A new session, or a new ID for the session, gets the site's cookie.
+ * - A session the browser's cookie names is resumed without a new cookie
+ *   when the site sent that session's cookie with the settings it has now
+ *   (bms_session_cookie_mark()). A session whose cookie was set some other
+ *   way, such as a sign-in kept from a build that left the cookie to PHP,
+ *   gets the site's cookie once, in place of the browser's. Sending it on
+ *   every request would let the answer to a request sent before a sign-in
+ *   changed its session's ID set the old ID again. A session that handed
+ *   its sign-in to a remembered device (bms_end_idle_sign_in()) gets none,
+ *   for the same reason.
+ * - A session the site closed earlier in this request starts again under
+ *   the same ID, and the cookie lines the site sent for it earlier in this
+ *   request stay.
+ * - A session PHP can't start, such as when its session store can't be
+ *   read, gets no cookie: the browser keeps the one it has. A warning PHP
+ *   prints meanwhile, where the host shows them, goes out with the page,
+ *   after the site's headers.
+ */
 function bms_start_secure_session(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) {
@@ -239,18 +267,289 @@ function bms_start_secure_session(): void
 
     ini_set('session.use_strict_mode', '1');
     ini_set('session.use_only_cookies', '1');
-
-    $secure = bms_is_https();
+    ini_set('session.use_trans_sid', '0');
     session_name(bms_session_cookie_name());
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path' => bms_session_cookie_path(),
-        'secure' => $secure,
-        'httponly' => true,
-        'samesite' => 'Lax',
-    ]);
+
+    $sent = bms_sent_session_id();
+    // PHP keeps the ID of a session closed earlier in this request.
+    $id = (string)session_id();
+    if ($id === '') {
+        $id = $sent;
+    }
+    if ($id === '') {
+        $created = session_create_id();
+        $id = is_string($created) && $created !== '' ? $created : bin2hex(random_bytes(16));
+    }
+    if (!headers_sent()) {
+        session_id($id);
+    }
+    // PHP sends a cookie of its own for a session it is given the ID of, as
+    // it starts it and before it reads it, with its own settings.
+    $earlier = bms_session_cookie_lines();
+    // What PHP prints as it starts the session, such as a warning where the
+    // host shows them, waits in a buffer: printing it would send PHP's
+    // cookie with the headers.
+    $level = ob_get_level();
+    ob_start();
+    // With strict mode, PHP starts a new session under a new ID when it has
+    // no session of this ID.
     session_start();
+    bms_end_session_link_rewriting();
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        bms_keep_session_cookie_lines($earlier);
+    } elseif ((string)session_id() !== $sent) {
+        bms_send_session_cookie();
+    } elseif (!isset($_SESSION['bms_handed_to_device_at']) && ($_SESSION['bms_session_cookie'] ?? null) !== bms_session_cookie_mark()) {
+        bms_send_session_cookie(true);
+    } else {
+        bms_keep_session_cookie_lines($earlier);
+    }
     bms_send_session_no_cache_headers();
+    // What PHP printed goes into the buffer around this one. With none, this
+    // one stays until the page ends, so the request can still send its own
+    // headers.
+    while (ob_get_level() > max($level, 1)) {
+        ob_end_flush();
+    }
+    if ($level === 0 && ob_get_level() === 1 && ob_get_length() === 0) {
+        ob_end_clean();
+    }
+}
+
+/**
+ * The session ID the browser sent in the site's session cookie, when it is
+ * one PHP's session IDs can be: 1 to 256 letters, digits, commas and
+ * hyphens. '' when it sent none, or another value.
+ */
+function bms_sent_session_id(): string
+{
+    $value = $_COOKIE[bms_session_cookie_name()] ?? '';
+    return is_string($value) && preg_match('/^[A-Za-z0-9,-]{1,256}$/D', $value) === 1 ? $value : '';
+}
+
+/**
+ * Give the active session a new ID, as signing in and every credential
+ * change do, and send the site's cookie for it. With $deleteOld false, the
+ * old session is kept with what $_SESSION holds now, and the new one starts
+ * with $data. False when PHP could not change the ID, such as after output.
+ */
+function bms_regenerate_session(bool $deleteOld = true, ?array $data = null): bool
+{
+    if (session_status() !== PHP_SESSION_ACTIVE || headers_sent() || !session_regenerate_id($deleteOld)) {
+        return false;
+    }
+    if ($data !== null) {
+        $_SESSION = $data;
+    }
+    bms_send_session_cookie();
+    return true;
+}
+
+/**
+ * Send the site's own cookie for the active session, in place of every
+ * Set-Cookie for the session sent so far in this request, PHP's included.
+ * It has the site's name and path, the domain PHP's session.cookie_domain
+ * names, if any, Secure on HTTPS, HttpOnly and SameSite=Lax, and no expiry,
+ * so it lasts until the browser closes. The session records it
+ * (bms_session_cookie_mark()).
+ *
+ * With $replace, for a session whose cookie the site didn't send, a cookie
+ * of the site's name at the path PHP's session.cookie_path names is removed
+ * as well, where it is another path: a build that left the cookie to PHP
+ * could have set it there. So is it with every session cookie the site
+ * sends later in the same request, such as for a new ID or a sign-out
+ * (bms_remove_session_cookie()), which take the place of this one, and
+ * with every one it sends where a cookie at that path would come first in
+ * the browser's requests (bms_session_cookie_other_path_comes_first()).
+ */
+function bms_send_session_cookie(bool $replace = false): void
+{
+    if (session_status() !== PHP_SESSION_ACTIVE || headers_sent()) {
+        return;
+    }
+    if ($replace) {
+        $GLOBALS['bms_session_cookie_replacing'] = true;
+    }
+    bms_take_back_session_cookies();
+    $otherPath = bms_session_cookie_other_path();
+    // The removal comes first, for a client that keeps one cookie a name.
+    if ((!empty($GLOBALS['bms_session_cookie_replacing']) || bms_session_cookie_other_path_comes_first()) && $otherPath !== '') {
+        header(bms_session_cookie_removal($otherPath), false);
+    }
+    header('Set-Cookie: ' . bms_session_cookie_name() . '=' . rawurlencode((string)session_id()) . bms_session_cookie_attributes(), false);
+    $_SESSION['bms_session_cookie'] = bms_session_cookie_mark();
+}
+
+/**
+ * Remove the browser's session cookie, as signing out does: the site's
+ * cookie, by its name and path, in place of every Set-Cookie for the
+ * session sent so far in this request. With $atPhpPath, for a cookie that
+ * names no session, a cookie of the site's name at the path PHP's
+ * session.cookie_path names is removed too, where it is another path: a
+ * build that left the cookie to PHP could have set it there. So is it when
+ * the same request sent the site's cookie in place of one the site didn't
+ * send (bms_send_session_cookie()), and where a cookie at that path would
+ * come first in the browser's requests
+ * (bms_session_cookie_other_path_comes_first()).
+ */
+function bms_remove_session_cookie(bool $atPhpPath = false): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    bms_take_back_session_cookies();
+    header(bms_session_cookie_removal(bms_session_cookie_path()), false);
+    $otherPath = bms_session_cookie_other_path();
+    if (($atPhpPath || !empty($GLOBALS['bms_session_cookie_replacing']) || bms_session_cookie_other_path_comes_first()) && $otherPath !== '') {
+        header(bms_session_cookie_removal($otherPath), false);
+    }
+}
+
+/**
+ * The Set-Cookie line that removes the site's session cookie at $path, as
+ * PHP's setcookie() removes a cookie.
+ */
+function bms_session_cookie_removal(string $path): string
+{
+    return 'Set-Cookie: ' . bms_session_cookie_name() . '=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0' . bms_session_cookie_attributes($path);
+}
+
+/**
+ * The settings of the site's session cookie, as they follow its value in a
+ * Set-Cookie line: its path, $path or the site's (bms_session_cookie_path()),
+ * the domain PHP's session.cookie_domain names, if any, Secure on HTTPS,
+ * HttpOnly and SameSite=Lax. A domain with a space, comma or semicolon is
+ * left out.
+ */
+function bms_session_cookie_attributes(string $path = ''): string
+{
+    $domain = trim((string)ini_get('session.cookie_domain'));
+    return '; path=' . ($path !== '' ? $path : bms_session_cookie_path())
+        . (preg_match('/^[^\s,;]+$/D', $domain) === 1 ? '; domain=' . $domain : '')
+        . (bms_is_https() ? '; secure' : '')
+        . '; HttpOnly; SameSite=Lax';
+}
+
+/**
+ * What a session records about the cookie the site sent for it: the
+ * cookie's name and settings. A session that records something else, or
+ * nothing, had its cookie set another way, or with other settings, such as
+ * before the site had HTTPS.
+ */
+function bms_session_cookie_mark(): string
+{
+    return bms_session_cookie_name() . bms_session_cookie_attributes();
+}
+
+/**
+ * The path PHP's session.cookie_path names, where PHP would have set a
+ * session cookie, when it is a path other than the site's. '' when it is
+ * the site's path, empty, or not a path a Set-Cookie line can carry.
+ */
+function bms_session_cookie_other_path(): string
+{
+    $path = (string)ini_get('session.cookie_path');
+    return $path !== bms_session_cookie_path() && preg_match('/^\/[^\s;,]*$/D', $path) === 1 ? $path : '';
+}
+
+/**
+ * Whether a cookie of the site's name at the path PHP's session.cookie_path
+ * names would come before the site's own in the browser's requests: where
+ * that path is a longer one within the site's, such as /admin/ for a site
+ * at the root. A browser sends the cookie with the longer path first, and
+ * PHP reads the first.
+ */
+function bms_session_cookie_other_path_comes_first(): bool
+{
+    $otherPath = bms_session_cookie_other_path();
+    return $otherPath !== '' && str_starts_with($otherPath, bms_session_cookie_path());
+}
+
+/**
+ * Take back the Set-Cookie lines sent so far in this request for the site's
+ * session cookie and for the cookie of PHP's session name.
+ */
+function bms_take_back_session_cookies(): void
+{
+    bms_take_back_cookies([bms_session_cookie_name(), (string)session_name()]);
+}
+
+/**
+ * The Set-Cookie lines sent so far in this request for the site's session
+ * cookie and for the cookie of PHP's session name, in order.
+ *
+ * @return list<string>
+ */
+function bms_session_cookie_lines(): array
+{
+    $names = [bms_session_cookie_name(), (string)session_name()];
+    return array_values(array_filter(headers_list(), static fn(string $line): bool => bms_is_cookie_line($line, $names)));
+}
+
+/**
+ * Keep, of the Set-Cookie lines for the session, only $lines, those sent
+ * before PHP started the session: the cookie PHP sent for it as it started,
+ * with PHP's own settings, is taken back, and the site's own lines stay.
+ *
+ * @param list<string> $lines
+ */
+function bms_keep_session_cookie_lines(array $lines): void
+{
+    if (headers_sent() || bms_session_cookie_lines() === $lines) {
+        return;
+    }
+    bms_take_back_session_cookies();
+    foreach ($lines as $line) {
+        header($line, false);
+    }
+}
+
+/**
+ * Whether the header $line is a Set-Cookie line for a cookie of one of the
+ * names $names.
+ *
+ * @param list<string> $names
+ */
+function bms_is_cookie_line(string $line, array $names): bool
+{
+    foreach ($names as $name) {
+        if ($name !== '' && preg_match('/^Set-Cookie:\s*' . preg_quote($name, '/') . '=/i', $line) === 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Take back the Set-Cookie lines sent so far in this request for cookies of
+ * the names $names. The request's other cookies are still sent.
+ *
+ * @param list<string> $names
+ */
+function bms_take_back_cookies(array $names): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    $kept = [];
+    $taken = false;
+    foreach (headers_list() as $line) {
+        if (stripos($line, 'Set-Cookie:') !== 0) {
+            continue;
+        }
+        if (bms_is_cookie_line($line, $names)) {
+            $taken = true;
+            continue;
+        }
+        $kept[] = $line;
+    }
+    if (!$taken) {
+        return;
+    }
+    header_remove('Set-Cookie');
+    foreach ($kept as $line) {
+        header($line, false);
+    }
 }
 
 /**
@@ -338,26 +637,28 @@ function bms_end_session_started_by_php(): void
         }
     }
     $_SESSION = [];
+    bms_end_session_link_rewriting();
+    if (headers_sent()) {
+        return;
+    }
+    bms_take_back_cookies([$name]);
+    bms_take_back_session_cache_headers($limiter);
+}
+
+/**
+ * Stop the rewriting of the page's links PHP starts when a session starts,
+ * to carry the session ID, where the host turns session.use_trans_sid on
+ * and session.use_only_cookies off and the site can't change either. The
+ * site's session is kept in its cookie alone.
+ */
+function bms_end_session_link_rewriting(): void
+{
     if (filter_var(ini_get('session.use_trans_sid'), FILTER_VALIDATE_BOOLEAN) && !filter_var(ini_get('session.use_only_cookies'), FILTER_VALIDATE_BOOLEAN)) {
         $handlers = ob_list_handlers();
         if (end($handlers) === 'URL-Rewriter') {
             ob_end_flush();
         }
     }
-    if (headers_sent()) {
-        return;
-    }
-    $kept = [];
-    foreach (headers_list() as $line) {
-        if (stripos($line, 'Set-Cookie:') === 0 && preg_match('/^Set-Cookie:\s*' . preg_quote($name, '/') . '=/i', $line) !== 1) {
-            $kept[] = $line;
-        }
-    }
-    header_remove('Set-Cookie');
-    foreach ($kept as $line) {
-        header($line, false);
-    }
-    bms_take_back_session_cache_headers($limiter);
 }
 
 /**
