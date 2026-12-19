@@ -392,7 +392,8 @@ bts_section('Stream order keys', static function () use ($source): void {
         sortkey_check($site, 'A new Page');
 
         // Settings the key reads: every post is recomputed.
-        sortkey_post_form($site, $owner, '/admin/settings.php', '/admin/settings.php', ['site_name' => 'Sort key site', 'site_tagline' => '', 'timezone' => 'Asia/Tokyo', 'site_admin_email' => '']);
+        $general = bts_request($site, '/admin/settings.php', $owner);
+        bts_request($site, '/admin/settings.php', $owner, array_replace(bts_form_fields($general['body'], 'name="site_admin_email"'), ['site_name' => 'Sort key site', 'site_tagline' => '', 'timezone' => 'Asia/Tokyo']));
         $tokyo = (string)bts_run($site, "bts_out((string)bms_setting('timezone'));");
         bts_check($tokyo === 'Asia/Tokyo', 'General Settings saves the new timezone');
         sortkey_check($site, 'Saving a new timezone');

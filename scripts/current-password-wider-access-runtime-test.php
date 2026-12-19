@@ -1,6 +1,7 @@
 <?php
 /**
- * The current password for wider access: HTTP regression test (Work 72).
+ * The current password for wider access: HTTP regression test (Works 72
+ * and 73).
  *
  * The owner types their current password, as for an email change and under
  * the same limits, to:
@@ -9,16 +10,21 @@
  *   publishing or remote image uploads on, or publish confirmation off;
  * - make an API token;
  * - save a new transport, host, port, encryption or username in Admin →
- *   Mail, while mail is off as well.
+ *   Mail, while mail is off as well;
+ * - save a new From Email in Admin → Mail: a new address mail is sent
+ *   from, a blank one too when the Admin email, which stands in for it,
+ *   is another address;
+ * - save a new Admin email in Admin → General, a blank one too.
  *
  * A save without the password, with an empty one or with a wrong one
- * changes nothing, makes no token and says why. Turning each of them back,
- * the default status, the rate limit, revoking a token, turning mail off,
- * the sender and Reply-To addresses and Send test ask for no password. A
- * token made before keeps working. The wrong passwords these screens take
- * count with the account's other current password checks: past five in 15
- * minutes even the right one is refused for a while, on these screens and
- * in Admin → Account.
+ * changes nothing, makes no token and says why, a request made without the
+ * page too. Saving either form unchanged, turning each of them back, the
+ * default status, the rate limit, revoking a token, turning mail off, the
+ * sender's name, Reply-To and Send test ask for no password. A token made
+ * before keeps working. The wrong passwords these screens take count with
+ * the account's other current password checks: past five in 15 minutes
+ * even the right one is refused for a while, on these screens and in Admin
+ * → Account.
  *
  * BMS_WIDER_ACCESS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -41,7 +47,9 @@ const CPW_REMOTE_KEYS = ['remote_posting_enabled', 'remote_posting_direct_publis
 const CPW_MAIL_KEYS = ['mail_transport', 'mail_from_name', 'mail_from_email', 'mail_reply_to', 'mail_smtp_host', 'mail_smtp_port', 'mail_smtp_encryption', 'mail_smtp_username', 'mail_smtp_password'];
 const CPW_REMOTE_REFUSED = 'Enter your current password to turn on the Remote API, direct publishing or remote image uploads, or to turn off publish confirmation. Nothing was changed.';
 const CPW_TOKEN_REFUSED = 'Enter your current password to create an API token. No token was created.';
-const CPW_MAIL_REFUSED = 'Enter your current password to save a new transport, host, port, encryption or username. Nothing was changed.';
+const CPW_MAIL_REFUSED = 'Enter your current password to save a new From email, transport, host, port, encryption or username. Nothing was changed.';
+const CPW_GENERAL_KEYS = ['site_name', 'site_tagline', 'site_admin_email', 'timezone'];
+const CPW_GENERAL_REFUSED = 'Enter your current password to save a new Admin email. Nothing was changed.';
 const CPW_LIMITED = 'Too many wrong current passwords. Try again in about ';
 
 /** The stored values of $keys, key => value, or null for one not stored. */
@@ -138,6 +146,46 @@ function cpw_save_mail(string $site, array &$jar, array $changes, ?string $passw
     return ['status' => $response['status'], 'notices' => cpw_notices($after), 'body' => $after];
 }
 
+/** Post General's form with $changes over its fields. $password as for cpw_save_remote(). */
+function cpw_save_general(string $site, array &$jar, array $changes, ?string $password): array
+{
+    $page = bts_request($site, '/admin/settings.php', $jar);
+    $form = array_merge(bts_form_fields($page['body'], 'name="site_admin_email"'), $changes);
+    unset($form['current_password']);
+    if ($password !== null) {
+        $form['current_password'] = $password;
+    }
+    $response = bts_request($site, '/admin/settings.php', $jar, $form);
+    $after = bts_request($site, '/admin/settings.php', $jar)['body'];
+    return ['status' => $response['status'], 'notices' => cpw_notices($after), 'body' => $after];
+}
+
+/** Post $fields to $path with a form token alone, as a request made without the page sends them. */
+function cpw_post_alone(string $site, array &$jar, string $path, array $fields): array
+{
+    $page = bts_request($site, $path, $jar);
+    $response = bts_request($site, $path, $jar, ['csrf_token' => bts_token($page['body'])] + $fields);
+    $after = bts_request($site, $path, $jar)['body'];
+    return ['status' => $response['status'], 'notices' => cpw_notices($after), 'body' => $after];
+}
+
+/** Store $value as a setting, or remove the setting for null, as an earlier save or version left it. */
+function cpw_store_setting(string $site, string $key, ?string $value): void
+{
+    $table = '`' . bts_site($site)['prefix'] . 'settings`';
+    if ($value === null) {
+        bts_pdo()->prepare('DELETE FROM ' . $table . ' WHERE setting_key = ?')->execute([$key]);
+        return;
+    }
+    bts_pdo()->prepare('INSERT INTO ' . $table . ' (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)')->execute([$key, $value]);
+}
+
+/** The address an input named $name shows on $html. */
+function cpw_field_value(string $html, string $name): ?string
+{
+    return preg_match('#<input\b[^>]*\bname="' . preg_quote($name, '#') . '"[^>]*\bvalue="([^"]*)"#', $html, $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : null;
+}
+
 /** The API tokens a site keeps. */
 function cpw_token_count(string $site): int
 {
@@ -177,6 +225,12 @@ bts_section('Each form asks for the current password where it widens access', st
         'The token form labels its field Your current password and needs it');
     bts_check(preg_match('#<label for="mail_current_password">Your current password</label>\s*<input type="password" id="mail_current_password" name="current_password" autocomplete="current-password">#', $mailPage) === 1,
         'Mail\'s settings form labels its field Your current password and saves without it');
+    bts_check(str_contains($mailPage, 'Needed only to save a new From email, transport, host, port, encryption or username.'),
+        'Mail\'s field says it is needed only for a new From email, transport, host, port, encryption or username');
+    $generalPage = bts_request($site, '/admin/settings.php', $owner)['body'];
+    bts_check(array_key_exists('current_password', bts_form_fields($generalPage, 'name="site_admin_email"'))
+        && preg_match('#<label for="general_current_password">Your current password</label>\s*<input type="password" id="general_current_password" name="current_password" autocomplete="current-password" aria-describedby="general-current-password-help">\s*<p class="field-help" id="general-current-password-help">Needed only to save a new Admin email.</p>#', $generalPage) === 1,
+        'General\'s form has a field labelled Your current password, for the browser\'s saved password, needed only to save a new Admin email');
 });
 
 bts_section('Remote posting asks for the current password to turn the Remote API, direct publishing or remote image uploads on, or publish confirmation off', static function () use ($site, &$owner): void {
@@ -282,7 +336,7 @@ bts_section('Mail asks for the current password to save a new transport, host, p
     $notices = cpw_notices(bts_request($site, '/admin/mail.php', $owner)['body']);
     bts_check(($notices[0][0] ?? '') === 'success' && str_starts_with((string)($notices[0][1] ?? ''), 'Test email sent.') && count(glob($mailDirectory . '/message-*.eml') ?: []) === 1,
         'Send test asks for no password and sends (' . bts_show($notices) . ')');
-    $saves('The sender\'s name and address and Reply-To without the password', ['mail_from_name' => 'Fixture Sender', 'mail_from_email' => 'other-sender@example.test', 'mail_reply_to' => 'reply@example.test'], null);
+    $saves('The sender\'s name and Reply-To without the password', ['mail_from_name' => 'Fixture Sender', 'mail_reply_to' => 'reply@example.test'], null);
     $smtp = ['mail_transport' => 'smtp', 'mail_smtp_host' => 'smtp.example.test', 'mail_smtp_port' => '2525', 'mail_smtp_encryption' => 'tls', 'mail_smtp_username' => 'first-user'];
     $refused('An SMTP server without the password', $smtp, null);
     $saves('An SMTP server with the current password', $smtp, BTS_OWNER_PASSWORD);
@@ -298,17 +352,111 @@ bts_section('Mail asks for the current password to save a new transport, host, p
     $saves('Turning mail back on with the current password', ['mail_transport' => 'smtp'], BTS_OWNER_PASSWORD);
 });
 
+bts_section('Mail asks for the current password to save a new From email', static function () use ($site, &$owner): void {
+    $refused = static function (string $label, array $saved, array $before) use ($site): void {
+        bts_check($saved['status'] === 302 && cpw_refused_with($saved['notices'], CPW_MAIL_REFUSED) && cpw_settings($site, CPW_MAIL_KEYS) === $before,
+            $label . ' is refused, says why and changes nothing (' . bts_show($saved['notices']) . ')');
+    };
+    $saves = static function (string $label, array $saved, array $expected) use ($site): void {
+        $after = cpw_settings($site, CPW_MAIL_KEYS);
+        bts_check($saved['status'] === 302 && array_intersect_key($after, $expected) === $expected && in_array(['success', 'Mail settings saved.'], $saved['notices'], true),
+            $label . ' is saved (' . bts_show($saved['notices']) . ', ' . bts_show(array_intersect_key($after, $expected)) . ')');
+    };
+    $server = static function () use ($site): array {
+        $saved = cpw_settings($site, ['mail_transport', 'mail_smtp_host', 'mail_smtp_port', 'mail_smtp_encryption', 'mail_smtp_username']);
+        return array_map('strval', $saved);
+    };
+    cpw_forget_checks($site);
+    $start = cpw_settings($site, CPW_MAIL_KEYS);
+    bts_check_same([$start['mail_from_email'], cpw_settings($site, ['site_admin_email'])['site_admin_email']], ['sender@example.test', 'owner@example.test'], 'The site sends from its From email, and its Admin email is another address');
+    $new = ['mail_from_email' => 'other-sender@example.test'];
+    foreach (['without the field' => null, 'with an empty password' => '', 'with a wrong password' => CPW_WRONG] as $how => $password) {
+        cpw_forget_checks($site);
+        $before = cpw_settings($site, CPW_MAIL_KEYS);
+        $refused('A new From email ' . $how, cpw_save_mail($site, $owner, $new, $password), $before);
+    }
+    cpw_forget_checks($site);
+    $before = cpw_settings($site, CPW_MAIL_KEYS);
+    $refused('A new From email with a new name and Reply-To, without the password,', cpw_save_mail($site, $owner, $new + ['mail_from_name' => 'Other Sender', 'mail_reply_to' => 'other-reply@example.test'], null), $before);
+    // Requests made without the page: the server as saved, the From name
+    // and Reply-To left out; and with mail turned off at the same time.
+    $refused('A request made without the page with a new From email', cpw_post_alone($site, $owner, '/admin/mail.php', ['mail_action' => 'save'] + $server() + $new), $before);
+    $refused('A request made without the page that turns mail off and sets a new From email', cpw_post_alone($site, $owner, '/admin/mail.php', ['mail_action' => 'save'] + array_replace($server(), ['mail_transport' => 'disabled']) + $new), $before);
+    cpw_forget_checks($site);
+    $saves('A new From email with the current password', cpw_save_mail($site, $owner, $new, BTS_OWNER_PASSWORD), $new);
+    $saves('The form as the page shows it, without the password,', cpw_save_mail($site, $owner, [], null), cpw_settings($site, CPW_MAIL_KEYS));
+
+    // A blank From Email: mail is sent from the Admin email, which the page shows in its place.
+    cpw_store_setting($site, 'mail_from_email', '');
+    $page = bts_request($site, '/admin/mail.php', $owner)['body'];
+    bts_check_same(cpw_field_value($page, 'mail_from_email'), 'owner@example.test', 'With From email blank, Mail shows the Admin email, which mail is sent from');
+    $saves('With From email blank, the form as the page shows it, without the password,', cpw_save_mail($site, $owner, [], null), ['mail_from_email' => 'owner@example.test']);
+    cpw_store_setting($site, 'mail_from_email', '');
+    $saves('With From email blank, saving it blank without the password', cpw_save_mail($site, $owner, ['mail_from_email' => ''], null), ['mail_from_email' => '']);
+    cpw_forget_checks($site);
+    $refused('With From email blank, a From email other than the Admin email without the password', cpw_save_mail($site, $owner, $new, null), cpw_settings($site, CPW_MAIL_KEYS));
+
+    // Clearing From Email makes the Admin email the sender.
+    cpw_store_setting($site, 'mail_from_email', 'other-sender@example.test');
+    cpw_forget_checks($site);
+    $refused('Clearing a From email other than the Admin email without the password', cpw_save_mail($site, $owner, ['mail_from_email' => ''], null), cpw_settings($site, CPW_MAIL_KEYS));
+    $saves('Clearing it with the current password', cpw_save_mail($site, $owner, ['mail_from_email' => ''], BTS_OWNER_PASSWORD), ['mail_from_email' => '']);
+    cpw_store_setting($site, 'mail_from_email', 'owner@example.test');
+    $saves('Clearing a From email that is the Admin email, without the password,', cpw_save_mail($site, $owner, ['mail_from_email' => ''], null), ['mail_from_email' => '']);
+    cpw_store_setting($site, 'mail_from_email', (string)$start['mail_from_email']);
+});
+
+bts_section('General asks for the current password to save a new Admin email', static function () use ($site, &$owner): void {
+    $refused = static function (string $label, array $saved, array $before) use ($site): void {
+        bts_check($saved['status'] === 302 && cpw_refused_with($saved['notices'], CPW_GENERAL_REFUSED) && cpw_settings($site, CPW_GENERAL_KEYS) === $before,
+            $label . ' is refused, says why and changes nothing (' . bts_show($saved['notices']) . ')');
+    };
+    $saves = static function (string $label, array $saved, array $expected) use ($site): void {
+        $after = cpw_settings($site, CPW_GENERAL_KEYS);
+        bts_check($saved['status'] === 302 && array_intersect_key($after, $expected) === $expected && in_array(['success', 'General settings saved. Site identity and timezone updates are active.'], $saved['notices'], true),
+            $label . ' is saved (' . bts_show($saved['notices']) . ', ' . bts_show(array_intersect_key($after, $expected)) . ')');
+    };
+    // With From Email blank, mail is sent from the Admin email.
+    cpw_store_setting($site, 'mail_from_email', '');
+    cpw_forget_checks($site);
+    $saves('The form as the page shows it, without the password,', cpw_save_general($site, $owner, [], null), cpw_settings($site, CPW_GENERAL_KEYS));
+    $saves('A new site name, tagline and timezone without the password', cpw_save_general($site, $owner, ['site_name' => 'Renamed Fixture', 'site_tagline' => 'Renamed', 'timezone' => 'Europe/Paris'], null),
+        ['site_name' => 'Renamed Fixture', 'site_tagline' => 'Renamed', 'timezone' => 'Europe/Paris']);
+    $new = ['site_admin_email' => 'other-admin@example.test'];
+    foreach (['without the field' => null, 'with an empty password' => '', 'with a wrong password' => CPW_WRONG] as $how => $password) {
+        cpw_forget_checks($site);
+        $refused('A new Admin email with a new site name, ' . $how . ',', cpw_save_general($site, $owner, $new + ['site_name' => 'Must Not Save'], $password), cpw_settings($site, CPW_GENERAL_KEYS));
+    }
+    cpw_forget_checks($site);
+    $refused('A request made without the page with a new Admin email', cpw_post_alone($site, $owner, '/admin/settings.php', $new), cpw_settings($site, CPW_GENERAL_KEYS));
+    $refused('Clearing the Admin email without the password', cpw_save_general($site, $owner, ['site_admin_email' => ''], null), cpw_settings($site, CPW_GENERAL_KEYS));
+    bts_check_same(cpw_field_value(bts_request($site, '/admin/mail.php', $owner)['body'], 'mail_from_email'), 'owner@example.test', 'Mail is still sent from the Admin email the owner saved');
+    cpw_forget_checks($site);
+    $saves('A new Admin email with the current password', cpw_save_general($site, $owner, $new, BTS_OWNER_PASSWORD), $new);
+    bts_check_same(cpw_field_value(bts_request($site, '/admin/mail.php', $owner)['body'], 'mail_from_email'), 'other-admin@example.test', 'With From email blank, mail is then sent from the new Admin email');
+    $saves('Clearing it with the current password', cpw_save_general($site, $owner, ['site_admin_email' => ''], BTS_OWNER_PASSWORD), ['site_admin_email' => '']);
+    // A site whose settings hold no Admin email shows the one config.php
+    // holds, and saving it as shown asks for no password.
+    cpw_store_setting($site, 'site_admin_email', null);
+    bts_check_same(cpw_field_value(bts_request($site, '/admin/settings.php', $owner)['body'], 'site_admin_email'), 'owner@example.test', 'With no Admin email saved, General shows the one config.php holds');
+    $saves('Saving it as shown, without the password,', cpw_save_general($site, $owner, [], null), ['site_admin_email' => 'owner@example.test']);
+    cpw_save_general($site, $owner, ['site_name' => 'Disposable Test Site', 'site_tagline' => 'Disposable', 'timezone' => 'UTC'], null);
+    cpw_store_setting($site, 'mail_from_email', 'sender@example.test');
+});
+
 bts_section('The wrong current passwords these screens take count with the account\'s other checks', static function () use ($site, &$owner): void {
     cpw_forget_checks($site);
     cpw_save_remote($site, $owner, ['remote_posting_enabled' => false], null);
     $remoteBefore = cpw_settings($site, CPW_REMOTE_KEYS);
     $mailBefore = cpw_settings($site, CPW_MAIL_KEYS);
+    $generalBefore = cpw_settings($site, CPW_GENERAL_KEYS);
     $tokens = cpw_token_count($site);
-    // Five wrong: two on Remote posting, two on Mail, one on the token form.
+    // Five wrong: one each on Remote posting, Mail's server, Mail's From
+    // email, General's Admin email and the token form.
     cpw_save_remote($site, $owner, ['remote_posting_enabled' => true], CPW_WRONG);
-    cpw_save_remote($site, $owner, ['remote_media_upload_enabled' => true], CPW_WRONG);
     cpw_save_mail($site, $owner, ['mail_smtp_host' => 'limit.example.test'], CPW_WRONG);
-    cpw_save_mail($site, $owner, ['mail_smtp_username' => 'limit-user'], CPW_WRONG);
+    cpw_save_mail($site, $owner, ['mail_from_email' => 'limit-sender@example.test'], CPW_WRONG);
+    cpw_save_general($site, $owner, ['site_admin_email' => 'limit-admin@example.test'], CPW_WRONG);
     cpw_create_token($site, $owner, 'Limit client', CPW_WRONG);
     $created = cpw_create_token($site, $owner, 'Limit client', BTS_OWNER_PASSWORD);
     bts_check(cpw_refused_with($created['notices'], CPW_LIMITED) && $created['plain'] === '' && cpw_token_count($site) === $tokens,
@@ -317,6 +465,10 @@ bts_section('The wrong current passwords these screens take count with the accou
     bts_check(cpw_refused_with($saved['notices'], CPW_LIMITED) && cpw_settings($site, CPW_REMOTE_KEYS) === $remoteBefore, 'So does Remote posting (' . bts_show($saved['notices']) . ')');
     $saved = cpw_save_mail($site, $owner, ['mail_smtp_host' => 'limit.example.test'], BTS_OWNER_PASSWORD);
     bts_check(cpw_refused_with($saved['notices'], CPW_LIMITED) && cpw_settings($site, CPW_MAIL_KEYS) === $mailBefore, 'So does Mail (' . bts_show($saved['notices']) . ')');
+    $saved = cpw_save_mail($site, $owner, ['mail_from_email' => 'limit-sender@example.test'], BTS_OWNER_PASSWORD);
+    bts_check(cpw_refused_with($saved['notices'], CPW_LIMITED) && cpw_settings($site, CPW_MAIL_KEYS) === $mailBefore, 'So does Mail for a new From email (' . bts_show($saved['notices']) . ')');
+    $saved = cpw_save_general($site, $owner, ['site_admin_email' => 'limit-admin@example.test'], BTS_OWNER_PASSWORD);
+    bts_check(cpw_refused_with($saved['notices'], CPW_LIMITED) && cpw_settings($site, CPW_GENERAL_KEYS) === $generalBefore, 'So does General for a new Admin email (' . bts_show($saved['notices']) . ')');
     // Admin → Account's password change counts the same checks.
     $page = bts_request($site, '/admin/user.php', $owner);
     bts_request($site, '/admin/user.php', $owner, ['csrf_token' => bts_token($page['body']), 'action' => 'password', 'current_password' => BTS_OWNER_PASSWORD,

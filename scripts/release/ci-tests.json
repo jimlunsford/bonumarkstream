@@ -312,7 +312,7 @@
     },
     {
       "name": "Run current password for wider access HTTP regression test",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 11},
+      "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 13, "php85-mysql": 14},
       "run": [
         "php scripts/current-password-wider-access-runtime-test.php"
       ]

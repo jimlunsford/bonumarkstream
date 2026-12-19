@@ -273,7 +273,8 @@ bts_section('"<3" in the site name, tagline, Dashboard, and import preview (Work
     };
     $save = static function (string $name, string $tagline) use ($site, &$owner): void {
         $page = bts_request($site, '/admin/settings.php', $owner);
-        $saved = bts_request($site, '/admin/settings.php', $owner, ['csrf_token' => bts_token((string)$page['body']), 'site_name' => $name, 'site_tagline' => $tagline, 'timezone' => 'UTC', 'site_admin_email' => '']);
+        $form = array_replace(bts_form_fields((string)$page['body'], 'name="site_admin_email"'), ['site_name' => $name, 'site_tagline' => $tagline, 'timezone' => 'UTC']);
+        $saved = bts_request($site, '/admin/settings.php', $owner, $form);
         bts_check($saved['status'] === 302, 'Admin → General settings saves the site name ' . bts_show($name) . ' and the tagline ' . bts_show($tagline));
     };
 
