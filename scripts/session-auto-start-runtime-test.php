@@ -326,7 +326,9 @@ bts_section('With session.auto_start, a sign-in made in PHP\'s session before en
 
 bts_section('System Check says when session.auto_start is on, and what it means', static function () use ($source): void {
     foreach ([['1', 'WARN', 'session.auto_start is on: PHP starts a session of its own on every request'], ['0', 'PASS', 'session.auto_start is off.']] as [$value, $status, $message]) {
-        $site = bts_site_start(['source' => $source, 'php_ini' => ['session.auto_start=' . $value]]);
+        // Upload progress off, as PHP's current releases have it: some have
+        // it on by default, and the row warns of it too.
+        $site = bts_site_start(['source' => $source, 'php_ini' => ['session.auto_start=' . $value, 'session.upload_progress.enabled=0']]);
         try {
             $cookies = [];
             $signIn = sas_sign_in($site, $cookies);

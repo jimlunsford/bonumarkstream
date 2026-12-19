@@ -420,6 +420,9 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s session cookie settings loc
             $pools .= "\n[pool{$index}]\n" . ($isRoot ? "user = root\ngroup = root\n" : '')
                 . "listen = {$socket}\nlisten.mode = 0666\npm = ondemand\npm.max_children = 3\npm.process_idle_timeout = 30s\ncatch_workers_output = yes\nclear_env = no\n"
                 . "php_admin_value[session.save_path] = {$sessions}\nphp_admin_value[error_log] = {$directory}/pool{$index}-php-error.log\nphp_admin_flag[log_errors] = on\n"
+                // Upload progress off, as PHP's current releases have it: some
+                // have it on by default, and System Check's row warns of it.
+                . "php_value[session.upload_progress.enabled] = off\n"
                 . implode("\n", $lockedSettings[$lock]) . "\n";
             $servers .= sct_nginx_server($example, bts_site($site)['docroot'], $path, (int)substr($address, strrpos($address, ':') + 1), $socket) . "\n";
             $sites[] = ['id' => $site, 'lock' => $lock, 'path' => $path, 'address' => $address];
@@ -500,7 +503,9 @@ $builtinSites = [
 ];
 foreach ($builtinSites as [$label, $ini, $path, $secure]) {
     bts_section('On PHP\'s built-in server, with ' . $label . ($path !== '' ? ', in the folder ' . $path : ', at the root') . ', the site sends its own session cookie', static function () use ($source, $label, $ini, $path, $secure): void {
-        $site = bts_site_start(['source' => $source, 'path' => $path, 'config' => ['trusted_proxies' => ['127.0.0.1']], 'php_ini' => $ini]);
+        // Upload progress off, as PHP's current releases have it: some have
+        // it on by default, and System Check's row warns of it.
+        $site = bts_site_start(['source' => $source, 'path' => $path, 'config' => ['trusted_proxies' => ['127.0.0.1']], 'php_ini' => array_merge($ini, ['session.upload_progress.enabled=0'])]);
         try {
             $phpName = in_array('session.name=OTHERSESS', $ini, true) ? 'OTHERSESS' : sct_name($path);
             // PHP's cookie path is /, as by default, in every setup here.
