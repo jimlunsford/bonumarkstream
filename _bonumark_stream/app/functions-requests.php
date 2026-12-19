@@ -251,7 +251,10 @@ function bms_admin_step_json(string $state, array $payload = []): never
  *   its sign-in to a remembered device (bms_end_idle_sign_in()) gets none,
  *   for the same reason.
  * - A session the site closed earlier in this request starts again under
- *   the same ID.
+ *   the same ID, and the cookie lines the site sent for it earlier in this
+ *   request stay.
+ * - A session PHP can't start, such as when its session store can't be
+ *   read, gets no cookie: the browser keeps the one it has.
  */
 function bms_start_secure_session(): void
 {
@@ -278,18 +281,21 @@ function bms_start_secure_session(): void
     if (!headers_sent()) {
         session_id($id);
     }
+    // PHP sends a cookie of its own for a session it is given the ID of, as
+    // it starts it and before it reads it, with its own settings.
+    $earlier = bms_session_cookie_lines();
     // With strict mode, PHP starts a new session under a new ID when it has
     // no session of this ID.
     session_start();
     bms_end_session_link_rewriting();
-    if (session_status() === PHP_SESSION_ACTIVE) {
-        if ((string)session_id() !== $sent) {
-            bms_send_session_cookie();
-        } elseif (!isset($_SESSION['bms_handed_to_device_at']) && ($_SESSION['bms_session_cookie'] ?? null) !== bms_session_cookie_mark()) {
-            bms_send_session_cookie(true);
-        } else {
-            bms_take_back_session_cookies();
-        }
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        bms_keep_session_cookie_lines($earlier);
+    } elseif ((string)session_id() !== $sent) {
+        bms_send_session_cookie();
+    } elseif (!isset($_SESSION['bms_handed_to_device_at']) && ($_SESSION['bms_session_cookie'] ?? null) !== bms_session_cookie_mark()) {
+        bms_send_session_cookie(true);
+    } else {
+        bms_keep_session_cookie_lines($earlier);
     }
     bms_send_session_no_cache_headers();
 }
@@ -334,17 +340,22 @@ function bms_regenerate_session(bool $deleteOld = true, ?array $data = null): bo
  * With $replace, for a session whose cookie the site didn't send, a cookie
  * of the site's name at the path PHP's session.cookie_path names is removed
  * as well, where it is another path: a build that left the cookie to PHP
- * could have set it there.
+ * could have set it there. So is it with every session cookie the site
+ * sends later in the same request, such as for a new ID or a sign-out
+ * (bms_remove_session_cookie()), which take the place of this one.
  */
 function bms_send_session_cookie(bool $replace = false): void
 {
     if (session_status() !== PHP_SESSION_ACTIVE || headers_sent()) {
         return;
     }
+    if ($replace) {
+        $GLOBALS['bms_session_cookie_replacing'] = true;
+    }
     bms_take_back_session_cookies();
     $otherPath = bms_session_cookie_other_path();
     // The removal comes first, for a client that keeps one cookie a name.
-    if ($replace && $otherPath !== '') {
+    if (!empty($GLOBALS['bms_session_cookie_replacing']) && $otherPath !== '') {
         header(bms_session_cookie_removal($otherPath), false);
     }
     header('Set-Cookie: ' . bms_session_cookie_name() . '=' . rawurlencode((string)session_id()) . bms_session_cookie_attributes(), false);
@@ -357,7 +368,9 @@ function bms_send_session_cookie(bool $replace = false): void
  * session sent so far in this request. With $atPhpPath, for a cookie that
  * names no session, a cookie of the site's name at the path PHP's
  * session.cookie_path names is removed too, where it is another path: a
- * build that left the cookie to PHP could have set it there.
+ * build that left the cookie to PHP could have set it there. So is it when
+ * the same request sent the site's cookie in place of one the site didn't
+ * send (bms_send_session_cookie()).
  */
 function bms_remove_session_cookie(bool $atPhpPath = false): void
 {
@@ -367,7 +380,7 @@ function bms_remove_session_cookie(bool $atPhpPath = false): void
     bms_take_back_session_cookies();
     header(bms_session_cookie_removal(bms_session_cookie_path()), false);
     $otherPath = bms_session_cookie_other_path();
-    if ($atPhpPath && $otherPath !== '') {
+    if (($atPhpPath || !empty($GLOBALS['bms_session_cookie_replacing'])) && $otherPath !== '') {
         header(bms_session_cookie_removal($otherPath), false);
     }
 }
@@ -429,6 +442,52 @@ function bms_take_back_session_cookies(): void
 }
 
 /**
+ * The Set-Cookie lines sent so far in this request for the site's session
+ * cookie and for the cookie of PHP's session name, in order.
+ *
+ * @return list<string>
+ */
+function bms_session_cookie_lines(): array
+{
+    $names = [bms_session_cookie_name(), (string)session_name()];
+    return array_values(array_filter(headers_list(), static fn(string $line): bool => bms_is_cookie_line($line, $names)));
+}
+
+/**
+ * Keep, of the Set-Cookie lines for the session, only $lines, those sent
+ * before PHP started the session: the cookie PHP sent for it as it started,
+ * with PHP's own settings, is taken back, and the site's own lines stay.
+ *
+ * @param list<string> $lines
+ */
+function bms_keep_session_cookie_lines(array $lines): void
+{
+    if (headers_sent() || bms_session_cookie_lines() === $lines) {
+        return;
+    }
+    bms_take_back_session_cookies();
+    foreach ($lines as $line) {
+        header($line, false);
+    }
+}
+
+/**
+ * Whether the header $line is a Set-Cookie line for a cookie of one of the
+ * names $names.
+ *
+ * @param list<string> $names
+ */
+function bms_is_cookie_line(string $line, array $names): bool
+{
+    foreach ($names as $name) {
+        if ($name !== '' && preg_match('/^Set-Cookie:\s*' . preg_quote($name, '/') . '=/i', $line) === 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Take back the Set-Cookie lines sent so far in this request for cookies of
  * the names $names. The request's other cookies are still sent.
  *
@@ -445,11 +504,9 @@ function bms_take_back_cookies(array $names): void
         if (stripos($line, 'Set-Cookie:') !== 0) {
             continue;
         }
-        foreach ($names as $name) {
-            if ($name !== '' && preg_match('/^Set-Cookie:\s*' . preg_quote($name, '/') . '=/i', $line) === 1) {
-                $taken = true;
-                continue 2;
-            }
+        if (bms_is_cookie_line($line, $names)) {
+            $taken = true;
+            continue;
         }
         $kept[] = $line;
     }

@@ -151,7 +151,11 @@ function bms_end_idle_sign_in(): void
         bms_clear_session_work();
         if (bms_remember_login_enabled() && (string)($_COOKIE[bms_remember_cookie_name()] ?? '') !== '') {
             $_SESSION = ['bms_handed_to_device_at' => $now];
-            bms_regenerate_session(false, []);
+            if (!bms_regenerate_session(false, [])) {
+                // PHP couldn't give the browser a new session, as after
+                // output: this one is emptied instead.
+                $_SESSION = [];
+            }
         } else {
             $_SESSION = [];
             bms_delete_session_cookie();
