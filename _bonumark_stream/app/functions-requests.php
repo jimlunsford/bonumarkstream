@@ -357,10 +357,10 @@ function bms_start_secure_session(): string
 /**
  * Whether PHP's session upload progress, session.upload_progress.enabled,
  * is on. While it is, PHP's current releases refuse every change to a
- * session setting at runtime with an error, and PHP writes a session file
- * for an upload that asks for its progress, under a session ID the request
- * names, before the site's code runs. The site never uses it, and changes
- * no session setting while it is on, on every PHP release.
+ * session setting at runtime with an error, and PHP can write a session
+ * file for an upload that asks for its progress, under a session ID the
+ * request names, before the site's code runs. The site never uses it, and
+ * changes no session setting while it is on, on every PHP release.
  */
 function bms_session_upload_progress_on(): bool
 {

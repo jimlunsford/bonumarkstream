@@ -62,7 +62,7 @@ bts_require_database();
 $source = rtrim((string)getenv('BMS_SESSION_UPLOAD_PROGRESS_TEST_SOURCE') ?: dirname(__DIR__), '/');
 $isRoot = function_exists('posix_geteuid') && posix_geteuid() === 0;
 const SUP_HTTPS = ['headers' => ['X-Forwarded-Proto: https']];
-const SUP_NOTICE = 'session.upload_progress.enabled is on: for any upload that asks for its progress, PHP writes a session file';
+const SUP_NOTICE = 'session.upload_progress.enabled is on: for an upload that asks for its progress, PHP can write a session file';
 
 /** The session cookie name of a site in the folder $path, '' for the root. */
 function sup_name(string $path): string
