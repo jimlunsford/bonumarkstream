@@ -19,7 +19,8 @@
  *   the upgrade complete. A remembered device signs such a session back in.
  *
  * Each planted session is a session file written in the store, as a visitor
- * gets one from the site, or as an earlier version wrote it.
+ * gets one from the site, with the record of the cookie the site sent for
+ * it, or as an earlier version wrote it.
  *
  * BMS_SESSION_BINDING_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -40,9 +41,17 @@ $source = rtrim((string)getenv('BMS_SESSION_BINDING_TEST_SOURCE') ?: dirname(__D
 const SB_COOKIE = 'bms_session_root';
 const SB_PASSWORD = 'Session-Binding-Passphrase-66b';
 
-/** Write a session file holding $data in $site's session store; returns its id. */
-function sb_plant(string $site, array $data): string
+/**
+ * Write a session file holding $data in $site's session store; returns its
+ * id. With $earlier, it is a session as an earlier version wrote it.
+ * Without, it also holds the record of the cookie the site sent for it, as
+ * a session the site gives a visitor over HTTP does.
+ */
+function sb_plant(string $site, array $data, bool $earlier = false): string
 {
+    if (!$earlier) {
+        $data['bms_session_cookie'] = SB_COOKIE . '; path=/; HttpOnly; SameSite=Lax';
+    }
     $id = bin2hex(random_bytes(16));
     $encoded = '';
     foreach ($data as $key => $value) {
@@ -146,11 +155,15 @@ bts_section('A session signed in on another install is not signed in here', stat
 bts_section('A session signed in before sessions carried the install fingerprint ends once', static function () use ($site): void {
     $version = trim((string)file_get_contents(bts_site($site)['root'] . '/VERSION'));
     $completed = ['from' => '0.8.7', 'to' => $version, 'migrations' => [], 'backup' => ''];
-    $id = sb_plant($site, sb_earlier_owner_session($site, ['completed_upgrade' => $completed]));
+    $id = sb_plant($site, sb_earlier_owner_session($site, ['completed_upgrade' => $completed]), true);
     $jar = [SB_COOKIE => $id];
     $finish = bts_request($site, '/admin/upgrade.php?post_upgrade=1', $jar);
     bts_check($finish['status'] === 302 && str_contains($finish['location'], '/admin/login.php?return_to='), 'The page an upgrade opens sends the earlier session to sign in, and back afterwards');
-    bts_check(str_contains(sb_stored($site, $id), 'completed_upgrade|') && !str_contains(sb_stored($site, $id), 'bms_logged_in|'), 'The session is signed out and keeps the rest of what it holds');
+    // A sign-in from before the site recorded its session cookie gets a new
+    // ID at its next visit.
+    $renewed = (string)($jar[SB_COOKIE] ?? '');
+    bts_check($renewed !== '' && $renewed !== $id, 'The earlier session gets a new ID');
+    bts_check(str_contains(sb_stored($site, $renewed), 'completed_upgrade|') && !str_contains(sb_stored($site, $renewed), 'bms_logged_in|'), 'The session is signed out and keeps the rest of what it holds');
     $form = bts_request($site, '/admin/login.php?return_to=' . rawurlencode('/admin/upgrade.php?post_upgrade=1'), $jar);
     $signIn = bts_request($site, '/admin/login.php', $jar, array_merge(bts_form_fields($form['body'], 'name="username"'), ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD]));
     bts_check($signIn['status'] === 302 && str_contains($signIn['location'], '/admin/upgrade.php?post_upgrade=1'), 'Signing in again returns the owner to that page');
@@ -160,7 +173,7 @@ bts_section('A session signed in before sessions carried the install fingerprint
     bts_check(sb_dashboard($site, $jar)['status'] === 200, 'The session stays signed in afterwards');
 
     $remembered = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);
-    $id = sb_plant($site, sb_earlier_owner_session($site));
+    $id = sb_plant($site, sb_earlier_owner_session($site), true);
     $jar = [SB_COOKIE => $id, 'bms_remember' => (string)$remembered['bms_remember']];
     bts_check(sb_dashboard($site, $jar)['status'] === 200, 'A remembered device signs an earlier session back in');
     bts_check(sb_dashboard($site, $jar)['status'] === 200 && str_contains(sb_stored($site, (string)$jar[SB_COOKIE]), 'bms_install|'), 'From then on the session carries the install fingerprint');

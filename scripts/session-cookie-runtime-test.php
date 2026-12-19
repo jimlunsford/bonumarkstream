@@ -24,19 +24,27 @@
  *   same, a password change too, and System Check names no lock;
  * - the idle hand-over to a remembered device sets the site's cookie, and
  *   a request sent on the session it left gets none;
- * - a session whose cookie the site didn't send, as a sign-in kept from an
- *   earlier build, gets the site's cookie once, in place of the browser's,
- *   with a removal at PHP's cookie path in a folder, whether its first
- *   request is a page, a Stream composer post, Sign out all other devices
- *   or the idle hand-over; signing out as its first request removes the
- *   cookie at both paths; a sign-in made over HTTP gets Secure the first
- *   time it comes over HTTPS;
+ * - a sign-in whose cookie the site didn't send, as one kept from an
+ *   earlier build, gets a new ID and the site's cookie, in place of the
+ *   browser's, with a removal at PHP's cookie path in a folder, whether its
+ *   first request is a page, a Stream composer post, Sign out all other
+ *   devices or the idle hand-over; it stays signed in, and a copy of its
+ *   earlier cookie no longer signs in and gets no cookie; sent first from
+ *   another browser, the earlier cookie keeps the sign-in there, and no
+ *   longer signs in from the browser it came from; signing out as its
+ *   first request removes the cookie at both paths; a sign-in made over
+ *   HTTP gets Secure the first time it comes over HTTPS;
  * - where PHP's cookie path is a longer one within the site's, each
  *   session cookie the site sends, and each removal, removes the one there
  *   too, so a cookie an earlier build left there never comes first;
  * - a request for a session PHP can't read sends no session cookie, and
  *   the session is signed in again once PHP can read it, under PHP-FPM
  *   with PHP's warnings shown on the page and no output buffer too;
+ * - there, the site's session and remembered-device cookies sent in shapes
+ *   PHP reads as a list, alone, together and beside a sign-in, show no PHP
+ *   warning on any page, which keeps the site's headers, and System
+ *   Check's PHP error messages row warns that display_errors is on, where
+ *   in every other pool it passes (Work 74);
  * - each step of the installer that starts a session or changes its ID
  *   sets the site's cookie, and the new owner is signed in with it.
  *
@@ -160,11 +168,11 @@ function sct_sign_in(string $site, array &$cookies, array $request, bool $rememb
     return bts_request($site, '/admin/login.php', $cookies, $form, $request);
 }
 
-/** The status and message of System Check's PHP sessions row. */
-function sct_system_check_row(string $site, array $cookies, array $request): array
+/** The status and message of System Check's row $label, PHP sessions by default. */
+function sct_system_check_row(string $site, array $cookies, array $request, string $label = 'PHP sessions'): array
 {
     $page = bts_request($site, '/admin/system-check.php', $cookies, null, $request);
-    if (preg_match('#<span class="operation-risk-label [^"]*">([A-Z]+)</span>\s*<div><h3>PHP sessions</h3><p>([^<]*)</p>#', $page['body'], $match) !== 1) {
+    if (preg_match('#<span class="operation-risk-label [^"]*">([A-Z]+)</span>\s*<div><h3>' . preg_quote($label, '#') . '</h3><p>([^<]*)</p>#', $page['body'], $match) !== 1) {
         return ['', ''];
     }
     return [$match[1], html_entity_decode($match[2], ENT_QUOTES, 'UTF-8')];
@@ -220,6 +228,75 @@ function sct_check_unreadable_session(string $site, string $path, bool $warningS
     $dashboard = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
     bts_check($dashboard['status'] === 200, 'Once PHP can read the session again, the Dashboard answers the signed-in owner (' . $dashboard['status'] . ')');
     sct_check_none($dashboard, $name, 'It sends no new session cookie');
+}
+
+/**
+ * Whether $response shows none of PHP's warnings, and has the site's own
+ * headers, as a page sent after one is printed without an output buffer
+ * would not.
+ */
+function sct_clean_page(array $response): bool
+{
+    return !str_contains($response['body'], 'Warning') && !str_contains($response['body'], 'Array to string conversion')
+        && str_contains(bts_header($response, 'Content-Security-Policy'), "default-src 'self'")
+        && bts_header($response, 'X-Frame-Options') === 'DENY' && bts_header($response, 'X-Content-Type-Options') === 'nosniff';
+}
+
+/**
+ * With PHP's warnings shown on the page and no output buffer, both locked,
+ * send $site, in the folder $path, the site's session and remembered-device
+ * cookies in shapes PHP reads as a list, such as bms_session_root[]=x,
+ * alone, together and beside a sign-in: a visitor's page, the sign-in
+ * form, the Dashboard, Account, the page after a sign-in idles out and
+ * signing out each answer as for no such cookie, show no PHP warning, keep
+ * the site's headers, and leave no session file. System Check's PHP error
+ * messages row warns that display_errors is on.
+ */
+function sct_check_cookie_shapes(string $site, string $path): void
+{
+    $name = sct_name($path);
+    $sessions = bts_site($site)['root'] . '/sessions';
+    $shapes = [
+        'the session cookie as a list' => [$name . '[]' => 'x'],
+        'the session cookie with a key' => [$name . '[a]' => 'x'],
+        'the remembered-device cookie as a list' => ['bms_remember[]' => 'x'],
+        'both, with keys' => [$name . '[a]' => 'x', 'bms_remember[b]' => 'y'],
+    ];
+    foreach ($shapes as $label => $cookies) {
+        $files = glob($sessions . '/sess_*') ?: [];
+        foreach (['/' => 200, '/admin/login.php' => 200, '/admin/' => 302] as $page => $status) {
+            $jar = $cookies;
+            $response = bts_request($site, $page, $jar, null, SCT_HTTPS);
+            bts_check($response['status'] === $status && sct_clean_page($response) && bts_set_cookies($response) === [], 'With ' . $label . ', ' . $page . ' answers as for no such cookie, shows no PHP warning, keeps the site\'s headers and sets no cookie (' . $response['status'] . ')');
+        }
+        bts_check_same(glob($sessions . '/sess_*') ?: [], $files, 'With ' . $label . ', the session files left');
+    }
+
+    $jar = [];
+    bts_expect(sct_sign_in($site, $jar, SCT_HTTPS)['status'] === 302, 'The owner signs in');
+    $id = (string)($jar[$name] ?? '');
+    foreach (['/admin/' => 'The Dashboard', '/account.php' => 'Account', '/admin/user.php' => 'Admin, Account'] as $page => $pageLabel) {
+        $signedIn = $jar + ['bms_remember[]' => 'x'];
+        $response = bts_request($site, $page, $signedIn, null, SCT_HTTPS);
+        bts_check($response['status'] === 200 && sct_clean_page($response), $pageLabel . ' answers the signed-in owner beside a remembered-device cookie as a list, shows no PHP warning and keeps the site\'s headers (' . $response['status'] . ')');
+    }
+    [$status, $message] = sct_system_check_row($site, $jar, SCT_HTTPS, 'PHP error messages');
+    bts_check($status === 'WARN' && str_starts_with($message, 'display_errors is on: the host keeps it on'), 'System Check\'s PHP error messages row warns that display_errors is on: ' . $status . ' ' . $message);
+
+    // The sign-in idles out: its session's last request is long past.
+    $file = sct_session_file($sessions, $id);
+    file_put_contents($file, (string)preg_replace('/bms_active_at\|i:\d+;/', 'bms_active_at|i:' . (time() - 86400) . ';', (string)file_get_contents($file)));
+    $idle = $jar + ['bms_remember[]' => 'x'];
+    $response = bts_request($site, '/admin/', $idle, null, SCT_HTTPS);
+    bts_check($response['status'] === 302 && sct_clean_page($response), 'After the sign-in idles out, the Dashboard beside a remembered-device cookie as a list asks to sign in, shows no PHP warning and keeps the site\'s headers (' . $response['status'] . ')');
+
+    $jar = [];
+    bts_expect(sct_sign_in($site, $jar, SCT_HTTPS)['status'] === 302, 'The owner signs in again');
+    $page = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
+    $signOut = $jar + ['bms_remember[]' => 'x'];
+    $response = bts_request($site, '/admin/logout.php', $signOut, ['csrf_token' => bts_token($page['body'])], SCT_HTTPS);
+    bts_check($response['status'] === 302 && !str_contains($response['body'], 'Warning') && bts_header($response, 'X-Frame-Options') === 'DENY', 'Signing out beside a remembered-device cookie as a list shows no PHP warning and keeps the site\'s headers (' . $response['status'] . ')');
+    sct_check_removes($response, $name, [sct_path($path)], true, 'Signing out removes the session cookie');
 }
 
 /**
@@ -419,6 +496,9 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s session cookie settings loc
             $pools .= "\n[pool{$index}]\n" . ($isRoot ? "user = root\ngroup = root\n" : '')
                 . "listen = {$socket}\nlisten.mode = 0666\npm = ondemand\npm.max_children = 3\npm.process_idle_timeout = 30s\ncatch_workers_output = yes\nclear_env = no\n"
                 . "php_admin_value[session.save_path] = {$sessions}\nphp_admin_value[error_log] = {$directory}/pool{$index}-php-error.log\nphp_admin_flag[log_errors] = on\n"
+                // Upload progress off, as PHP's current releases have it: some
+                // have it on by default, and System Check's row warns of it.
+                . "php_value[session.upload_progress.enabled] = off\n"
                 . implode("\n", $lockedSettings[$lock]) . "\n";
             $servers .= sct_nginx_server($example, bts_site($site)['docroot'], $path, (int)substr($address, strrpos($address, ':') + 1), $socket) . "\n";
             $sites[] = ['id' => $site, 'lock' => $lock, 'path' => $path, 'address' => $address];
@@ -451,6 +531,7 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s session cookie settings loc
                 fwrite(STDOUT, "\n== Under PHP-FPM, with PHP's warnings shown on the page and no output buffer, both locked, at the root, over HTTPS\n");
                 try {
                     sct_check_unreadable_session($site['id'], $site['path'], true);
+                    sct_check_cookie_shapes($site['id'], $site['path']);
                 } catch (Throwable $e) {
                     bts_check(false, 'The steps ran without error (' . bts_describe($e) . ')');
                 }
@@ -464,6 +545,8 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s session cookie settings loc
             $names = $lockedNames[$site['lock']];
             try {
                 sct_check_session_steps($site['id'], $path, true, SCT_HTTPS, $phpName, $removedAt, false, static function (array $jar) use ($site, $names): void {
+                [$status, $message] = sct_system_check_row($site['id'], $jar, SCT_HTTPS, 'PHP error messages');
+                bts_check($status === 'PASS' && str_starts_with($message, 'display_errors is off'), 'System Check\'s PHP error messages row passes where the site turns display_errors off: ' . $status . ' ' . $message);
                 [$status, $message] = sct_system_check_row($site['id'], $jar, SCT_HTTPS);
                 if ($names === []) {
                     bts_check($status === 'PASS' && !str_contains($message, 'locks'), 'System Check\'s PHP sessions row names no locked setting: ' . $status . ' ' . $message);
@@ -499,7 +582,9 @@ $builtinSites = [
 ];
 foreach ($builtinSites as [$label, $ini, $path, $secure]) {
     bts_section('On PHP\'s built-in server, with ' . $label . ($path !== '' ? ', in the folder ' . $path : ', at the root') . ', the site sends its own session cookie', static function () use ($source, $label, $ini, $path, $secure): void {
-        $site = bts_site_start(['source' => $source, 'path' => $path, 'config' => ['trusted_proxies' => ['127.0.0.1']], 'php_ini' => $ini]);
+        // Upload progress off, as PHP's current releases have it: some have
+        // it on by default, and System Check's row warns of it.
+        $site = bts_site_start(['source' => $source, 'path' => $path, 'config' => ['trusted_proxies' => ['127.0.0.1']], 'php_ini' => array_merge($ini, ['session.upload_progress.enabled=0'])]);
         try {
             $phpName = in_array('session.name=OTHERSESS', $ini, true) ? 'OTHERSESS' : sct_name($path);
             // PHP's cookie path is /, as by default, in every setup here.
@@ -591,7 +676,7 @@ bts_section('A session PHP can\'t read gets no session cookie, and the browser k
     }
 });
 
-bts_section('A session whose cookie the site didn\'t send gets the site\'s cookie once, in place of the browser\'s', static function () use ($source): void {
+bts_section('A sign-in whose cookie the site didn\'t send gets a new ID and the site\'s cookie, in place of the browser\'s', static function () use ($source): void {
     foreach (['' => [], '/blog' => ['/']] as $path => $removedAt) {
         $site = bts_site_start(['source' => $source, 'path' => (string)$path, 'config' => ['trusted_proxies' => ['127.0.0.1']]]);
         try {
@@ -608,13 +693,30 @@ bts_section('A session whose cookie the site didn\'t send gets the site\'s cooki
             sct_forget_cookie($sessions, $id);
             $dashboard = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
             bts_check($dashboard['status'] === 200, 'The Dashboard answers the signed-in owner (' . $dashboard['status'] . ')');
-            $again = sct_check_sets($dashboard, $name, sct_path($path), true, 'It sends the site\'s cookie again, with the site\'s settings' . ($removedAt !== [] ? ', after removing one at PHP\'s cookie path, /' : ''), $removedAt);
-            bts_check($again === $id, 'For the same session');
+            $again = sct_check_sets($dashboard, $name, sct_path($path), true, 'It sends the site\'s cookie, with the site\'s settings' . ($removedAt !== [] ? ', after removing one at PHP\'s cookie path, /' : ''), $removedAt);
+            bts_check($again !== '' && $again !== $id, 'For a new ID of the session');
             $next = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
             bts_check($next['status'] === 200, 'The next page answers the signed-in owner');
             sct_check_none($next, $name, 'It sends no session cookie: the site sent this session\'s cookie');
+            $copy = [$name => $id];
+            $copied = bts_request($site, '/admin/', $copy, null, SCT_HTTPS);
+            bts_check($copied['status'] === 302, 'A copy of the earlier cookie no longer signs in (' . $copied['status'] . ')');
+            sct_check_none($copied, $name, 'It gets no session cookie');
+            bts_check(!str_contains((string)@file_get_contents(sct_session_file($sessions, $id)), 'bms_user_id'), 'The session under the earlier ID holds no sign-in');
+            bts_check(bts_request($site, '/admin/', $jar, null, SCT_HTTPS)['status'] === 200, 'The browser stays signed in');
 
             $replaced = $removedAt !== [] ? ', after removing one at PHP\'s cookie path, /' : '';
+            // The first request that brings the earlier cookie keeps the
+            // sign-in, whichever browser sends it.
+            $jar = [];
+            $id = sct_check_sets(sct_sign_in($site, $jar, SCT_HTTPS), $name, sct_path($path), true, 'The owner signs in again' . $where);
+            sct_forget_cookie($sessions, $id);
+            $other = [$name => $id];
+            $first = bts_request($site, '/admin/', $other, null, SCT_HTTPS);
+            $moved = sct_check_sets($first, $name, sct_path($path), true, 'Sent first from another browser, the earlier cookie gets the site\'s cookie' . $replaced, $removedAt);
+            bts_check($first['status'] === 200 && $moved !== '' && $moved !== $id, 'It opens the Dashboard under a new ID (' . $first['status'] . ')');
+            bts_check(bts_request($site, '/admin/', $jar, null, SCT_HTTPS)['status'] === 302, 'After it, the earlier cookie no longer signs in from the browser it came from');
+            bts_check(bts_request($site, '/admin/', $other, null, SCT_HTTPS)['status'] === 200, 'The browser that sent it first stays signed in');
             // The Stream composer's post closes the session and starts it
             // again before it saves.
             $jar = [];
@@ -625,7 +727,10 @@ bts_section('A session whose cookie the site didn\'t send gets the site\'s cooki
             sct_forget_cookie($sessions, $id);
             $posted = bts_request($site, '/admin/quick-post.php', $jar, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key, 'stream_body' => 'A draft from the composer.', 'stream_slug' => 'composer-first', 'stream_submit_action' => 'draft'], SCT_HTTPS);
             bts_check($posted['status'] === 302 && (bts_row($site, 'posts', 'slug = ?', ['composer-first'])['status'] ?? '') === 'draft', 'A Stream composer post as the first request saves its draft (' . $posted['status'] . ')');
-            bts_check(sct_check_sets($posted, $name, sct_path($path), true, 'It sends the site\'s cookie again, with the site\'s settings' . $replaced, $removedAt) === $id, 'For the same session');
+            $renewed = sct_check_sets($posted, $name, sct_path($path), true, 'It sends the site\'s cookie, with the site\'s settings' . $replaced, $removedAt);
+            bts_check($renewed !== '' && $renewed !== $id, 'For a new ID of the session');
+            $copy = [$name => $id];
+            bts_check(bts_request($site, '/admin/', $copy, null, SCT_HTTPS)['status'] === 302, 'A copy of the earlier cookie no longer signs in');
             sct_check_none(bts_request($site, '/admin/', $jar, null, SCT_HTTPS), $name, 'The next page sends no session cookie');
 
             // A first request that gives the session a new ID.
