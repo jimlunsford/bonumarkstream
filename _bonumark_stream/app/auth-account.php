@@ -185,9 +185,14 @@ function bms_update_current_user_account(string $username, string $email = '', s
     }
 
     // Request the confirmation first: if it cannot be sent, nothing changes.
+    // A change of address is stored only while the account is still on the
+    // credential generation this request was checked against, so a password
+    // change, a reset or Sign out all other devices that lands while the
+    // password is checked ends it too (bms_account_request_email_change()).
+    $checkedVersion = bms_user_session_version($current);
     if ($emailChange === 'pending') {
         try {
-            bms_account_request_email_change($currentId, $email);
+            bms_account_request_email_change($currentId, $email, $checkedVersion);
         } catch (Throwable $e) {
             bms_account_email_change_release($emailPlaces);
             throw $e;
@@ -196,15 +201,25 @@ function bms_update_current_user_account(string $username, string $email = '', s
 
     $sql = 'UPDATE ' . bms_table('users') . ' SET username = :username';
     $params = ['username' => $username, 'id' => $currentId];
+    $where = ' WHERE id = :id';
     if ($emailChange === 'removed') {
         $sql .= ", email = '', email_verified_at = NULL"
             . (bms_users_has_column('email_normalized') ? ', email_normalized = NULL' : '')
             . bms_users_pending_email_clear_sql();
+        // Removing the address holds to the same generation.
+        if (bms_users_has_column('session_version')) {
+            $where .= ' AND session_version = :session_version';
+            $params['session_version'] = $checkedVersion;
+        }
     }
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
-        $pdo->prepare($sql . ', updated_at = NOW() WHERE id = :id')->execute($params);
+        $update = $pdo->prepare($sql . ', updated_at = NOW()' . $where);
+        $update->execute($params);
+        if ($emailChange === 'removed' && $update->rowCount() < 1) {
+            throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
+        }
         if ($emailChange !== 'none') {
             // A reset link sent to the current address stops working once a
             // change of address is asked for or the address is removed.
