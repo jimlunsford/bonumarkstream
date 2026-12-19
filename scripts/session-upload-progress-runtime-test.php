@@ -486,7 +486,10 @@ function sup_php_refuses(string $binary): string
 }
 
 $refuses = sup_php_refuses(PHP_BINARY);
-fwrite(STDOUT, "\nThis PHP, " . PHP_VERSION . ', ' . ($refuses === 'refuses' ? 'refuses every change to a session setting at runtime while upload progress is on.' : ($refuses === 'accepts' ? 'accepts a change to a session setting at runtime while upload progress is on.' : 'could not be asked whether it refuses a change to a session setting while upload progress is on.')) . "\n");
+// Whether upload progress is on in this PHP's own settings, where no test
+// sets it.
+$settings = filter_var(ini_get('session.upload_progress.enabled'), FILTER_VALIDATE_BOOLEAN) ? 'on' : 'off';
+fwrite(STDOUT, "\nThis PHP, " . PHP_VERSION . ', has upload progress ' . $settings . ' in its settings, and ' . ($refuses === 'refuses' ? 'refuses every change to a session setting at runtime while upload progress is on.' : ($refuses === 'accepts' ? 'accepts a change to a session setting at runtime while upload progress is on.' : 'could not be asked whether it refuses a change to a session setting while upload progress is on.')) . "\n");
 
 // Each PHP-FPM pool's lines, its site's folder, whether upload progress is
 // on and whether System Check's row warns.

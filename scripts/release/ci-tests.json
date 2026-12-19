@@ -316,7 +316,7 @@
       "env": {
         "BMS_SESSION_UPLOAD_PROGRESS_TEST_REQUIRE": "1"
       },
-      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the part under PHP-FPM fails instead of being skipped. It prints whether the job's PHP refuses a session setting change while upload progress is on.",
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the part under PHP-FPM fails instead of being skipped. It prints whether the job's PHP has upload progress on in its settings, and whether it refuses a session setting change while upload progress is on.",
       "run": [
         "php scripts/session-upload-progress-runtime-test.php"
       ]
