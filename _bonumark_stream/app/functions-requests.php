@@ -354,10 +354,12 @@ function bms_send_session_cookie(bool $replace = false): void
 /**
  * Remove the browser's session cookie, as signing out does: the site's
  * cookie, by its name and path, in place of every Set-Cookie for the
- * session sent so far in this request. Where PHP's session.cookie_path
- * names another path, a cookie of the site's name there is removed too.
+ * session sent so far in this request. With $atPhpPath, for a cookie that
+ * names no session, a cookie of the site's name at the path PHP's
+ * session.cookie_path names is removed too, where it is another path: a
+ * build that left the cookie to PHP could have set it there.
  */
-function bms_remove_session_cookie(): void
+function bms_remove_session_cookie(bool $atPhpPath = false): void
 {
     if (headers_sent()) {
         return;
@@ -365,7 +367,7 @@ function bms_remove_session_cookie(): void
     bms_take_back_session_cookies();
     header(bms_session_cookie_removal(bms_session_cookie_path()), false);
     $otherPath = bms_session_cookie_other_path();
-    if ($otherPath !== '') {
+    if ($atPhpPath && $otherPath !== '') {
         header(bms_session_cookie_removal($otherPath), false);
     }
 }

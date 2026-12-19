@@ -88,10 +88,12 @@ function bms_resume_session(): void
  * Remove the new session this request started for a cookie that matched
  * nothing: the session PHP created for it, and the cookie the site was
  * about to send for it. The browser's own session cookie, which names no
- * session, is deleted, so it stops sending it. The request's other cookies,
- * such as the removal of a remembered-device cookie that matched no device,
- * are still sent. A later sign-in on this request starts a session of its
- * own.
+ * session, is deleted, so it stops sending it, at the site's path and at
+ * the path PHP's session.cookie_path names, where a build that left the
+ * cookie to PHP could have set it (bms_remove_session_cookie()). The
+ * request's other cookies, such as the removal of a remembered-device
+ * cookie that matched no device, are still sent. A later sign-in on this
+ * request starts a session of its own.
  */
 function bms_discard_new_session(): void
 {
@@ -102,7 +104,7 @@ function bms_discard_new_session(): void
     }
     bms_take_back_session_cookies();
     if ((string)($_COOKIE[bms_session_cookie_name()] ?? '') !== '') {
-        bms_delete_session_cookie();
+        bms_remove_session_cookie(true);
     }
 }
 

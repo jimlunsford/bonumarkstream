@@ -16,7 +16,9 @@
  *   sign-in sets one session cookie, the site's; the Dashboard resumes it
  *   without a new one; Sign out all other devices and a remembered device
  *   set the site's cookie for the session's new ID; signing out removes the
- *   cookie by its name and path; System Check names each locked setting;
+ *   cookie by its name and path; a page asked for with the cookie, which
+ *   names no session then, removes it at the site's path and at PHP's
+ *   cookie path in a folder; System Check names each locked setting;
  * - on PHP's built-in server, with the same settings changed without a
  *   lock, session.use_cookies off and session.name changed included: the
  *   same, a password change too, and System Check names no lock;
@@ -171,7 +173,9 @@ function sct_session_file(string $sessions, string $id): string
  * the site's cookie; the Dashboard resumes it without a new one; Sign out
  * all other devices, a password change when $password, and a remembered
  * device's return set the site's cookie for the new ID; signing out removes
- * it at $removedAt, and the old ID signs nobody in. $request carries the
+ * it by its name and path, and the old ID signs nobody in; a page asked for
+ * with it, which names no session then, removes it at $removedAt, the
+ * site's path and PHP's cookie path where that is another. $request carries the
  * HTTPS header when $secure. $phpName is PHP's session name, whose cookie
  * no response sets. Returns the signed-in cookie jar of the session the
  * steps kept, before it signs out, for System Check.
@@ -231,8 +235,12 @@ function sct_check_session_steps(string $site, string $path, bool $secure, array
     $kept = $jar;
     $signOut = bts_request($site, '/admin/logout.php', $jar, ['csrf_token' => bts_token($page['body'])], $request);
     bts_check($signOut['status'] === 302, 'The owner signs out (' . $signOut['status'] . ')');
-    sct_check_removes($signOut, $name, $removedAt, $secure, 'Signing out removes the site\'s session cookie by its name and path');
+    sct_check_removes($signOut, $name, [$cookiePath], $secure, 'Signing out removes the site\'s session cookie by its name and path');
+    $stale = $kept;
     bts_check(bts_request($site, '/admin/', $kept, null, $request)['status'] === 302, 'The signed-out session\'s ID signs nobody in');
+    $page = bts_request($site, '/', $stale, null, $request);
+    sct_check_removes($page, $name, $removedAt, $secure, 'A page asked for with its cookie, which names no session now, removes the cookie at the site\'s path'
+        . (count($removedAt) > 1 ? ' and at PHP\'s cookie path, /' : ''));
 }
 
 /** A program on PATH or in the usual system folders, or ''. */
