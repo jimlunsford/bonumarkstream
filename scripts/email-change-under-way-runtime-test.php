@@ -105,16 +105,16 @@ function ecu_table(string $site, string $table): string
 }
 
 /**
- * Put the accounts back as each case starts from: the password they were
- * made with, their own addresses, no change waiting, no limit counted and
- * no mail sent.
+ * Put the accounts back as each case starts from: active, with the
+ * password they were made with, their own addresses, no change waiting, no
+ * limit counted and no mail sent.
  */
 function ecu_reset(string $site, string $mail): void
 {
     $pdo = bts_pdo();
     $hash = password_hash(BTS_OWNER_PASSWORD, PASSWORD_DEFAULT);
     foreach (['owner', 'reader'] as $username) {
-        $pdo->prepare('UPDATE ' . ecu_table($site, 'users') . ' SET password_hash = ?, email = ?, email_normalized = ?, email_verified_at = UTC_TIMESTAMP(),'
+        $pdo->prepare('UPDATE ' . ecu_table($site, 'users') . ' SET status = \'active\', password_hash = ?, email = ?, email_normalized = ?, email_verified_at = UTC_TIMESTAMP(),'
             . ' pending_email = NULL, pending_email_token_hash = NULL, pending_email_expires_at = NULL WHERE username = ?')
             ->execute([$hash, $username . '@example.test', $username . '@example.test', $username]);
     }
@@ -389,6 +389,23 @@ bts_section('Sign out all other devices while the Commenter removes their addres
     $form = array_merge(ecu_form($site, $reader, '/account.php', 'account_details'), ['email' => '', 'current_password' => BTS_OWNER_PASSWORD]);
     $race = ecu_race($site, $hold, $held, '/account.php', $reader, $form, ECU_REMOVE_ADDRESS, static fn(): bool => ecu_sign_out_others($site, $other, false));
     ecu_after_remedy($site, $mail, 'Sign out all other devices on Account, removing the address', 'reader', $race, $race['answer']['status'] === 200 && str_contains($race['answer']['body'], ECU_REFUSED));
+});
+
+bts_section('The owner deactivates the Commenter and activates the account again while the Commenter\'s change on Account is checked', static function () use ($site, $mail, $hold, $held, $ids): void {
+    ecu_reset($site, $mail);
+    $reader = bts_login($site, 'reader', BTS_OWNER_PASSWORD, ['path' => '/account.php']);
+    $admin = bts_login($site);
+    $form = array_merge(ecu_form($site, $reader, '/account.php', 'account_details'), ['email' => 'reader-new@example.test', 'current_password' => BTS_OWNER_PASSWORD]);
+    $race = ecu_race($site, $hold, $held, '/account.php', $reader, $form, ECU_STORE_CHANGE, static function () use ($site, &$admin, $ids): bool {
+        $statuses = [];
+        foreach (['deactivate', 'approve'] as $action) {
+            $page = bts_request($site, '/admin/users.php', $admin);
+            $answer = bts_request($site, '/admin/users.php', $admin, ['csrf_token' => bts_token($page['body']), 'action' => $action, 'user_id' => (string)$ids['reader']]);
+            $statuses[] = $answer['status'] === 302 ? (string)(bts_row($site, 'users', 'username = ?', ['reader'])['status'] ?? '') : '';
+        }
+        return $statuses === ['inactive', 'active'];
+    });
+    ecu_after_remedy($site, $mail, 'Two status changes', 'reader', $race, $race['answer']['status'] === 200 && str_contains($race['answer']['body'], ECU_REFUSED));
 });
 
 bts_section('The account editor: a change of the owner\'s own address that no remedy meets is made', static function () use ($site, $mail, $hold, $held, $ids): void {
