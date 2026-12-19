@@ -190,7 +190,7 @@ function bms_locked_session_cookie_settings(): array
  */
 function bms_session_upload_progress_notice(): string
 {
-    return 'session.upload_progress.enabled is on: for any upload that asks for its progress, PHP writes a session file under a session ID the upload names, before Bonumark Stream runs. Bonumark Stream never uses these files, and they stay until the host\'s session cleanup removes them. Current PHP releases also refuse every change to a session setting while it is on; Bonumark Stream changes none, and checks each session itself. Turn session.upload_progress.enabled off in PHP\'s settings unless other software on this site needs it.';
+    return 'session.upload_progress.enabled is on: for any upload that asks for its progress, PHP writes a session file under a session ID the upload names, or one PHP makes, before Bonumark Stream runs. Bonumark Stream never uses these files, and they stay until the host\'s session cleanup removes them. Current PHP releases also refuse every change to a session setting while it is on; Bonumark Stream changes none, and checks each session itself. Turn session.upload_progress.enabled off in PHP\'s settings unless other software on this site needs it.';
 }
 
 function bms_security_status(): array

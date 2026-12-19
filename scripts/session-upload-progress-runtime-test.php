@@ -20,16 +20,22 @@
  *   browser signed in under a new ID; a remembered device signs its browser
  *   back in; signing out removes the cookie; a made-up session cookie signs
  *   nobody in, is deleted, and leaves no session file; a cookie that names
- *   another application's session leaves it as it was; System Check's PHP
- *   sessions row warns that upload progress is on;
+ *   another application's session leaves it as it was; the site's cookie
+ *   that names a session file PHP wrote for an upload that asked for its
+ *   progress, under an ID the upload named in PHP's cookie or a form field,
+ *   signs nobody in, is deleted, and leaves no session file; System
+ *   Check's PHP sessions row warns that upload progress is on;
  * - the same under PHP-FPM with upload progress off and strict mode locked
  *   off, where System Check's row says nothing of upload progress;
  * - the installer, with upload progress locked on, in a folder, installs
  *   the site, and its server check shows that upload progress is on and
  *   what it means;
  * - on PHP's built-in server, with upload progress on and strict mode off
- *   and on: the same steps and a password change; the idle hand-over to a
- *   remembered device; the installer's server check;
+ *   and on, where PHP names the upload's file itself: the same steps and a
+ *   password change; the idle hand-over to a remembered device; with the
+ *   upload progress cleanup off, a file that keeps an upload's progress is
+ *   left as it was and never resumed, and a sign-in with its ID gets a
+ *   session of its own; the installer's server check;
  * - with a session store that has no ID check, a made-up session cookie
  *   leaves no session and gets none.
  *
@@ -182,15 +188,76 @@ function sup_session_files(string $site): array
 }
 
 /**
+ * Send $site uploads that ask for their progress, as any visitor can, and
+ * check that the site never resumes a session file PHP writes for one. Each
+ * names a session ID, in PHP's own session cookie and in a form field of
+ * its name. $written says what PHP's session folder holds after each:
+ * 'named', a file under the ID the upload names; 'own', a file under an ID
+ * PHP makes, as with strict mode on, which PHP sends back in a cookie of
+ * its own; 'none', no file, as with upload progress off, where an empty
+ * file is then made under the ID, as PHP leaves one where upload progress
+ * is on, or was before; 'auto start', as
+ * with session.auto_start on, where the site removes the empty session PHP
+ * starts under the ID PHP's cookie names, and a file under the ID a field
+ * names stays. The site sends no cookie for the upload. Its cookie that
+ * names the file's ID then signs nobody in, is deleted, and leaves no
+ * session file.
+ */
+function sup_check_upload_files(string $site, string $path, array $request, string $written): void
+{
+    $secure = $request !== [];
+    $name = sup_name($path);
+    $removedAt = $path !== '' ? [sup_path($path), '/'] : ['/'];
+    $folder = bts_site($site)['root'] . '/sessions';
+    foreach (['cookie', 'field'] as $by) {
+        $before = sup_session_files($site);
+        $chosen = 'upload' . bin2hex(random_bytes(10));
+        $jar = $by === 'cookie' ? ['PHPSESSID' => $chosen] : [];
+        $fields = ($by === 'field' ? ['PHPSESSID' => $chosen] : []) + ['PHP_SESSION_UPLOAD_PROGRESS' => 'probe'];
+        $upload = bts_request($site, '/', $jar, $fields, $request + ['files' => ['file' => ['probe.txt', 'text/plain', str_repeat('upload ', 4096)]]]);
+        $phpCookie = sup_cookies($upload, 'PHPSESSID');
+        $others = array_values(array_filter(bts_set_cookies($upload), static fn(string $line): bool => !str_starts_with(substr($line, strlen('Set-Cookie: ')), 'PHPSESSID=')));
+        bts_check($upload['status'] > 0 && $upload['status'] < 500 && $others === [], 'An upload that asks for its progress, naming a session ID by ' . $by . ', gets an answer, and no cookie from the site (' . $upload['status'] . ', ' . sup_lines($upload) . ')');
+        $after = sup_session_files($site);
+        $new = array_values(array_diff($after, $before));
+        clearstatcache();
+        $id = $chosen;
+        $expected = $written === 'auto start' ? ($by === 'cookie' ? 'none' : 'named') : $written;
+        if ($expected === 'own') {
+            $id = (string)($phpCookie[0]['value'] ?? '');
+            bts_check($id !== '' && $id !== $chosen && $new === ['sess_' . $id] && count($phpCookie) === 1, 'PHP writes a session file for it under an ID it makes, and sends that ID back in its own cookie (' . implode(', ', $new) . ')');
+        } else {
+            bts_check($phpCookie === [], 'PHP sends no cookie of its own for it');
+            if ($expected === 'named') {
+                bts_check($new === ['sess_' . $chosen] && (string)file_get_contents($folder . '/sess_' . $chosen) === '', 'PHP writes a session file for it under the ID it names, empty once the upload ends (' . implode(', ', $new) . ')');
+            } else {
+                bts_check_same($new, [], 'The session files the upload leaves');
+                if ($written === 'none') {
+                    // An empty file, as PHP leaves one for such an upload
+                    // where upload progress is on, or was before.
+                    file_put_contents($folder . '/sess_' . $chosen, '');
+                }
+            }
+        }
+        $stranger = [$name => $id];
+        $answer = bts_request($site, $by === 'cookie' ? '/admin/' : '/', $stranger, null, $request);
+        bts_check($answer['status'] === ($by === 'cookie' ? 302 : 200), 'The site\'s cookie naming that ID ' . ($by === 'cookie' ? 'signs nobody in' : 'gets the home page') . ' (' . $answer['status'] . ')');
+        sup_check_removes($answer, $name, $removedAt, $secure, 'It is deleted');
+        bts_check_same(sup_session_files($site), $before, 'The session files left after it');
+    }
+}
+
+/**
  * Check each step the way an owner meets it, on $site in the folder $path:
  * a visitor's page and the sign-in form, the sign-in, the pages a signed-in
  * owner opens, Sign out all other devices, a password change when
  * $password, a remembered device's return, System Check's PHP sessions row
  * ($uploadProgress: whether it should warn of upload progress; $warn: its
  * status), a made-up session cookie, a cookie naming another application's
- * session, and signing out.
+ * session, uploads that ask for their progress (sup_check_upload_files(),
+ * with $written), and signing out.
  */
-function sup_check_steps(string $site, string $path, array $request, bool $uploadProgress, bool $warn, bool $password): void
+function sup_check_steps(string $site, string $path, array $request, bool $uploadProgress, bool $warn, bool $password, string $written): void
 {
     $secure = $request !== [];
     $name = sup_name($path);
@@ -275,6 +342,8 @@ function sup_check_steps(string $site, string $path, array $request, bool $uploa
     clearstatcache();
     bts_check(is_file($file) && file_get_contents($file) === $kept && filemtime($file) === $time, 'The other application\'s session is left as it was, with its time');
     bts_check_same(sup_session_files($site), $files, 'The session files left after it');
+
+    sup_check_upload_files($site, $path, $request, $written);
 
     $page = bts_request($site, '/admin/', $jar, null, $request);
     $kept = $jar;
@@ -481,7 +550,7 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s upload progress on, sign-in
                     // Before the site is installed, it has no proxy to trust.
                     sup_check_installer($site['id'], $site['path'], [], $site['upload']);
                 } else {
-                    sup_check_steps($site['id'], $site['path'], SUP_HTTPS, $site['upload'], $site['warn'], false);
+                    sup_check_steps($site['id'], $site['path'], SUP_HTTPS, $site['upload'], $site['warn'], false, !$site['upload'] ? 'none' : (str_contains($site['label'], 'auto_start') ? 'auto start' : 'named'));
                 }
             } catch (Throwable $e) {
                 // The next site's steps still run.
@@ -503,14 +572,14 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s upload progress on, sign-in
 // The same on PHP's built-in server, where the settings are given to PHP
 // as it starts, as php.ini sets them.
 $builtinSites = [
-    ['strict mode off, as by PHP\'s default', ['session.upload_progress.enabled=1', 'session.use_strict_mode=0'], '', []],
-    ['strict mode on', ['session.upload_progress.enabled=1', 'session.use_strict_mode=1'], '/blog', SUP_HTTPS],
+    ['strict mode off, as by PHP\'s default', ['session.upload_progress.enabled=1', 'session.use_strict_mode=0'], '', [], 'named'],
+    ['strict mode on', ['session.upload_progress.enabled=1', 'session.use_strict_mode=1'], '/blog', SUP_HTTPS, 'own'],
 ];
-foreach ($builtinSites as [$label, $ini, $path, $request]) {
-    bts_section('On PHP\'s built-in server, with upload progress on and ' . $label . ($path !== '' ? ', in the folder ' . $path : ', at the root') . ', sign-in and every page work', static function () use ($source, $ini, $path, $request): void {
+foreach ($builtinSites as [$label, $ini, $path, $request, $written]) {
+    bts_section('On PHP\'s built-in server, with upload progress on and ' . $label . ($path !== '' ? ', in the folder ' . $path : ', at the root') . ', sign-in and every page work', static function () use ($source, $ini, $path, $request, $written): void {
         $site = bts_site_start(['source' => $source, 'path' => $path, 'config' => ['trusted_proxies' => ['127.0.0.1']], 'php_ini' => array_merge($ini, ['display_errors=0', 'log_errors=1'])]);
         try {
-            sup_check_steps($site, $path, $request, true, true, true);
+            sup_check_steps($site, $path, $request, true, true, true, $written);
         } finally {
             bts_site_stop($site);
         }
@@ -539,6 +608,43 @@ bts_section('On PHP\'s built-in server, with upload progress on, an idle sign-in
         bts_check(bts_request($site, '/admin/', $jar, null, SUP_HTTPS)['status'] === 200, 'The new session is still signed in');
     } finally {
         bts_site_stop($site);
+    }
+});
+
+bts_section('On PHP\'s built-in server, with upload progress on and its cleanup off, a session file that keeps an upload\'s progress is never resumed', static function () use ($source): void {
+    foreach (['' => [], '/blog' => SUP_HTTPS] as $path => $request) {
+        $path = (string)$path;
+        $site = bts_site_start(['source' => $source, 'path' => $path, 'config' => ['trusted_proxies' => ['127.0.0.1']], 'php_ini' => ['session.upload_progress.enabled=1', 'session.upload_progress.cleanup=0']]);
+        try {
+            $name = sup_name($path);
+            $removedAt = $path !== '' ? [sup_path($path), '/'] : ['/'];
+            $chosen = 'upload' . bin2hex(random_bytes(10));
+            $jar = ['PHPSESSID' => $chosen];
+            $upload = bts_request($site, '/', $jar, ['PHP_SESSION_UPLOAD_PROGRESS' => 'probe'], $request + ['files' => ['file' => ['probe.txt', 'text/plain', str_repeat('upload ', 4096)]]]);
+            bts_check($upload['status'] > 0 && $upload['status'] < 500 && bts_set_cookies($upload) === [], 'An upload that asks for its progress gets an answer and no cookie' . ($path !== '' ? ' in the folder ' . $path : ' at the root') . ' (' . $upload['status'] . ')');
+            $file = bts_site($site)['root'] . '/sessions/sess_' . $chosen;
+            clearstatcache();
+            $kept = is_file($file) ? (string)file_get_contents($file) : '';
+            bts_expect(str_starts_with($kept, 'upload_progress_probe|'), 'PHP keeps the upload\'s progress in a session file under the ID it names');
+            $time = time() - 120;
+            touch($file, $time);
+            $files = sup_session_files($site);
+            $stranger = [$name => $chosen];
+            $answer = bts_request($site, '/admin/', $stranger, null, $request);
+            bts_check($answer['status'] === 302, 'The site\'s cookie naming that ID signs nobody in (' . $answer['status'] . ')');
+            sup_check_removes($answer, $name, $removedAt, $request !== [], 'It is deleted');
+            clearstatcache();
+            bts_check(is_file($file) && file_get_contents($file) === $kept && filemtime($file) === $time, 'PHP\'s file is left as it was, with its time');
+            bts_check_same(sup_session_files($site), $files, 'The session files left after it');
+            $signIn = sup_sign_in($site, $stranger, $request);
+            bts_expect($signIn['status'] === 302, 'The owner signs in with that cookie (' . $signIn['status'] . ')');
+            $id = sup_check_sets($signIn, $name, sup_path($path), $request !== [], 'The sign-in sets the site\'s session cookie');
+            clearstatcache();
+            bts_check($id !== '' && $id !== $chosen && !str_contains((string)@file_get_contents(bts_site($site)['root'] . '/sessions/sess_' . $id), 'upload_progress'), 'For a session of its own, which holds nothing of the upload\'s');
+            bts_check(file_get_contents($file) === $kept, 'PHP\'s file is still as it was');
+        } finally {
+            bts_site_stop($site);
+        }
     }
 });
 
