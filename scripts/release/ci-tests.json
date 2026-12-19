@@ -311,6 +311,17 @@
       ]
     },
     {
+      "name": "Run session upload progress HTTP regression test",
+      "seconds": {"php81-mysql": 20, "php81-mariadb": 18, "php83-mysql": 19, "php83-mariadb": 18, "php84-mariadb": 23, "php85-mysql": 25},
+      "env": {
+        "BMS_SESSION_UPLOAD_PROGRESS_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the part under PHP-FPM fails instead of being skipped. It prints whether the job's PHP refuses a session setting change while upload progress is on.",
+      "run": [
+        "php scripts/session-upload-progress-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run current password for wider access HTTP regression test",
       "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 13, "php85-mysql": 14},
       "run": [

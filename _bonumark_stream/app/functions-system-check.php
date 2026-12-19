@@ -183,6 +183,16 @@ function bms_locked_session_cookie_settings(): array
     return $locked;
 }
 
+/**
+ * What it means that PHP's upload progress, session.upload_progress.enabled,
+ * is on (bms_session_upload_progress_on()), as System Check and the
+ * installer say it.
+ */
+function bms_session_upload_progress_notice(): string
+{
+    return 'session.upload_progress.enabled is on: for any upload that asks for its progress, PHP writes a session file under a session ID the upload names, before Bonumark Stream runs. Bonumark Stream never uses these files, and they stay until the host\'s session cleanup removes them. Current PHP releases also refuse every change to a session setting while it is on; Bonumark Stream changes none, and checks each session itself. Turn session.upload_progress.enabled off in PHP\'s settings unless other software on this site needs it.';
+}
+
 function bms_security_status(): array
 {
     $items = [];
@@ -197,14 +207,18 @@ function bms_security_status(): array
         'message' => bms_is_https() ? 'Admin requests appear to be using HTTPS.' : 'HTTPS was not detected. Use HTTPS for real sites.',
     ];
     $autoStart = filter_var(ini_get('session.auto_start'), FILTER_VALIDATE_BOOLEAN);
+    $uploadProgress = bms_session_upload_progress_on();
     require_once __DIR__ . '/server-rules.php';
     $locked = bms_locked_session_cookie_settings();
     $items[] = [
         'label' => 'PHP sessions',
-        'status' => $autoStart ? 'warn' : 'pass',
+        'status' => $autoStart || $uploadProgress ? 'warn' : 'pass',
         'message' => ($autoStart
             ? 'session.auto_start is on: PHP starts a session of its own on every request, before Bonumark Stream runs. Bonumark Stream ends that session without saving it, takes back its cookie, and uses its own session, with its own cookie settings, only when a request needs one. PHP still opens a session on every request, so turn session.auto_start off in PHP\'s settings unless other software on this site needs it.'
             : 'session.auto_start is off. Bonumark Stream starts its own session only when a request needs one.')
+            . ($uploadProgress
+                ? ' ' . bms_session_upload_progress_notice()
+                : '')
             . ($locked !== []
                 ? ' The host locks ' . bms_server_rules_list($locked) . ' in PHP\'s settings, so no site can change ' . (count($locked) === 1 ? 'it' : 'them') . '. Bonumark Stream sends its own session cookie anyway, in place of PHP\'s, with its own name and path, Secure on HTTPS, HttpOnly and SameSite=Lax.'
                 : ''),
