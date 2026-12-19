@@ -167,6 +167,14 @@ function bms_security_status(): array
         'status' => bms_is_https() ? 'pass' : 'warn',
         'message' => bms_is_https() ? 'Admin requests appear to be using HTTPS.' : 'HTTPS was not detected. Use HTTPS for real sites.',
     ];
+    $autoStart = filter_var(ini_get('session.auto_start'), FILTER_VALIDATE_BOOLEAN);
+    $items[] = [
+        'label' => 'PHP sessions',
+        'status' => $autoStart ? 'warn' : 'pass',
+        'message' => $autoStart
+            ? 'session.auto_start is on: PHP starts a session of its own on every request, before Bonumark Stream runs. Bonumark Stream ends that session without saving it, takes back its cookie, and uses its own session, with its own cookie settings, only when a request needs one. PHP still opens a session on every request, so turn session.auto_start off in PHP\'s settings unless other software on this site needs it.'
+            : 'session.auto_start is off. Bonumark Stream starts its own session only when a request needs one.',
+    ];
     $webServer = bms_web_server_capability();
     $items[] = [
         'label' => 'Web server',

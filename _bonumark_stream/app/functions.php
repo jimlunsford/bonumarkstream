@@ -30,6 +30,11 @@ require_once __DIR__ . '/functions-errors.php';
 require_once __DIR__ . '/functions-security.php';
 require_once __DIR__ . '/functions-system-check.php';
 
+// A session PHP started on its own before this code ran, as with
+// session.auto_start, ends here, before anything uses a session, and the
+// site starts its own only when a request needs one.
+bms_end_session_started_by_php();
+
 function bms_public_preview_mode(): bool
 {
     return !empty($GLOBALS['bms_public_preview_mode']);

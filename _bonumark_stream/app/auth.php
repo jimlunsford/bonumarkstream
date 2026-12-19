@@ -50,9 +50,10 @@ bms_send_security_headers();
  *
  * A request without a session still gets the no-cache headers PHP sends for
  * a session: pages differ for signed-in visitors, and a page's form token
- * expires, so neither may be kept by a cache. A session PHP started before
- * the site's code ran, as with session.auto_start, gets them too
- * (bms_send_session_no_cache_headers()).
+ * expires, so neither may be kept by a cache
+ * (bms_send_session_no_cache_headers()). A session PHP started before the
+ * site's code ran, as with session.auto_start, has already ended by then
+ * (bms_end_session_started_by_php()), so this works as it does without one.
  */
 function bms_resume_session(): void
 {
