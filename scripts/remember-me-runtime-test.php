@@ -26,7 +26,9 @@
  * records the use, and retires the cookie it replaced. On a site whose
  * timezone is far from UTC, the device's expiry is stored on the UTC clock.
  * The Admin and Account sign-in forms offer "Remember this device" only
- * while remembered devices are on. Turning them off in Admin → Settings →
+ * while remembered devices are on, and say it keeps the browser signed in
+ * for the site's days after it was last used, as Settings → Reading's
+ * "Remember device for" does (Work 71). Turning them off in Admin → Settings →
  * Reading forgets every remembered device, of every account, as the line by
  * the checkbox says, so turning them on again signs none of them back in. Signing out is a POST of the account
  * page's form with the session's token: the old GET address signs nobody
@@ -386,6 +388,9 @@ bts_section('Sign-in forms offer Remember this device only while it is on', stat
             $remember = rm_remember_label($form);
             if ($state === 'on') {
                 bts_check($form !== '' && $remember === 'Remember this device', "{$label} offers Remember this device while it is on (" . bts_show($remember) . ')');
+                // Each use starts the device's days again (Work 71).
+                $help = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($page['body']), ENT_QUOTES, 'UTF-8')) ?? '');
+                bts_check(str_contains($help, 'Keeps this browser signed in for 30 days after it was last used, unless you log out'), "{$label} says a remembered device stays signed in for 30 days after it was last used");
             } else {
                 bts_check($form !== '' && !str_contains($form, 'name="remember_me"'), "{$label} offers no Remember this device while it is off");
             }
@@ -409,6 +414,8 @@ bts_section('Turning Remember this device off forgets every remembered device', 
     $page = bts_request($site, '/admin/settings-reading.php', $admin);
     $line = preg_match('/name="remember_login_enabled"[^>]*>.*?<small>(.*?)<\/small>/s', $page['body'], $match) === 1 ? trim(html_entity_decode(strip_tags($match[1]), ENT_QUOTES, 'UTF-8')) : '';
     bts_check(str_contains($line, 'Turning this off forgets every remembered device, of every account'), 'The line by the checkbox says turning it off forgets every remembered device (' . bts_show($line) . ')');
+    $days = preg_match('/<label for="remember_login_days">(.*?)<\/label>.*?<p class="field-help">(.*?)<\/p>/s', $page['body'], $match) === 1 ? [trim(strip_tags($match[1])), trim(strip_tags($match[2]))] : ['', ''];
+    bts_check($days[0] === 'Remember device for' && str_starts_with($days[1], 'Days after the device was last used.'), 'Settings → Reading counts a remembered device\'s days from its last use (' . bts_show($days) . ')');
     $fields = bts_form_fields($page['body'], 'name="remember_login_enabled"');
     unset($fields['remember_login_enabled']);
     bts_request($site, '/admin/settings-reading.php', $admin, $fields);

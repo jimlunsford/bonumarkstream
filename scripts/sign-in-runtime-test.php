@@ -8,7 +8,9 @@
  *   username, on the Admin sign-in page and on the account page, and the
  *   right password with a NUL byte and more text after it does not sign in.
  * - A sign-in costs the same work for an unknown username as for a known one
- *   with a wrong password, measured as each request's processor time.
+ *   with a wrong password, measured as each request's processor time. That
+ *   holds for an account whose stored hash was made at a lower bcrypt cost
+ *   than PHP's default, before it signs in again (Work 71).
  * - A sign-in stores a new hash of the password when the stored one was made
  *   with other settings than PHP's default, such as a lower bcrypt cost. The
  *   account's other sessions stay signed in, and from then on a wrong
@@ -178,6 +180,19 @@ bts_section('A password holding a NUL byte is refused the same way for every use
 bts_section('An unknown username costs the same work as a known one with a wrong password', static function () use ($site): void {
     $times = si_compare($site, 'owner');
     bts_check(si_alike($times), sprintf('A sign-in as an unknown username uses about the processor time of one as the owner with a wrong password (median %.1f ms and %.1f ms)', $times['unknown'], $times['known']));
+});
+
+bts_section('A wrong password for a hash made at a lower cost fails no faster than an unknown username', static function () use ($site): void {
+    // Accounts that have not signed in since their hash was made at a lower
+    // bcrypt cost, as PHP made them before 8.4 raised the cost.
+    $default = (int)(password_get_info(password_hash('x', PASSWORD_DEFAULT))['options']['cost'] ?? 10);
+    foreach (array_unique([4, max(4, $default - 2)]) as $cost) {
+        $username = 'cost' . $cost . 'holder';
+        si_account($site, $username, password_hash(SI_PASSWORD, PASSWORD_BCRYPT, ['cost' => $cost]));
+        $times = si_compare($site, $username);
+        bts_check(si_alike($times), sprintf('A wrong password for an account whose hash has cost %d uses about the processor time of an unknown username (median %.1f ms and %.1f ms)', $cost, $times['known'], $times['unknown']));
+        bts_check(password_get_info(si_hash($site, $username))['options']['cost'] === $cost, 'Its hash is still the one of cost ' . $cost . ': a wrong password stores no new one');
+    }
 });
 
 bts_section('Signing in stores a new hash when PHP would make a different one', static function () use ($site): void {

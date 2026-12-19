@@ -367,6 +367,42 @@ function bms_create_remember_token(array $user): bool
     return true;
 }
 
+/**
+ * Whether this browser's remembered-device cookie names a device that can
+ * sign it back in: remembered devices are on, and the cookie's selector and
+ * validator match an unexpired device remembered for this browser. It reads
+ * and changes nothing else: bms_resume_session() keeps a new session for
+ * such a cookie, and signing in stays bms_restore_remembered_login()'s,
+ * which reads the device again with its account. When the device cannot be
+ * read, the answer is yes, so the session is kept, as it was before this
+ * check.
+ */
+function bms_remember_cookie_names_device(): bool
+{
+    if (!bms_remember_login_enabled()) {
+        return false;
+    }
+    $parts = explode(':', (string)($_COOKIE[bms_remember_cookie_name()] ?? ''), 2);
+    $selector = $parts[0] ?? '';
+    $validator = $parts[1] ?? '';
+    if (!preg_match('/^[a-f0-9]{24}$/', $selector) || !preg_match('/^[a-f0-9]{64}$/', $validator)) {
+        return false;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT token_hash, user_agent_hash FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector AND expires_at >= NOW() LIMIT 1');
+        $stmt->execute(['selector' => $selector]);
+        $row = $stmt->fetch();
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_remember_cookie_names_device', $e);
+        return true;
+    }
+    if (!is_array($row) || !hash_equals((string)($row['token_hash'] ?? ''), hash('sha256', $validator))) {
+        return false;
+    }
+    $binding = (string)($row['user_agent_hash'] ?? '');
+    return hash_equals($binding, bms_remember_user_agent_hash()) || hash_equals($binding, bms_remember_legacy_user_agent_hash());
+}
+
 function bms_restore_remembered_login(): bool
 {
     if (!empty($_SESSION['bms_logged_in']) && !empty($_SESSION['bms_user_id'])) {

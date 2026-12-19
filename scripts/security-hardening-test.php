@@ -1270,18 +1270,58 @@ bms_sec_section('L14', static function (): void {
         $usage = getrusage();
         return ((int)$usage['ru_utime.tv_sec'] + (int)$usage['ru_stime.tv_sec']) * 1000000 + (int)$usage['ru_utime.tv_usec'] + (int)$usage['ru_stime.tv_usec'];
     };
-    $times = ['unknown' => [], 'wrong' => []];
-    for ($round = 0; $round < 5; $round++) {
-        foreach (['unknown' => '', 'wrong' => $known] as $kind => $hash) {
+    $median = static function (string $hash) use ($cpu): float {
+        $times = [];
+        for ($round = 0; $round < 5; $round++) {
             $start = $cpu();
             bms_password_matches('Wrong-Passphrase-66b', $hash);
-            $times[$kind][] = $cpu() - $start;
+            $times[] = $cpu() - $start;
         }
-    }
-    sort($times['unknown']);
-    sort($times['wrong']);
-    [$unknown, $wrong] = [$times['unknown'][2] / 1000, $times['wrong'][2] / 1000];
+        sort($times);
+        return $times[2] / 1000;
+    };
+    [$unknown, $wrong] = [$median(''), $median($known)];
     bms_sec_check('L14', sprintf('Checking a password when there is no account uses about the processor time of a wrong password (median %.1f ms and %.1f ms)', $unknown, $wrong), $wrong > 0 && $unknown >= $wrong / 2 && $unknown <= $wrong * 2);
+    // A hash made at a lower bcrypt cost, as PHP made them before 8.4 raised
+    // the cost, until the account signs in again (Work 71).
+    $default = (int)(password_get_info($known)['options']['cost'] ?? 10);
+    foreach (array_unique([4, max(4, $default - 2)]) as $cost) {
+        $older = password_hash('Known-Passphrase-66b', PASSWORD_BCRYPT, ['cost' => $cost]);
+        bms_sec_check('L14', 'A password matches its own hash of cost ' . $cost, bms_password_matches('Known-Passphrase-66b', $older) && !bms_password_matches('Wrong-Passphrase-66b', $older));
+        [$unknown, $wrong] = [$median(''), $median($older)];
+        bms_sec_check('L14', sprintf('A wrong password for a hash of cost %d fails no faster than a check when there is no account (median %.1f ms and %.1f ms)', $cost, $wrong, $unknown), $unknown > 0 && $wrong >= $unknown / 2 && $wrong <= $unknown * 2);
+    }
+    // The rest of a failed check, alone: nothing for a bcrypt hash at the
+    // default cost whatever its prefix, or for an Argon2 hash, and the rest
+    // of the dummy's work for a hash at a lower cost or of another kind.
+    $rest = static function (string $hash) use ($cpu): float {
+        $times = [];
+        for ($round = 0; $round < 5; $round++) {
+            $start = $cpu();
+            bms_password_failed_check_rest('Wrong-Passphrase-66b', $hash);
+            $times[] = $cpu() - $start;
+        }
+        sort($times);
+        return $times[2] / 1000;
+    };
+    $unknown = $median('');
+    foreach (['2a', '2b', '2x', '2y'] as $prefix) {
+        $atDefault = '$' . $prefix . substr($known, 3);
+        $lower = '$' . $prefix . substr(password_hash('Known-Passphrase-66b', PASSWORD_BCRYPT, ['cost' => 4]), 3);
+        bms_sec_check('L14', 'A $' . $prefix . '$ hash matches its own password', bms_password_matches('Known-Passphrase-66b', $atDefault) && bms_password_matches('Known-Passphrase-66b', $lower));
+        $time = $rest($atDefault);
+        bms_sec_check('L14', sprintf('A wrong password for a $%s$ hash at the default cost adds no check (%.1f ms, a check when there is no account %.1f ms)', $prefix, $time, $unknown), $unknown > 0 && $time <= $unknown / 4);
+        [$wrong, $unknown] = [$median($lower), $median('')];
+        bms_sec_check('L14', sprintf('A wrong password for a $%s$ hash of cost 4 fails no faster than a check when there is no account (median %.1f ms and %.1f ms)', $prefix, $wrong, $unknown), $unknown > 0 && $wrong >= $unknown / 2 && $wrong <= $unknown * 2);
+    }
+    if (defined('PASSWORD_ARGON2ID')) {
+        $argon = password_hash('Known-Passphrase-66b', PASSWORD_ARGON2ID);
+        $time = $rest($argon);
+        bms_sec_check('L14', sprintf('A wrong password for an Argon2 hash adds no check (%.1f ms, a check when there is no account %.1f ms)', $time, $unknown), $unknown > 0 && $time <= $unknown / 4);
+    }
+    $md5 = crypt('Known-Passphrase-66b', '$1$bmstest$');
+    $time = $rest($md5);
+    bms_sec_check('L14', sprintf('A wrong password for a hash of another kind does the dummy\'s check as well (%.1f ms, a check when there is no account %.1f ms)', $time, $unknown), $unknown > 0 && $time >= $unknown / 2 && $time <= $unknown * 2);
 });
 
 bms_sec_section('L2', static function (): void {

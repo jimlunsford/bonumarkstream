@@ -199,6 +199,12 @@ function bms_handle_account_route(): void
                 $_SESSION['bms_account_notice'] = ['message' => $saved, 'type' => 'success'];
                 bms_redirect(bms_url_path('account.php'));
             }
+            if ($action === 'cancel_email_change' && bms_is_logged_in()) {
+                $_SESSION['bms_account_notice'] = bms_account_cancel_email_change()
+                    ? ['message' => 'Email change cancelled. Its confirmation link no longer works, and your account keeps its current address.', 'type' => 'success']
+                    : ['message' => 'No email change is waiting for confirmation.', 'type' => 'info'];
+                bms_redirect(bms_url_path('account.php'));
+            }
             if ($action === 'sign_out_other_devices' && bms_is_logged_in()) {
                 bms_sign_out_other_devices();
                 $notice = 'Every other device is signed out, including remembered devices. This browser stays signed in.';
@@ -504,11 +510,17 @@ function bms_handle_comments_route(): void
 /**
  * Lets browsers and shared caches keep a response that is the same for every
  * visitor, such as a feed, for $seconds. A request that started a session
- * never qualifies: a response tied to a session must not be stored.
+ * never qualifies: a response tied to a session must not be stored, so it
+ * gets the no-cache headers of a page with a session, as with
+ * session.auto_start, which starts a session on every request.
  */
 function bms_send_public_cache_headers(int $seconds = 300): void
 {
-    if (headers_sent() || session_status() === PHP_SESSION_ACTIVE) {
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        bms_send_session_no_cache_headers(true);
+        return;
+    }
+    if (headers_sent()) {
         return;
     }
     header('Cache-Control: public, max-age=' . $seconds);

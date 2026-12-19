@@ -279,6 +279,20 @@
       ]
     },
     {
+      "name": "Run pending email change HTTP regression test",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 11},
+      "run": [
+        "php scripts/pending-email-change-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run session cache headers HTTP regression test",
+      "seconds": {"php81-mysql": 13, "php81-mariadb": 12, "php83-mysql": 13, "php83-mariadb": 12, "php84-mariadb": 15, "php85-mysql": 17},
+      "run": [
+        "php scripts/session-cache-headers-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run signed-in session binding HTTP regression test",
       "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 10, "php85-mysql": 11},
       "run": [
@@ -294,7 +308,7 @@
     },
     {
       "name": "Run sign-in and new password HTTP regression test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 14, "php85-mysql": 15},
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 20, "php85-mysql": 21},
       "run": [
         "php scripts/sign-in-runtime-test.php"
       ]
@@ -466,6 +480,13 @@
       "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
       "run": [
         "php scripts/mail-login-warning-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run Mail stored password HTTP regression test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "run": [
+        "php scripts/mail-stored-password-runtime-test.php"
       ]
     },
     {

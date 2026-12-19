@@ -465,6 +465,14 @@ $formatDate = static function ($value): string {
                 <p class="field-help account-profile-help">Needed only to change your email address. A new address takes effect after you open the confirmation link sent to it.</p>
                 <button type="submit">Save account details</button>
               </form>
+              <?php if ((string)($data['account_pending_email'] ?? '') !== ''): ?>
+                <form method="post" class="account-form account-pending-email-form">
+                  <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+                  <input type="hidden" name="action" value="cancel_email_change">
+                  <p class="field-help account-profile-help">Did not ask for this change, or no longer want it? Cancel it, and its confirmation link stops working.</p>
+                  <button type="submit">Cancel email change</button>
+                </form>
+              <?php endif; ?>
             </section>
 
             <section class="stream-state-card account-card account-activity-card ledger-panel ledger-account-panel ledger-account-activity">
@@ -579,7 +587,7 @@ $formatDate = static function ($value): string {
               <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
               <?php if (!empty($data['remember_login_enabled'])): ?>
                 <label class="checkbox-line"><input type="checkbox" name="remember_me" value="1"> <span>Remember this device</span></label>
-                <p class="meta">Keeps this browser signed in for up to <?= $h((string)($data['remember_login_days'] ?? 30)) ?> days unless you log out, change or reset your password, or sign out other devices.</p>
+                <p class="meta">Keeps this browser signed in for <?= $h((string)($data['remember_login_days'] ?? 30)) ?> days after it was last used, unless you log out, change or reset your password, or sign out other devices.</p>
               <?php endif; ?>
               <button type="submit">Sign In</button>
               <p class="meta"><a href="<?= $h((string)($data['forgot_password_url'] ?? 'account.php?action=forgot')) ?>">Forgot your password?</a></p>

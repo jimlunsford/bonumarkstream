@@ -102,9 +102,11 @@ function bms_update_user_role_status(int $id, string $role, string $status): voi
 
 /**
  * Sign an account out everywhere when its status changes: every session
- * moves to a stale credential generation and every remembered device is
- * forgotten. Sessions and devices signed in before an account was
- * deactivated must not come back when it is activated again.
+ * moves to a stale credential generation, every remembered device is
+ * forgotten, its unused password reset links stop working, and an email
+ * change waiting for confirmation is cancelled. Sessions, devices and
+ * emailed links from before an account was deactivated or moved to Pending
+ * must not come back when it is activated again.
  */
 function bms_end_user_sessions_on_status_change(int $userId, string $previousStatus, string $newStatus): void
 {
@@ -113,6 +115,8 @@ function bms_end_user_sessions_on_status_change(int $userId, string $previousSta
     }
     bms_bump_user_session_version($userId);
     bms_revoke_user_remember_tokens($userId);
+    bms_retire_password_reset_links($userId);
+    bms_cancel_pending_email_change($userId);
 }
 
 function bms_active_admin_count(?int $excludeUserId = null): int
@@ -230,6 +234,12 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
     if ($emailChanged) {
         bms_users_claim_unique_emails();
     }
+    if ($emailChanged && $id === $currentId) {
+        // Your own address changed here at once: the address it had is told,
+        // as when a change made on Account is applied.
+        require_once __DIR__ . '/registration.php';
+        bms_account_send_email_change_notice($existing, $email !== '' ? 'changed' : 'removed');
+    }
 
     $current = bms_current_user();
     if ($id === (int)($current['id'] ?? 0) && $role === 'admin') {
@@ -258,14 +268,16 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     bms_validate_password_policy($password, (string)($user['username'] ?? ''), (string)($user['email'] ?? ''));
 
     // Every remembered device and unused reset link of the account is
-    // forgotten. Your own reset keeps this browser remembered, under a new
-    // cookie, as the screen says.
+    // forgotten, and an email change waiting for confirmation is cancelled.
+    // Your own reset keeps this browser remembered, under a new cookie, as
+    // the screen says.
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
         $version = bms_store_user_password($id, $password);
         $cookie = bms_remember_renew_devices($id);
         bms_retire_password_reset_links($id);
+        bms_cancel_pending_email_change($id);
         if ($startedTransaction) {
             $pdo->commit();
         }
@@ -284,8 +296,8 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
 /**
  * Mark every password reset link of an account that has not been used as
  * used, so none of them sets a password any more. Each credential change
- * calls it: a new password, Sign out all other devices, and a change of the
- * account's email address.
+ * calls it: a new password, Sign out all other devices, a change of the
+ * account's status, and a change of the account's email address.
  */
 function bms_retire_password_reset_links(int $userId): void
 {
@@ -294,6 +306,23 @@ function bms_retire_password_reset_links(int $userId): void
     }
     bms_db()->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL')
         ->execute(['user_id' => $userId]);
+}
+
+/**
+ * Cancel an account's email change that waits for confirmation, so its link
+ * no longer changes the address. A new password, Sign out all other
+ * devices, a reset, a change of the account's status and the Cancel control
+ * on Account and Admin → Account call it. Returns whether a change was
+ * waiting.
+ */
+function bms_cancel_pending_email_change(int $userId): bool
+{
+    if ($userId < 1 || !bms_users_has_column('pending_email')) {
+        return false;
+    }
+    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET pending_email = NULL, pending_email_token_hash = NULL, pending_email_expires_at = NULL WHERE id = :id AND (pending_email IS NOT NULL OR pending_email_token_hash IS NOT NULL OR pending_email_expires_at IS NOT NULL)');
+    $stmt->execute(['id' => $userId]);
+    return $stmt->rowCount() > 0;
 }
 
 /**

@@ -24,17 +24,19 @@ const BMS_CURRENT_PASSWORD_WINDOW = 900;
  * minutes from one network, as bms_client_network_key() names it. Past
  * either, a check is refused, without the password being checked, with a
  * message that says how long to wait. A check that matches does not count.
- * The checks are kept in the shared rate limit store, the network in the
- * first place and the account's id in the second; see throttle.php. When
- * the store cannot be used, as before migration 0039 has created it, the
- * password is checked without a limit, as sign-in does.
+ * The owner's account, the admin, has only its own limit: commenters on
+ * the owner's network do not use up the owner's checks. The checks are
+ * kept in the shared rate limit store, the network in the first place and
+ * the account's id in the second; see throttle.php. When the store cannot
+ * be used, as before migration 0039 has created it, the password is
+ * checked without a limit, as sign-in does.
  */
 function bms_check_current_password(array $user, string $password, string $wrong): void
 {
-    $limits = [
-        [[null, (string)(int)($user['id'] ?? 0)], BMS_CURRENT_PASSWORD_ACCOUNT_FAILURES],
-        [[bms_client_network_key(bms_client_address()), null], BMS_CURRENT_PASSWORD_NETWORK_FAILURES],
-    ];
+    $limits = [[[null, (string)(int)($user['id'] ?? 0)], BMS_CURRENT_PASSWORD_ACCOUNT_FAILURES]];
+    if (bms_normalize_role((string)($user['role'] ?? 'commenter')) !== 'admin') {
+        $limits[] = [[bms_client_network_key(bms_client_address()), null], BMS_CURRENT_PASSWORD_NETWORK_FAILURES];
+    }
     $hits = [];
     try {
         foreach ($limits as [$values, $limit]) {
@@ -126,7 +128,8 @@ function bms_profile_social_links_for_user(array $user): array
  * Changing the email address needs the current password. A new address takes
  * effect only after the person opens the confirmation link sent to it; until
  * then the account keeps its current address. Removing the address applies
- * at once.
+ * at once. Either way, the current address is told
+ * (bms_account_send_email_change_notice()).
  *
  * @return array{user:array,email_change:string,pending_email:string}
  *   email_change is 'none', 'pending', or 'removed'.
@@ -168,7 +171,7 @@ function bms_update_current_user_account(string $username, string $email = '', s
             }
             // Counted before the address is looked up, so the answer that an
             // address is in use is limited as the confirmations are.
-            $emailPlaces = bms_account_email_change_take($currentId);
+            $emailPlaces = bms_account_email_change_take($current);
             if (bms_email_in_use($email, $currentId)) {
                 throw new RuntimeException(bms_email_in_use_message());
             }
@@ -216,6 +219,7 @@ function bms_update_current_user_account(string $username, string $email = '', s
 
     if ($emailChange === 'removed') {
         bms_users_claim_unique_emails();
+        bms_account_send_email_change_notice($current, 'removed');
     }
 
     return [
@@ -239,15 +243,17 @@ function bms_update_current_user_password(string $currentPassword, string $newPa
     }
 
     // Every remembered device and unused reset link of the account is
-    // forgotten with the old password. This session made the change, so it
-    // stays signed in, and this browser stays remembered, under a new
-    // cookie, when it was.
+    // forgotten with the old password, and an email change waiting for
+    // confirmation is cancelled. This session made the change, so it stays
+    // signed in, and this browser stays remembered, under a new cookie, when
+    // it was.
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
         $version = bms_store_user_password($currentId, $newPassword);
         $cookie = bms_remember_renew_devices($currentId);
         bms_retire_password_reset_links($currentId);
+        bms_cancel_pending_email_change($currentId);
         if ($startedTransaction) {
             $pdo->commit();
         }

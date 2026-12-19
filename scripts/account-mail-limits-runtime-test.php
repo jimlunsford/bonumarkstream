@@ -24,11 +24,15 @@
  *   day from one network, counted once the password is checked: a change
  *   to an address another account has counts, so an account cannot test
  *   addresses without limit. Registration still says when an address is in
- *   use.
+ *   use. The owner's account has only its own limit (Work 71): Commenters
+ *   who use up their network's changes do not refuse the owner's on it.
  * - A password reset request or a resend whose text holds an @ names that
  *   email address and finds an account by its address only; other text
  *   finds one by its username only. An address such as sam@example.test
  *   never reaches the account named sam-example.test (Work 66C).
+ * - A verification email resend that cannot be sent gets the usual answer,
+ *   is written to the error log, and leaves the link already sent working
+ *   (Work 71).
  *
  * BMS_ACCOUNT_MAIL_LIMITS_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -54,10 +58,12 @@ const AML_REGISTERED = 'Account created. Check your email to verify the account 
 const AML_IN_USE = 'That email address is already in use by another account.';
 const AML_PASSWORD = 'Limits-Passphrase-66';
 
-// A fake Sendmail program captures every message as a file.
+// A fake Sendmail program captures every message as a file. While the file
+// "refuse" is in the mail folder, it takes each message and fails instead.
 $mail = bts_temp_dir('mail');
 $sendmail = $mail . '/capture-sendmail';
-file_put_contents($sendmail, "#!/bin/sh\nn=\$(date +%s%N)\ncat > " . escapeshellarg($mail) . "/message-\$n.eml\nexit 0\n");
+file_put_contents($sendmail, "#!/bin/sh\nif [ -f " . escapeshellarg($mail . '/refuse') . " ]; then\n  cat > /dev/null\n  echo 'Mail server refused the message.' >&2\n  exit 75\nfi\n"
+    . "n=\$(date +%s%N)\ncat > " . escapeshellarg($mail) . "/message-\$n.eml\nexit 0\n");
 chmod($sendmail, 0700);
 
 /** The recipient of each message captured so far, oldest first. */
@@ -72,6 +78,16 @@ function aml_mail(): array
         $recipients[] = preg_match('/^To:\s*(.+)$/mi', (string)file_get_contents($file), $match) === 1 ? trim($match[1]) : '';
     }
     return $recipients;
+}
+
+/** The text of each message captured so far, oldest first. */
+function aml_messages(): array
+{
+    global $mail;
+    clearstatcache();
+    $files = glob($mail . '/*.eml') ?: [];
+    sort($files);
+    return array_map(static fn(string $file): string => (string)file_get_contents($file), $files);
 }
 
 /** The recipients of the messages captured after the first $before. */
@@ -277,6 +293,38 @@ bts_section('Verification email resends are limited per network, an IPv6 /64 cou
     bts_check(str_contains($other['body'], AML_RESEND_ANSWER) && aml_mail_since($before) === ['waiting@example.test'], 'A resend from another /64 sends its email');
 });
 
+bts_section('A verification email that cannot be sent leaves the link already sent working', static function () use ($site, $mail): void {
+    aml_clear($site);
+    $id = aml_pending($site, 'unsent');
+    $before = count(aml_mail());
+    aml_resend($site, '2001:db8:71:30::1', 'unsent');
+    $first = aml_messages()[$before] ?? '';
+    $link = preg_match('~account\.php\?action=verify&token=([a-f0-9]+)~', $first, $match) === 1 ? $match[1] : '';
+    bts_check(aml_mail_since($before) === ['unsent@example.test'] && $link !== '', 'A resend sends a verification link');
+
+    $root = bts_site($site)['root'];
+    clearstatcache(true, $root . '/http.log');
+    $logged = (int)@filesize($root . '/http.log');
+    touch($mail . '/refuse');
+    try {
+        $failed = aml_resend($site, '2001:db8:71:31::1', 'unsent');
+    } finally {
+        unlink($mail . '/refuse');
+    }
+    $text = aml_text($failed['body']);
+    bts_check(str_contains($text, AML_RESEND_ANSWER), 'A resend whose email cannot be sent gets the usual answer');
+    bts_check(!str_contains($text, 'Sendmail') && !str_contains($text, 'exit code') && !str_contains($text, 'refused the message'), 'The answer does not show the mail error');
+    bts_check(aml_mail_since($before) === ['unsent@example.test'], 'Nothing more is sent');
+    clearstatcache(true, $root . '/http.log');
+    $log = substr((string)@file_get_contents($root . '/http.log'), $logged);
+    bts_check(preg_match('/Bonumark Stream mail error \[verification-resend\]: Sendmail failed/', $log) === 1, 'The failed send is written to the error log');
+
+    $jar = [];
+    $verified = bts_request($site, '/account.php?action=verify&token=' . $link, $jar);
+    $row = bts_row($site, 'users', 'id = ?', [$id]);
+    bts_check($verified['status'] < 500 && trim((string)($row['email_verified_at'] ?? '')) !== '', 'The link sent before the failed resend still verifies the account');
+});
+
 bts_section('Registration creates at most 10 accounts a day from one network', static function () use ($site): void {
     aml_clear($site);
     $failed = aml_register($site, '2001:db8:66b:5::1', 'mistyped', false);
@@ -319,10 +367,14 @@ bts_section('Email address changes are limited per account and per network, 5 a 
     for ($change = 1; $change <= 5; $change++) {
         $answers[] = aml_change_email($site, '198.51.100.' . (110 + $change), 'mover', AML_PASSWORD, 'mover' . $change . '@example.test');
     }
+    // Each change also tells the current address (Work 71), so confirmations
+    // are counted by the new addresses they go to.
     $confirmations = count(array_filter($answers, static fn(string $text): bool => str_contains($text, 'to confirm your new email address')));
-    bts_check($confirmations === 5 && count(aml_mail_since($before)) === 5, 'Five email changes for one account, from five networks, each send a confirmation (' . $confirmations . ')');
+    $sent = array_values(array_filter(aml_mail_since($before), static fn(string $to): bool => $to !== 'mover@example.test'));
+    bts_check($confirmations === 5 && $sent === ['mover1@example.test', 'mover2@example.test', 'mover3@example.test', 'mover4@example.test', 'mover5@example.test'], 'Five email changes for one account, from five networks, each send a confirmation (' . $confirmations . ')');
+    $afterFive = count(aml_mail());
     $refused = aml_change_email($site, '198.51.100.120', 'mover', AML_PASSWORD, 'mover6@example.test');
-    bts_check(str_contains($refused, 'Too many email address changes in the last day. Try again later.') && count(aml_mail_since($before)) === 5, 'The sixth for that account is refused and sends nothing');
+    bts_check(str_contains($refused, 'Too many email address changes in the last day. Try again later.') && count(aml_mail()) === $afterFive, 'The sixth for that account is refused and sends nothing');
 
     // An account testing which addresses have accounts.
     aml_commenter($site, 'prober');
@@ -343,7 +395,35 @@ bts_section('Email address changes are limited per account and per network, 5 a 
     for ($account = 1; $account <= 6; $account++) {
         $answers[] = aml_change_email($site, '2001:db8:66b:8::' . $account, 'neighbor' . $account, AML_PASSWORD, 'neighbor' . $account . '-new@example.test');
     }
-    bts_check(count(aml_mail_since($before)) === 5 && str_contains($answers[5], 'Too many email address changes in the last day. Try again later.'), 'Of six accounts changing their address from one /64, five send a confirmation and the sixth is refused (' . count(aml_mail_since($before)) . ' sent)');
+    $sent = array_values(array_filter(aml_mail_since($before), static fn(string $to): bool => str_ends_with($to, '-new@example.test')));
+    bts_check(count($sent) === 5 && str_contains($answers[5], 'Too many email address changes in the last day. Try again later.'), 'Of six accounts changing their address from one /64, five send a confirmation and the sixth is refused (' . count($sent) . ' sent)');
+});
+
+bts_section('The owner\'s email changes are limited for the owner\'s account only', static function () use ($site): void {
+    aml_clear($site);
+    $before = count(aml_mail());
+    for ($account = 1; $account <= 5; $account++) {
+        aml_commenter($site, 'resident' . $account);
+        aml_change_email($site, '2001:db8:71:9::' . $account, 'resident' . $account, AML_PASSWORD, 'resident' . $account . '-new@example.test');
+    }
+    $sent = aml_mail_since($before);
+    bts_check(count(array_filter($sent, static fn(string $to): bool => str_ends_with($to, '-new@example.test'))) === 5, 'Five Commenters on one /64 change their address, and each is sent a confirmation');
+    aml_commenter($site, 'resident6');
+    $refused = aml_change_email($site, '2001:db8:71:9::6', 'resident6', AML_PASSWORD, 'resident6-new@example.test');
+    bts_check(str_contains($refused, 'Too many email address changes in the last day. Try again later.'), 'A sixth Commenter on that /64 is refused: Commenters keep the network\'s limit');
+
+    $confirmations = 0;
+    for ($change = 1; $change <= 5; $change++) {
+        $before = count(aml_mail());
+        $answer = aml_change_email($site, '2001:db8:71:9::' . (10 + $change), 'owner', BTS_OWNER_PASSWORD, 'owner' . $change . '@example.test');
+        if (str_contains($answer, 'to confirm your new email address') && in_array('owner' . $change . '@example.test', aml_mail_since($before), true)) {
+            $confirmations++;
+        }
+    }
+    bts_check($confirmations === 5, 'The owner, on the same /64, changes the owner\'s address five times, and each is sent a confirmation: the network\'s changes are not the owner\'s (' . $confirmations . ')');
+    $before = count(aml_mail());
+    $sixth = aml_change_email($site, '2001:db8:71:9::20', 'owner', BTS_OWNER_PASSWORD, 'owner6@example.test');
+    bts_check(str_contains($sixth, 'Too many email address changes in the last day. Try again later.') && !in_array('owner6@example.test', aml_mail_since($before), true), 'The owner\'s sixth change in a day is refused by the owner\'s own limit and sends nothing');
 });
 
 bts_section('Text with an @ names an email address only; other text, a username only', static function () use ($site): void {

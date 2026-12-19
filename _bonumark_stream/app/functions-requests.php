@@ -233,6 +233,7 @@ function bms_admin_step_json(string $state, array $payload = []): never
 function bms_start_secure_session(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) {
+        bms_send_session_no_cache_headers(true);
         return;
     }
 
@@ -249,6 +250,31 @@ function bms_start_secure_session(): void
         'samesite' => 'Lax',
     ]);
     session_start();
+    bms_send_session_no_cache_headers();
+}
+
+/**
+ * Send the headers PHP's default session.cache_limiter, nocache, sends when
+ * a session starts, in place of the cache headers sent so far, so neither a
+ * shared cache nor the browser keeps a page that has a session. They are
+ * sent whatever session.cache_limiter the host sets, a value the site
+ * cannot change included, each time bms_start_secure_session() starts a
+ * session. A session PHP started before the site's code ran, as with
+ * session.auto_start, gets them the first time the site finds it ($once).
+ * A page that sends headers of its own after this, such as no-store,
+ * private, still sends them.
+ */
+function bms_send_session_no_cache_headers(bool $once = false): void
+{
+    static $sent = false;
+    if (headers_sent() || ($once && $sent)) {
+        return;
+    }
+    $sent = true;
+    header('Expires: Thu, 19 Nov 1981 08:52:00 GMT');
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    header('Pragma: no-cache');
+    header_remove('Last-Modified');
 }
 
 function bms_send_security_headers(): void

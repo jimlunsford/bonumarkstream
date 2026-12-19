@@ -585,10 +585,21 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
             $mailAllowed = true;
         }
         if ($mailAllowed) {
+            // The new link is stored once its email is sent, so a send that
+            // fails leaves the link already sent working. A failed send is
+            // logged and gets the usual answer, as a password reset request
+            // does.
             $token = bms_registration_verification_token();
-            bms_registration_store_verification_token((int)$user['id'], $token);
-            $user = bms_find_user_by_id_any((int)$user['id']) ?? $user;
-            bms_registration_send_verification_email($user, $token);
+            try {
+                bms_registration_send_verification_email($user, $token);
+                $sent = true;
+            } catch (Throwable $e) {
+                bms_log_sanitized_exception('verification-resend', $e, 'mail error');
+                $sent = false;
+            }
+            if ($sent) {
+                bms_registration_store_verification_token((int)$user['id'], $token);
+            }
         }
     }
 
@@ -626,7 +637,9 @@ function bms_account_pending_email(array $user): string
 /**
  * Email address changes are limited per account and per network: at most 5
  * in a day for one account, and 5 in a day from one network, as
- * bms_client_network_key() names it. A change counts once its password is
+ * bms_client_network_key() names it. The owner's account, the admin, has
+ * only its own limit: commenters on the owner's network do not use up the
+ * owner's changes. A change counts once its password is
  * checked, whether its new address turns out to be in use or its
  * confirmation link is sent, so an account cannot test which addresses
  * have accounts without limit. A change whose confirmation could not be
@@ -638,11 +651,12 @@ function bms_account_pending_email(array $user): string
  *
  * @return list<int> The ids of the places taken.
  */
-function bms_account_email_change_take(int $userId): array
+function bms_account_email_change_take(array $user): array
 {
+    $owner = bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin';
     try {
-        $network = bms_throttle_take('email_change', [bms_client_network_key(bms_client_address()), null], 5, 86400);
-        $account = $network['allowed'] ? bms_throttle_take('email_change', [null, (string)$userId], 5, 86400) : ['allowed' => false, 'id' => 0];
+        $network = $owner ? ['allowed' => true, 'id' => 0] : bms_throttle_take('email_change', [bms_client_network_key(bms_client_address()), null], 5, 86400);
+        $account = $network['allowed'] ? bms_throttle_take('email_change', [null, (string)(int)($user['id'] ?? 0)], 5, 86400) : ['allowed' => false, 'id' => 0];
     } catch (BmsThrottleUnavailableException $e) {
         throw new RuntimeException($e->tableMissing() ? 'Email changes are available after the pending database upgrade completes.' : 'Your email address cannot be changed right now. Try again later.');
     }
@@ -663,8 +677,9 @@ function bms_account_email_change_release(array $places): void
 
 /**
  * Store a pending email change and send its confirmation link to the new
- * address. The account keeps its current address until the link is opened.
- * A newer request replaces an older one.
+ * address. The account keeps its current address until the link is opened,
+ * and that address is told of the change. A newer request replaces an older
+ * one.
  */
 function bms_account_request_email_change(int $userId, string $newEmail): void
 {
@@ -696,6 +711,70 @@ function bms_account_request_email_change(int $userId, string $newEmail): void
         error_log('Bonumark Stream email change mail error: ' . $e->getMessage());
         throw new RuntimeException('The confirmation email could not be sent. Your email address was not changed. Try again later.');
     }
+    bms_account_send_email_change_notice($user, 'requested');
+}
+
+/**
+ * Cancel the signed-in account's email change that waits for confirmation:
+ * its link stops working and the account keeps its current address. Returns
+ * whether a change was waiting.
+ */
+function bms_account_cancel_email_change(): bool
+{
+    $userId = (int)(bms_current_user()['id'] ?? 0);
+    if ($userId < 1) {
+        throw new RuntimeException('Sign in before cancelling an email change.');
+    }
+    return bms_cancel_pending_email_change($userId);
+}
+
+/**
+ * Tell an account's current address about a change of its email address:
+ * 'requested' when a new address waits for its confirmation link, 'changed'
+ * once a new address is in place, 'removed' when the address is taken off.
+ * The notice says what happened and when, and what to do if the account's
+ * holder did not do it. It never names the new address. Nothing is sent
+ * while the site's mail is off. A notice that cannot be sent is written to
+ * the error log and stops nothing: an address that no longer works is a
+ * common reason to change it.
+ */
+function bms_account_send_email_change_notice(array $user, string $event): void
+{
+    $to = bms_normalize_email((string)($user['email'] ?? ''));
+    if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        return;
+    }
+    try {
+        if (!bms_account_email_change_ready()) {
+            return;
+        }
+        $settings = bms_mail_settings();
+        $siteName = (string)bms_setting_or_config('site_name');
+        $when = bms_format_stored_datetime(gmdate('Y-m-d H:i:s'));
+        $accountUrl = bms_site_url('account.php');
+        $owner = bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin';
+        $noSignIn = $owner ? '' : ' If you cannot sign in, contact the site admin.';
+        [$subject, $body] = match ($event) {
+            'requested' => [
+                'A change to your ' . $siteName . ' email address',
+                "On {$when}, someone signed in to your {$siteName} account asked to change its email address. The new address takes effect only when the confirmation link sent to it is opened, within 24 hours. Until then, your account keeps this address.\n\n"
+                . "If this was not you, sign in at {$accountUrl}, cancel the change under Account details, and change your password. Changing your password, signing out all other devices, or resetting your password also cancels the change. If you cannot sign in, use \"Forgot your password?\" on the sign-in page.\n",
+            ],
+            'changed' => [
+                'Your ' . $siteName . ' email address was changed',
+                "On {$when}, the email address of your {$siteName} account was changed. This address no longer receives the account's email, and password reset links now go to the new address.\n\n"
+                . "If this was not you, sign in at {$accountUrl}, change your password, and set your email address again.{$noSignIn}\n",
+            ],
+            default => [
+                'Your ' . $siteName . ' email address was removed',
+                "On {$when}, the email address of your {$siteName} account was removed. The account no longer has an email address, so its password cannot be reset by email.\n\n"
+                . "If this was not you, sign in at {$accountUrl}, change your password, and add your email address again.{$noSignIn}\n",
+            ],
+        };
+        bms_mail_send($settings, bms_mail_message_from_settings($settings, $to, $subject, bms_mail_greeting() . $body, 'plain_text'));
+    } catch (Throwable $e) {
+        bms_log_sanitized_exception('email-change-notice', $e, 'mail error');
+    }
 }
 
 function bms_account_send_email_change_confirmation(array $user, string $newEmail, string $token): void
@@ -721,7 +800,8 @@ function bms_account_send_email_change_confirmation(array $user, string $newEmai
 
 /**
  * Apply the pending email change a confirmation link belongs to. The new
- * address becomes the account's verified address and its unique claim.
+ * address becomes the account's verified address and its unique claim, and
+ * the address it replaces is told.
  */
 function bms_account_confirm_email_change(string $token): array
 {
@@ -771,5 +851,6 @@ function bms_account_confirm_email_change(string $token): array
 
     // The old address may now be held by exactly one other account.
     bms_users_claim_unique_emails();
+    bms_account_send_email_change_notice($user, 'changed');
     return bms_find_user_by_id_any($userId) ?? $user;
 }
