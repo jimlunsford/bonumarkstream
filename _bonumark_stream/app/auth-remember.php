@@ -470,7 +470,7 @@ function bms_restore_remembered_login(): bool
             return false;
         }
 
-        session_regenerate_id(true);
+        bms_regenerate_session();
         // The device signs back in with the sign-in it was remembered with,
         // on the account's generation read with it.
         bms_bind_login_session($user, bms_remembered_signed_in_at(['created_at' => $user['remember_created_at'] ?? '']));

@@ -300,6 +300,17 @@
       ]
     },
     {
+      "name": "Run session cookie HTTP regression test",
+      "seconds": {"php81-mysql": 38, "php81-mariadb": 34, "php83-mysql": 36, "php83-mariadb": 34, "php84-mariadb": 42, "php85-mysql": 46},
+      "env": {
+        "BMS_SESSION_COOKIE_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the part with locked settings fails instead of being skipped.",
+      "run": [
+        "php scripts/session-cookie-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run current password for wider access HTTP regression test",
       "seconds": {"php81-mysql": 9, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 11},
       "run": [
