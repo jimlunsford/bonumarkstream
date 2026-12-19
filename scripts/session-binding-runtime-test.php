@@ -159,7 +159,11 @@ bts_section('A session signed in before sessions carried the install fingerprint
     $jar = [SB_COOKIE => $id];
     $finish = bts_request($site, '/admin/upgrade.php?post_upgrade=1', $jar);
     bts_check($finish['status'] === 302 && str_contains($finish['location'], '/admin/login.php?return_to='), 'The page an upgrade opens sends the earlier session to sign in, and back afterwards');
-    bts_check(str_contains(sb_stored($site, $id), 'completed_upgrade|') && !str_contains(sb_stored($site, $id), 'bms_logged_in|'), 'The session is signed out and keeps the rest of what it holds');
+    // A sign-in from before the site recorded its session cookie gets a new
+    // ID at its next visit.
+    $renewed = (string)($jar[SB_COOKIE] ?? '');
+    bts_check($renewed !== '' && $renewed !== $id, 'The earlier session gets a new ID');
+    bts_check(str_contains(sb_stored($site, $renewed), 'completed_upgrade|') && !str_contains(sb_stored($site, $renewed), 'bms_logged_in|'), 'The session is signed out and keeps the rest of what it holds');
     $form = bts_request($site, '/admin/login.php?return_to=' . rawurlencode('/admin/upgrade.php?post_upgrade=1'), $jar);
     $signIn = bts_request($site, '/admin/login.php', $jar, array_merge(bts_form_fields($form['body'], 'name="username"'), ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD]));
     bts_check($signIn['status'] === 302 && str_contains($signIn['location'], '/admin/upgrade.php?post_upgrade=1'), 'Signing in again returns the owner to that page');

@@ -258,8 +258,10 @@ function bms_admin_step_json(string $state, array $payload = []): never
  *   a remembered device (bms_end_idle_sign_in()) gets none, for the same
  *   reason.
  * - A sign-in the site made before it recorded the cookie it sent, such as
- *   one kept from a build that left the cookie to PHP, gets the site's
- *   cookie once, in place of the browser's.
+ *   one kept from a build that left the cookie to PHP, gets a new ID, as
+ *   signing in does, and the site's cookie in place of the browser's
+ *   (bms_renew_earlier_sign_in()). It stays signed in, and a copy of its
+ *   earlier cookie no longer signs in.
  * - Any other session the browser's cookie names was not made by the site:
  *   one PHP keeps under an ID a request chose, where strict mode is off or
  *   its session store doesn't check IDs, or where PHP's upload progress
@@ -273,9 +275,9 @@ function bms_admin_step_json(string $state, array $payload = []): never
  *   prints meanwhile, where the host shows them, goes out with the page,
  *   after the site's headers.
  *
- * Returns what started: 'resumed', the session the browser's cookie named;
- * 'new', a new session; 'active', a session already started in this
- * request; or '' when none could start.
+ * Returns what started: 'resumed', the session the browser's cookie named,
+ * under a new ID for an earlier sign-in; 'new', a new session; 'active', a
+ * session already started in this request; or '' when none could start.
  */
 function bms_start_secure_session(): string
 {
@@ -316,7 +318,6 @@ function bms_start_secure_session(): string
     session_start();
     bms_end_session_link_rewriting();
     if (session_status() !== PHP_SESSION_ACTIVE) {
-        bms_keep_session_cookie_lines($earlier);
         $started = '';
     } elseif ((string)session_id() !== $sent) {
         bms_send_session_cookie();
@@ -329,11 +330,14 @@ function bms_start_secure_session(): string
         }
         $started = 'resumed';
     } elseif (bms_session_holds_earlier_sign_in()) {
-        bms_send_session_cookie(true);
+        bms_renew_earlier_sign_in();
         $started = 'resumed';
     } elseif (bms_leave_session_the_site_did_not_make()) {
         $started = 'new';
     } else {
+        $started = '';
+    }
+    if ($started === '' || session_status() !== PHP_SESSION_ACTIVE) {
         bms_keep_session_cookie_lines($earlier);
         $started = '';
     }
@@ -391,6 +395,31 @@ function bms_session_holds_earlier_sign_in(): bool
 {
     $userId = $_SESSION['bms_user_id'] ?? null;
     return ($_SESSION['bms_logged_in'] ?? null) === true && is_int($userId) && $userId > 0;
+}
+
+/**
+ * Give the active session, a sign-in the site made before it recorded the
+ * cookie it sent (bms_session_holds_earlier_sign_in()), a new ID, as signing
+ * in does, and send the site's cookie for it in place of the browser's
+ * (bms_send_session_cookie()). The sign-in and all the session holds move to
+ * the new ID, so the browser stays signed in, and a copy of its earlier
+ * cookie no longer signs in. The session under the earlier ID keeps only the
+ * record of the site's cookie: a request already sent on it, before the
+ * browser had the new cookie, is not signed in and gets no cookie, so the
+ * browser keeps the new one. Where PHP can't change the ID, as after
+ * output, the session keeps its ID and gets the site's cookie.
+ */
+function bms_renew_earlier_sign_in(): void
+{
+    $data = $_SESSION;
+    $_SESSION = ['bms_session_cookie' => bms_session_cookie_mark()];
+    // The cookie a build that left it to PHP set at PHP's cookie path is
+    // removed too.
+    $GLOBALS['bms_session_cookie_replacing'] = true;
+    if (!bms_regenerate_session(false, $data)) {
+        $_SESSION = $data;
+        bms_send_session_cookie(true);
+    }
 }
 
 /**

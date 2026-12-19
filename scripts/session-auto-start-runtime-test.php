@@ -16,7 +16,9 @@
  * - a made-up PHP session cookie, or a made-up cookie of the site's own,
  *   leaves no session file, with session.use_strict_mode off and on;
  * - where the host gives PHP's sessions the site's cookie name, the site's
- *   session is kept from one request to the next;
+ *   session is kept from one request to the next, and a sign-in kept from
+ *   before the site recorded its cookie gets a new ID and stays signed in,
+ *   while a copy of its earlier cookie no longer signs in (Work 74);
  * - a sign-in gets the site's own cookie, with its name, path, HttpOnly
  *   and SameSite, Secure on HTTPS behind a trusted proxy, and in a site in
  *   a folder that folder's name and path;
@@ -240,6 +242,20 @@ bts_section('With session.auto_start and PHP\'s sessions given the site\'s cooki
         $none = [];
         $home = bts_request($site, '/', $none);
         bts_check(bts_set_cookies($home) === [] && count(sas_session_files($site)) === 1, 'A visitor\'s page sets no cookie, and the sign-in\'s session is the one session file');
+
+        // A sign-in kept from before the upgrade: its session holds no
+        // record of the cookie the site sent.
+        $id = (string)($cookies['bms_session_root'] ?? '');
+        $file = sas_session_file($site, $id);
+        file_put_contents($file, (string)preg_replace('/bms_session_cookie\|s:\d+:"[^"]*";/', '', (string)file_get_contents($file)));
+        bts_expect($id !== '' && is_file($file) && !str_contains((string)file_get_contents($file), 'bms_session_cookie'), 'The sign-in\'s session holds no record of its cookie');
+        $page = bts_request($site, '/admin/', $cookies);
+        $renewed = (string)(sas_cookie($page, 'bms_session_root')['value'] ?? '');
+        bts_check($page['status'] === 200 && $renewed !== '' && $renewed !== $id, 'The sign-in kept from before the upgrade gets a new session ID, and the Dashboard answers');
+        sas_check_site_cookie(sas_cookie($page, 'bms_session_root'), '/', false, 'Its new cookie is the site\'s');
+        bts_check(bts_request($site, '/admin/', $cookies)['status'] === 200, 'The browser stays signed in');
+        $copy = ['bms_session_root' => $id];
+        bts_check(bts_request($site, '/admin/', $copy)['status'] === 302, 'A copy of the earlier cookie no longer signs in');
     } finally {
         bts_site_stop($site);
     }

@@ -24,13 +24,14 @@
  *   same, a password change too, and System Check names no lock;
  * - the idle hand-over to a remembered device sets the site's cookie, and
  *   a request sent on the session it left gets none;
- * - a session whose cookie the site didn't send, as a sign-in kept from an
- *   earlier build, gets the site's cookie once, in place of the browser's,
- *   with a removal at PHP's cookie path in a folder, whether its first
- *   request is a page, a Stream composer post, Sign out all other devices
- *   or the idle hand-over; signing out as its first request removes the
- *   cookie at both paths; a sign-in made over HTTP gets Secure the first
- *   time it comes over HTTPS;
+ * - a sign-in whose cookie the site didn't send, as one kept from an
+ *   earlier build, gets a new ID and the site's cookie, in place of the
+ *   browser's, with a removal at PHP's cookie path in a folder, whether its
+ *   first request is a page, a Stream composer post, Sign out all other
+ *   devices or the idle hand-over; it stays signed in, and a copy of its
+ *   earlier cookie no longer signs in and gets no cookie; signing out as its
+ *   first request removes the cookie at both paths; a sign-in made over
+ *   HTTP gets Secure the first time it comes over HTTPS;
  * - where PHP's cookie path is a longer one within the site's, each
  *   session cookie the site sends, and each removal, removes the one there
  *   too, so a cookie an earlier build left there never comes first;
@@ -591,7 +592,7 @@ bts_section('A session PHP can\'t read gets no session cookie, and the browser k
     }
 });
 
-bts_section('A session whose cookie the site didn\'t send gets the site\'s cookie once, in place of the browser\'s', static function () use ($source): void {
+bts_section('A sign-in whose cookie the site didn\'t send gets a new ID and the site\'s cookie, in place of the browser\'s', static function () use ($source): void {
     foreach (['' => [], '/blog' => ['/']] as $path => $removedAt) {
         $site = bts_site_start(['source' => $source, 'path' => (string)$path, 'config' => ['trusted_proxies' => ['127.0.0.1']]]);
         try {
@@ -608,11 +609,17 @@ bts_section('A session whose cookie the site didn\'t send gets the site\'s cooki
             sct_forget_cookie($sessions, $id);
             $dashboard = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
             bts_check($dashboard['status'] === 200, 'The Dashboard answers the signed-in owner (' . $dashboard['status'] . ')');
-            $again = sct_check_sets($dashboard, $name, sct_path($path), true, 'It sends the site\'s cookie again, with the site\'s settings' . ($removedAt !== [] ? ', after removing one at PHP\'s cookie path, /' : ''), $removedAt);
-            bts_check($again === $id, 'For the same session');
+            $again = sct_check_sets($dashboard, $name, sct_path($path), true, 'It sends the site\'s cookie, with the site\'s settings' . ($removedAt !== [] ? ', after removing one at PHP\'s cookie path, /' : ''), $removedAt);
+            bts_check($again !== '' && $again !== $id, 'For a new ID of the session');
             $next = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
             bts_check($next['status'] === 200, 'The next page answers the signed-in owner');
             sct_check_none($next, $name, 'It sends no session cookie: the site sent this session\'s cookie');
+            $copy = [$name => $id];
+            $copied = bts_request($site, '/admin/', $copy, null, SCT_HTTPS);
+            bts_check($copied['status'] === 302, 'A copy of the earlier cookie no longer signs in (' . $copied['status'] . ')');
+            sct_check_none($copied, $name, 'It gets no session cookie');
+            bts_check(!str_contains((string)@file_get_contents(sct_session_file($sessions, $id)), 'bms_user_id'), 'The session under the earlier ID holds no sign-in');
+            bts_check(bts_request($site, '/admin/', $jar, null, SCT_HTTPS)['status'] === 200, 'The browser stays signed in');
 
             $replaced = $removedAt !== [] ? ', after removing one at PHP\'s cookie path, /' : '';
             // The Stream composer's post closes the session and starts it
@@ -625,7 +632,10 @@ bts_section('A session whose cookie the site didn\'t send gets the site\'s cooki
             sct_forget_cookie($sessions, $id);
             $posted = bts_request($site, '/admin/quick-post.php', $jar, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key, 'stream_body' => 'A draft from the composer.', 'stream_slug' => 'composer-first', 'stream_submit_action' => 'draft'], SCT_HTTPS);
             bts_check($posted['status'] === 302 && (bts_row($site, 'posts', 'slug = ?', ['composer-first'])['status'] ?? '') === 'draft', 'A Stream composer post as the first request saves its draft (' . $posted['status'] . ')');
-            bts_check(sct_check_sets($posted, $name, sct_path($path), true, 'It sends the site\'s cookie again, with the site\'s settings' . $replaced, $removedAt) === $id, 'For the same session');
+            $renewed = sct_check_sets($posted, $name, sct_path($path), true, 'It sends the site\'s cookie, with the site\'s settings' . $replaced, $removedAt);
+            bts_check($renewed !== '' && $renewed !== $id, 'For a new ID of the session');
+            $copy = [$name => $id];
+            bts_check(bts_request($site, '/admin/', $copy, null, SCT_HTTPS)['status'] === 302, 'A copy of the earlier cookie no longer signs in');
             sct_check_none(bts_request($site, '/admin/', $jar, null, SCT_HTTPS), $name, 'The next page sends no session cookie');
 
             // A first request that gives the session a new ID.
