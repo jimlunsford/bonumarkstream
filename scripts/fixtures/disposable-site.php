@@ -865,15 +865,28 @@ function bts_copy_tree(string $source, string $target): void
     }
 }
 
+/**
+ * A loopback address with a port nothing listens on, and one this run has
+ * not handed out before: a test that sets up several servers asks for each
+ * one's port before any of them listens, and the system can give a port it
+ * gave a moment ago.
+ */
 function bts_free_address(): string
 {
-    $listener = stream_socket_server('tcp://127.0.0.1:0', $error, $message);
-    if ($listener === false) {
-        throw new RuntimeException('Cannot reserve a loopback port: ' . $message);
+    static $given = [];
+    for ($attempt = 0; $attempt < 100; $attempt++) {
+        $listener = stream_socket_server('tcp://127.0.0.1:0', $error, $message);
+        if ($listener === false) {
+            throw new RuntimeException('Cannot reserve a loopback port: ' . $message);
+        }
+        $address = (string)stream_socket_get_name($listener, false);
+        fclose($listener);
+        if (!isset($given[$address])) {
+            $given[$address] = true;
+            return $address;
+        }
     }
-    $address = (string)stream_socket_get_name($listener, false);
-    fclose($listener);
-    return $address;
+    throw new RuntimeException('Cannot reserve a loopback port this run has not handed out before.');
 }
 
 /**
