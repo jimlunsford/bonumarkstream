@@ -31,6 +31,9 @@
  *   or the idle hand-over; signing out as its first request removes the
  *   cookie at both paths; a sign-in made over HTTP gets Secure the first
  *   time it comes over HTTPS;
+ * - where PHP's cookie path is a longer one within the site's, each
+ *   session cookie the site sends, and each removal, removes the one there
+ *   too, so a cookie an earlier build left there never comes first;
  * - a request for a session PHP can't read sends no session cookie, and
  *   the session is signed in again once PHP can read it;
  * - each step of the installer that starts a session or changes its ID
@@ -497,6 +500,33 @@ bts_section('After an idle sign-in hands over to a remembered device, the site s
         bts_check($back['status'] === 200, 'After that sign-in idles out, the remembered device signs the owner back in (' . $back['status'] . ')');
         $handed = sct_check_sets($back, $name, sct_path($path), true, 'It sets the site\'s session cookie for the new session, after removing one at PHP\'s cookie path, /', ['/']);
         bts_check($handed !== '' && $handed !== $first, 'The new session has a new ID');
+    } finally {
+        bts_site_stop($site);
+    }
+});
+
+bts_section('Where PHP\'s cookie path is a longer one within the site\'s, each session cookie the site sends removes the one there', static function () use ($source): void {
+    $name = 'bms_session_root';
+    $site = bts_site_start(['source' => $source, 'config' => ['trusted_proxies' => ['127.0.0.1']], 'php_ini' => ['session.cookie_path=/admin/']]);
+    try {
+        $jar = [];
+        $signIn = sct_sign_in($site, $jar, SCT_HTTPS, true);
+        bts_expect($signIn['status'] === 302 && (string)($jar['bms_remember'] ?? '') !== '', 'The owner signs in with Remember this device');
+        $id = sct_check_sets($signIn, $name, '/', true, 'The sign-in sets the site\'s session cookie, after removing one at PHP\'s cookie path, /admin/', ['/admin/']);
+        sct_check_none(bts_request($site, '/admin/', $jar, null, SCT_HTTPS), $name, 'The Dashboard resumes the session without a new session cookie');
+        // A cookie an earlier build left at /admin/, which names no session
+        // now, comes first in the browser's requests for the Admin.
+        $jar[$name] = bin2hex(random_bytes(13));
+        $back = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
+        bts_check($back['status'] === 200, 'The remembered device signs the owner back in (' . $back['status'] . ')');
+        $newId = sct_check_sets($back, $name, '/', true, 'It sets the site\'s session cookie for the new session, after removing the one at /admin/', ['/admin/']);
+        bts_check($newId !== '' && $newId !== $id, 'The new session has a new ID');
+        $page = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
+        bts_check($page['status'] === 200, 'The next Admin page answers the signed-in owner');
+        sct_check_none($page, $name, 'It sends no session cookie');
+        $signOut = bts_request($site, '/admin/logout.php', $jar, ['csrf_token' => bts_token($page['body'])], SCT_HTTPS);
+        bts_check($signOut['status'] === 302, 'The owner signs out (' . $signOut['status'] . ')');
+        sct_check_removes($signOut, $name, ['/', '/admin/'], true, 'Signing out removes the cookie at the site\'s path and at /admin/');
     } finally {
         bts_site_stop($site);
     }

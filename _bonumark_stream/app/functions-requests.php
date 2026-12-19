@@ -342,7 +342,9 @@ function bms_regenerate_session(bool $deleteOld = true, ?array $data = null): bo
  * as well, where it is another path: a build that left the cookie to PHP
  * could have set it there. So is it with every session cookie the site
  * sends later in the same request, such as for a new ID or a sign-out
- * (bms_remove_session_cookie()), which take the place of this one.
+ * (bms_remove_session_cookie()), which take the place of this one, and
+ * with every one it sends where a cookie at that path would come first in
+ * the browser's requests (bms_session_cookie_other_path_comes_first()).
  */
 function bms_send_session_cookie(bool $replace = false): void
 {
@@ -355,7 +357,7 @@ function bms_send_session_cookie(bool $replace = false): void
     bms_take_back_session_cookies();
     $otherPath = bms_session_cookie_other_path();
     // The removal comes first, for a client that keeps one cookie a name.
-    if (!empty($GLOBALS['bms_session_cookie_replacing']) && $otherPath !== '') {
+    if ((!empty($GLOBALS['bms_session_cookie_replacing']) || bms_session_cookie_other_path_comes_first()) && $otherPath !== '') {
         header(bms_session_cookie_removal($otherPath), false);
     }
     header('Set-Cookie: ' . bms_session_cookie_name() . '=' . rawurlencode((string)session_id()) . bms_session_cookie_attributes(), false);
@@ -370,7 +372,9 @@ function bms_send_session_cookie(bool $replace = false): void
  * session.cookie_path names is removed too, where it is another path: a
  * build that left the cookie to PHP could have set it there. So is it when
  * the same request sent the site's cookie in place of one the site didn't
- * send (bms_send_session_cookie()).
+ * send (bms_send_session_cookie()), and where a cookie at that path would
+ * come first in the browser's requests
+ * (bms_session_cookie_other_path_comes_first()).
  */
 function bms_remove_session_cookie(bool $atPhpPath = false): void
 {
@@ -380,7 +384,7 @@ function bms_remove_session_cookie(bool $atPhpPath = false): void
     bms_take_back_session_cookies();
     header(bms_session_cookie_removal(bms_session_cookie_path()), false);
     $otherPath = bms_session_cookie_other_path();
-    if (($atPhpPath || !empty($GLOBALS['bms_session_cookie_replacing'])) && $otherPath !== '') {
+    if (($atPhpPath || !empty($GLOBALS['bms_session_cookie_replacing']) || bms_session_cookie_other_path_comes_first()) && $otherPath !== '') {
         header(bms_session_cookie_removal($otherPath), false);
     }
 }
@@ -430,6 +434,19 @@ function bms_session_cookie_other_path(): string
 {
     $path = (string)ini_get('session.cookie_path');
     return $path !== bms_session_cookie_path() && preg_match('/^\/[^\s;,]*$/D', $path) === 1 ? $path : '';
+}
+
+/**
+ * Whether a cookie of the site's name at the path PHP's session.cookie_path
+ * names would come before the site's own in the browser's requests: where
+ * that path is a longer one within the site's, such as /admin/ for a site
+ * at the root. A browser sends the cookie with the longer path first, and
+ * PHP reads the first.
+ */
+function bms_session_cookie_other_path_comes_first(): bool
+{
+    $otherPath = bms_session_cookie_other_path();
+    return $otherPath !== '' && str_starts_with($otherPath, bms_session_cookie_path());
 }
 
 /**
