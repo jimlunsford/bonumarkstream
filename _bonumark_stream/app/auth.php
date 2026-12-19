@@ -39,14 +39,15 @@ bms_send_security_headers();
  * than a sign-in lasts (bms_end_idle_sign_in()).
  *
  * A cookie that matches nothing leaves nothing behind either. When the
- * session cookie names no session the site has, or only the
- * remembered-device cookie came, PHP starts a new session. It is kept when
- * the remembered-device cookie names a device that can sign this browser
- * back in, which it does when the page asks who is signed in
- * (bms_restore_remembered_login()). Otherwise it is removed with the cookie
- * the site was about to send for it (bms_discard_new_session()), so the
- * request leaves no session file and sets no new session cookie. A
- * remembered-device cookie that matches no device is removed, as before.
+ * session cookie names no session the site made, or only the
+ * remembered-device cookie came, a new session starts
+ * (bms_start_secure_session()). It is kept when the remembered-device
+ * cookie names a device that can sign this browser back in, which it does
+ * when the page asks who is signed in (bms_restore_remembered_login()).
+ * Otherwise it is removed with the cookie the site was about to send for it
+ * (bms_discard_new_session()), so the request leaves no session file and
+ * sets no new session cookie. A remembered-device cookie that matches no
+ * device is removed, as before.
  *
  * A request without a session still gets the no-cache headers PHP sends for
  * a session: pages differ for signed-in visitors, and a page's form token
@@ -61,19 +62,19 @@ function bms_resume_session(): void
         bms_send_session_no_cache_headers(true);
         return;
     }
-    $sessionCookie = (string)($_COOKIE[bms_session_cookie_name()] ?? '');
-    $rememberCookie = (string)($_COOKIE[bms_remember_cookie_name()] ?? '');
+    $sessionCookie = bms_cookie_text(bms_session_cookie_name());
+    $rememberCookie = bms_cookie_text(bms_remember_cookie_name());
     if ($sessionCookie === '' && $rememberCookie === '') {
         bms_send_session_no_cache_headers();
         return;
     }
-    bms_start_secure_session();
-    if (session_status() !== PHP_SESSION_ACTIVE) {
+    $started = bms_start_secure_session();
+    if ($started === '' || session_status() !== PHP_SESSION_ACTIVE) {
         return;
     }
-    // PHP resumes the session the cookie names when the site has it, and
-    // starts a new one under a new ID otherwise.
-    if ($sessionCookie !== '' && session_id() === $sessionCookie) {
+    // The session the cookie names is resumed when the site made it, and a
+    // new one starts under a new ID otherwise.
+    if ($started === 'resumed') {
         bms_end_idle_sign_in();
         return;
     }
@@ -103,7 +104,7 @@ function bms_discard_new_session(): void
         return;
     }
     bms_take_back_session_cookies();
-    if ((string)($_COOKIE[bms_session_cookie_name()] ?? '') !== '') {
+    if (bms_cookie_text(bms_session_cookie_name()) !== '') {
         bms_remove_session_cookie(true);
     }
 }
@@ -149,7 +150,7 @@ function bms_end_idle_sign_in(): void
     $latest = $_SESSION['bms_active_at'] ?? null;
     if (bms_session_holds_sign_in() && is_int($latest) && $now - $latest > bms_sign_in_idle_seconds()) {
         bms_clear_session_work();
-        if (bms_remember_login_enabled() && (string)($_COOKIE[bms_remember_cookie_name()] ?? '') !== '') {
+        if (bms_remember_login_enabled() && bms_cookie_text(bms_remember_cookie_name()) !== '') {
             $_SESSION = ['bms_handed_to_device_at' => $now];
             if (!bms_regenerate_session(false, [])) {
                 // PHP couldn't give the browser a new session, as after

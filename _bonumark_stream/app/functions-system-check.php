@@ -183,6 +183,33 @@ function bms_locked_session_cookie_settings(): array
     return $locked;
 }
 
+/**
+ * What it means that PHP's upload progress, session.upload_progress.enabled,
+ * is on (bms_session_upload_progress_on()), as System Check and the
+ * installer say it.
+ */
+function bms_session_upload_progress_notice(): string
+{
+    return 'session.upload_progress.enabled is on: for an upload that asks for its progress, PHP can write a session file under a session ID the upload names, or one PHP makes, before Bonumark Stream runs. Bonumark Stream never uses these files, and they stay until the host\'s session cleanup removes them. Current PHP releases also refuse every change to a session setting while it is on; Bonumark Stream changes none, and checks each session itself. Turn session.upload_progress.enabled off in PHP\'s settings unless other software on this site needs it.';
+}
+
+/**
+ * Whether PHP shows its warnings and errors on the page in this request: its
+ * display_errors, which the site turns off as each web request starts
+ * (functions.php), so on only where the host keeps it on, as php_admin_flag
+ * or php_admin_value do. PHP reads on, yes, true, stdout, stderr and any
+ * number but 0 as on, and a web request prints even stderr's on the page.
+ */
+function bms_php_shows_errors(): bool
+{
+    $value = strtolower(trim((string)ini_get('display_errors')));
+    if (in_array($value, ['on', 'yes', 'true', 'stdout', 'stderr'], true)) {
+        return true;
+    }
+    // PHP keeps the number in a byte.
+    return ((int)$value & 0xFF) !== 0;
+}
+
 function bms_security_status(): array
 {
     $items = [];
@@ -197,17 +224,29 @@ function bms_security_status(): array
         'message' => bms_is_https() ? 'Admin requests appear to be using HTTPS.' : 'HTTPS was not detected. Use HTTPS for real sites.',
     ];
     $autoStart = filter_var(ini_get('session.auto_start'), FILTER_VALIDATE_BOOLEAN);
+    $uploadProgress = bms_session_upload_progress_on();
     require_once __DIR__ . '/server-rules.php';
     $locked = bms_locked_session_cookie_settings();
     $items[] = [
         'label' => 'PHP sessions',
-        'status' => $autoStart ? 'warn' : 'pass',
+        'status' => $autoStart || $uploadProgress ? 'warn' : 'pass',
         'message' => ($autoStart
             ? 'session.auto_start is on: PHP starts a session of its own on every request, before Bonumark Stream runs. Bonumark Stream ends that session without saving it, takes back its cookie, and uses its own session, with its own cookie settings, only when a request needs one. PHP still opens a session on every request, so turn session.auto_start off in PHP\'s settings unless other software on this site needs it.'
             : 'session.auto_start is off. Bonumark Stream starts its own session only when a request needs one.')
+            . ($uploadProgress
+                ? ' ' . bms_session_upload_progress_notice()
+                : '')
             . ($locked !== []
                 ? ' The host locks ' . bms_server_rules_list($locked) . ' in PHP\'s settings, so no site can change ' . (count($locked) === 1 ? 'it' : 'them') . '. Bonumark Stream sends its own session cookie anyway, in place of PHP\'s, with its own name and path, Secure on HTTPS, HttpOnly and SameSite=Lax.'
                 : ''),
+    ];
+    $showsErrors = bms_php_shows_errors();
+    $items[] = [
+        'label' => 'PHP error messages',
+        'status' => $showsErrors ? 'warn' : 'pass',
+        'message' => $showsErrors
+            ? 'display_errors is on: the host keeps it on, where Bonumark Stream turns it off as each request starts, as php_admin_flag or php_admin_value do. A page that meets a PHP warning or error then shows PHP\'s message, which can name the site\'s files and folders, to whoever opens it. Turn display_errors off in PHP\'s settings.'
+            : 'display_errors is off: PHP\'s warnings and errors are not shown on the site\'s pages. PHP\'s error log keeps them where the host turns log_errors on.',
     ];
     $webServer = bms_web_server_capability();
     $items[] = [

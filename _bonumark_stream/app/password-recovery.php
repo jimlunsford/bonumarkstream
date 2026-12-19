@@ -166,6 +166,17 @@ function bms_password_recovery_token_is_valid(string $token): bool
     return bms_password_recovery_find_token($token) !== null;
 }
 
+/**
+ * Set a new password with the reset link $token. The link is checked as
+ * the form arrives, then again as the password is written, in one
+ * transaction: the account's row first, as every credential change takes
+ * it, with the new password, only while the account is active; then the
+ * link itself, marked used only while it is unused and unexpired. A remedy
+ * that stopped the link while the reset was checked, such as Sign out all
+ * other devices, a new password, an email change asked for, a new reset
+ * link or a change of the account's status, ends the reset: nothing is
+ * stored, and it answers that the link is invalid or expired.
+ */
 function bms_password_recovery_reset_password(string $token, string $newPassword, string $confirmPassword): void
 {
     $row = bms_password_recovery_find_token($token);
@@ -179,6 +190,8 @@ function bms_password_recovery_reset_password(string $token, string $newPassword
 
     bms_validate_password_policy($newPassword, (string)($row['username'] ?? ''), (string)($row['email'] ?? ''));
 
+    $userId = (int)$row['user_id'];
+    $passwordHash = password_hash($newPassword, PASSWORD_DEFAULT);
     $pdo = bms_db();
     $startedTransaction = false;
     if (!$pdo->inTransaction()) {
@@ -189,17 +202,21 @@ function bms_password_recovery_reset_password(string $token, string $newPassword
     try {
         $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :password_hash, updated_at = NOW() WHERE id = :id AND status = :status');
         $stmt->execute([
-            'password_hash' => password_hash($newPassword, PASSWORD_DEFAULT),
-            'id' => (int)$row['user_id'],
+            'password_hash' => $passwordHash,
+            'id' => $userId,
             'status' => 'active',
         ]);
+        $link = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE token_hash = :token_hash AND user_id = :user_id AND used_at IS NULL AND expires_at >= NOW()');
+        if ($stmt->rowCount() !== 1 || !$link->execute(['token_hash' => bms_password_recovery_token_hash($token), 'user_id' => $userId]) || $link->rowCount() !== 1) {
+            throw new RuntimeException('Password reset link is invalid or expired.');
+        }
 
-        bms_retire_password_reset_links((int)$row['user_id']);
+        bms_retire_password_reset_links($userId);
         // An email change waiting for confirmation is cancelled, and every
         // session signed in with the old password is signed out.
-        bms_cancel_pending_email_change((int)$row['user_id']);
-        $version = bms_bump_user_session_version((int)$row['user_id']);
-        bms_revoke_user_remember_tokens((int)$row['user_id']);
+        bms_cancel_pending_email_change($userId);
+        $version = bms_bump_user_session_version($userId);
+        bms_revoke_user_remember_tokens($userId);
 
         if ($startedTransaction && $pdo->inTransaction()) {
             $pdo->commit();
@@ -212,5 +229,5 @@ function bms_password_recovery_reset_password(string $token, string $newPassword
     }
 
     // If this browser is signed in to the same account, it stays signed in.
-    bms_rebind_current_session((int)$row['user_id'], $version);
+    bms_rebind_current_session($userId, $version);
 }

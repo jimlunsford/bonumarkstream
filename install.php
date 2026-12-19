@@ -489,7 +489,12 @@ if ($step === 'welcome') {
         <li>Config writable: <?= is_writable(bms_root_path()) ? 'yes' : 'no' ?></li>
         <?php $probe = bms_probe_private_folder_exposure(); ?>
         <li>Private folder exposure: <?= htmlspecialchars($probe['status'] . ' - ' . $probe['message'], ENT_QUOTES, 'UTF-8') ?></li>
+        <?php $uploadProgress = bms_session_upload_progress_on(); ?>
+        <li>PHP upload progress: <?= $uploadProgress ? 'on, best turned off (below)' : 'off' ?></li>
       </ul>
+      <?php if ($uploadProgress): ?>
+        <div class="flash warning"><strong>PHP's upload progress is on.</strong> <?= htmlspecialchars(bms_session_upload_progress_notice(), ENT_QUOTES, 'UTF-8') ?> Installing works either way.</div>
+      <?php endif; ?>
     </section>
     <?php
     bm_installer_footer();
