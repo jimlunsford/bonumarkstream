@@ -69,7 +69,7 @@ function bms_take_saved_editor_copies(): array
  */
 function bms_clear_submitted_autosave(string $file = ''): void
 {
-    $key = trim((string)($_POST['autosave_key'] ?? ''));
+    $key = trim(bms_request_text($_POST, 'autosave_key'));
     $names = $file !== '' ? ':file:' . basename($file) : ':new-stream-post';
     if (preg_match('/^bonumark-autosave:\/[^\s:"\'<>\\\\]*' . preg_quote($names, '/') . '$/', $key) !== 1 || !function_exists('bms_delete_autosave')) {
         return;
@@ -84,7 +84,7 @@ function bms_clear_submitted_autosave(string $file = ''): void
  */
 function bms_signed_out_fragment(): string
 {
-    $code = (string)($_POST['sign_out_code'] ?? '');
+    $code = bms_request_text($_POST, 'sign_out_code');
     return preg_match('/^[0-9a-f]{32}$/', $code) === 1 ? '#bonumark-signed-out=' . $code : '';
 }
 
@@ -461,8 +461,23 @@ function bms_leave_session_the_site_did_not_make(): bool
  */
 function bms_cookie_text(string $name): string
 {
-    $value = $_COOKIE[$name] ?? '';
-    return is_string($value) ? $value : '';
+    return bms_request_text($_COOKIE, $name);
+}
+
+/**
+ * The field $name of $fields, the request's $_GET, $_POST or $_COOKIE, as
+ * the text it holds: $default when the request didn't send it, and '' when
+ * it sent it as a list, as with name[]=value, which PHP reads as an array.
+ * The site's forms and links never send a list where it reads text, so a
+ * list reads as an empty field. A fallback to another field, as $_POST's
+ * when $_GET has none, goes in $default.
+ */
+function bms_request_text(array $fields, string $name, string $default = ''): string
+{
+    if (!isset($fields[$name])) {
+        return $default;
+    }
+    return is_string($fields[$name]) ? $fields[$name] : '';
 }
 
 /**

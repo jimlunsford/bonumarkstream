@@ -9,11 +9,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
     try {
         $user = bms_create_user(
-            (string)($_POST['new_commenter_username'] ?? ''),
-            (string)($_POST['new_commenter_display_name'] ?? ''),
-            (string)($_POST['new_commenter_email'] ?? ''),
+            bms_request_text($_POST, 'new_commenter_username'),
+            bms_request_text($_POST, 'new_commenter_display_name'),
+            bms_request_text($_POST, 'new_commenter_email'),
             'commenter',
-            (string)($_POST['new_commenter_password'] ?? '')
+            bms_request_text($_POST, 'new_commenter_password')
         );
         bms_flash('Commenter account created. “' . ($user['display_name'] ?? 'New commenter') . '” can now sign in.', 'success');
         bms_redirect(bms_admin_url('user-edit.php?id=' . (int)($user['id'] ?? 0)));

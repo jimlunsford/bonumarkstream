@@ -66,7 +66,7 @@ function bms_handle_account_route(): void
     }
     bms_run_public_scheduled_posts_check('account');
 
-    $returnTo = bms_stream_safe_return_url((string)($_GET['return_to'] ?? $_POST['return_to'] ?? bms_url_path()));
+    $returnTo = bms_stream_safe_return_url(bms_request_text($_GET, 'return_to', bms_request_text($_POST, 'return_to', bms_url_path())));
     $notice = '';
     $noticeType = 'info';
     $carried = $_SESSION['bms_account_notice'] ?? null;
@@ -76,9 +76,9 @@ function bms_handle_account_route(): void
         $noticeType = (string)($carried['type'] ?? 'info');
     }
 
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && (string)($_GET['action'] ?? '') === 'confirm_email') {
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && bms_request_text($_GET, 'action') === 'confirm_email') {
         try {
-            bms_account_confirm_email_change((string)($_GET['token'] ?? ''));
+            bms_account_confirm_email_change(bms_request_text($_GET, 'token'));
             $notice = 'Email address confirmed. Your account now uses the new address.';
             $noticeType = 'success';
         } catch (Throwable $e) {
@@ -87,9 +87,9 @@ function bms_handle_account_route(): void
         }
     }
 
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && (string)($_GET['action'] ?? '') === 'verify') {
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && bms_request_text($_GET, 'action') === 'verify') {
         try {
-            $verifiedUser = bms_registration_verify_token((string)($_GET['token'] ?? ''));
+            $verifiedUser = bms_registration_verify_token(bms_request_text($_GET, 'token'));
             if ((string)($verifiedUser['status'] ?? '') === 'active') {
                 $notice = 'Email verified. You can sign in now.';
             } else {
@@ -102,10 +102,10 @@ function bms_handle_account_route(): void
         }
     }
 
-    $accountAction = (string)($_GET['action'] ?? '');
-    $resetToken = (string)($_GET['token'] ?? $_POST['token'] ?? '');
+    $accountAction = bms_request_text($_GET, 'action');
+    $resetToken = bms_request_text($_GET, 'token', bms_request_text($_POST, 'token'));
     $resetTokenValid = false;
-    $accountSection = (string)($_GET['section'] ?? '');
+    $accountSection = bms_request_text($_GET, 'section');
     $accountSection = $accountSection === 'profile' ? 'profile' : '';
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && $accountAction === 'reset') {
@@ -124,7 +124,7 @@ function bms_handle_account_route(): void
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
-            $action = (string)($_POST['action'] ?? '');
+            $action = bms_request_text($_POST, 'action');
             // The forms a visitor uses before signing in may carry the signed
             // token bms_form_token() gave them; every other form needs the
             // session's token.
@@ -134,20 +134,20 @@ function bms_handle_account_route(): void
                 // pending, or inactive, the password is wrong, or there were
                 // too many attempts, and every attempt counts toward the
                 // sign-in throttle. Account state is never shown here.
-                if (bms_attempt_login((string)($_POST['username'] ?? ''), (string)($_POST['password'] ?? ''), !empty($_POST['remember_me']) && bms_remember_login_enabled(), !empty($_POST['sign_out_others']))) {
+                if (bms_attempt_login(bms_request_text($_POST, 'username'), bms_request_text($_POST, 'password'), !empty($_POST['remember_me']) && bms_remember_login_enabled(), !empty($_POST['sign_out_others']))) {
                     bms_redirect($returnTo !== '' ? $returnTo : bms_url_path('account.php'));
                 }
                 throw new RuntimeException(bms_sign_in_could_not_finish() ? bms_sign_in_again_message() : bms_public_sign_in_failure_message());
             }
             if ($action === 'register') {
                 $result = bms_registration_create_public_account(
-                    (string)($_POST['username'] ?? ''),
-                    (string)($_POST['display_name'] ?? ''),
-                    (string)($_POST['email'] ?? ''),
-                    (string)($_POST['password'] ?? ''),
-                    (string)($_POST['confirm_password'] ?? ''),
-                    (string)($_POST['company_url'] ?? ''),
-                    (string)($_POST['invite_code'] ?? '')
+                    bms_request_text($_POST, 'username'),
+                    bms_request_text($_POST, 'display_name'),
+                    bms_request_text($_POST, 'email'),
+                    bms_request_text($_POST, 'password'),
+                    bms_request_text($_POST, 'confirm_password'),
+                    bms_request_text($_POST, 'company_url'),
+                    bms_request_text($_POST, 'invite_code')
                 );
                 $user = is_array($result['user'] ?? null) ? $result['user'] : [];
                 if (!empty($result['requires_verification'])) {
@@ -165,7 +165,7 @@ function bms_handle_account_route(): void
                 } elseif (!empty($result['requires_approval'])) {
                     $notice = 'Account created. It is waiting for admin approval.';
                     $noticeType = 'success';
-                } elseif (bms_attempt_login((string)($user['username'] ?? ''), (string)($_POST['password'] ?? ''))) {
+                } elseif (bms_attempt_login((string)($user['username'] ?? ''), bms_request_text($_POST, 'password'))) {
                     bms_redirect(bms_url_path('account.php'));
                 } else {
                     $notice = 'Account created. You can sign in now.';
@@ -173,16 +173,16 @@ function bms_handle_account_route(): void
                 }
             }
             if ($action === 'resend_verification') {
-                $notice = bms_registration_resend_verification((string)($_POST['username_or_email'] ?? ''));
+                $notice = bms_registration_resend_verification(bms_request_text($_POST, 'username_or_email'));
                 $noticeType = 'success';
             }
             if ($action === 'forgot_password') {
-                $notice = bms_password_recovery_request_reset((string)($_POST['username_or_email'] ?? ''));
+                $notice = bms_password_recovery_request_reset(bms_request_text($_POST, 'username_or_email'));
                 $noticeType = 'success';
                 $accountAction = 'forgot';
             }
             if ($action === 'reset_password') {
-                bms_password_recovery_reset_password((string)($_POST['token'] ?? ''), (string)($_POST['new_password'] ?? ''), (string)($_POST['confirm_password'] ?? ''));
+                bms_password_recovery_reset_password(bms_request_text($_POST, 'token'), bms_request_text($_POST, 'new_password'), bms_request_text($_POST, 'confirm_password'));
                 $notice = 'Password updated. You can sign in now.';
                 $noticeType = 'success';
                 $accountAction = '';
@@ -190,7 +190,7 @@ function bms_handle_account_route(): void
                 $resetTokenValid = false;
             }
             if ($action === 'account_details' && bms_is_logged_in()) {
-                $result = bms_update_current_user_account((string)($_POST['username'] ?? ''), (string)($_POST['email'] ?? ''), (string)($_POST['current_password'] ?? ''));
+                $result = bms_update_current_user_account(bms_request_text($_POST, 'username'), bms_request_text($_POST, 'email'), bms_request_text($_POST, 'current_password'));
                 $saved = match ((string)($result['email_change'] ?? 'none')) {
                     'pending' => 'Account details saved. Open the link sent to ' . (string)$result['pending_email'] . ' to confirm your new email address. Until then your account keeps its current address.',
                     'removed' => 'Account details saved. Your account no longer has an email address, so password recovery by email is unavailable.',
@@ -216,16 +216,16 @@ function bms_handle_account_route(): void
             }
             if ($action === 'profile' && bms_is_logged_in()) {
                 bms_update_current_user_identity(
-                    (string)($_POST['display_name'] ?? ''),
-                    (string)($_POST['bio'] ?? ''),
-                    (string)($_POST['website'] ?? ''),
-                    (string)($_POST['profile_visibility'] ?? 'public'),
-                    (string)($_POST['headline'] ?? ''),
-                    (string)($_POST['location'] ?? ''),
-                    (string)($_POST['about_markdown'] ?? ''),
-                    (string)($_POST['now_text'] ?? ''),
+                    bms_request_text($_POST, 'display_name'),
+                    bms_request_text($_POST, 'bio'),
+                    bms_request_text($_POST, 'website'),
+                    bms_request_text($_POST, 'profile_visibility', 'public'),
+                    bms_request_text($_POST, 'headline'),
+                    bms_request_text($_POST, 'location'),
+                    bms_request_text($_POST, 'about_markdown'),
+                    bms_request_text($_POST, 'now_text'),
                     is_array($_POST['profile_links'] ?? null) ? $_POST['profile_links'] : [],
-                    (string)($_POST['interests'] ?? ''),
+                    bms_request_text($_POST, 'interests'),
                     is_array($_POST['featured_items'] ?? null) ? $_POST['featured_items'] : [],
                     !empty($_POST['show_post_count']),
                     !empty($_POST['show_comment_count']),
@@ -237,7 +237,7 @@ function bms_handle_account_route(): void
                 bms_redirect(bms_url_path('account.php?section=profile'));
             }
             if ($action === 'password' && bms_is_logged_in()) {
-                bms_update_current_user_password((string)($_POST['current_password'] ?? ''), (string)($_POST['new_password'] ?? ''), (string)($_POST['confirm_password'] ?? ''));
+                bms_update_current_user_password(bms_request_text($_POST, 'current_password'), bms_request_text($_POST, 'new_password'), bms_request_text($_POST, 'confirm_password'));
                 $notice = bms_is_logged_in() ? 'Password updated.' : 'Password updated. Sign in again with your new password.';
                 $noticeType = 'success';
             }
@@ -248,13 +248,13 @@ function bms_handle_account_route(): void
         } catch (Throwable $e) {
             $notice = bms_public_safe_exception_notice($e);
             $noticeType = 'error';
-            $postedAction = (string)($_POST['action'] ?? '');
+            $postedAction = bms_request_text($_POST, 'action');
             if ($postedAction === 'forgot_password') {
                 $accountAction = 'forgot';
             }
             if ($postedAction === 'reset_password') {
                 $accountAction = 'reset';
-                $resetToken = (string)($_POST['token'] ?? '');
+                $resetToken = bms_request_text($_POST, 'token');
                 $resetTokenValid = bms_password_recovery_token_is_valid($resetToken);
             }
         }

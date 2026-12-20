@@ -7,19 +7,19 @@ bms_require_installed();
 
 // Return to the page that asked for sign-in when it is a path on this site;
 // otherwise, and by default, to the Dashboard.
-$returnTo = bms_stream_safe_return_url((string)($_POST['return_to'] ?? $_GET['return_to'] ?? ''), bms_admin_url());
+$returnTo = bms_stream_safe_return_url(bms_request_text($_POST, 'return_to', bms_request_text($_GET, 'return_to')), bms_admin_url());
 if (bms_is_logged_in()) {
     bms_redirect($returnTo);
 }
 
 $error = '';
-$username = (string)($_POST['username'] ?? '');
+$username = bms_request_text($_POST, 'username');
 $rememberAvailable = bms_remember_login_enabled();
 $remember = $rememberAvailable && !empty($_POST['remember_me']);
 $signOutOthers = !empty($_POST['sign_out_others']);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf('admin-login');
-    if (bms_attempt_login($username, $_POST['password'] ?? '', $remember, $signOutOthers)) {
+    if (bms_attempt_login($username, bms_request_text($_POST, 'password'), $remember, $signOutOthers)) {
         bms_redirect($returnTo);
     }
     $error = bms_sign_in_could_not_finish() ? bms_sign_in_again_message() : 'That username and password did not work, or too many failed attempts were made.';
