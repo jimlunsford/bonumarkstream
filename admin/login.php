@@ -21,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (bms_attempt_login($username, $_POST['password'] ?? '', $remember)) {
         bms_redirect($returnTo);
     }
-    $error = 'That username and password did not work, or too many failed attempts were made.';
+    $error = bms_sign_in_could_not_finish() ? bms_sign_in_again_message() : 'That username and password did not work, or too many failed attempts were made.';
 }
 $signOutScriptUrl = htmlspecialchars(bms_asset_url('assets/sign-out.js'), ENT_QUOTES, 'UTF-8');
 // Showing the form starts no session: it carries a signed token instead.

@@ -137,7 +137,7 @@ function bms_handle_account_route(): void
                 if (bms_attempt_login((string)($_POST['username'] ?? ''), (string)($_POST['password'] ?? ''), !empty($_POST['remember_me']) && bms_remember_login_enabled())) {
                     bms_redirect($returnTo !== '' ? $returnTo : bms_url_path('account.php'));
                 }
-                throw new RuntimeException(bms_public_sign_in_failure_message());
+                throw new RuntimeException(bms_sign_in_could_not_finish() ? bms_sign_in_again_message() : bms_public_sign_in_failure_message());
             }
             if ($action === 'register') {
                 $result = bms_registration_create_public_account(
@@ -207,7 +207,11 @@ function bms_handle_account_route(): void
             }
             if ($action === 'sign_out_other_devices' && bms_is_logged_in()) {
                 bms_sign_out_other_devices();
-                $notice = 'Every other device is signed out, including remembered devices. This browser stays signed in.';
+                // Where PHP can't give the session a new ID, this browser is
+                // signed out too (bms_rebind_current_session()).
+                $notice = bms_is_logged_in()
+                    ? 'Every other device is signed out, including remembered devices. This browser stays signed in.'
+                    : 'Every other device is signed out, including remembered devices. Sign in again on this browser.';
                 $noticeType = 'success';
             }
             if ($action === 'profile' && bms_is_logged_in()) {
@@ -234,7 +238,7 @@ function bms_handle_account_route(): void
             }
             if ($action === 'password' && bms_is_logged_in()) {
                 bms_update_current_user_password((string)($_POST['current_password'] ?? ''), (string)($_POST['new_password'] ?? ''), (string)($_POST['confirm_password'] ?? ''));
-                $notice = 'Password updated.';
+                $notice = bms_is_logged_in() ? 'Password updated.' : 'Password updated. Sign in again with your new password.';
                 $noticeType = 'success';
             }
             if ($action === 'logout') {

@@ -322,6 +322,17 @@
       ]
     },
     {
+      "name": "Run session new ID HTTP regression test",
+      "seconds": {"php81-mysql": 14, "php81-mariadb": 12, "php83-mysql": 14, "php83-mariadb": 12, "php84-mariadb": 15, "php85-mysql": 17},
+      "env": {
+        "BMS_SESSION_NEW_ID_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the test fails instead of being skipped.",
+      "run": [
+        "php scripts/session-new-id-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run current password for wider access HTTP regression test",
       "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 13, "php85-mysql": 14},
       "run": [

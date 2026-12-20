@@ -389,16 +389,40 @@ function bms_bump_user_session_version(int $userId): ?int
  * Keep the session that made a credential change signed in under the new
  * generation. Its session ID and its form token are replaced, so an older
  * copy of this session's cookie is signed out as well, and a form shown
- * before the change is refused.
+ * before the change is refused. Where PHP can't give the session a new ID,
+ * as after output, the change stands and the session ends instead
+ * (bms_end_session_under_its_id()): this browser signs in again.
  */
 function bms_rebind_current_session(int $userId, ?int $version): void
 {
     if ($version === null || empty($_SESSION['bms_logged_in']) || (int)($_SESSION['bms_user_id'] ?? 0) !== $userId) {
         return;
     }
-    bms_regenerate_session();
+    if (!bms_regenerate_session()) {
+        bms_end_session_under_its_id();
+        return;
+    }
     $_SESSION['bms_session_version'] = $version;
     bms_renew_csrf_token();
+}
+
+/**
+ * End the active session where PHP could not give it a new ID, as after
+ * output, so it keeps nothing under the ID it had: a sign-in, a remembered
+ * device's return and a credential change call it in place of keeping the
+ * session. What belongs to the session alone is cleared, the session is
+ * destroyed, and its cookie is removed where headers can still be sent.
+ * Every copy of its cookie, and an ID this browser was given by someone
+ * else, then names no session, and the browser signs in again.
+ */
+function bms_end_session_under_its_id(): void
+{
+    bms_clear_session_work();
+    $_SESSION = [];
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_destroy();
+    }
+    bms_remove_session_cookie();
 }
 
 /**
@@ -725,7 +749,16 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
         bms_rehash_password_at_sign_in((int)$user['id'], $password, $hash);
         // Signing in is what starts a session for a visitor without one.
         bms_start_secure_session();
-        bms_regenerate_session();
+        if (!bms_regenerate_session()) {
+            // PHP couldn't give the session a new ID, as after output: the
+            // sign-in keeps nothing under the ID the browser had, and the
+            // browser signs in again. The password matched, so the attempt
+            // isn't counted as a failure.
+            bms_end_session_under_its_id();
+            bms_sign_in_could_not_finish(true);
+            bms_login_throttle_finish($throttle['id'], true);
+            return false;
+        }
         bms_bind_login_session($user);
         if ($remember) {
             // Stored only while the account is still on the generation of
@@ -740,6 +773,27 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
 
     bms_login_throttle_finish($throttle['id'], false);
     return false;
+}
+
+/**
+ * Whether this request's sign-in matched its password but could not finish,
+ * because PHP could not give the session a new ID, as after output
+ * (bms_attempt_login()). The sign-in forms then ask to sign in again,
+ * rather than saying the password did not match. $set records it.
+ */
+function bms_sign_in_could_not_finish(?bool $set = null): bool
+{
+    static $couldNotFinish = false;
+    if ($set !== null) {
+        $couldNotFinish = $set;
+    }
+    return $couldNotFinish;
+}
+
+/** What the sign-in forms say when a sign-in could not finish (bms_sign_in_could_not_finish()). */
+function bms_sign_in_again_message(): string
+{
+    return 'Signing in could not be finished on this page. Sign in again.';
 }
 
 /**
