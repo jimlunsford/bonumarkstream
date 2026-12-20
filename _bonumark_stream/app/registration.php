@@ -699,7 +699,9 @@ function bms_account_email_change_release(array $places): void
  * while the account is still on it: a password change, a reset or Sign out
  * all other devices that lands while the request is checked ends the
  * change too, with the answer that the account could not be updated, and
- * no link or notice is sent.
+ * no link or notice is sent. The account's unused reset links stop working
+ * as the change is stored, before its mail is sent: a reset sent while the
+ * mail goes out stores nothing.
  */
 function bms_account_request_email_change(int $userId, string $newEmail, ?int $sessionVersion = null): void
 {
@@ -727,6 +729,9 @@ function bms_account_request_email_change(int $userId, string $newEmail, ?int $s
         }
         $pdo->prepare('UPDATE ' . bms_table('users') . ' SET pending_email = :pending_email, pending_email_token_hash = :hash, pending_email_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id')
             ->execute(['pending_email' => $newEmail, 'hash' => bms_registration_token_hash($token), 'id' => $userId]);
+        // A reset link sent to the current address stops working once the
+        // change is asked for, with the change, before any mail is sent.
+        bms_retire_password_reset_links($userId);
         if ($startedTransaction) {
             $pdo->commit();
         }
@@ -839,7 +844,8 @@ function bms_account_send_email_change_confirmation(array $user, string $newEmai
 /**
  * Apply the pending email change a confirmation link belongs to. The new
  * address becomes the account's verified address and its unique claim, and
- * the address it replaces is told.
+ * the address it replaces is told. The account's unused reset links stop
+ * working as the new address is stored.
  */
 function bms_account_confirm_email_change(string $token): array
 {
@@ -886,6 +892,9 @@ function bms_account_confirm_email_change(string $token): array
         }
         $update = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET email = :email, email_normalized = :email_normalized, email_verified_at = NOW(), pending_email = NULL, pending_email_token_hash = NULL, pending_email_expires_at = NULL, updated_at = NOW() WHERE id = :id');
         $update->execute(['email' => $newEmail, 'email_normalized' => $newEmail, 'id' => $userId]);
+        // A reset link sent to the earlier address stops working, with the
+        // change.
+        bms_retire_password_reset_links($userId);
         if ($startedTransaction) {
             $pdo->commit();
         }
@@ -899,8 +908,6 @@ function bms_account_confirm_email_change(string $token): array
         }
         throw $e;
     }
-    // A reset link sent to the earlier address stops working.
-    bms_retire_password_reset_links($userId);
 
     // The old address may now be held by exactly one other account.
     bms_users_claim_unique_emails();
