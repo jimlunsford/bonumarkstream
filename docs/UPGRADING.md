@@ -2,9 +2,24 @@
 
 The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained upgrade line, which supports upgrades from v0.5.0 and newer, and supports both managed application trees and intentionally locked-down deployments.
 
-## Changes after v0.8.10 (not yet in a build)
+## v0.8.11 development build
 
-These changes are in the source after v0.8.10 and will ship in the next development build. They add no database migration.
+Bonumark Stream v0.8.11 is an unreleased development build only. It packages the work merged since the v0.8.10 development build, Works 71 to 75, and includes everything in v0.8.10. It uses the existing upgrade methods below with `bonumark-stream-v0.8.11.zip`, from public v0.8.3, from the v0.8.10 development build, or from any other version from v0.5.0 on. It adds no database migration: an installation whose ledger is complete through 0044, as v0.8.10's is, has none pending. A site on a version before v0.8.10 also gets the changes of v0.8.10 and its migration, one before v0.8.9 those of v0.8.9, and one before v0.8.8 those of v0.8.8 and its migrations, which [v0.8.10 development build](#v0810-development-build), [v0.8.9 development build](#v089-development-build) and [v0.8.8 development build](#v088-development-build) below, and the [v0.8.10](releases/v0.8.10.md), [v0.8.9](releases/v0.8.9.md) and [v0.8.8 development build notes](releases/v0.8.8.md), describe. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.11.md).
+
+Retain Admin ZIP upgrades where currently supported. Before deployment, verify a full files-and-database recovery point, reconcile local application differences, and rehearse the exact ZIP against an isolated copy of the current installation. An installed version label alone does not identify locally modified software.
+
+### Before upgrading to v0.8.11
+
+1. Back up the database and the site files. The upgrade runs no database migration, but the upgrader backs up the software, not the database. An export is not a backup: Import restores only content. The Database and Full exports hold a copy of the whole database, every account's email address and password hash included, so keep them private.
+2. Copy out of `_bonumark_stream/backups/upgrades/` any older upgrade backup you want to keep. Finishing the upgrade keeps the three newest backups, its own among them, and removes the rest.
+
+From a version before v0.8.10, also do the steps of [v0.8.10](#before-upgrading-to-v0810); from a version before v0.8.9, those of [v0.8.9](#before-upgrading-to-v089); from a version before v0.8.8, those of [v0.8.8](#before-upgrading-to-v088); and from public v0.8.3, those of [v0.8.7](#before-upgrading-to-v087).
+
+A fresh install, rather than an upgrade, asks for a one-time setup key from `_bonumark_stream/setup-key.php`. See [Install](INSTALL.md#setup-key).
+
+### What changes in v0.8.11
+
+v0.8.11 adds no database migration. It removes no file v0.8.10 shipped, and adds only its release notes, `docs/releases/v0.8.11.md`. The shipped Nginx example and every `.htaccess` file are the same as v0.8.10's.
 
 - **A page with a session is never kept by a cache.** Every page that starts or resumes a session, signing in and a remembered device's return included, is now sent with headers that keep shared caches and the browser from storing it, whatever PHP's `session.cache_limiter` is set to: `nocache`, `private`, `public` or empty, even where the host does not let the site change it. This is what PHP's default, `nocache`, already did. A page that sends stricter headers of its own keeps them. The feeds, the sitemap and `robots.txt`, which never start a session, keep their headers.
 - **Every password remedy and status change ends a waiting email change.** A new email address waits for the confirmation link sent to it. Changing your password on Account or Admin → Account, a password reset in the account editor, your own included, Sign out all other devices and a reset by email now cancel that change, and its link stops working. So does a change of an account's status, in Admin → Comments → Commenter accounts or in the account editor, which now also stops the account's unused password reset links. While a change waits, Account and Admin → Account show a **Cancel email change** button, and the account editor shows the address that waits. The site now emails the account's current address when a change is asked for, and again when the address changes or is removed. The email says what happened and when, and what to do if it was not them, and does not show the new address. An email that cannot be sent is logged, and the change goes ahead. See [Installation](INSTALL.md#email-address-changes).
@@ -30,6 +45,14 @@ These changes are in the source after v0.8.10 and will ship in the next developm
 - **When two changes to an account's password or devices meet, the first to be stored applies.** Sign out all other devices and a password change, on Account and Admin → Account, and a reset of your own password in the account editor now store their change only while the account is as the request found it. When another of these lands first, the later one changes nothing and answers "Your account could not be updated. Sign in again and retry." A reset of another account's password in the account editor resets over a change that account made since the form was sent, and stops only when a change to your own account lands first, answering "The account could not be updated. Sign in again and retry." Resetting your own password in the account editor always asks for your current password, even when the session is signed out elsewhere as the form is sent: it then resets nothing.
 - **A verification email resent while its account changes keeps no link.** A new verification email stores its link once it is sent, and now only while the account still waits for verification at the address the email went to. If the owner has deactivated the account, or given it another address in the account editor, by the time the email is sent, the link it carries does not work, also after the account is moved back to Pending. Ask for another verification email if the account still needs one.
 - **Signing in can sign out every other device.** The Admin's sign-in form and Account's now offer **Sign out every other device**, not ticked by default. A sign-in with it signs out every other browser and remembered device of the account, stops its unused password reset links and cancels a waiting email change, as **Sign out all other devices** does, before this browser is signed in. **Remember this device** still remembers this browser. Use it when another browser keeps signing you out. A password change, a reset or a change of the account's status that lands while the sign-in checks the password ends the sign-in: sign in again. See [Installation](INSTALL.md#remember-this-device).
+
+### After upgrading to v0.8.11
+
+1. Open Admin → System Check. Confirm zero pending migrations, package integrity, **PHP sessions** and **PHP error messages**. If **PHP sessions** warns, turn `session.auto_start` and `session.upload_progress.enabled` off in PHP's settings, or ask the host to, unless other software on the site needs them. If **PHP error messages** warns, turn `display_errors` off in PHP's settings. See [Installation](INSTALL.md#php-sessions).
+2. Open the site in each browser you were signed in with. Each stays signed in and gets the site's session cookie under a new session ID, and a remembered device keeps signing its browser back in. A sign-in made while `session.auto_start` was on ends instead, unless the host gives PHP's sessions Bonumark Stream's own cookie name: sign in again, or let a remembered device sign the browser back in.
+3. To end every sign-in made before the upgrade on other browsers, use **Sign out all other devices**, or sign in with **Sign out every other device**. Then check the tokens in Admin → Settings → Remote Posting, and the server and From Email in Admin → Settings → Mail.
+4. Check the public site, RSS, the sitemap, and, when ActivityPub is enabled, WebFinger.
+5. Run `php scripts/deployment-check.php` if you have shell access.
 
 ## v0.8.10 development build
 

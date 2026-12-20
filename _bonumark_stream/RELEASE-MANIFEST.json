@@ -1,7 +1,7 @@
 {
   "name": "bonumark-stream",
-  "version": "0.8.10",
-  "generated_at": "2026-12-18T12:12:53.682622+00:00",
+  "version": "0.8.11",
+  "generated_at": "2026-12-20T12:18:57.741360+00:00",
   "files": [
     {
       "path": ".gitignore",
@@ -13,7 +13,7 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "5129b86fa363f55e746b4c27b1ecc6eacf379d7772f6e0f44c5cc8a0fe85f19d"
+      "sha256": "665dd1c5fd37a5d5e871149277fc72103d47fbdb7ed1ada5600dd84921b56381"
     },
     {
       "path": "CONTRIBUTING.md",
@@ -29,15 +29,15 @@
     },
     {
       "path": "README.md",
-      "sha256": "ae032d0e2b98433f1709ab6d5c26736bfa948515bca3765cb8b869a2785af23b"
+      "sha256": "cd6188f50b9c7396b69a1932936781005f9ce3351bca55872403cef7a338188d"
     },
     {
       "path": "SECURITY.md",
-      "sha256": "ace3d64423a1c5b0641be3eabf383a68b915b0a6e368b655bc96e71992466981"
+      "sha256": "0a71abf293687357cbb6311bbc0039072b066088a9dbf52689a29baf96fe0e07"
     },
     {
       "path": "VERSION",
-      "sha256": "93231332184e569c2cad4663c8e81d934dfe281dab33374ce1d2e4a073473d18"
+      "sha256": "f9769094d309a393d86c25196f58f5e47ba88ce3b0e8921458610e7120ed992e"
     },
     {
       "path": "_bonumark_stream/.htaccess",
@@ -45,15 +45,15 @@
     },
     {
       "path": "_bonumark_stream/CHANGELOG.md",
-      "sha256": "c6e0d901f5efd385d2b4dcbdd9b164e8419a420610fdbe9c672aba22dfdc1885"
+      "sha256": "1e6279b8986c1416e03837e77f68aff4f6b7304cf3306d9d8d7c667ba91d0e48"
     },
     {
       "path": "_bonumark_stream/PACKAGE.json",
-      "sha256": "3e460f85a8b57f6ec18582b835ff9813d79715cf1a7288cdc18a49442d74aa5f"
+      "sha256": "40f53064dc7345a24657247fa31cc6dd9877be9c2b7f93b7a2dd7a1918fa1447"
     },
     {
       "path": "_bonumark_stream/VERSION",
-      "sha256": "93231332184e569c2cad4663c8e81d934dfe281dab33374ce1d2e4a073473d18"
+      "sha256": "f9769094d309a393d86c25196f58f5e47ba88ce3b0e8921458610e7120ed992e"
     },
     {
       "path": "_bonumark_stream/app/activitypub-delivery.php",
@@ -105,11 +105,11 @@
     },
     {
       "path": "_bonumark_stream/app/auth-account.php",
-      "sha256": "44a4a7d0d47ce36101449f1cd7fb520c5906d2ed089946cc8e26575231526150"
+      "sha256": "f2bb2181e73de354f4da2cc14502ce8165308a8807f72d2f2848213259d0efb5"
     },
     {
       "path": "_bonumark_stream/app/auth-forms.php",
-      "sha256": "a3d78f58813e474e0d0d2e7023476115f2853247bd24612fdc2292d97adcd7ea"
+      "sha256": "1812d8ec417c70d04cfaa31917d5a502b2c1443863ab51f187de6a06af212759"
     },
     {
       "path": "_bonumark_stream/app/auth-login-throttle.php",
@@ -117,11 +117,11 @@
     },
     {
       "path": "_bonumark_stream/app/auth-remember.php",
-      "sha256": "37bce6389062718d6eb28fc9a8efb7198fec0c015482db878e5f54ea5fdb8c35"
+      "sha256": "a04de15c005d249c20eea14315bdb7b1c4b566aee85fe8c4d226261a470baf73"
     },
     {
       "path": "_bonumark_stream/app/auth-user-admin.php",
-      "sha256": "5bd728b8ccfc722ee469ee5bd3468d83ccbdf775aea485409763f78d8f6c6f84"
+      "sha256": "bb24983c5a11b9f4e92eeefa3863e594195addd37550c448a10430b55e8f74b9"
     },
     {
       "path": "_bonumark_stream/app/auth-users.php",
@@ -129,7 +129,7 @@
     },
     {
       "path": "_bonumark_stream/app/auth.php",
-      "sha256": "fa0766e19253e6be0dd5c36eb16b14bd7e870672c025932d3a5df1ff2c7570ea"
+      "sha256": "a7ec6f7613f70149a7e4a0bf9eebb65e28de0d58960fc91c671143971d7c2c0d"
     },
     {
       "path": "_bonumark_stream/app/comments.php",
@@ -213,11 +213,11 @@
     },
     {
       "path": "_bonumark_stream/app/functions-requests.php",
-      "sha256": "b59ed097061155ad7fe4b914491cd81fb916ab5084f392cfce1d8209f95e23dc"
+      "sha256": "02bf205b88934f84b7c207027bcee3ee5143ea7cef047cd02998b576beffa0dc"
     },
     {
       "path": "_bonumark_stream/app/functions-security.php",
-      "sha256": "1116e48aa16c54b08c6cc371aaf8b481743b1b1b1219394f0f227d8ad8bc9a66"
+      "sha256": "d117d5a62092f08409195f00450581a2576ed67cf40bc5c48e61fee5b5a9f537"
     },
     {
       "path": "_bonumark_stream/app/functions-seo.php",
@@ -229,7 +229,7 @@
     },
     {
       "path": "_bonumark_stream/app/functions-system-check.php",
-      "sha256": "6f5d103c6db43882bcfe21f467f6ed6c24e460afe67ec6b85daf979ebad0cc60"
+      "sha256": "68d8910f25af0f13917dbb9a3811a4189c47d074f144c9205a74b860cccd5c7a"
     },
     {
       "path": "_bonumark_stream/app/functions-text.php",
@@ -245,7 +245,7 @@
     },
     {
       "path": "_bonumark_stream/app/functions.php",
-      "sha256": "e71d7cd1cd4c8125c665b87f60232a1544840b19a871940e7a394cf74e7ac306"
+      "sha256": "cebec06728d95aa5d7b818122cd18ba9a0bd21746af95ed1310ffba95467a865"
     },
     {
       "path": "_bonumark_stream/app/generated-text-migration.php",
@@ -389,7 +389,7 @@
     },
     {
       "path": "_bonumark_stream/app/password-recovery.php",
-      "sha256": "a53acbc9f6693d9d733bb6ae4285602f2dc24dec0020523bf0db95d5ae77a167"
+      "sha256": "ea1cccaa2e9a72fefde8f7832950f4a76e14003b2781d13c99f2527c9da0d1a2"
     },
     {
       "path": "_bonumark_stream/app/places.php",
@@ -449,7 +449,7 @@
     },
     {
       "path": "_bonumark_stream/app/registration.php",
-      "sha256": "18c7528b94a26bc5c6afdc202acd9aa7ee49bd5a294ac1dfe1bf9d5fe80fe47c"
+      "sha256": "7b8af462a42aa17ace7ad91bf5be09b684dd958c79e54dd72fc02cb5ae06fc7d"
     },
     {
       "path": "_bonumark_stream/app/renderer.php",
@@ -461,7 +461,7 @@
     },
     {
       "path": "_bonumark_stream/app/routes.php",
-      "sha256": "5f6bd47dc7a69df65cb2cdf818c34a008bc33825b3a4e8eddf97410008aecd34"
+      "sha256": "409695b3151e882f36c01db3deccbb2e2fb114381f02e434540c8e29c8ea6845"
     },
     {
       "path": "_bonumark_stream/app/scheduler.php",
@@ -653,7 +653,7 @@
     },
     {
       "path": "_bonumark_stream/app/views/default/templates/account.php",
-      "sha256": "482f3dcb3f0db5b0d5b8c2e7dce43389afad2224aa55277f3cb6a383c280d797"
+      "sha256": "d07bcb8b59b367124315a5059f0995949077d53ee6efd560dcb0bccda3b295a0"
     },
     {
       "path": "_bonumark_stream/app/views/default/templates/archive.php",
@@ -745,7 +745,7 @@
     },
     {
       "path": "_bonumark_stream/config.sample.php",
-      "sha256": "4338bb2c24f3ede279d817bbd3322653e1f03a86ed2a280cac87698eca8aa177"
+      "sha256": "a914b7729239bc5a7c7f1b0e4a7a1d7245f1c82214757de8eacd66b00cb4942e"
     },
     {
       "path": "_bonumark_stream/data/.gitkeep",
@@ -1077,7 +1077,7 @@
     },
     {
       "path": "admin/login.php",
-      "sha256": "81d08f09d2bd688c577edb922144890d1c85575ee20ae661527f7594840778cf"
+      "sha256": "67af82c1f380f29afa961570715fb7ee1ab4b7acc7419f43688122c929a86cc9"
     },
     {
       "path": "admin/logout.php",
@@ -1085,7 +1085,7 @@
     },
     {
       "path": "admin/mail.php",
-      "sha256": "86599b1221836688d66eae2e29fa3368a8d8e0c2179d1a657275d4e3d3c11e77"
+      "sha256": "c4d2f0634c237365e173b3c848618f74e2939119151a8c87e9307e7e7a1eb654"
     },
     {
       "path": "admin/media-edit.php",
@@ -1193,11 +1193,11 @@
     },
     {
       "path": "admin/registration.php",
-      "sha256": "3ec794956210472ed6939da86abecc0747e4b992a3d616284d474b47d98ab09f"
+      "sha256": "92b4cb7679076b5eb7486ba7f7f21eec7f44ed7d17b47af0151b7dc2a0a0a21d"
     },
     {
       "path": "admin/remote-posting.php",
-      "sha256": "a9a57c9df9e9b48b6fffc60669e75460bd31ab741360448cec879850505df23a"
+      "sha256": "0f1be0bf6f9c6d0e06b6a28495e456c871599ae6292fc2b6283fb53cba46fc36"
     },
     {
       "path": "admin/restore-revision.php",
@@ -1233,7 +1233,7 @@
     },
     {
       "path": "admin/settings-reading.php",
-      "sha256": "2bc9a2c9f9dd5496aab51e065033f846d9989065f194eb71ef9647e7d9abf558"
+      "sha256": "d0fd4c227f41619484a7f0bca601b22d95cde09182eaf0b79bcc11ca304ce823"
     },
     {
       "path": "admin/settings-writing.php",
@@ -1241,7 +1241,7 @@
     },
     {
       "path": "admin/settings.php",
-      "sha256": "9f2fa7217e51a1199db9c2b8330c7dff08245159551575cd94541d5045a09d77"
+      "sha256": "76484f52d1978547ede75c116049256c8e36e1cc186df93740bbd1b204da5baa"
     },
     {
       "path": "admin/share-target.php",
@@ -1305,19 +1305,19 @@
     },
     {
       "path": "admin/user-edit.php",
-      "sha256": "d4bdd0b312686a73a0f63ca7db216d22e4fa59f2ee8bf97fe189b8dc981c6670"
+      "sha256": "fc1d57d1e87ac9f43bc90dfdb2b336b3f024afd3dba668a58928377640e6e05b"
     },
     {
       "path": "admin/user-new.php",
-      "sha256": "5089d4831f6adfa0cdfafc06b7bf29b95f33795f705d2a3bdb7c0b4b0bb42614"
+      "sha256": "16104584d30cc5dddd3c175ba8416aafaf96d998da535af298de7c53bfc0197a"
     },
     {
       "path": "admin/user.php",
-      "sha256": "3f33d252846bb42e90fad1d683ffdd4c9f2bb85c1382230c86cf248fdfe3e692"
+      "sha256": "f91d717eb8652c1be83768e265b4e03a1f8ec6c3e0c82708d8f9c78ad57aa63b"
     },
     {
       "path": "admin/users.php",
-      "sha256": "f093f3449a919c1f0f6dc893b75143f45ae34ab97c8f6374644c2406fe2a885a"
+      "sha256": "e5b372b0d84631d8506d201fc58b06f75a14ed695b1d158c025202712984eae1"
     },
     {
       "path": "admin/welcome.php",
@@ -1505,7 +1505,7 @@
     },
     {
       "path": "docs/API.md",
-      "sha256": "ff73556bbda9afb7a8b595be32ab2bd8f533a2bd03f8dc811a330b521a0ba71d"
+      "sha256": "5398174b2bc96630ce3a37e7a8f05bf074975e630cfe19841ce2a132211a50d3"
     },
     {
       "path": "docs/ARCHITECTURE.md",
@@ -1517,7 +1517,7 @@
     },
     {
       "path": "docs/COMPATIBILITY.md",
-      "sha256": "b41dd3c5b5a2b53bda5dbc9fb37cfb67154bb3ec6b14294d91c3a31a27a05a3a"
+      "sha256": "e1ff85b191635ba70d800377033b824be4820258400a8a132362a1a9cd5e5459"
     },
     {
       "path": "docs/DECLARATIVE-LAYOUTS.md",
@@ -1533,7 +1533,7 @@
     },
     {
       "path": "docs/INSTALL.md",
-      "sha256": "26865699083850a7eb3e5ab3c4689cd622285d6ef867c5b2b2f89aa8c046e431"
+      "sha256": "914683dc196cb34cb6ade33f69a31ba4d95f76f47818a38f1354315fd5020f2a"
     },
     {
       "path": "docs/MARKDOWN.md",
@@ -1553,7 +1553,7 @@
     },
     {
       "path": "docs/REMOTE-POSTING.md",
-      "sha256": "ac85b497b6fe881aa342a1c0bcec9934ea354a8cc15c597b897a636c9259bcdd"
+      "sha256": "66d5761a8c30f026b5316f9a6ac8f7011d83cf76766fd16deea8238ccbb242e9"
     },
     {
       "path": "docs/SCHEDULED-TASKS.md",
@@ -1565,11 +1565,11 @@
     },
     {
       "path": "docs/UPGRADING.md",
-      "sha256": "62a6750ff2658268ce457e3433d911fb060ab05ec989362ab9efb2b7d8335d7f"
+      "sha256": "fde2da78e7e238b5f1e48fac0b9b81cd95d447d5837e8a35fed6374f1e54d2a4"
     },
     {
       "path": "docs/openapi/bonumark-stream-api.json",
-      "sha256": "de6c9c06989f18b7437d12ee5587d247ffb1b72a38cf16e0f7b02e57a3b15e5c"
+      "sha256": "11e5b1c45c2d11676375a8121855831cf9766d926d95be8f5b409c22bb0172aa"
     },
     {
       "path": "docs/releases/v0.8.1.md",
@@ -1578,6 +1578,10 @@
     {
       "path": "docs/releases/v0.8.10.md",
       "sha256": "1c52134faa14de888b6b7e2f108568883e00e256ee67fdcd566f86df51b988fc"
+    },
+    {
+      "path": "docs/releases/v0.8.11.md",
+      "sha256": "9e64fb0c51d4fa05d8d9cf871c8d9f6a4acd47020ca37c4d3a53dfa45c543a27"
     },
     {
       "path": "docs/releases/v0.8.2.md",
@@ -1621,7 +1625,7 @@
     },
     {
       "path": "install.php",
-      "sha256": "b9d29e6b6f1ba6755cfb2907a950b05c0581699740cfa9d6a07d496cde0c000c"
+      "sha256": "a06265d011c55bd50ef3a4174d3d7bfcdc2dd420d4b2d8b2e805efaa4594d380"
     },
     {
       "path": "manifest.php",
@@ -1681,7 +1685,7 @@
     },
     {
       "path": "sw.js",
-      "sha256": "0d0a1b42e18cdc6e70b8d66ab9df40ed51bd315b3271e1da73d07b04b95386ae"
+      "sha256": "ec05402eb225c6096885e0caa3d4917d35b8aa7757233b62404ffe3a0ba2eb97"
     }
   ]
 }

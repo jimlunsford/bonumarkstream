@@ -2,6 +2,12 @@
 
 Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up. The root [CHANGELOG.md](../CHANGELOG.md) lists the public releases.
 
+## 0.8.11 - Accounts and Sessions Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `b530cb58e7e8f05523647f2ef9a6d90b4dc85384` with Works 71 to 75; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
+
+Covers the work completed since v0.8.10. The site sends its own session cookie, with its own name and path, Secure on HTTPS, HttpOnly and SameSite=Lax, whatever PHP's session settings are, and a sign-in made before the upgrade stays signed in and moves to it at its next visit; both sign-in forms offer Sign out every other device; a password change, a reset, Sign out all other devices and a status change also end a waiting email change, a reset or an email change under way, and the session where PHP can't give it a new ID; a new mail server, From Email or Admin email, widening Remote Posting and a new API token ask for the current password; and System Check has new PHP sessions and PHP error messages rows. No database migration. Read the owner actions in the [v0.8.11 development build notes](../docs/releases/v0.8.11.md) before upgrading.
+
 ## 0.8.10 - ActivityPub Storage Limits Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `322f3b11d752724e4fd71392aa29120f595678de` with Works 69 and 70; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
