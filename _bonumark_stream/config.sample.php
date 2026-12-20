@@ -5,7 +5,7 @@
 // settings Admin manages; a site keeps those settings in its database, so
 // change them in Admin.
 return [
-    'version' => '0.8.10',
+    'version' => '0.8.11',
     'mail_sendmail_path' => '/usr/sbin/sendmail',
     // A random value of at least 64 characters. It salts the stored hashes
     // of addresses, browsers, like keys and API tokens, and protects the
