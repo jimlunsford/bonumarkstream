@@ -134,7 +134,7 @@ function bms_handle_account_route(): void
                 // pending, or inactive, the password is wrong, or there were
                 // too many attempts, and every attempt counts toward the
                 // sign-in throttle. Account state is never shown here.
-                if (bms_attempt_login((string)($_POST['username'] ?? ''), (string)($_POST['password'] ?? ''), !empty($_POST['remember_me']) && bms_remember_login_enabled())) {
+                if (bms_attempt_login((string)($_POST['username'] ?? ''), (string)($_POST['password'] ?? ''), !empty($_POST['remember_me']) && bms_remember_login_enabled(), !empty($_POST['sign_out_others']))) {
                     bms_redirect($returnTo !== '' ? $returnTo : bms_url_path('account.php'));
                 }
                 throw new RuntimeException(bms_sign_in_could_not_finish() ? bms_sign_in_again_message() : bms_public_sign_in_failure_message());

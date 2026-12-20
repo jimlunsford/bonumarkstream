@@ -322,6 +322,13 @@
       ]
     },
     {
+      "name": "Run sign-in signs out others HTTP regression test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
+      "run": [
+        "php scripts/sign-in-signs-out-others-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run verification resend meets a change HTTP regression test",
       "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 6},
       "run": [

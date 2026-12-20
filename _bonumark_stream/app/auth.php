@@ -773,7 +773,7 @@ function bms_login_url_for_request(): string
     return bms_admin_url('login.php?return_to=' . rawurlencode($returnTo));
 }
 
-function bms_attempt_login(string $username, string $password, bool $remember = false): bool
+function bms_attempt_login(string $username, string $password, bool $remember = false, bool $signOutOthers = false): bool
 {
     bms_require_installed();
 
@@ -793,7 +793,7 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
     $matches = bms_password_matches($password, $hash);
 
     if ($user && $matches) {
-        bms_rehash_password_at_sign_in((int)$user['id'], $password, $hash);
+        $hash = bms_rehash_password_at_sign_in((int)$user['id'], $password, $hash);
         // Signing in is what starts a session for a visitor without one.
         bms_start_secure_session();
         if (!bms_regenerate_session()) {
@@ -805,6 +805,25 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
             bms_sign_in_could_not_finish(true);
             bms_login_throttle_finish($throttle['id'], true);
             return false;
+        }
+        if ($signOutOthers) {
+            try {
+                $version = bms_sign_out_others_at_sign_in($user, $hash);
+            } catch (RuntimeException $e) {
+                if ($e->getMessage() !== bms_account_changed_meanwhile_message()) {
+                    throw $e;
+                }
+                // Another change to the account landed after its password
+                // was read: nothing is changed, and the browser signs in
+                // again.
+                bms_end_session_under_its_id();
+                bms_sign_in_could_not_finish(true);
+                bms_login_throttle_finish($throttle['id'], true);
+                return false;
+            }
+            if ($version !== null) {
+                $user['session_version'] = $version;
+            }
         }
         bms_bind_login_session($user);
         if ($remember) {
@@ -820,6 +839,50 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
 
     bms_login_throttle_finish($throttle['id'], false);
     return false;
+}
+
+/**
+ * The sign-in forms' choice to sign out every other device: every other
+ * session and remembered device of the account that signs in is signed
+ * out, its unused password reset links stop working and an email change
+ * waiting for confirmation is cancelled, as Sign out all other devices
+ * does, in the sign-in's own transaction, before this browser is signed
+ * in. It goes on only while $hash, the hash of the password that signed
+ * in, is still the account's, and the account is still active: a password
+ * change, a reset or a change of status that landed while the password was
+ * checked ends the sign-in. Sign out all other devices used elsewhere in
+ * the meantime does not: this sign-in signs that session out as well.
+ * Returns the new generation, or null before the session-binding migration
+ * has run, when there is none to move.
+ */
+function bms_sign_out_others_at_sign_in(array $user, string $hash): ?int
+{
+    $userId = (int)($user['id'] ?? 0);
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        // The account's row first, by its primary key, as every credential
+        // change takes it.
+        $stmt = $pdo->prepare('SELECT password_hash, status FROM ' . bms_table('users') . ' WHERE id = :id FOR UPDATE');
+        $stmt->execute(['id' => $userId]);
+        $row = $stmt->fetch();
+        if (!is_array($row) || (string)($row['status'] ?? '') !== 'active' || !hash_equals((string)($row['password_hash'] ?? ''), $hash)) {
+            throw new RuntimeException(bms_account_changed_meanwhile_message());
+        }
+        $version = bms_bump_user_session_version($userId);
+        bms_revoke_user_remember_tokens($userId);
+        bms_retire_password_reset_links($userId);
+        bms_cancel_pending_email_change($userId);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+    return $version;
 }
 
 /**
@@ -851,16 +914,20 @@ function bms_sign_in_again_message(): string
  * are, and a hash that cannot be stored is logged without stopping the
  * sign-in.
  */
-function bms_rehash_password_at_sign_in(int $userId, string $password, string $hash): void
+function bms_rehash_password_at_sign_in(int $userId, string $password, string $hash): string
 {
     if ($userId < 1 || $hash === '' || !password_needs_rehash($hash, PASSWORD_DEFAULT)) {
-        return;
+        return $hash;
     }
     try {
-        bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :new_hash WHERE id = :id AND password_hash = :old_hash')
-            ->execute(['new_hash' => password_hash($password, PASSWORD_DEFAULT), 'id' => $userId, 'old_hash' => $hash]);
+        $newHash = password_hash($password, PASSWORD_DEFAULT);
+        $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :new_hash WHERE id = :id AND password_hash = :old_hash');
+        $stmt->execute(['new_hash' => $newHash, 'id' => $userId, 'old_hash' => $hash]);
+        // The hash the account now holds for the password that signed in.
+        return $stmt->rowCount() === 1 ? $newHash : $hash;
     } catch (Throwable $e) {
         error_log('Bonumark Stream could not store a new hash of a password at sign-in: ' . $e->getMessage());
+        return $hash;
     }
 }
 

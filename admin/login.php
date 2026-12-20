@@ -16,9 +16,10 @@ $error = '';
 $username = (string)($_POST['username'] ?? '');
 $rememberAvailable = bms_remember_login_enabled();
 $remember = $rememberAvailable && !empty($_POST['remember_me']);
+$signOutOthers = !empty($_POST['sign_out_others']);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf('admin-login');
-    if (bms_attempt_login($username, $_POST['password'] ?? '', $remember)) {
+    if (bms_attempt_login($username, $_POST['password'] ?? '', $remember, $signOutOthers)) {
         bms_redirect($returnTo);
     }
     $error = bms_sign_in_could_not_finish() ? bms_sign_in_again_message() : 'That username and password did not work, or too many failed attempts were made.';
@@ -47,6 +48,11 @@ echo bms_sign_in_page_head('Bonumark Stream Login', bms_pwa_meta_tags(), '  <scr
       </label>
       <p class="field-help">Keeps this browser signed in for <?= htmlspecialchars((string)bms_remember_login_days(), ENT_QUOTES, 'UTF-8') ?> days after it was last used, unless you log out, change or reset your password, or sign out other devices.</p>
       <?php endif; ?>
+      <label class="checkbox-line" for="sign_out_others">
+        <input id="sign_out_others" type="checkbox" name="sign_out_others" value="1" aria-describedby="sign_out_others_help" <?= $signOutOthers ? 'checked' : '' ?>>
+        <span>Sign out every other device</span>
+      </label>
+      <p id="sign_out_others_help" class="field-help">Signs out every other browser and remembered device of this account as you sign in, and stops its unused password reset links.</p>
       <button type="submit">Log in</button>
       <p class="meta">The admin account is created during installation. There is no default password.</p>
       <p class="meta"><a href="<?= htmlspecialchars(bms_url_path('account.php?action=forgot'), ENT_QUOTES, 'UTF-8') ?>">Forgot your password?</a></p>

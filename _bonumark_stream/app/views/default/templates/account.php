@@ -589,6 +589,8 @@ $formatDate = static function ($value): string {
                 <label class="checkbox-line"><input type="checkbox" name="remember_me" value="1"> <span>Remember this device</span></label>
                 <p class="meta">Keeps this browser signed in for <?= $h((string)($data['remember_login_days'] ?? 30)) ?> days after it was last used, unless you log out, change or reset your password, or sign out other devices.</p>
               <?php endif; ?>
+              <label class="checkbox-line"><input type="checkbox" name="sign_out_others" value="1" aria-describedby="account_sign_out_others_help"> <span>Sign out every other device</span></label>
+              <p id="account_sign_out_others_help" class="meta">Signs out every other browser and remembered device of this account as you sign in, and stops its unused password reset links.</p>
               <button type="submit">Sign In</button>
               <p class="meta"><a href="<?= $h((string)($data['forgot_password_url'] ?? 'account.php?action=forgot')) ?>">Forgot your password?</a></p>
             </form>
