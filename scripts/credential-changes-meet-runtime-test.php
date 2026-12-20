@@ -27,6 +27,11 @@
  * session out from another browser, and lets it go. It resets nothing,
  * with or without the current password.
  *
+ * A reset of another account holds to that account as it stands once its
+ * row is locked: a case holds the owner's reset of the commenter after it
+ * reads the commenter, lets the commenter sign out every other device, and
+ * lets it go. The reset stores its password and signs the commenter out.
+ *
  * BMS_CREDENTIAL_CHANGES_MEET_TEST_SOURCE optionally selects the
  * application tree to test, for example a checkout of an earlier commit.
  * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
@@ -384,6 +389,27 @@ try {
             bts_check(cm_session_holds($site, $editor, $current === '' ? 'Enter your current password to reset your own password.' : CM_YOURS), 'It answers ' . ($current === '' ? 'that it needs the current password' : '"' . CM_YOURS . '"'));
             bts_check(!cm_signed_in($site, $editor) && cm_signed_in($site, $other), 'The editor\'s browser is signed out, and the other stays signed in');
         }
+    });
+
+    bts_section('The account editor\'s reset of the commenter, with the commenter\'s own Sign out all other devices done after it reads the commenter, stores its password', static function () use ($site, $ids, $hold, $held): void {
+        cm_reset($site);
+        $editor = bts_login($site);
+        $reader = bts_login($site, 'reader', BTS_OWNER_PASSWORD, ['path' => '/account.php']);
+        $password = '';
+        [$path, $form] = cm_form($site, $editor, 'editor-other', $ids, $password);
+        @unlink($held);
+        file_put_contents($hold, '');
+        $socket = cm_send($site, $path, $editor, $form, 'write');
+        $wasHeld = cm_wait(static fn(): bool => is_file($held));
+        $page = bts_request($site, '/account.php', $reader);
+        $done = bts_request($site, '/account.php', $reader, bts_form_fields($page['body'], 'name="action" value="sign_out_other_devices"'));
+        unlink($hold);
+        $answer = cm_answer($socket, $editor);
+        @unlink($held);
+        bts_check($wasHeld && str_contains($done['body'], 'Every other device is signed out'), 'The reset was held after it read the commenter, and the commenter signed out every other device');
+        bts_check($answer['status'] === 302 && !cm_session_holds($site, $editor, 'could not be updated') && cm_password_is($site, 'reader', $password), 'The reset says it is done and stores the commenter\'s new password (HTTP ' . $answer['status'] . ')');
+        bts_check(!str_contains(bts_request($site, '/account.php', $reader)['body'], 'value="sign_out_other_devices"'), 'The commenter\'s browser is signed out');
+        bts_check(cm_signed_in($site, $editor), 'The editor\'s browser stays signed in');
     });
 
     bts_section('Without another change, each change applies as before', static function () use ($site, $ids): void {

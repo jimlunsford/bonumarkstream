@@ -304,10 +304,14 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
+        $checked = bms_checked_generation($user);
         if (!$resettingOwnPassword && bms_users_has_column('session_version')) {
             // Another account's reset holds to this session's generation as
             // well: the two rows are locked in the order of their ids, and a
-            // change of yours that landed since ends the reset.
+            // change of yours that landed since ends the reset. The account
+            // it resets is held as it stands under the lock, so a change
+            // that account made since it was read is reset over, as a reset
+            // means to.
             $locked = $pdo->prepare('SELECT id, session_version FROM ' . bms_table('users') . ' WHERE id IN (:first, :second) ORDER BY id FOR UPDATE');
             $locked->execute(['first' => min($id, $currentId), 'second' => max($id, $currentId)]);
             $versions = [];
@@ -315,8 +319,9 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
                 $versions[(int)$row['id']] = max(1, (int)$row['session_version']);
             }
             bms_hold_to_checked_generation(($versions[$currentId] ?? null) === bms_user_session_version($current) ? 1 : 0);
+            $checked = $versions[$id] ?? $checked;
         }
-        $version = bms_store_user_password($id, $password, bms_checked_generation($user));
+        $version = bms_store_user_password($id, $password, $checked);
         $cookie = bms_remember_renew_devices($id);
         bms_retire_password_reset_links($id);
         bms_cancel_pending_email_change($id);
@@ -328,7 +333,8 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
             $pdo->rollBack();
         }
         if (!$resettingOwnPassword && $e instanceof BmsAccountChangedMeanwhile) {
-            // Another account's reset says so of that account.
+            // Only a change of yours ends another account's reset. It says
+            // so as the account editor's other answers do.
             throw new RuntimeException('The account could not be updated. Sign in again and retry.', 0, $e);
         }
         throw $e;
