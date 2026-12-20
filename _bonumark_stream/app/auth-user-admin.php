@@ -327,7 +327,7 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
         if ($startedTransaction && $pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        if (!$resettingOwnPassword && $e->getMessage() === bms_account_changed_meanwhile_message()) {
+        if (!$resettingOwnPassword && $e instanceof BmsAccountChangedMeanwhile) {
             // Another account's reset says so of that account.
             throw new RuntimeException('The account could not be updated. Sign in again and retry.', 0, $e);
         }

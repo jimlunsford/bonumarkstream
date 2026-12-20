@@ -407,6 +407,19 @@ function bms_account_changed_meanwhile_message(): string
 }
 
 /**
+ * Thrown when another change to the account landed after a credential
+ * change was checked, and before it was stored: the change ends, and
+ * answers bms_account_changed_meanwhile_message().
+ */
+final class BmsAccountChangedMeanwhile extends RuntimeException
+{
+    public function __construct()
+    {
+        parent::__construct(bms_account_changed_meanwhile_message());
+    }
+}
+
+/**
  * Go on with a credential change only when its write, held to the
  * generation the request was checked against (WHERE id = :id AND
  * session_version = :checked), changed the one row. Otherwise another
@@ -417,7 +430,7 @@ function bms_account_changed_meanwhile_message(): string
 function bms_hold_to_checked_generation(int $changedRows): void
 {
     if ($changedRows !== 1) {
-        throw new RuntimeException(bms_account_changed_meanwhile_message());
+        throw new BmsAccountChangedMeanwhile();
     }
 }
 
@@ -809,10 +822,7 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
         if ($signOutOthers) {
             try {
                 $version = bms_sign_out_others_at_sign_in($user, $hash);
-            } catch (RuntimeException $e) {
-                if ($e->getMessage() !== bms_account_changed_meanwhile_message()) {
-                    throw $e;
-                }
+            } catch (BmsAccountChangedMeanwhile $e) {
                 // Another change to the account landed after its password
                 // was read: nothing is changed, and the browser signs in
                 // again.
@@ -867,7 +877,7 @@ function bms_sign_out_others_at_sign_in(array $user, string $hash): ?int
         $stmt->execute(['id' => $userId]);
         $row = $stmt->fetch();
         if (!is_array($row) || (string)($row['status'] ?? '') !== 'active' || !hash_equals((string)($row['password_hash'] ?? ''), $hash)) {
-            throw new RuntimeException(bms_account_changed_meanwhile_message());
+            throw new BmsAccountChangedMeanwhile();
         }
         $version = bms_bump_user_session_version($userId);
         bms_revoke_user_remember_tokens($userId);
