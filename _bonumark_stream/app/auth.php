@@ -371,18 +371,64 @@ function bms_current_user(): array
  * under the old generation is rejected on its next request. Returns the new
  * value, or null when the database has not been migrated yet.
  */
-function bms_bump_user_session_version(int $userId): ?int
+function bms_bump_user_session_version(int $userId, ?int $checkedVersion = null): ?int
 {
     if ($userId < 1 || !bms_users_has_column('session_version')) {
         return null;
     }
     $pdo = bms_db();
-    $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET session_version = session_version + 1 WHERE id = :id');
-    $stmt->execute(['id' => $userId]);
+    // A change this session asked for moves the account on only from the
+    // generation the request was checked against: when another change has
+    // moved it since, nothing changes (bms_hold_to_checked_generation()).
+    $sql = 'UPDATE ' . bms_table('users') . ' SET session_version = session_version + 1 WHERE id = :id';
+    $params = ['id' => $userId];
+    if ($checkedVersion !== null) {
+        $sql .= ' AND session_version = :checked_version';
+        $params['checked_version'] = $checkedVersion;
+    }
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    if ($checkedVersion !== null) {
+        bms_hold_to_checked_generation($stmt->rowCount());
+    }
     $stmt = $pdo->prepare('SELECT session_version FROM ' . bms_table('users') . ' WHERE id = :id LIMIT 1');
     $stmt->execute(['id' => $userId]);
     $version = $stmt->fetchColumn();
     return $version === false ? null : max(1, (int)$version);
+}
+
+/**
+ * What a credential change answers when another change to the account
+ * landed after this request was checked, and before it was stored.
+ */
+function bms_account_changed_meanwhile_message(): string
+{
+    return 'Your account could not be updated. Sign in again and retry.';
+}
+
+/**
+ * Go on with a credential change only when its write, held to the
+ * generation the request was checked against (WHERE id = :id AND
+ * session_version = :checked), changed the one row. Otherwise another
+ * change came first: the change ends, its transaction rolls back, and it
+ * asks to sign in again. So when two changes to an account meet, the one
+ * that started first applies.
+ */
+function bms_hold_to_checked_generation(int $changedRows): void
+{
+    if ($changedRows !== 1) {
+        throw new RuntimeException(bms_account_changed_meanwhile_message());
+    }
+}
+
+/**
+ * The generation a credential change is checked against: the account's as
+ * this request read it, or null before the session-binding migration has
+ * run, when a change holds to none.
+ */
+function bms_checked_generation(array $user): ?int
+{
+    return bms_users_has_column('session_version') ? bms_user_session_version($user) : null;
 }
 
 /**
@@ -448,7 +494,8 @@ function bms_sign_out_other_devices(): void
     try {
         // The account row first, as every credential change does: a sign-in
         // that would remember a device waits for it (bms_create_remember_token()).
-        $version = bms_bump_user_session_version($userId);
+        // It moves on only from the generation this session was read on.
+        $version = bms_bump_user_session_version($userId, bms_checked_generation($user));
         $cookie = bms_remember_renew_devices($userId);
         bms_retire_password_reset_links($userId);
         bms_cancel_pending_email_change($userId);

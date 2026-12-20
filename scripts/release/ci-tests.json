@@ -322,6 +322,13 @@
       ]
     },
     {
+      "name": "Run credential changes meet HTTP regression test",
+      "seconds": {"php81-mysql": 12, "php81-mariadb": 11, "php83-mysql": 12, "php83-mariadb": 11, "php84-mariadb": 14, "php85-mysql": 15},
+      "run": [
+        "php scripts/credential-changes-meet-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run session new ID HTTP regression test",
       "seconds": {"php81-mysql": 14, "php81-mariadb": 12, "php83-mysql": 14, "php83-mariadb": 12, "php84-mariadb": 15, "php85-mysql": 17},
       "env": {
