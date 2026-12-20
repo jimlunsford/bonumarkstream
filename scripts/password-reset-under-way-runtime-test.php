@@ -13,8 +13,8 @@
  * and the account's status. The owner's own reset ends the same way. A
  * reset that no remedy meets stores its password as before.
  *
- * Each case holds the reset's request right before it writes the password,
- * with a prepend file that wraps the site's database statements, while the
+ * Each case holds the reset's request right before it takes the account's
+ * row to write the password, with a prepend file that wraps the site's database statements, while the
  * test makes the remedy from another browser and waits for its answer; then
  * it lets the request go. So each case runs the same way every time, with
  * no timing.
@@ -37,8 +37,10 @@ bts_require_database();
 $source = rtrim((string)getenv('BMS_PASSWORD_RESET_UNDER_WAY_TEST_SOURCE') ?: dirname(__DIR__), '/');
 const PRU_REFUSED = 'Password reset link is invalid or expired.';
 const PRU_DONE = 'Password updated. You can sign in now.';
-// The statement each case holds: the reset's write of the password.
-const PRU_WRITE = '/^UPDATE \S+users SET password_hash = :password_hash/';
+// The statement each case holds: the first of the reset's write, which
+// takes the account's row, or the write of the password itself where the
+// reset takes the row with it.
+const PRU_WRITE = '/^(SELECT status FROM \S+users WHERE id = :id FOR UPDATE|UPDATE \S+users SET password_hash = :password_hash)/';
 
 $work = bts_temp_dir('password-reset-under-way');
 $hold = $work . '/hold';

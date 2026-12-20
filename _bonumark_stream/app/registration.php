@@ -712,20 +712,32 @@ function bms_account_request_email_change(int $userId, string $newEmail, ?int $s
     }
 
     $token = bin2hex(random_bytes(32));
-    $params = [
-        'pending_email' => $newEmail,
-        'hash' => bms_registration_token_hash($token),
-        'id' => $userId,
-    ];
-    $versionSql = '';
-    if ($sessionVersion !== null && bms_users_has_column('session_version')) {
-        $versionSql = ' AND session_version = :session_version';
-        $params['session_version'] = $sessionVersion;
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        // The account's row first, by its id, as a change of its status
+        // takes it; then, while it is held, the account must still be
+        // active and on the generation the request was checked against.
+        $holdsVersion = $sessionVersion !== null && bms_users_has_column('session_version');
+        $account = $pdo->prepare('SELECT status' . ($holdsVersion ? ', session_version' : '') . ' FROM ' . bms_table('users') . ' WHERE id = :id FOR UPDATE');
+        $account->execute(['id' => $userId]);
+        $row = $account->fetch();
+        if (!is_array($row) || (string)$row['status'] !== 'active' || ($holdsVersion && (int)$row['session_version'] !== $sessionVersion)) {
+            throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
+        }
+        $pdo->prepare('UPDATE ' . bms_table('users') . ' SET pending_email = :pending_email, pending_email_token_hash = :hash, pending_email_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id')
+            ->execute(['pending_email' => $newEmail, 'hash' => bms_registration_token_hash($token), 'id' => $userId]);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
     }
-    $stmt = bms_db()->prepare("UPDATE " . bms_table('users') . " SET pending_email = :pending_email, pending_email_token_hash = :hash, pending_email_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id AND status = 'active'" . $versionSql);
-    $stmt->execute($params);
     $user = bms_find_user_by_id_any($userId);
-    if (!$user || $stmt->rowCount() < 1) {
+    if (!$user) {
         throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
     }
 
@@ -859,18 +871,33 @@ function bms_account_confirm_email_change(string $token): array
         throw new RuntimeException(bms_email_in_use_message());
     }
 
-    $update = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET email = :email, email_normalized = :email_normalized, email_verified_at = NOW(), pending_email = NULL, pending_email_token_hash = NULL, pending_email_expires_at = NULL, updated_at = NOW() WHERE id = :id AND pending_email_token_hash = :hash');
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
-        $update->execute(['email' => $newEmail, 'email_normalized' => $newEmail, 'id' => $userId, 'hash' => $hash]);
-    } catch (PDOException $e) {
-        if (bms_is_duplicate_email_claim_error($e)) {
+        // The account's row first, by its id, as a change of its status
+        // takes it; then, while it is held, the account must still be
+        // active, and the link still the one waiting for this address.
+        $account = $pdo->prepare('SELECT status, pending_email, pending_email_token_hash, pending_email_expires_at >= NOW() AS waiting FROM ' . bms_table('users') . ' WHERE id = :id FOR UPDATE');
+        $account->execute(['id' => $userId]);
+        $row = $account->fetch();
+        if (!is_array($row) || (string)$row['status'] !== 'active' || !hash_equals($hash, (string)($row['pending_email_token_hash'] ?? ''))
+            || (int)($row['waiting'] ?? 0) !== 1 || bms_normalize_email((string)($row['pending_email'] ?? '')) !== $newEmail) {
+            throw new RuntimeException('Email confirmation link is invalid or expired.');
+        }
+        $update = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET email = :email, email_normalized = :email_normalized, email_verified_at = NOW(), pending_email = NULL, pending_email_token_hash = NULL, pending_email_expires_at = NULL, updated_at = NOW() WHERE id = :id');
+        $update->execute(['email' => $newEmail, 'email_normalized' => $newEmail, 'id' => $userId]);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($e instanceof PDOException && bms_is_duplicate_email_claim_error($e)) {
             $clearPending();
             throw new RuntimeException(bms_email_in_use_message());
         }
         throw $e;
-    }
-    if ($update->rowCount() < 1) {
-        throw new RuntimeException('Email confirmation link is invalid or expired.');
     }
     // A reset link sent to the earlier address stops working.
     bms_retire_password_reset_links($userId);

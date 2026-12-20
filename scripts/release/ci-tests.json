@@ -386,6 +386,13 @@
       ]
     },
     {
+      "name": "Run status change meets reset HTTP regression test",
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 9, "php85-mysql": 10},
+      "run": [
+        "php scripts/status-change-meets-reset-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run signed-in session binding HTTP regression test",
       "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 10, "php85-mysql": 11},
       "run": [

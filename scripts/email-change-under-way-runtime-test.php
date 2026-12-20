@@ -12,8 +12,8 @@
  * account editor (Admin → Users). A change that no remedy meets is stored
  * as before.
  *
- * Each case holds the change's request right before its write, with a
- * prepend file that wraps the site's database statements, while the test
+ * Each case holds the change's request right before its write, or the
+ * statement that takes the account's row for it, with a prepend file that wraps the site's database statements, while the test
  * makes the remedy from another browser and waits for its answer; then it
  * lets the request go. So each case runs the same way every time, with no
  * timing.
@@ -36,8 +36,9 @@ bts_require_database();
 $source = rtrim((string)getenv('BMS_EMAIL_CHANGE_UNDER_WAY_TEST_SOURCE') ?: dirname(__DIR__), '/');
 const ECU_REFUSED = 'Your account could not be updated. Sign in again and retry.';
 // The statements each case holds: the stored change of address on Account,
-// the removal of the address there, and the account editor's update.
-const ECU_STORE_CHANGE = '/^UPDATE \S+users SET pending_email = :pending_email/';
+// from the statement that takes the account's row for it where there is
+// one, the removal of the address there, and the account editor's update.
+const ECU_STORE_CHANGE = '/^(SELECT status, session_version FROM \S+users WHERE id = :id FOR UPDATE|UPDATE \S+users SET pending_email = :pending_email)/';
 const ECU_REMOVE_ADDRESS = "/^UPDATE \\S+users SET username = :username, email = ''/";
 const ECU_EDITOR_UPDATE = '/^UPDATE \S+users SET username = :username, display_name = :display_name, email = :email/';
 
