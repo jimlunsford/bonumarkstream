@@ -231,13 +231,25 @@ function bms_registration_find_user_by_verification_token(string $token): ?array
     return is_array($user) ? $user : null;
 }
 
-function bms_registration_store_verification_token(int $userId, string $token): void
+/**
+ * Store an account's verification link. With $mailedTo, the address a
+ * resend mailed it to, it is stored only while the account is still the
+ * one it was mailed for: waiting for verification, its address not yet
+ * verified and still $mailedTo. A deactivation or a change of address that
+ * landed while the email was sent keeps the link from coming back.
+ */
+function bms_registration_store_verification_token(int $userId, string $token, ?string $mailedTo = null): void
 {
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET verification_token_hash = :hash, verification_token_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id');
-    $stmt->execute([
+    $sql = 'UPDATE ' . bms_table('users') . ' SET verification_token_hash = :hash, verification_token_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id';
+    $params = [
         'hash' => bms_registration_token_hash($token),
         'id' => $userId,
-    ]);
+    ];
+    if ($mailedTo !== null) {
+        $sql .= " AND status = 'pending' AND email_verified_at IS NULL AND email = :mailed_to";
+        $params['mailed_to'] = $mailedTo;
+    }
+    bms_db()->prepare($sql)->execute($params);
 }
 
 function bms_registration_verify_token(string $token): array
@@ -588,7 +600,8 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
             // The new link is stored once its email is sent, so a send that
             // fails leaves the link already sent working. A failed send is
             // logged and gets the usual answer, as a password reset request
-            // does.
+            // does. It is stored only while the account is still the one it
+            // was mailed for (bms_registration_store_verification_token()).
             $token = bms_registration_verification_token();
             try {
                 bms_registration_send_verification_email($user, $token);
@@ -598,7 +611,7 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
                 $sent = false;
             }
             if ($sent) {
-                bms_registration_store_verification_token((int)$user['id'], $token);
+                bms_registration_store_verification_token((int)$user['id'], $token, (string)($user['email'] ?? ''));
             }
         }
     }
