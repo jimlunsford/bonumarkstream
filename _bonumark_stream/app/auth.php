@@ -371,14 +371,26 @@ function bms_current_user(): array
  * under the old generation is rejected on its next request. Returns the new
  * value, or null when the database has not been migrated yet.
  */
-function bms_bump_user_session_version(int $userId): ?int
+function bms_bump_user_session_version(int $userId, ?int $checkedVersion = null): ?int
 {
     if ($userId < 1 || !bms_users_has_column('session_version')) {
         return null;
     }
     $pdo = bms_db();
-    $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET session_version = session_version + 1 WHERE id = :id');
-    $stmt->execute(['id' => $userId]);
+    // A change this session asked for moves the account on only from the
+    // generation the request was checked against: when another change has
+    // moved it since, nothing changes (bms_hold_to_checked_generation()).
+    $sql = 'UPDATE ' . bms_table('users') . ' SET session_version = session_version + 1 WHERE id = :id';
+    $params = ['id' => $userId];
+    if ($checkedVersion !== null) {
+        $sql .= ' AND session_version = :checked_version';
+        $params['checked_version'] = $checkedVersion;
+    }
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    if ($checkedVersion !== null) {
+        bms_hold_to_checked_generation($stmt->rowCount());
+    }
     $stmt = $pdo->prepare('SELECT session_version FROM ' . bms_table('users') . ' WHERE id = :id LIMIT 1');
     $stmt->execute(['id' => $userId]);
     $version = $stmt->fetchColumn();
@@ -386,19 +398,90 @@ function bms_bump_user_session_version(int $userId): ?int
 }
 
 /**
+ * What a credential change answers when another change to the account
+ * landed after this request was checked, and before it was stored.
+ */
+function bms_account_changed_meanwhile_message(): string
+{
+    return 'Your account could not be updated. Sign in again and retry.';
+}
+
+/**
+ * Thrown when another change to the account landed after a credential
+ * change was checked, and before it was stored: the change ends, and
+ * answers bms_account_changed_meanwhile_message().
+ */
+final class BmsAccountChangedMeanwhile extends RuntimeException
+{
+    public function __construct()
+    {
+        parent::__construct(bms_account_changed_meanwhile_message());
+    }
+}
+
+/**
+ * Go on with a credential change only when its write, held to the
+ * generation the request was checked against (WHERE id = :id AND
+ * session_version = :checked), changed the one row. Otherwise another
+ * change came first: the change ends, its transaction rolls back, and it
+ * asks to sign in again. So when two changes to an account meet, the one
+ * that started first applies.
+ */
+function bms_hold_to_checked_generation(int $changedRows): void
+{
+    if ($changedRows !== 1) {
+        throw new BmsAccountChangedMeanwhile();
+    }
+}
+
+/**
+ * The generation a credential change is checked against: the account's as
+ * this request read it, or null before the session-binding migration has
+ * run, when a change holds to none.
+ */
+function bms_checked_generation(array $user): ?int
+{
+    return bms_users_has_column('session_version') ? bms_user_session_version($user) : null;
+}
+
+/**
  * Keep the session that made a credential change signed in under the new
  * generation. Its session ID and its form token are replaced, so an older
  * copy of this session's cookie is signed out as well, and a form shown
- * before the change is refused.
+ * before the change is refused. Where PHP can't give the session a new ID,
+ * as after output, the change stands and the session ends instead
+ * (bms_end_session_under_its_id()): this browser signs in again.
  */
 function bms_rebind_current_session(int $userId, ?int $version): void
 {
     if ($version === null || empty($_SESSION['bms_logged_in']) || (int)($_SESSION['bms_user_id'] ?? 0) !== $userId) {
         return;
     }
-    bms_regenerate_session();
+    if (!bms_regenerate_session()) {
+        bms_end_session_under_its_id();
+        return;
+    }
     $_SESSION['bms_session_version'] = $version;
     bms_renew_csrf_token();
+}
+
+/**
+ * End the active session where PHP could not give it a new ID, as after
+ * output, so it keeps nothing under the ID it had: a sign-in, a remembered
+ * device's return and a credential change call it in place of keeping the
+ * session. What belongs to the session alone is cleared, the session is
+ * destroyed, and its cookie is removed where headers can still be sent.
+ * Every copy of its cookie, and an ID this browser was given by someone
+ * else, then names no session, and the browser signs in again.
+ */
+function bms_end_session_under_its_id(): void
+{
+    bms_clear_session_work();
+    $_SESSION = [];
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_destroy();
+    }
+    bms_remove_session_cookie();
 }
 
 /**
@@ -424,7 +507,8 @@ function bms_sign_out_other_devices(): void
     try {
         // The account row first, as every credential change does: a sign-in
         // that would remember a device waits for it (bms_create_remember_token()).
-        $version = bms_bump_user_session_version($userId);
+        // It moves on only from the generation this session was read on.
+        $version = bms_bump_user_session_version($userId, bms_checked_generation($user));
         $cookie = bms_remember_renew_devices($userId);
         bms_retire_password_reset_links($userId);
         bms_cancel_pending_email_change($userId);
@@ -702,7 +786,7 @@ function bms_login_url_for_request(): string
     return bms_admin_url('login.php?return_to=' . rawurlencode($returnTo));
 }
 
-function bms_attempt_login(string $username, string $password, bool $remember = false): bool
+function bms_attempt_login(string $username, string $password, bool $remember = false, bool $signOutOthers = false): bool
 {
     bms_require_installed();
 
@@ -722,10 +806,35 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
     $matches = bms_password_matches($password, $hash);
 
     if ($user && $matches) {
-        bms_rehash_password_at_sign_in((int)$user['id'], $password, $hash);
+        $hash = bms_rehash_password_at_sign_in((int)$user['id'], $password, $hash);
         // Signing in is what starts a session for a visitor without one.
         bms_start_secure_session();
-        bms_regenerate_session();
+        if (!bms_regenerate_session()) {
+            // PHP couldn't give the session a new ID, as after output: the
+            // sign-in keeps nothing under the ID the browser had, and the
+            // browser signs in again. The password matched, so the attempt
+            // isn't counted as a failure.
+            bms_end_session_under_its_id();
+            bms_sign_in_could_not_finish(true);
+            bms_login_throttle_finish($throttle['id'], true);
+            return false;
+        }
+        if ($signOutOthers) {
+            try {
+                $version = bms_sign_out_others_at_sign_in($user, $hash);
+            } catch (BmsAccountChangedMeanwhile $e) {
+                // Another change to the account landed after its password
+                // was read: nothing is changed, and the browser signs in
+                // again.
+                bms_end_session_under_its_id();
+                bms_sign_in_could_not_finish(true);
+                bms_login_throttle_finish($throttle['id'], true);
+                return false;
+            }
+            if ($version !== null) {
+                $user['session_version'] = $version;
+            }
+        }
         bms_bind_login_session($user);
         if ($remember) {
             // Stored only while the account is still on the generation of
@@ -743,6 +852,71 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
 }
 
 /**
+ * The sign-in forms' choice to sign out every other device: every other
+ * session and remembered device of the account that signs in is signed
+ * out, its unused password reset links stop working and an email change
+ * waiting for confirmation is cancelled, as Sign out all other devices
+ * does, in the sign-in's own transaction, before this browser is signed
+ * in. It goes on only while $hash, the hash of the password that signed
+ * in, is still the account's, and the account is still active: a password
+ * change, a reset or a change of status that landed while the password was
+ * checked ends the sign-in. Sign out all other devices used elsewhere in
+ * the meantime does not: this sign-in signs that session out as well.
+ * Returns the new generation, or null before the session-binding migration
+ * has run, when there is none to move.
+ */
+function bms_sign_out_others_at_sign_in(array $user, string $hash): ?int
+{
+    $userId = (int)($user['id'] ?? 0);
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        // The account's row first, by its primary key, as every credential
+        // change takes it.
+        $stmt = $pdo->prepare('SELECT password_hash, status FROM ' . bms_table('users') . ' WHERE id = :id FOR UPDATE');
+        $stmt->execute(['id' => $userId]);
+        $row = $stmt->fetch();
+        if (!is_array($row) || (string)($row['status'] ?? '') !== 'active' || !hash_equals((string)($row['password_hash'] ?? ''), $hash)) {
+            throw new BmsAccountChangedMeanwhile();
+        }
+        $version = bms_bump_user_session_version($userId);
+        bms_revoke_user_remember_tokens($userId);
+        bms_retire_password_reset_links($userId);
+        bms_cancel_pending_email_change($userId);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+    return $version;
+}
+
+/**
+ * Whether this request's sign-in matched its password but could not finish,
+ * because PHP could not give the session a new ID, as after output
+ * (bms_attempt_login()). The sign-in forms then ask to sign in again,
+ * rather than saying the password did not match. $set records it.
+ */
+function bms_sign_in_could_not_finish(?bool $set = null): bool
+{
+    static $couldNotFinish = false;
+    if ($set !== null) {
+        $couldNotFinish = $set;
+    }
+    return $couldNotFinish;
+}
+
+/** What the sign-in forms say when a sign-in could not finish (bms_sign_in_could_not_finish()). */
+function bms_sign_in_again_message(): string
+{
+    return 'Signing in could not be finished on this page. Sign in again.';
+}
+
+/**
  * After a password signs in, store a new hash of it when PHP's default would
  * make a different one, such as after PHP 8.4 raised bcrypt's cost from 10
  * to 12. Only the hash that just matched is replaced. The password is the
@@ -750,16 +924,20 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
  * are, and a hash that cannot be stored is logged without stopping the
  * sign-in.
  */
-function bms_rehash_password_at_sign_in(int $userId, string $password, string $hash): void
+function bms_rehash_password_at_sign_in(int $userId, string $password, string $hash): string
 {
     if ($userId < 1 || $hash === '' || !password_needs_rehash($hash, PASSWORD_DEFAULT)) {
-        return;
+        return $hash;
     }
     try {
-        bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :new_hash WHERE id = :id AND password_hash = :old_hash')
-            ->execute(['new_hash' => password_hash($password, PASSWORD_DEFAULT), 'id' => $userId, 'old_hash' => $hash]);
+        $newHash = password_hash($password, PASSWORD_DEFAULT);
+        $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :new_hash WHERE id = :id AND password_hash = :old_hash');
+        $stmt->execute(['new_hash' => $newHash, 'id' => $userId, 'old_hash' => $hash]);
+        // The hash the account now holds for the password that signed in.
+        return $stmt->rowCount() === 1 ? $newHash : $hash;
     } catch (Throwable $e) {
         error_log('Bonumark Stream could not store a new hash of a password at sign-in: ' . $e->getMessage());
+        return $hash;
     }
 }
 

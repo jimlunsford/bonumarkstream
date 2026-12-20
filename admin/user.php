@@ -8,11 +8,11 @@ $user = bms_current_user();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
-    $action = (string)($_POST['action'] ?? '');
+    $action = bms_request_text($_POST, 'action');
 
     try {
         if ($action === 'account_details') {
-            $result = bms_update_current_user_account((string)($_POST['username'] ?? ''), (string)($_POST['email'] ?? ''), (string)($_POST['current_password'] ?? ''));
+            $result = bms_update_current_user_account(bms_request_text($_POST, 'username'), bms_request_text($_POST, 'email'), bms_request_text($_POST, 'current_password'));
             $emailChange = (string)($result['email_change'] ?? 'none');
             if ($emailChange === 'pending') {
                 bms_flash('Account details updated. Open the link sent to ' . (string)$result['pending_email'] . ' to confirm the new email address. Until then the account keeps its current address.', 'success');
@@ -26,9 +26,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($action === 'password') {
             bms_update_current_user_password(
-                (string)($_POST['current_password'] ?? ''),
-                (string)($_POST['new_password'] ?? ''),
-                (string)($_POST['confirm_password'] ?? '')
+                bms_request_text($_POST, 'current_password'),
+                bms_request_text($_POST, 'new_password'),
+                bms_request_text($_POST, 'confirm_password')
             );
             bms_flash('Password updated. Every other device is signed out; this browser stays signed in.', 'success');
             bms_redirect(bms_admin_url('user.php'));

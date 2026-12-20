@@ -35,7 +35,7 @@ function bms_csrf_token(): string
  */
 function bms_verify_csrf(string $form = ''): void
 {
-    $token = (string)($_POST['csrf_token'] ?? '');
+    $token = bms_request_text($_POST, 'csrf_token');
     $sessionToken = session_status() === PHP_SESSION_ACTIVE ? (string)($_SESSION['csrf_token'] ?? '') : '';
     if ($token !== '' && $sessionToken !== '' && hash_equals($sessionToken, $token)) {
         return;

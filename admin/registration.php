@@ -6,10 +6,10 @@ bms_require_capability('manage_settings');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
-    $action = (string)($_POST['action'] ?? 'save_settings');
+    $action = bms_request_text($_POST, 'action', 'save_settings');
     try {
         if ($action === 'save_settings') {
-            $mode = (string)($_POST['registration_mode'] ?? 'disabled');
+            $mode = bms_request_text($_POST, 'registration_mode', 'disabled');
             if (!array_key_exists($mode, bms_registration_modes())) {
                 $mode = 'disabled';
             }
@@ -32,18 +32,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($action === 'create_invite') {
-            $maxUses = (int)($_POST['max_uses'] ?? 1);
+            $maxUses = (int)bms_request_text($_POST, 'max_uses', '1');
             $invite = bms_registration_create_invite(
-                (string)($_POST['label'] ?? ''),
+                bms_request_text($_POST, 'label'),
                 $maxUses,
-                (string)($_POST['expires_at'] ?? '')
+                bms_request_text($_POST, 'expires_at')
             );
             bms_flash('Invite code created: ' . (string)($invite['code'] ?? '') . ' Copy it now. Bonumark only stores a protected hash.', 'success');
             bms_redirect(bms_admin_url('registration.php'));
         }
 
         if ($action === 'revoke_invite') {
-            bms_registration_revoke_invite((int)($_POST['invite_id'] ?? 0));
+            bms_registration_revoke_invite((int)bms_request_text($_POST, 'invite_id', '0'));
             bms_flash('Invite code revoked.', 'success');
             bms_redirect(bms_admin_url('registration.php'));
         }
@@ -84,7 +84,7 @@ foreach ($invites as $inviteRow) {
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['revoke_invite'])) {
     $selectedInvite = null;
     foreach ($invites as $candidate) {
-        if ((int)$candidate['id'] === (int)$_GET['revoke_invite'] && (string)$candidate['status'] === 'active') {
+        if ((int)$candidate['id'] === (int)bms_request_text($_GET, 'revoke_invite') && (string)$candidate['status'] === 'active') {
             $selectedInvite = $candidate;
             break;
         }

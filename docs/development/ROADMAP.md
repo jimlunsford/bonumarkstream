@@ -28,14 +28,14 @@ As of 2026-12-19:
 - **Latest delivered build:** v0.8.10 (`a226a72`), a development build, delivered 2026-12-18. Not a public release. It packages Works 69 and 70.
 - **`main`:** `VERSION` reads 0.8.10.
 - **Next build number:** 0.8.11.
-- **Active Work:** none. Works 71, 72, 73 and 74 made the fixes for the first area, Accounts and Sessions; Work 74 made the fixes its first recheck called for. Next: that area's second recheck, by a fresh review, until it comes back clean. When to build 0.8.11, and a public release, are the owner's call.
+- **Active Work:** none. Works 71 to 75 made the fixes for the first area, Accounts and Sessions; Works 74 and 75 made the fixes its first and second rechecks called for. Next: that area's third recheck, by a fresh review. When to build 0.8.11, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
 **Version:** 0.8.11, not built yet. When to build it is the owner's call. v0.8.10 was delivered as a development build on 2026-12-18 (see [`BUILDS.json`](../../BUILDS.json)); whether a build becomes a public release is the owner's decision.
 
-**Scope:** Works 71, 72, 73 and 74, merged since v0.8.10 (see Done Since v0.8.10).
+**Scope:** Works 71 to 75, merged since v0.8.10 (see Done Since v0.8.10).
 
 ### Done Since v0.8.10
 
@@ -43,6 +43,7 @@ These ship in v0.8.11.
 
 | Work | PR | What |
 |---|---|---|
+| 75 | [#130](https://github.com/jimlunsford/bonumarkstream/pull/130) | Accounts and Sessions, its fifth fixes: where PHP can't give a session a new ID, as once a page has begun its output, a sign-in, a remembered device's return, a password change and Sign out all other devices keep nothing under the ID the browser had, and the browser signs in again; when two changes to an account's password or devices meet, the first to be stored applies, and the other asks to sign in again; a resent verification link is kept only while its account is still the one it was mailed to; both sign-in forms offer Sign out every other device, off by default; the sign-in, account and Admin account pages read their fields only as text; a status change and a reset or an email change wait for each other; an email change stops the account's reset links before its mail goes out, and again as it is confirmed; the docs say the site takes any session another Bonumark Stream site made in a shared session folder, without that site's sign-in. |
 | 74 | [#129](https://github.com/jimlunsford/bonumarkstream/pull/129) | Accounts and Sessions, its fourth fixes: signing in, a remembered device's return, every page and the installer work where the host turns PHP's `session.upload_progress.enabled` on, and System Check's PHP sessions row and the installer warn while it is on; the site resumes only a session it made itself, whatever PHP's `session.use_strict_mode` is; a sign-in kept from before the upgrade gets a new session ID at its next visit and stays signed in; the install guide says PHP's upload progress writes session files the site never uses, and advises turning it off; the site reads its session and remembered-device cookies only as text, and System Check's new PHP error messages row warns while PHP's `display_errors` is on; a password reset stops as soon as a remedy is used, even while its form is being sent, and a reset that can't store its password says so. |
 | 73 | [#128](https://github.com/jimlunsford/bonumarkstream/pull/128) | Accounts and Sessions, its third fixes: the site sends its session cookie itself, in place of PHP's, with its own name and path, Secure on HTTPS, HttpOnly and SameSite=Lax, whatever PHP's session cookie settings are and whether the host locks them; a session whose cookie the site didn't send, or sent with other settings, gets the site's cookie the next time its browser visits; signing out removes the cookie by the same name and path; System Check's PHP sessions row says when the host locks a session cookie setting; saving a new From Email in Admin → Mail, or a new Admin email in Admin → General, asks for the owner's current password. |
 | 72 | [#127](https://github.com/jimlunsford/bonumarkstream/pull/127) | Accounts and Sessions, its second fixes: with PHP's `session.auto_start` on, the site ends the session PHP starts before the site runs without saving it, takes back its cookie and cache headers, and uses its own session, with its own cookie settings, only when a request needs one, and System Check warns while it is on; creating a Remote API token, turning on the Remote API, direct publishing or remote image uploads, turning off publish confirmation, and saving a new transport, host, port, encryption or username in Admin → Mail ask for the owner's current password; an email change, a removal of the address and the owner's change of their own address in the account editor are not stored when a password change, a reset, Sign out all other devices or a status change lands while they are checked; the docs say to check the tokens and the mail settings after a password change or Sign out all other devices. |
@@ -133,7 +134,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 6. **The build, 0.8.9.** Done: delivered on 2026-12-17 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 7. **The backlog decided for 0.8.10.** Done, in Works 69 and 70.
 8. **The build, 0.8.10.** Done: delivered on 2026-12-18 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
-9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first: reviewed, and its fixes made in Works 71, 72 and 73; its check again is next.
+9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first: reviewed, and its fixes made in Works 71 to 75, Works 74 and 75 after its first and second rechecks; its third recheck is next.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 

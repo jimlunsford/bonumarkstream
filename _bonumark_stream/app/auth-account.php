@@ -268,7 +268,9 @@ function bms_update_current_user_password(string $currentPassword, string $newPa
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
-        $version = bms_store_user_password($currentId, $newPassword);
+        // Stored only while the account is still on the generation this
+        // request was read on.
+        $version = bms_store_user_password($currentId, $newPassword, bms_checked_generation($current));
         $cookie = bms_remember_renew_devices($currentId);
         bms_retire_password_reset_links($currentId);
         bms_cancel_pending_email_change($currentId);

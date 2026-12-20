@@ -28,18 +28,18 @@ function bms_admin_mail_password_saved(array $settings): bool
 $settings = bms_mail_settings();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
-    $action = (string)($_POST['mail_action'] ?? 'save');
+    $action = bms_request_text($_POST, 'mail_action', 'save');
 
     if ($action === 'save') {
-        $transport = bms_admin_mail_clean_transport((string)($_POST['mail_transport'] ?? 'disabled'));
-        $fromName = trim((string)($_POST['mail_from_name'] ?? 'Bonumark Stream'));
-        $fromEmail = trim((string)($_POST['mail_from_email'] ?? ''));
-        $replyTo = trim((string)($_POST['mail_reply_to'] ?? ''));
-        $smtpHost = trim((string)($_POST['mail_smtp_host'] ?? ''));
-        $smtpPort = (int)($_POST['mail_smtp_port'] ?? 587);
-        $smtpEncryption = bms_admin_mail_clean_encryption((string)($_POST['mail_smtp_encryption'] ?? 'tls'));
-        $smtpUsername = trim((string)($_POST['mail_smtp_username'] ?? ''));
-        $smtpPassword = (string)($_POST['mail_smtp_password'] ?? '');
+        $transport = bms_admin_mail_clean_transport(bms_request_text($_POST, 'mail_transport', 'disabled'));
+        $fromName = trim(bms_request_text($_POST, 'mail_from_name', 'Bonumark Stream'));
+        $fromEmail = trim(bms_request_text($_POST, 'mail_from_email'));
+        $replyTo = trim(bms_request_text($_POST, 'mail_reply_to'));
+        $smtpHost = trim(bms_request_text($_POST, 'mail_smtp_host'));
+        $smtpPort = (int)bms_request_text($_POST, 'mail_smtp_port', '587');
+        $smtpEncryption = bms_admin_mail_clean_encryption(bms_request_text($_POST, 'mail_smtp_encryption', 'tls'));
+        $smtpUsername = trim(bms_request_text($_POST, 'mail_smtp_username'));
+        $smtpPassword = bms_request_text($_POST, 'mail_smtp_password');
         $clearPassword = !empty($_POST['clear_smtp_password']);
         if ($fromName === '') {
             $fromName = 'Bonumark Stream';
@@ -79,7 +79,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // the sender. Turning mail off doesn't.
         if ($fromEmailChanged || $serverDetailsChanged || ($transport !== $savedTransport && $transport !== 'disabled')) {
             try {
-                bms_check_current_password(bms_current_user(), (string)($_POST['current_password'] ?? ''), 'Enter your current password to save a new From email, transport, host, port, encryption or username. Nothing was changed.');
+                bms_check_current_password(bms_current_user(), bms_request_text($_POST, 'current_password'), 'Enter your current password to save a new From email, transport, host, port, encryption or username. Nothing was changed.');
             } catch (Throwable $e) {
                 if (!$e instanceof RuntimeException) {
                     bms_log_admin_exception('mail', $e);
@@ -124,7 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'test') {
-        $recipient = trim((string)($_POST['test_recipient'] ?? ''));
+        $recipient = trim(bms_request_text($_POST, 'test_recipient'));
         if ($recipient === '') {
             $recipient = (string)(bms_current_user()['email'] ?? '');
         }

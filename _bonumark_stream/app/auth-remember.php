@@ -430,6 +430,14 @@ function bms_restore_remembered_login(): bool
         bms_clear_remember_cookie();
         return false;
     }
+    if (headers_sent()) {
+        // Once output has begun, PHP can't give the session a new ID, and
+        // the device's new cookie can't be sent. The device is left as it
+        // is, to sign this browser back in on its next request, and this
+        // session keeps nothing under the ID it had.
+        bms_end_session_under_its_id();
+        return false;
+    }
 
     try {
         // The device and its account are read together, in one statement, so
@@ -470,7 +478,14 @@ function bms_restore_remembered_login(): bool
             return false;
         }
 
-        bms_regenerate_session();
+        if (!bms_regenerate_session()) {
+            // PHP couldn't give the session a new ID: it keeps nothing under
+            // the ID it had. Where the device's new cookie can still be sent,
+            // the device signs this browser back in on its next request.
+            bms_end_session_under_its_id();
+            bms_set_remember_cookie($selector, $newValidator, $expires);
+            return false;
+        }
         // The device signs back in with the sign-in it was remembered with,
         // on the account's generation read with it.
         bms_bind_login_session($user, bms_remembered_signed_in_at(['created_at' => $user['remember_created_at'] ?? '']));

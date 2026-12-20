@@ -20,14 +20,14 @@ function bms_accounts_admin_filter_url(string $status): string
         : bms_admin_url('users.php?status=' . rawurlencode($status));
 }
 
-$requestedStatus = strtolower(trim((string)($_GET['status'] ?? $_POST['return_status'] ?? 'all')));
+$requestedStatus = strtolower(trim(bms_request_text($_GET, 'status', bms_request_text($_POST, 'return_status', 'all'))));
 $statusFilter = in_array($requestedStatus, ['all', 'active', 'pending', 'inactive'], true) ? $requestedStatus : 'all';
 $returnUrl = bms_accounts_admin_filter_url($statusFilter);
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     bms_verify_csrf();
-    $action = trim((string)($_POST['action'] ?? ''));
-    $userId = (int)($_POST['user_id'] ?? 0);
+    $action = trim(bms_request_text($_POST, 'action'));
+    $userId = (int)bms_request_text($_POST, 'user_id', '0');
 
     try {
         if ($action === 'set_status' && $userId > 0) {
@@ -36,7 +36,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 throw new RuntimeException('Account was not found.');
             }
 
-            $newStatus = bms_normalize_user_status((string)($_POST['status'] ?? 'active'));
+            $newStatus = bms_normalize_user_status(bms_request_text($_POST, 'status', 'active'));
             bms_update_user_role_status($userId, (string)($existing['role'] ?? 'commenter'), $newStatus);
             bms_flash('Account status changed to ' . strtolower(bms_user_status_label($newStatus)) . '.', 'success');
         } elseif (in_array($action, ['approve', 'deactivate'], true) && $userId > 0) {

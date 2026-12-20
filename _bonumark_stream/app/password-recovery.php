@@ -169,9 +169,11 @@ function bms_password_recovery_token_is_valid(string $token): bool
 /**
  * Set a new password with the reset link $token. The link is checked as
  * the form arrives, then again as the password is written, in one
- * transaction: the account's row first, as every credential change takes
- * it, with the new password, only while the account is active; then the
- * link itself, marked used only while it is unused and unexpired. A remedy
+ * transaction: the account's row first, by its id, as every credential
+ * change and a change of the account's status take it; then, while that
+ * row is held, the account must still be active, and the new password is
+ * written; then the link itself, marked used only while it is unused and
+ * unexpired. A remedy
  * that stopped the link while the reset was checked, such as Sign out all
  * other devices, a new password, an email change asked for, a new reset
  * link or a change of the account's status, ends the reset: nothing is
@@ -200,11 +202,19 @@ function bms_password_recovery_reset_password(string $token, string $newPassword
     }
 
     try {
-        $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :password_hash, updated_at = NOW() WHERE id = :id AND status = :status');
+        // The row by its id alone, so the reset and a change of status wait
+        // for each other in the same order: a lookup through the status
+        // would take the status first, and the two could each hold what
+        // the other needs.
+        $account = $pdo->prepare('SELECT status FROM ' . bms_table('users') . ' WHERE id = :id FOR UPDATE');
+        $account->execute(['id' => $userId]);
+        if ((string)$account->fetchColumn() !== 'active') {
+            throw new RuntimeException('Password reset link is invalid or expired.');
+        }
+        $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :password_hash, updated_at = NOW() WHERE id = :id');
         $stmt->execute([
             'password_hash' => $passwordHash,
             'id' => $userId,
-            'status' => 'active',
         ]);
         $link = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE token_hash = :token_hash AND user_id = :user_id AND used_at IS NULL AND expires_at >= NOW()');
         if ($stmt->rowCount() !== 1 || !$link->execute(['token_hash' => bms_password_recovery_token_hash($token), 'user_id' => $userId]) || $link->rowCount() !== 1) {

@@ -272,15 +272,25 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
 function bms_admin_reset_user_password(int $id, string $password, string $confirmPassword, string $currentPassword = ''): void
 {
     bms_require_capability('manage_users');
+    // The session's account is read once: whether the reset is your own, the
+    // current password it needs and the generation it holds to all come from
+    // this read. A session signed out after the permission check, as by Sign
+    // out all other devices elsewhere, resets nothing.
+    $current = bms_current_user();
+    $currentId = (int)($current['id'] ?? 0);
+    if ($currentId < 1) {
+        throw new RuntimeException('The account could not be updated. Sign in again and retry.');
+    }
     $user = bms_find_user_by_id_any($id);
     if (!$user) {
         throw new RuntimeException('User was not found.');
     }
     // Resetting your own password needs your current password, as changing
     // it from Account does. Resetting another account's password does not.
-    $resettingOwnPassword = $id === (int)(bms_current_user()['id'] ?? 0);
+    $resettingOwnPassword = $id === $currentId;
     if ($resettingOwnPassword) {
-        bms_check_current_password($user, $currentPassword, 'Enter your current password to reset your own password.');
+        $user = $current;
+        bms_check_current_password($current, $currentPassword, 'Enter your current password to reset your own password.');
     }
     if ($password !== $confirmPassword) {
         throw new RuntimeException('Password and confirmation do not match.');
@@ -294,7 +304,24 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
-        $version = bms_store_user_password($id, $password);
+        $checked = bms_checked_generation($user);
+        if (!$resettingOwnPassword && bms_users_has_column('session_version')) {
+            // Another account's reset holds to this session's generation as
+            // well: the two rows are locked in the order of their ids, and a
+            // change of yours that landed since ends the reset. The account
+            // it resets is held as it stands under the lock, so a change
+            // that account made since it was read is reset over, as a reset
+            // means to.
+            $locked = $pdo->prepare('SELECT id, session_version FROM ' . bms_table('users') . ' WHERE id IN (:first, :second) ORDER BY id FOR UPDATE');
+            $locked->execute(['first' => min($id, $currentId), 'second' => max($id, $currentId)]);
+            $versions = [];
+            foreach ($locked->fetchAll() ?: [] as $row) {
+                $versions[(int)$row['id']] = max(1, (int)$row['session_version']);
+            }
+            bms_hold_to_checked_generation(($versions[$currentId] ?? null) === bms_user_session_version($current) ? 1 : 0);
+            $checked = $versions[$id] ?? $checked;
+        }
+        $version = bms_store_user_password($id, $password, $checked);
         $cookie = bms_remember_renew_devices($id);
         bms_retire_password_reset_links($id);
         bms_cancel_pending_email_change($id);
@@ -304,6 +331,11 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     } catch (Throwable $e) {
         if ($startedTransaction && $pdo->inTransaction()) {
             $pdo->rollBack();
+        }
+        if (!$resettingOwnPassword && $e instanceof BmsAccountChangedMeanwhile) {
+            // Only a change of yours ends another account's reset. It says
+            // so as the account editor's other answers do.
+            throw new RuntimeException('The account could not be updated. Sign in again and retry.', 0, $e);
         }
         throw $e;
     }
@@ -350,18 +382,32 @@ function bms_cancel_pending_email_change(int $userId): bool
  * in one transaction, so every other session signed in with the old password
  * is signed out on its next request. Returns the new generation, or null
  * before the session-binding migration has run.
+ *
+ * With $checkedVersion, the generation the request was checked against, the
+ * password is stored only while the account is still on it: when another
+ * change has moved it since, nothing is stored and the change asks to sign
+ * in again (bms_hold_to_checked_generation()).
  */
-function bms_store_user_password(int $userId, string $password): ?int
+function bms_store_user_password(int $userId, string $password, ?int $checkedVersion = null): ?int
 {
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :password_hash, updated_at = NOW() WHERE id = :id');
-        $stmt->execute([
+        $sql = 'UPDATE ' . bms_table('users') . ' SET password_hash = :password_hash, updated_at = NOW() WHERE id = :id';
+        $params = [
             'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             'id' => $userId,
-        ]);
-        $version = bms_bump_user_session_version($userId);
+        ];
+        if ($checkedVersion !== null) {
+            $sql .= ' AND session_version = :checked_version';
+            $params['checked_version'] = $checkedVersion;
+        }
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        if ($checkedVersion !== null) {
+            bms_hold_to_checked_generation($stmt->rowCount());
+        }
+        $version = bms_bump_user_session_version($userId, $checkedVersion);
         if ($startedTransaction) {
             $pdo->commit();
         }

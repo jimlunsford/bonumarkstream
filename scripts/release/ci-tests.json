@@ -322,6 +322,49 @@
       ]
     },
     {
+      "name": "Run sign-in signs out others HTTP regression test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
+      "run": [
+        "php scripts/sign-in-signs-out-others-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run verification resend meets a change HTTP regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 6},
+      "run": [
+        "php scripts/verification-resend-meets-change-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run credential changes meet HTTP regression test",
+      "seconds": {"php81-mysql": 12, "php81-mariadb": 11, "php83-mysql": 12, "php83-mariadb": 11, "php84-mariadb": 14, "php85-mysql": 15},
+      "run": [
+        "php scripts/credential-changes-meet-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run session new ID HTTP regression test",
+      "seconds": {"php81-mysql": 14, "php81-mariadb": 12, "php83-mysql": 14, "php83-mariadb": 12, "php84-mariadb": 15, "php85-mysql": 17},
+      "env": {
+        "BMS_SESSION_NEW_ID_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the test fails instead of being skipped.",
+      "run": [
+        "php scripts/session-new-id-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run request fields as text HTTP regression test",
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 10, "php83-mysql": 11, "php83-mariadb": 10, "php84-mariadb": 12, "php85-mysql": 14},
+      "env": {
+        "BMS_REQUEST_FIELDS_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the test fails instead of being skipped.",
+      "run": [
+        "php scripts/request-fields-as-text-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run current password for wider access HTTP regression test",
       "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 13, "php85-mysql": 14},
       "run": [
@@ -336,10 +379,24 @@
       ]
     },
     {
+      "name": "Run email change stops reset links HTTP regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 7},
+      "run": [
+        "php scripts/email-change-stops-reset-links-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run password reset under way HTTP regression test",
       "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 9},
       "run": [
         "php scripts/password-reset-under-way-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run status change meets reset HTTP regression test",
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 9, "php85-mysql": 10},
+      "run": [
+        "php scripts/status-change-meets-reset-runtime-test.php"
       ]
     },
     {

@@ -5,7 +5,7 @@ require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('manage_users');
 
-$userId = (int)($_GET['id'] ?? $_POST['user_id'] ?? 0);
+$userId = (int)bms_request_text($_GET, 'id', bms_request_text($_POST, 'user_id', '0'));
 $user = $userId > 0 ? bms_find_user_by_id_any($userId) : null;
 if (!$user) {
     bms_flash('Account was not found.', 'error');
@@ -29,19 +29,19 @@ if ($defaultReassignId === 0 && !empty($reassignTargets)) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
-    $action = (string)($_POST['action'] ?? '');
+    $action = bms_request_text($_POST, 'action');
     try {
         if ($action === 'update_account') {
             $user = bms_admin_update_user_account(
                 $userId,
-                (string)($_POST['username'] ?? ''),
-                (string)($_POST['display_name'] ?? ''),
-                (string)($_POST['email'] ?? ''),
+                bms_request_text($_POST, 'username'),
+                bms_request_text($_POST, 'display_name'),
+                bms_request_text($_POST, 'email'),
                 bms_normalize_role((string)($user['role'] ?? 'commenter')),
-                (string)($_POST['status'] ?? 'active'),
-                (string)($_POST['profile_visibility'] ?? 'public'),
+                bms_request_text($_POST, 'status', 'active'),
+                bms_request_text($_POST, 'profile_visibility', 'public'),
                 !empty($_POST['email_verified']),
-                (string)($_POST['current_password'] ?? '')
+                bms_request_text($_POST, 'current_password')
             );
             bms_flash('Account updated.', 'success');
             bms_redirect(bms_admin_url('user-edit.php?id=' . $userId));
@@ -50,9 +50,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'reset_password') {
             bms_admin_reset_user_password(
                 $userId,
-                (string)($_POST['new_password'] ?? ''),
-                (string)($_POST['confirm_password'] ?? ''),
-                (string)($_POST['reset_current_password'] ?? '')
+                bms_request_text($_POST, 'new_password'),
+                bms_request_text($_POST, 'confirm_password'),
+                bms_request_text($_POST, 'reset_current_password')
             );
             bms_flash($isCurrentUser
                 ? 'Password reset. Every other device signed in to your account is signed out; this browser stays signed in.'
@@ -63,8 +63,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'delete_user') {
             bms_admin_delete_user(
                 $userId,
-                (int)($_POST['reassign_to'] ?? 0),
-                (string)($_POST['confirm_username'] ?? '')
+                (int)bms_request_text($_POST, 'reassign_to', '0'),
+                bms_request_text($_POST, 'confirm_username')
             );
             bms_flash('Account deleted and owned records reassigned.', 'success');
             bms_redirect(bms_admin_url('users.php'));

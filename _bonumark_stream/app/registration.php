@@ -231,13 +231,25 @@ function bms_registration_find_user_by_verification_token(string $token): ?array
     return is_array($user) ? $user : null;
 }
 
-function bms_registration_store_verification_token(int $userId, string $token): void
+/**
+ * Store an account's verification link. With $mailedTo, the address a
+ * resend mailed it to, it is stored only while the account is still the
+ * one it was mailed for: waiting for verification, its address not yet
+ * verified and still $mailedTo. A deactivation or a change of address that
+ * landed while the email was sent keeps the link from coming back.
+ */
+function bms_registration_store_verification_token(int $userId, string $token, ?string $mailedTo = null): void
 {
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET verification_token_hash = :hash, verification_token_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id');
-    $stmt->execute([
+    $sql = 'UPDATE ' . bms_table('users') . ' SET verification_token_hash = :hash, verification_token_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id';
+    $params = [
         'hash' => bms_registration_token_hash($token),
         'id' => $userId,
-    ]);
+    ];
+    if ($mailedTo !== null) {
+        $sql .= " AND status = 'pending' AND email_verified_at IS NULL AND email = :mailed_to";
+        $params['mailed_to'] = $mailedTo;
+    }
+    bms_db()->prepare($sql)->execute($params);
 }
 
 function bms_registration_verify_token(string $token): array
@@ -588,7 +600,8 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
             // The new link is stored once its email is sent, so a send that
             // fails leaves the link already sent working. A failed send is
             // logged and gets the usual answer, as a password reset request
-            // does.
+            // does. It is stored only while the account is still the one it
+            // was mailed for (bms_registration_store_verification_token()).
             $token = bms_registration_verification_token();
             try {
                 bms_registration_send_verification_email($user, $token);
@@ -598,7 +611,7 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
                 $sent = false;
             }
             if ($sent) {
-                bms_registration_store_verification_token((int)$user['id'], $token);
+                bms_registration_store_verification_token((int)$user['id'], $token, (string)($user['email'] ?? ''));
             }
         }
     }
@@ -686,7 +699,9 @@ function bms_account_email_change_release(array $places): void
  * while the account is still on it: a password change, a reset or Sign out
  * all other devices that lands while the request is checked ends the
  * change too, with the answer that the account could not be updated, and
- * no link or notice is sent.
+ * no link or notice is sent. The account's unused reset links stop working
+ * as the change is stored, before its mail is sent: a reset sent while the
+ * mail goes out stores nothing.
  */
 function bms_account_request_email_change(int $userId, string $newEmail, ?int $sessionVersion = null): void
 {
@@ -699,20 +714,35 @@ function bms_account_request_email_change(int $userId, string $newEmail, ?int $s
     }
 
     $token = bin2hex(random_bytes(32));
-    $params = [
-        'pending_email' => $newEmail,
-        'hash' => bms_registration_token_hash($token),
-        'id' => $userId,
-    ];
-    $versionSql = '';
-    if ($sessionVersion !== null && bms_users_has_column('session_version')) {
-        $versionSql = ' AND session_version = :session_version';
-        $params['session_version'] = $sessionVersion;
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        // The account's row first, by its id, as a change of its status
+        // takes it; then, while it is held, the account must still be
+        // active and on the generation the request was checked against.
+        $holdsVersion = $sessionVersion !== null && bms_users_has_column('session_version');
+        $account = $pdo->prepare('SELECT status' . ($holdsVersion ? ', session_version' : '') . ' FROM ' . bms_table('users') . ' WHERE id = :id FOR UPDATE');
+        $account->execute(['id' => $userId]);
+        $row = $account->fetch();
+        if (!is_array($row) || (string)$row['status'] !== 'active' || ($holdsVersion && (int)$row['session_version'] !== $sessionVersion)) {
+            throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
+        }
+        $pdo->prepare('UPDATE ' . bms_table('users') . ' SET pending_email = :pending_email, pending_email_token_hash = :hash, pending_email_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id')
+            ->execute(['pending_email' => $newEmail, 'hash' => bms_registration_token_hash($token), 'id' => $userId]);
+        // A reset link sent to the current address stops working once the
+        // change is asked for, with the change, before any mail is sent.
+        bms_retire_password_reset_links($userId);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
     }
-    $stmt = bms_db()->prepare("UPDATE " . bms_table('users') . " SET pending_email = :pending_email, pending_email_token_hash = :hash, pending_email_expires_at = DATE_ADD(NOW(), INTERVAL 24 HOUR), updated_at = NOW() WHERE id = :id AND status = 'active'" . $versionSql);
-    $stmt->execute($params);
     $user = bms_find_user_by_id_any($userId);
-    if (!$user || $stmt->rowCount() < 1) {
+    if (!$user) {
         throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
     }
 
@@ -814,7 +844,8 @@ function bms_account_send_email_change_confirmation(array $user, string $newEmai
 /**
  * Apply the pending email change a confirmation link belongs to. The new
  * address becomes the account's verified address and its unique claim, and
- * the address it replaces is told.
+ * the address it replaces is told. The account's unused reset links stop
+ * working as the new address is stored.
  */
 function bms_account_confirm_email_change(string $token): array
 {
@@ -846,21 +877,37 @@ function bms_account_confirm_email_change(string $token): array
         throw new RuntimeException(bms_email_in_use_message());
     }
 
-    $update = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET email = :email, email_normalized = :email_normalized, email_verified_at = NOW(), pending_email = NULL, pending_email_token_hash = NULL, pending_email_expires_at = NULL, updated_at = NOW() WHERE id = :id AND pending_email_token_hash = :hash');
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
-        $update->execute(['email' => $newEmail, 'email_normalized' => $newEmail, 'id' => $userId, 'hash' => $hash]);
-    } catch (PDOException $e) {
-        if (bms_is_duplicate_email_claim_error($e)) {
+        // The account's row first, by its id, as a change of its status
+        // takes it; then, while it is held, the account must still be
+        // active, and the link still the one waiting for this address.
+        $account = $pdo->prepare('SELECT status, pending_email, pending_email_token_hash, pending_email_expires_at >= NOW() AS waiting FROM ' . bms_table('users') . ' WHERE id = :id FOR UPDATE');
+        $account->execute(['id' => $userId]);
+        $row = $account->fetch();
+        if (!is_array($row) || (string)$row['status'] !== 'active' || !hash_equals($hash, (string)($row['pending_email_token_hash'] ?? ''))
+            || (int)($row['waiting'] ?? 0) !== 1 || bms_normalize_email((string)($row['pending_email'] ?? '')) !== $newEmail) {
+            throw new RuntimeException('Email confirmation link is invalid or expired.');
+        }
+        $update = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET email = :email, email_normalized = :email_normalized, email_verified_at = NOW(), pending_email = NULL, pending_email_token_hash = NULL, pending_email_expires_at = NULL, updated_at = NOW() WHERE id = :id');
+        $update->execute(['email' => $newEmail, 'email_normalized' => $newEmail, 'id' => $userId]);
+        // A reset link sent to the earlier address stops working, with the
+        // change.
+        bms_retire_password_reset_links($userId);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($e instanceof PDOException && bms_is_duplicate_email_claim_error($e)) {
             $clearPending();
             throw new RuntimeException(bms_email_in_use_message());
         }
         throw $e;
     }
-    if ($update->rowCount() < 1) {
-        throw new RuntimeException('Email confirmation link is invalid or expired.');
-    }
-    // A reset link sent to the earlier address stops working.
-    bms_retire_password_reset_links($userId);
 
     // The old address may now be held by exactly one other account.
     bms_users_claim_unique_emails();
