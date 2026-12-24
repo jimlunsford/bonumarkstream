@@ -14,7 +14,7 @@ require_once __DIR__ . '/functions.php';
  * error, a transport error) is kept here: each earlier exception it was
  * thrown from is logged after it, with its class.
  */
-function bms_log_sanitized_exception(string $context, Throwable $e, string $kind = 'admin error'): void
+function bms_log_sanitized_exception(string $context, Throwable $e, string $kind = 'admin error', bool $withPlace = false): void
 {
     $context = preg_replace('/[^a-z0-9._-]+/i', '-', trim($context)) ?: 'application';
     $parts = [];
@@ -24,6 +24,9 @@ function bms_log_sanitized_exception(string $context, Throwable $e, string $kind
         $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b/i', '[redacted]', $message) ?? $message;
         if (strlen($message) > 900) {
             $message = substr($message, 0, 900) . '…';
+        }
+        if ($withPlace) {
+            $message .= ' in ' . $current->getFile() . ' on line ' . $current->getLine();
         }
         $parts[] = $depth === 0 ? $message : 'Caused by ' . get_class($current) . ': ' . $message;
     }
@@ -374,15 +377,12 @@ function bms_finish_public_route(): bool
         ob_end_clean();
     }
     if ($stopped && (error_reporting() & $last['type']) === 0) {
-        $failure = new ErrorException($last['message'] . ' in ' . $last['file'] . ' on line ' . $last['line'], 0, $last['type'], $last['file'], $last['line']);
+        $failure = new ErrorException($last['message'], 0, $last['type'], $last['file'], $last['line']);
     }
     if ($failure !== null) {
-        if (!$stopped && !$route['unreadable']) {
-            // An error in the code, or in config.php, is found by its place.
-            $failure = new RuntimeException($failure->getMessage() . ' in ' . $failure->getFile() . ' on line ' . $failure->getLine(), 0, $failure->getPrevious());
-        }
-        // PHP has logged any other error that stopped it itself.
-        bms_log_sanitized_exception('public-route-' . $route['kind'], $failure, 'public page failed');
+        // PHP has logged any other error that stopped it itself. An error in
+        // the code, or in config.php, is found by its file and line.
+        bms_log_sanitized_exception('public-route-' . $route['kind'], $failure, 'public page failed', !$route['unreadable']);
     }
     $plain = in_array($route['kind'], ['feed', 'sitemap', 'sitemap_xsl', 'robots'], true);
     if (!headers_sent()) {
