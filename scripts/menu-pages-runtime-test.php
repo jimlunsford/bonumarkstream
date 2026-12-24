@@ -17,7 +17,8 @@
  * - The Static Site Export's menu follows the same rule.
  * - The Pages of the whole menu are read in one query. When that read
  *   fails, the public page answers HTTP 503 with its notice, which names no
- *   Page, and the export stops: neither shows a shorter menu.
+ *   Page, and the export stops: neither shows a shorter menu. The page that
+ *   answers a form still says what became of it.
  *
  * BMS_MENU_PAGES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -211,8 +212,12 @@ foreach (['added as a Page' => 'add_page', 'typed as a link' => 'add_custom'] as
         // Published, with a draft of the same slug: the published one counts.
         $draft = mp_page($site, $slug, 'Another ' . strtolower($title), 'draft');
         mp_check($site, 'With a draft of the same slug', $with);
-        bts_check_same(mp_act($site, $owner, '/admin/page-delete.php', ['type' => 'draft', 'post_id' => (string)$draft])[0] ?? '', 'Moved page “Another ' . strtolower($title) . '” to trash.', 'That draft goes to Trash');
+        bts_check_same(mp_act($site, $owner, '/admin/page-delete.php', ['type' => 'draft', 'post_id' => (string)$draft]), ['Moved page “Another ' . strtolower($title) . '” to trash.'], 'That draft moved to Trash, Admin says nothing of the menu:');
         mp_check($site, 'With one of that slug in Trash', $with);
+        $draft = mp_page($site, $slug, 'A third ' . strtolower($title), 'draft');
+        $notices = mp_rename($site, $owner, $draft, $slug . '-4');
+        bts_check($notices !== [] && !str_contains(implode(' ', $notices), 'menu'), 'Nor when such a draft gets a new Slug (' . implode(' ', $notices) . ')');
+        mp_check($site, 'With that draft at another Slug', $with);
     });
 }
 
@@ -369,6 +374,7 @@ bts_section('The Static Site Export', static function () use ($site, &$owner, $e
 
 bts_section('When the Pages can\'t be read', static function () use ($site, &$owner, $exported): void {
     // The menu's one read asks for a column that isn't there. Nothing else fails.
+    $token = bts_token(mp_visit($site, '/account.php')['body']);
     $file = bts_site($site)['root'] . '/_bonumark_stream/app/appearance.php';
     $stored = (string)file_get_contents($file);
     $broken = str_replace("SELECT slug, title, status FROM ' . bms_table('posts')", "SELECT slug, title, status, no_such_column FROM ' . bms_table('posts')", $stored, $replaced);
@@ -382,6 +388,18 @@ bts_section('When the Pages can\'t be read', static function () use ($site, &$ow
             bts_check($answer['status'] === 503 && str_contains($answer['body'], 'The request could not be completed.') && mp_labels($answer['body']) === ['Home'] && !str_contains($answer['body'], 'winter-closing') && !str_contains($answer['body'], 'mooring-rates'),
                 $path . ' answers HTTP 503 with the notice, whose menu names no Page (HTTP ' . $answer['status'] . ', ' . bts_show(mp_labels($answer['body'])) . ')');
         }
+        // The owner sees a link to their own private Profile too.
+        foreach (['a visitor' => [[], ['Home']], 'the owner' => [$owner, ['Home', 'Profile']]] as $who => [$jar, $labels]) {
+            foreach (['/account.php', '/account.php?action=forgot'] as $path) {
+                $answer = bts_request($site, $path, $jar);
+                bts_check($answer['status'] === 503 && str_contains($answer['body'], 'The request could not be completed.') && mp_labels($answer['body']) === $labels,
+                    'So does ' . $path . ' for ' . $who . ' (HTTP ' . $answer['status'] . ', ' . bts_show(mp_labels($answer['body'])) . ')');
+            }
+        }
+        $jar = [];
+        $answer = bts_request($site, '/account.php', $jar, ['action' => 'login', 'username' => 'nobody', 'password' => 'not a password', 'csrf_token' => $token]);
+        bts_check($answer['status'] === 200 && !str_contains($answer['body'], 'The request could not be completed.') && str_contains($answer['body'], 'Sign in') && mp_labels($answer['body']) === ['Home'],
+            'A sign-in that fails is answered as it is, and names no Page (HTTP ' . $answer['status'] . ', ' . bts_show(mp_labels($answer['body'])) . ')');
         $menus = $exported($site, $owner);
         bts_check(array_key_first($menus) === 'no ZIP', 'The export stops (' . bts_show($menus) . ')');
         $html = bts_request($site, '/admin/navigation.php', $owner)['body'];

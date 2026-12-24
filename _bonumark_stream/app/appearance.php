@@ -531,9 +531,11 @@ function bms_navigation_pages(array $slugs): array
  * whether it was added as a Page or typed as a link
  * (bms_navigation_page_slugs()). It is there again once the Page is
  * published. The Pages of the whole menu are read in one query. When they
- * can't be read, the page being made fails (bms_log_lookup_failure()), and
- * so does the static export: neither shows a shorter menu. The notice in
- * the page's place names no Page, as nothing says that it is published.
+ * can't be read, the page being made fails (bms_log_lookup_failure(), or,
+ * on the account page, the error itself), and so does the static export:
+ * neither shows a shorter menu. The notice in the page's place, and the page
+ * a form is answered with, which must say what became of it, name no Page,
+ * as nothing says that it is published.
  */
 function bms_navigation_items_shown(array $items): array
 {
@@ -542,6 +544,9 @@ function bms_navigation_items_shown(array $items): array
     try {
         $pages = bms_navigation_pages(array_merge([], ...array_values($named)));
     } catch (Throwable $e) {
+        if (!empty($GLOBALS['bms_public_route']['alone'])) {
+            throw $e;
+        }
         bms_log_lookup_failure('bms_navigation_pages', $e);
         if (function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering()) {
             throw $e;
@@ -585,15 +590,24 @@ function bms_navigation_hidden_notes(array $items): ?array
 }
 
 /**
- * What Admin adds when a change to the Page with $slug keeps its item in the
- * menu from visitors: '' when the menu has none. $status is what the Page is
- * now: 'draft', 'trash', or, with the new slug $newSlug, 'published' or
- * 'draft'.
+ * What Admin adds when a change to the Page that had $slug keeps its item in
+ * the menu from visitors: '' when the menu has none, and when another Page
+ * is published at that address, which the item then shows. $status is what
+ * the Page is now: 'draft', 'trash', or, with the new slug $newSlug,
+ * 'published' or 'draft'.
  */
 function bms_navigation_page_change_note(string $slug, string $status, string $newSlug = ''): string
 {
     if (!in_array($slug, array_merge([], ...bms_navigation_items_page_slugs(bms_navigation_items())), true)) {
         return '';
+    }
+    try {
+        if ((bms_navigation_pages([$slug])[$slug]['status'] ?? '') === 'published') {
+            return '';
+        }
+    } catch (Throwable $e) {
+        // The change is saved, and the note holds without what can't be read.
+        bms_log_lookup_failure('bms_navigation_page_change_note', $e);
     }
     if ($newSlug === '') {
         return 'The menu has this Page. Visitors don\'t see that item until the Page is ' . ($status === 'trash' ? 'restored and published.' : 'published again.');
