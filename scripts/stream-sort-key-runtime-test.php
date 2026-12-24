@@ -87,7 +87,8 @@ function sortkey_check(string $site, string $step, ?callable $also = null): void
 /** A post's row by slug: id, status, content hash, and markdown file name. */
 function sortkey_post(string $site, string $slug): array
 {
-    return (array)bts_run($site, "\$stmt = \$pdo->prepare('SELECT id, status, content_hash, markdown_path, sort_time FROM `' . \$prefix . 'posts` WHERE slug = ? ORDER BY id DESC LIMIT 1');\n\$stmt->execute([\$arguments['slug']]);\nbts_out(\$stmt->fetch(PDO::FETCH_ASSOC) ?: []);", ['slug' => $slug]);
+    // A trashed post's row holds its slug with a mark after it.
+    return (array)bts_run($site, "\$stmt = \$pdo->prepare('SELECT id, status, content_hash, markdown_path, sort_time FROM `' . \$prefix . \"posts` WHERE slug = ? OR slug LIKE CONCAT(?, '~trash~%') ORDER BY id DESC LIMIT 1\");\n\$stmt->execute([\$arguments['slug'], \$arguments['slug']]);\nbts_out(\$stmt->fetch(PDO::FETCH_ASSOC) ?: []);", ['slug' => $slug]);
 }
 
 function sortkey_file(array $post): string
@@ -580,7 +581,7 @@ bts_section('The Stream\'s post actions', static function () use ($source): void
     bts_check($moved['status'] === 200 && ($movedAnswer['ok'] ?? false) === true && ($movedAnswer['message'] ?? '') === 'Post moved to Trash.' && $status() === 'trash',
         'The owner moves the post to Trash (HTTP ' . $moved['status'] . ': ' . ($movedAnswer['message'] ?? '') . ')');
     bts_check(sortkey_card(bts_request($site, '/', $visitor)['body'], 'actions-two')[1] === null, 'The Stream no longer shows the post');
-    $trashId = (int)bts_run($site, "\$stmt = \$pdo->prepare('SELECT t.id FROM `' . \$prefix . 'trash` t JOIN `' . \$prefix . 'posts` p ON p.id = t.post_id WHERE p.slug = ? ORDER BY t.id DESC LIMIT 1');\n\$stmt->execute([\$arguments['slug']]);\nbts_out((int)\$stmt->fetchColumn());", ['slug' => 'actions-two']);
+    $trashId = (int)bts_run($site, "\$stmt = \$pdo->prepare('SELECT t.id FROM `' . \$prefix . 'trash` t WHERE t.slug = ? ORDER BY t.id DESC LIMIT 1');\n\$stmt->execute([\$arguments['slug']]);\nbts_out((int)\$stmt->fetchColumn());", ['slug' => 'actions-two']);
     sortkey_post_form($site, $owner, '/admin/content.php?status=trash', '/admin/restore.php', ['trash_id' => $trashId]);
     bts_check($trashId > 0 && $status() === 'published' && sortkey_card(bts_request($site, '/', $visitor)['body'], 'actions-two')[1] !== null, 'Admin restores the post from Trash to the Stream');
 
