@@ -395,6 +395,18 @@ bts_section('What an earlier version made is the site\'s too', static function (
         pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'We call it a day ' . $id . '.']);
         bts_check_same($values($id), ['We call it a day ' . $id, 'We call it a day ' . $id, 'We call it a day ' . $id . '.', 'we-call-it-a-day-' . $id], $text . ' as v0.8.3 stored it, with another text');
     }
+    // A draft of such a site whose title the owner put right since: the two
+    // others follow. In a post made since, one in that form is the owner's
+    // beside others of theirs.
+    foreach (['2026-07-01 09:00:00' => ['Thinking of June', 'Thinking of June', 'Thinking of June.'], '' => ['Thinking of June', 'He said \\"leave Kowalskifirm\\', 'He said \\"leave Kowalskifirm\\']] as $made => $then) {
+        $id = pv_compose($site, $owner, ['stream_body' => 'He said "leave Kowalskifirm"']);
+        $store($id, ['title' => 'He said "leave Kowalskifirm"', 'seo_title' => 'He said \\"leave Kowalskifirm\\', 'description' => 'He said \\"leave Kowalskifirm\\']);
+        if ($made !== '') {
+            bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET created_at = ? WHERE id = ?')->execute([$made, $id]);
+        }
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of June.']);
+        bts_check_same(array_slice($values($id), 0, 3), $then, 'With its title put right, a draft ' . ($made !== '' ? 'made before the site left v0.8.3' : 'made since') . ', with another text');
+    }
     // A photo that went out by its schedule, two days after it was saved.
     $id = pv_compose($site, $owner, ['stream_body' => 'A caption.']);
     $front = pv_post($site, $id)['front'];
@@ -410,7 +422,8 @@ bts_section('What an earlier version made is the site\'s too', static function (
     foreach ([
         'a short Slug the text begins with, before a tag' => [['stream_body' => 'Paris <3 always', 'stream_slug' => 'paris'], 'slug', 'paris'],
         'a title with its own backslashes' => [['stream_body' => 'Say "hi" to Bob.', 'stream_title' => 'Say \\"hi\\" to Bob'], 'title', 'Say \\"hi\\" to Bob'],
-        'a title the text has between apostrophes' => [['stream_body' => '\'Tis the season.', 'stream_title' => 'Tis the season'], 'title', 'Tis the season'],
+        'a title the text has after an apostrophe' => [['stream_body' => '\'Tis the season.', 'stream_title' => 'Tis the season'], 'title', 'Tis the season'],
+        'such a title beside the owner\'s own search title and description' => [['stream_body' => '\'Tis a good year.', 'stream_title' => 'Tis a good year', 'stream_seo_title' => 'Good year', 'stream_description' => 'What a year.'], 'title', 'Tis a good year'],
     ] as $what => [$fields, $field, $typed]) {
         $id = pv_compose($site, $owner, $fields);
         bts_expect(pv_post($site, $id)[$field] === $typed, 'A draft has ' . $what);

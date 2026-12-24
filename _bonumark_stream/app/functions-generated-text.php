@@ -294,7 +294,6 @@ function bms_stream_values_made(array $page): array
 {
     $sources = bms_stream_made_sources($page, (string)($page['body'] ?? ''));
     $made = $earlier = [];
-    $madeSince = false;
     foreach (['title', 'seo_title', 'description'] as $field) {
         $value = trim((string)($page[$field] ?? ''));
         if ($value === '') {
@@ -306,7 +305,6 @@ function bms_stream_values_made(array $page): array
                 $make = static fn(): string => bms_stream_made_value($field, $text, $date, $sources['media']);
                 if (bms_stream_text_is_generated($value, $make)) {
                     $made[$field] = ['text' => $number, 'date' => $date];
-                    $madeSince = $madeSince || bms_stream_value_through_v085($value) !== $value;
                     continue 3;
                 }
                 for ($save = 1, $stored = $make(); $save <= 8; $save++) {
@@ -322,9 +320,35 @@ function bms_stream_values_made(array $page): array
             $made[$field] = ['text' => -1, 'date' => $sources['dates'][0]];
         }
     }
-    // Versions through v0.8.5 stored all three alike. Beside one made since,
-    // with its quotes as they are, such a value is the owner's.
-    return $madeSince ? $made : $made + $earlier;
+    // Only a post made while the site ran v0.8.5 or earlier has such a value
+    // of the site's, or one an export of such a site brought, whose three
+    // values are all alike. Beside others, it is the owner's.
+    if (count($earlier) === 3 || ($earlier !== [] && (string)($page['created_at'] ?? '') <= bms_left_v085_at())) {
+        $made += $earlier;
+    }
+    return $made;
+}
+
+/**
+ * When this site left v0.8.5, or an earlier version: when migration 0029,
+ * the first since, ran. A site installed later ran it as it was installed.
+ * '' when that can't be read.
+ */
+function bms_left_v085_at(): string
+{
+    static $at = null;
+    if ($at === null) {
+        require_once __DIR__ . '/database.php';
+        try {
+            $statement = bms_db()->prepare('SELECT ran_at FROM ' . bms_table('migrations') . ' WHERE migration = ?');
+            $statement->execute(['0029_accounts_sessions_and_limits']);
+            $at = (string)$statement->fetchColumn();
+        } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_left_v085_at', $e);
+            $at = '';
+        }
+    }
+    return $at;
 }
 
 /**
