@@ -135,6 +135,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         }
         if ($notPublic !== []) {
             $total = array_sum($notPublic);
+            $private = isset($notPublic['private']);
             $counts = [];
             foreach (['private', 'draft', 'pending', 'future'] as $wpStatus) {
                 if (isset($notPublic[$wpStatus])) {
@@ -145,7 +146,8 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             if ($notPublic !== []) {
                 $counts[] = array_sum($notPublic) . ' ' . $this->wordPressStatusCountLabel('');
             }
-            $result->addWarning($total . ' WordPress post(s) are not public in WordPress (' . implode(', ', $counts) . '), so they import as drafts, whatever status you choose below, and stay private until you publish them.');
+            $result->addWarning($total . ' WordPress post(s) are not public in WordPress (' . implode(', ', $counts) . '), so they import as drafts, whatever status you choose below, and stay private until you publish them.'
+                . ($private ? ' The address of a private one comes from WordPress: check Slug before you publish it.' : ''));
         }
         if (!$result->hasItems()) {
             $result->addError('No importable WordPress posts were found. Bonumark Stream imports WordPress posts, not pages, attachments, revisions, or menus.');
@@ -374,6 +376,9 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         // pending, or scheduled post must not become public here, whatever
         // status the owner chooses for the import.
         $notPublic = $status !== 'published';
+        // A private post keeps its WordPress date, so it counts as one that
+        // was out, and the address WordPress made for it stays.
+        $private = $wordPressStatus === 'private';
         // WordPress shows a post with a password only to readers who enter it.
         // Bonumark has no post passwords, so the post must not become public.
         $passwordProtected = $this->childValue($xmlItem, 'wp:post_password') !== '';
@@ -399,11 +404,12 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             'source' => $source,
             'featured_media' => $featuredImage,
             'tags' => $terms,
-            'meta' => ['published_at' => $dates['published_at'], 'password_protected' => $passwordProtected ? '1' : '', 'source_not_public' => $notPublic ? '1' : ''],
+            'meta' => ['published_at' => $dates['published_at'], 'password_protected' => $passwordProtected ? '1' : '', 'source_not_public' => $notPublic ? '1' : '', 'source_private' => $private ? '1' : ''],
         ]);
 
         if ($notPublic) {
-            $item->warnings[] = 'This post is ' . $this->wordPressStatusPhrase($wordPressStatus) . ' in WordPress. It imports as a draft, whatever status you choose.';
+            $item->warnings[] = 'This post is ' . $this->wordPressStatusPhrase($wordPressStatus) . ' in WordPress. It imports as a draft, whatever status you choose.'
+                . ($private ? ' Its address comes from WordPress: check Slug before you publish it.' : '');
         }
         if ($passwordProtected) {
             $item->warnings[] = 'This post has a password in WordPress. It imports as a draft, whatever status you choose.';

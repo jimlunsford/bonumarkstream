@@ -388,7 +388,8 @@ function bms_import_markdown_slug_holder(array $page, string $section, string $f
  *
  * Each file keeps its own publication time, stored in UTC, read as an
  * uploaded Markdown file is with "Preserve imported dates": see
- * bms_import_markdown_published_instant(). A file that names no time is
+ * bms_import_markdown_published_instant(). A draft keeps no time that is
+ * still to come (bms_import_draft_dates()). A file that names no time is
  * published at the time of the import, as before. $report['times_approximate']
  * names each file whose time could not be stored exactly on this site,
  * $report['refused'] each file left out with the reason, and
@@ -418,7 +419,13 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
             // The date is stored as an uploaded file's is: a date with a
             // time, such as 2024-03-10T08:30:00-05:00, by its day.
             $page['date'] = bms_import_normalize_date((string)($page['date'] ?? ''));
-            $files[] = ['section' => $section, 'page' => $page, 'published_at' => bms_import_markdown_published_instant($page)];
+            $publishedAt = bms_import_markdown_published_instant($page);
+            if ($publishedAt > gmdate('Y-m-d H:i:s') && bms_content_status_for_section($section) === 'draft') {
+                ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt] = bms_import_draft_dates($page['date'], (string)($page['stream_created_at'] ?? ''), $publishedAt);
+                $dates = ['date' => $date, 'stream_created_at' => $createdAt];
+                $page = array_replace($page, $dates, ['front_matter' => array_replace($page['front_matter'], $dates)]);
+            }
+            $files[] = ['section' => $section, 'page' => $page, 'published_at' => $publishedAt];
         }
     }
     // Let this site read the files' publication times as UTC first; see
@@ -447,6 +454,10 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
                 if (!$storage['exact']) {
                     $approximate[] = $section . '/' . $filename;
                 }
+            } elseif ($postId > 0) {
+                // A draft an earlier version gave a time that is still to come.
+                bms_db()->prepare('UPDATE ' . bms_table('posts') . " SET published_at = NULL WHERE id = ? AND status = 'draft' AND published_at > UTC_TIMESTAMP()")->execute([$postId]);
+                bms_stream_sort_key_refresh($postId);
             }
             $count++;
         }

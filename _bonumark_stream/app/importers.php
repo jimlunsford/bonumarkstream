@@ -167,7 +167,7 @@ function bms_import_commit_context(string $targetStatus, bool $preserveDates, st
 /** An empty import summary, as each import step returns it. */
 function bms_import_empty_summary(): array
 {
-    return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
+    return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'private_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
 }
 
 /** Add one item's summary to the summary of its step. */
@@ -309,7 +309,8 @@ function bms_import_item_media_changes(array $context, string $body, array $gall
  * WordPress post, is always written as a draft: Bonumark has no post
  * passwords, so publishing it would show it to everyone. So is an item its
  * source does not show to everyone, such as a private, draft, pending, or
- * scheduled WordPress post, whatever the target status asks for.
+ * scheduled WordPress post, whatever the target status asks for. A draft
+ * keeps no time that is still to come: see bms_import_draft_dates().
  *
  * Returns what happened, 'imported' or 'skipped' with the post written and a
  * note, and adds to $summary. Throws when the item cannot be written; the
@@ -335,6 +336,9 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     } elseif ($item->metaValue('source_not_public') === '1') {
         if ($status !== 'draft') {
             $summary['not_public_as_draft'][] = $label;
+            if ($item->metaValue('source_private') === '1') {
+                $summary['private_as_draft'][] = $label;
+            }
         }
         $status = 'draft';
     }
@@ -363,6 +367,10 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $createdAt = $exact && (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $item->createdAt) === 1 || $item->createdAt === '')
             ? $item->createdAt
             : bms_import_normalize_datetime($item->createdAt);
+    }
+    $publishedAt = $preserveDates && $status !== 'scheduled' ? bms_portability_utc_from_value($item->metaValue('published_at')) : '';
+    if ($status === 'draft') {
+        ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt] = bms_import_draft_dates($date, $createdAt, $publishedAt);
     }
     $slug = $contentType === 'page' ? bms_slug_text($item->slug) : bms_slugify($item->slug);
     if ($slug === '') {
@@ -536,7 +544,6 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         throw new RuntimeException('The post was not found after it was written.');
     }
     $updates = [];
-    $publishedAt = $preserveDates && $status !== 'scheduled' ? bms_portability_utc_from_value($item->metaValue('published_at')) : '';
     if ($publishedAt !== '') {
         $cutover = (string)$context['cutover'];
         $storage = bms_portability_published_at_storage($publishedAt, $cutover !== '' ? $cutover : bms_portability_current_cutover());

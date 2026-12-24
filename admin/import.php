@@ -98,6 +98,7 @@ function bms_import_step_notes(array $summary): array
         'scheduled_names' => array_slice($scheduled, 0, 5),
         'protected_as_draft' => is_array($summary['protected_as_draft'] ?? null) ? count($summary['protected_as_draft']) : 0,
         'not_public_as_draft' => is_array($summary['not_public_as_draft'] ?? null) ? count($summary['not_public_as_draft']) : 0,
+        'private_as_draft' => is_array($summary['private_as_draft'] ?? null) ? count($summary['private_as_draft']) : 0,
         'times_approximate' => (int)($summary['times_approximate'] ?? 0),
         'media_imported' => (int)($summary['media_imported'] ?? 0),
         'media_removed' => (int)($summary['media_removed'] ?? 0),
@@ -110,7 +111,7 @@ function bms_import_step_notes(array $summary): array
 function bms_import_step_notes_add(array $first, array $second): array
 {
     $total = [];
-    foreach (['scheduled_as_draft', 'protected_as_draft', 'not_public_as_draft', 'times_approximate', 'media_imported', 'media_removed', 'media_failed'] as $count) {
+    foreach (['scheduled_as_draft', 'protected_as_draft', 'not_public_as_draft', 'private_as_draft', 'times_approximate', 'media_imported', 'media_removed', 'media_failed'] as $count) {
         $total[$count] = (int)($first[$count] ?? 0) + (int)($second[$count] ?? 0);
     }
     $total['scheduled_names'] = array_slice(array_merge((array)($first['scheduled_names'] ?? []), (array)($second['scheduled_names'] ?? [])), 0, 5);
@@ -129,7 +130,8 @@ function bms_import_notes_text(array $notes): string
         $text .= ' ' . $notes['protected_as_draft'] . ' password-protected item(s) were imported as drafts, because Bonumark Stream has no post passwords.';
     }
     if ($notes['not_public_as_draft'] > 0) {
-        $text .= ' ' . $notes['not_public_as_draft'] . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled WordPress posts, were imported as drafts.';
+        $text .= ' ' . $notes['not_public_as_draft'] . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled WordPress posts, were imported as drafts.'
+            . ($notes['private_as_draft'] > 0 ? ' The address of a private one comes from WordPress: check Slug before you publish it.' : '');
     }
     if ($notes['times_approximate'] > 0) {
         $text .= ' ' . $notes['times_approximate'] . ' publication time(s) could not be stored exactly because of this site\'s pre-0.5.23 timestamp history.';

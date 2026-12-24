@@ -106,6 +106,28 @@ function bms_import_date_fields(string $utc, string $raw = ''): array
     return ['date' => $local->format('Y-m-d'), 'created_at' => $local->format('Y-m-d H:i:s'), 'published_at' => $utc];
 }
 
+/**
+ * The dates an imported draft keeps: its date and its creation time, on this
+ * site's clock, and its publication time, in UTC. A time that is still to
+ * come, such as that of a post scheduled in WordPress, never passed, so the
+ * draft keeps no publication time, and what its source dated ahead with it is
+ * dated now. The draft then counts as never public on this site, and is
+ * dated the day it is published here.
+ *
+ * @return array{date:string,created_at:string,published_at:string}
+ */
+function bms_import_draft_dates(string $date, string $createdAt, string $publishedAt): array
+{
+    $now = gmdate('Y-m-d H:i:s');
+    $created = bms_import_utc_instant($createdAt);
+    if (max($created, $publishedAt) > $now) {
+        $date = min($date, date('Y-m-d'));
+        $createdAt = $created > $now ? date('Y-m-d H:i:s') : $createdAt;
+        $publishedAt = $publishedAt > $now ? '' : $publishedAt;
+    }
+    return ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt];
+}
+
 /** The creation time a parsed Markdown file names, or its date when it names none. */
 function bms_import_markdown_created_raw(array $parsed): string
 {
