@@ -144,6 +144,9 @@ function bms_activitypub_retry_delivery(int $deliveryId): bool
     if (!bms_activitypub_validate_delivery_for_retry($row)) {
         return false;
     }
+    if ($type === 'publication') {
+        bms_activitypub_require_sendable_delivery($deliveryId);
+    }
     $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', attempt_count = 0, available_at = UTC_TIMESTAMP(), last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('dead', 'retry')");
     $update->execute(['id' => $deliveryId]);
     if ($update->rowCount() === 1) {

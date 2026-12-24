@@ -1152,8 +1152,23 @@ function bms_api_smoke_verify_activitypub_publication(): void
     if (!in_array('legacy', $signatureKinds, true) || !in_array('rfc9421', $signatureKinds, true)) {
         throw new RuntimeException('Adaptive delivery did not exercise both legacy and RFC 9421 outbound signatures.');
     }
-    if ((int)$pdo->query("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'publication' AND event_id IS NOT NULL AND status <> 'delivered'")->fetchColumn() !== 0) {
+    if ((int)$pdo->query("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'publication' AND event_id IS NOT NULL AND status NOT IN ('delivered', 'superseded')")->fetchColumn() !== 0) {
         throw new RuntimeException('Bounded publication delivery did not complete every queued endpoint.');
+    }
+    // A Create or an Update of a post withdrawn since is superseded, never
+    // sent, and every Delete is sent (Work 77B).
+    $withdrawn = $pdo->query("SELECT d.status, e.event_type, COALESCE(lo.deleted_at, '') AS deleted_at, COALESCE(p.status, 'none') AS post_status FROM " . bms_table('activitypub_deliveries') . ' d INNER JOIN ' . bms_table('activitypub_publication_events') . ' e ON e.id = d.event_id LEFT JOIN ' . bms_table('activitypub_local_objects') . ' lo ON lo.object_uri = d.object_uri LEFT JOIN ' . bms_table('posts') . " p ON p.id = e.post_id WHERE d.delivery_type = 'publication'")->fetchAll();
+    $sent = ['delivered' => 0, 'superseded' => 0];
+    foreach ($withdrawn as $row) {
+        $live = (string)$row['deleted_at'] === '' && (string)$row['post_status'] === 'published';
+        $expected = $live || in_array((string)$row['event_type'], ['unpublished', 'deleted'], true) ? 'delivered' : 'superseded';
+        if ((string)$row['status'] !== $expected) {
+            throw new RuntimeException('A ' . $row['event_type'] . ' delivery of a ' . ($live ? 'live' : 'withdrawn') . ' publication is ' . $row['status'] . '.');
+        }
+        $sent[$expected]++;
+    }
+    if (min($sent) < 1) {
+        throw new RuntimeException('The delivery fixture did not hold both a delivered and a superseded activity.');
     }
     if ((string)$pdo->query('SELECT status FROM ' . bms_table('activitypub_publication_events') . ' WHERE id = ' . $observedId)->fetchColumn() !== 'observed') {
         throw new RuntimeException('The publication worker reactivated a historical observed event.');
@@ -1163,7 +1178,7 @@ function bms_api_smoke_verify_activitypub_publication(): void
         throw new RuntimeException('A duplicate worker run redelivered completed activities.');
     }
 
-    $deliveryId = (int)$pdo->query("SELECT id FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'publication' ORDER BY id ASC LIMIT 1")->fetchColumn();
+    $deliveryId = (int)$pdo->query("SELECT id FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'publication' AND status = 'delivered' ORDER BY id ASC LIMIT 1")->fetchColumn();
     $pdo->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'processing', last_attempt_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 16 MINUTE) WHERE id = :id")->execute(['id' => $deliveryId]);
     bms_activitypub_run_publication_deliveries(1, $transport, $resolver);
     if ((string)$pdo->query('SELECT status FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = ' . $deliveryId)->fetchColumn() !== 'delivered') {
@@ -1193,7 +1208,7 @@ function bms_api_smoke_verify_activitypub_publication(): void
     }
     bms_activitypub_run_publication_deliveries(1, $transport, $resolver);
 
-    $privateDelivery = $pdo->prepare("SELECT id FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'publication' AND recipient_actor_ids_json = :actor_ids ORDER BY id ASC LIMIT 1");
+    $privateDelivery = $pdo->prepare("SELECT id FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'publication' AND status = 'delivered' AND recipient_actor_ids_json = :actor_ids ORDER BY id ASC LIMIT 1");
     $privateDelivery->execute(['actor_ids' => json_encode([(int)$actorIds['three']])]);
     $privateDeliveryId = (int)$privateDelivery->fetchColumn();
     $pdo->prepare('UPDATE ' . bms_table('activitypub_remote_actors') . ' SET inbox_url = :inbox, shared_inbox_url = NULL, expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE id = :id')->execute(['inbox' => 'https://127.0.0.1/private-inbox', 'id' => (int)$actorIds['three']]);

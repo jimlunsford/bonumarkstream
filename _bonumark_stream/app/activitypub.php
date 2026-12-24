@@ -590,31 +590,33 @@ function bms_activitypub_send_post_as_new(int $postId): array
         throw new RuntimeException('Followers already received this Stream Post.');
     }
     $state = bms_publication_state($page);
-    $pdo = bms_db();
-    $pdo->beginTransaction();
-    try {
-        bms_set_post_federation_withheld($postId, false);
-        $recorded = bms_activitypub_record_actionable_publication_transition([
-            'event_type' => 'published',
-            'source' => 'send_as_new',
-            'post_id' => $postId,
-            'post_type' => 'stream',
-            'slug' => (string)($state['slug'] ?? ''),
-            'content_hash' => (string)($state['content_hash'] ?? ''),
-            'before' => null,
-            'after' => $state,
-        ]);
-        if (!$recorded) {
-            // It was moved to Drafts or Trash since it was read above.
-            throw new RuntimeException('Only a published Stream Post can be sent to followers.');
+    bms_activitypub_retry_after_deadlock(static function () use ($postId, $state): void {
+        $pdo = bms_db();
+        $pdo->beginTransaction();
+        try {
+            bms_set_post_federation_withheld($postId, false);
+            $recorded = bms_activitypub_record_actionable_publication_transition([
+                'event_type' => 'published',
+                'source' => 'send_as_new',
+                'post_id' => $postId,
+                'post_type' => 'stream',
+                'slug' => (string)($state['slug'] ?? ''),
+                'content_hash' => (string)($state['content_hash'] ?? ''),
+                'before' => null,
+                'after' => $state,
+            ]);
+            if (!$recorded) {
+                // It was moved to Drafts or Trash since it was read above.
+                throw new RuntimeException('Only a published Stream Post can be sent to followers.');
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
         }
-        $pdo->commit();
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $e;
-    }
+    });
     return $page;
 }
 
