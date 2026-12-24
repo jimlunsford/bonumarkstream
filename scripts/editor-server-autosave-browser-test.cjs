@@ -8,7 +8,7 @@ const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
-const [base, password, out] = process.argv.slice(2);
+const [base, password, out, moving, moved] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+(\/.*)?$/.test(base) || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install is required.');
 }
@@ -96,6 +96,15 @@ const within = async (what, promise) => {
     await page.locator('[name=password]').fill(password);
     await within('signing in to open Admin', Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]));
 
+    // Copies an earlier version kept are offered. They are not used here.
+    const movedOffered = await open('/admin/edit.php?id=' + moved);
+    const movedSlug = await page.locator('#stream_slug').inputValue();
+    if (movedOffered) { await page.locator('[data-autosave-restore]').click(); }
+    await point('earlier-moved', {banner: movedOffered, slug: movedSlug, text: await page.locator('#body_markdown').inputValue()});
+    const earlierOffered = await open('/admin/edit.php?type=published&file=server-post.md');
+    if (earlierOffered) { await page.locator('[data-autosave-restore]').click(); }
+    await point('post-earlier', {banner: earlierOffered, text: await page.locator('#body_markdown').inputValue()});
+
     // The server refuses a Stream Post's save that takes another post's
     // slug, and a published Page's save that changes its live URL unconfirmed.
     for (const [kind, url, slugField, refusedSlug] of [
@@ -126,6 +135,31 @@ const within = async (what, promise) => {
     await point('new-page-autosaved', {kind: 'new-page'});
     await save();
     await point('new-page-saved', {kind: 'new-page', banner: await open('/admin/page-new.php')});
+
+    // A draft whose title the site made: its copy, restored once the draft
+    // was saved in another window, which the test does at the first point.
+    await open('/admin/edit.php?type=draft&file=server-draft.md');
+    await typeInVisual(' And more.');
+    await autosave();
+    await point('draft-autosaved', {kind: 'draft'});
+    const draftOffered = await open('/admin/edit.php?type=draft&file=server-draft.md');
+    if (draftOffered) { await page.locator('[data-autosave-restore]').click(); }
+    await point('draft-restored', {
+      kind: 'draft', banner: draftOffered, title: await page.locator('#stream_title').inputValue(),
+      slug: await page.locator('#stream_slug').inputValue(), text: await page.locator('#body_markdown').inputValue(),
+    });
+
+    // A draft whose address changes while the server keeps a copy of its
+    // text: the test saves it in Quick Edit at the first point.
+    const leftOffered = await open('/admin/edit.php?id=' + moving);
+    await typeInVisual(' Typed since.');
+    await autosave();
+    await point('moving-autosaved', {kind: 'moving', banner: leftOffered});
+    const movingOffered = await open('/admin/edit.php?id=' + moving);
+    if (movingOffered) { await page.locator('[data-autosave-restore]').click(); }
+    await point('moving-restored', {kind: 'moving', banner: movingOffered, slug: await page.locator('#stream_slug').inputValue(), text: await page.locator('#body_markdown').inputValue()});
+    await save();
+    await point('moving-saved', {kind: 'moving', banner: await open('/admin/edit.php?id=' + moving)});
 
     // Another post's server autosave, restored: the label gives the time the
     // server kept it, in the browser's time zone.

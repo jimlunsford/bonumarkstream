@@ -319,7 +319,52 @@ function bms_place_check_in_text(array $fields): string
         return '';
     }
     $label = trim((string)(bms_place_public_labels($place)['primary'] ?? ''));
-    return $label !== '' ? 'Checked in at ' . $label . '.' : '';
+    return $label !== '' ? bms_place_check_in_line($label) : '';
+}
+
+/** The line a check-in at the place shown as $label is named after. */
+function bms_place_check_in_line(string $label): string
+{
+    return 'Checked in at ' . $label . '.';
+}
+
+/**
+ * The place the Stream Post $page's address names and the post no longer
+ * shows, by the name the address has it under, or ''. The place is the
+ * post's own, shown another way now, or one it had before, which its
+ * revisions keep. A name the post shows, with its place or in its text, is
+ * not one it hides.
+ */
+function bms_place_hidden_in_address(array $page): string
+{
+    $slug = bms_slugify((string)($page['slug'] ?? ''));
+    $places = [bms_place_from_page($page)];
+    try {
+        $stmt = bms_db()->prepare('SELECT content_front_matter FROM ' . bms_table('revisions') . " WHERE post_id = ? AND content_front_matter LIKE '%\"location_name\"%' ORDER BY id DESC LIMIT 100");
+        $stmt->execute([(int)($page['post_id'] ?? 0)]);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $frontMatter) {
+            $places[] = bms_place_from_page(['front_matter' => (array)json_decode((string)$frontMatter, true)]);
+        }
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_place_hidden_in_address', $e);
+    }
+    $words = static fn(string $text): string => '-' . bms_slug_text($text) . '-';
+    $view = bms_place_location_view_data($page);
+    $shown = $words((string)($view['primary'] ?? '')) . $words((string)($view['secondary'] ?? '')) . $words(bms_stream_clean_text_for_seo((string)($page['body'] ?? '')));
+    foreach (array_filter($places) as $place) {
+        foreach (array_keys(bms_place_display_modes()) as $mode) {
+            $label = (string)bms_place_public_labels($place, $mode)['primary'];
+            if (bms_slug_text($label) === '' || str_contains($shown, $words($label))) {
+                continue;
+            }
+            // An address made from a long name holds only the start of it.
+            $made = bms_slugify(bms_stream_slug_base(bms_place_check_in_line($label)));
+            if (str_contains($words($slug), $words($label)) || $slug === $made || preg_match('/^' . preg_quote($made, '/') . '-\d{1,3}$/D', $slug) === 1) {
+                return $label;
+            }
+        }
+    }
+    return '';
 }
 
 function bms_place_snapshot_fields(array $place, string $displayMode = ''): array

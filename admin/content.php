@@ -76,6 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $allowedBulkActions = ['publish', 'unpublish', 'trash', 'restore', 'delete_permanent'];
     $selected = bms_content_selected_items();
     $done = 0;
+    $restored = [];
     $failed = 0;
     $failedReason = '';
 
@@ -113,7 +114,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $done++;
             } elseif ($bulkAction === 'restore' && $item['type'] === 'trash') {
                 bms_require_trash_item_access((int)$item['id']);
-                bms_restore_trash_item((int)$item['id']);
+                $restored[] = bms_restore_trash_item((int)$item['id']);
                 $done++;
             } elseif ($bulkAction === 'delete_permanent' && $item['type'] === 'trash') {
                 bms_require_trash_item_access((int)$item['id']);
@@ -142,10 +143,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             default => 'updated',
         };
         $message = 'Bulk action complete. ' . $done . ' post' . ($done === 1 ? '' : 's') . ' ' . $label . '.';
+        $pastSchedule = bms_restored_past_schedule_notice($restored);
+        if ($pastSchedule !== '') {
+            $message .= ' ' . $pastSchedule;
+        }
         if ($failed > 0) {
             $message .= ' ' . $failedText;
         }
-        bms_flash($message, $failed > 0 ? 'warning' : 'success');
+        bms_flash($message, $failed > 0 || $pastSchedule !== '' ? 'warning' : 'success');
     } elseif ($failed > 0) {
         bms_flash('Nothing changed. ' . $failedText, 'warning');
     } else {

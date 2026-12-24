@@ -53,7 +53,8 @@ $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' 
         <div class="stream-compose-advanced-grid">
           <div class="stream-compose-advanced-field">
             <label for="stream_title_front">Internal title</label>
-            <input id="stream_title_front" type="text" name="stream_title" value="<?= $recovered('stream_title') ?>" maxlength="180" placeholder="Generated from the post if blank">
+            <input id="stream_title_front" type="text" name="stream_title" value="<?= $recovered('stream_title') ?>" maxlength="180" placeholder="Generated from the post if blank" aria-describedby="stream-title-front-help">
+            <p id="stream-title-front-help" class="stream-compose-advanced-help">When Slug is blank, the post’s public address is made from this title.</p>
           </div>
           <div class="stream-compose-advanced-field">
             <label for="stream_slug_front">Slug</label>

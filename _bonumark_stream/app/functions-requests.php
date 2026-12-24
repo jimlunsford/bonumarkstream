@@ -36,9 +36,11 @@ function bms_get_flash(): array
  * of. When autosave fails, the editor keeps a full copy of the post in the
  * browser's localStorage under its autosave key. Once the post is saved, the
  * next Admin page names that key, and assets/admin.js deletes the copy. The
- * key is noted with the older key the same editor screen used.
+ * key is noted with the others the same editor screen has used: its path
+ * alone, and, for the Stream Post with $postId, both the one with its id and
+ * the one with its file, $file, that an earlier version used.
  */
-function bms_note_saved_editor_copy(string $key): void
+function bms_note_saved_editor_copy(string $key, string $file = '', int $postId = 0): void
 {
     $key = trim($key);
     if (session_status() !== PHP_SESSION_ACTIVE || preg_match('/^bonumark-autosave:[^\s"\'<>\\\\]{1,300}$/', $key) !== 1) {
@@ -46,10 +48,23 @@ function bms_note_saved_editor_copy(string $key): void
     }
     $keys = is_array($_SESSION['bms_saved_editor_copies'] ?? null) ? $_SESSION['bms_saved_editor_copies'] : [];
     $keys[] = $key;
-    if (preg_match('/^(bonumark-autosave:.+?):(?:file:.+|new-stream-post)$/', $key, $older) === 1) {
+    if (preg_match('/^(bonumark-autosave:.+?):(?:file:.+|post:[0-9]+|new-stream-post)$/', $key, $older) === 1) {
         $keys[] = $older[1];
+        if ($postId > 0) {
+            array_push($keys, $older[1] . ':post:' . $postId, $older[1] . ':file:' . basename($file));
+        }
     }
     $_SESSION['bms_saved_editor_copies'] = array_slice(array_values(array_unique(array_filter($keys, 'is_string'))), -20);
+}
+
+/**
+ * The key an earlier version kept the same copy under, by the post's file,
+ * $file, when $key names a post by its id (bms_editor_autosave_key()). Any
+ * other key is returned as it is.
+ */
+function bms_autosave_key_by_file(string $key, string $file): string
+{
+    return $file !== '' && preg_match('/^(bonumark-autosave:.+):post:[0-9]+$/D', $key, $match) === 1 ? $match[1] . ':file:' . basename($file) : $key;
 }
 
 /** The editor copies noted since the last Admin page, which are then forgotten. */
@@ -62,21 +77,28 @@ function bms_take_saved_editor_copies(): array
 
 /**
  * Deletes the signed-in user's server autosave of the post just saved: the
- * record under the autosave_key its editor sent. Call it only once the save
- * has succeeded. The key must name that post, by its file ($file, as the
- * editor opened it) or, for a new post, as a new post, so a save never
- * deletes another post's autosave. An autosave that can't be deleted is
- * logged: the save it follows is stored all the same.
+ * record under the autosave_key its editor sent, and, for a Stream Post, the
+ * one under its other key. Call it only once the save has succeeded. The key
+ * must name that post, by its id ($postId) or its file ($file, as the editor
+ * opened it), or, for a new post, as a new post, so a save never deletes
+ * another post's autosave. An autosave that can't be deleted is logged: the
+ * save it follows is stored all the same.
  */
-function bms_clear_submitted_autosave(string $file = ''): void
+function bms_clear_submitted_autosave(string $file = '', int $postId = 0): void
 {
     $key = trim(bms_request_text($_POST, 'autosave_key'));
-    $names = $file !== '' ? ':file:' . basename($file) : ':new-stream-post';
-    if (preg_match('/^bonumark-autosave:\/[^\s:"\'<>\\\\]*' . preg_quote($names, '/') . '$/', $key) !== 1 || !function_exists('bms_delete_autosave')) {
+    $names = [$file !== '' ? ':file:' . basename($file) : ':new-stream-post'];
+    if ($postId > 0) {
+        $names[] = ':post:' . $postId;
+    }
+    $named = implode('|', array_map(static fn(string $name): string => preg_quote($name, '/'), $names));
+    if (preg_match('/^(bonumark-autosave:\/[^\s:"\'<>\\\\]*)(?:' . $named . ')$/', $key, $match) !== 1 || !function_exists('bms_delete_autosave')) {
         return;
     }
     try {
-        bms_delete_autosave($key);
+        foreach ($names as $name) {
+            bms_delete_autosave($match[1] . $name);
+        }
     } catch (Throwable $e) {
         bms_log_admin_exception('autosave', $e);
     }

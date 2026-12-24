@@ -266,6 +266,11 @@ function bms_handle_account_route(): void
     $accountDashboard = $user ? bms_account_dashboard_data($user) : [];
     $profileIdentity = $user ? bms_profile_identity_for_user((int)$user['id'], $user) : bms_profile_identity_defaults();
     $profileFeaturedOptions = $user ? bms_profile_featured_content_options() : ['stream' => [], 'page' => []];
+    // A page that says what became of a form or a mailed link is shown
+    // whatever its menu can't read.
+    if (is_array($GLOBALS['bms_public_route'] ?? null)) {
+        $GLOBALS['bms_public_route']['alone'] = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && $notice === '';
+    }
     $view = [
         'site_name' => (string)bms_setting_or_config('site_name'),
         'style_url' => bms_asset_url('assets/style.css'),

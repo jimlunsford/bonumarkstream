@@ -291,6 +291,91 @@ function bms_database_slug_exists(string $slug, string $currentSlug = '', string
     }
 }
 
+/**
+ * Whether every one of $slugs is, or was, another Stream Post's than the one
+ * with the id $postId: a post's in any status, one's in Trash, an earlier
+ * address ActivityPub keeps, a waiting Markdown Folders file's, or one a
+ * revision names. An address the site numbers, as in hello-2, says that the
+ * ones before it were taken (bms_first_free_slug()).
+ */
+function bms_stream_slugs_were_held(array $slugs, int $postId): bool
+{
+    $slugs = array_values(array_unique(array_map('bms_slugify', $slugs)));
+    if ($slugs === [] || !bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return false;
+    }
+    $marks = implode(', ', array_fill(0, count($slugs), '?'));
+    $typed = bms_revisions_post_type_ready() ? " AND post_type = 'stream'" : '';
+    $held = [];
+    try {
+        $pdo = bms_db();
+        $queries = [
+            [' FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND id <> ? AND slug IN (" . $marks . ')', true],
+            [' FROM ' . bms_table('trash') . " WHERE original_status NOT IN ('page_draft', 'page_published') AND slug IN (" . $marks . ')', false],
+            [' FROM ' . bms_table('revisions') . ' WHERE (post_id IS NULL OR post_id <> ?)' . $typed . ' AND slug IN (' . $marks . ')', true],
+        ];
+        if (bms_database_table_exists($pdo, bms_table('activitypub_permalink_aliases'))) {
+            $queries[] = [' FROM ' . bms_table('activitypub_permalink_aliases') . ' WHERE post_id <> ? AND slug IN (' . $marks . ')', true];
+        }
+        foreach ($queries as [$from, $exceptPost]) {
+            $stmt = $pdo->prepare('SELECT DISTINCT slug' . $from);
+            $stmt->execute(array_merge($exceptPost ? [$postId] : [], $slugs));
+            $held += array_fill_keys($stmt->fetchAll(PDO::FETCH_COLUMN), true);
+        }
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_stream_slugs_were_held', $e);
+        return false;
+    }
+    foreach ($slugs as $slug) {
+        if (!isset($held[$slug]) && !is_file(bms_content_path('published/' . $slug . '.md')) && !is_file(bms_content_path('drafts/' . $slug . '.md'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Whether the Stream Post $page, as it is stored, was ever public, so its
+ * address may be known. A post that is out is. So is one that keeps a time
+ * it was published at, that ActivityPub has sent, or was told to leave out
+ * once it was published (federation_withheld), or that a revision shows
+ * published: scheduling a post clears its time, and moving one to Drafts
+ * keeps it as a published revision. Versions before v0.8.0 gave a post
+ * moved to Drafts a new id, so a published revision of a post that is gone
+ * counts by its address. When this can't be read, the answer is yes: the
+ * address then stays.
+ */
+function bms_stream_post_was_public(array $page): bool
+{
+    $publishedAt = trim((string)($page['published_at'] ?? ''));
+    if ((string)($page['status'] ?? '') === 'published' || ($publishedAt !== '' && !str_starts_with($publishedAt, '0000-00-00'))) {
+        return true;
+    }
+    $postId = (int)($page['post_id'] ?? 0);
+    try {
+        if (bms_post_federation_withheld($postId)) {
+            return true;
+        }
+        $pdo = bms_db();
+        $typed = bms_revisions_post_type_ready() ? " AND r.post_type = 'stream'" : '';
+        foreach ([
+            ['SELECT 1 FROM ' . bms_table('activitypub_local_objects') . ' WHERE post_id = ? LIMIT 1', $postId],
+            ['SELECT 1 FROM ' . bms_table('revisions') . " r WHERE r.post_id = ? AND r.status = 'published'" . $typed . ' LIMIT 1', $postId],
+            ['SELECT 1 FROM ' . bms_table('revisions') . ' r LEFT JOIN ' . bms_table('posts') . " p ON p.id = r.post_id WHERE r.slug = ? AND r.status = 'published'" . $typed . ' AND p.id IS NULL LIMIT 1', bms_slugify((string)($page['slug'] ?? ''))],
+        ] as [$sql, $parameter]) {
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute([$parameter]);
+            if ($stmt->fetchColumn() !== false) {
+                return true;
+            }
+        }
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_stream_post_was_public', $e);
+        return true;
+    }
+    return false;
+}
+
 function bms_find_database_content_by_slug_status(string $slug, string $status = 'published', string $postType = 'stream'): ?array
 {
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {

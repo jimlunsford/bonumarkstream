@@ -1,0 +1,455 @@
+<?php
+/**
+ * A post's title, search title, description and address follow it: HTTP
+ * regression test (Work 77A).
+ *
+ * A Stream Post saved with these fields blank gets them from its text, its
+ * media or its place. Each save of the post in the full editor, the Stream's
+ * Quick edit or Admin's Quick Edit makes each of them again, from the post
+ * as it is being saved, while it is still what the site made:
+ *
+ * - A draft's first text, and the name of a place a check-in showed before
+ *   it was set to City only, are in nothing a visitor, a feed reader, a
+ *   search engine or a follower gets once the post is published. The posts
+ *   are changed and published by each way the sections below name.
+ * - A title, a search title, a description or a Slug the owner wrote stays
+ *   letter for letter through every one of those saves, one changed in the
+ *   form being saved included.
+ * - The address follows only while the post was never public. A post that is
+ *   out keeps its address, and so does one that was out and is back in
+ *   Drafts. Where it names a place the post no longer shows, the full editor
+ *   says so at Slug.
+ * - One save is one write, one revision and one ActivityPub Update, and a
+ *   second Quick edit from the same open page still saves.
+ * - A title or a description an earlier version stored with a backslash
+ *   before each quote counts as the site's, and so does the description of a
+ *   photo that went out on another day than it was saved. Only the exact
+ *   value does: one the owner made of it is the owner's.
+ * - The composer, the full editor and Quick Edit say under the Internal title
+ *   that the address is made from it while Slug is blank, and it is.
+ *
+ * BMS_POST_VALUES_TEST_SOURCE optionally selects the application tree to
+ * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
+ * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
+ * random bms_t* tables are created and removed.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = (string)getenv('BMS_POST_VALUES_TEST_SOURCE') ?: dirname(__DIR__);
+const PV_FIRST = 'Thinking of leaving Kowalskifirm in March.';
+const PV_MADE = ['title', 'seo_title', 'description', 'slug'];
+
+/** Send the composer's form; returns the new post's id. */
+function pv_compose(string $site, array &$owner, array $fields, string $action = 'draft'): int
+{
+    $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+    $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+    $last = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_request($site, '/admin/quick-post.php', $owner, $fields + ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key, 'stream_submit_action' => $action, 'location_control_present' => '1']);
+    $id = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    if ($id <= $last) {
+        throw new RuntimeException('The composer saved no post.');
+    }
+    return $id;
+}
+
+/** The post as it is stored: the four values, its text, its status and how its place shows. */
+function pv_post(string $site, int $id): array
+{
+    $row = bts_row($site, 'posts', 'id = ?', [$id]);
+    $front = (array)json_decode((string)($row['content_front_matter'] ?? ''), true);
+    return ['title' => (string)$row['title'], 'seo_title' => (string)($front['seo_title'] ?? ''), 'description' => (string)$row['description'], 'slug' => (string)$row['slug'],
+        'body' => trim((string)$row['content_body']), 'status' => (string)$row['status'], 'mode' => (string)($front['location_display_mode'] ?? ''), 'front' => $front];
+}
+
+/** The notices an Admin page shows. */
+function pv_notices(string $html): string
+{
+    preg_match_all('#<div class="(?:flash )?notice[^"]*"[^>]*>.*?</div>#s', $html, $notices);
+    return trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(implode(' ', $notices[0])), ENT_QUOTES, 'UTF-8')));
+}
+
+/** The fields of an Admin form for the post, as the screen opens. */
+function pv_form(string $site, array &$owner, string $screen, int $id): array
+{
+    return bts_form_fields(bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner)['body'], 'name="stream_title"');
+}
+
+/** Save the post in the full editor or Admin's Quick Edit ($screen) with $changes; $form is one that was opened before. Returns the notice. */
+function pv_save(string $site, array &$owner, string $screen, int $id, array $changes = [], ?array $form = null): string
+{
+    $form ??= pv_form($site, $owner, $screen, $id);
+    bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner, array_merge($form, $changes));
+    return pv_notices(bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner)['body']);
+}
+
+/** Save the published post with the Stream's Quick edit; $hash is the one an earlier answer gave the open page. Returns the answer. */
+function pv_quick(string $site, array &$owner, int $id, string $body, ?string $hash = null): array
+{
+    $card = bts_form_fields(bts_request($site, '/stream/' . pv_post($site, $id)['slug'] . '/', $owner)['body'], 'data-stream-quick-edit-hash');
+    $response = bts_request($site, '/admin/stream-quick-edit.php', $owner, ['body' => $body] + ($hash !== null ? ['content_hash' => $hash] : []) + $card, ['headers' => ['Accept: application/json']]);
+    return ['status' => $response['status']] + (array)json_decode($response['body'], true);
+}
+
+/** Publish the draft from Admin -> Content. */
+function pv_publish(string $site, array &$owner, int $id): void
+{
+    $token = pv_form($site, $owner, 'edit', $id)['csrf_token'];
+    bts_request($site, '/admin/publish.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id]);
+}
+
+/** Where $word shows, among everything a visitor, a feed reader, a search engine or a follower gets of the published post. */
+function pv_shown(string $site, int $id, string $word): array
+{
+    $post = pv_post($site, $id);
+    $jar = [];
+    $found = $post['status'] === 'published' ? [] : ['the post is ' . $post['status']];
+    foreach (['the page' => '/stream/' . $post['slug'] . '/', 'Home' => '/', 'the Stream' => '/stream/', 'the feed' => '/feed.xml', 'the Stream feed' => '/stream/feed.xml', 'the sitemap' => '/sitemap.xml',
+        'the federated post' => '/activitypub/objects/' . $id, 'the outbox' => '/activitypub/outbox?page=1'] as $name => $path) {
+        $response = bts_request($site, $path, $jar, null, str_starts_with($path, '/activitypub') ? ['headers' => ['Accept: application/activity+json']] : []);
+        if ($response['status'] !== 200) {
+            $found[] = $name . ' answers HTTP ' . $response['status'];
+        } elseif (stripos($response['body'], $word) !== false) {
+            $found[] = $name;
+        }
+    }
+    $search = bts_request($site, '/search/?q=' . rawurlencode($word), $jar);
+    if (str_contains($search['body'], '/stream/' . $post['slug'] . '/')) {
+        $found[] = 'search';
+    }
+    return $found;
+}
+
+/** The revisions of the post, and the ActivityPub activities stored for it. */
+function pv_counts(string $site, int $id): array
+{
+    $prefix = bts_site($site)['prefix'];
+    $activities = bts_pdo()->prepare('SELECT payload_json FROM `' . $prefix . "activitypub_publication_events` WHERE post_id = ? AND payload_json IS NOT NULL ORDER BY id");
+    $activities->execute([$id]);
+    return ['revisions' => (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . $prefix . 'revisions` WHERE post_id = ' . $id)->fetchColumn(),
+        'activities' => array_map(static fn(string $payload): string => (string)(json_decode($payload, true)['type'] ?? ''), $activities->fetchAll(PDO::FETCH_COLUMN))];
+}
+
+// ActivityPub answers only for an HTTPS site address.
+$site = bts_site_start(['source' => $source, 'config' => ['base_url' => 'https://stream.example', 'activitypub_enabled' => '1', 'activitypub_paused' => '0', 'activitypub_delivery_suspended' => '0']]);
+$owner = bts_login($site);
+$place = (int)bts_run($site, <<<'PHP'
+    require_once __DIR__ . '/_bonumark_stream/app/places.php';
+    bts_out((int)bms_place_save(['name' => 'Kowalski Bar', 'category' => 'bar', 'area_label' => 'Old Town', 'locality' => 'Tempe', 'region' => 'Arizona', 'country' => 'United States', 'latitude' => '33.4255', 'longitude' => '-111.94', 'default_display_mode' => 'exact'])['id']);
+    PHP);
+
+bts_section('A draft\'s first text is in nothing public once its text has changed', static function () use ($site, &$owner): void {
+    $ways = [
+        'the full editor, then Publish' => static function (int $id) use ($site, &$owner): void {
+            pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking about spring.']);
+            pv_publish($site, $owner, $id);
+        },
+        'the full editor\'s Post Now, in the save that changes it' => static function (int $id) use ($site, &$owner): void {
+            pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking about summer.', 'stream_submit_action' => 'publish']);
+        },
+        'the full editor, then Published in Quick Edit' => static function (int $id) use ($site, &$owner): void {
+            pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking about autumn.']);
+            pv_save($site, $owner, 'quick-edit', $id, ['stream_status' => 'published']);
+        },
+        'the full editor while it is scheduled, then its time' => static function (int $id) use ($site, &$owner): void {
+            pv_save($site, $owner, 'quick-edit', $id, ['stream_status' => 'scheduled', 'stream_scheduled_at' => gmdate('Y-m-d\TH:i', time() + 86400)]);
+            pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking about winter.']);
+            bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET scheduled_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id = {$id} AND status = 'scheduled'");
+            bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/scheduler.php'; bts_out(bms_run_due_scheduled_posts());");
+        },
+    ];
+    foreach ($ways as $way => $change) {
+        $id = pv_compose($site, $owner, ['stream_body' => PV_FIRST]);
+        $first = pv_post($site, $id);
+        bts_expect(str_contains(strtolower(implode(' ', array_intersect_key($first, array_flip(PV_MADE)))), 'kowalskifirm') && $first['slug'] === 'thinking-of-leaving-kowalskifirm-in-march', 'A draft\'s blank fields are made from its first text');
+        $change($id);
+        $post = pv_post($site, $id);
+        bts_check(pv_shown($site, $id, 'kowalskifirm') === [], 'Changed and published by ' . $way . ', its first text shows nowhere (' . (implode(', ', pv_shown($site, $id, 'kowalskifirm')) ?: 'nowhere') . ')');
+        $text = rtrim($post['body'], '.');
+        bts_check_same([$post['title'], $post['seo_title'], $post['description'], $post['slug']], [$text, $text, $post['body'], strtolower(str_replace(' ', '-', $text))], 'Its title, search title, description and address');
+    }
+});
+
+bts_section('A post that is out: the title, search title and description follow each edit, and the address stays', static function () use ($site, &$owner): void {
+    $id = pv_compose($site, $owner, ['stream_body' => 'Lunch with Zebulonian at noon.'], 'publish');
+    $before = pv_counts($site, $id);
+    $slug = pv_post($site, $id)['slug'];
+    $answer = pv_quick($site, $owner, $id, 'Lunch at noon.');
+    $post = pv_post($site, $id);
+    bts_check_same([$answer['status'], $post['title'], $post['seo_title'], $post['description'], $post['slug']], [200, 'Lunch at noon', 'Lunch at noon', 'Lunch at noon.', $slug], 'After the Stream\'s Quick edit, the answer, the title, search title, description and address');
+    $after = pv_counts($site, $id);
+    bts_check_same([$after['revisions'] - $before['revisions'], $after['activities']], [1, ['Create', 'Update']], 'That save kept and sent');
+    $fresh = bts_run($site, "bts_out(hash('sha256', (string)bms_find_database_content_by_id((int)\$arguments['id'], ['published'])['raw']));", ['id' => $id]);
+    bts_check(($answer['content_hash'] ?? '') === $fresh, 'The answer names the post as it is stored now');
+    $second = pv_quick($site, $owner, $id, 'Lunch at one.', (string)($answer['content_hash'] ?? ''));
+    $post = pv_post($site, $id);
+    bts_check_same([$second['status'], $post['title'], $post['description'], pv_counts($site, $id)['activities']], [200, 'Lunch at one', 'Lunch at one.', ['Create', 'Update', 'Update']], 'A second Quick edit from the same open page saves');
+    $same = pv_quick($site, $owner, $id, 'Lunch at one.', (string)($second['content_hash'] ?? ''));
+    bts_check_same([$same['status'], pv_counts($site, $id)['revisions'] - $before['revisions']], [200, 2], 'A Quick edit that changes nothing keeps no revision');
+    $before = pv_counts($site, $id);
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Lunch at two.']);
+    $post = pv_post($site, $id);
+    $after = pv_counts($site, $id);
+    bts_check_same([$post['title'], $post['seo_title'], $post['description'], $post['slug'], $after['revisions'] - $before['revisions'], count($after['activities']) - count($before['activities'])], ['Lunch at two', 'Lunch at two', 'Lunch at two.', $slug, 1, 1], 'After the full editor, the title, search title, description, address, revisions kept and activities sent');
+    foreach (['the page\'s head' => '/stream/' . $slug . '/', 'the feed' => '/feed.xml'] as $name => $path) {
+        $jar = [];
+        $html = str_replace('/stream/' . $slug, '', bts_request($site, $path, $jar)['body']);
+        bts_check(!str_contains($html, 'Zebulonian') && str_contains($html, 'Lunch at two'), 'In ' . $name . ', only the address still has the first words');
+    }
+});
+
+bts_section('A check-in set to City only names its place nowhere', static function () use ($site, &$owner, $place): void {
+    $checkIn = ['stream_body' => '', 'location_place_id' => (string)$place, 'location_display_mode' => 'exact'];
+    foreach (['Publish' => null, 'Post Now' => 'publish'] as $way => $submit) {
+        $id = pv_compose($site, $owner, $checkIn);
+        bts_expect(pv_post($site, $id)['title'] === 'Checked in at Kowalski Bar' && str_starts_with(pv_post($site, $id)['slug'], 'checked-in-at-kowalski-bar'), 'A check-in is named after its place as it shows it');
+        pv_save($site, $owner, 'edit', $id, ['location_display_mode' => 'city'] + ($submit !== null ? ['stream_submit_action' => $submit] : []));
+        if ($submit === null) {
+            pv_publish($site, $owner, $id);
+        }
+        $post = pv_post($site, $id);
+        bts_check(pv_shown($site, $id, 'kowalski') === [], 'Set to City only and published by ' . $way . ', its place shows nowhere (' . (implode(', ', pv_shown($site, $id, 'kowalski')) ?: 'nowhere') . ')');
+        bts_check(preg_match('/^checked-in-at-tempe(?:-\d+)?$/', $post['slug']) === 1 && $post['title'] === 'Checked in at Tempe' && $post['description'] === 'Checked in at Tempe.', 'It is named after the city (' . $post['title'] . ', ' . $post['slug'] . ')');
+    }
+    // As an earlier version left it: hidden after its first save, still named after the place.
+    $hiddenEarlier = static function (string $status) use ($site, &$owner, $checkIn): int {
+        $id = pv_compose($site, $owner, $checkIn, $status === 'published' ? 'publish' : 'draft');
+        $front = pv_post($site, $id)['front'];
+        $front['location_display_mode'] = 'city';
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET content_front_matter = ? WHERE id = ?')->execute([json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+        return $id;
+    };
+    foreach (['the full editor' => 'edit', 'Quick Edit' => 'quick-edit'] as $name => $screen) {
+        $id = $hiddenEarlier('draft');
+        pv_save($site, $owner, $screen, $id);
+        $post = pv_post($site, $id);
+        bts_check(!str_contains(strtolower($post['title'] . $post['seo_title'] . $post['description'] . $post['slug'] . json_encode($post['front']['title'] ?? '')), 'kowalski'), 'A draft whose place was hidden earlier is put right by its next save in ' . $name . ' (' . $post['title'] . ', ' . $post['slug'] . ')');
+    }
+    $id = $hiddenEarlier('published');
+    $slug = pv_post($site, $id)['slug'];
+    pv_quick($site, $owner, $id, '');
+    $post = pv_post($site, $id);
+    bts_check_same([$post['title'], $post['seo_title'], $post['description'], $post['slug']], ['Checked in at Tempe', 'Checked in at Tempe', 'Checked in at Tempe.', $slug], 'One that is out is put right by a Quick edit in the Stream, all but its address');
+    $editor = bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'];
+    $note = html_entity_decode(strip_tags(preg_match('#<div[^>]*id="stream-slug-hidden-place".*?</div>#s', $editor, $match) === 1 ? $match[0] : ''), ENT_QUOTES, 'UTF-8');
+    bts_check(str_contains($note, 'This address names “Kowalski Bar”.') && str_contains($note, 'is public') && str_contains($note, 'until you change Slug'), 'The full editor says at Slug that the address names the place, is public, and stays');
+    pv_save($site, $owner, 'edit', $id, ['stream_slug' => 'an-evening-out', 'confirm_slug_change' => '1']);
+    bts_check(pv_post($site, $id)['slug'] === 'an-evening-out' && !str_contains(bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'], 'stream-slug-hidden-place'), 'Once the owner has changed Slug, it says nothing');
+    $id = pv_compose($site, $owner, $checkIn, 'publish');
+    bts_check(!str_contains(bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'], 'stream-slug-hidden-place'), 'It says nothing about a place the post shows');
+    pv_save($site, $owner, 'edit', $id, ['location_place_id' => '0', 'body_markdown' => 'A quiet evening.']);
+    bts_check(str_contains(bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'], 'This address names “Kowalski Bar”.'), 'It says so too once the place is taken off the post');
+});
+
+bts_section('What the owner wrote stays letter for letter', static function () use ($site, &$owner, $place): void {
+    $own = ['stream_title' => 'My own title: "A & B" \\ 100%', 'stream_seo_title' => 'My search title', 'stream_description' => 'My description, <kept> as it is.', 'stream_slug' => 'my-own-slug'];
+    $stored = [$own['stream_title'], $own['stream_seo_title'], $own['stream_description'], $own['stream_slug']];
+    $values = static fn(int $id): array => array_values(array_intersect_key(pv_post($site, $id), array_flip(PV_MADE)));
+    $id = pv_compose($site, $owner, $own + ['stream_body' => PV_FIRST, 'location_place_id' => (string)$place, 'location_display_mode' => 'exact']);
+    bts_expect($values($id) === $stored, 'A draft is saved with the owner\'s own title, search title, description and Slug');
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Another text.', 'location_display_mode' => 'city']);
+    bts_check_same($values($id), $stored, 'After the full editor, with another text and City only,');
+    pv_save($site, $owner, 'quick-edit', $id, ['stream_robots' => 'noindex,follow']);
+    bts_check_same($values($id), $stored, 'After Quick Edit');
+    pv_publish($site, $owner, $id);
+    pv_quick($site, $owner, $id, 'A third text.');
+    bts_check_same($values($id), $stored, 'After Publish and the Stream\'s Quick edit');
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'A fourth text.']);
+    bts_check_same($values($id), $stored, 'After the full editor once it is out');
+
+    // Changed in the form being saved, with the text.
+    foreach (['edit' => 'the full editor', 'quick-edit' => 'Quick Edit'] as $screen => $name) {
+        $id = pv_compose($site, $owner, ['stream_body' => PV_FIRST]);
+        $typed = array_replace($stored, [3 => 'my-own-slug-' . $screen]);
+        pv_save($site, $owner, $screen, $id, array_combine(array_keys($own), $typed) + ($screen === 'edit' ? ['body_markdown' => 'Another text.'] : []));
+        bts_check_same($values($id), $typed, 'Typed in ' . $name . ' over what the site made,');
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Yet another text.']);
+        bts_check_same($values($id), $typed, 'And at the next save, with another text,');
+    }
+    // A title that begins as those of versions before v0.5.0 did, and an
+    // address that ends in a number the site did not give.
+    $id = pv_compose($site, $owner, ['stream_body' => 'Kyoto notes.']);
+    pv_save($site, $owner, 'edit', $id, ['stream_title' => 'Stream Post: my trip', 'stream_slug' => 'kyoto-notes-7']);
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Osaka notes.']);
+    bts_check_same([pv_post($site, $id)['title'], pv_post($site, $id)['slug'], pv_post($site, $id)['description']], ['Stream Post: my trip', 'kyoto-notes-7', 'Osaka notes.'], 'A title that begins with Stream Post:, a Slug that ends in a number of the owner\'s, and the description');
+    // Typed on a draft that has its address: the address goes on from the text.
+    $id = pv_compose($site, $owner, ['stream_body' => 'Gardens in April.']);
+    pv_save($site, $owner, 'edit', $id, ['stream_title' => 'Zebulon biopsy call', 'body_markdown' => 'Gardens in May.']);
+    bts_check_same([pv_post($site, $id)['title'], pv_post($site, $id)['slug']], ['Zebulon biopsy call', 'gardens-in-may'], 'An Internal title typed on a draft whose address came from its text, and the address');
+    // One the address was made from: they go together.
+    $id = pv_compose($site, $owner, ['stream_body' => 'A call today.', 'stream_title' => 'Zebulon biopsy call']);
+    bts_expect(pv_post($site, $id)['slug'] === 'zebulon-biopsy-call', 'With Slug blank, a new post\'s address is made from its Internal title');
+    pv_save($site, $owner, 'quick-edit', $id, ['stream_title' => 'Phone call']);
+    bts_check_same(pv_post($site, $id)['slug'], 'phone-call', 'The address made from the Internal title, once the owner changes that title,');
+});
+
+bts_section('An address that is public, or was, never changes by itself', static function () use ($site, &$owner): void {
+    // One that was out and is back in Drafts, by each way back.
+    $back = [
+        'Move to Drafts' => static function (int $id) use ($site, &$owner): void {
+            bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => pv_form($site, $owner, 'edit', $id)['csrf_token'], 'post_id' => (string)$id]);
+        },
+        'Quick Edit, scheduled for later, and its schedule canceled' => static function (int $id) use ($site, &$owner): void {
+            pv_save($site, $owner, 'quick-edit', $id, ['stream_status' => 'scheduled', 'stream_scheduled_at' => gmdate('Y-m-d\TH:i', time() + 86400)]);
+            pv_save($site, $owner, 'quick-edit', $id, ['stream_status' => 'draft']);
+        },
+    ];
+    foreach ($back as $way => $move) {
+        $id = pv_compose($site, $owner, ['stream_body' => 'Out for a while, ' . $way . '.'], 'publish');
+        $slug = pv_post($site, $id)['slug'];
+        $move($id);
+        bts_expect(pv_post($site, $id)['status'] === 'draft', 'A post is back in Drafts by ' . $way);
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Another text altogether.']);
+        bts_check_same([pv_post($site, $id)['title'], pv_post($site, $id)['slug']], ['Another text altogether', $slug], 'Its title and its address, once its text has changed,');
+    }
+    // An address an earlier version gave a post without text, which a new
+    // post's form reads as blank.
+    foreach (['quick-edit' => 'Quick Edit', 'edit' => 'the full editor'] as $screen => $name) {
+        $id = pv_compose($site, $owner, ['stream_body' => 'An early post, ' . $name . '.'], 'publish');
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET slug = ? WHERE id = ?')->execute(['stream-post-2026070' . strlen($screen) % 9, $id]);
+        $slug = pv_post($site, $id)['slug'];
+        $notice = pv_save($site, $owner, $screen, $id, ['stream_robots' => 'noindex,follow']);
+        bts_check_same([pv_post($site, $id)['slug'], pv_post($site, $id)['front']['robots'] ?? ''], [$slug, 'noindex,follow'], 'A post at /stream/' . $slug . '/ saved in ' . $name . ': its address, and what was saved');
+    }
+    // A draft's own Slug and Post Now, in one save.
+    $id = pv_compose($site, $owner, ['stream_body' => 'Named late.']);
+    pv_save($site, $owner, 'edit', $id, ['stream_slug' => 'named-now', 'stream_submit_action' => 'publish']);
+    bts_check_same([pv_post($site, $id)['status'], pv_post($site, $id)['slug']], ['published', 'named-now'], 'A draft given a Slug and posted in one save');
+    $notice = pv_save($site, $owner, 'edit', $id, ['stream_slug' => 'named-again']);
+    bts_check(pv_post($site, $id)['slug'] === 'named-now' && str_contains($notice, 'Confirm the live URL change'), 'Once it is out, another Slug waits for the owner to confirm it');
+});
+
+bts_section('An address the site numbered, and a form opened before another save', static function () use ($site, &$owner): void {
+    $first = pv_compose($site, $owner, ['stream_body' => 'The Kowalskifirm offer.']);
+    $second = pv_compose($site, $owner, ['stream_body' => 'The Kowalskifirm offer.']);
+    bts_expect(pv_post($site, $second)['slug'] === 'the-kowalskifirm-offer-2', 'Two drafts begin the same: the second address gets a number');
+    pv_save($site, $owner, 'edit', $first, ['body_markdown' => 'An offer.']);
+    pv_save($site, $owner, 'edit', $second, ['body_markdown' => 'Another offer.']);
+    bts_check_same([pv_post($site, $first)['slug'], pv_post($site, $second)['slug']], ['an-offer', 'another-offer'], 'Both follow, the numbered one also once the first is gone:');
+
+    // Two windows: the second save comes from a form that still holds what
+    // the site made from the first text.
+    $id = pv_compose($site, $owner, ['stream_body' => PV_FIRST]);
+    $open = pv_form($site, $owner, 'edit', $id);
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'From the other window.']);
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'From this window.'], $open);
+    $post = pv_post($site, $id);
+    bts_check_same([$post['title'], $post['seo_title'], $post['description'], $post['slug']], ['From this window', 'From this window', 'From this window.', 'from-this-window'], 'Saved from a form opened before another save');
+    // Restore Over Current puts the first text back: the address goes back
+    // with it, and the owner's own stays.
+    $restore = static function (int $id, string $text, string $mode) use ($site, &$owner): void {
+        $revision = (int)(bts_row($site, 'revisions', 'post_id = ? AND content_body LIKE ?', [$id, '%' . $text . '%'])['id'] ?? 0);
+        bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => pv_form($site, $owner, 'edit', $id)['csrf_token'], 'revision_id' => (string)$revision, 'restore_mode' => $mode]);
+    };
+    $kept = pv_compose($site, $owner, ['stream_body' => 'Seen by nobody yet.']);
+    pv_save($site, $owner, 'edit', $kept, ['body_markdown' => 'The Kowalskifirm notice.']);
+    bts_expect(pv_post($site, $kept)['slug'] === 'the-kowalskifirm-notice', 'A draft\'s address follows its text');
+    $restore($kept, 'Seen by nobody', 'current');
+    bts_check_same([pv_post($site, $kept)['body'], pv_post($site, $kept)['title'], pv_post($site, $kept)['slug']], ['Seen by nobody yet.', 'Seen by nobody yet', 'seen-by-nobody-yet'], 'Restored over with its first text, its text, title and address');
+    pv_save($site, $owner, 'edit', $kept, ['body_markdown' => 'A last text.', 'stream_slug' => 'typed-by-me']);
+    $restore($kept, 'Seen by nobody', 'current');
+    bts_check_same([pv_post($site, $kept)['body'], pv_post($site, $kept)['slug']], ['Seen by nobody yet.', 'typed-by-me'], 'Restored over once more, its text and the Slug the owner typed');
+
+    // A revision of the first text, restored as a draft, and changed.
+    pv_compose($site, $owner, ['stream_body' => PV_FIRST]);
+    $restore($id, 'Kowalskifirm', 'draft');
+    $draft = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_expect(str_contains(pv_post($site, $draft)['slug'], 'kowalskifirm-in-march-revision-'), 'A revision restored as a draft gets an address marked as one');
+    pv_save($site, $owner, 'edit', $draft, ['body_markdown' => 'A restored text.']);
+    bts_check_same(pv_post($site, $draft)['slug'], 'a-restored-text', 'Its address, once its text has changed,');
+});
+
+bts_section('What an earlier version made is the site\'s too', static function () use ($site, &$owner): void {
+    // As that version stored it: $values over what the post has now.
+    $store = static function (int $id, array $values) use ($site): void {
+        $post = pv_post($site, $id);
+        $values += array_intersect_key($post, array_flip(PV_MADE));
+        $front = ['seo_title' => $values['seo_title'], 'title' => $values['title'], 'description' => $values['description'], 'slug' => $values['slug']] + $post['front'];
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET title = ?, description = ?, slug = ?, markdown_path = ?, content_front_matter = ? WHERE id = ?')
+            ->execute([$values['title'], $values['description'], $values['slug'], 'content/drafts/' . $values['slug'] . '.md', json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+    };
+    $values = static fn(int $id): array => array_values(array_intersect_key(pv_post($site, $id), array_flip(PV_MADE)));
+
+    // Through v0.8.5, with a backslash before each quote, once for each save.
+    foreach (['saved once' => 'My boss said \\"leave Kowalskifirm\\" today', 'saved twice' => 'My boss said \\\\\\"leave Kowalskifirm\\\\\\" today'] as $saves => $title) {
+        $id = pv_compose($site, $owner, ['stream_body' => 'My boss said "leave Kowalskifirm" today.']);
+        $store($id, ['title' => $title, 'seo_title' => $title, 'description' => $title . '.']);
+        $slug = pv_post($site, $id)['slug'];
+        pv_save($site, $owner, 'quick-edit', $id, ['stream_robots' => 'noindex,follow']);
+        bts_check_same($values($id), [$title, $title, $title . '.', $slug], 'Quoted, and ' . $saves . ' by v0.8.3, after a save with the same text');
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking, ' . $saves . '.']);
+        bts_check_same($values($id), ['Thinking, ' . $saves, 'Thinking, ' . $saves, 'Thinking, ' . $saves . '.', 'thinking-' . str_replace(' ', '-', $saves)], 'And with another text');
+    }
+    // Such a version dropped a quote or an apostrophe at either end.
+    foreach (['They call it "Kowalskifirm"' => ['They call it \\"Kowalskifirm\\', 'They call it \\"Kowalskifirm\\'], '\'Tis Kowalskifirm season.' => ['Tis Kowalskifirm season', 'Tis Kowalskifirm season.']] as $text => [$title, $description]) {
+        $id = pv_compose($site, $owner, ['stream_body' => $text]);
+        $store($id, ['title' => $title, 'seo_title' => $title, 'description' => $description]);
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'We call it a day ' . $id . '.']);
+        bts_check_same($values($id), ['We call it a day ' . $id, 'We call it a day ' . $id, 'We call it a day ' . $id . '.', 'we-call-it-a-day-' . $id], $text . ' as v0.8.3 stored it, with another text');
+    }
+    // A draft of such a site whose title the owner put right since: the two
+    // others follow. In a post made since, one in that form is the owner's
+    // beside others of theirs.
+    foreach (['2026-07-01 09:00:00' => ['Thinking of June', 'Thinking of June', 'Thinking of June.'], '' => ['Thinking of June', 'He said \\"leave Kowalskifirm\\', 'He said \\"leave Kowalskifirm\\']] as $made => $then) {
+        $id = pv_compose($site, $owner, ['stream_body' => 'He said "leave Kowalskifirm"']);
+        $store($id, ['title' => 'He said "leave Kowalskifirm"', 'seo_title' => 'He said \\"leave Kowalskifirm\\', 'description' => 'He said \\"leave Kowalskifirm\\']);
+        if ($made !== '') {
+            bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET created_at = ? WHERE id = ?')->execute([$made, $id]);
+        }
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of June.']);
+        bts_check_same(array_slice($values($id), 0, 3), $then, 'With its title put right, a draft ' . ($made !== '' ? 'made before the site left v0.8.3' : 'made since') . ', with another text');
+    }
+    // A photo that went out by its schedule, two days after it was saved.
+    $id = pv_compose($site, $owner, ['stream_body' => 'A caption.']);
+    $front = pv_post($site, $id)['front'];
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "posts` SET content_body = '', status = 'published', published_at = UTC_TIMESTAMP(), created_at = '2026-12-02 12:00:00', content_front_matter = ? WHERE id = ?")->execute([json_encode(['featured_media' => '/media/2026/12/harbor-dusk.jpg', 'media_gallery' => ['/media/2026/12/harbor-dusk.jpg']] + $front, JSON_UNESCAPED_SLASHES), $id]);
+    $made = 'Media post from Disposable Test Site on December 2, 2026.';
+    $store($id, ['title' => 'harbor dusk', 'seo_title' => 'harbor dusk', 'description' => $made, 'slug' => 'harbor-dusk']);
+    pv_save($site, $owner, 'quick-edit', $id, ['stream_robots' => 'noindex,follow']);
+    bts_check_same($values($id)[2], $made, 'A photo\'s description, made the day it was saved, after a save that changes nothing it is made from');
+    pv_quick($site, $owner, $id, 'Sunrise over the harbor.');
+    bts_check_same($values($id), ['Sunrise over the harbor', 'Sunrise over the harbor', 'Sunrise over the harbor.', 'harbor-dusk'], 'And once the photo has a caption');
+
+    // What the owner made of such a value is the owner's.
+    foreach ([
+        'a short Slug the text begins with, before a tag' => [['stream_body' => 'Paris <3 always', 'stream_slug' => 'paris'], 'slug', 'paris'],
+        'a title with its own backslashes' => [['stream_body' => 'Say "hi" to Bob.', 'stream_title' => 'Say \\"hi\\" to Bob'], 'title', 'Say \\"hi\\" to Bob'],
+        'a title the text has after an apostrophe' => [['stream_body' => '\'Tis the season.', 'stream_title' => 'Tis the season'], 'title', 'Tis the season'],
+        'such a title beside the owner\'s own search title and description' => [['stream_body' => '\'Tis a good year.', 'stream_title' => 'Tis a good year', 'stream_seo_title' => 'Good year', 'stream_description' => 'What a year.'], 'title', 'Tis a good year'],
+    ] as $what => [$fields, $field, $typed]) {
+        $id = pv_compose($site, $owner, $fields);
+        bts_expect(pv_post($site, $id)[$field] === $typed, 'A draft has ' . $what);
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Another text for ' . $what . '.']);
+        bts_check_same(pv_post($site, $id)[$field], $typed, 'With another text, ' . $what);
+    }
+    $id = pv_compose($site, $owner, ['stream_body' => 'A caption.']);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "posts` SET content_body = '', content_front_matter = ? WHERE id = ?")->execute([json_encode(['featured_media' => '/media/2026/12/lake.jpg', 'media_gallery' => ['/media/2026/12/lake.jpg']] + $front, JSON_UNESCAPED_SLASHES), $id]);
+    pv_save($site, $owner, 'edit', $id, ['stream_description' => 'Media post from Lake Tahoe on July 4, 2026.']);
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Fireworks.']);
+    bts_check_same($values($id)[2], 'Media post from Lake Tahoe on July 4, 2026.', 'With a caption, a photo\'s description the owner wrote over the site\'s');
+});
+
+bts_section('Under the Internal title, the help says what a blank Slug does', static function () use ($site, &$owner): void {
+    $id = pv_compose($site, $owner, ['stream_body' => 'Call the ferry office.', 'stream_title' => 'Ferry, second try']);
+    bts_check_same(pv_post($site, $id)['slug'], 'ferry-second-try', 'A post with an Internal title and a blank Slug: its address');
+    foreach (['/admin/stream-composer.php' => 'The composer', '/' => 'The composer on Home', '/admin/edit.php?id=' . $id => 'The full editor', '/admin/quick-edit.php?id=' . $id => 'Quick Edit'] as $path => $screen) {
+        $html = bts_request($site, $path, $owner)['body'];
+        $help = preg_match('/<input\b[^>]*name="stream_title"[^>]*aria-describedby="([a-z-]+)"/', $html, $named) === 1
+            && preg_match('/<p\b[^>]*\bid="' . $named[1] . '"[^>]*>(.*?)<\/p>/s', $html, $text) === 1 ? str_replace('’', '\'', html_entity_decode(strip_tags($text[1]), ENT_QUOTES, 'UTF-8')) : '';
+        bts_check(str_contains($help, 'When Slug is blank, the post\'s public address is made from this title.'), $screen . ' says it under the title (' . $help . ')');
+    }
+    pv_save($site, $owner, 'quick-edit', $id, ['stream_title' => 'Ferry, third try', 'stream_slug' => '']);
+    bts_check_same(pv_post($site, $id)['slug'], 'ferry-third-try', 'Its address after Quick Edit, with another title and Slug blank');
+    pv_save($site, $owner, 'edit', $id, ['stream_title' => 'Ferry, last try', 'stream_slug' => '']);
+    bts_check_same(pv_post($site, $id)['slug'], 'ferry-last-try', 'Its address after the full editor, with another title and Slug blank');
+});
+
+bts_finish('Post values follow the post test');

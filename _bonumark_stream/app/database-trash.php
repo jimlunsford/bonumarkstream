@@ -226,6 +226,51 @@ function bms_get_trash_item(int $id): ?array
     return is_array($row) ? $row : null;
 }
 
+/**
+ * Whether $scheduledAt, the time a scheduled post is stored with, has come,
+ * on the database's clock: the one that says which scheduled posts are due
+ * (bms_run_due_scheduled_posts()). No time at all never comes.
+ */
+function bms_scheduled_time_has_passed(string $scheduledAt): bool
+{
+    if (trim($scheduledAt) === '') {
+        return false;
+    }
+    $statement = bms_db()->prepare('SELECT CAST(:scheduled_at AS DATETIME) <= UTC_TIMESTAMP()');
+    $statement->execute(['scheduled_at' => trim($scheduledAt)]);
+    return (int)$statement->fetchColumn() === 1;
+}
+
+/**
+ * What Admin says about the posts of $restored, each as
+ * bms_restore_trash_item() returned it, that came back as drafts because
+ * their scheduled time had passed: which posts, and each one's time. ''
+ * when there are none.
+ */
+function bms_restored_past_schedule_notice(array $restored): string
+{
+    $passed = array_values(array_filter($restored, static fn(array $page): bool => (string)($page['scheduled_time_passed'] ?? '') !== ''));
+    if ($passed === []) {
+        return '';
+    }
+    $name = static fn(array $page): string => '“' . bms_post_name_for_message($page) . '”';
+    $time = static fn(array $page): string => bms_format_scheduled_datetime((string)$page['scheduled_time_passed']);
+    if (count($passed) === 1) {
+        return $name($passed[0]) . ' came back as a draft because its scheduled time, ' . $time($passed[0]) . ', has passed. Publish it, or schedule it for a new time.';
+    }
+    return count($passed) . ' came back as drafts because their scheduled times have passed: '
+        . implode('; ', array_map(static fn(array $page): string => $name($page) . ', ' . $time($page), $passed))
+        . '. Publish them, or schedule them for new times.';
+}
+
+/**
+ * Bring a Stream Post back from Trash as it was: published, scheduled for
+ * the time it was scheduled for, or a draft. A scheduled post whose time
+ * passed while it was in Trash would go out at the next visit, so it comes
+ * back as a draft, and scheduled_time_passed holds that time; otherwise it
+ * is ''. The post is refused while another post has its slug in the status
+ * it comes back in.
+ */
 function bms_restore_trash_item(int $id): array
 {
     $item = bms_get_trash_item($id);
@@ -235,6 +280,11 @@ function bms_restore_trash_item(int $id): array
     $page = bms_trash_row_to_content_page($item, 'stream');
     $originalStatus = (string)($item['original_status'] ?? 'draft');
     $status = in_array($originalStatus, ['published', 'scheduled'], true) ? $originalStatus : 'draft';
+    $scheduledAt = $status === 'scheduled' ? (string)($page['front_matter']['scheduled_at'] ?? '') : '';
+    $timePassed = bms_scheduled_time_has_passed($scheduledAt) ? $scheduledAt : '';
+    if ($timePassed !== '') {
+        $status = 'draft';
+    }
     $section = $status === 'published' ? 'published' : ($status === 'scheduled' ? 'scheduled' : 'drafts');
     $restored = bms_database_content_page_for_status($page, $status, 'stream');
     $filename = basename((string)($item['original_filename'] ?: bms_database_content_filename_for_page($restored)));
@@ -271,7 +321,7 @@ function bms_restore_trash_item(int $id): array
         }
         throw $e;
     }
-    return $restored + ['filename' => $filename, 'restored_status' => $status];
+    return $restored + ['filename' => $filename, 'restored_status' => $status, 'scheduled_time_passed' => $timePassed];
 }
 
 function bms_delete_trash_item_permanently(int $id): ?array

@@ -263,7 +263,15 @@ function hold_stop_at_first_record(string $site, array $cookies, array $form, bo
         usleep(10000);
     }
     if ($thread > 0 && !$recordSaved) {
-        $lock->exec('KILL ' . $thread);
+        try {
+            $lock->exec('KILL ' . $thread);
+        } catch (PDOException $e) {
+            // "Unknown thread id": the database has already ended the
+            // connection of the process that stopped, which is all this does.
+            if ((int)($e->errorInfo[1] ?? 0) !== 1094) {
+                throw $e;
+            }
+        }
     }
     $lock->rollBack();
     // The stopped request's database connection ends, and its transaction with it.

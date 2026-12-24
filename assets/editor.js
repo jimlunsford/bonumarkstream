@@ -2914,7 +2914,10 @@
 
       const hasStoredState = Object.prototype.hasOwnProperty.call(state, cardKey);
       const defaultCollapsed = card.getAttribute('data-editor-default-collapsed') === '1';
-      setCardCollapsed(card, toggle, hasStoredState ? state[cardKey] === true : defaultCollapsed);
+      // A card with a note for the owner opens with the editor, however the
+      // card was left on this post or another.
+      const hasNote = card.hasAttribute('data-editor-card-note');
+      setCardCollapsed(card, toggle, !hasNote && (hasStoredState ? state[cardKey] === true : defaultCollapsed));
       toggle.addEventListener('click', function () {
         const current = readStoredJson(key, {});
         const collapsed = !card.classList.contains('is-collapsed');
@@ -2990,7 +2993,7 @@
         card.hidden = false;
         return;
       }
-      card.hidden = normalized.cards[key] === false;
+      card.hidden = normalized.cards[key] === false && !card.hasAttribute('data-editor-card-note');
     });
   }
 
@@ -3595,6 +3598,12 @@
         keyField.value = autosaveKeyValue();
         form.appendChild(keyField);
       }
+      // The key an earlier version kept this post's browser copy under: by
+      // its file, not its id.
+      const autosaveEarlierKey = autosaveKeyValue().replace(/:post:\d+$/, function () { return ':file:' + editorRecordFile(form); });
+      // When the post was made. A browser copy says it too: once a site was
+      // set up anew at the same address, an id can be another post's.
+      const postCreated = form.getAttribute('data-editor-post-created') || '';
       const autosaveUrl = root.getAttribute('data-autosave-url') || '';
       // The server keeps an autosave's time in UTC and sends it without a
       // zone ("2026-12-14 15:04:05"); a browser would read that as its own
@@ -3617,11 +3626,21 @@
         syncVisualToMarkdown(root);
         return textarea.value;
       }
+      // What a copy keeps of the title, the slug or the description: '' while
+      // the field still holds what the site made for the post and the owner
+      // has left it alone. A copy restored later then leaves the post's own,
+      // which may have followed its text since.
+      function ownValue(name, field) {
+        const made = form.querySelector('input[name="stream_as_made[' + name + ']"]');
+        const value = field ? field.value : '';
+        return made && made.value === value ? '' : value;
+      }
       function snapshot() {
         return {
-          title: titleField ? titleField.value : '',
-          slug: slugField ? slugField.value : '',
+          title: ownValue('title', titleField),
+          slug: ownValue('slug', slugField),
           markdown: currentMarkdown(),
+          postCreated: postCreated,
           savedAt: new Date().toISOString()
         };
       }
@@ -3656,6 +3675,7 @@
       function clearBrowserAutosave() {
         try {
           localStorage.removeItem(autosaveKeyValue());
+          localStorage.removeItem(autosaveEarlierKey);
           // Older pre-session builds used the pathname directly. Clear it too so a stale browser copy cannot reappear.
           localStorage.removeItem('bonumark-autosave:' + location.pathname);
         } catch (error) {}
@@ -3751,13 +3771,13 @@
         data.append('csrf_token', shared.csrfToken(form));
         data.append('action', action || 'save');
         data.append('key', autosaveKeyValue());
-        data.append('title', fieldValue('#stream_title'));
-        data.append('slug', fieldValue('#stream_slug'));
+        data.append('title', ownValue('title', titleField));
+        data.append('slug', ownValue('slug', slugField));
         data.append('section', fieldValue('input[name="type"]') === 'published' ? 'published' : 'drafts');
         data.append('post_id', fieldValue('input[name="post_id"]'));
         data.append('date', fieldValue('#stream_date'));
         data.append('content_type', fieldValue('#stream_content_type'));
-        data.append('description', fieldValue('#stream_description'));
+        data.append('description', ownValue('description', form.querySelector('#stream_description')));
         data.append('category', fieldValue('#stream_category'));
         data.append('tags', fieldValue('#stream_tags'));
         if ((action || 'save') === 'save') {
@@ -3841,12 +3861,19 @@
             });
           });
       }
-      function browserCopy() {
+      // A copy that says when its post was made is of that post. An earlier
+      // version's doesn't: one older than this post is of another, which had
+      // its file's name before.
+      function isThisPostsCopy(saved) {
+        if (!postCreated) { return true; }
+        return saved.postCreated ? saved.postCreated === postCreated : !saved.savedAt || parseAutosaveTimestamp(saved.savedAt) >= parseAutosaveTimestamp(postCreated);
+      }
+      function browserCopyUnder(key) {
         try {
-          const savedRaw = localStorage.getItem(autosaveKeyValue());
+          const savedRaw = localStorage.getItem(key);
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
-            if (saved && typeof saved === 'object') {
+            if (saved && typeof saved === 'object' && isThisPostsCopy(saved)) {
               saved.source = 'browser';
               return saved;
             }
@@ -3854,15 +3881,21 @@
         } catch (error) {}
         return null;
       }
+      function browserCopy() {
+        return browserCopyUnder(autosaveKeyValue()) || browserCopyUnder(autosaveEarlierKey);
+      }
       function serverCopy() {
         if (!autosaveUrl || !window.fetch) { return Promise.resolve(null); }
         return fetch(autosaveUrl + '?key=' + encodeURIComponent(autosaveKeyValue()), { credentials: 'same-origin' })
           .then(function (response) { return response.ok ? response.json() : null; })
           .then(function (data) {
             if (data && data.ok && data.autosave) {
+              // The slug as the editor sent it: the server names a copy
+              // without one itself.
+              const sent = data.autosave.fields || {};
               return {
                 title: data.autosave.title,
-                slug: data.autosave.slug,
+                slug: typeof sent.slug === 'string' ? sent.slug : data.autosave.slug,
                 markdown: data.autosave.markdown,
                 savedAt: data.autosave.updated_at,
                 source: 'server'

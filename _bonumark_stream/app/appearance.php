@@ -443,6 +443,180 @@ function bms_navigation_has_url(array $items, string $url): bool
     return false;
 }
 
+/**
+ * The slugs of the Pages of this site that $url, a menu item's address,
+ * names, as the site's routes read it from a visitor's browser. A Page's
+ * address is /pages/<slug>/, with or without its last slash or index.html;
+ * page.php, and any address that names the page route, takes the slug from
+ * its query. It counts with the site's folder or without, as a full address
+ * of this site (bms_is_site_address()), in other letter case,
+ * percent-encoded, and with a query or a fragment. '' stands for a slug no
+ * Page can have, and [] for the address of anything else.
+ */
+function bms_navigation_page_slugs(string $url): array
+{
+    // A browser leaves tabs out of an address.
+    $url = str_replace("\t", '', bms_resolve_navigation_url($url));
+    if (preg_match('~^https?://~i', $url) === 1) {
+        if (!bms_is_site_address($url)) {
+            return [];
+        }
+        $url = (string)preg_replace('~^https?://[^/?#]*~i', '', $url);
+    } elseif (!str_starts_with($url, '/')) {
+        return [];
+    }
+    [$path, $query] = explode('?', explode('#', $url, 2)[0], 2) + [1 => ''];
+    // The browser resolves . and .. first; then the server decodes the path
+    // and reads two slashes as one.
+    $segments = [];
+    foreach (explode('/', $path) as $segment) {
+        $dots = str_ireplace('%2e', '.', $segment);
+        if ($dots === '..') {
+            array_pop($segments);
+        } elseif ($dots !== '.') {
+            $segments[] = $segment;
+        }
+    }
+    $segments = array_values(array_filter(explode('/', rawurldecode(implode('/', $segments))), static fn(string $segment): bool => $segment !== ''));
+    $folder = bms_base_path() !== '' ? explode('/', trim(rawurldecode(bms_base_path()), '/')) : [];
+    if (array_slice($segments, 0, count($folder)) !== $folder) {
+        return [];
+    }
+    $segments = array_slice($segments, count($folder));
+    $names = array_map('strtolower', $segments);
+    $slugs = [];
+    if (($names[0] ?? '') === 'pages' && (count($names) === 2 || (count($names) === 3 && in_array($names[2], ['index.html', 'index.php'], true)))) {
+        $slugs[] = bms_slug_text($segments[1]);
+    }
+    parse_str($query, $parameters);
+    $route = $parameters['__bonumark_route'] ?? ($slugs !== [] || $names === ['page.php'] ? 'page' : '');
+    $slug = $parameters['slug'] ?? (($names[0] ?? '') === 'stream' && count($names) === 2 ? $segments[1] : '');
+    if ($route === 'page' && is_string($slug) && $slug !== '') {
+        $slugs[] = bms_slug_text($slug);
+    }
+    return array_values(array_unique($slugs));
+}
+
+/** The slugs of the Pages each of $items names (bms_navigation_page_slugs()), by the item's key. */
+function bms_navigation_items_page_slugs(array $items): array
+{
+    return array_map(static fn(array $item): array => bms_navigation_page_slugs((string)($item['url'] ?? '')), $items);
+}
+
+/**
+ * The Pages that have the slugs in $slugs, each as its title and its status,
+ * by its slug: the published one where a draft has the same slug. They are
+ * read in one query, and a failed read is thrown.
+ */
+function bms_navigation_pages(array $slugs): array
+{
+    $slugs = array_values(array_unique($slugs));
+    if ($slugs === []) {
+        return [];
+    }
+    $statement = bms_db()->prepare('SELECT slug, title, status FROM ' . bms_table('posts') . " WHERE post_type = 'page' AND slug IN (" . implode(', ', array_fill(0, count($slugs), '?')) . ')');
+    $statement->execute($slugs);
+    $pages = [];
+    foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $slug = strtolower((string)$row['slug']);
+        if (($pages[$slug]['status'] ?? '') !== 'published') {
+            $pages[$slug] = ['title' => (string)$row['title'], 'status' => (string)$row['status']];
+        }
+    }
+    return $pages;
+}
+
+/**
+ * $items as visitors see them: without each one whose Page isn't published,
+ * whether it was added as a Page or typed as a link
+ * (bms_navigation_page_slugs()). It is there again once the Page is
+ * published. The Pages of the whole menu are read in one query. When they
+ * can't be read, the page being made fails (bms_log_lookup_failure(), or,
+ * on the account page, the error itself), and so does the static export:
+ * neither shows a shorter menu. The notice in the page's place, and the page
+ * a form is answered with, which must say what became of it, name no Page,
+ * as nothing says that it is published.
+ */
+function bms_navigation_items_shown(array $items): array
+{
+    $named = bms_navigation_items_page_slugs($items);
+    $pages = [];
+    try {
+        $pages = bms_navigation_pages(array_merge([], ...array_values($named)));
+    } catch (Throwable $e) {
+        if (!empty($GLOBALS['bms_public_route']['alone'])) {
+            throw $e;
+        }
+        bms_log_lookup_failure('bms_navigation_pages', $e);
+        if (function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering()) {
+            throw $e;
+        }
+    }
+    $published = array_keys(array_filter($pages, static fn(array $page): bool => $page['status'] === 'published'));
+    return array_values(array_filter($items, static fn(int|string $key): bool => array_diff($named[$key], $published) === [], ARRAY_FILTER_USE_KEY));
+}
+
+/**
+ * Why visitors don't see an item of the menu, for Admin's list of them: a
+ * sentence for each of $items, by its key, or '' for one they see
+ * (bms_navigation_items_shown()). Null when the Pages can't be read.
+ */
+function bms_navigation_hidden_notes(array $items): ?array
+{
+    $named = bms_navigation_items_page_slugs($items);
+    $slugs = array_values(array_unique(array_merge([], ...array_values($named))));
+    if ($slugs === []) {
+        return array_map(static fn(array $none): string => '', $named);
+    }
+    try {
+        $pages = bms_navigation_pages($slugs);
+        $statement = bms_db()->prepare('SELECT slug, title FROM ' . bms_table('trash') . " WHERE original_status IN ('page_draft', 'page_published') AND slug IN (" . implode(', ', array_fill(0, count($slugs), '?')) . ') ORDER BY deleted_at, id');
+        $statement->execute($slugs);
+        $trashed = array_change_key_case(array_column($statement->fetchAll(PDO::FETCH_ASSOC), 'title', 'slug'));
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_navigation_hidden_notes', $e);
+        return null;
+    }
+    $note = static function (string $slug) use ($pages, $trashed): string {
+        if (isset($pages[$slug])) {
+            return $pages[$slug]['status'] === 'published' ? ''
+                : 'The Page “' . bms_post_name_for_message($pages[$slug]) . '” is a draft. Visitors see this item again once it is published.';
+        }
+        return isset($trashed[$slug])
+            ? 'The Page “' . bms_post_name_for_message(['title' => $trashed[$slug]]) . '” is in Trash. Visitors see this item again once it is restored and published.'
+            : 'No Page has this address. Change the URL to a published Page\'s, or remove the item.';
+    };
+    return array_map(static fn(array $slugs): string => (string)current(array_filter(array_map($note, $slugs))), $named);
+}
+
+/**
+ * What Admin adds when a change to the Page that had $slug keeps its item in
+ * the menu from visitors: '' when the menu has none, and when another Page
+ * is published at that address, which the item then shows. $status is what
+ * the Page is now: 'draft', 'trash', or, with the new slug $newSlug,
+ * 'published' or 'draft'.
+ */
+function bms_navigation_page_change_note(string $slug, string $status, string $newSlug = ''): string
+{
+    if (!in_array($slug, array_merge([], ...bms_navigation_items_page_slugs(bms_navigation_items())), true)) {
+        return '';
+    }
+    try {
+        if ((bms_navigation_pages([$slug])[$slug]['status'] ?? '') === 'published') {
+            return '';
+        }
+    } catch (Throwable $e) {
+        // The change is saved, and the note holds without what can't be read.
+        bms_log_lookup_failure('bms_navigation_page_change_note', $e);
+    }
+    if ($newSlug === '') {
+        return 'The menu has this Page. Visitors don\'t see that item until the Page is ' . ($status === 'trash' ? 'restored and published.' : 'published again.');
+    }
+    $change = 'hange its URL to /' . bms_page_relative_directory($newSlug) . '/ in Settings → Navigation';
+    return 'The menu still has this Page\'s old address, /' . bms_page_relative_directory($slug) . '/. '
+        . ($status === 'published' ? 'Visitors don\'t see that item now: c' . $change . '.' : 'C' . $change . ', so visitors see that item once the Page is published.');
+}
+
 function bms_public_navigation_account_items(): array
 {
     if (!function_exists('bms_is_logged_in')) {
@@ -502,6 +676,7 @@ function bms_public_navigation_items(bool $includeAccountItems = true): array
     if (!$items) {
         $items = bms_default_navigation_items();
     }
+    $items = bms_navigation_items_shown($items);
 
     // Bonumark Stream has one publishing owner and one existing Stream. The
     // owner's public Profile is the identity counterpart to that Stream, not a

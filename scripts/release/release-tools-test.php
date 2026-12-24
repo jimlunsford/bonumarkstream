@@ -755,6 +755,27 @@ rtt_check((fileperms($work . '/tree/scripts/release/build.sh') & 0777) === 0755 
     'test-tree.php: a repository-only file keeps its mode in the commit');
 rtt_check((string)@file_get_contents($environment) === 'BMS_PACKAGE_NAME=' . $name . "\nBMS_PACKAGE_ZIP=" . realpath($work) . '/package/' . $name . ".zip\nBMS_PACKAGE_ROOT=" . realpath($packageRoot) . "\nBMS_TEST_TREE=" . realpath($work . '/tree') . "\n",
     'test-tree.php writes the package\'s name, ZIP, extracted folder and the test tree for the steps that follow', (string)@file_get_contents($environment));
+// An origin that gives no answer at first, as GitHub now and then leaves one
+// of CI's runners without one, is asked again. Here the program that serves
+// origin stops without a word the first time it is run, or every time.
+$silentOrigin = static function (string $label, int $silences) use ($source, $lastDelivered): array {
+    $checkout = rtt_fixture('fetch-' . $label, false);
+    $folder = bmr_temp_dir('test-fetch-' . $label);
+    file_put_contents($folder . '/upload-pack', "#!/usr/bin/env bash\necho asked >> " . escapeshellarg($folder . '/asked') . "\n"
+        . '[ "$(wc -l < ' . escapeshellarg($folder . '/asked') . ')" -gt ' . $silences . " ] || exit 1\nexec git upload-pack \"\$@\"\n");
+    chmod($folder . '/upload-pack', 0755);
+    rtt_git($checkout, ['remote', 'add', 'origin', $source !== '' ? $source : bmr_root()]);
+    rtt_git($checkout, ['config', 'remote.origin.uploadpack', $folder . '/upload-pack']);
+    [$code, $output] = rtt_tool('test-tree.php', ['--tree', $checkout, '--fetch', $folder . '/package', $folder . '/tree']);
+    [$held] = bmr_run(['git', '-C', $checkout, 'cat-file', '-e', ($lastDelivered['build_commit'] ?? '') . '^{commit}']);
+    return [$code, $output, count(file($folder . '/asked') ?: []), $held === 0, is_file($folder . '/tree/index.php')];
+};
+[$code, $output, $asked, $held, $built] = $silentOrigin('once', 1);
+rtt_check($code === 0 && $asked === 2 && $held && $built && str_contains($output, $rebuiltFirst),
+    'test-tree.php --fetch asks an origin that gave no answer again, then builds', 'exit ' . $code . ', asked ' . $asked . ' times: ' . $output);
+[$code, $output, $asked, $held, $built] = $silentOrigin('never', PHP_INT_MAX);
+rtt_check($code === 1 && $asked === 3 && !$held && !$built && str_contains($output, 'and origin did not give it'),
+    'test-tree.php --fetch gives up, and builds nothing, when origin gives no answer three times', 'exit ' . $code . ', asked ' . $asked . ' times: ' . $output);
 // Refusals. Nothing is built.
 foreach ([
     'a test tree inside the repository' => [[$work . '/package-2', $repository . '/tree'], 'is inside the repository'],

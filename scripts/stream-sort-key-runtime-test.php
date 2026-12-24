@@ -523,7 +523,8 @@ bts_section('The Stream\'s post actions', static function () use ($source): void
         'Open full editor opens the post in the editor (' . ($editor === null ? 'no link' : $editor->getAttribute('href')) . ', HTTP ' . $editorPage['status'] . ')');
 
     // Quick edit: the card's form, sent as the Stream's script sends it,
-    // saves the new text alone and keeps the text it replaced as a revision.
+    // saves the new text, with the title and descriptions the site made from
+    // it, and keeps the text it replaced as a revision.
     $form = sortkey_form_to($xpath, $card, '/admin/stream-quick-edit.php');
     $content = sortkey_find($xpath, $card, './/*[contains(concat(" ", normalize-space(@class), " "), " stream-card-content ")]');
     $fields = sortkey_fields($xpath, $form);
@@ -541,8 +542,11 @@ bts_section('The Stream\'s post actions', static function () use ($source): void
     $after = sortkey_row($site, 'actions-one');
     $changed = array_keys(array_diff_assoc(array_map('strval', $after), array_map('strval', $before)));
     sort($changed);
-    $unexpected = array_values(array_diff($changed, ['content_body', 'content_hash', 'updated_at', 'sort_time', 'sort_file', 'sort_tie', 'in_sitemap']));
-    bts_check(trim((string)$after['content_body']) === 'Edited with *Quick edit*.' && $unexpected === [], 'Quick edit changes the post\'s text alone: its title, address, status, dates and other fields stay (changed: ' . implode(', ', $changed) . ')');
+    $unexpected = array_values(array_diff($changed, ['content_body', 'content_hash', 'updated_at', 'sort_time', 'sort_file', 'sort_tie', 'in_sitemap', 'title', 'description', 'content_front_matter']));
+    $front = array_map(static fn(array $row): array => array_map('serialize', (array)json_decode((string)$row['content_front_matter'], true)), [$before, $after]);
+    $frontChanged = array_keys(array_diff_assoc($front[1], $front[0]) + array_diff_assoc($front[0], $front[1]));
+    bts_check(trim((string)$after['content_body']) === 'Edited with *Quick edit*.' && $unexpected === [] && array_diff($frontChanged, ['title', 'seo_title', 'description']) === [] && $after['title'] === 'Edited with Quick edit',
+        'Quick edit changes the post\'s text, and the titles and description made from it: its address, status, dates and other fields stay (changed: ' . implode(', ', $changed) . '; in the front matter: ' . implode(', ', $frontChanged) . ')');
     $revisionsAfter = $revisions((int)$before['id']);
     $kept = array_slice($revisionsAfter, count($revisionsBefore));
     bts_check(count($kept) === 1 && ($kept[0]['status'] ?? '') === 'published' && trim((string)($kept[0]['content_body'] ?? '')) === 'Written for the actions: actions-one.',

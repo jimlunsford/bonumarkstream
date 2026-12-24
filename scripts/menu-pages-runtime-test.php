@@ -1,0 +1,417 @@
+<?php
+/**
+ * The public menu shows only published Pages: HTTP regression test
+ * (Work 77A), against a disposable install (scripts/fixtures/disposable-site.php).
+ *
+ * - An item whose Page isn't published is left out of the menu on every
+ *   public page, and nothing of it is in the page: neither its label nor its
+ *   address. The same holds for a Page added in Settings -> Navigation and
+ *   for a link typed there to one of the site's own Pages, in every form
+ *   its address has. The item is there again once the Page is published.
+ *   The Page is moved to Drafts, published again, moved to Trash, restored,
+ *   and given another Slug, each in Admin.
+ * - A link to anything else stays, and so does the order of the items.
+ * - Settings -> Navigation goes on listing every item, says which one
+ *   visitors don't see, and why. Moving a Page to Drafts or Trash, or
+ *   changing its Slug, says so when the menu has that Page, and only then.
+ * - The Static Site Export's menu follows the same rule.
+ * - The Pages of the whole menu are read in one query. When that read
+ *   fails, the public page answers HTTP 503 with its notice, which names no
+ *   Page, and the export stops: neither shows a shorter menu. The page that
+ *   answers a form still says what became of it.
+ *
+ * BMS_MENU_PAGES_TEST_SOURCE optionally selects the application tree to
+ * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
+ * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
+ * random bms_t* tables are created and removed.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = rtrim((string)getenv('BMS_MENU_PAGES_TEST_SOURCE') ?: dirname(__DIR__), '/');
+
+/** A site whose menu is on, without automatic items for visitors, with one post. */
+function mp_site(string $source, string $folder = ''): string
+{
+    $site = bts_site_start(['source' => $source, 'path' => $folder, 'php_ini' => ['opcache.enable=0']]);
+    bts_run($site, <<<'PHP'
+        bms_set_setting('primary_navigation_enabled', '1');
+        bms_set_setting('public_navigation_account_links_enabled', '0');
+        bms_set_setting('homepage_mode', 'stream');
+        $pdo->exec('UPDATE `' . $prefix . "users` SET profile_visibility = 'private'");
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        bms_upsert_database_content(['slug' => 'a-post', 'title' => 'A post', 'description' => 'A post.', 'body' => 'The harbor at dusk.', 'date' => '2026-03-01', 'stream_created_at' => '2026-03-01 09:00:00', 'content_type' => 'stream', 'post_type' => 'stream'], 'published', 'a-post.md', $owner);
+        bts_out(true);
+        PHP);
+    return $site;
+}
+
+/** A Page with $slug and $title in $status; its id. */
+function mp_page(string $site, string $slug, string $title, string $status = 'published'): int
+{
+    return (int)bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        bts_out(bms_upsert_database_content(['slug' => $arguments['slug'], 'title' => $arguments['title'], 'description' => 'A Page.', 'body' => 'The text of ' . $arguments['title'] . '.', 'date' => '2026-03-01', 'stream_created_at' => '2026-03-01 08:00:00', 'content_type' => 'page', 'post_type' => 'page'], bms_section_for_content('page', $arguments['status']), $arguments['slug'] . '.md', $owner));
+        PHP, ['slug' => $slug, 'title' => $title, 'status' => $status]);
+}
+
+/** Set the menu to $items, each a label and its URL, as links typed in Admin. */
+function mp_menu(string $site, array $items): void
+{
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
+        $items = [];
+        foreach ($arguments['items'] as [$label, $url]) {
+            $items[] = ['label' => $label, 'url' => $url, 'target' => '_self', 'source' => 'custom'];
+        }
+        bms_save_navigation_items($items);
+        bts_out(true);
+        PHP, ['items' => $items]);
+}
+
+/** A public page as a visitor gets it. */
+function mp_visit(string $site, string $path): array
+{
+    $visitor = [];
+    return bts_request($site, $path, $visitor);
+}
+
+/** The labels of the public menu in $html; [] when the page has no menu. */
+function mp_labels(string $html): array
+{
+    return str_contains($html, 'id="site-primary-nav"') ? array_column(bts_links(bts_landmark($html, 'site-nav')), 'label') : [];
+}
+
+/** The notices an Admin page shows, as text, each without its icon and its heading. */
+function mp_notices(string $html): array
+{
+    preg_match_all('#<div class="flash notice[^"]*"[^>]*>(.*?)</div></div>#s', $html, $matches);
+    return array_map(static fn(string $notice): string => (string)preg_replace('/^(?:✓|!|i|ℹ)?\s*(?:Done|Warning|Needs attention|Notice|Note|Info(?:rmation)?|For your information)\s*/u', '', trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($notice), ENT_QUOTES, 'UTF-8')))), $matches[1]);
+}
+
+/** Send one of Admin's forms for a Page, and return the notices of the next page. */
+function mp_act(string $site, array &$owner, string $path, array $fields): array
+{
+    $token = bts_token(bts_request($site, '/admin/pages.php', $owner)['body']);
+    $answer = bts_request($site, $path, $owner, ['csrf_token' => $token] + $fields);
+    $location = (string)preg_replace('#^https?://[^/]+#', '', $answer['location']);
+    $location = substr($location, strlen(bts_site($site)['path']));
+    return $answer['status'] === 302 && $location !== '' ? mp_notices(bts_request($site, $location, $owner)['body']) : ['HTTP ' . $answer['status']];
+}
+
+/** Save the Page $id with the Slug $slug in the editor, and return the notices. */
+function mp_rename(string $site, array &$owner, int $id, string $slug, string $submit = 'save'): array
+{
+    $form = bts_form_fields(bts_request($site, '/admin/page-edit.php?id=' . $id, $owner)['body'], 'name="page_slug"');
+    return mp_act($site, $owner, '/admin/page-edit.php?id=' . $id, array_replace($form, ['page_slug' => $slug, 'confirm_slug_change' => '1', 'stream_submit_action' => $submit]));
+}
+
+/** The items Settings -> Navigation lists: each one's label, what it is, and why visitors don't see it, or ''. */
+function mp_listed(string $site, array &$owner): array
+{
+    $html = bts_request($site, '/admin/navigation.php', $owner)['body'];
+    preg_match_all('#<article class="appearance-navigation-item">.*?<div class="appearance-navigation-item-copy">(.*?)</div>#s', $html, $matches);
+    $text = static fn(string $markup): string => trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($markup), ENT_QUOTES, 'UTF-8')));
+    $items = [];
+    foreach ($matches[1] as $copy) {
+        preg_match('#^\s*<span>(.*?)</span>\s*<h3>(.*?)</h3>#s', $copy, $names);
+        $note = preg_match('#<p class="meta appearance-navigation-hidden">(.*?)</p>#s', $copy, $found) === 1 ? $text($found[1]) : '';
+        $items[] = [$text($names[2] ?? ''), $text($names[1] ?? ''), $note];
+    }
+    return $items;
+}
+
+/** The pages of the site a menu is on: Home, the Stream, a post, a search, and an address that isn't found. */
+const MP_PAGES = ['/', '/stream/', '/stream/a-post/', '/search/?q=harbor', '/pages/nothing-here/'];
+
+/**
+ * Check that on every public page the menu reads $labels, and that no page
+ * has anything of $hidden, the texts of the items visitors shouldn't see.
+ */
+function mp_check(string $site, string $what, array $labels, array $hidden = []): void
+{
+    $wrong = [];
+    foreach (MP_PAGES as $path) {
+        $html = mp_visit($site, $path)['body'];
+        $found = mp_labels($html);
+        if ($found !== $labels) {
+            $wrong[] = $path . ' reads ' . bts_show($found);
+        }
+        foreach ($hidden as $text) {
+            if (stripos($html, $text) !== false) {
+                $wrong[] = $path . ' has "' . $text . '"';
+            }
+        }
+    }
+    bts_check($wrong === [], $what . ': the menu reads ' . bts_show($labels) . ' on every public page' . ($wrong === [] ? '' : ' (' . implode('; ', $wrong) . ')'));
+}
+
+$site = mp_site($source);
+$owner = bts_login($site);
+
+// The same life for a Page added in Settings -> Navigation and for a link typed there.
+foreach (['added as a Page' => 'add_page', 'typed as a link' => 'add_custom'] as $label => $action) {
+    bts_section('A Page ' . $label, static function () use ($site, &$owner, $label, $action): void {
+        $slug = $action === 'add_page' ? 'lighthouse-notes' : 'breakwater-notes';
+        $title = $action === 'add_page' ? 'Lighthouse notes' : 'Breakwater notes';
+        $menuLabel = $action === 'add_page' ? $title : 'Read about the breakwater';
+        $kind = $action === 'add_page' ? ['Published page', 'Page'] : ['Custom link', 'Custom link'];
+        $page = mp_page($site, $slug, $title);
+        mp_menu($site, [['Home', '/'], ['Feed', '/feed.xml']]);
+        $notices = mp_act($site, $owner, '/admin/navigation.php', ['nav_action' => $action, 'primary_navigation_enabled' => '1'] + ($action === 'add_page' ? ['page_slug' => $slug] : ['custom_label' => $menuLabel, 'custom_url' => '/pages/' . $slug . '/', 'custom_target' => '_self']));
+        bts_expect(count(mp_listed($site, $owner)) === 3, 'Settings -> Navigation takes it (' . implode(' ', $notices) . ')');
+        $with = ['Home', 'Feed', $menuLabel];
+        $without = ['Home', 'Feed'];
+        $texts = [$menuLabel, $slug];
+        $listed = static fn(string $note): array => [['Home', 'Custom link', ''], ['Feed', 'Custom link', ''], [$menuLabel, $kind[$note === '' ? 0 : 1], $note]];
+        mp_check($site, 'Published', $with);
+        bts_check_same(mp_listed($site, $owner), $listed(''), 'Settings -> Navigation then');
+
+        $told = 'The menu has this Page. Visitors don\'t see that item until the Page is published again.';
+        bts_check_same(mp_act($site, $owner, '/admin/page-unpublish.php', ['post_id' => (string)$page]), ['Moved page “' . $title . '” back to drafts.', $told], 'Move to Drafts says');
+        mp_check($site, 'In Drafts', $without, $texts);
+        bts_check_same(mp_listed($site, $owner), $listed('Not shown The Page “' . $title . '” is a draft. Visitors see this item again once it is published.'), 'Settings -> Navigation then');
+
+        mp_act($site, $owner, '/admin/page-publish.php', ['post_id' => (string)$page]);
+        mp_check($site, 'Published again', $with);
+        bts_check_same(mp_listed($site, $owner), $listed(''), 'Settings -> Navigation then');
+
+        $told = 'The menu has this Page. Visitors don\'t see that item until the Page is restored and published.';
+        bts_check_same(mp_act($site, $owner, '/admin/page-delete.php', ['type' => 'published', 'post_id' => (string)$page]), ['Moved page “' . $title . '” to trash.', $told], 'Move to Trash says');
+        mp_check($site, 'In Trash', $without, $texts);
+        bts_check_same(mp_listed($site, $owner), $listed('Not shown The Page “' . $title . '” is in Trash. Visitors see this item again once it is restored and published.'), 'Settings -> Navigation then');
+
+        $trash = (int)(bts_row($site, 'trash', 'slug = ?', [$slug])['id'] ?? 0);
+        mp_act($site, $owner, '/admin/page-restore.php', ['trash_id' => (string)$trash]);
+        $page = (int)(bts_row($site, 'posts', "post_type = 'page' AND slug = ?", [$slug])['id'] ?? 0);
+        mp_check($site, 'Restored', $with);
+
+        $told = 'The menu still has this Page\'s old address, /pages/' . $slug . '/. Visitors don\'t see that item now: change its URL to /pages/' . $slug . '-2/ in Settings → Navigation.';
+        $notices = mp_rename($site, $owner, $page, $slug . '-2');
+        bts_check(in_array($told, $notices, true) && (bts_row($site, 'posts', 'id = ?', [$page])['slug'] ?? '') === $slug . '-2', 'A new Slug says so (' . implode(' ', $notices) . ')');
+        mp_check($site, 'With another Slug', $without, $texts);
+        bts_check_same(mp_listed($site, $owner), $listed('Not shown No Page has this address. Change the URL to a published Page\'s, or remove the item.'), 'Settings -> Navigation then');
+
+        // A draft's Slug changes too, and the item that has its new address is there once it is published.
+        mp_act($site, $owner, '/admin/page-unpublish.php', ['post_id' => (string)$page]);
+        $notices = mp_rename($site, $owner, $page, $slug);
+        bts_check(!str_contains(implode(' ', $notices), 'menu'), 'A new Slug the menu has no old address of says nothing of the menu (' . implode(' ', $notices) . ')');
+        $told = 'The menu still has this Page\'s old address, /pages/' . $slug . '/. Change its URL to /pages/' . $slug . '-3/ in Settings → Navigation, so visitors see that item once the Page is published.';
+        $notices = mp_rename($site, $owner, $page, $slug . '-3');
+        bts_check(in_array($told, $notices, true), 'A draft\'s new Slug says so (' . implode(' ', $notices) . ')');
+        mp_rename($site, $owner, $page, $slug, 'publish');
+        mp_check($site, 'Published at its first address', $with);
+
+        // Published, with a draft of the same slug: the published one counts.
+        $draft = mp_page($site, $slug, 'Another ' . strtolower($title), 'draft');
+        mp_check($site, 'With a draft of the same slug', $with);
+        bts_check_same(mp_act($site, $owner, '/admin/page-delete.php', ['type' => 'draft', 'post_id' => (string)$draft]), ['Moved page “Another ' . strtolower($title) . '” to trash.'], 'That draft moved to Trash, Admin says nothing of the menu:');
+        mp_check($site, 'With one of that slug in Trash', $with);
+        $draft = mp_page($site, $slug, 'A third ' . strtolower($title), 'draft');
+        $notices = mp_rename($site, $owner, $draft, $slug . '-4');
+        bts_check($notices !== [] && !str_contains(implode(' ', $notices), 'menu'), 'Nor when such a draft gets a new Slug (' . implode(' ', $notices) . ')');
+        mp_check($site, 'With that draft at another Slug', $with);
+    });
+}
+
+bts_section('A Page the menu doesn\'t have', static function () use ($site, &$owner): void {
+    mp_menu($site, [['Home', '/'], ['Another site\'s Page', 'https://example.test/pages/dock-notes/']]);
+    $page = mp_page($site, 'dock-notes', 'Dock notes');
+    bts_check_same(mp_act($site, $owner, '/admin/page-unpublish.php', ['post_id' => (string)$page]), ['Moved page “Dock notes” back to drafts.'], 'Move to Drafts says');
+    bts_check_same(mp_act($site, $owner, '/admin/page-delete.php', ['type' => 'draft', 'post_id' => (string)$page]), ['Moved page “Dock notes” to trash.'], 'Move to Trash says');
+    mp_check($site, 'The menu', ['Home', 'Another site\'s Page']);
+});
+
+/** The forms the address of the Page $slug has on $site, each as the menu holds it. */
+$forms = static function (string $site, string $slug): array {
+    $base = bts_site($site)['base'];
+    $folder = bts_site($site)['path'];
+    $spelled = '%' . strtoupper(bin2hex($slug[0])) . substr($slug, 1);
+    return [
+        'the path' => '/pages/' . $slug . '/',
+        'without a slash at the end' => '/pages/' . $slug,
+        'without one at the start' => 'pages/' . $slug,
+        'with the site\'s folder' => $folder . '/pages/' . $slug . '/',
+        'with a query' => '/pages/' . $slug . '/?from=menu',
+        'with a fragment' => '/pages/' . $slug . '/#hours',
+        'in capitals' => '/pages/' . strtoupper($slug) . '/',
+        'with underscores' => '/pages/' . str_replace('-', '_', $slug) . '/',
+        'percent-encoded' => '/pages/' . $spelled . '/',
+        'with a dot folder' => '/pages/./' . $slug . '/',
+        'a full address' => $base . '/pages/' . $slug . '/',
+        'a full address without a slash at the end' => $base . '/pages/' . $slug,
+        'a full address with the scheme in capitals' => str_replace('http://', 'HTTP://', $base) . '/pages/' . $slug . '/',
+        'a full address by way of another folder' => $base . '/stream/../pages/' . $slug . '/',
+        'a full address by way of an empty folder' => $base . '/pages//%2E./' . $slug . '/',
+        'page.php' => '/page.php?slug=' . $slug,
+        'page.php, with more in its query' => '/page.php?from=menu&slug=' . $slug . '#hours',
+        'the page route' => '/?__bonumark_route=page&slug=' . $slug,
+        'the page route by index.php' => '/index.php?__bonumark_route=page&slug=' . $slug,
+        'the page route in a full address' => $base . '/?__bonumark_route=page&slug=' . $slug,
+        'the page route over another address' => '/stream/' . $slug . '/?__bonumark_route=page',
+    ];
+};
+/** The address a browser asks the server for when a visitor follows $href, or '' when it isn't on $site. */
+$followed = static function (string $site, string $href): string {
+    $href = (string)preg_replace('~^' . preg_quote(bts_site($site)['origin'], '~') . '~i', '', explode('#', $href, 2)[0]);
+    $href = str_replace('/./', '/', (string)preg_replace('~(?<![:/])/[^/?]*/(?:\.|%2E){2}/~i', '/', $href));
+    $folder = bts_site($site)['path'];
+    return str_starts_with($href, $folder . '/') ? substr($href, strlen($folder)) : '';
+};
+
+foreach (['' => 'at the root of its host', '/blog' => 'in a folder'] as $folder => $where) {
+    bts_section('Every form of a Page\'s address, for a site ' . $where, static function () use ($site, $source, $folder, $forms, $followed): void {
+        $at = $folder === '' ? $site : mp_site($source, $folder);
+        $page = mp_page($at, 'pier-hours', 'Pier hours');
+        $addresses = $forms($at, 'pier-hours');
+        $items = [];
+        foreach ($addresses as $form => $url) {
+            $items[] = ['Pier, ' . $form, $url];
+        }
+        mp_menu($at, array_merge([['Home', '/']], $items));
+        $links = bts_links(bts_landmark(mp_visit($at, '/')['body'], 'site-nav'));
+        bts_check_same(count($links), count($items) + 1, 'How many items the menu has while the Page is published');
+        $dead = [];
+        foreach (array_slice($links, 1) as $link) {
+            $answer = mp_visit($at, $followed($at, $link['href']));
+            if ($answer['status'] !== 200 || !str_contains($answer['body'], 'The text of Pier hours.')) {
+                $dead[] = $link['label'] . ' (' . $link['href'] . ': HTTP ' . $answer['status'] . ')';
+            }
+        }
+        bts_check($dead === [], 'Each of them opens the Page' . ($dead === [] ? '' : ', but for ' . implode('; ', $dead)));
+        foreach (['draft' => 'a draft', 'gone' => 'deleted'] as $state => $label) {
+            if ($state === 'draft') {
+                bts_pdo()->exec('UPDATE `' . bts_site($at)['prefix'] . "posts` SET status = 'draft' WHERE id = " . $page);
+            } else {
+                bts_pdo()->exec('DELETE FROM `' . bts_site($at)['prefix'] . 'posts` WHERE id = ' . $page);
+            }
+            $html = mp_visit($at, '/')['body'];
+            bts_check(mp_labels($html) === ['Home'] && stripos($html, 'pier') === false, 'While the Page is ' . $label . ', the menu has none of them, and the page nothing of them (' . bts_show(mp_labels($html)) . ')');
+        }
+
+        // Anything else stays, in its order.
+        $origin = bts_site($at)['origin'];
+        [$host, $port] = explode(':', bts_site($at)['address']);
+        $other = [
+            ['Home', '/'], ['Feed', '/feed.xml'], ['Stream', '/stream/'], ['A post in Drafts', '/stream/pier-hours/'], ['Search', '/search/?q=pier-hours'],
+            ['Pages, no slug', '/pages/'], ['Below a Page', '/pages/pier-hours/map/'], ['Another folder', '/files/pages/pier-hours/'], ['A file', '/pier-hours.pdf'],
+            ['page.php, no slug', '/page.php'], ['Another route', '/?__bonumark_route=stream&slug=pier-hours'],
+            ['Another site', 'https://example.test/pages/pier-hours/'], ['Another port', 'http://' . $host . ':' . ((int)$port === 65535 ? 1024 : (int)$port + 1) . '/pages/pier-hours/'],
+            ['Mail', 'mailto:pier-hours@example.test'], ['On this page', '#pier-hours'], ['Profile', '/profile/owner/'], ['Admin', '/admin/'],
+        ];
+        if ($folder !== '') {
+            $other[] = ['Outside the site\'s folder', $origin . '/pages/pier-hours/'];
+        }
+        mp_menu($at, $other);
+        bts_check_same(mp_labels(mp_visit($at, '/')['body']), array_column($other, 0), 'Links to anything else, on Home');
+        mp_menu($at, [['Pier hours', '/pages/pier-hours/'], ['The pier', 'page.php?slug=pier-hours']]);
+        $html = mp_visit($at, '/')['body'];
+        bts_check(mp_labels($html) === [] && !str_contains($html, 'site-primary-nav') && !str_contains($html, 'data-stream-menu-toggle'), 'With no item to show there is no menu, and no Menu button');
+    });
+}
+
+bts_section('One query for the whole menu', static function () use ($site): void {
+    $count = static fn(int $pages): array => (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $items = [['label' => 'Home', 'url' => '/']];
+        for ($number = 1; $number <= $arguments['pages']; $number++) {
+            $items[] = ['label' => 'Page ' . $number, 'url' => '/pages/query-' . $number . '/', 'source' => 'page'];
+        }
+        bms_save_navigation_items($items);
+        bms_public_navigation_items(false);
+        $asked = static fn(): int => (int)$pdo->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetch(PDO::FETCH_NUM)[1];
+        $before = $asked();
+        $shown = count(bms_public_navigation_items(false));
+        bts_out([$asked() - $before, $shown]);
+        PHP, ['pages' => $pages]);
+    [$none] = $count(0);
+    [$one] = $count(1);
+    [$many, $shown] = $count(60);
+    bts_check($one === $none + 1 && $many === $one && $shown === 1, 'A menu of 60 Pages asks the database as often as a menu of one Page, once more than a menu of none (' . $none . ', ' . $one . ', ' . $many . ')');
+});
+
+/** The menu of each page in a Static Site Export: the labels, by the page's file. */
+$exported = static function (string $site, array &$owner): array {
+    $form = bts_request($site, '/admin/export.php', $owner);
+    $answer = bts_request($site, '/admin/export.php', $owner, ['csrf_token' => bts_token($form['body']), 'export_kind' => 'static']);
+    if (!str_starts_with($answer['body'], 'PK')) {
+        return ['no ZIP' => [mp_notices($answer['status'] === 302 ? bts_request($site, '/admin/export.php', $owner)['body'] : $answer['body'])]];
+    }
+    $file = bts_temp_file('menu-export', '.zip');
+    file_put_contents($file, $answer['body']);
+    $archive = new ZipArchive();
+    bts_expect($archive->open($file) === true, 'The export opens');
+    $menus = [];
+    for ($index = 0; $index < $archive->numFiles; $index++) {
+        $name = (string)$archive->getNameIndex($index);
+        if (str_ends_with($name, '.html')) {
+            $menus[$name] = mp_labels((string)$archive->getFromIndex($index));
+        }
+    }
+    $archive->close();
+    ksort($menus);
+    return $menus;
+};
+
+bts_section('The Static Site Export', static function () use ($site, &$owner, $exported): void {
+    mp_page($site, 'mooring-rates', 'Mooring rates');
+    mp_page($site, 'winter-closing', 'Winter closing', 'draft');
+    mp_menu($site, [['Home', '/'], ['Rates', '/pages/mooring-rates/'], ['Winter', '/pages/winter-closing/'], ['Winter, in full', bts_site($site)['base'] . '/pages/winter-closing/']]);
+    $visibility = static fn(string $value) => bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "users` SET profile_visibility = '" . $value . "' WHERE username = 'owner'");
+    $visibility('public');
+    $menus = $exported($site, $owner);
+    $visibility('private');
+    $files = ['static/index.html', 'static/stream/index.html', 'static/stream/a-post/index.html', 'static/pages/mooring-rates/index.html'];
+    bts_check(array_diff($files, array_keys($menus)) === [] && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Rates","Profile"]'], 'Every page of the export has the menu with the published Page, the owner\'s Profile, and no other Page (' . bts_show($menus) . ')');
+});
+
+bts_section('When the Pages can\'t be read', static function () use ($site, &$owner, $exported): void {
+    // The menu's one read asks for a column that isn't there. Nothing else fails.
+    $token = bts_token(mp_visit($site, '/account.php')['body']);
+    $file = bts_site($site)['root'] . '/_bonumark_stream/app/appearance.php';
+    $stored = (string)file_get_contents($file);
+    $broken = str_replace("SELECT slug, title, status FROM ' . bms_table('posts')", "SELECT slug, title, status, no_such_column FROM ' . bms_table('posts')", $stored, $replaced);
+    if (!bts_check($replaced === 1, 'The menu reads its Pages in one place')) {
+        return;
+    }
+    file_put_contents($file, $broken);
+    try {
+        foreach (MP_PAGES as $path) {
+            $answer = mp_visit($site, $path);
+            bts_check($answer['status'] === 503 && str_contains($answer['body'], 'The request could not be completed.') && mp_labels($answer['body']) === ['Home'] && !str_contains($answer['body'], 'winter-closing') && !str_contains($answer['body'], 'mooring-rates'),
+                $path . ' answers HTTP 503 with the notice, whose menu names no Page (HTTP ' . $answer['status'] . ', ' . bts_show(mp_labels($answer['body'])) . ')');
+        }
+        // The owner sees a link to their own private Profile too.
+        foreach (['a visitor' => [[], ['Home']], 'the owner' => [$owner, ['Home', 'Profile']]] as $who => [$jar, $labels]) {
+            foreach (['/account.php', '/account.php?action=forgot'] as $path) {
+                $answer = bts_request($site, $path, $jar);
+                bts_check($answer['status'] === 503 && str_contains($answer['body'], 'The request could not be completed.') && mp_labels($answer['body']) === $labels,
+                    'So does ' . $path . ' for ' . $who . ' (HTTP ' . $answer['status'] . ', ' . bts_show(mp_labels($answer['body'])) . ')');
+            }
+        }
+        $jar = [];
+        $answer = bts_request($site, '/account.php', $jar, ['action' => 'login', 'username' => 'nobody', 'password' => 'not a password', 'csrf_token' => $token]);
+        bts_check($answer['status'] === 200 && !str_contains($answer['body'], 'The request could not be completed.') && str_contains($answer['body'], 'Sign in') && mp_labels($answer['body']) === ['Home'],
+            'A sign-in that fails is answered as it is, and names no Page (HTTP ' . $answer['status'] . ', ' . bts_show(mp_labels($answer['body'])) . ')');
+        $menus = $exported($site, $owner);
+        bts_check(array_key_first($menus) === 'no ZIP', 'The export stops (' . bts_show($menus) . ')');
+        $html = bts_request($site, '/admin/navigation.php', $owner)['body'];
+        bts_check(str_contains($html, 'The Pages could not be read, so this list doesn\'t say which items visitors see.') && !str_contains($html, 'Published page<') && count(mp_listed($site, $owner)) === 4, 'Settings -> Navigation lists the items and says that it doesn\'t know which ones visitors see');
+        // A menu without a Page needs no such read.
+        mp_menu($site, [['Home', '/'], ['Feed', '/feed.xml']]);
+        bts_check_same([mp_visit($site, '/')['status'], mp_labels(mp_visit($site, '/')['body'])], [200, ['Home', 'Feed']], 'Home, with a menu that has no Page');
+    } finally {
+        file_put_contents($file, $stored);
+    }
+    mp_menu($site, [['Home', '/'], ['Rates', '/pages/mooring-rates/'], ['Winter', '/pages/winter-closing/']]);
+    mp_check($site, 'Once they can be read again', ['Home', 'Rates'], ['winter-closing']);
+});
+
+bts_finish('Menu Pages test');

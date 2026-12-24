@@ -303,20 +303,37 @@ function bms_activitypub_queue_publication_fanout(int $eventId, int $generation,
     return $count;
 }
 
-function bms_activitypub_record_actionable_publication_transition(array $transition): void
+/**
+ * Store the Create, the Update or the Delete that a change to a Stream Post
+ * sends followers, with its deliveries, in one transaction. A change is
+ * announced once it is stored, so another one to the same post can be stored
+ * before its turn comes: the post is read again here, and its row held, and
+ * what is sent is the post as it is by then.
+ *
+ * A Create or an Update is stored only while the post is published. When it
+ * was moved to Drafts or Trash, or deleted, before its turn came, nothing is
+ * stored that would send it again: its withdrawal sends the Delete. The
+ * answer is then false.
+ */
+function bms_activitypub_record_actionable_publication_transition(array $transition): bool
 {
     $postId = (int)($transition['post_id'] ?? 0);
     $activityType = bms_activitypub_publication_activity_type((string)($transition['event_type'] ?? ''));
     if ($postId < 1 || $activityType === '') {
-        return;
+        return false;
     }
-    $page = bms_activitypub_find_stream_post($postId);
     $pdo = bms_db();
     $ownsTransaction = !$pdo->inTransaction();
     if ($ownsTransaction) {
         $pdo->beginTransaction();
     }
     try {
+        // The row first, as every change to a post takes it.
+        $selectPost = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . " WHERE id = :id AND post_type = 'stream' FOR UPDATE");
+        $selectPost->execute(['id' => $postId]);
+        $row = $selectPost->fetch();
+        $page = is_array($row) ? bms_database_row_to_content_page($row) : null;
+        $published = is_array($row) && (string)$row['status'] === 'published';
         $selectObject = $pdo->prepare('SELECT * FROM ' . bms_table('activitypub_local_objects') . ' WHERE post_id = :post_id ORDER BY publication_generation DESC, id DESC LIMIT 1 FOR UPDATE');
         $selectObject->execute(['post_id' => $postId]);
         $localObject = $selectObject->fetch();
@@ -336,11 +353,12 @@ function bms_activitypub_record_actionable_publication_transition(array $transit
             );
         }
 
-        if ($activityType === 'Delete' && is_array($localObject) && trim((string)($localObject['deleted_at'] ?? '')) !== '') {
+        $deleted = $activityType === 'Delete' && is_array($localObject) && trim((string)($localObject['deleted_at'] ?? '')) !== '';
+        if ($deleted || ($activityType !== 'Delete' && !$published)) {
             if ($ownsTransaction) {
                 $pdo->commit();
             }
-            return;
+            return $deleted;
         }
 
         $effectiveActivityType = $activityType;
@@ -365,7 +383,7 @@ function bms_activitypub_record_actionable_publication_transition(array $transit
             if ($ownsTransaction) {
                 $pdo->commit();
             }
-            return;
+            return true;
         }
 
         if ($effectiveActivityType === 'Create') {
@@ -467,6 +485,7 @@ function bms_activitypub_record_actionable_publication_transition(array $transit
         if ($ownsTransaction) {
             $pdo->commit();
         }
+        return true;
     } catch (Throwable $e) {
         if ($ownsTransaction && $pdo->inTransaction()) {
             $pdo->rollBack();

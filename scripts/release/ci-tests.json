@@ -704,6 +704,13 @@
       ]
     },
     {
+      "name": "Run post values follow the post HTTP regression test",
+      "seconds": {"php81-mysql": 15, "php81-mariadb": 12, "php83-mysql": 15, "php83-mariadb": 12, "php84-mariadb": 12, "php85-mysql": 15},
+      "run": [
+        "php scripts/post-values-follow-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Trash address HTTP regression test",
       "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 9},
       "run": [
@@ -751,6 +758,13 @@
       "run": [
         "php scripts/page-lifecycle-runtime-test.php",
         "php scripts/page-restore-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run menu Pages HTTP regression test",
+      "seconds": {"php81-mysql": 24, "php81-mariadb": 19, "php83-mysql": 24, "php83-mariadb": 19, "php84-mariadb": 20, "php85-mysql": 25},
+      "run": [
+        "php scripts/menu-pages-runtime-test.php"
       ]
     },
     {
@@ -1189,6 +1203,13 @@
       "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [
         "php scripts/activitypub-stored-activities-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run ActivityPub withdrawn post HTTP regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
+      "run": [
+        "php scripts/activitypub-withdrawn-post-runtime-test.php"
       ]
     },
     {

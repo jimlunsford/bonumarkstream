@@ -17,10 +17,24 @@ function bms_autosave_require_existing_file_access(string $section, string $file
     bms_require_content_file_access($section, $filename, 'edit_content', $page);
 }
 
+/** The Stream Post $key names by its id (bms_editor_autosave_key()), or null. */
+function bms_autosave_post(string $key): ?array
+{
+    return preg_match('/:post:([1-9][0-9]*)$/D', $key, $match) === 1 ? bms_find_database_content_by_id((int)$match[1], ['drafts', 'published', 'scheduled']) : null;
+}
+
 try {
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $key = (string)($_GET['key'] ?? '');
         $autosave = bms_get_autosave($key);
+        // An earlier version, or an editor it opened, kept the copy under the
+        // post's file. The later of the two is offered. One older than the
+        // post is of another post, which had that file's name before.
+        $post = bms_autosave_post($key);
+        $earlier = $post !== null ? bms_get_autosave(bms_autosave_key_by_file($key, (string)$post['filename'])) : null;
+        if ($earlier !== null && $earlier['updated_at'] >= $post['created_at'] && ($autosave === null || $earlier['updated_at'] > $autosave['updated_at'])) {
+            $autosave = $earlier;
+        }
         if (!$autosave) {
             echo json_encode(['ok' => true, 'autosave' => null]);
             exit;
@@ -54,6 +68,7 @@ try {
     }
     if ($action === 'delete') {
         bms_delete_autosave($key);
+        bms_delete_autosave(bms_autosave_key_by_file($key, (string)(bms_autosave_post($key)['filename'] ?? '')));
         echo json_encode(['ok' => true]);
         exit;
     }

@@ -129,15 +129,7 @@ function bms_stream_prepare_metadata_fields(array $fields, string $body, string 
         $fields['media_gallery'] = $mediaGallery;
     }
     $mediaContext = bms_stream_media_context_from_path($featuredMedia);
-    $metadataBody = $body;
-    if (trim($metadataBody) === '' && $featuredMedia === '') {
-        // A check-in is named after its place as the post shows it.
-        require_once __DIR__ . '/places.php';
-        $checkIn = bms_place_check_in_text($fields);
-        if ($checkIn !== '') {
-            $metadataBody = $checkIn;
-        }
-    }
+    $metadataBody = bms_stream_made_text($fields, $body, $featuredMedia);
 
     $manualTitle = trim((string)($fields['title'] ?? ''));
     $title = $manualTitle;
@@ -169,6 +161,81 @@ function bms_stream_prepare_metadata_fields(array $fields, string $body, string 
     $fields['stream_created_at'] = $createdAt;
 
     return $fields;
+}
+
+/**
+ * bms_stream_prepare_metadata_fields() for a save of the Stream Post
+ * $stored, the post as it is stored just before the save: $fields and $body
+ * are what is being saved. Each of its title, search title, description and
+ * address that is still what the site made is made again from them
+ * (bms_stream_values_made_again(), bms_stream_slug_made_again()). Any other
+ * is the owner's, and stays as it is written, and so does one the owner
+ * changed in the form being saved. A blank one is made, as for a new post.
+ *
+ * $asMade holds what the form showed for the fields the site had made as it
+ * opened (bms_stream_as_made_inputs()). A field sent as it was shown is one
+ * the owner left alone, also when the post was saved elsewhere since: it
+ * goes on from what the post stores now.
+ */
+function bms_stream_prepare_saved_post_fields(array $fields, string $body, array $stored, array $asMade = []): array
+{
+    require_once __DIR__ . '/database.php';
+    foreach (['title', 'seo_title', 'description', 'slug'] as $field) {
+        $shown = $asMade[$field] ?? null;
+        if (is_string($shown) && trim($shown) !== '' && trim((string)($fields[$field] ?? '')) === trim($shown)) {
+            $fields[$field] = (string)($stored[$field] ?? '');
+        }
+    }
+    foreach (bms_stream_values_made_again($stored, $fields, $body) as $field => $value) {
+        $fields[$field] = $value;
+    }
+
+    $storedSlug = bms_slugify((string)($stored['slug'] ?? ''));
+    $slugInput = trim((string)($fields['slug'] ?? ''));
+    $slugKept = $slugInput !== '' && bms_slugify($slugInput) === $storedSlug;
+    if ($slugKept && ($slugMade = bms_stream_slug_made_again($stored, $fields, $body)) !== '') {
+        $fields['slug'] = $slugMade;
+        $slugKept = false;
+    }
+
+    $title = trim((string)($fields['title'] ?? ''));
+    $prepared = bms_stream_prepare_metadata_fields($fields, $body, $storedSlug);
+    if ($title !== '' && strtolower($title) !== 'untitled' && !bms_stream_title_made_before_v050($title, $body)) {
+        $prepared['title'] = $title;
+    }
+    if ($slugKept && $prepared['slug'] !== $storedSlug && bms_stream_post_was_public($stored)) {
+        // A slug such as stream-post-20260704, which earlier versions gave a
+        // post without text, is made again while the post is a draft, but
+        // an address that was public changes only when the owner changes it.
+        $prepared['slug'] = $storedSlug;
+    }
+    return $prepared;
+}
+
+/**
+ * The form fields that say which of the Stream Post $page's title, search
+ * title, description and address are still what the site made, as its editor
+ * or its Quick Edit opens (bms_stream_prepare_saved_post_fields()).
+ */
+function bms_stream_as_made_inputs(array $page): string
+{
+    require_once __DIR__ . '/database.php';
+    $made = array_keys(bms_stream_values_made($page));
+    if (bms_stream_slug_made_from($page) !== '' && !bms_stream_post_was_public($page)) {
+        $made[] = 'slug';
+    }
+    $inputs = '';
+    foreach ($made as $field) {
+        $inputs .= '<input type="hidden" name="stream_as_made[' . $field . ']" value="' . htmlspecialchars((string)($page[$field] ?? ''), ENT_QUOTES, 'UTF-8') . '">' . "\n";
+    }
+    return $inputs;
+}
+
+/** What bms_stream_as_made_inputs() sent with the form being saved. */
+function bms_stream_as_made_from_request(): array
+{
+    $asMade = $_POST['stream_as_made'] ?? [];
+    return is_array($asMade) ? array_filter($asMade, 'is_string') : [];
 }
 
 function bms_existing_stream_front_matter_for_slug(string $slug): array
@@ -213,7 +280,12 @@ function bms_stream_link_preview_request_fields(string $currentSlug = ''): array
     return trim((string)$fields['link_preview_url']) !== '' ? $fields : [];
 }
 
-function bms_build_markdown_from_request(string $forcedStatus = 'draft', string $currentSlug = ''): string
+/**
+ * The document of the Stream Post the editor's form holds. $stored is the
+ * post it edits, as it is stored: what the site made for it follows what the
+ * form holds (bms_stream_prepare_saved_post_fields()).
+ */
+function bms_build_markdown_from_request(string $forcedStatus = 'draft', string $currentSlug = '', ?array $stored = null): string
 {
     $body = (string)($_POST['body_markdown'] ?? '');
     $fields = [
@@ -236,7 +308,9 @@ function bms_build_markdown_from_request(string $forcedStatus = 'draft', string 
     if (function_exists('bms_place_request_fields')) {
         $fields = array_merge($fields, bms_place_request_fields($currentSlug));
     }
-    $fields = bms_stream_prepare_metadata_fields($fields, $body, $currentSlug);
+    $fields = $stored !== null
+        ? bms_stream_prepare_saved_post_fields($fields, $body, $stored, bms_stream_as_made_from_request())
+        : bms_stream_prepare_metadata_fields($fields, $body, $currentSlug);
 
     return bms_build_markdown_document($fields, $body);
 }

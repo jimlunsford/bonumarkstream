@@ -866,10 +866,11 @@ body.stream-media-viewer-open {
 .stream-compose-advanced-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .stream-compose-advanced-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
 .stream-compose-advanced-wide { grid-column: 1 / -1; }
-.stream-compose-advanced-field { display: grid; gap: .35rem; min-width: 0; }
+.stream-compose-advanced-field { display: grid; align-content: start; gap: .35rem; min-width: 0; }
 .stream-compose-advanced-field input,
 .stream-compose-advanced-field textarea,
 .stream-compose-advanced-field select { width: 100%; min-width: 0; }
+body.bonumark-public .stream-compose-advanced-field .stream-compose-advanced-help { margin: 0; padding: 0; }
 @media (max-width: 640px) {
   .stream-compose-advanced-grid { grid-template-columns: 1fr; }
   .stream-compose-advanced-wide { grid-column: auto; }

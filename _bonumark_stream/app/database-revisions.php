@@ -516,6 +516,31 @@ function bms_delete_autosave(string $draftKey): void
 }
 
 /**
+ * Keeps the server copy an earlier version's editor kept of the Stream Post
+ * $page, under its file, with the post when an Admin action has changed its
+ * address, and the file named after it: the copy goes on under the post's id
+ * (bms_editor_autosave_key()), in place of an older one there. $page is the
+ * post as it was before. A copy older than the post is of another post, which
+ * had that file's name before.
+ */
+function bms_keep_earlier_autosave(array $page): void
+{
+    $editor = 'bonumark-autosave:' . dirname((string)parse_url((string)($_SERVER['SCRIPT_NAME'] ?? ''), PHP_URL_PATH)) . '/edit.php';
+    $byId = $editor . ':post:' . (int)$page['post_id'];
+    $byFile = $editor . ':file:' . basename((string)$page['filename']);
+    try {
+        $earlier = bms_get_autosave($byFile);
+        if ($earlier === null || $earlier['updated_at'] < (string)$page['created_at'] || $earlier['updated_at'] <= (string)(bms_get_autosave($byId)['updated_at'] ?? '')) {
+            return;
+        }
+        bms_delete_autosave($byId);
+        bms_db()->prepare('UPDATE ' . bms_table('autosaves') . ' SET draft_key = ? WHERE id = ?')->execute([hash('sha256', $byId), (int)$earlier['id']]);
+    } catch (Throwable $e) {
+        bms_log_admin_exception('autosave', $e);
+    }
+}
+
+/**
  * The post $revision belongs to, outside Trash: the Stream Post or Page
  * with the revision's post id, in any status but Trash. A revision kept
  * without its post's id belongs to the post of its type with its file name
@@ -581,7 +606,10 @@ function bms_revision_post_for_restore(array $revision): array
  * (bms_revision_post_for_restore()), keeping the post as it stood as a
  * revision first, in one transaction, from the post's held row
  * (bms_change_held_post()). The post keeps its id, its slug and address, and
- * its status, and a scheduled post its publish time.
+ * its status, and a scheduled post its publish time. The address of a post
+ * that was never public, while the site made it, goes back with the text it
+ * was made from (bms_stream_slug_made_again()): it names no text the restore
+ * takes away.
  */
 function bms_restore_revision_over_current(int $id): array
 {
@@ -597,13 +625,14 @@ function bms_restore_revision_over_current(int $id): array
     $currentPage = bms_revision_post_for_restore($revision);
     require_once __DIR__ . '/auth.php';
     bms_require_content_file_access((string)$currentPage['section'], (string)$currentPage['filename'], 'edit_content', $currentPage);
-    return bms_change_held_post($currentPage, static function (array $currentPage) use ($revision, $revisionPage): array {
+    $restored = bms_change_held_post($currentPage, static function (array $currentPage) use ($revision, $revisionPage): array {
         $status = (string)$currentPage['status'];
         $section = (string)$currentPage['section'];
         $targetAuthorId = (int)($currentPage['author_id'] ?? 0) ?: null;
         bms_record_revision_from_page($currentPage, $status === 'published' ? 'published' : 'draft', (string)$currentPage['filename'], $targetAuthorId);
+        $madeSlug = bms_stream_slug_made_again($currentPage, bms_stored_document_fields($revisionPage), (string)$revisionPage['body']);
         $restored = bms_stored_content_page_with($revisionPage, [
-            'slug' => (string)$currentPage['slug'],
+            'slug' => $madeSlug !== '' ? $madeSlug : (string)$currentPage['slug'],
             'status' => $status,
             'scheduled_at' => $status === 'scheduled' ? (string)$currentPage['scheduled_at'] : '',
         ], 'stream');
@@ -613,6 +642,8 @@ function bms_restore_revision_over_current(int $id): array
         bms_sync_stream_metadata($restored, $section, $filename, $targetAuthorId ?? bms_revision_original_author_id($revision));
         return $restored + ['filename' => $filename, 'restored_status' => $status];
     });
+    bms_keep_earlier_autosave($currentPage);
+    return $restored;
 }
 
 /**

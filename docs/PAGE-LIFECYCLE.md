@@ -1,6 +1,6 @@
 # Page lifecycle contract
 
-How Bonumark Stream creates a Page, restores one from Trash, and keeps its revisions, and what each promises when a step fails. The functions are in `_bonumark_stream/app/pages.php`, and in `database-content-save.php`, `database-posts.php` and `database-revisions.php` beside it.
+How Bonumark Stream creates a Page, restores one from Trash, keeps its revisions, and shows it in the public menu, and what each promises when a step fails. The functions are in `_bonumark_stream/app/pages.php`, and in `database-content-save.php`, `database-posts.php`, `database-revisions.php` and `appearance.php` beside it.
 
 ## Creating a Page
 
@@ -38,6 +38,16 @@ A Page keeps revisions as a Stream Post does. `bms_update_existing_page()` keeps
 - A revision with no text, in the database or in its file under `content/revisions/`, is not offered for either restore, and both refuse it (`bms_revision_has_content()`): restoring it would give the Page the editor's placeholder text.
 - Revisions are kept as long as a Stream Post's are. Saves made before migration 0041 kept no revision of a Page, and none is made up for them.
 
+## A Page in the public menu
+
+The public menu shows an item for a Page only while that Page is published (`bms_navigation_items_shown()`).
+
+- The rule covers a Page added in Admin → Settings → Navigation and a link typed there to one of the site's own Pages: `/pages/<slug>/`, or `page.php` with the slug in its query, as a path or as a full address on the site's own host, read as a browser and the site's routes read it (`bms_navigation_page_slugs()`). A link to anything else stays, and so does one that names another host, such as one with `www.` when the site's address has none.
+- The item itself is kept. It is there again once a Page with that slug is published, and Navigation goes on listing it, marked **Not shown**, and says why: the Page is a draft or in Trash, or no Page has the address.
+- Moving a Page to Drafts or Trash, and changing its Slug, say so when the menu has the Page, unless another Page is published at that address, which the item then shows. The item keeps its address, so after a new Slug its URL is changed in Navigation.
+- The Static Site Export's menu follows the same rule.
+- The Pages of the whole menu are read in one query. When that read fails, a public page answers HTTP 503 with its notice, which names no Page, and the export stops: neither shows a shorter menu. The page that says what became of a form or a mailed link is shown without the items of Pages.
+
 ## What is not promised
 
 - An error that ends the whole transaction, such as an InnoDB deadlock, can discard a caller's earlier uncommitted work.
@@ -53,9 +63,10 @@ With a disposable database, set `BMS_DB_HOST`, `BMS_DB_NAME`, `BMS_DB_USER`, `BM
 php scripts/page-creation-runtime-test.php
 php scripts/page-restore-runtime-test.php
 php scripts/page-lifecycle-runtime-test.php
+php scripts/menu-pages-runtime-test.php
 php scripts/admin-content-runtime-test.php
 ```
 
-`scripts/admin-content-runtime-test.php` covers a Page's revisions on the Revisions screens (Pages keep revisions), and `scripts/page-lifecycle-runtime-test.php` the revision each save keeps. `scripts/revisions-follow-post-runtime-test.php` covers revisions after a Page's slug changes and Restore Over Current of a Page in Trash, and `scripts/revisions-restore-needs-text-runtime-test.php` a revision with no text.
+`scripts/admin-content-runtime-test.php` covers a Page's revisions on the Revisions screens (Pages keep revisions), and `scripts/page-lifecycle-runtime-test.php` the revision each save keeps. `scripts/revisions-follow-post-runtime-test.php` covers revisions after a Page's slug changes and Restore Over Current of a Page in Trash, and `scripts/revisions-restore-needs-text-runtime-test.php` a revision with no text. `scripts/menu-pages-runtime-test.php` covers a Page in the public menu.
 
 `scripts/page-creation-runtime-test.php` also runs its Chrome check of a failed creation, its retry with the same slug, and success when `BMS_CREATION_BROWSER_REPORT` names a folder for its report and `NODE_PATH` finds `playwright-core`. The tests inject their faults only into their own disposable copies of the application, never into application code.

@@ -11,6 +11,10 @@ $file = basename((string)($_POST['file'] ?? ''));
 try {
     [$page, $draft] = bms_page_move_to_status($postId, $file, 'draft');
     bms_flash('Moved page “' . $draft['title'] . '” back to drafts.', 'success');
+    $menuNote = bms_navigation_page_change_note((string)$page['slug'], 'draft');
+    if ($menuNote !== '') {
+        bms_flash($menuNote, 'info');
+    }
     bms_redirect(bms_admin_content_edit_url($page));
 } catch (Throwable $e) {
     bms_log_admin_exception('page-unpublish', $e);

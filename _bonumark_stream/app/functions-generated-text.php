@@ -207,6 +207,298 @@ function bms_stream_generated_description(string $body, string $createdAt = '', 
     return 'Short-form stream post from ' . $site . ' on ' . date('F j, Y', $time) . '.';
 }
 
+/**
+ * The text a save makes a Stream Post's blank title, search title,
+ * description and slug from: $body, or, for a check-in, which has neither
+ * text nor media, the line bms_place_check_in_text() makes from its place in
+ * $fields (location_*), as the post shows the place.
+ */
+function bms_stream_made_text(array $fields, string $body, string $featuredMedia): string
+{
+    if (trim($body) !== '' || $featuredMedia !== '') {
+        return $body;
+    }
+    require_once __DIR__ . '/places.php';
+    $checkIn = bms_place_check_in_text($fields);
+    return $checkIn !== '' ? $checkIn : $body;
+}
+
+/**
+ * What a save makes for a blank $field ('title', 'seo_title' or
+ * 'description') of a Stream Post from $text (bms_stream_made_text()), as
+ * the post then stores it: on one line, as its document holds it.
+ */
+function bms_stream_made_value(string $field, string $text, string $createdAt, string $featuredMedia): string
+{
+    $media = bms_stream_media_context_from_path($featuredMedia);
+    $value = match ($field) {
+        'title' => bms_stream_admin_title_from_body($text, $createdAt, $featuredMedia, $media),
+        'seo_title' => bms_stream_generated_seo_title($text, $createdAt, $featuredMedia, $media),
+        'description' => bms_stream_generated_description($text, $createdAt, $featuredMedia),
+    };
+    return trim(bms_parse_front_matter_value(bms_front_matter_quote($value)));
+}
+
+/**
+ * What the values of the Stream Post $page, as it is stored, or of the
+ * fields a save is about to store with $body, can have been made from:
+ *
+ * - texts: the text a save makes them from now, first; for a check-in, also
+ *   the line its place gives in each other display mode, since the place may
+ *   have been shown another way when they were made;
+ * - dates: the times a post with no text and no media file name is dated by:
+ *   its place in the Stream, the time its front matter keeps, its date, and
+ *   the time it was first saved, as one that went out by its schedule since
+ *   keeps none of the others;
+ * - media: its first photo or file.
+ *
+ * @return array{texts:list<string>,dates:list<string>,media:string}
+ */
+function bms_stream_made_sources(array $page, string $body): array
+{
+    $stored = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
+    $media = trim((string)($page['featured_media'] ?? $stored['featured_media'] ?? ''));
+    $gallery = bms_normalize_media_gallery($page['media_gallery'] ?? $stored['media_gallery'] ?? [], $media);
+    $media = $gallery !== [] ? (string)$gallery[0] : $media;
+    $place = [];
+    foreach (['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'] as $key) {
+        $place[$key] = $page[$key] ?? $stored[$key] ?? '';
+    }
+    $texts = [bms_stream_made_text($place, $body, $media)];
+    if (trim($body) === '' && $media === '') {
+        require_once __DIR__ . '/places.php';
+        foreach (array_keys(bms_place_display_modes()) as $mode) {
+            $texts[] = bms_place_check_in_text(['location_display_mode' => $mode] + $place);
+        }
+    }
+    // The row keeps that time in UTC, and a value is dated by the site's clock.
+    $saved = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string)($page['created_at'] ?? ''), bms_utc_timezone());
+    $dates = array_map(static fn(mixed $date): string => is_scalar($date) ? trim((string)$date) : '', [$page['stream_created_at'] ?? '', $stored['stream_created_at'] ?? '', $page['date'] ?? '', $saved !== false ? $saved->setTimezone(bms_site_timezone())->format('Y-m-d H:i:s') : '']);
+    return [
+        'texts' => array_values(array_unique(array_merge([$texts[0]], array_filter($texts, static fn(string $text): bool => $text !== '')))),
+        'dates' => array_values(array_unique(array_filter($dates, static fn(string $date): bool => $date !== ''))) ?: [''],
+        'media' => $media,
+    ];
+}
+
+/**
+ * Which of the Stream Post $page's title, search title and description are
+ * still what the site made: each that equals what a save makes from the post
+ * as it is stored (bms_stream_made_sources()), as
+ * bms_stream_text_is_generated() compares it. Each is given with what it was
+ * made from: the text's number in texts, and the date.
+ *
+ * @return array<string,array{text:int,date:string}>
+ */
+function bms_stream_values_made(array $page): array
+{
+    $sources = bms_stream_made_sources($page, (string)($page['body'] ?? ''));
+    $made = $earlier = [];
+    foreach (['title', 'seo_title', 'description'] as $field) {
+        $value = trim((string)($page[$field] ?? ''));
+        if ($value === '') {
+            continue;
+        }
+        foreach ($sources['texts'] as $number => $text) {
+            // The date is part of the value only when there is no text.
+            foreach (bms_stream_clean_text_for_seo($text) !== '' ? [$sources['dates'][0]] : $sources['dates'] as $date) {
+                $make = static fn(): string => bms_stream_made_value($field, $text, $date, $sources['media']);
+                if (bms_stream_text_is_generated($value, $make)) {
+                    $made[$field] = ['text' => $number, 'date' => $date];
+                    continue 3;
+                }
+                for ($save = 1, $stored = $make(); $save <= 8; $save++) {
+                    $stored = bms_stream_value_through_v085($stored);
+                    if ($stored === $value) {
+                        $earlier[$field] = ['text' => $number, 'date' => $date];
+                        continue 4;
+                    }
+                }
+            }
+        }
+        if ($field === 'title' && bms_stream_title_made_before_v050($value, (string)($page['body'] ?? ''))) {
+            $made[$field] = ['text' => -1, 'date' => $sources['dates'][0]];
+        }
+    }
+    // Only a post made while the site ran v0.8.5 or earlier has such a value
+    // of the site's, or one an export of such a site brought, whose three
+    // values are all alike. Beside others, it is the owner's.
+    if (count($earlier) === 3 || ($earlier !== [] && (string)($page['created_at'] ?? '') <= bms_left_v085_at())) {
+        $made += $earlier;
+    }
+    return $made;
+}
+
+/**
+ * When this site left v0.8.5, or an earlier version: when migration 0029,
+ * the first since, ran. A site installed later ran it as it was installed.
+ * '' when that can't be read.
+ */
+function bms_left_v085_at(): string
+{
+    static $at = null;
+    if ($at === null) {
+        require_once __DIR__ . '/database.php';
+        try {
+            $statement = bms_db()->prepare('SELECT ran_at FROM ' . bms_table('migrations') . ' WHERE migration = ?');
+            $statement->execute(['0029_accounts_sessions_and_limits']);
+            $at = (string)$statement->fetchColumn();
+        } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_left_v085_at', $e);
+            $at = '';
+        }
+    }
+    return $at;
+}
+
+/**
+ * $value as a save of a version through v0.8.5 stored it: with a backslash
+ * before every quote and backslash, and without a quote or an apostrophe at
+ * either end. He said "no" became He said \"no\, and at the next save
+ * He said \\\"no\\.
+ */
+function bms_stream_value_through_v085(string $value): string
+{
+    return trim(trim(bms_front_matter_quote($value), '"\''));
+}
+
+/**
+ * Whether $title is one that versions before v0.5.0 made: "Stream Post: "
+ * and the start of the post's text. Any other title that begins so is the
+ * owner's.
+ */
+function bms_stream_title_made_before_v050(string $title, string $body): bool
+{
+    if (preg_match('/^Stream Post:\s+(.*)$/isu', trim($title), $match) !== 1) {
+        return false;
+    }
+    $start = strtolower(rtrim(trim($match[1]), " .\u{2026}"));
+    return $start === '' || str_starts_with(strtolower(bms_stream_clean_text_for_seo($body)), $start);
+}
+
+/**
+ * The title, search title and description of the Stream Post $stored that
+ * are still what the site made, and that $fields leave as they are stored,
+ * made again from $fields and $body, what is being saved: field => value,
+ * for each that is no longer what the site makes. One whose text, media and
+ * place stay as they were is not made again, and keeps the date it was made
+ * with.
+ *
+ * @return array<string,string>
+ */
+function bms_stream_values_made_again(array $stored, array $fields, string $body): array
+{
+    $made = bms_stream_values_made($stored);
+    if ($made === []) {
+        return [];
+    }
+    $before = bms_stream_made_sources($stored, (string)($stored['body'] ?? ''));
+    $now = bms_stream_made_sources($fields, $body);
+    $unchanged = $now['media'] === $before['media']
+        && trim(str_replace(["\r\n", "\r"], "\n", $now['texts'][0])) === trim(str_replace(["\r\n", "\r"], "\n", $before['texts'][0]));
+    $again = [];
+    foreach ($made as $field => $from) {
+        $value = trim((string)($stored[$field] ?? ''));
+        if (trim((string)($fields[$field] ?? '')) !== $value || ($unchanged && $from['text'] === 0)) {
+            continue;
+        }
+        $new = bms_stream_made_value($field, $now['texts'][0], $from['date'], $now['media']);
+        if ($new !== $value) {
+            $again[$field] = $new;
+        }
+    }
+    return $again;
+}
+
+/**
+ * What the site made the Stream Post $page's address from: 'text' for its
+ * text, its media or its place, 'place' for its place shown another way,
+ * 'title' for its title, or '' when the address is not one the site makes
+ * from the post as it is stored.
+ */
+function bms_stream_slug_made_from(array $page): string
+{
+    $slug = bms_slugify((string)($page['slug'] ?? ''));
+    $postId = (int)($page['post_id'] ?? 0);
+    $sources = bms_stream_made_sources($page, (string)($page['body'] ?? ''));
+    $media = bms_stream_media_context_from_path($sources['media']);
+    foreach ($sources['texts'] as $number => $text) {
+        $make = static fn(): string => bms_slugify(bms_stream_slug_base($text, '', $media));
+        foreach (array_unique([$make(), bms_stream_text_made_before_65d($make)]) as $base) {
+            if (bms_stream_slug_is_made_of($slug, $base, $postId)) {
+                return $number === 0 ? 'text' : 'place';
+            }
+        }
+    }
+    $title = trim((string)($page['title'] ?? ''));
+    if (!bms_stream_title_needs_generation($title)) {
+        // The second is the editor's: it fills Slug in from the title as it
+        // is typed while the post has no address of its own yet.
+        foreach (array_unique([bms_slugify(bms_stream_slug_base($sources['texts'][0], '', $media, $title)), bms_slug_text(str_replace('&', ' and ', $title))]) as $base) {
+            if ($base !== '' && bms_stream_slug_is_made_of($slug, $base, $postId)) {
+                return 'title';
+            }
+        }
+    }
+    return '';
+}
+
+/**
+ * Whether $slug is $base as the site gives it to the post with $postId:
+ * $base itself, or with the number it gets when other posts have the ones
+ * before it, as in $base-2 (bms_first_free_slug()), or as Restore as Draft
+ * marks it, $base-revision-<date>-<time>. A number counts only while other
+ * posts have, or had, every slug before it. Without a trace of one of them,
+ * nothing says who gave the number, and the slug stays as the owner's.
+ */
+function bms_stream_slug_is_made_of(string $slug, string $base, int $postId): bool
+{
+    $slug = (string)preg_replace('/-revision-\d{8}-\d{6}(?:-\d+)?$/D', '', $slug);
+    if ($slug === $base) {
+        return true;
+    }
+    if (!str_starts_with($slug, $base . '-') || preg_match('/^[1-9][0-9]{0,2}$/D', substr($slug, strlen($base) + 1), $match) !== 1 || (int)$match[0] < 2) {
+        return false;
+    }
+    $before = [$base];
+    for ($number = 2; $number < (int)$match[0]; $number++) {
+        $before[] = $base . '-' . $number;
+    }
+    require_once __DIR__ . '/database.php';
+    return bms_stream_slugs_were_held($before, $postId);
+}
+
+/**
+ * The address of the Stream Post $stored made again from $fields and $body,
+ * what is being saved, or '' when it stays: when it is not one the site
+ * made, when what it was made from has not changed, and when the post was
+ * ever public (bms_stream_post_was_public()). An address made from the text
+ * follows the text, and one made from the title follows the title.
+ */
+function bms_stream_slug_made_again(array $stored, array $fields, string $body): string
+{
+    if ((string)($stored['status'] ?? '') === 'published') {
+        return '';
+    }
+    require_once __DIR__ . '/database.php';
+    $from = bms_stream_slug_made_from($stored);
+    if ($from === '') {
+        return '';
+    }
+    $before = bms_stream_made_sources($stored, (string)($stored['body'] ?? ''));
+    $now = bms_stream_made_sources($fields, $body);
+    $base = static fn(array $sources, string $title): string => bms_slugify(bms_stream_slug_base($sources['texts'][0], '', bms_stream_media_context_from_path($sources['media']), $title));
+    $title = trim((string)($fields['title'] ?? ''));
+    $same = $from === 'title'
+        ? $base($now, $title) === $base($before, trim((string)($stored['title'] ?? '')))
+        : $from === 'text' && $base($now, '') === $base($before, '');
+    if ($same || bms_stream_post_was_public($stored)) {
+        return '';
+    }
+    $titleMade = $from !== 'title' || $title === bms_stream_made_value('title', $now['texts'][0], $now['dates'][0], $now['media']);
+    return bms_stream_unique_slug($base($now, $titleMade ? '' : $title), (string)($stored['slug'] ?? ''));
+}
+
 function bms_stream_slug_base(string $body, string $createdAt = '', array $media = [], string $title = ''): string
 {
     $candidate = bms_stream_slug_text_candidate($body, $media, $title);

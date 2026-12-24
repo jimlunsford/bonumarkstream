@@ -22,6 +22,10 @@ try {
     $trashFile = date('Ymd-His') . '-page-' . $originalStatus . '-' . $file;
     bms_move_page_to_trash($page, $originalStatus, $file, $trashFile);
     bms_flash('Moved page “' . ($page['title'] ?? 'Untitled Page') . '” to trash.', 'success');
+    $menuNote = bms_navigation_page_change_note((string)$page['slug'], 'trash');
+    if ($menuNote !== '') {
+        bms_flash($menuNote, 'info');
+    }
 } catch (Throwable $e) {
     bms_log_admin_exception('page-delete', $e);
 

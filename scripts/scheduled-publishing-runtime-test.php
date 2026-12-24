@@ -27,6 +27,10 @@
  *   the hour the clocks repeat when daylight saving time ends, which the
  *   field shows as it shows the hour before it, saving keeps the time and
  *   does not move it an hour earlier.
+ * - A scheduled post restored from Trash after its time comes back as a
+ *   draft, from Restore and from the bulk action, and Admin says so, with
+ *   the time that has passed: no visit publishes it. One whose time is
+ *   still to come is scheduled again, and goes out then (Work 77A).
  *
  * BMS_SCHEDULED_PUBLISHING_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -444,6 +448,97 @@ bts_section('A scheduled time in the hour the clocks repeat keeps its hour', sta
     $answer = $send('/admin/edit.php?id=' . $id, ['body_markdown' => 'The text of Harbor hour, edited.', 'stream_submit_action' => 'save'] + $editor);
     bts_check(str_contains((string)(bts_row($site, 'posts', 'id = ?', [$id])['content_body'] ?? ''), 'edited') && $scheduledAt() === $at,
         'Saving the post in the editor keeps it too (' . $at . ' -> ' . $scheduledAt() . '; ' . $answer . ')');
+});
+
+bts_section('A post restored from Trash after its scheduled time', static function () use ($site, &$owner, $token, $seed, $post, $send): void {
+    $table = static fn(string $name): string => '`' . bts_site($site)['prefix'] . $name . '`';
+    $setting = static function (string $key, string $value) use ($table): void {
+        bts_pdo()->prepare('INSERT INTO ' . $table('settings') . ' (setting_key, setting_value, updated_at) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)')->execute([$key, $value]);
+    };
+    /** A visitor opens Home, and the visit runs the due posts. */
+    $visit = static function () use ($site, $setting): string {
+        $setting('scheduled_tasks_public_traffic_enabled', '1');
+        $setting('scheduled_tasks_last_run_at', '0');
+        $visitor = [];
+        $home = bts_request($site, '/', $visitor);
+        $setting('scheduled_tasks_public_traffic_enabled', '0');
+        return $home['status'] === 200 ? $home['body'] : 'HTTP ' . $home['status'];
+    };
+    $public = static function (string $slug) use ($site): int {
+        $visitor = [];
+        return bts_request($site, '/stream/' . $slug . '/', $visitor)['status'];
+    };
+    /**
+     * Scheduled posts moved to Trash in Admin, each as its slug and the
+     * minutes from now its time is once it is there: a time that has passed
+     * went by while the post was in Trash. Returns [post ids, Trash ids,
+     * times], by slug.
+     */
+    $trashed = static function (array $minutes) use ($site, $token, $seed, $send, $table): array {
+        $posts = [];
+        foreach (array_keys($minutes) as $slug) {
+            $posts[$slug] = [$slug, ucfirst(str_replace('-', ' ', $slug)), 'scheduled', 24 * 60];
+        }
+        $ids = $seed($posts);
+        $trash = $times = [];
+        foreach ($minutes as $slug => $from) {
+            $send('/admin/delete.php', ['csrf_token' => $token(), 'post_id' => (string)$ids[$slug], 'type' => 'scheduled']);
+            $trash[$slug] = (int)(bts_row($site, 'trash', 'post_id = ?', [$ids[$slug]])['id'] ?? 0);
+            $times[$slug] = gmdate('Y-m-d H:i:s', time() + (int)round(60 * $from));
+            bts_pdo()->prepare('UPDATE ' . $table('trash') . " SET content_front_matter = JSON_SET(content_front_matter, '$.scheduled_at', ?) WHERE id = ?")->execute([$times[$slug], $trash[$slug]]);
+        }
+        return [$ids, $trash, $times];
+    };
+    /** A notice's own words, after its icon and its heading. */
+    $says = static fn(string $notice): string => (string)preg_replace('/^(?:✓Done|!Warning|!Needs attention)/u', '', $notice);
+    /** The time as Admin shows it. */
+    $shown = static fn(string $utc): string => (new DateTimeImmutable($utc, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('America/Indiana/Indianapolis'))->format('M j, Y g:i A') . ' America/Indiana/Indianapolis';
+    $state = static function (int $id) use ($site): array {
+        $row = bts_row($site, 'posts', 'id = ?', [$id]);
+        $front = json_decode((string)($row['content_front_matter'] ?? ''), true);
+        return [(string)($row['status'] ?? 'missing'), (string)($row['slug'] ?? ''), (string)($row['scheduled_at'] ?? ''), (string)($front['scheduled_at'] ?? '')];
+    };
+
+    [$ids, $trash, $times] = $trashed(['mooring-past' => -3 * 24 * 60, 'mooring-ahead' => 2 * 24 * 60]);
+    $answer = $send('/admin/restore.php', ['csrf_token' => $token(), 'trash_id' => (string)$trash['mooring-past']]);
+    bts_check_same($says($answer), 'Restored. “Mooring past” came back as a draft because its scheduled time, ' . $shown($times['mooring-past']) . ', has passed. Publish it, or schedule it for a new time.', 'Restore, for the post whose time has passed, says:');
+    bts_check_same($state($ids['mooring-past']), ['draft', 'mooring-past', '', ''], 'Its status, its slug, and the time its row and its front matter hold');
+    $home = $visit();
+    bts_check($post($ids['mooring-past'])['status'] === 'draft' && $public('mooring-past') === 404 && !str_contains($home, 'Mooring past') && str_contains($home, '</html>'),
+        'After a visit to Home it is still a draft, and no visitor can open it (' . bts_show($post($ids['mooring-past'])) . ')');
+
+    $answer = $send('/admin/restore.php', ['csrf_token' => $token(), 'trash_id' => (string)$trash['mooring-ahead']]);
+    bts_check_same($says($answer), 'Restored “Mooring ahead” as scheduled stream post.', 'Restore, for the post whose time is still to come, says:');
+    bts_check_same($state($ids['mooring-ahead']), ['scheduled', 'mooring-ahead', $times['mooring-ahead'], $times['mooring-ahead']], 'Its status, its slug, and the time its row and its front matter hold');
+    $visit();
+    bts_check($post($ids['mooring-ahead'])['status'] === 'scheduled' && $public('mooring-ahead') === 404, 'After a visit to Home it still waits for its time (' . bts_show($post($ids['mooring-ahead'])) . ')');
+    bts_pdo()->exec('UPDATE ' . $table('posts') . ' SET scheduled_at = UTC_TIMESTAMP() - INTERVAL 5 SECOND WHERE id = ' . $ids['mooring-ahead']);
+    $visit();
+    bts_check($post($ids['mooring-ahead'])['status'] === 'published' && $public('mooring-ahead') === 200, 'Once its time comes, a visit to Home publishes it (' . bts_show($post($ids['mooring-ahead'])) . ')');
+
+    // The bulk action, for two whose time has passed, the second by a
+    // second, and one whose time is to come.
+    [$ids, $trash, $times] = $trashed(['anchor-first' => -40 * 24 * 60, 'anchor-second' => -1 / 60, 'anchor-third' => 60]);
+    $answer = $send('/admin/content.php?status=trash', ['csrf_token' => $token(), 'bulk_action' => 'restore', 'selected' => array_map(static fn(int $id): string => 'trash|' . $id, array_values($trash))]);
+    bts_check_same($says($answer), 'Bulk action complete. 3 posts restored. 2 came back as drafts because their scheduled times have passed: “Anchor first”, ' . $shown($times['anchor-first']) . '; “Anchor second”, ' . $shown($times['anchor-second']) . '. Publish them, or schedule them for new times.', 'The bulk action says:');
+    $visit();
+    bts_check_same(array_map(static fn(int $id): string => $post($id)['status'], $ids), ['anchor-first' => 'draft', 'anchor-second' => 'draft', 'anchor-third' => 'scheduled'], 'The three after a visit to Home');
+    [$ids, $trash, $times] = $trashed(['anchor-alone' => -60]);
+    $answer = $send('/admin/content.php?status=trash', ['csrf_token' => $token(), 'bulk_action' => 'restore', 'selected' => ['trash|' . $trash['anchor-alone']]]);
+    bts_check_same($says($answer), 'Bulk action complete. 1 post restored. “Anchor alone” came back as a draft because its scheduled time, ' . $shown($times['anchor-alone']) . ', has passed. Publish it, or schedule it for a new time.', 'The bulk action, for one, says:');
+
+    // It comes back under the rules of a draft: refused while another draft
+    // has its slug, and not while a published post has it.
+    [$ids, $trash, $times] = $trashed(['capstan-notes' => -60]);
+    $kept = $seed(['draft' => ['capstan-notes', 'Capstan notes, kept', 'draft', 0]]);
+    $answer = $send('/admin/restore.php', ['csrf_token' => $token(), 'trash_id' => (string)$trash['capstan-notes']]);
+    bts_check($says($answer) === 'A draft already uses this slug. Rename or remove it first.' && $post($ids['capstan-notes'])['status'] === 'trash' && (bts_row($site, 'trash', 'post_id = ?', [$ids['capstan-notes']])['original_status'] ?? '') === 'scheduled',
+        'While another draft has its slug it stays in Trash (' . $answer . ')');
+    $send('/admin/publish.php', ['csrf_token' => $token(), 'post_id' => (string)$kept['draft'], 'type' => 'draft', 'return' => 'content']);
+    $answer = $send('/admin/restore.php', ['csrf_token' => $token(), 'trash_id' => (string)$trash['capstan-notes']]);
+    $visit();
+    bts_check(str_contains($answer, 'came back as a draft') && $post($kept['draft'])['status'] === 'published' && $state($ids['capstan-notes']) === ['draft', 'capstan-notes', '', ''],
+        'Once that one is published, it comes back as a draft, and stays one (' . $answer . ')');
 });
 
 bts_finish('Scheduled publishing runtime regression');

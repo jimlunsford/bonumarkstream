@@ -97,9 +97,11 @@ const setLimit = (seconds) => fs.writeFileSync(limitFile, String(seconds));
     };
     // Runs action, the first thing done after the break, and waits for the
     // server's answer to the first request it sends; then a sign-in lasts an
-    // hour again. Resolves to the answer's status and path.
+    // hour again. Resolves to the answer's status and path. The page's own
+    // heartbeat, every 30 seconds, may ask for scheduled posts at that very
+    // moment, and is not the action's.
     const act = async (page, what, action) => {
-      const first = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).origin === base);
+      const first = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).origin === base && !new URL(response.url()).pathname.endsWith('/admin/scheduled-runner.php'));
       first.catch(() => {});
       await action();
       const response = await within('the first answer after the break, to ' + what, first);

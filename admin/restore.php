@@ -10,7 +10,8 @@ try {
     $page = bms_restore_trash_item($id);
     $restoredStatus = (string)($page['restored_status'] ?? 'draft');
     $status = in_array($restoredStatus, ['published', 'scheduled'], true) ? $restoredStatus : 'draft';
-    bms_flash('Restored “' . $page['title'] . '” as ' . ($status === 'published' ? 'published stream post' : ($status === 'scheduled' ? 'scheduled stream post' : 'a draft')) . '.', 'success');
+    $pastSchedule = bms_restored_past_schedule_notice([$page]);
+    bms_flash($pastSchedule !== '' ? 'Restored. ' . $pastSchedule : 'Restored “' . $page['title'] . '” as ' . ($status === 'published' ? 'published stream post' : ($status === 'scheduled' ? 'scheduled stream post' : 'a draft')) . '.', $pastSchedule !== '' ? 'warning' : 'success');
     bms_redirect(bms_admin_url('content.php?status=' . ($status === 'published' ? 'published' : ($status === 'scheduled' ? 'scheduled' : 'draft'))));
 } catch (Throwable $e) {
     bms_log_admin_exception('restore', $e);

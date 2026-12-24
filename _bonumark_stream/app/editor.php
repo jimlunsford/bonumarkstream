@@ -9,13 +9,14 @@ function bms_editor_request_path_for_autosave(): string
     return $path ?: '';
 }
 
-function bms_editor_autosave_key(string $mode, string $file = ''): string
+/**
+ * The key the full editor keeps its copies of the post with $postId under,
+ * on the server and in the browser. It names the post by its id: a draft
+ * keeps its copies when its address changes, and the file named after it.
+ */
+function bms_editor_autosave_key(int $postId): string
 {
-    $path = bms_editor_request_path_for_autosave();
-    if ($mode === 'edit' && $file !== '') {
-        return 'bonumark-autosave:' . $path . ':file:' . basename($file);
-    }
-    return 'bonumark-autosave:' . $path . ':new-stream-post';
+    return 'bonumark-autosave:' . bms_editor_request_path_for_autosave() . ':post:' . $postId;
 }
 
 function bms_editor_autosave_saved_at(?string $path = null): string
@@ -196,8 +197,8 @@ function bms_stream_title_fields(array $page): void
     ?>
     <section class="editor-title-card" aria-label="Title">
       <label class="sr-only" for="stream_title">Title</label>
-      <input class="editor-title-input" type="text" id="stream_title" name="stream_title" value="<?= htmlspecialchars($title, ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated from post text if blank">
-      <p class="field-help">Optional. Leave blank to generate an internal title from the post text or attached media without adding a prefix.</p>
+      <input class="editor-title-input" type="text" id="stream_title" name="stream_title" value="<?= htmlspecialchars($title, ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated from post text if blank" aria-describedby="stream-title-help">
+      <p class="field-help" id="stream-title-help">Optional. Leave blank to generate an internal title from the post text or attached media without adding a prefix. When Slug is blank, the post's public address is made from this title.</p>
     </section>
     <?php
 }
@@ -217,8 +218,12 @@ function bms_stream_url_fields(array $page, string $section = 'drafts'): void
     $urlHelp = !$hasSavedSlug
         ? 'Save the draft to create the final URL.'
         : ($isPublished ? 'This is the live public URL for this Stream Post.' : 'This draft preview URL exists for logged-in previewing. The post is not live until published.');
+    // An address that is public, or was, stays when its post stops showing
+    // the place it names. The card with that note opens with the editor,
+    // whatever this browser remembers of it (assets/editor.js).
+    $hiddenPlace = $hasSavedSlug && bms_stream_post_was_public($page) ? bms_place_hidden_in_address($page) : '';
     ?>
-    <section class="side-card permalink-card editor-secondary-card" data-editor-card="post-url" data-editor-default-collapsed="1" aria-label="Post URL">
+    <section class="side-card permalink-card editor-secondary-card" data-editor-card="post-url" data-editor-default-collapsed="1"<?= $hiddenPlace !== '' ? ' data-editor-card-note' : '' ?> aria-label="Post URL">
       <h3>Post URL</h3>
       <div class="permalink-preview-row">
         <span><?= htmlspecialchars($urlLabel, ENT_QUOTES, 'UTF-8') ?></span>
@@ -235,8 +240,14 @@ function bms_stream_url_fields(array $page, string $section = 'drafts'): void
       <p class="field-help permalink-status-help" data-permalink-status-help><?= htmlspecialchars($urlHelp, ENT_QUOTES, 'UTF-8') ?></p>
 
       <label for="stream_slug">Slug</label>
-      <input class="editor-slug-input" type="text" id="stream_slug" name="stream_slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated on save" data-original-slug="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" data-is-published="<?= $isPublished ? '1' : '0' ?>">
+      <input class="editor-slug-input" type="text" id="stream_slug" name="stream_slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated on save" data-original-slug="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" data-is-published="<?= $isPublished ? '1' : '0' ?>"<?= $hiddenPlace !== '' ? ' aria-describedby="stream-slug-hidden-place"' : '' ?>>
       <p class="field-help">The slug controls the public Stream Post URL. Leave blank to generate a clean URL from the title, first heading, post text, or attached media.</p>
+      <?php if ($hiddenPlace !== ''): ?>
+        <div class="slug-change-warning" id="stream-slug-hidden-place">
+          <strong>This address names “<?= htmlspecialchars($hiddenPlace, ENT_QUOTES, 'UTF-8') ?>”.</strong>
+          <p>The post no longer shows that place. Its address <?= $isPublished ? 'is' : 'was' ?> public, and it stays as it is until you change Slug.</p>
+        </div>
+      <?php endif; ?>
       <?php if ($isPublished): ?>
         <div class="slug-change-warning" data-slug-change-warning hidden>
           <strong>Changing this slug changes the live URL.</strong>

@@ -219,6 +219,9 @@ function bms_answer_public_route(string $kind, callable $route): void
         'reads' => true,
         'failure' => null,
         'unreadable' => false,
+        // The account page when it was asked for alone, and has nothing to
+        // say of a form or a mailed link: a menu it can't read ends it.
+        'alone' => false,
         // Given back for the notice, when the page used up PHP's memory.
         'room' => str_repeat("\0", 262144),
     ];
