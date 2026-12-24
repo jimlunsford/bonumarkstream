@@ -159,8 +159,8 @@ bms_admin_header('Quick Edit', $headerActions);
     <?= bms_stream_as_made_inputs($page) ?>
 
     <label for="stream_title">Internal title</label>
-    <input type="text" id="stream_title" name="stream_title" value="<?= htmlspecialchars($page['title'], ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated as post text | site title if blank">
-    <p class="field-help">Optional. Leave blank to generate an internal title from the post text or media.</p>
+    <input type="text" id="stream_title" name="stream_title" value="<?= htmlspecialchars($page['title'], ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated as post text | site title if blank" aria-describedby="stream-title-help">
+    <p class="field-help" id="stream-title-help">Optional. Leave blank to generate an internal title from the post text or media. When Slug is blank, the post's public address is made from this title.</p>
 
     <label for="stream_slug">Slug</label>
     <input type="text" id="stream_slug" name="stream_slug" value="<?= htmlspecialchars($page['slug'], ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated on save">

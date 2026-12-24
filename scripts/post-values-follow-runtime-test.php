@@ -21,6 +21,8 @@
  *   says so at Slug.
  * - One save is one write, one revision and one ActivityPub Update, and a
  *   second Quick edit from the same open page still saves.
+ * - The composer, the full editor and Quick Edit say under the Internal title
+ *   that the address is made from it while Slug is blank, and it is.
  *
  * BMS_POST_VALUES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -359,6 +361,21 @@ bts_section('An address the site numbered, and a form opened before another save
     bts_expect(str_contains(pv_post($site, $draft)['slug'], 'kowalskifirm-in-march-revision-'), 'A revision restored as a draft gets an address marked as one');
     pv_save($site, $owner, 'edit', $draft, ['body_markdown' => 'A restored text.']);
     bts_check_same(pv_post($site, $draft)['slug'], 'a-restored-text', 'Its address, once its text has changed,');
+});
+
+bts_section('Under the Internal title, the help says what a blank Slug does', static function () use ($site, &$owner): void {
+    $id = pv_compose($site, $owner, ['stream_body' => 'Call the ferry office.', 'stream_title' => 'Ferry, second try']);
+    bts_check_same(pv_post($site, $id)['slug'], 'ferry-second-try', 'A post with an Internal title and a blank Slug: its address');
+    foreach (['/admin/stream-composer.php' => 'The composer', '/' => 'The composer on Home', '/admin/edit.php?id=' . $id => 'The full editor', '/admin/quick-edit.php?id=' . $id => 'Quick Edit'] as $path => $screen) {
+        $html = bts_request($site, $path, $owner)['body'];
+        $help = preg_match('/<input\b[^>]*name="stream_title"[^>]*aria-describedby="([a-z-]+)"/', $html, $named) === 1
+            && preg_match('/<p\b[^>]*\bid="' . $named[1] . '"[^>]*>(.*?)<\/p>/s', $html, $text) === 1 ? str_replace('’', '\'', html_entity_decode(strip_tags($text[1]), ENT_QUOTES, 'UTF-8')) : '';
+        bts_check(str_contains($help, 'When Slug is blank, the post\'s public address is made from this title.'), $screen . ' says it under the title (' . $help . ')');
+    }
+    pv_save($site, $owner, 'quick-edit', $id, ['stream_title' => 'Ferry, third try', 'stream_slug' => '']);
+    bts_check_same(pv_post($site, $id)['slug'], 'ferry-third-try', 'Its address after Quick Edit, with another title and Slug blank');
+    pv_save($site, $owner, 'edit', $id, ['stream_title' => 'Ferry, last try', 'stream_slug' => '']);
+    bts_check_same(pv_post($site, $id)['slug'], 'ferry-last-try', 'Its address after the full editor, with another title and Slug blank');
 });
 
 bts_finish('Post values follow the post test');

@@ -196,8 +196,8 @@ function bms_stream_title_fields(array $page): void
     ?>
     <section class="editor-title-card" aria-label="Title">
       <label class="sr-only" for="stream_title">Title</label>
-      <input class="editor-title-input" type="text" id="stream_title" name="stream_title" value="<?= htmlspecialchars($title, ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated from post text if blank">
-      <p class="field-help">Optional. Leave blank to generate an internal title from the post text or attached media without adding a prefix.</p>
+      <input class="editor-title-input" type="text" id="stream_title" name="stream_title" value="<?= htmlspecialchars($title, ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated from post text if blank" aria-describedby="stream-title-help">
+      <p class="field-help" id="stream-title-help">Optional. Leave blank to generate an internal title from the post text or attached media without adding a prefix. When Slug is blank, the post's public address is made from this title.</p>
     </section>
     <?php
 }
