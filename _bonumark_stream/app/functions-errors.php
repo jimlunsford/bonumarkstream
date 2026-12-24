@@ -414,6 +414,6 @@ function bms_public_failure_page(bool $bare): string
         $css .= '<link rel="stylesheet" href="' . htmlspecialchars(bms_asset_url($path), ENT_QUOTES, 'UTF-8') . '">';
     }
     return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . rtrim($title, '.') . '</title>' . $css
-        . '</head><body class="bonumark-public public-theme-default context-unavailable ledger-accent-copper ledger-density-comfortable ledger-width-standard"><main class="site-main stream-shell timeline ledger-layout-shell" id="site-main">'
-        . '<section class="stream-empty stream-state-card ledger-panel ledger-empty-panel"><h1>' . $title . '</h1><p>' . BMS_PUBLIC_FAILURE_NOTICE . '</p></section></main></body></html>';
+        . '</head><body class="bonumark-public public-theme-default context-unavailable ledger-accent-copper ledger-density-comfortable ledger-width-standard"><div class="site-wrapper stream-site-wrapper"><div class="site-shell stream-site-shell"><main class="site-main stream-shell timeline ledger-layout-shell" id="site-main">'
+        . '<section class="stream-empty stream-state-card ledger-panel ledger-empty-panel"><h1>' . $title . '</h1><p>' . BMS_PUBLIC_FAILURE_NOTICE . '</p></section></main></div></div></body></html>';
 }

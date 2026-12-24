@@ -137,6 +137,11 @@ function pu_not_unavailable(string $site, array $answer, int $status, bool $plai
     if (!$plain && (preg_match('/^\s*<!doctype html>\s*<html\b.*<\/html>\s*$/is', $answer['body']) !== 1 || substr_count(strtolower($answer['body']), '<html') !== 1)) {
         $problems[] = 'not one whole page';
     }
+    // The theme's own frame around the notice, on the page made without the
+    // settings too: without it, the notice sits at the window's edges.
+    if (!$plain && preg_match('/<div class="[^"]*stream-site-wrapper[^"]*">\s*<div class="[^"]*stream-site-shell[^"]*">/', $answer['body']) !== 1) {
+        $problems[] = 'not laid out as the site\'s pages are';
+    }
     if (!str_contains(bts_header($answer, 'Cache-Control'), 'no-store') || str_contains(bts_header($answer, 'Cache-Control'), 'public')) {
         $problems[] = 'Cache-Control ' . bts_header($answer, 'Cache-Control');
     }
