@@ -214,6 +214,12 @@ function bms_sync_page_metadata(array $page, string $section, string $filename, 
     bms_sync_post_metadata($page, $section, $filename, $authorId, 'page');
 }
 
+/**
+ * Give the post with $postId its category and tags. A save comes here after
+ * bms_stream_sort_key_refresh(), which holds the sitemap edition's row until
+ * the save is stored: two saves at once then add their terms one after the
+ * other, and neither waits for a term while the other waits for one of its.
+ */
 function bms_sync_post_terms(int $postId, array $page): void
 {
     $pdo = bms_db();

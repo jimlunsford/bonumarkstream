@@ -12,7 +12,10 @@ require_once __DIR__ . '/functions.php';
  * Log an exception without secrets. Admin screens show the owner a short
  * reason, so the detail that explains a failure (a server path, a database
  * error, a transport error) is kept here: each earlier exception it was
- * thrown from is logged after it, with its class.
+ * thrown from is logged after it, with its class. Of an error in config.php,
+ * in a file it loads, or in code PHP can't read, only its kind and its place
+ * are logged: PHP repeats the text it stopped at, which there can be a
+ * password.
  */
 function bms_log_sanitized_exception(string $context, Throwable $e, string $kind = 'admin error', bool $withPlace = false): void
 {
@@ -20,16 +23,17 @@ function bms_log_sanitized_exception(string $context, Throwable $e, string $kind
     $parts = [];
     for ($current = $e, $depth = 0; $current !== null && $depth < 5; $current = $current->getPrevious(), $depth++) {
         $message = str_replace(["\r", "\n"], ' ', trim($current->getMessage()));
-        if (basename($current->getFile()) === 'config.php') {
-            // PHP quotes the text of config.php it stopped at, which can be a password.
-            $message = preg_replace('/".*"/', '"…"', $message) ?? 'An error';
+        $files = array_map('basename', array_merge([$current->getFile()], array_column($current->getTrace(), 'file')));
+        $repeats = $current instanceof ParseError || in_array('config.php', $files, true);
+        if ($repeats) {
+            $message = 'PHP stopped at an error (' . get_class($current) . ')';
         }
         $message = preg_replace('/\b(password|pass|token|secret|api[_ -]?key|cron[_ -]?key|authorization|cookie|session(?:[_ -]?id)?)\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1=[redacted]', $message) ?? $message;
         $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b/i', '[redacted]', $message) ?? $message;
         if (strlen($message) > 900) {
             $message = substr($message, 0, 900) . '…';
         }
-        if ($withPlace) {
+        if ($withPlace || $repeats) {
             $message .= ' in ' . $current->getFile() . ' on line ' . $current->getLine();
         }
         $parts[] = $depth === 0 ? $message : 'Caused by ' . get_class($current) . ': ' . $message;

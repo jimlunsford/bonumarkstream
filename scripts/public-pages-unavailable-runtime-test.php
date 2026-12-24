@@ -343,19 +343,26 @@ function pu_check_site(string $site, string $log): void
             });
         }
     }
-    // A config.php that PHP can't run. PHP throws the first errors, and stops
-    // at a comma too many; the arrow is the password's, which PHP quotes.
+    // A config.php that PHP can't run. PHP throws most of these errors, and
+    // stops at a comma too many. In the password's cases PHP's own message
+    // repeats it, so neither the page nor the site's line in the log has it.
     $config = bts_site($site)['root'] . '/_bonumark_stream/config.php';
+    $loaded = dirname($config) . '/private-part.php';
     $stored = (string)file_get_contents($config);
-    $secret = (string)getenv('BMS_DB_PASS');
+    $loads = '<?php return [\'database\' => require __DIR__ . \'/private-part.php\'];';
     foreach ([
         'a comma missing' => ['/,\n/', "\n"],
         'an unknown name' => ['/=>\s*\'[^\']*\'/', '=> DETAIL_FOR_THE_LOG'],
         'a comma too many' => ['/,\n/', ",,\n"],
-        'the password\'s arrow missing' => ['/\'password\'\s*=>/', '\'password\''],
-    ] as $label => [$pattern, $wrong]) {
-        $text = (string)preg_replace($pattern, $wrong, $stored, 1, $replaced);
-        bts_check($replaced === 1, 'The test puts ' . $label . ' in config.php');
+        'the password\'s arrow missing' => ['/\'password\'\s*=>\s*\'[^\']*\'/', '\'password\' \'HarborGate7\''],
+        'no quotes around the password' => ['/\'password\'\s*=>\s*\'[^\']*\'/', '\'password\' => HarborGate7(1)'],
+        'the password\'s arrow missing in a file it loads' => ['', $loads, '<?php return [\'password\' \'HarborGate7\'];'],
+        'no quotes around the password in a file it loads' => ['', $loads, '<?php return [\'password\' => HarborGate7];'],
+    ] as $label => $slip) {
+        [$pattern, $wrong] = $slip;
+        $text = $pattern === '' ? $wrong : (string)preg_replace($pattern, $wrong, $stored, 1, $replaced);
+        bts_check($pattern === '' || $replaced === 1, 'The test puts ' . $label . ' in config.php');
+        file_put_contents($loaded, $slip[2] ?? '<?php return [];');
         file_put_contents($config, $text);
         try {
             foreach (PU_ROUTES as $name => [$path, $plain]) {
@@ -364,13 +371,14 @@ function pu_check_site(string $site, string $log): void
                 $why = pu_not_unavailable($site, $answer, 500, $plain);
                 $logged = pu_logged($log, $before);
                 $line = $logged[0] ?? '';
-                $kept = $secret === '' || !str_contains(substr(pu_log($log), $before) . $answer['body'], $secret);
-                bts_check($why === '' && count($logged) === 1 && preg_match('/config\.php on line \d+$/', $line) === 1 && $kept,
-                    'With ' . $label . ' in config.php, ' . $path . ' answers HTTP 500 with the notice, and the error log names the file and the line in one line, without the password'
-                    . ($why === '' && count($logged) === 1 && $kept ? '' : ' (' . $why . '; ' . count($logged) . ' lines' . ($kept ? ': ' . substr(implode(' / ', $logged), 0, 400) : ', with the password') . ')'));
+                $kept = !str_contains(substr(pu_log($log), $before) . $answer['body'], 'HarborGate7');
+                bts_check($why === '' && count($logged) === 1 && preg_match('/\/(?:config|private-part)\.php on line \d+$/', $line) === 1 && $kept,
+                    'With ' . $label . ' in config.php, ' . $path . ' answers HTTP 500 with the notice, and the error log names the file and the line once, without the password'
+                    . ($why === '' && count($logged) === 1 && $kept ? '' : ' (' . $why . '; ' . count($logged) . ' entries' . ($kept ? ': ' : ', with the password: ') . substr(implode(' / ', $logged), 0, 400) . ')'));
             }
         } finally {
             file_put_contents($config, $stored);
+            unlink($loaded);
         }
     }
     if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
