@@ -86,7 +86,8 @@ function pt_state(string $site, int $postId): array
     $revisions = bts_pdo()->prepare('SELECT content_body FROM ' . pt_table($site, 'revisions') . ' WHERE post_id = ? ORDER BY id');
     $revisions->execute([$postId]);
     $jar = [];
-    $slug = (string)($row['slug'] ?? '');
+    // A trashed post's row holds its slug with a mark after it.
+    $slug = (string)strtok((string)($row['slug'] ?? ''), '~');
     return [
         'status' => (string)($row['status'] ?? 'none'),
         'text' => trim((string)($row['content_body'] ?? '')),

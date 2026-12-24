@@ -354,7 +354,7 @@ function bms_revision_list_post(int $postId): ?array
     if (!is_array($row) || !in_array((string)($row['post_type'] ?? ''), ['stream', 'page'], true)) {
         return null;
     }
-    return ['slug' => bms_slugify((string)$row['slug']), 'post_type' => (string)$row['post_type']];
+    return ['slug' => bms_slugify(bms_slug_before_trash((string)$row['slug'])), 'post_type' => (string)$row['post_type']];
 }
 
 /**
@@ -371,7 +371,8 @@ function bms_revision_list_post_id(string $slug, string $postType): int
     try {
         $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('posts') . " WHERE slug = :slug AND post_type = :post_type ORDER BY CASE status WHEN 'published' THEN 0 WHEN 'draft' THEN 1 WHEN 'scheduled' THEN 2 ELSE 3 END, id LIMIT 1");
         $stmt->execute(['slug' => $slug, 'post_type' => $postType === 'page' ? 'page' : 'stream']);
-        return (int)$stmt->fetchColumn();
+        $postId = (int)$stmt->fetchColumn();
+        return $postId > 0 || $postType === 'page' ? $postId : (int)(bms_trashed_post_with_slug($slug)['id'] ?? 0);
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_revision_list_post_id', $e);
         return 0;

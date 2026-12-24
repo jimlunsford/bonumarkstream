@@ -100,7 +100,7 @@ function bms_publication_state(?array $content): ?array
         'post_id' => $postId,
         'post_type' => $postType === 'page' ? 'page' : 'stream',
         'status' => $status,
-        'slug' => trim((string)($content['slug'] ?? '')),
+        'slug' => bms_slug_before_trash(trim((string)($content['slug'] ?? ''))),
         'content_hash' => $contentHash,
         'published_at' => trim((string)($content['published_at'] ?? $content['stream_created_at'] ?? '')),
         'updated_at' => trim((string)($content['updated_at'] ?? '')),

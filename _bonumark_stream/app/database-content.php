@@ -176,7 +176,7 @@ function bms_database_row_to_content_page(array $row): array
     $rawStatus = (string)($row['status'] ?? 'draft');
     $status = in_array($rawStatus, ['draft', 'published', 'scheduled'], true) ? $rawStatus : 'draft';
     $section = bms_section_for_content($postType, $status);
-    $slug = bms_slugify((string)($row['slug'] ?? ''));
+    $slug = bms_slugify(bms_slug_before_trash((string)($row['slug'] ?? '')));
     $filename = basename((string)($row['markdown_path'] ?? ''));
     if ($filename === '' || $filename === '.') {
         $filename = $slug . '.md';
@@ -266,7 +266,7 @@ function bms_database_slug_exists(string $slug, string $currentSlug = '', string
         $pdo = bms_db();
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
-        if ((int)$stmt->fetchColumn() > 0) {
+        if ((int)$stmt->fetchColumn() > 0 || ($postType !== 'page' && bms_trashed_post_with_slug($slug) !== null)) {
             return true;
         }
         if ($postType !== 'stream' || !bms_database_table_exists($pdo, bms_table('activitypub_permalink_aliases'))) {
@@ -310,7 +310,8 @@ function bms_find_database_content_by_slug_status(string $slug, string $status =
 /**
  * The posts row of the post of $postType, other than the one with the id
  * $exceptPostId, that holds $slug in one of $statuses (draft, scheduled,
- * published, trash), or null. A lookup that fails answers null, as
+ * published, trash), or null. A Stream Post in Trash is one Restore gives
+ * the slug back to. A lookup that fails answers null, as
  * bms_find_database_content_by_slug_status() does.
  */
 function bms_post_holding_slug(string $slug, array $statuses, string $postType = 'stream', int $exceptPostId = 0): ?array
@@ -329,6 +330,9 @@ function bms_post_holding_slug(string $slug, array $statuses, string $postType =
         $stmt = bms_db()->prepare('SELECT id, title, slug, status, post_type, content_body FROM ' . bms_table('posts') . ' WHERE slug = :slug AND post_type = :post_type AND id <> :except_id AND status IN (' . implode(', ', $placeholders) . ') ORDER BY id ASC LIMIT 1');
         $stmt->execute($params);
         $row = $stmt->fetch();
+        if (!is_array($row) && $params['post_type'] === 'stream' && in_array('trash', $statuses, true)) {
+            $row = bms_trashed_post_with_slug($params['slug'], $params['except_id']);
+        }
         return is_array($row) ? $row : null;
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_post_holding_slug', $e);

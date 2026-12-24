@@ -417,7 +417,7 @@ function bms_import_revision_post(array $revision, array &$state): array|false|n
         foreach ($state['statements']['post']->fetchAll(PDO::FETCH_ASSOC) as $row) {
             if ((string)$row['source'] === 'Bonumark export: ' . $key) {
                 $found = (string)$row['status'] === 'imported' && (int)$row['post_id'] > 0 && $row['slug'] !== null
-                    ? ['id' => (int)$row['post_id'], 'slug' => (string)$row['slug']]
+                    ? ['id' => (int)$row['post_id'], 'slug' => bms_slug_before_trash((string)$row['slug'])]
                     : false;
                 break;
             }

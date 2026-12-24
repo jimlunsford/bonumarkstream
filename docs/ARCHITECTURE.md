@@ -29,6 +29,8 @@ A Bonumark post's database ID is immutable for the lifetime of that logical post
 
 Trash records retain a nullable reference to the durable post ID. The nullable form preserves compatibility with historical trash records created before durable row identity was enforced. New code must not implement a lifecycle transition by deleting and reinserting an existing logical post.
 
+A Stream Post in Trash keeps its row and leaves its address to others. The row's slug gets a mark that no slug can hold (`bms_slug_in_trash()`), and the Trash record keeps the real one, which Restore gives back. Code that reads a trashed row's slug goes through `bms_slug_before_trash()`, as `bms_database_row_to_content_page()` does, and code that asks whether a slug is free also asks `bms_trashed_post_with_slug()`. A row that an earlier version moved to Trash still holds its slug, until another post with that slug goes to Trash.
+
 Pages are the one exception to keeping the row through Trash. Moving a Page to Trash removes its `posts` row, and its trash record keeps the Page's ID. Restoring the Page gives it back that ID when no row holds it. When a row does, or when the trash record holds no ID (a Page trashed by an earlier version), the restored Page gets a new ID.
 
 ## Account model

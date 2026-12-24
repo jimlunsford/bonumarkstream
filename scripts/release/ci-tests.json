@@ -704,6 +704,13 @@
       ]
     },
     {
+      "name": "Run Trash address HTTP regression test",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 9},
+      "run": [
+        "php scripts/trash-address-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run revisions follow their post HTTP regression test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [

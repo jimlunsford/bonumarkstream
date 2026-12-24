@@ -317,7 +317,7 @@ function bms_write_database_content(array $page, string $section, string $filena
             (int)$existing['id'],
         ]);
         $postId = (int)$existing['id'];
-        $previousSlug = bms_slugify((string)($existing['slug'] ?? ''));
+        $previousSlug = bms_slugify(bms_slug_before_trash((string)($existing['slug'] ?? '')));
         $currentSlug = bms_slugify((string)$record['slug']);
         if ($record['post_type'] === 'stream' && $previousSlug !== $currentSlug) {
             $commentSlug = $pdo->prepare('UPDATE ' . bms_table('comments') . ' SET post_slug = :current_slug, updated_at = updated_at WHERE post_id = :post_id');

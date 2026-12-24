@@ -1313,9 +1313,10 @@ function bms_move_post_to_status(array $page, string $status, string $type, stri
  * Move a Stream Post to Trash: the post $page names when it is given (found
  * by its id, Work 65F), or the one with $filename in the section of $type.
  * Its Trash record and its row are written from the held row
- * (bms_change_held_post()), together or not at all. With $expectedHash, the
- * hash of the post's document a page was opened with, a post that has
- * changed since is not moved (BmsStreamPostChanged).
+ * (bms_change_held_post()), together or not at all. The row gives up the
+ * post's address, and the Trash record keeps it (bms_slug_in_trash()). With
+ * $expectedHash, the hash of the post's document a page was opened with, a
+ * post that has changed since is not moved (BmsStreamPostChanged).
  */
 function bms_delete_content_file(string $type, string $filename, ?array $page = null, string $expectedHash = ''): array
 {
@@ -1341,8 +1342,16 @@ function bms_delete_content_file(string $type, string $filename, ?array $page = 
         $trashFilename = date('Ymd-His') . '-' . $originalStatus . '-' . $page['filename'];
         $pdo = bms_db();
         bms_record_trashed_content($page, $originalStatus, (string)$page['filename'], $trashFilename);
-        $update = $pdo->prepare("UPDATE " . bms_table('posts') . " SET status = 'trash', markdown_path = :markdown_path, html_path = NULL, scheduled_at = NULL, is_pinned = 0, pinned_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND post_type = 'stream'");
-        $update->execute(['markdown_path' => 'content/trash/' . $trashFilename, 'id' => $postId]);
+        // A post moved to Trash before rows gave up their address can still
+        // hold this one. It gives it up now.
+        $holder = $pdo->prepare('SELECT id, slug FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'trash' AND slug = :slug FOR UPDATE");
+        $holder->execute(['slug' => (string)$before['slug']]);
+        $setAside = $pdo->prepare('UPDATE ' . bms_table('posts') . ' SET slug = :slug WHERE id = :id');
+        foreach ($holder->fetchAll() as $held) {
+            $setAside->execute(['slug' => bms_slug_in_trash((string)$held['slug'], (int)$held['id']), 'id' => (int)$held['id']]);
+        }
+        $update = $pdo->prepare("UPDATE " . bms_table('posts') . " SET status = 'trash', slug = :slug, markdown_path = :markdown_path, html_path = NULL, scheduled_at = NULL, is_pinned = 0, pinned_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND post_type = 'stream'");
+        $update->execute(['slug' => bms_slug_in_trash((string)$before['slug'], $postId), 'markdown_path' => 'content/trash/' . $trashFilename, 'id' => $postId]);
         if ($update->rowCount() < 1) {
             throw new RuntimeException('The post could not be moved to Trash without changing its identity.');
         }

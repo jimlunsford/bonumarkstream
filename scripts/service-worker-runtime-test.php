@@ -576,7 +576,8 @@ function bsw_publish(string $site, array &$owner, string $slug, string $body): v
 /** A post's status and text, by its slug. */
 function bsw_post(string $site, string $slug): array
 {
-    return (array)bts_run($site, "\$stmt = \$pdo->prepare('SELECT status, content_body FROM `' . \$prefix . 'posts` WHERE slug = ? ORDER BY id DESC LIMIT 1');\n\$stmt->execute([\$arguments['slug']]);\n\$row = \$stmt->fetch(PDO::FETCH_ASSOC) ?: [];\nbts_out(['status' => (string)(\$row['status'] ?? ''), 'body' => trim((string)(\$row['content_body'] ?? ''))]);", ['slug' => $slug]);
+    // A trashed post's row holds its slug with a mark after it.
+    return (array)bts_run($site, "\$stmt = \$pdo->prepare('SELECT status, content_body FROM `' . \$prefix . \"posts` WHERE slug = ? OR slug LIKE CONCAT(?, '~trash~%') ORDER BY id DESC LIMIT 1\");\n\$stmt->execute([\$arguments['slug'], \$arguments['slug']]);\n\$row = \$stmt->fetch(PDO::FETCH_ASSOC) ?: [];\nbts_out(['status' => (string)(\$row['status'] ?? ''), 'body' => trim((string)(\$row['content_body'] ?? ''))]);", ['slug' => $slug]);
 }
 
 bts_section('The Stream card in Chrome', static function () use ($source, $report, $browser): void {

@@ -201,6 +201,20 @@ function bms_trash_query_page(string $adminSearch, bool $oldestFirst, int $perPa
     return ['total' => $total, 'page' => $pageNumber, 'total_pages' => $totalPages, 'items' => $items];
 }
 
+/**
+ * The Stream Post in Trash that had $slug, other than the one with the id
+ * $exceptPostId: its row, with that slug, or null. Its Trash record holds
+ * the slug, not its row (bms_slug_in_trash()).
+ */
+function bms_trashed_post_with_slug(string $slug, int $exceptPostId = 0): ?array
+{
+    $statement = bms_db()->prepare('SELECT p.id, p.title, t.slug, p.status, p.post_type, p.content_body FROM ' . bms_table('trash') . ' t INNER JOIN ' . bms_table('posts')
+        . " p ON p.id = t.post_id AND p.post_type = 'stream' AND p.status = 'trash' WHERE t.slug = :slug AND p.id <> :except_id ORDER BY p.id LIMIT 1");
+    $statement->execute(['slug' => bms_slugify($slug), 'except_id' => max(0, $exceptPostId)]);
+    $row = $statement->fetch();
+    return is_array($row) ? $row : null;
+}
+
 function bms_get_trash_item(int $id): ?array
 {
     if (!bms_is_installed()) {
