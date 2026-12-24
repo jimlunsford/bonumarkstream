@@ -9,13 +9,14 @@ function bms_editor_request_path_for_autosave(): string
     return $path ?: '';
 }
 
-function bms_editor_autosave_key(string $mode, string $file = ''): string
+/**
+ * The key the full editor keeps its copies of the post with $postId under,
+ * on the server and in the browser. It names the post by its id: a draft
+ * keeps its copies when its address changes, and the file named after it.
+ */
+function bms_editor_autosave_key(int $postId): string
 {
-    $path = bms_editor_request_path_for_autosave();
-    if ($mode === 'edit' && $file !== '') {
-        return 'bonumark-autosave:' . $path . ':file:' . basename($file);
-    }
-    return 'bonumark-autosave:' . $path . ':new-stream-post';
+    return 'bonumark-autosave:' . bms_editor_request_path_for_autosave() . ':post:' . $postId;
 }
 
 function bms_editor_autosave_saved_at(?string $path = null): string

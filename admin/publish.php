@@ -31,8 +31,8 @@ if ($postId > 0) {
 bms_require_content_file_access($section, $file, 'publish_content', is_array($page) ? $page : []);
 try {
     $page = bms_publish_file($file, is_array($page) ? $page : null);
-    bms_clear_submitted_autosave($file);
-    bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
+    bms_clear_submitted_autosave($file, (int)($page['post_id'] ?? 0));
+    bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, (int)($page['post_id'] ?? 0));
     bms_flash('Published “' . $page['title'] . '”. The stream post is live.', 'success');
 
     if ($return === 'content') {

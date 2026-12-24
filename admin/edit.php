@@ -115,8 +115,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $page = bms_editor_save_held_post($page, 'published', static fn() => bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId));
             $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
-            bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
-            bms_clear_submitted_autosave($file);
+            bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
+            bms_clear_submitted_autosave($file, $postId);
             bms_flash('Updated “' . $updatedPage['title'] . '”. The live stream post is current through dynamic rendering.', 'success');
             if ($folderFile !== null) {
                 bms_flash($folderFile['message'], $folderFile['type']);
@@ -125,15 +125,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($targetStatus === 'scheduled') {
             bms_editor_save_held_post($page, 'draft', static fn() => bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc));
-            bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
-            bms_clear_submitted_autosave($file);
+            bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
+            bms_clear_submitted_autosave($file, $postId);
             bms_flash('Scheduled “' . $updatedPage['title'] . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
             bms_redirect($editUrl);
         }
         $page = bms_editor_save_held_post($page, 'draft', static fn() => bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId));
         $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
-        bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
-        bms_clear_submitted_autosave($file);
+        bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
+        bms_clear_submitted_autosave($file, $postId);
         bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft saved.' : 'Draft saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');
         if ($folderFile !== null) {
             bms_flash($folderFile['message'], $folderFile['type']);
@@ -155,11 +155,11 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
     <p class="editor-page-helper"><span class="editor-page-helper-pill"><?= $section === 'published' ? 'Published' : ($section === 'scheduled' ? 'Scheduled' : 'Draft') ?></span> Editing database content record: <code><?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?></code></p>
   </div>
 
-  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>" data-editor-post-created="<?= htmlspecialchars((string)($page['created_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="post_id" value="<?= $postId ?>">
-    <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key('edit', $file), ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key($postId), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="autosave_saved_at" value="<?= htmlspecialchars(bms_editor_autosave_saved_at($path), ENT_QUOTES, 'UTF-8') ?>">
     <?= bms_stream_as_made_inputs($page) ?>
     <div class="editor-workspace">
@@ -193,7 +193,7 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="post_id" value="<?= $postId ?>">
         <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key('edit', $file), ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key($postId), ENT_QUOTES, 'UTF-8') ?>">
       </form>
     <?php else: ?>
       <form id="pin-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('pin.php'), ENT_QUOTES, 'UTF-8') ?>">

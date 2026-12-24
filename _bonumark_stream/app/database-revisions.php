@@ -516,6 +516,25 @@ function bms_delete_autosave(string $draftKey): void
 }
 
 /**
+ * Keeps the server copy an earlier version's editor kept of the Stream Post
+ * $page, under its file, with the post when an Admin action has changed its
+ * address, and the file named after it: the copy goes on under the post's id
+ * (bms_editor_autosave_key()). $page is the post as it was before. One older
+ * than the post is of another post, which had that file's name before, and
+ * one there is under the id already stays.
+ */
+function bms_keep_earlier_autosave(array $page): void
+{
+    $editor = 'bonumark-autosave:' . dirname((string)parse_url((string)($_SERVER['SCRIPT_NAME'] ?? ''), PHP_URL_PATH)) . '/edit.php';
+    try {
+        bms_db()->prepare('UPDATE IGNORE ' . bms_table('autosaves') . ' SET draft_key = ? WHERE draft_key = ? AND user_id = ? AND updated_at >= ?')
+            ->execute([hash('sha256', $editor . ':post:' . (int)$page['post_id']), hash('sha256', $editor . ':file:' . basename((string)$page['filename'])), bms_current_user_id(), (string)$page['created_at']]);
+    } catch (Throwable $e) {
+        bms_log_admin_exception('autosave', $e);
+    }
+}
+
+/**
  * The post $revision belongs to, outside Trash: the Stream Post or Page
  * with the revision's post id, in any status but Trash. A revision kept
  * without its post's id belongs to the post of its type with its file name
@@ -600,7 +619,7 @@ function bms_restore_revision_over_current(int $id): array
     $currentPage = bms_revision_post_for_restore($revision);
     require_once __DIR__ . '/auth.php';
     bms_require_content_file_access((string)$currentPage['section'], (string)$currentPage['filename'], 'edit_content', $currentPage);
-    return bms_change_held_post($currentPage, static function (array $currentPage) use ($revision, $revisionPage): array {
+    $restored = bms_change_held_post($currentPage, static function (array $currentPage) use ($revision, $revisionPage): array {
         $status = (string)$currentPage['status'];
         $section = (string)$currentPage['section'];
         $targetAuthorId = (int)($currentPage['author_id'] ?? 0) ?: null;
@@ -617,6 +636,8 @@ function bms_restore_revision_over_current(int $id): array
         bms_sync_stream_metadata($restored, $section, $filename, $targetAuthorId ?? bms_revision_original_author_id($revision));
         return $restored + ['filename' => $filename, 'restored_status' => $status];
     });
+    bms_keep_earlier_autosave($currentPage);
+    return $restored;
 }
 
 /**

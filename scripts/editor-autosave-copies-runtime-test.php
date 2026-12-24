@@ -17,6 +17,12 @@
  * - Update Post saves it, and the next Admin page deletes that copy alone:
  *   another post's copy stays;
  * - the same for a Page and the Page editor's Save;
+ * - a copy an earlier version kept, under the post's file and not its id,
+ *   goes with the post's own once it is saved (Work 77A);
+ * - a draft whose address the site made keeps its copy when a Quick Edit in
+ *   another tab changes that address: opened again, it offers the copy, but
+ *   not one that a post of another site at the same address, with the same
+ *   id, left in the browser (Work 77A);
  * - signing out from the Admin sidebar, from the Logout page, and from the
  *   public account page: offline, or refused by the server, keeps every
  *   copy; a successful sign-out deletes every copy on the page it lands on,
@@ -68,7 +74,7 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
     // The installable-app setting is on, so the public site registers its
     // service worker, and the test can show that nothing here removes it.
     $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1']]);
-    bts_run($site, <<<'PHP'
+    $ids = bts_run($site, <<<'PHP'
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
         $insert = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, '', ?, '{}', ?, ?, ?, NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')");
         foreach ([['copy-post', 'stream'], ['copy-other-post', 'stream'], ['copy-page', 'page']] as [$slug, $type]) {
@@ -76,18 +82,21 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
             $insert->execute([$owner, ucwords(str_replace('-', ' ', $slug)), $slug, $type, $body, $type === 'page' ? 'Page' : 'Stream', $type === 'page' ? 'page' : 'stream',
                 'content/' . ($type === 'page' ? 'pages/published' : 'published') . '/' . $slug . '.md', hash('sha256', $body)]);
         }
-        bts_out(['seeded' => 3]);
+        // A draft whose title is the owner's and whose address the site made from it.
+        $insert->execute([$owner, 'Harbor notes', 'harbor-notes', 'stream', "\nThe tide is out.\n", 'Stream', 'stream', 'content/drafts/harbor-notes.md', hash('sha256', 'moving')]);
+        $pdo->exec('UPDATE `' . $prefix . "posts` SET status = 'draft', published_at = NULL WHERE slug = 'harbor-notes'");
+        bts_out($pdo->query('SELECT slug, id FROM `' . $prefix . "posts` WHERE post_type = 'stream'")->fetchAll(PDO::FETCH_KEY_PAIR));
         PHP);
 
     @mkdir($report, 0700, true);
     $log = $report . '/browser.log';
     // Each of the browser's waits has a time limit, and so has the whole run.
-    $run = bts_command(['node', __DIR__ . '/editor-autosave-copies-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], $log, 240);
+    $run = bts_command(['node', __DIR__ . '/editor-autosave-copies-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report, (string)$ids['copy-post'], (string)$ids['harbor-notes']], $log, 240);
     $status = $run['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $points = $result['points'] ?? [];
     $signOutWays = ['sidebar' => 'the Admin sidebar', 'logout-page' => 'the Logout page', 'account' => 'the public account page'];
-    $expectedPoints = ['post-copy', 'post-refused', 'post-saved', 'page-copy', 'page-saved'];
+    $expectedPoints = ['post-copy', 'post-refused', 'post-saved', 'page-copy', 'page-saved', 'draft-moved', 'draft-saved'];
     foreach (array_keys($signOutWays) as $way) {
         array_push($expectedPoints, $way . '-offline', $way . '-refused', $way . '-signed-out');
     }
@@ -99,6 +108,8 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
     $postKey = (string)($result['postKey'] ?? '');
     $pageKey = (string)($result['pageKey'] ?? '');
     $otherPostKey = (string)($result['otherPostKey'] ?? '');
+    $earlierPostKey = (string)($result['earlierPostKey'] ?? '');
+    $movingKey = (string)($result['movingKey'] ?? '');
     $otherPageKey = (string)($result['otherPageKey'] ?? '');
     $preserved = is_array($result['preserved'] ?? null) ? $result['preserved'] : [];
     $copies = static fn(string $point): array => copies_in(is_array($points[$point]['local'] ?? null) ? $points[$point]['local'] : []);
@@ -111,9 +122,15 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
     bts_check($has('post-refused', $postKey), 'A save the server refuses keeps the copy (' . copies_show($copies('post-refused')) . ')');
     bts_check(!$has('post-saved', $postKey), 'Once Update Post saves the post, its copy is deleted (' . copies_show($copies('post-saved')) . ')');
     bts_check($has('post-saved', $otherPostKey), 'Saving one Stream Post keeps the copy of another (' . copies_show($copies('post-saved')) . ')');
+    bts_check($has('post-refused', $earlierPostKey) && !$has('post-saved', $earlierPostKey), 'A copy an earlier version kept under the post\'s file goes with its own');
     bts_check($has('page-copy', $pageKey), 'A failed autosave keeps a browser copy of the Page (' . copies_show($copies('page-copy')) . ')');
     bts_check(!$has('page-saved', $pageKey), 'Once the Page editor\'s Save saves the Page, its copy is deleted (' . copies_show($copies('page-saved')) . ')');
     bts_check($has('page-saved', $otherPageKey), 'Saving one Page keeps the copy of another (' . copies_show($copies('page-saved')) . ')');
+    $moved = $points['draft-moved'] ?? [];
+    bts_check(($moved['slug'] ?? '') === 'low-water' && ($moved['source'] ?? '') === 'browser' && str_contains((string)($moved['text'] ?? ''), 'Typed since.') && $has('draft-moved', $movingKey),
+        'A draft opened again at the new address a Quick Edit gave it offers this browser\'s copy, and restoring it gives the text back (' . ($moved['slug'] ?? '') . ', ' . (($moved['source'] ?? '') ?: 'no restore') . ')');
+    bts_check(($result['otherSite'] ?? true) === false, 'A copy of a post with the same id, made at another time, is not offered');
+    bts_check(isset($points['draft-saved']) && !$has('draft-saved', $movingKey), 'Once that draft is saved, its copy is deleted (' . copies_show($copies('draft-saved')) . ')');
     foreach ($signOutWays as $way => $where) {
         $kept = static function (string $point) use ($points, $copies): bool {
             $before = $points[$point]['copiesBefore'] ?? [];

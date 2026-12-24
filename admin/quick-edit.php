@@ -118,6 +118,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_sync_stream_metadata($updated, $targetSection, $newFilename, $originalAuthorId);
             }
         });
+        bms_keep_earlier_autosave($page);
         if ($targetStatus === 'published') {
             bms_flash('Quick edit saved. The live stream post is current through dynamic rendering.', 'success');
             bms_redirect($quickEditUrl);

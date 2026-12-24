@@ -6,7 +6,7 @@ const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
-const [base, password, out] = process.argv.slice(2);
+const [base, password, out, post, moving] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base) || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install is required.');
 }
@@ -112,14 +112,17 @@ result.preserved = preserved;
     result.workers = await workers();
     const editorPath = new URL(base + '/admin/edit.php').pathname;
     const pageEditorPath = new URL(base + '/admin/page-edit.php').pathname;
-    result.postKey = 'bonumark-autosave:' + editorPath + ':file:copy-post.md';
+    result.postKey = 'bonumark-autosave:' + editorPath + ':post:' + post;
+    result.movingKey = 'bonumark-autosave:' + editorPath + ':post:' + moving;
+    // As an earlier version kept it.
+    result.earlierPostKey = 'bonumark-autosave:' + editorPath + ':file:copy-post.md';
     result.otherPostKey = 'bonumark-autosave:' + editorPath + ':file:another-post.md';
     result.pageKey = 'bonumark-autosave:' + pageEditorPath + ':file:copy-page.md';
     result.otherPageKey = 'bonumark-autosave:' + pageEditorPath + ':file:another-page.md';
 
     // A Stream Post: autosave fails, the server refuses one save, then saves.
     await open('/admin/edit.php?type=published&file=copy-post.md');
-    await seed([result.otherPostKey]);
+    await seed([result.otherPostKey, result.earlierPostKey]);
     await typeInVisual(' Saved for real.');
     await failAutosave(result.postKey);
     await point('post-copy');
@@ -140,6 +143,29 @@ result.preserved = preserved;
     await point('page-copy');
     await save();
     await point('page-saved');
+
+    // A draft whose address changes while this browser keeps a copy of its
+    // text: Quick Edit in another tab gives it a new title.
+    await page.evaluate((key) => window.localStorage.setItem(key, JSON.stringify({title: '', slug: '', markdown: 'Text of another site.', postCreated: '2025-01-05 09:00:00', savedAt: new Date().toISOString()})), result.movingKey);
+    await open('/admin/edit.php?id=' + moving);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    result.otherSite = await page.locator('[data-autosave-banner]').isVisible();
+    await typeInVisual(' Typed since.');
+    await page.evaluate((key) => window.localStorage.removeItem(key), result.movingKey);
+    await failAutosave(result.movingKey);
+    const tab = await context.newPage();
+    await tab.goto(base + '/admin/quick-edit.php?id=' + moving);
+    await tab.locator('#stream_title').fill('Low water');
+    await Promise.all([tab.waitForNavigation(), tab.locator('form:has(#stream_title) button[type=submit]').first().click()]);
+    await tab.close();
+    await open('/admin/edit.php?id=' + moving);
+    const banner = page.locator('[data-autosave-banner]');
+    const offered = await banner.waitFor({state: 'visible'}).then(() => true, () => false);
+    const source = offered ? await banner.getAttribute('data-autosave-source') : '';
+    if (offered) { await page.locator('[data-autosave-restore]').click(); }
+    await point('draft-moved', {source, slug: await page.locator('#stream_slug').inputValue(), text: await page.locator('#body_markdown').inputValue()});
+    await save();
+    await point('draft-saved');
 
     // Each way to sign out. Offline, or refused by the server, it keeps every
     // copy; once the server has signed out, the page it lands on deletes them.

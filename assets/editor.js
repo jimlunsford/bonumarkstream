@@ -3595,6 +3595,12 @@
         keyField.value = autosaveKeyValue();
         form.appendChild(keyField);
       }
+      // The key an earlier version kept this post's browser copy under: by
+      // its file, not its id.
+      const autosaveEarlierKey = autosaveKeyValue().replace(/:post:\d+$/, function () { return ':file:' + editorRecordFile(form); });
+      // When the post was made. A browser copy says it too: once a site was
+      // set up anew at the same address, an id can be another post's.
+      const postCreated = form.getAttribute('data-editor-post-created') || '';
       const autosaveUrl = root.getAttribute('data-autosave-url') || '';
       // The server keeps an autosave's time in UTC and sends it without a
       // zone ("2026-12-14 15:04:05"); a browser would read that as its own
@@ -3631,6 +3637,7 @@
           title: ownValue('title', titleField),
           slug: ownValue('slug', slugField),
           markdown: currentMarkdown(),
+          postCreated: postCreated,
           savedAt: new Date().toISOString()
         };
       }
@@ -3665,6 +3672,7 @@
       function clearBrowserAutosave() {
         try {
           localStorage.removeItem(autosaveKeyValue());
+          localStorage.removeItem(autosaveEarlierKey);
           // Older pre-session builds used the pathname directly. Clear it too so a stale browser copy cannot reappear.
           localStorage.removeItem('bonumark-autosave:' + location.pathname);
         } catch (error) {}
@@ -3850,18 +3858,21 @@
             });
           });
       }
-      function browserCopy() {
+      function browserCopyUnder(key) {
         try {
-          const savedRaw = localStorage.getItem(autosaveKeyValue());
+          const savedRaw = localStorage.getItem(key);
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
-            if (saved && typeof saved === 'object') {
+            if (saved && typeof saved === 'object' && (!saved.postCreated || saved.postCreated === postCreated)) {
               saved.source = 'browser';
               return saved;
             }
           }
         } catch (error) {}
         return null;
+      }
+      function browserCopy() {
+        return browserCopyUnder(autosaveKeyValue()) || browserCopyUnder(autosaveEarlierKey);
       }
       function serverCopy() {
         if (!autosaveUrl || !window.fetch) { return Promise.resolve(null); }
