@@ -42,11 +42,11 @@ A Page keeps revisions as a Stream Post does. `bms_update_existing_page()` keeps
 
 The public menu shows an item for a Page only while that Page is published (`bms_navigation_items_shown()`).
 
-- The rule covers a Page added in Admin → Settings → Navigation and a link typed there to one of the site's own Pages: `/pages/<slug>/`, or `page.php` with the slug in its query, as a path or as a full address of the site, in every form a browser can send it (`bms_navigation_page_slugs()`). A link to anything else stays.
+- The rule covers a Page added in Admin → Settings → Navigation and a link typed there to one of the site's own Pages: `/pages/<slug>/`, or `page.php` with the slug in its query, as a path or as a full address on the site's own host, read as a browser and the site's routes read it (`bms_navigation_page_slugs()`). A link to anything else stays, and so does one that names another host, such as one with `www.` when the site's address has none.
 - The item itself is kept. It is there again once a Page with that slug is published, and Navigation goes on listing it, marked **Not shown**, and says why: the Page is a draft or in Trash, or no Page has the address.
-- Moving a Page to Drafts or Trash, and changing its Slug, say so when the menu has the Page. The item keeps its address, so after a new Slug its URL is changed in Navigation.
+- Moving a Page to Drafts or Trash, and changing its Slug, say so when the menu has the Page, unless another Page is published at that address, which the item then shows. The item keeps its address, so after a new Slug its URL is changed in Navigation.
 - The Static Site Export's menu follows the same rule.
-- The Pages of the whole menu are read in one query. When that read fails, a public page answers HTTP 503 with its notice, which names no Page, and the export stops: neither shows a shorter menu.
+- The Pages of the whole menu are read in one query. When that read fails, a public page answers HTTP 503 with its notice, which names no Page, and the export stops: neither shows a shorter menu. The page that says what became of a form or a mailed link is shown without the items of Pages.
 
 ## What is not promised
 

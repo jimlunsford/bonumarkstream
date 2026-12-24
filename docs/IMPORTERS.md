@@ -63,7 +63,7 @@ A **Full** export, imported into another site with **Use detected status** and *
 
 A **Full** export stores each media file once, in `media/`; its static copy in `static/` uses that folder, so copy `media/` to `static/media/` before publishing the static copy on its own. Full exports made by earlier versions also carried a second copy in `static/media/`. Import still reads them and restores each file once, from `media/`.
 
-A **Markdown** export carries the same posts and Pages and the media library details, but not the media files or revisions. Use a Full export to move media and revisions.
+A **Markdown** export carries the same posts and Pages and the media library details, but not the media files or revisions. Use a Full export to move media and revisions. A draft's revisions also say that it was public before, so its address stays when its text is changed: see [Dates from other formats](#dates-from-other-formats) for a draft that comes without them.
 
 Every export runs in steps of about ten seconds. A small site's export downloads at once. For a larger one, Export shows the part it is writing and how much of it is done, such as "Writing the static copy of each published Stream Post (part 6 of 15): 2,000 of 5,000 done"; with JavaScript on, the steps run one after another until the download starts, and **Pause** stops after the step that is running; without JavaScript, select **Continue Export** until the download starts. A step that stops part way, at PHP's time limit say, is continued from where the last step saved, and the export holds each file, row, and post once. **Cancel Export** stops the export. The static site of a Static Site or Full export reads the posts in the order the Stream shows them, 50 at a time, so its memory does not grow with the archive, and the export has the same files as before. An export that fails, is canceled, or is replaced by a new one leaves no files behind, and so does signing out. One nobody continues for an hour is removed when Export opens, and anything an export leaves for a day is removed with the other [temporary files](UPGRADING.md#what-changes-in-v088).
 
@@ -95,6 +95,8 @@ With **Preserve imported dates when available**, Generic JSON, WordPress, Twitte
 - **Markdown Folders** reads each file the same way. It has no **Preserve imported dates when available** option: it always keeps each file's time. See [Markdown Folders](#markdown-folders).
 
 A time that names its offset, as most of these formats do, is the same moment on every site. A time that names none, such as a Markdown `date`, is read on this site's clock. The post is dated on this site's clock. Without **Preserve imported dates when available**, an imported post is published at the time of the import.
+
+A draft or a scheduled post that comes with neither its publication time nor a revision from when it was public counts as never public on this site. An address the site would make from its text then follows that text when it is changed, as any such draft's does. To keep the address it had elsewhere, type it in Slug once the text is changed.
 
 ## Generic JSON bodies
 
