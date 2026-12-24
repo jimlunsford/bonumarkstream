@@ -157,31 +157,10 @@ function pu_not_unavailable(string $site, array $answer, int $status, bool $plai
     return implode('; ', $problems);
 }
 
-/** Open an address as a visitor without cookies, or with $jar. Status 0 when no answer came. */
+/** Open an address as a visitor without cookies, or with $jar. */
 function pu_open(string $site, string $path, array $jar = []): array
 {
-    try {
-        return bts_request($site, $path, $jar);
-    } catch (RuntimeException $e) {
-        return ['status' => 0, 'headers' => [], 'body' => '', 'location' => '', 'bytes' => 0];
-    }
-}
-
-/** What the server that keeps its PHP error log in $log says of its own processes since $before, a length of pu_server_log(). */
-function pu_server_says(string $site, string $log, int $before): string
-{
-    $lines = array_filter(explode("\n", substr(pu_server_log($site, $log), $before)), static fn(string $line): bool => preg_match('/signal|terminated|corrupted|dumped|exited/i', $line) === 1);
-    return $lines === [] ? '' : '; the server says: ' . substr(implode(' / ', $lines), 0, 400);
-}
-
-/** The server's own log: PHP-FPM's, beside the pool's PHP error log, or the built-in server's. */
-function pu_server_log(string $site, string $log): string
-{
-    $text = '';
-    foreach ([dirname($log) . '/php-fpm.log', dirname($log) . '/php-fpm.out', bts_site($site)['root'] . '/http.log'] as $file) {
-        $text .= is_file($file) ? (string)file_get_contents($file) : '';
-    }
-    return $text;
+    return bts_request($site, $path, $jar);
 }
 
 /** A page without what changes from one request to the next: form tokens. */
@@ -283,85 +262,20 @@ function pu_with_view_code(string $site, string $view, string $code, callable $c
 }
 
 /**
- * How this PHP itself ends when a small script of its own runs out of
- * memory, with none of the site's code: plainly, with a shutdown function,
- * and with its output held back as well. 255 is PHP's exit code after such
- * an error; any other means that PHP didn't survive it.
+ * Whether PHP itself still runs a script's shutdown functions once the
+ * script has run out of memory, tried with a small script of its own. The
+ * notice needs that. Some builds of PHP 8.1 end their process there instead,
+ * before any code can answer, and the web server answers for them.
  */
-function pu_out_of_memory_alone(): array
+function pu_php_survives_out_of_memory(): bool
 {
-    $file = bts_temp_dir('out-of-memory') . '/script.php';
-    file_put_contents($file, <<<'PHP'
-        <?php
-        $mode = $argv[1];
-        if ($mode !== 'plain') {
-            register_shutdown_function(static function (): void {
-                while (ob_get_level() > 0) {
-                    ob_end_clean();
-                }
-                echo 'notice after ', error_get_last()['message'] ?? 'nothing';
-            });
-        }
-        if ($mode === 'held') {
-            ob_start();
-            ob_start();
-        }
-        (static function (): void {
-            ini_set('memory_limit', (string)(memory_get_usage(true) + 8 * 1048576));
-            $detail = [];
-            while (true) {
-                $detail[] = str_repeat('detail for the log', 5);
-            }
-        })();
-        PHP);
-    $codes = [];
-    foreach (['plain', 'shutdown', 'held'] as $mode) {
-        $codes[$mode] = (int)bts_capture([PHP_BINARY, '-d', 'display_errors=1', '-d', 'opcache.enable=0', $file, $mode])['status'];
+    static $survives = null;
+    if ($survives === null) {
+        $file = bts_temp_dir('out-of-memory') . '/script.php';
+        file_put_contents($file, '<?php register_shutdown_function(static function (): void { echo \'still here\'; }); ini_set(\'memory_limit\', \'8M\'); $text = []; while (true) { $text[] = str_repeat(\'memory\', 20); }');
+        $survives = str_contains(bts_capture([PHP_BINARY, '-d', 'display_errors=0', '-d', 'opcache.enable=0', $file])['stdout'], 'still here');
     }
-    return $codes;
-}
-
-/**
- * Ask for $path again when PHP gave no answer to it, and print how far the
- * site got: each step of bms_finish_public_route() leaves its line number in
- * a file first. Then the same page on the command line, which says how PHP
- * itself ended, in the debugger where there is one.
- */
-function pu_trace(string $site, string $log, string $path): void
-{
-    $root = bts_site($site)['root'];
-    $file = $root . '/_bonumark_stream/app/functions-errors.php';
-    $steps = bts_temp_dir('steps') . '/steps';
-    file_put_contents($steps, '');
-    chmod($steps, 0666);
-    chmod(dirname($steps), 0777);
-    $stored = (string)file_get_contents($file);
-    $traced = '';
-    $inside = false;
-    foreach (explode("\n", $stored) as $number => $line) {
-        $inside = str_starts_with($line, 'function bms_finish_public_route(') || str_starts_with($line, 'function bms_log_sanitized_exception(') || str_starts_with($line, 'function bms_public_failure_page(') || ($inside && $line !== '}');
-        $traced .= $line . ($inside && preg_match('/^\s+\S.*;$/', $line) === 1 ? ' file_put_contents(' . var_export($steps, true) . ', "' . ($number + 1) . ' ", FILE_APPEND);' : '') . "\n";
-    }
-    $lines = explode("\n", $stored);
-    $show = static function () use ($steps, $lines): string {
-        $reached = array_map('intval', preg_split('/ /', trim((string)file_get_contents($steps)), -1, PREG_SPLIT_NO_EMPTY) ?: []);
-        file_put_contents($steps, '');
-        return count($reached) . ' steps, the last: ' . ($reached === [] ? 'none' : end($reached) . ' ' . trim($lines[end($reached) - 1] ?? ''));
-    };
-    file_put_contents($file, substr($traced, 0, -1));
-    try {
-        $served = strlen(pu_server_log($site, $log));
-        $answer = pu_open($site, $path);
-        fwrite(STDOUT, '  Traced: HTTP ' . $answer['status'] . '; ' . $show() . pu_server_says($site, $log, $served) . "\n");
-        $command = [PHP_BINARY, '-d', 'display_errors=1', '-d', 'opcache.enable=0', '-d', 'memory_limit=128M', $root . '/index.php'];
-        $alone = bts_capture($command, null, 60, null, $root);
-        fwrite(STDOUT, '  On the command line: exit ' . $alone['status'] . ', ' . strlen($alone['stdout']) . ' bytes; ' . $show() . '; ' . substr(trim($alone['stderr']), 0, 300) . "\n");
-        $debugger = trim((string)shell_exec('command -v gdb 2>/dev/null'));
-        fwrite(STDOUT, '  ' . ($debugger === '' ? 'No debugger here' : substr((string)bts_capture(array_merge([$debugger, '-batch', '-ex', 'run', '-ex', 'bt 25', '--args'], $command), null, 120, null, $root)['stdout'], -3500)) . "\n");
-        fwrite(STDOUT, '  Extensions: ' . implode(' ', get_loaded_extensions()) . '; ' . php_uname('r') . "\n");
-    } finally {
-        file_put_contents($file, $stored);
-    }
+    return $survives;
 }
 
 /** Every case, on a site already served. */
@@ -396,8 +310,13 @@ function pu_check_site(string $site, string $log): void
     $failures = [
         'an error nothing catches' => ['throw new RuntimeException(\'detail for the log at \' . __FILE__);', '[public-route-%s]: detail for the log'],
         'a call to a function that isn\'t there' => ['bms_no_such_function_detail_for_the_log();', '[public-route-%s]: Call to undefined function'],
-        'an error that stops PHP' => ['ini_set(\'memory_limit\', (string)(memory_get_usage(true) + 8 * 1048576)); $detail = []; while (true) { $detail[] = str_repeat(\'detail for the log\', 5); }', 'Allowed memory size of'],
+        'an error that stops PHP' => ['eval(\'function bms_version() {}\');', 'Cannot redeclare'],
+        'running out of memory' => ['ini_set(\'memory_limit\', (string)(memory_get_usage(true) + 8 * 1048576)); $detail = []; while (true) { $detail[] = str_repeat(\'detail for the log\', 5); }', 'Allowed memory size of'],
     ];
+    if (!pu_php_survives_out_of_memory()) {
+        unset($failures['running out of memory']);
+        bts_skip('A page that runs out of memory', 'this PHP ' . PHP_VERSION . ' ends its process there, in a script without the site\'s code too');
+    }
     foreach ($failures as $label => [$code, $line]) {
         // The card on Home and the Stream, a post's and a Page's own view,
         // the search page, and the comments panel.
@@ -405,15 +324,11 @@ function pu_check_site(string $site, string $log): void
             $path = PU_ROUTES[$name][0];
             pu_with_view_code($site, $view, $code, static function () use ($site, $log, $label, $line, $name, $path): void {
                 $before = strlen(pu_log($log));
-                $served = strlen(pu_server_log($site, $log));
                 $answer = pu_open($site, $path);
                 $logged = array_values(array_filter(explode("\n", substr(pu_log($log), $before)), static fn(string $text): bool => $text !== '' && !str_starts_with($text, 'Stack trace') && !str_starts_with($text, '#') && !str_starts_with($text, '  thrown')));
                 $why = pu_not_unavailable($site, $answer, 500, false);
-                bts_check($why === '', 'After ' . $label . ', ' . $path . ' answers HTTP 500 with the notice' . ($why === '' ? '' : ' (' . $why . pu_server_says($site, $log, $served) . ')'));
+                bts_check($why === '', 'After ' . $label . ', ' . $path . ' answers HTTP 500 with the notice' . ($why === '' ? '' : ' (' . $why . ')'));
                 $line = sprintf($line, explode(',', $name)[0]);
-                if ($answer['status'] === 0 || $answer['status'] === 502) {
-                    pu_trace($site, $log, $path);
-                }
                 bts_check(count($logged) === 1 && str_contains($logged[0], $line), 'The error log keeps it in one line' . (count($logged) === 1 && str_contains($logged[0], $line) ? '' : ' (' . count($logged) . ' lines: ' . substr(implode(' / ', $logged), 0, 600) . ')'));
             });
         }
@@ -427,8 +342,6 @@ function pu_check_site(string $site, string $log): void
     $changed = array_keys(array_filter($after, static fn(array $answer, string $name): bool => $answer['status'] !== $normal[$name]['status'] || pu_text($answer['body']) !== pu_text($normal[$name]['body']), ARRAY_FILTER_USE_BOTH));
     bts_check($changed === [], 'Once everything can be read again, every address is as it was' . ($changed === [] ? '' : ' (' . implode('; ', $changed) . ' changed)'));
 }
-
-fwrite(STDOUT, 'On its own, a script that runs out of memory here ends with ' . json_encode(pu_out_of_memory_alone()) . ".\n");
 
 // The cases change files the site runs, so nothing keeps them compiled.
 $errorLog = bts_temp_dir('public-unavailable') . '/php-errors.log';
