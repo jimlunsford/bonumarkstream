@@ -15,6 +15,10 @@
  *   finds it in Trash, does nothing, and says that the post was changed;
  * - no answer says that a change was made when it wasn't, or the reverse.
  *
+ * So does the scheduled run that publishes a post at its time: a save that
+ * moves the post to a later day at that moment keeps it scheduled, and one
+ * that comes after it is told that the post was changed.
+ *
  * Each case holds the post's row from a database connection of the test,
  * sends the first change, waits until it waits for the row, sends the
  * second, waits until it waits too, and lets the row go. The database then
@@ -65,8 +69,13 @@ function pt_post(string $site, string $status, string $type = 'stream'): int
     return (int)bts_run($site, <<<'PHP'
         $slug = $arguments['type'] . '-' . $arguments['number'];
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
-        $section = bms_section_for_content($arguments['type'], $arguments['status']);
-        bms_upsert_database_content(['slug' => $slug, 'title' => 'Post ' . $arguments['number'], 'description' => 'A post.', 'body' => $arguments['body'], 'date' => '2026-03-01', 'stream_created_at' => '2026-03-01 09:00:00', 'content_type' => $arguments['type'], 'post_type' => $arguments['type']], $section, $slug . '.md', $owner);
+        $page = ['slug' => $slug, 'title' => 'Post ' . $arguments['number'], 'description' => 'A post.', 'body' => $arguments['body'], 'date' => '2026-03-01', 'stream_created_at' => '2026-03-01 09:00:00', 'content_type' => $arguments['type'], 'post_type' => $arguments['type']];
+        if ($arguments['status'] === 'scheduled') {
+            require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+            bms_schedule_post_page($page, 'scheduled', $slug . '.md', $owner, gmdate('Y-m-d H:i:s', time() + 3600));
+        } else {
+            bms_upsert_database_content($page, bms_section_for_content($arguments['type'], $arguments['status']), $slug . '.md', $owner);
+        }
         $id = $pdo->prepare('SELECT id FROM `' . $prefix . 'posts` WHERE slug = ? AND post_type = ?');
         $id->execute([$slug, $arguments['type']]);
         bts_out((int)$id->fetchColumn());
@@ -102,10 +111,16 @@ function pt_form(string $site, array &$jar, string $kind, int $postId): array
 {
     $row = bts_row($site, 'posts', 'id = ?', [$postId]);
     $status = (string)$row['status'];
-    if ($kind === 'editor' || $kind === 'admin-quick') {
-        $path = '/admin/' . ($kind === 'editor' ? 'edit.php' : 'quick-edit.php') . '?id=' . $postId;
-        $form = bts_form_fields(bts_request($site, $path, $jar)['body'], $kind === 'editor' ? 'id="stream-editor-form"' : 'name="stream_title"');
-        return [$path, array_merge($form, $kind === 'editor' ? ['body_markdown' => PT_NEW] : ['stream_title' => 'A new title'])];
+    if ($kind === 'due') {
+        // A visitor's request, which runs the scheduled tasks.
+        return ['/robots.txt', null];
+    }
+    if (in_array($kind, ['editor', 'editor-later', 'admin-quick', 'admin-quick-later'], true)) {
+        $editor = str_starts_with($kind, 'editor');
+        $path = '/admin/' . ($editor ? 'edit.php' : 'quick-edit.php') . '?id=' . $postId;
+        $form = bts_form_fields(bts_request($site, $path, $jar)['body'], $editor ? 'id="stream-editor-form"' : 'name="stream_title"');
+        $later = str_ends_with($kind, '-later') ? ['stream_scheduled_at' => '2031-05-05T10:00'] + ($editor ? ['stream_submit_action' => 'schedule'] : ['stream_status' => 'scheduled']) : [];
+        return [$path, array_merge($form, $editor ? ['body_markdown' => PT_NEW] : ['stream_title' => 'A new title'], $later)];
     }
     if ($kind === 'page-editor') {
         $path = '/admin/page-edit.php?id=' . $postId;
@@ -123,13 +138,17 @@ function pt_form(string $site, array &$jar, string $kind, int $postId): array
     };
 }
 
-/** Send a form without waiting for its answer. @return resource */
-function pt_send(string $site, string $path, array $cookies, array $form)
+/** Send a form, or a visitor's GET request when it is null, without waiting for the answer. @return resource */
+function pt_send(string $site, string $path, array $cookies, ?array $form)
 {
     $address = bts_site($site)['address'];
     $socket = stream_socket_client('tcp://' . $address, $number, $error, 10);
     if ($socket === false) {
         throw new RuntimeException('Could not connect to the test site: ' . $error);
+    }
+    if ($form === null) {
+        fwrite($socket, implode("\r\n", ['GET ' . $path . ' HTTP/1.0', 'Host: ' . $address, 'Connection: close']) . "\r\n\r\n");
+        return $socket;
     }
     $body = http_build_query($form);
     fwrite($socket, implode("\r\n", ['POST ' . $path . ' HTTP/1.0', 'Host: ' . $address, 'User-Agent: Bonumark Disposable Site Regression', 'Connection: close', 'X-Requested-With: XMLHttpRequest',
@@ -184,15 +203,18 @@ function pt_wait_for(string $site, int $waiting): bool
 /**
  * Send $first and $second, each from its own browser and from a page it had
  * open, so that both read the post before either writes it, and $first
- * writes first.
+ * writes first. $ready runs once both pages are open.
  *
  * @return array{0:array,1:array} Their answers.
  */
-function pt_meet(string $site, array &$browsers, int $postId, string $first, string $second): array
+function pt_meet(string $site, array &$browsers, int $postId, string $first, string $second, ?callable $ready = null): array
 {
     $forms = [];
     foreach ([$first, $second] as $index => $kind) {
         $forms[$index] = pt_form($site, $browsers[$index], $kind, $postId);
+    }
+    if ($ready !== null) {
+        $ready();
     }
     $pdo = bts_pdo();
     $pdo->beginTransaction();
@@ -272,6 +294,37 @@ bts_section('Admin\'s Quick Edit and the full editor', static function () use ($
     $post = pt_post($site, 'published');
     pt_check('The Stream\'s quick edit first, then the full editor\'s save', pt_meet($site, $browsers, $post, 'quick', 'editor'), [[true, 'Post updated.'], [true, 'Updated']],
         pt_state($site, $post), ['status' => 'published', 'text' => PT_NEW, 'revisions' => [PT_OLD, PT_NEW]]);
+});
+
+bts_section('A scheduled post moved to a later day as it goes out', static function () use ($site, &$browsers): void {
+    $setting = static function (string $key, string $value) use ($site): void {
+        bts_pdo()->prepare('INSERT INTO ' . pt_table($site, 'settings') . ' (setting_key, setting_value, updated_at) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)')->execute([$key, $value]);
+    };
+    // The post's time has come, and the next visitor's request runs the tasks.
+    $due = static fn(int $post): callable => static function () use ($site, $post, $setting): void {
+        bts_pdo()->prepare('UPDATE ' . pt_table($site, 'posts') . ' SET scheduled_at = UTC_TIMESTAMP() - INTERVAL 5 SECOND WHERE id = ?')->execute([$post]);
+        $setting('scheduled_tasks_public_traffic_enabled', '1');
+        $setting('scheduled_tasks_last_run_at', '0');
+    };
+    $details = static fn(int $post): array => array_values(array_intersect_key(bts_row($site, 'posts', 'id = ?', [$post]), ['title' => '', 'scheduled_at' => '']));
+    foreach (['editor-later' => ['The full editor\'s save', 'Scheduled “', PT_NEW], 'admin-quick-later' => ['Admin\'s Quick Edit', 'Scheduled for', PT_OLD]] as $kind => [$label, $done, $text]) {
+        $post = pt_post($site, 'scheduled');
+        $answers = pt_meet($site, $browsers, $post, $kind, 'due', $due($post));
+        $state = pt_state($site, $post);
+        bts_check($answers[0]['ok'] && str_contains($answers[0]['message'], $done), $label . ' first: it says "' . $answers[0]['message'] . '"');
+        bts_check_same([$state['status'], $state['text'], $state['public']], ['scheduled', $text, false], $label . ' first: the post\'s status, its text and whether visitors can open it');
+        bts_check_same($details($post)[1], '2031-05-05 10:00:00', $label . ' first: the time it goes out');
+        if ($kind === 'admin-quick-later') {
+            bts_check_same($details($post)[0], 'A new title', $label . ' first: its title');
+        }
+
+        $post = pt_post($site, 'scheduled');
+        $answers = pt_meet($site, $browsers, $post, 'due', $kind, $due($post));
+        $state = pt_state($site, $post);
+        bts_check(!$answers[1]['ok'] && $answers[1]['message'] === PT_CHANGED, 'The post goes out first: ' . lcfirst($label) . ' says "' . $answers[1]['message'] . '"');
+        bts_check_same([$state['status'], $state['text'], $state['public']], ['published', PT_OLD, true], 'The post goes out first, then ' . lcfirst($label) . ': the post\'s status, its text and whether visitors can open it');
+    }
+    $setting('scheduled_tasks_public_traffic_enabled', '0');
 });
 
 bts_section('A Page edited and moved to Trash', static function () use ($site, &$browsers): void {
