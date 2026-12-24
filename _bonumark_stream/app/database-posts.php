@@ -282,30 +282,74 @@ function bms_sync_post_terms(int $postId, array $page): void
     }
 }
 
-/** The id of the category or tag $name, added when there is none with its slug yet. */
+/** $name as the names of two terms are compared: its letters in one case, in any script. */
+function bms_term_name_key(string $name): string
+{
+    return function_exists('mb_convert_case') ? mb_convert_case($name, MB_CASE_FOLD_SIMPLE, 'UTF-8') : strtolower($name);
+}
+
+/**
+ * The id of the category or tag $name, added when there is none yet. It is
+ * found by its name, ignoring letter case, and never by its slug alone: C++
+ * and C# both make the slug c. Names are compared here, not by the
+ * database, which takes Café as Cafe and any two emoji as equal.
+ *
+ * A name keeps the slug bms_slug_text() makes of it while that is free, and
+ * gets -2, -3 and so on when other names have it. One without a Latin letter
+ * or digit gets a slug made from the name, the same each time. Earlier
+ * versions gave such a name untitled-<date>-<time>, another one each time: a
+ * term stored with one is found too.
+ */
 function bms_get_or_create_term(string $type, string $name): int
 {
     $pdo = bms_db();
-    $slug = bms_slugify($name);
-    $stmt = $pdo->prepare('SELECT id FROM ' . bms_table('terms') . ' WHERE term_type = :term_type AND slug = :slug LIMIT 1');
-    if ($stmt === false || !$stmt->execute(['term_type' => $type, 'slug' => $slug])) {
-        throw new RuntimeException('The term could not be looked up.');
+    $key = bms_term_name_key($name);
+    $base = bms_slug_text($name);
+    // The id of the term $where finds, 0 when it has another name, and null when there is none.
+    $find = static function (string $where, int|string $value) use ($pdo, $type, $key): ?int {
+        $stmt = $pdo->prepare('SELECT id, name FROM ' . bms_table('terms') . ' WHERE term_type = ? AND ' . $where);
+        if ($stmt === false || !$stmt->execute([$type, $value])) {
+            throw new RuntimeException('The term could not be looked up.');
+        }
+        $terms = $stmt->fetchAll();
+        if ($stmt->errorCode() !== '00000') {
+            throw new RuntimeException('The term lookup did not complete.');
+        }
+        foreach ($terms as $term) {
+            if (bms_term_name_key((string)$term['name']) === $key) {
+                return (int)$term['id'];
+            }
+        }
+        return $terms === [] ? null : 0;
+    };
+    if ($base === '') {
+        $base = 'term-' . substr(hash('sha256', $key), 0, 16);
+        $id = $find("slug LIKE 'untitled-%' AND name = ? ORDER BY id", $name);
+        if ($id !== null && $id > 0) {
+            return $id;
+        }
     }
-    $id = $stmt->fetchColumn();
-    if ($id !== false && (int)$id > 0) {
-        return (int)$id;
+    for ($number = 1; ; $number++) {
+        $end = $number > 1 ? '-' . $number : '';
+        $slug = rtrim(substr($base, 0, 190 - strlen($end)), '-') . $end;
+        $id = $find('slug = ?', $slug);
+        if ($id === null) {
+            // A save at the same moment can have taken the slug since, for
+            // this name or for another one: this transaction's lookup doesn't
+            // see that term. The insert then answers with its id, and holds
+            // it, so its name is read.
+            $stmt = $pdo->prepare('INSERT INTO ' . bms_table('terms') . ' (term_type, name, slug, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW()) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)');
+            if ($stmt === false || !$stmt->execute([$type, $name, $slug]) || ($id = (int)$pdo->lastInsertId()) < 1) {
+                throw new RuntimeException('The term could not be created.');
+            }
+            if ($stmt->rowCount() !== 1) {
+                $id = $find('id = ? FOR UPDATE', $id);
+            }
+        }
+        if ($id !== null && $id > 0) {
+            return $id;
+        }
     }
-    if ($id !== false || $stmt->errorCode() !== '00000') {
-        throw new RuntimeException('The term lookup did not complete.');
-    }
-
-    // A save at the same moment can have added it since: this transaction's
-    // lookup doesn't see that one, and the insert answers with its id.
-    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('terms') . ' (term_type, name, slug, created_at, updated_at) VALUES (:term_type, :name, :slug, NOW(), NOW()) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)');
-    if ($stmt === false || !$stmt->execute(['term_type' => $type, 'name' => $name, 'slug' => $slug]) || ($id = (int)$pdo->lastInsertId()) < 1) {
-        throw new RuntimeException('The term could not be created.');
-    }
-    return $id;
 }
 
 /** Delete the posts row with $postId and its terms. */

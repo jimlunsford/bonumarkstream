@@ -41,7 +41,8 @@
  * fails and the post stays where it was.
  *
  * And a new post whose category another save adds at the same moment, as on a
- * new site with two first posts, is posted, with that category.
+ * new site with two first posts, is posted, with that category. Where that
+ * save adds another category with the same slug, the post has its own.
  *
  * BMS_POSTS_CHANGED_TOGETHER_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -544,32 +545,37 @@ bts_section('Where the database refuses the tags, nothing changed, and the answe
     }
 });
 
-bts_section('A new post whose category another save adds at the same moment', static function () use ($site, &$browsers): void {
+/** Post in the composer while another save, not stored yet, adds the category $theirs with the slug of the post's own, Stream. */
+$meets = static function (string $theirs) use ($site, &$browsers): void {
     // As on a new site: no post has brought the composer's category yet.
     $terms = pt_table($site, 'terms');
+    $slug = $theirs === 'Stream' ? 'first-of-two' : 'second-of-two';
     bts_pdo()->exec("DELETE FROM {$terms} WHERE term_type = 'category' AND slug = 'stream'");
     $composer = bts_request($site, '/admin/stream-composer.php', $browsers[0])['body'];
     bts_expect(preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer, $key) === 1, 'The composer is open');
-    $form = ['csrf_token' => bts_token($composer), 'composer_request_key' => html_entity_decode($key[1], ENT_QUOTES, 'UTF-8'), 'stream_body' => PT_OLD, 'stream_slug' => 'first-of-two', 'stream_submit_action' => 'publish'];
+    $form = ['csrf_token' => bts_token($composer), 'composer_request_key' => html_entity_decode($key[1], ENT_QUOTES, 'UTF-8'), 'stream_body' => PT_OLD, 'stream_slug' => $slug, 'stream_submit_action' => 'publish'];
     $pdo = bts_pdo();
     $pdo->beginTransaction();
     try {
-        $pdo->exec("INSERT INTO {$terms} (term_type, name, slug, created_at, updated_at) VALUES ('category', 'Stream', 'stream', NOW(), NOW())");
+        $pdo->prepare("INSERT INTO {$terms} (term_type, name, slug, created_at, updated_at) VALUES ('category', ?, 'stream', NOW(), NOW())")->execute([$theirs]);
         $category = (int)$pdo->lastInsertId();
         $socket = pt_send($site, '/admin/quick-post.php', $browsers[0], $form);
-        bts_expect(pt_wait_for($site, 1, 'terms'), 'The new post waits for the category the other save adds');
+        bts_expect(pt_wait_for($site, 1, 'terms'), 'The new post waits for the category the other save adds, ' . $theirs);
     } finally {
         $pdo->commit();
     }
     $answer = pt_answer($site, $socket, $browsers[0]);
     bts_check($answer['ok'], 'The composer says "' . $answer['message'] . '"');
-    $post = bts_row($site, 'posts', 'slug = ?', ['first-of-two']);
+    $post = bts_row($site, 'posts', 'slug = ?', [$slug]);
     bts_check(($post['status'] ?? '') === 'published' && trim((string)$post['content_body']) === PT_OLD, 'The post is published');
-    $has = $pdo->prepare('SELECT term_id FROM ' . pt_table($site, 'post_terms') . ' WHERE post_id = ? AND is_primary = 1');
+    $has = $pdo->prepare("SELECT t.id, t.name, t.slug FROM {$terms} t INNER JOIN " . pt_table($site, 'post_terms') . ' pt ON pt.term_id = t.id WHERE pt.post_id = ? AND pt.is_primary = 1');
     $has->execute([(int)($post['id'] ?? 0)]);
-    bts_check_same(array_map('intval', $has->fetchAll(PDO::FETCH_COLUMN)), [$category], 'Its category is the one the other save added');
-    bts_check_same((int)$pdo->query("SELECT COUNT(*) FROM {$terms} WHERE term_type = 'category' AND slug = 'stream'")->fetchColumn(), 1, 'How many of that category there are');
-});
+    $its = $has->fetchAll(PDO::FETCH_NUM);
+    bts_check_same(array_map(static fn(array $term): array => [(int)$term[0] === $category, $term[1], $term[2]], $its), [$theirs === 'Stream' ? [true, 'Stream', 'stream'] : [false, 'Stream', 'stream-2']], 'Whether its category is the one the other save added, its name and its slug');
+    bts_check_same($pdo->query("SELECT name FROM {$terms} WHERE term_type = 'category' AND slug LIKE 'stream%' ORDER BY slug")->fetchAll(PDO::FETCH_COLUMN), $theirs === 'Stream' ? ['Stream'] : [$theirs, 'Stream'], 'The categories there are');
+};
+bts_section('A new post whose category another save adds at the same moment', static fn() => $meets('Stream'));
+bts_section('A new post whose category\'s slug another save takes for another name', static fn() => $meets('Stream?'));
 
 bts_section('What is announced is stored by then', static function () use ($site): void {
     $posts = [pt_post($site, 'draft'), pt_post($site, 'draft')];

@@ -108,6 +108,10 @@ WordPress shows everyone only a published post. A private, scheduled, pending, o
 - **A scheduled post** counts as never public on this site: its time is still to come, so it isn't kept. Published here, the post is dated that day.
 - **A draft that was out in WordPress** keeps its time and its address.
 
+## Tags
+
+An import keeps each tag by its name, in any script: `C++` and `C#` are two tags, and so are `東京` and `大阪`, or two emoji. Upper and lower case count as the same, so `News` and `news` are one tag, with the name that was stored first. WordPress categories and tags, and the hashtags of Twitter/X and Bluesky posts, become tags.
+
 ## Generic JSON bodies
 
 A JSON record's body is the first of `body`, `content`, `markdown`, `text`, `post_content`, and `description_html` that it has.
