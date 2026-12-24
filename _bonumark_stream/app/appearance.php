@@ -466,14 +466,18 @@ function bms_navigation_page_slugs(string $url): array
         return [];
     }
     [$path, $query] = explode('?', explode('#', $url, 2)[0], 2) + [1 => ''];
+    // The browser resolves . and .. first; then the server decodes the path
+    // and reads two slashes as one.
     $segments = [];
-    foreach (explode('/', rawurldecode($path)) as $segment) {
-        if ($segment === '..') {
+    foreach (explode('/', $path) as $segment) {
+        $dots = str_ireplace('%2e', '.', $segment);
+        if ($dots === '..') {
             array_pop($segments);
-        } elseif ($segment !== '' && $segment !== '.') {
+        } elseif ($dots !== '.') {
             $segments[] = $segment;
         }
     }
+    $segments = array_values(array_filter(explode('/', rawurldecode(implode('/', $segments))), static fn(string $segment): bool => $segment !== ''));
     $folder = bms_base_path() !== '' ? explode('/', trim(rawurldecode(bms_base_path()), '/')) : [];
     if (array_slice($segments, 0, count($folder)) !== $folder) {
         return [];
@@ -486,8 +490,9 @@ function bms_navigation_page_slugs(string $url): array
     }
     parse_str($query, $parameters);
     $route = $parameters['__bonumark_route'] ?? ($slugs !== [] || $names === ['page.php'] ? 'page' : '');
-    if ($route === 'page' && is_string($parameters['slug'] ?? null) && $parameters['slug'] !== '') {
-        $slugs[] = bms_slug_text($parameters['slug']);
+    $slug = $parameters['slug'] ?? (($names[0] ?? '') === 'stream' && count($names) === 2 ? $segments[1] : '');
+    if ($route === 'page' && is_string($slug) && $slug !== '') {
+        $slugs[] = bms_slug_text($slug);
     }
     return array_values(array_unique($slugs));
 }

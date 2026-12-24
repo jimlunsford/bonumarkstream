@@ -244,17 +244,19 @@ $forms = static function (string $site, string $slug): array {
         'a full address without a slash at the end' => $base . '/pages/' . $slug,
         'a full address with the scheme in capitals' => str_replace('http://', 'HTTP://', $base) . '/pages/' . $slug . '/',
         'a full address by way of another folder' => $base . '/stream/../pages/' . $slug . '/',
+        'a full address by way of an empty folder' => $base . '/pages//%2E./' . $slug . '/',
         'page.php' => '/page.php?slug=' . $slug,
         'page.php, with more in its query' => '/page.php?from=menu&slug=' . $slug . '#hours',
         'the page route' => '/?__bonumark_route=page&slug=' . $slug,
         'the page route by index.php' => '/index.php?__bonumark_route=page&slug=' . $slug,
         'the page route in a full address' => $base . '/?__bonumark_route=page&slug=' . $slug,
+        'the page route over another address' => '/stream/' . $slug . '/?__bonumark_route=page',
     ];
 };
 /** The address a browser asks the server for when a visitor follows $href, or '' when it isn't on $site. */
 $followed = static function (string $site, string $href): string {
     $href = (string)preg_replace('~^' . preg_quote(bts_site($site)['origin'], '~') . '~i', '', explode('#', $href, 2)[0]);
-    $href = str_replace('/./', '/', (string)preg_replace('~/[^/?]+/\.\./~', '/', $href));
+    $href = str_replace('/./', '/', (string)preg_replace('~(?<![:/])/[^/?]*/(?:\.|%2E){2}/~i', '/', $href));
     $folder = bts_site($site)['path'];
     return str_starts_with($href, $folder . '/') ? substr($href, strlen($folder)) : '';
 };
