@@ -105,7 +105,7 @@ A draft or a scheduled post that comes with neither its publication time nor a r
 WordPress shows everyone only a published post. A private, scheduled, pending, or draft post, and one with a password, imports as a draft, whatever status you choose, and stays private until you publish it. The preview counts them and says so. With **Preserve imported dates when available**:
 
 - **A private post** keeps its WordPress date and its address, so it isn't dated the day you publish it here. WordPress made that address, usually from the post's title when it was first saved, and it stays when you change the title and the text. So check **Slug** before you publish the post. The preview and the import's result say so too.
-- **A scheduled post** counts as never public on this site: its time is still to come, so it isn't kept. Published here, the post is dated that day.
+- **A scheduled post** whose time is still to come keeps no time, so it counts as never public on this site. Published here, it is dated that day.
 - **A draft that was out in WordPress** keeps its time and its address.
 
 ## Tags
