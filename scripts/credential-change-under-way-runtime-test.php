@@ -25,8 +25,10 @@
  * - A reset link or a status change that cannot forget the account's
  *   remembered devices changes nothing and says it could not be completed.
  *
- * The test holds database locks and watches the database's process list to
- * pace the device's requests, so each case runs the same way every time.
+ * The test site notes each password check as it begins, so a change is made
+ * once the sign-in has read its account, however long that took. The test
+ * holds database locks and watches the database's process list to pace the
+ * device's requests, so each case runs the same way every time.
  * It sends a request while another is under way only once that one is busy
  * in the site, so another worker of the test site's server takes it: a
  * worker serves the connections it took one after the other. When a wait
@@ -62,10 +64,34 @@ function cu_hash(string $password, int $cost): string
     return $made[$password . "\0" . $cost] ??= password_hash($password, PASSWORD_BCRYPT, ['cost' => $cost]);
 }
 
+/**
+ * A file the test site runs before every request. The site's PHP has its own
+ * password_verify() turned off, and this one takes its place: it does the
+ * same work, as PHP's checks a bcrypt hash with crypt(), and first notes
+ * the hash it checks, in password-checks.log in the site.
+ */
+function cu_password_check_hook(): string
+{
+    static $hook = '';
+    if ($hook === '') {
+        $hook = bts_temp_file('password-check-hook', '.php');
+        file_put_contents($hook, <<<'PHP'
+            <?php
+            function password_verify(string $password, string $hash): bool
+            {
+                file_put_contents($_SERVER['DOCUMENT_ROOT'] . '/password-checks.log', $hash . "\n", FILE_APPEND | LOCK_EX);
+                return hash_equals($hash, (string)crypt($password, $hash));
+            }
+            PHP);
+    }
+    return $hook;
+}
+
 /** A disposable site with the owner and one Commenter, and their IDs. */
 function cu_site(string $source): array
 {
-    $site = bts_site_start(['source' => $source, 'config' => ['remember_login_enabled' => '1', 'remember_login_days' => '30']]);
+    $site = bts_site_start(['source' => $source, 'config' => ['remember_login_enabled' => '1', 'remember_login_days' => '30'],
+        'php_ini' => ['disable_functions=password_verify'], 'request_hook' => cu_password_check_hook()]);
     $readerId = (int)bts_run($site, <<<'PHP'
         $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES ('reader', 'Reader', 'reader@example.test', UTC_TIMESTAMP(), ?, 'commenter', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
             ->execute([password_hash((string)$arguments['password'], PASSWORD_DEFAULT)]);
@@ -101,12 +127,11 @@ function cu_selector(array $jar): string
     return explode(':', rawurldecode((string)($jar['bms_remember'] ?? '')), 2)[0];
 }
 
-/** How many hits of a throttle bucket the site has recorded. */
-function cu_hits(string $site, string $bucket): int
+/** How many checks of a password stored at CU_SLOW_COST the site has begun. */
+function cu_slow_checks(string $site): int
 {
-    $statement = bts_pdo()->prepare('SELECT COUNT(*) FROM ' . cu_table($site, 'throttle_hits') . ' WHERE bucket = ?');
-    $statement->execute([$bucket]);
-    return (int)$statement->fetchColumn();
+    $log = (string)@file_get_contents(bts_site($site)['docroot'] . '/password-checks.log');
+    return preg_match_all('/^\$2y\$' . CU_SLOW_COST . '\$/m', $log);
 }
 
 /**
@@ -296,15 +321,13 @@ function cu_start_sign_in(string $site, string $username, string $password, bool
 }
 
 /**
- * Wait until a sign-in cu_start_sign_in() sent has read its account. A
- * sign-in records its attempt, then reads the account at once; the pause
- * after the attempt appears leaves it ample time to.
+ * Wait until a sign-in cu_start_sign_in() sent has read its account and has
+ * begun to check the password it read: $checksBefore is how many slow
+ * checks the site had begun before the sign-in was sent.
  */
-function cu_wait_for_sign_in(string $site, int $attemptsBefore): bool
+function cu_wait_for_sign_in(string $site, int $checksBefore): bool
 {
-    $started = cu_wait($site, 'the sign-in to record its attempt', static fn(): bool => cu_hits($site, 'sign_in') > $attemptsBefore);
-    usleep(150000);
-    return $started;
+    return cu_wait($site, 'the sign-in to check the password of the account it read', static fn(): bool => cu_slow_checks($site) > $checksBefore);
 }
 
 /**
@@ -332,9 +355,9 @@ bts_section('Admin resets a Commenter\'s password while the Commenter signs in',
     $page = bts_request($site, $editor, $admin);
     cu_store_hash($site, $readerId, cu_hash(CU_READER_PASSWORD, CU_SLOW_COST));
 
-    $attempts = cu_hits($site, 'sign_in');
+    $checks = cu_slow_checks($site);
     [$signIn, $jar] = cu_start_sign_in($site, 'reader', CU_READER_PASSWORD, false);
-    $started = cu_wait_for_sign_in($site, $attempts);
+    $started = cu_wait_for_sign_in($site, $checks);
     $reset = 'Reader-Reset-By-Admin-66!';
     bts_request($site, $editor, $admin, ['csrf_token' => bts_token($page['body']), 'action' => 'reset_password', 'user_id' => (string)$readerId, 'new_password' => $reset, 'confirm_password' => $reset]);
     $underWay = $started && !cu_answered($signIn);
@@ -352,9 +375,9 @@ bts_section('A reset link is used while the owner signs in to Admin', static fun
     $page = bts_request($site, '/account.php?action=reset&token=' . $token, $link, null, ['user_agent' => CU_AGENT]);
     cu_store_hash($site, $ownerId, cu_hash(BTS_OWNER_PASSWORD, CU_SLOW_COST));
 
-    $attempts = cu_hits($site, 'sign_in');
+    $checks = cu_slow_checks($site);
     [$signIn, $jar] = cu_start_sign_in($site, 'owner', BTS_OWNER_PASSWORD, true);
-    $started = cu_wait_for_sign_in($site, $attempts);
+    $started = cu_wait_for_sign_in($site, $checks);
     $reset = 'Owner-Reset-By-Link-66!';
     $done = bts_request($site, '/account.php', $link, ['csrf_token' => bts_token($page['body']), 'action' => 'reset_password', 'token' => $token, 'new_password' => $reset, 'confirm_password' => $reset], ['user_agent' => CU_AGENT]);
     $underWay = $started && !cu_answered($signIn);
@@ -379,9 +402,9 @@ bts_section('The owner changes the password in Admin → Account while signing i
     $changed = 'Owner-Changed-Own-66!';
     $change = cu_send($site, '/admin/user.php', $admin, ['csrf_token' => bts_token($page['body']), 'action' => 'password', 'current_password' => BTS_OWNER_PASSWORD, 'new_password' => $changed, 'confirm_password' => $changed]);
     $checking = cu_wait_for_statements($site, 'the change to wait to store the new password', ['UPDATE', bts_site($site)['prefix'] . 'users', 'password_hash']);
-    $attempts = cu_hits($site, 'sign_in');
+    $checks = cu_slow_checks($site);
     [$signIn, $jar] = cu_start_sign_in($site, 'owner', BTS_OWNER_PASSWORD, true);
-    $started = cu_wait_for_sign_in($site, $attempts);
+    $started = cu_wait_for_sign_in($site, $checks);
     $lock->commit();
     $done = cu_answer($change, $admin);
     $underWay = $checking && $started && !cu_answered($signIn);
@@ -396,9 +419,9 @@ bts_section('A Commenter signs out all other devices while a sign-in is under wa
     $page = bts_request($site, '/account.php', $here, null, ['user_agent' => CU_AGENT]);
     cu_store_hash($site, $readerId, cu_hash(CU_READER_PASSWORD, CU_SLOW_COST));
 
-    $attempts = cu_hits($site, 'sign_in');
+    $checks = cu_slow_checks($site);
     [$signIn, $jar] = cu_start_sign_in($site, 'reader', CU_READER_PASSWORD, false);
-    $started = cu_wait_for_sign_in($site, $attempts);
+    $started = cu_wait_for_sign_in($site, $checks);
     $done = bts_request($site, '/account.php', $here, ['csrf_token' => bts_token($page['body']), 'action' => 'sign_out_other_devices'], ['user_agent' => CU_AGENT]);
     $underWay = $started && !cu_answered($signIn);
     $answer = cu_answer($signIn, $jar);
@@ -415,9 +438,9 @@ bts_section('Admin deactivates a Commenter while the Commenter signs in', static
     $edit = ['csrf_token' => bts_token($page['body']), 'action' => 'update_account', 'user_id' => (string)$readerId, 'username' => 'reader', 'display_name' => 'Reader', 'email' => 'reader@example.test', 'profile_visibility' => 'public', 'email_verified' => '1'];
     cu_store_hash($site, $readerId, cu_hash(CU_READER_PASSWORD, CU_SLOW_COST));
 
-    $attempts = cu_hits($site, 'sign_in');
+    $checks = cu_slow_checks($site);
     [$signIn, $jar] = cu_start_sign_in($site, 'reader', CU_READER_PASSWORD, false);
-    $started = cu_wait_for_sign_in($site, $attempts);
+    $started = cu_wait_for_sign_in($site, $checks);
     bts_request($site, $editor, $admin, $edit + ['status' => 'inactive']);
     $underWay = $started && !cu_answered($signIn);
     $answer = cu_answer($signIn, $jar);
@@ -433,9 +456,9 @@ bts_section('Remembered devices are turned off while a Commenter signs in', stat
     unset($fields['remember_login_enabled']);
     cu_store_hash($site, $readerId, cu_hash(CU_READER_PASSWORD, CU_SLOW_COST));
 
-    $attempts = cu_hits($site, 'sign_in');
+    $checks = cu_slow_checks($site);
     [$signIn, $jar] = cu_start_sign_in($site, 'reader', CU_READER_PASSWORD, false);
-    $started = cu_wait_for_sign_in($site, $attempts);
+    $started = cu_wait_for_sign_in($site, $checks);
     bts_request($site, '/admin/settings-reading.php', $admin, $fields);
     $underWay = $started && !cu_answered($signIn);
     $answer = cu_answer($signIn, $jar);
