@@ -311,6 +311,11 @@ function pu_check_site(string $site, string $log): void
             });
         }
     }
+    // A page whose read failed says so, also when an error stops it after.
+    pu_with_view_code($site, 'home', 'try { bms_db()->query(\'SELECT 1 FROM \' . bms_table(\'nothing_here\')); } catch (Throwable $e) { bms_log_lookup_failure(\'nothing_here\', $e); } ' . $failures['an error that stops PHP'][0], static function () use ($site): void {
+        $why = pu_not_unavailable($site, pu_open($site, '/'), 503, false);
+        bts_check($why === '', 'After a read that failed and an error that stops PHP, / answers HTTP 503 with the notice' . ($why === '' ? '' : ' (' . $why . ')'));
+    });
     $after = pu_normal($site);
     $changed = array_keys(array_filter($after, static fn(array $answer, string $name): bool => $answer['status'] !== $normal[$name]['status'] || pu_text($answer['body']) !== pu_text($normal[$name]['body']), ARRAY_FILTER_USE_BOTH));
     bts_check($changed === [], 'Once everything can be read again, every address is as it was' . ($changed === [] ? '' : ' (' . implode('; ', $changed) . ' changed)'));

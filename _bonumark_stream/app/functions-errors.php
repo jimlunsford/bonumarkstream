@@ -372,7 +372,10 @@ function bms_finish_public_route(): bool
     if (!headers_sent()) {
         header_remove('Location');
         header_remove('Content-Length');
-        http_response_code($route['unreadable'] ? 503 : 500);
+        // PHP names HTTP 500 in a status line of its own when an error stops
+        // it, and only another status line takes that one's place.
+        $status = $route['unreadable'] ? '503 Service Unavailable' : '500 Internal Server Error';
+        header('HTTP/1.1 ' . $status, true, (int)$status);
         if ($route['unreadable']) {
             header('Retry-After: ' . BMS_PUBLIC_RETRY_SECONDS);
         }
