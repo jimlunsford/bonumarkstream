@@ -723,6 +723,7 @@ function bms_require_login(): void
     bms_enforce_admin_route_capability();
     bms_install_missing_server_rules_for_owner();
     bms_finish_migration_steps_for_owner();
+    bms_record_site_https_for_owner();
 }
 
 /**
@@ -767,6 +768,54 @@ function bms_finish_migration_steps_for_owner(): void
             . bms_admin_exception_message($result['error'], 'The server error log has the detail.')
             . ' They run again when you open another Admin page, and System Check lists them until they finish.', 'warning');
     }
+}
+
+/**
+ * When the owner opens an Admin page over HTTPS at the host the site's
+ * address names, while that address still says http, record that HTTPS works
+ * there (BMS_SITE_HTTPS_HOST_SETTING). From then on every account link the
+ * site mails says https (bms_mailed_site_url()). The site's other addresses
+ * stay as they are until the owner changes them in Admin → General. Only a
+ * GET request signed in as the owner records it, never a visitor's, and
+ * only while neither the address nor the host names a port
+ * (bms_site_https_state()).
+ */
+function bms_record_site_https_for_owner(): void
+{
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    if ($method !== 'GET' || bms_site_https_state() !== 'ready' || !bms_current_user_can('manage_settings')) {
+        return;
+    }
+    $host = bms_portless_address_host((string)bms_setting_or_config('base_url'), 'http');
+    if ((string)bms_setting_or_config(BMS_SITE_HTTPS_HOST_SETTING) === $host) {
+        return;
+    }
+    try {
+        bms_set_setting(BMS_SITE_HTTPS_HOST_SETTING, $host);
+    } catch (Throwable $e) {
+        // The owner's next Admin page records it.
+        bms_log_admin_exception('site-https', $e);
+    }
+}
+
+/**
+ * Change the site's address from http to https: its scheme alone, and only
+ * from an Admin page open over HTTPS at its host (bms_site_https_state()).
+ * Admin → General calls it once the owner's current password is checked.
+ * Returns the new address.
+ */
+function bms_use_https_site_address(): string
+{
+    if (bms_site_https_state() !== 'ready') {
+        throw new RuntimeException('The site\'s address was not changed. Open Admin over HTTPS at the site\'s own host, without a port, and try again.');
+    }
+    $address = (string)bms_setting_or_config('base_url');
+    // The record the change leaves says the address was http until then
+    // (bms_site_address_was_http()).
+    bms_set_setting(BMS_SITE_HTTPS_HOST_SETTING, bms_portless_address_host($address, 'http'));
+    $https = 'https' . substr($address, 4);
+    bms_set_setting('base_url', $https);
+    return $https;
 }
 
 /**

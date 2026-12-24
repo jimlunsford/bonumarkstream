@@ -263,7 +263,9 @@ function bms_analytics_same_origin_request(): bool
         if ($originHost === '' || !hash_equals($siteHost, $originHost)) {
             return false;
         }
-        if ($siteScheme !== '' && $originScheme !== '' && !hash_equals($siteScheme, $originScheme)) {
+        // A page of the site opened over the scheme its address doesn't say
+        // is the site's own too, as while it moves to HTTPS.
+        if ($siteScheme !== '' && $originScheme !== '' && !hash_equals($siteScheme, $originScheme) && !bms_is_site_address($origin)) {
             return false;
         }
         if ($sitePort > 0 && $originPort > 0 && $sitePort !== $originPort) {

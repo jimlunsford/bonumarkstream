@@ -571,8 +571,12 @@ function bms_stream_media_view_data(array $page, array $options = []): ?array
     }
     // A player plays only what the site holds (bms_markdown_media_on_site()):
     // audio or video on another site is a link to the file, as other files are.
-    if (($type === 'audio' || $type === 'video') && !bms_markdown_media_on_site($mediaUrl)) {
-        $type = 'file';
+    if ($type === 'audio' || $type === 'video') {
+        if (bms_markdown_media_on_site($mediaUrl)) {
+            $mediaUrl = bms_markdown_player_url($mediaUrl);
+        } else {
+            $type = 'file';
+        }
     }
 
     $alt = bms_stream_media_item_alt($page, (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''), 1, 1);

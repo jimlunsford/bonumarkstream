@@ -463,6 +463,13 @@
       ]
     },
     {
+      "name": "Run site over HTTPS HTTP regression test",
+      "seconds": {"php81-mysql": 22, "php81-mariadb": 12, "php83-mysql": 22, "php83-mariadb": 12, "php84-mariadb": 12, "php85-mysql": 22},
+      "run": [
+        "php scripts/site-https-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run accounts migration upgrade test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
@@ -845,6 +852,15 @@
       "run": [
         "node --check scripts/folder-with-space-browser-test.cjs",
         "php scripts/folder-with-space-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run pages over HTTPS browser regression",
+      "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 12},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/https-pages-browser-test.cjs",
+        "php scripts/https-pages-runtime-test.php"
       ]
     },
     {

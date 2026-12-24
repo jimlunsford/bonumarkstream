@@ -251,15 +251,14 @@ function bms_media_public_relative_from_url(string $url): string
     $path = $url;
     // An address on another host, or one written as //host/ without a
     // scheme, maps to this site's /media/ path only when the file exists.
+    // One of this site is its own whichever of http and https it says.
     $externalHost = str_starts_with($url, '//');
     if (preg_match('#^https?://#i', $url) === 1) {
-        $site = rtrim(bms_site_url(''), '/');
-        if ($site !== '' && str_starts_with($url, $site . '/')) {
-            $path = substr($url, strlen($site) + 1);
-        } else {
-            $externalHost = true;
-            $pathOnly = parse_url($url, PHP_URL_PATH);
-            $path = is_string($pathOnly) ? $pathOnly : '';
+        $externalHost = !bms_is_site_address($url, true);
+        $pathOnly = parse_url($url, PHP_URL_PATH);
+        $path = is_string($pathOnly) ? $pathOnly : '';
+        if (!$externalHost) {
+            $path = ltrim($path, '/');
         }
     }
 

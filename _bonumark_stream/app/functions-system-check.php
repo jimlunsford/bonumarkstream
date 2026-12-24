@@ -218,10 +218,15 @@ function bms_security_status(): array
         'status' => version_compare(PHP_VERSION, '8.1.0', '>=') ? 'pass' : 'fail',
         'message' => PHP_VERSION . (version_compare(PHP_VERSION, '8.2.0', '>=') ? ' is supported.' : (version_compare(PHP_VERSION, '8.1.0', '>=') ? ' is supported. PHP 8.2 or newer is recommended.' : ' is below the PHP 8.1 minimum target.')),
     ];
+    $httpAddress = bms_site_https_notice();
     $items[] = [
         'label' => 'HTTPS',
-        'status' => bms_is_https() ? 'pass' : 'warn',
-        'message' => bms_is_https() ? 'Admin requests appear to be using HTTPS.' : 'HTTPS was not detected. Use HTTPS for real sites.',
+        'status' => bms_is_https() && $httpAddress === '' ? 'pass' : 'warn',
+        'message' => match (true) {
+            $httpAddress !== '' => $httpAddress,
+            bms_is_https() => 'Admin requests appear to be using HTTPS.',
+            default => 'HTTPS was not detected. Use HTTPS for real sites.',
+        },
     ];
     $autoStart = filter_var(ini_get('session.auto_start'), FILTER_VALIDATE_BOOLEAN);
     $uploadProgress = bms_session_upload_progress_on();

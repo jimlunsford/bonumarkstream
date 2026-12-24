@@ -220,8 +220,10 @@ function bms_site_url(string $path = ''): string
 
 /**
  * The absolute URL of an address the site already holds: a full http(s)
- * address is returned as it is, and a path, with or without the site's
- * folder in front (as bms_url_path() returns it), is joined to the site URL.
+ * address is returned as it is, but for one of this site stored with http
+ * before its address said https (bms_site_address_over_https()), and a path,
+ * with or without the site's folder in front (as bms_url_path() returns it),
+ * is joined to the site URL.
  * An empty address stays empty. Share tags, Profile links and the sitemap
  * use it. ActivityPub keeps its own join, to the site URL its serializers
  * are given (bms_activitypub_absolute_url()), which gives a local address in
@@ -234,7 +236,7 @@ function bms_site_absolute_url(string $pathOrUrl): string
         return '';
     }
     if (preg_match('#^https?://#i', $pathOrUrl) === 1) {
-        return $pathOrUrl;
+        return bms_site_address_over_https($pathOrUrl);
     }
 
     $basePath = bms_base_path();
@@ -242,6 +244,123 @@ function bms_site_absolute_url(string $pathOrUrl): string
         $pathOrUrl = substr($pathOrUrl, strlen($basePath));
     }
     return bms_site_url(ltrim($pathOrUrl, '/'));
+}
+
+/**
+ * Whether $url is a full http or https address of this site: on the host of
+ * the site's address, and at its port, or each at its own scheme's port.
+ * Which of the two schemes it says is not compared. A site that moved to
+ * HTTPS keeps the http addresses its posts and media were stored with, and
+ * they are still its own. With $inFolder, the address must also be inside
+ * the folder of a site installed in one. A site without a full address has
+ * none.
+ */
+function bms_is_site_address(string $url, bool $inFolder = false): bool
+{
+    $address = parse_url(trim($url));
+    $site = parse_url(bms_site_url());
+    if (!is_array($address) || !is_array($site)) {
+        return false;
+    }
+    $ports = ['http' => 80, 'https' => 443];
+    $scheme = strtolower((string)($address['scheme'] ?? ''));
+    $siteScheme = strtolower((string)($site['scheme'] ?? ''));
+    $host = (string)($address['host'] ?? '');
+    if (!isset($ports[$scheme], $ports[$siteScheme]) || $host === '' || strcasecmp($host, (string)($site['host'] ?? '')) !== 0) {
+        return false;
+    }
+    $port = $address['port'] ?? $ports[$scheme];
+    $sitePort = $site['port'] ?? $ports[$siteScheme];
+    if ($port !== $sitePort && ($port !== $ports[$scheme] || $sitePort !== $ports[$siteScheme])) {
+        return false;
+    }
+    return !$inFolder || str_starts_with(rawurldecode((string)($address['path'] ?? '/')), rtrim(rawurldecode((string)($site['path'] ?? '')), '/') . '/');
+}
+
+/**
+ * $url as the site gives it out. Once the site's address says https, an
+ * address of this site stored with http (bms_is_site_address()) is given
+ * with https: a page opened over HTTPS plays only audio and video at https
+ * addresses. Every other address is returned as it is.
+ */
+function bms_site_address_over_https(string $url): string
+{
+    if (preg_match('#^http://#i', $url) !== 1 || preg_match('#^https://#i', bms_site_origin_url()) !== 1 || !bms_is_site_address($url)) {
+        return $url;
+    }
+    return preg_replace('~^http://([^/?#]*?)(?::80)?(?=[/?#]|$)~i', 'https://$1', $url) ?? $url;
+}
+
+/**
+ * The setting that records where HTTPS works: the host of the site's
+ * address, once the owner opened an Admin page there over HTTPS while the
+ * address said http (bms_record_site_https_for_owner()). It names the host,
+ * so it says nothing about another one the site moves to.
+ */
+const BMS_SITE_HTTPS_HOST_SETTING = 'site_https_host';
+
+/** The host $address names, in lower case, when it is a full address with $scheme and no port, or ''. */
+function bms_portless_address_host(string $address, string $scheme): string
+{
+    $parts = parse_url($address);
+    if (!is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== $scheme || isset($parts['port'])) {
+        return '';
+    }
+    return strtolower((string)($parts['host'] ?? ''));
+}
+
+/**
+ * What an Admin page opened over HTTPS (bms_is_https()) can do about a
+ * site's address that still says http:
+ * - 'ready': the page is open at the address's own host, and neither names
+ *   a port, so the address can say https (bms_use_https_site_address());
+ * - 'port': the address, or the one the page is open at, names a port;
+ * - 'host': the page is open at another host;
+ * - '': nothing. The address doesn't say http, or the page isn't open over
+ *   HTTPS.
+ */
+function bms_site_https_state(): string
+{
+    $address = (string)bms_setting_or_config('base_url');
+    if (preg_match('#^http://[^/]#i', $address) !== 1 || !bms_is_https()) {
+        return '';
+    }
+    $open = preg_match('/^(\[[0-9a-f:.]+\]|[^\s:\/?#@\[\]\\\\]+)(:\d*)?$/Di', trim((string)($_SERVER['HTTP_HOST'] ?? '')), $match) === 1 ? strtolower($match[1]) : '';
+    $host = strtolower((string)(parse_url($address, PHP_URL_HOST) ?: ''));
+    if ($open === '' || $host !== $open) {
+        return 'host';
+    }
+    return isset($match[2]) || bms_portless_address_host($address, 'http') === '' ? 'port' : 'ready';
+}
+
+/**
+ * What System Check and Admin → General say while bms_site_https_state() is
+ * not '': that the site's address still says http, and what changes it.
+ */
+function bms_site_https_notice(): string
+{
+    $state = bms_site_https_state();
+    if ($state === '') {
+        return '';
+    }
+    $address = (string)bms_setting_or_config('base_url');
+    $still = 'the site\'s address still says ' . $address . ', so canonical and share addresses, the feeds and the sitemap do too.';
+    return match ($state) {
+        'ready' => 'Admin is open over HTTPS, and ' . $still . ' Change it to https in Admin → Settings → General.',
+        'port' => 'Admin is open over HTTPS at ' . trim((string)($_SERVER['HTTP_HOST'] ?? '')) . ', and ' . $still . ' The site changes its address to https only where neither the address nor the one Admin is open at names a port.',
+        default => 'Admin is open over HTTPS at another host, and ' . $still . ' To change it to https, open Admin at https://' . (string)(parse_url($address, PHP_URL_HOST) ?: '') . '.',
+    };
+}
+
+/**
+ * Whether the site's address said http until the owner changed it to https
+ * (bms_use_https_site_address()): the record the change leaves names its
+ * host.
+ */
+function bms_site_address_was_http(): bool
+{
+    $host = bms_portless_address_host((string)bms_setting_or_config('base_url'), 'https');
+    return $host !== '' && (string)bms_setting_or_config(BMS_SITE_HTTPS_HOST_SETTING) === $host;
 }
 
 function bms_query_string(array $params): string

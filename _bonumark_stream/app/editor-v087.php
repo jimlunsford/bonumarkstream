@@ -930,10 +930,18 @@ function bms_v087_split_table_row(string $line): array
  * image many times.
  */
 
-/** v0.8.7's bms_site_url(): the configured base URL, then the path. */
+/**
+ * v0.8.7's bms_site_url(): the base URL configured then, and the path. A
+ * site whose owner has since changed its address from http to https
+ * (bms_site_address_was_http()) had the http one, so what v0.8.7 made of an
+ * address is worked out with that.
+ */
 function bms_v087_site_url(string $path = ''): string
 {
     $base = rtrim((string)bms_setting_or_config('base_url'), '/');
+    if (bms_site_address_was_http()) {
+        $base = 'http' . substr($base, 5);
+    }
     $urlPath = bms_url_path($path);
     return $base !== '' ? $base . $urlPath : $urlPath;
 }

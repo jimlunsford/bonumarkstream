@@ -583,10 +583,10 @@ function bms_media_type_from_url(string $url): string
  * Whether the page can play the audio or video at an address, as
  * bms_clean_url() returns it. The Content Security Policy loads media only
  * from the site itself, as its 'self' reads it: a relative address, or an
- * http or https address on the site's host and port, where the pages of an
- * http site may also load its https addresses. A media link anywhere else
- * renders as a plain link. Without the site's address, as when the renderer
- * runs on its own, every address with a scheme counts as elsewhere.
+ * http or https address on the site's host and port (bms_is_site_address()).
+ * A media link anywhere else renders as a plain link. Without the site's
+ * address, as when the renderer runs on its own, every address with a scheme
+ * counts as elsewhere. The player's address is bms_markdown_player_url().
  */
 function bms_markdown_media_on_site(string $href): bool
 {
@@ -594,22 +594,18 @@ function bms_markdown_media_on_site(string $href): bool
     if (!is_string($scheme) || $scheme === '') {
         return !str_starts_with($href, '//');
     }
-    $site = function_exists('bms_site_origin_url') ? parse_url(bms_site_origin_url()) : false;
-    $host = parse_url($href, PHP_URL_HOST);
-    if (!is_array($site) || !is_string($site['scheme'] ?? null) || !is_string($site['host'] ?? null) || !is_string($host)) {
-        return false;
-    }
-    $ports = ['http' => 80, 'https' => 443];
-    $scheme = strtolower($scheme);
-    $siteScheme = strtolower($site['scheme']);
-    if (!isset($ports[$scheme], $ports[$siteScheme]) || strcasecmp($host, $site['host']) !== 0) {
-        return false;
-    }
-    $port = parse_url($href, PHP_URL_PORT);
-    $port = is_int($port) ? $port : $ports[$scheme];
-    $sitePort = is_int($site['port'] ?? null) ? $site['port'] : $ports[$siteScheme];
-    $samePort = $port === $sitePort || ($port === $ports[$scheme] && $sitePort === $ports[$siteScheme]);
-    return $samePort && ($scheme === 'https' || $siteScheme === 'http');
+    return function_exists('bms_is_site_address') && bms_is_site_address($href);
+}
+
+/**
+ * The address a player on the site's pages plays the site's own file $href
+ * from (bms_markdown_media_on_site()): on a site whose address says https,
+ * an http address of the file is given with https, since a page opened over
+ * HTTPS plays only those (bms_site_address_over_https()).
+ */
+function bms_markdown_player_url(string $href): string
+{
+    return function_exists('bms_site_address_over_https') ? bms_site_address_over_https($href) : $href;
 }
 
 function bms_media_label_text(string $label, string $fallback = 'Media'): string
@@ -1254,9 +1250,9 @@ function bms_inline_markdown(string $text): string
         // A player plays only what the site holds (bms_markdown_media_on_site()).
         $type = bms_markdown_media_on_site($href) ? bms_media_type_from_url($href) : 'file';
         if ($type === 'audio') {
-            $html = '<audio controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></audio>';
+            $html = '<audio controls preload="metadata" src="' . htmlspecialchars(bms_markdown_player_url($href), ENT_QUOTES, 'UTF-8') . '"></audio>';
         } elseif ($type === 'video') {
-            $html = '<video controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></video>';
+            $html = '<video controls preload="metadata" src="' . htmlspecialchars(bms_markdown_player_url($href), ENT_QUOTES, 'UTF-8') . '"></video>';
         } else {
             $title = isset($m[3]) ? ' title="' . htmlspecialchars(bms_markdown_unescape(bms_markdown_one_line($m[3])), ENT_QUOTES, 'UTF-8') . '"' : '';
             $html = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"' . $title . '>' . strtr(bms_markdown_emphasis($label), $placeholders) . '</a>';

@@ -964,8 +964,9 @@
   }
 
   // bms_markdown_media_on_site(), with the page the editor runs on, which is
-  // on the site, standing for the site's address. Without a page, as in a
-  // test, every address with a scheme counts as elsewhere.
+  // on the site, standing for the site's address: which of http and https an
+  // address on it says is not compared. Without a page, as in a test, every
+  // address with a scheme counts as elsewhere.
   function mdMediaOnSite(url) {
     const value = String(url);
     if (!/^[A-Za-z][A-Za-z0-9+.\-]*:/.test(value)) { return value.indexOf('//') !== 0; }
@@ -982,8 +983,14 @@
     if (!ports[scheme] || !ports[siteScheme] || address.hostname !== location.hostname.toLowerCase()) { return false; }
     const port = address.port || ports[scheme];
     const sitePort = location.port || ports[siteScheme];
-    const samePort = port === sitePort || (port === ports[scheme] && sitePort === ports[siteScheme]);
-    return samePort && (scheme === 'https:' || siteScheme === 'http:');
+    return port === sitePort || (port === ports[scheme] && sitePort === ports[siteScheme]);
+  }
+
+  // bms_markdown_player_url(): a page opened over HTTPS plays the site's own
+  // file from its https address, whichever scheme the text says.
+  function mdPlayerUrl(url) {
+    if (typeof location === 'undefined' || location.protocol !== 'https:' || !/^http:\/\//i.test(url)) { return url; }
+    return url.replace(/^http:\/\/([^/?#]*?)(?::80)?(?=[/?#]|$)/i, 'https://$1');
   }
 
   // bms_media_type_from_url()
@@ -1159,7 +1166,7 @@
         // A player plays only what the site holds (mdMediaOnSite()).
         const type = mdMediaOnSite(clean) ? mdMediaType(clean) : 'file';
         if (type === 'audio' || type === 'video') {
-          return token(written, element(type, written, '', ' controls preload="metadata"' + mdAttr('src', clean) + mdAttr('data-media-label', source(label))));
+          return token(written, element(type, written, '', ' controls preload="metadata"' + mdAttr('src', mdPlayerUrl(clean)) + mdAttr('data-media-label', source(label))));
         }
         return token(written, element('a', written, html(emphasis(mdOneLine(label.replace(/\r/g, '\n')), 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', mdOneLine(source(title))) : '')));
       });
@@ -1392,8 +1399,12 @@
   function mdTarget(node, attribute, written) {
     const current = node.getAttribute(attribute) || '';
     const parts = mdLinkParts(written);
-    if (parts && parts.target && mdCleanUrl(mdAngleUrl(mdTrim(mdOneLine(parts.target)))) === current) {
-      return parts.target;
+    if (parts && parts.target) {
+      const target = mdCleanUrl(mdAngleUrl(mdTrim(mdOneLine(parts.target))));
+      // A player's address can differ from the one written (mdPlayerUrl()).
+      if (target === current || (/^(?:AUDIO|VIDEO|SOURCE)$/.test(node.tagName) && mdPlayerUrl(target) === current)) {
+        return parts.target;
+      }
     }
     return (current || '#').replace(/ /g, '%20').replace(/\)/g, '%29');
   }

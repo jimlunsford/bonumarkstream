@@ -71,7 +71,7 @@ function bms_password_recovery_token_hash(string $token): string
 
 function bms_password_recovery_url(string $token): string
 {
-    return bms_site_url('account.php?action=reset&token=' . rawurlencode($token));
+    return bms_mailed_site_url('account.php?action=reset&token=' . rawurlencode($token));
 }
 
 function bms_password_recovery_store_token(int $userId, string $token): void

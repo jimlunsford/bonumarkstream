@@ -177,7 +177,7 @@ function bms_registration_token_hash(string $token): string
 function bms_registration_verification_url(string $token): string
 {
     // Emailed links must be absolute, like password reset links.
-    return bms_site_url('account.php?action=verify&token=' . rawurlencode($token));
+    return bms_mailed_site_url('account.php?action=verify&token=' . rawurlencode($token));
 }
 
 /**
@@ -629,7 +629,7 @@ function bms_account_email_change_ready(): bool
 
 function bms_account_email_change_url(string $token): string
 {
-    return bms_site_url('account.php?action=confirm_email&token=' . rawurlencode($token));
+    return bms_mailed_site_url('account.php?action=confirm_email&token=' . rawurlencode($token));
 }
 
 /** The pending email change of an account, or '' when none is waiting. */
@@ -794,7 +794,7 @@ function bms_account_send_email_change_notice(array $user, string $event): void
         $settings = bms_mail_settings();
         $siteName = (string)bms_setting_or_config('site_name');
         $when = bms_format_stored_datetime(gmdate('Y-m-d H:i:s'));
-        $accountUrl = bms_site_url('account.php');
+        $accountUrl = bms_mailed_site_url('account.php');
         $owner = bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin';
         $noSignIn = $owner ? '' : ' If you cannot sign in, contact the site admin.';
         [$subject, $body] = match ($event) {

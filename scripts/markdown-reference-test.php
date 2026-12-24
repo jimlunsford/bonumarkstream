@@ -654,8 +654,11 @@ $claims = [
         ref_see('_bonumark_stream/app/markdown.php', 'function bms_markdown_media_on_site(string $href): bool'),
         ref_see('scripts/editor-markdown-corpus-runtime-test.php', "The server plays a video at the site\\'s own address"),
     ],
-    'A site at an `http://` address plays its files at `https://` addresses too.' => [
-        ref_see('_bonumark_stream/app/markdown.php', "return \$samePort && (\$scheme === 'https' || \$siteScheme === 'http');"),
+    'Whether the address says `http://` or `https://` makes no difference: a site at an `https://` address plays its files stored with an `http://` one from their `https://` address.' => [
+        // The renderer on its own has no site address; the public page and
+        // the editor's Visual pane are checked in Chrome here.
+        ref_see('_bonumark_stream/app/markdown.php', 'bms_is_site_address($href)'),
+        ref_see('scripts/https-pages-runtime-test.php', "plays the site\\'s own file, stored with its http address"),
     ],
     'A link to an audio or video file anywhere else stays a link, with its label and title, because pages play audio and video only from their own site.' => [
         ref_is('[Talk](https://example.com/talk.mp3 "t")', '<p><a href="https://example.com/talk.mp3" title="t">Talk</a></p>'),
