@@ -41,9 +41,10 @@ function bms_admin_navigation_posted_items(): array
 
 function bms_admin_navigation_save_state(bool $enabled, bool $accountLinksEnabled, array $items): void
 {
+    // First, so a menu that can't be written changes nothing on this screen.
+    bms_save_navigation_items($items);
     bms_save_public_navigation_enabled($enabled);
     bms_save_public_navigation_account_links_enabled($accountLinksEnabled);
-    bms_save_navigation_items($items);
 }
 
 function bms_admin_navigation_find_page_by_slug(array $pages, string $slug): ?array

@@ -23,6 +23,10 @@
  * - The Static Site Export's menu follows the same rule. It links to the
  *   owner's Profile only when a visitor would see that Profile, and nothing
  *   else in the export links to a private one.
+ * - A menu label is cut at 80 letters, in any script and in emoji, whether
+ *   it was typed or is a Page's title, and the other items stay. A menu that
+ *   can't be written, here for a label that isn't valid UTF-8, is refused
+ *   with a message, and nothing on that screen changes.
  * - The Pages of the whole menu are read in one query. When that read
  *   fails, the public page answers HTTP 503 with its notice, which names no
  *   Page, and the export stops: neither shows a shorter menu. The page that
@@ -401,6 +405,48 @@ bts_section('What Admin says of such a link when its Page moves', static functio
     } finally {
         bts_run($site, 'bms_set_setting(\'base_url\', $arguments[\'address\']); bts_out(true);', ['address' => $own]);
     }
+});
+
+bts_section('Long labels, and a menu that can\'t be written', static function () use ($site, &$owner): void {
+    $menu = [['Home', '/'], ['Feed', '/feed.xml']];
+    mp_menu($site, $menu);
+    // Send one of Navigation's forms, and return the notices of the page after it.
+    $send = static function (string $action, array $fields) use ($site, &$owner): array {
+        $answer = bts_request($site, '/admin/navigation.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/navigation.php', $owner)['body']), 'nav_action' => $action, 'primary_navigation_enabled' => '1'] + $fields);
+        return mp_notices($answer['status'] === 302 ? bts_request($site, '/admin/navigation.php', $owner)['body'] : $answer['body']);
+    };
+    $labels = ['a sentence in Cyrillic' => 'Как поддержать этот блог и его автора сегодня', 'a long word' => str_repeat('Ж', 79) . 'йцукен', 'emoji' => str_repeat('🌊⛵', 45)];
+    $cut = array_map(static fn(string $label): string => mb_substr($label, 0, 80, 'UTF-8'), array_values($labels));
+    $said = [];
+    foreach ($labels as $label) {
+        $said[] = $send('add_custom', ['custom_label' => $label, 'custom_url' => '/stream/']);
+    }
+    bts_check_same($said, array_fill(0, 3, ['Custom link added to navigation.']), 'After each label is added, ' . implode(', ', array_keys($labels)) . ', Admin says');
+    bts_check_same(array_column(mp_listed($site, $owner), 0), array_merge(['Home', 'Feed'], $cut), 'Navigation lists the items that were there, and each label cut at 80 letters');
+    bts_check_same(mp_labels(mp_visit($site, '/')['body']), array_merge(['Home', 'Feed'], $cut), 'The public menu');
+
+    // A Page whose title is one of them.
+    mp_menu($site, $menu);
+    $said = [];
+    foreach (array_values($labels) as $number => $title) {
+        mp_page($site, 'long-title-' . $number, $title);
+        $said[] = $send('add_page', ['page_slug' => 'long-title-' . $number]);
+    }
+    bts_check_same($said, array_fill(0, 3, ['Page added to navigation.']), 'After each Page with such a title is added, Admin says');
+    bts_check_same(mp_labels(mp_visit($site, '/')['body']), array_merge(['Home', 'Feed'], $cut), 'The public menu with the Pages');
+
+    // A label that isn't valid UTF-8, sent with one of the screen's choices changed.
+    mp_menu($site, $menu);
+    $settings = static fn(): array => (array)bts_run($site, "bts_out([bms_setting('primary_navigation'), bms_setting('primary_navigation_enabled'), bms_setting('public_navigation_account_links_enabled')]);");
+    $before = $settings();
+    $refused = ['The menu was not saved, and stays as it was: a label or a URL in it has characters this site can\'t store. Type it again, then save.'];
+    $changed = ['public_navigation_account_links_enabled' => '1'];
+    bts_check_same($send('add_custom', $changed + ['custom_label' => "Broken \xD0", 'custom_url' => '/stream/']), $refused, 'Adding a label that isn\'t valid text says');
+    bts_check_same($send('save', $changed + ['nav_label' => ["Broken \xD0", 'Feed'], 'nav_url' => ['/', '/feed.xml'], 'nav_target' => ['_self', '_self']]), $refused, 'Saving the menu with one says');
+    bts_check_same($settings(), $before, 'The stored menu and the screen\'s choices then');
+    bts_check_same($send('add_custom', $changed + ['custom_label' => 'Broken', 'custom_url' => "/stream/?q=\xD0"]), $refused, 'So does a URL');
+    bts_check_same(mp_labels(mp_visit($site, '/')['body']), ['Home', 'Feed'], 'And the public menu');
+    bts_run($site, "bms_set_setting('public_navigation_account_links_enabled', '0'); bts_out(true);");
 });
 
 bts_section('One query for the whole menu', static function () use ($site): void {

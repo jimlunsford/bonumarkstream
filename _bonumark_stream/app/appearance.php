@@ -328,7 +328,7 @@ function bms_normalize_navigation_item(array $item, int $position = 0): ?array
     $objectSlug = preg_replace('/[^a-z0-9_-]+/i', '-', (string)($item['object_slug'] ?? '')) ?: '';
 
     return [
-        'label' => substr($label, 0, 80),
+        'label' => bms_text_substr($label, 0, 80),
         'url' => bms_navigation_site_relative_url(bms_sanitize_navigation_url($url)),
         'target' => $target === '_blank' ? '_blank' : '_self',
         'order' => ($position + 1) * 10,
@@ -903,6 +903,10 @@ function bms_navigation_item_is_active(array $item, ?string $currentPath = null)
     return $current === $itemPath;
 }
 
+/**
+ * Store $items as the menu. Throws, and the stored menu stays, when they
+ * can't be written, as when a label or a URL isn't valid UTF-8.
+ */
 function bms_save_navigation_items(array $items): void
 {
     $normalizedItems = [];
@@ -919,7 +923,13 @@ function bms_save_navigation_items(array $items): void
         $position++;
     }
 
-    bms_set_setting('primary_navigation', json_encode(bms_sort_navigation_items($normalizedItems), JSON_UNESCAPED_SLASHES));
+    $menu = json_encode(bms_sort_navigation_items($normalizedItems), JSON_UNESCAPED_SLASHES);
+    // The items as they came count too: where a label isn't valid UTF-8,
+    // cutting it writes a question mark there.
+    if ($menu === false || json_encode($items) === false) {
+        throw new RuntimeException('The menu was not saved, and stays as it was: a label or a URL in it has characters this site can\'t store. Type it again, then save.');
+    }
+    bms_set_setting('primary_navigation', $menu);
 }
 
 function bms_render_public_navigation_list(string $class = 'site-nav', string $id = 'site-primary-nav', ?string $currentPath = null, bool $includeAccountItems = true): string
@@ -958,7 +968,7 @@ function bms_navigation_prepare_page_item(array $page, string $label = ''): ?arr
     }
 
     return [
-        'label' => substr($pageLabel, 0, 80),
+        'label' => bms_text_substr($pageLabel, 0, 80),
         'url' => '/' . trim(bms_page_relative_directory($slug), '/') . '/',
         'target' => '_self',
         'source' => 'page',
