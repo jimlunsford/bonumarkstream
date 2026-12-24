@@ -139,7 +139,8 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
     $moved = $points['draft-moved'] ?? [];
     bts_check(($moved['slug'] ?? '') === 'low-water' && ($moved['source'] ?? '') === 'browser' && str_contains((string)($moved['text'] ?? ''), 'Typed since.') && $has('draft-moved', $movingKey),
         'A draft opened again at the new address a Quick Edit gave it offers this browser\'s copy, and restoring it gives the text back (' . ($moved['slug'] ?? '') . ', ' . (($moved['source'] ?? '') ?: 'no restore') . ')');
-    bts_check(($result['otherSite'] ?? true) === false, 'A copy of a post with the same id, made at another time, is not offered');
+    bts_check(($result['otherSite'] ?? true) === false, 'A copy of a post with the same id, made at another time, is not offered, nor one under the post\'s file that is older than the post');
+    bts_check(($result['earlierOffered'] ?? '') === 'browser', 'A copy an earlier version kept of the draft under its file is offered');
     bts_check(isset($points['draft-saved']) && !$has('draft-saved', $movingKey), 'Once that draft is saved, its copy is deleted (' . copies_show($copies('draft-saved')) . ')');
     $note = $result['note'] ?? [];
     bts_check(($note['closed'] ?? false) === true && ($note['hidden'] ?? false) === true, 'The note at Slug is seen as the editor opens, though this browser remembers the Post URL card closed, and though Screen Controls hides it (' . bts_show($note) . ')');

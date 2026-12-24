@@ -146,7 +146,11 @@ result.preserved = preserved;
 
     // A draft whose address changes while this browser keeps a copy of its
     // text: Quick Edit in another tab gives it a new title.
-    await page.evaluate((key) => window.localStorage.setItem(key, JSON.stringify({title: '', slug: '', markdown: 'Text of another site.', postCreated: '2025-01-05 09:00:00', savedAt: new Date().toISOString()})), result.movingKey);
+    const keepCopy = (key, copy) => page.evaluate(([key, copy]) => window.localStorage.setItem(key, JSON.stringify(Object.assign({title: '', slug: '', savedAt: new Date().toISOString()}, copy))), [key, copy]);
+    const byFile = (file) => 'bonumark-autosave:' + editorPath + ':file:' + file;
+    await keepCopy(result.movingKey, {markdown: 'Text of another site.', postCreated: '2025-01-05 09:00:00'});
+    // As an earlier version kept it, of a post that had the file's name before.
+    await keepCopy(byFile('harbor-notes.md'), {markdown: 'Text of another post.', savedAt: '2025-12-01T09:00:00.000Z'});
     await open('/admin/edit.php?id=' + moving);
     await new Promise((resolve) => setTimeout(resolve, 1000));
     result.otherSite = await page.locator('[data-autosave-banner]').isVisible();
@@ -166,6 +170,12 @@ result.preserved = preserved;
     await point('draft-moved', {source, slug: await page.locator('#stream_slug').inputValue(), text: await page.locator('#body_markdown').inputValue()});
     await save();
     await point('draft-saved');
+    // And one of its own.
+    const file = await page.locator('#stream-editor-form').getAttribute('data-editor-file');
+    await keepCopy(byFile(file), {markdown: 'Text an earlier version kept.'});
+    await open('/admin/edit.php?id=' + moving);
+    result.earlierOffered = await banner.waitFor({state: 'visible'}).then(() => banner.getAttribute('data-autosave-source'), () => '');
+    await page.evaluate((keys) => keys.forEach((key) => window.localStorage.removeItem(key)), [byFile(file), byFile('harbor-notes.md')]);
 
     // A post with a note at Slug, while this browser remembers the Post URL
     // card closed, and then hidden by Screen Controls as well.

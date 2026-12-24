@@ -3861,12 +3861,19 @@
             });
           });
       }
+      // A copy that says when its post was made is of that post. An earlier
+      // version's doesn't: one older than this post is of another, which had
+      // its file's name before.
+      function isThisPostsCopy(saved) {
+        if (!postCreated) { return true; }
+        return saved.postCreated ? saved.postCreated === postCreated : !saved.savedAt || parseAutosaveTimestamp(saved.savedAt) >= parseAutosaveTimestamp(postCreated);
+      }
       function browserCopyUnder(key) {
         try {
           const savedRaw = localStorage.getItem(key);
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
-            if (saved && typeof saved === 'object' && (!saved.postCreated || saved.postCreated === postCreated)) {
+            if (saved && typeof saved === 'object' && isThisPostsCopy(saved)) {
               saved.source = 'browser';
               return saved;
             }

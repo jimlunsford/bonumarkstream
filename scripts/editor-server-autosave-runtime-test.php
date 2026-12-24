@@ -100,9 +100,11 @@ bts_section('Editor server autosave', static function () use ($source, $report):
     foreach (['post' => 'server-post', 'draft' => 'server-draft', 'moving' => 'harbor-notes'] as $kind => $slug) {
         $keys[$kind] = 'bonumark-autosave:' . $path . '/admin/edit.php:post:' . (int)$ids[$slug];
     }
-    // And an older one under the first post's id.
-    bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . "autosaves` (user_id, draft_key, title, slug, section, filename, markdown, fields_json, created_at, updated_at) SELECT author_id, ?, title, slug, 'published', 'server-post.md', 'An older copy.', '{}', '2026-02-01 09:00:00', '2026-02-01 09:00:00' FROM `" . bts_site($site)['prefix'] . "posts` WHERE slug = 'server-post'")
-        ->execute([substr(hash('sha256', $keys['post']), 0, 64)]);
+    // And an older one of each under its post's id.
+    foreach (['server-post', 'boat-notes'] as $slug) {
+        bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . "autosaves` (user_id, draft_key, title, slug, section, filename, markdown, fields_json, created_at, updated_at) SELECT author_id, ?, title, slug, 'published', CONCAT(slug, '.md'), 'An older copy.', '{}', '2026-02-01 09:00:00', '2026-02-01 09:00:00' FROM `" . bts_site($site)['prefix'] . 'posts` WHERE slug = ?')
+            ->execute([hash('sha256', 'bonumark-autosave:' . $path . '/admin/edit.php:post:' . (int)$ids[$slug]), $slug]);
+    }
 
     $record = static function (string $key) use ($site): ?array {
         return bts_row($site, 'autosaves', 'draft_key = ?', [substr(hash('sha256', $key), 0, 64)]) ?: null;
