@@ -65,7 +65,8 @@ function bms_take_saved_editor_copies(): array
  * record under the autosave_key its editor sent. Call it only once the save
  * has succeeded. The key must name that post, by its file ($file, as the
  * editor opened it) or, for a new post, as a new post, so a save never
- * deletes another post's autosave.
+ * deletes another post's autosave. An autosave that can't be deleted is
+ * logged: the save it follows is stored all the same.
  */
 function bms_clear_submitted_autosave(string $file = ''): void
 {
@@ -74,7 +75,11 @@ function bms_clear_submitted_autosave(string $file = ''): void
     if (preg_match('/^bonumark-autosave:\/[^\s:"\'<>\\\\]*' . preg_quote($names, '/') . '$/', $key) !== 1 || !function_exists('bms_delete_autosave')) {
         return;
     }
-    bms_delete_autosave($key);
+    try {
+        bms_delete_autosave($key);
+    } catch (Throwable $e) {
+        bms_log_admin_exception('autosave', $e);
+    }
 }
 
 /**

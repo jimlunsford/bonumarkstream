@@ -209,9 +209,11 @@ function bms_revision_page_for_restore(array $revision): array
  * revision: its body and front matter, under its slug, with $status
  * ('published' or 'draft'), its post type, and the id of its post. A
  * Page's revision is kept only once the revisions table records post types
- * (migration 0041). A revision that cannot be kept never blocks the change.
+ * (migration 0041). A revision that cannot be kept never blocks the change,
+ * unless $required is true: it is then part of the change, and its failure
+ * is thrown, so the change is not made either.
  */
-function bms_record_revision_from_page(array $page, string $status = 'published', string $originalFilename = '', ?int $authorId = null): void
+function bms_record_revision_from_page(array $page, string $status = 'published', string $originalFilename = '', ?int $authorId = null, bool $required = false): void
 {
     if (!bms_is_installed()) {
         return;
@@ -250,6 +252,9 @@ function bms_record_revision_from_page(array $page, string $status = 'published'
             'author_id' => $authorId ?? bms_current_user_id(),
         ]);
     } catch (Throwable $e) {
+        if ($required) {
+            throw $e;
+        }
         if ($postType === 'page') {
             // Without its text a Page's revision restores nothing.
             return;
@@ -573,8 +578,9 @@ function bms_revision_post_for_restore(array $revision): array
 /**
  * Write $revision's text and values over the post it belongs to
  * (bms_revision_post_for_restore()), keeping the post as it stood as a
- * revision first. The post keeps its id, its slug and address, and its
- * status, and a scheduled post its publish time.
+ * revision first, in one transaction, from the post's held row
+ * (bms_change_held_post()). The post keeps its id, its slug and address, and
+ * its status, and a scheduled post its publish time.
  */
 function bms_restore_revision_over_current(int $id): array
 {
@@ -588,23 +594,24 @@ function bms_restore_revision_over_current(int $id): array
         return bms_restore_page_revision_over_current($revision, $revisionPage);
     }
     $currentPage = bms_revision_post_for_restore($revision);
-    $status = (string)$currentPage['status'];
-    $section = (string)$currentPage['section'];
-    $filename = (string)$currentPage['filename'];
-    $targetAuthorId = (int)($currentPage['author_id'] ?? 0) ?: null;
     require_once __DIR__ . '/auth.php';
-    bms_require_content_file_access($section, $filename, 'edit_content', $currentPage);
-    bms_record_revision_from_page($currentPage, $status === 'published' ? 'published' : 'draft', $filename, $targetAuthorId);
-    $restored = bms_stored_content_page_with($revisionPage, [
-        'slug' => (string)$currentPage['slug'],
-        'status' => $status,
-        'scheduled_at' => $status === 'scheduled' ? (string)$currentPage['scheduled_at'] : '',
-    ], 'stream');
-    $restored['post_id'] = (int)$currentPage['post_id'];
-    $restored['id'] = $restored['post_id'];
-    $filename = bms_database_content_filename_for_page($restored);
-    bms_sync_stream_metadata($restored, $section, $filename, $targetAuthorId ?? bms_revision_original_author_id($revision));
-    return $restored + ['filename' => $filename, 'restored_status' => $status];
+    bms_require_content_file_access((string)$currentPage['section'], (string)$currentPage['filename'], 'edit_content', $currentPage);
+    return bms_change_held_post($currentPage, static function (array $currentPage) use ($revision, $revisionPage): array {
+        $status = (string)$currentPage['status'];
+        $section = (string)$currentPage['section'];
+        $targetAuthorId = (int)($currentPage['author_id'] ?? 0) ?: null;
+        bms_record_revision_from_page($currentPage, $status === 'published' ? 'published' : 'draft', (string)$currentPage['filename'], $targetAuthorId);
+        $restored = bms_stored_content_page_with($revisionPage, [
+            'slug' => (string)$currentPage['slug'],
+            'status' => $status,
+            'scheduled_at' => $status === 'scheduled' ? (string)$currentPage['scheduled_at'] : '',
+        ], 'stream');
+        $restored['post_id'] = (int)$currentPage['post_id'];
+        $restored['id'] = $restored['post_id'];
+        $filename = bms_database_content_filename_for_page($restored);
+        bms_sync_stream_metadata($restored, $section, $filename, $targetAuthorId ?? bms_revision_original_author_id($revision));
+        return $restored + ['filename' => $filename, 'restored_status' => $status];
+    });
 }
 
 /**

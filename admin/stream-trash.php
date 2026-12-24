@@ -72,7 +72,7 @@ try {
         ], 409, $returnTo);
     }
 
-    $deleted = bms_delete_content_file('published', $file, $page);
+    $deleted = bms_delete_content_file('published', $file, $page, $expectedHash);
     bms_stream_trash_finish([
         'ok' => true,
         'message' => 'Post moved to Trash.',
@@ -82,5 +82,6 @@ try {
     ], 200, $returnTo);
 } catch (Throwable $e) {
     bms_log_admin_exception('stream-trash', $e);
-    bms_stream_trash_finish(['ok' => false, 'message' => bms_admin_exception_message($e, 'Post could not be moved to Trash. Please try again.')], 500, $returnTo);
+    // 409 when another action changed the post after it was read above.
+    bms_stream_trash_finish(['ok' => false, 'message' => bms_admin_exception_message($e, 'Post could not be moved to Trash. Please try again.')], $e instanceof BmsStreamPostChanged ? 409 : 500, $returnTo);
 }

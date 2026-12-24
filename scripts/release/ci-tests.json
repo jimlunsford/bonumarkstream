@@ -697,6 +697,13 @@
       ]
     },
     {
+      "name": "Run posts changed together HTTP regression test",
+      "seconds": {"php81-mysql": 14, "php81-mariadb": 9, "php83-mysql": 14, "php83-mariadb": 9, "php84-mariadb": 9, "php85-mysql": 14},
+      "run": [
+        "php scripts/posts-changed-together-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run revisions follow their post HTTP regression test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [

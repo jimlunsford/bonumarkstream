@@ -1244,23 +1244,33 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
 /**
  * Move a published Stream Post back to Drafts: the post $page names when it
  * is given (found by its id, Work 65F), or the one with $publishedFilename.
+ * The post as it was is kept as a revision.
  */
 function bms_unpublish_file(string $publishedFilename, ?array $page = null): array
 {
-    $filename = basename($page !== null ? (string)($page['filename'] ?? '') : $publishedFilename);
-    $page ??= bms_find_database_content_by_markdown_path('published', $filename);
+    $page ??= bms_find_database_content_by_markdown_path('published', basename($publishedFilename));
     if (!$page) {
         throw new RuntimeException('Published stream post not found.');
     }
+    return bms_move_stream_post($page, 'draft', 'A draft with this slug already exists. Delete or rename the draft first.', true);
+}
 
-    $authorId = bms_content_author_id_for_file('published', $filename);
-    if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
-        $authorId = (int)$page['author_id'];
-    }
-    // The revision is kept first, so a refused move keeps it too.
-    bms_record_revision_from_page($page, 'published', $filename, $authorId);
-    return bms_move_post_to_status($page, 'draft', 'stream', 'A draft with this slug already exists. Delete or rename the draft first.',
-        static fn(array $draft, string $draftFilename) => bms_sync_stream_metadata($draft, 'drafts', $draftFilename, $authorId));
+/**
+ * The Stream Post $page was read from, moved to $status ('published' or
+ * 'draft') from its held row (bms_change_held_post()): its revision, when
+ * $keepRevision is true, its row and its tags are stored together or not at
+ * all. $taken is the message when another post has its slug in $status.
+ */
+function bms_move_stream_post(array $page, string $status, string $taken, bool $keepRevision): array
+{
+    return bms_change_held_post($page, static function (array $page) use ($status, $taken, $keepRevision): array {
+        $authorId = (int)($page['author_id'] ?? 0) > 0 ? (int)$page['author_id'] : null;
+        if ($keepRevision) {
+            bms_record_revision_from_page($page, 'published', (string)$page['filename'], $authorId, true);
+        }
+        return bms_move_post_to_status($page, $status, 'stream', $taken,
+            static fn(array $moved, string $filename) => bms_sync_stream_metadata($moved, $status === 'published' ? 'published' : 'drafts', $filename, $authorId));
+    });
 }
 
 /**
@@ -1289,55 +1299,47 @@ function bms_move_post_to_status(array $page, string $status, string $type, stri
 /**
  * Move a Stream Post to Trash: the post $page names when it is given (found
  * by its id, Work 65F), or the one with $filename in the section of $type.
+ * Its Trash record and its row are written from the held row
+ * (bms_change_held_post()), together or not at all. With $expectedHash, the
+ * hash of the post's document a page was opened with, a post that has
+ * changed since is not moved (BmsStreamPostChanged).
  */
-function bms_delete_content_file(string $type, string $filename, ?array $page = null): array
+function bms_delete_content_file(string $type, string $filename, ?array $page = null, string $expectedHash = ''): array
 {
     if ($page !== null) {
         $type = (string)($page['status'] ?? 'draft');
     }
     $section = $type === 'published' ? 'published' : ($type === 'scheduled' ? 'scheduled' : 'drafts');
-    $originalStatus = $section === 'published' ? 'published' : ($section === 'scheduled' ? 'scheduled' : 'draft');
-    $filename = basename($page !== null ? (string)($page['filename'] ?? '') : $filename);
-    $page ??= bms_find_database_content_by_markdown_path($section, $filename);
+    $page ??= bms_find_database_content_by_markdown_path($section, basename($filename));
     if (!$page) {
         throw new RuntimeException('Content record not found.');
     }
-
-    $postId = (int)($page['post_id'] ?? $page['id'] ?? 0);
-    if ($postId < 1) {
+    if ((int)($page['post_id'] ?? $page['id'] ?? 0) < 1) {
         throw new RuntimeException('The post identity could not be preserved in Trash.');
     }
-    $trashFilename = date('Ymd-His') . '-' . $originalStatus . '-' . $filename;
-    $pdo = bms_db();
-    $beforeRow = null;
-    $afterRow = null;
-    $pdo->beginTransaction();
-    try {
-        $before = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id FOR UPDATE');
-        $before->execute(['id' => $postId]);
-        $beforeRow = $before->fetch();
-        if (!is_array($beforeRow) || (string)($beforeRow['status'] ?? '') !== $originalStatus) {
-            throw new RuntimeException('The post changed before it could be moved to Trash.');
+    return bms_content_transaction(static function () use ($page, $expectedHash): array {
+        $before = bms_hold_post($page);
+        $page = bms_database_row_to_content_page($before);
+        if ($expectedHash !== '' && !hash_equals(hash('sha256', (string)$page['raw']), $expectedHash)) {
+            throw new BmsStreamPostChanged('This post changed after the page loaded. Reload the stream before moving it to Trash.');
         }
-        bms_record_trashed_content($page, $originalStatus, $filename, $trashFilename);
+        $postId = (int)$page['post_id'];
+        $originalStatus = (string)$page['status'];
+        $trashFilename = date('Ymd-His') . '-' . $originalStatus . '-' . $page['filename'];
+        $pdo = bms_db();
+        bms_record_trashed_content($page, $originalStatus, (string)$page['filename'], $trashFilename);
         $update = $pdo->prepare("UPDATE " . bms_table('posts') . " SET status = 'trash', markdown_path = :markdown_path, html_path = NULL, scheduled_at = NULL, is_pinned = 0, pinned_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND post_type = 'stream'");
         $update->execute(['markdown_path' => 'content/trash/' . $trashFilename, 'id' => $postId]);
         if ($update->rowCount() < 1) {
             throw new RuntimeException('The post could not be moved to Trash without changing its identity.');
         }
         bms_stream_sort_key_refresh($postId);
-        $after = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
-        $after->execute(['id' => $postId]);
-        $afterRow = $after->fetch();
-        $pdo->commit();
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $e;
-    }
-    bms_dispatch_publication_transition(is_array($beforeRow) ? $beforeRow : $page, is_array($afterRow) ? $afterRow : null, ['source' => 'trash']);
-    return $page;
+        $select = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+        $select->execute(['id' => $postId]);
+        $after = $select->fetch();
+        bms_dispatch_publication_transition($before, is_array($after) ? $after : null, ['source' => 'trash']);
+        return $page;
+    });
 }
 
 /**
@@ -1346,23 +1348,10 @@ function bms_delete_content_file(string $type, string $filename, ?array $page = 
  */
 function bms_publish_file(string $draftFilename, ?array $page = null): array
 {
-    $filename = basename($page !== null ? (string)($page['filename'] ?? '') : $draftFilename);
-    $sourceSection = $page !== null && (string)($page['section'] ?? '') === 'scheduled' ? 'scheduled' : 'drafts';
-    $page ??= bms_find_database_content_by_markdown_path('drafts', $filename);
-    if (!$page) {
-        $page = bms_find_database_content_by_markdown_path('scheduled', $filename);
-        if ($page) {
-            $sourceSection = 'scheduled';
-        }
-    }
+    $filename = basename($draftFilename);
+    $page ??= bms_find_database_content_by_markdown_path('drafts', $filename) ?? bms_find_database_content_by_markdown_path('scheduled', $filename);
     if (!$page) {
         throw new RuntimeException('Draft or scheduled post not found.');
     }
-
-    $authorId = bms_content_author_id_for_file($sourceSection, $filename);
-    if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
-        $authorId = (int)$page['author_id'];
-    }
-    return bms_move_post_to_status($page, 'published', 'stream', 'A published stream post already uses this slug.',
-        static fn(array $published, string $publishedFilename) => bms_sync_stream_metadata($published, 'published', $publishedFilename, $authorId));
+    return bms_move_stream_post($page, 'published', 'A published stream post already uses this slug.', false);
 }
