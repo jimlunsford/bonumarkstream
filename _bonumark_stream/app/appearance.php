@@ -529,7 +529,8 @@ function bms_navigation_page_slugs(string $url): array
         $slugs[] = bms_slug_text($segments[1]);
     }
     parse_str($query, $parameters);
-    $route = $parameters['__bonumark_route'] ?? ($slugs !== [] || ($names[0] ?? '') === 'page.php' ? 'page' : '');
+    // page.php is the page route, whatever route its query names.
+    $route = ($names[0] ?? '') === 'page.php' ? 'page' : ($parameters['__bonumark_route'] ?? ($slugs !== [] ? 'page' : ''));
     $slug = $parameters['slug'] ?? (($names[0] ?? '') === 'stream' && count($names) === 2 ? $segments[1] : '');
     if ($route === 'page' && is_string($slug) && $slug !== '') {
         $slugs[] = bms_slug_text($slug);

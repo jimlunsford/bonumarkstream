@@ -266,6 +266,7 @@ $forms = static function (string $site, string $slug): array {
         'page.php, with more in its query' => '/page.php?from=menu&slug=' . $slug . '#hours',
         'page.php, with a path after it' => '/page.php/x?slug=' . $slug,
         'page.php, with a path after it, in full' => $base . '/page.php/x/y/?slug=' . $slug,
+        'page.php, with another route in its query' => '/page.php?__bonumark_route=stream&slug=' . $slug,
         'the page route' => '/?__bonumark_route=page&slug=' . $slug,
         'the page route by index.php' => '/index.php?__bonumark_route=page&slug=' . $slug,
         'the page route in a full address' => $base . '/?__bonumark_route=page&slug=' . $slug,
