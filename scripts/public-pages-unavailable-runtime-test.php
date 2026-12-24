@@ -101,6 +101,16 @@ function pu_log(string $log): string
     return is_file($log) ? (string)file_get_contents($log) : '';
 }
 
+/**
+ * What the error log got since it held $before bytes, an entry each. PHP's
+ * own entry goes on with a stack trace, from PHP 8.5 on also for an error
+ * that stops it: those lines are left out.
+ */
+function pu_logged(string $log, int $before): array
+{
+    return array_values(array_filter(explode("\n", substr(pu_log($log), $before)), static fn(string $text): bool => trim($text) !== '' && !str_starts_with($text, 'Stack trace') && !str_starts_with($text, '#') && !str_starts_with($text, '  thrown')));
+}
+
 /** What an answer gives away of the error behind it, if anything. */
 function pu_detail(string $site, string $body): array
 {
@@ -325,7 +335,7 @@ function pu_check_site(string $site, string $log): void
             pu_with_view_code($site, $view, $code, static function () use ($site, $log, $label, $line, $name, $path): void {
                 $before = strlen(pu_log($log));
                 $answer = pu_open($site, $path);
-                $logged = array_values(array_filter(explode("\n", substr(pu_log($log), $before)), static fn(string $text): bool => $text !== '' && !str_starts_with($text, 'Stack trace') && !str_starts_with($text, '#') && !str_starts_with($text, '  thrown')));
+                $logged = pu_logged($log, $before);
                 $why = pu_not_unavailable($site, $answer, 500, false);
                 bts_check($why === '', 'After ' . $label . ', ' . $path . ' answers HTTP 500 with the notice' . ($why === '' ? '' : ' (' . $why . ')'));
                 $line = sprintf($line, explode(',', $name)[0]);
@@ -352,9 +362,9 @@ function pu_check_site(string $site, string $log): void
                 $before = strlen(pu_log($log));
                 $answer = pu_open($site, $path);
                 $why = pu_not_unavailable($site, $answer, 500, $plain);
-                $logged = array_values(array_filter(explode("\n", trim(substr(pu_log($log), $before)))));
+                $logged = pu_logged($log, $before);
                 $line = $logged[0] ?? '';
-                $kept = $secret === '' || !str_contains($line . $answer['body'], $secret);
+                $kept = $secret === '' || !str_contains(substr(pu_log($log), $before) . $answer['body'], $secret);
                 bts_check($why === '' && count($logged) === 1 && preg_match('/config\.php on line \d+$/', $line) === 1 && $kept,
                     'With ' . $label . ' in config.php, ' . $path . ' answers HTTP 500 with the notice, and the error log names the file and the line in one line, without the password'
                     . ($why === '' && count($logged) === 1 && $kept ? '' : ' (' . $why . '; ' . count($logged) . ' lines' . ($kept ? ': ' . substr(implode(' / ', $logged), 0, 400) : ', with the password') . ')'));
