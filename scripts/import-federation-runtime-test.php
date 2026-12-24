@@ -101,8 +101,9 @@ function impfed_editor_save(array &$cookies, string $type, string $file, string 
 function impfed_post(string $slug): array
 {
     global $pdo, $prefix;
-    $stmt = $pdo->prepare('SELECT * FROM `' . $prefix . 'posts` WHERE slug = ? ORDER BY id ASC LIMIT 1');
-    $stmt->execute([$slug]);
+    // A trashed post's row holds its slug with a mark after it.
+    $stmt = $pdo->prepare('SELECT * FROM `' . $prefix . "posts` WHERE slug = ? OR slug LIKE CONCAT(?, '~trash~%') ORDER BY id ASC LIMIT 1");
+    $stmt->execute([$slug, $slug]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     return is_array($row) ? $row : [];
 }

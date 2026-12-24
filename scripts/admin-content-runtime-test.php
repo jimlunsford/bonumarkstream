@@ -88,8 +88,9 @@ function cm_file_id(string $site, string $section, string $file): int
 
 function bms_content_test_status(PDO $pdo, string $prefix, string $slug): string
 {
-    $statement = $pdo->prepare("SELECT status FROM `{$prefix}posts` WHERE slug=?");
-    $statement->execute([$slug]);
+    // A trashed post's row holds its slug with a mark after it.
+    $statement = $pdo->prepare("SELECT status FROM `{$prefix}posts` WHERE slug=? OR slug LIKE CONCAT(?, '~trash~%')");
+    $statement->execute([$slug, $slug]);
     return (string)$statement->fetchColumn();
 }
 
@@ -430,7 +431,8 @@ foreach (['pin', 'unpin'] as $action) {
 foreach (['alpha' => 'draft', 'trash-fixture' => 'trash'] as $slug => $status) {
     $response = bts_request($site, '/admin/pin.php', $owner, ['csrf_token' => $token, 'file' => $slug . '.md', 'action' => 'pin', 'return_to' => '/admin/content.php?status=published']);
     $notice = bts_request($site, '/admin/content.php?status=published', $owner);
-    $stored = $pdo->query("SELECT status, is_pinned FROM `{$prefix}posts` WHERE slug=" . $pdo->quote($slug))->fetch(PDO::FETCH_ASSOC) ?: [];
+    // A trashed post's row holds its slug with a mark after it.
+    $stored = $pdo->query("SELECT status, is_pinned FROM `{$prefix}posts` WHERE slug=" . $pdo->quote($slug) . ' OR slug LIKE ' . $pdo->quote($slug . '~trash~%'))->fetch(PDO::FETCH_ASSOC) ?: [];
     bts_expect($response['status'] === 302 && str_contains($notice['body'], 'Only published stream posts can be pinned.') && !str_contains($notice['body'], 'Pinned post update failed.') && ($stored['status'] ?? '') === $status && (int)($stored['is_pinned'] ?? 1) === 0,
         'Pinning a ' . ($status === 'draft' ? 'draft' : 'post in Trash') . ' says "Only published stream posts can be pinned." and pins nothing (' . bts_show(['status' => $stored['status'] ?? null, 'is_pinned' => $stored['is_pinned'] ?? null]) . ')');
 }
@@ -965,8 +967,9 @@ bts_section('Record list and Actions menus', static function () use ($site, &$ow
         'A published post\'s Actions menu offers Pin to Stream, Move to drafts and Move to Trash (' . implode(', ', $labels($menus, $value('published', 'menu-live'))) . ')');
 
     $post = static function (string $slug) use ($pdo, $prefix): array {
-        $statement = $pdo->prepare("SELECT status, is_pinned FROM `{$prefix}posts` WHERE slug=?");
-        $statement->execute([$slug]);
+        // A trashed post's row holds its slug with a mark after it.
+        $statement = $pdo->prepare("SELECT status, is_pinned FROM `{$prefix}posts` WHERE slug=? OR slug LIKE CONCAT(?, '~trash~%')");
+        $statement->execute([$slug, $slug]);
         return (array)$statement->fetch(PDO::FETCH_ASSOC);
     };
     $press = static function (string $value, string $label) use ($site, &$owner, $path): array {

@@ -92,17 +92,18 @@ function bms_activitypub_following_presentation_row(array $row): array
         if ($url === '' || !in_array($kind, ['image', 'video', 'audio'], true)) {
             continue;
         }
+        // Pages play audio and video only from the site itself, as a
+        // post's media links do (bms_markdown_media_on_site()), so a
+        // video or audio attachment anywhere else is shown as a link.
+        $player = $kind !== 'image' && bms_markdown_media_on_site($url);
         $media[] = [
             'kind' => $kind,
             'media_type' => $mediaType,
-            'url' => $url,
+            'url' => $player ? bms_markdown_player_url($url) : $url,
             'alt_text' => bms_activitypub_remote_plain_text((string)($item['alt_text'] ?? ''), 1000),
             'width' => max(0, min(10000, (int)($item['width'] ?? 0))),
             'height' => max(0, min(10000, (int)($item['height'] ?? 0))),
-            // Pages play audio and video only from the site itself, as a
-            // post's media links do (bms_markdown_media_on_site()), so a
-            // video or audio attachment anywhere else is shown as a link.
-            'player' => $kind !== 'image' && bms_markdown_media_on_site($url),
+            'player' => $player,
         ];
     }
     $contentHtml = '';

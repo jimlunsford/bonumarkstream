@@ -37,7 +37,6 @@ function bms_analytics_admin_human_label(string $value): string
         'safari' => 'Safari',
         'firefox' => 'Firefox',
         'edge' => 'Edge',
-        'direct' => 'Direct',
     ];
     $lower = strtolower($value);
     if (isset($known[$lower])) {
@@ -157,17 +156,17 @@ bms_admin_header('Analytics', [
   <div class="dashboard-metric-grid analytics-metric-grid">
     <div class="dashboard-metric-card"><span><?= bms_analytics_admin_number($summary['total']) ?></span><strong>Page Views</strong></div>
     <div class="dashboard-metric-card"><span><?= bms_analytics_admin_number(count($summary['daily'])) ?></span><strong>Days With Views</strong></div>
-    <div class="dashboard-metric-card"><span><?= bms_analytics_admin_number(count($summary['entries'])) ?></span><strong>Pages Reached</strong></div>
-    <div class="dashboard-metric-card"><span><?= bms_analytics_admin_number(count($summary['referrers'])) ?></span><strong>Referrer Domains</strong></div>
+    <div class="dashboard-metric-card"><span><?= bms_analytics_admin_number($summary['addresses']) ?></span><strong>Pages Reached</strong></div>
+    <div class="dashboard-metric-card"><span><?= bms_analytics_admin_number($summary['domains']) ?></span><strong>Referrer Domains</strong></div>
   </div>
 </section>
 
 <section class="analytics-report-grid">
   <section class="panel analytics-report-card"><h2>Views by Day</h2><?= bms_analytics_admin_list_rows($summary['daily'], static fn($row) => (string)($row['report_date'] ?? 'Unknown date'), 'No page views recorded for this date range yet.') ?></section>
-  <section class="panel analytics-report-card"><h2>Top Entry Pages</h2><?= bms_analytics_admin_list_rows($summary['entries'], static fn($row) => (string)($row['page_path'] ?? 'Unknown path'), 'No entry-page views recorded for this date range yet.') ?></section>
+  <section class="panel analytics-report-card"><h2>Top Addresses</h2><?= bms_analytics_admin_list_rows($summary['entries'], static fn($row) => (string)($row['page_path'] ?? 'Unknown path'), 'No page views recorded for this date range yet.') ?></section>
   <section class="panel analytics-report-card"><h2>Top Stream Posts</h2><?= bms_analytics_admin_list_rows($summary['posts'], static fn($row) => bms_analytics_content_label($row), 'No stream-post views recorded for this date range yet.') ?></section>
   <section class="panel analytics-report-card"><h2>Top Pages</h2><?= bms_analytics_admin_list_rows($summary['pages'], static fn($row) => bms_analytics_content_label($row), 'No page views recorded for this date range yet.') ?></section>
-  <section class="panel analytics-report-card"><h2>Referrer Domains</h2><?= bms_analytics_admin_list_rows($summary['referrers'], static fn($row) => bms_analytics_admin_human_label((string)($row['referrer_domain'] ?? 'Direct')), 'No referrer domains recorded for this date range yet.') ?></section>
+  <section class="panel analytics-report-card"><h2>Referrer Domains</h2><?= bms_analytics_admin_list_rows($summary['referrers'], static fn($row) => (string)($row['referrer_domain'] ?? 'Direct'), 'No referrer domains recorded for this date range yet.') ?></section>
   <section class="panel analytics-report-card"><h2>Device Categories</h2><?= bms_analytics_admin_list_rows($summary['devices'], static fn($row) => bms_analytics_admin_human_label((string)($row['device_category'] ?? 'Other')), 'No device categories recorded for this date range yet.') ?></section>
   <section class="panel analytics-report-card"><h2>Browser Families</h2><?= bms_analytics_admin_list_rows($summary['browsers'], static fn($row) => bms_analytics_admin_human_label((string)($row['browser_family'] ?? 'Other')), 'No browser families recorded for this date range yet.') ?></section>
   <?php if ($summary['campaigns']): ?><section class="panel analytics-report-card"><h2>UTM Campaigns</h2><?= bms_analytics_admin_list_rows($summary['campaigns'], static fn($row) => trim(implode(' / ', array_filter([(string)($row['utm_source'] ?? ''), (string)($row['utm_medium'] ?? ''), (string)($row['utm_campaign'] ?? '')]))) ?: 'Campaign', 'No campaign data recorded for this date range yet.') ?></section><?php endif; ?>

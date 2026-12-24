@@ -15,6 +15,16 @@ if (PHP_SAPI !== 'cli') {
     ini_set('display_errors', '0');
 }
 
+// The site's pages, its text and its database are UTF-8, whatever character
+// set the host gives PHP. PHP counts and cuts text as UTF-8 from here on. Its
+// default_charset, which PHP adds to an answer that names no character set,
+// is one a host can lock, so each page names UTF-8 itself as well
+// (bms_send_security_headers()).
+ini_set('default_charset', 'UTF-8');
+if (function_exists('mb_internal_encoding')) {
+    mb_internal_encoding('UTF-8');
+}
+
 require_once __DIR__ . '/functions-time.php';
 require_once __DIR__ . '/functions-text.php';
 require_once __DIR__ . '/functions-files.php';

@@ -108,6 +108,103 @@ final class BmsSlugTakenException extends RuntimeException
 }
 
 /**
+ * Run $work in one database transaction, so either all it writes is stored
+ * or none of it, and return what it returns. What it publishes, changes or
+ * withdraws reaches the publication handlers, such as ActivityPub, once it
+ * is stored, and not at all when it isn't
+ * (bms_dispatch_publication_transition()). Inside a transaction that is
+ * already open, $work is part of that one.
+ *
+ * A failure is thrown once what $work wrote is undone. Where the database
+ * doesn't say whether it stored the transaction, as when its connection is
+ * lost at that moment, the message says to check.
+ */
+function bms_content_transaction(callable $work): mixed
+{
+    $pdo = bms_db();
+    if ($pdo->inTransaction()) {
+        return $work();
+    }
+    $waiting = &bms_waiting_publication_transitions();
+    $waiting = [];
+    $committing = false;
+    try {
+        $pdo->beginTransaction();
+        $result = $work();
+        // The database can end a transaction by itself, as it does for one
+        // of two that wait for each other, and $work can have gone on after it.
+        $committing = true;
+        if (!$pdo->inTransaction() || !$pdo->commit()) {
+            throw new RuntimeException('The transaction had ended.');
+        }
+        $transitions = $waiting;
+    } catch (Throwable $e) {
+        $undone = false;
+        try {
+            $undone = $pdo->inTransaction() && $pdo->rollBack();
+        } catch (Throwable $lost) {
+            // The database undoes the transaction of a connection it lost.
+        }
+        if ($committing && !$undone) {
+            throw new RuntimeException('The database did not confirm this change. Check the post before you try again.', 0, $e);
+        }
+        throw $e;
+    } finally {
+        $waiting = null;
+    }
+    foreach ($transitions as $transition) {
+        bms_announce_publication_transition($transition);
+    }
+    return $result;
+}
+
+/**
+ * The posts row of the Stream Post or Page $page was read from, read again
+ * and held until the transaction ends (bms_content_transaction()). An action
+ * that writes a post back holds its row first and works from it, not from
+ * $page: nothing else can then change the post between the action's read and
+ * its write, and what changed it since $page was read is kept. Throws
+ * BmsStreamPostChanged, before anything is written, when the post is gone or
+ * has left the status $page was read in, such as one moved to Trash
+ * meanwhile.
+ */
+function bms_hold_post(array $page): array
+{
+    $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id FOR UPDATE');
+    $statement->execute(['id' => (int)($page['post_id'] ?? $page['id'] ?? 0)]);
+    $row = $statement->fetch();
+    if (!is_array($row) || (string)$row['status'] !== (string)($page['status'] ?? '') || (string)$row['post_type'] !== (string)($page['post_type'] ?? $page['content_type'] ?? 'stream')) {
+        throw new BmsStreamPostChanged('This post was changed at the same moment, so nothing was done to it here. Check the post, then try again.');
+    }
+    return $row;
+}
+
+/**
+ * Change the Stream Post $page was read from in one transaction: $change
+ * gets the post as its held row has it (bms_hold_post()), and writes it back.
+ * Returns what $change returns.
+ */
+function bms_change_held_post(array $page, callable $change): mixed
+{
+    return bms_content_transaction(static fn(): mixed => $change(bms_database_row_to_content_page(bms_hold_post($page))));
+}
+
+/**
+ * The full editor's save of the Stream Post $page was read from: the post
+ * as its held row has it is kept as a revision, with $revisionStatus, and
+ * $save then writes the editor's text over it, in one transaction. Returns
+ * the post as it was before the save.
+ */
+function bms_editor_save_held_post(array $page, string $revisionStatus, callable $save): array
+{
+    return bms_change_held_post($page, static function (array $held) use ($revisionStatus, $save): array {
+        bms_record_revision_from_page($held, $revisionStatus, (string)$held['filename'], (int)$held['author_id'] > 0 ? (int)$held['author_id'] : null);
+        $save();
+        return $held;
+    });
+}
+
+/**
  * Save $page as a new post, never over one that exists. The Remote API
  * creates its posts this way: bms_upsert_database_content() would update the
  * post of the same type that holds the page's slug and status. Throws
@@ -122,13 +219,26 @@ function bms_insert_database_content(array $page, string $section, string $filen
 /**
  * Save $page: the post its post_id names, or else the post of its type with
  * its slug and status, or a new post when there is none. With $newPostOnly
- * the page is always a new post; see bms_insert_database_content().
+ * the page is always a new post; see bms_insert_database_content(). The row,
+ * its terms and what follows its slug are stored together or not at all
+ * (bms_content_transaction()), but for a new post the Remote API creates:
+ * it keeps the answer of a request whose post may be saved, for a request
+ * sent again, and its posts are written as they always were.
  */
 function bms_upsert_database_content(array $page, string $section, string $filename, ?int $authorId = null, bool $newPostOnly = false): int
 {
     if (!bms_is_installed() || !bms_database_content_columns_ready()) {
         return 0;
     }
+    if ($newPostOnly) {
+        return bms_write_database_content($page, $section, $filename, $authorId, true);
+    }
+    return bms_content_transaction(static fn(): int => bms_write_database_content($page, $section, $filename, $authorId, false));
+}
+
+/** Write $page for bms_upsert_database_content(), inside its transaction. */
+function bms_write_database_content(array $page, string $section, string $filename, ?int $authorId, bool $newPostOnly): int
+{
     $record = bms_database_content_record_from_page($page, $section, $filename, $authorId);
     $pdo = bms_db();
     $existing = null;
@@ -140,7 +250,7 @@ function bms_upsert_database_content(array $page, string $section, string $filen
         if ($newPostOnly) {
             $row = false;
         } elseif ($requestedPostId > 0) {
-            $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+            $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1 FOR UPDATE');
             $stmt->execute(['id' => $requestedPostId]);
             $row = $stmt->fetch();
         } else {
@@ -207,7 +317,7 @@ function bms_upsert_database_content(array $page, string $section, string $filen
             (int)$existing['id'],
         ]);
         $postId = (int)$existing['id'];
-        $previousSlug = bms_slugify((string)($existing['slug'] ?? ''));
+        $previousSlug = bms_slugify(bms_slug_before_trash((string)($existing['slug'] ?? '')));
         $currentSlug = bms_slugify((string)$record['slug']);
         if ($record['post_type'] === 'stream' && $previousSlug !== $currentSlug) {
             $commentSlug = $pdo->prepare('UPDATE ' . bms_table('comments') . ' SET post_slug = :current_slug, updated_at = updated_at WHERE post_id = :post_id');

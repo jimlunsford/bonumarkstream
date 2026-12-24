@@ -745,7 +745,8 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
         fwrite(STDOUT, (string)@file_get_contents($report . '/browser.log'));
     }
     $stored = bts_run($site, <<<'PHP'
-        $post = static fn(string $slug): array => $pdo->query('SELECT status, content_body FROM `' . $prefix . "posts` WHERE post_type = 'stream' AND slug = " . $pdo->quote($slug))->fetch(PDO::FETCH_ASSOC) ?: [];
+        // A trashed post's row holds its slug with a mark after it.
+        $post = static fn(string $slug): array => $pdo->query('SELECT status, content_body FROM `' . $prefix . "posts` WHERE post_type = 'stream' AND (slug = " . $pdo->quote($slug) . ' OR slug LIKE ' . $pdo->quote($slug . '~trash~%') . ')')->fetch(PDO::FETCH_ASSOC) ?: [];
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
         $photos = json_decode((string)$pdo->query('SELECT profile_photos_json FROM `' . $prefix . 'user_profiles` WHERE user_id = ' . $owner)->fetchColumn(), true) ?: [];
         $composed = $pdo->query('SELECT status, content_front_matter FROM `' . $prefix . "posts` WHERE post_type = 'stream' AND content_body LIKE '%Two photos from the composer.%'")->fetch(PDO::FETCH_ASSOC) ?: [];

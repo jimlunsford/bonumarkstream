@@ -100,7 +100,7 @@ function bms_publication_state(?array $content): ?array
         'post_id' => $postId,
         'post_type' => $postType === 'page' ? 'page' : 'stream',
         'status' => $status,
-        'slug' => trim((string)($content['slug'] ?? '')),
+        'slug' => bms_slug_before_trash(trim((string)($content['slug'] ?? ''))),
         'content_hash' => $contentHash,
         'published_at' => trim((string)($content['published_at'] ?? $content['stream_created_at'] ?? '')),
         'updated_at' => trim((string)($content['updated_at'] ?? '')),
@@ -144,6 +144,21 @@ function bms_publication_transition(?array $before, ?array $after, array $contex
     ];
 }
 
+/**
+ * The transitions that wait for the transaction that makes them to be
+ * stored (bms_content_transaction()), or null while none is under way.
+ */
+function &bms_waiting_publication_transitions(): ?array
+{
+    static $waiting = null;
+    return $waiting;
+}
+
+/**
+ * Tell the publication handlers, such as ActivityPub, that a post was
+ * published, changed or withdrawn: at once, or, inside
+ * bms_content_transaction(), once what it writes is stored.
+ */
 function bms_dispatch_publication_transition(?array $before, ?array $after, array $context = []): void
 {
     $transition = bms_publication_transition($before, $after, $context);
@@ -154,7 +169,17 @@ function bms_dispatch_publication_transition(?array $before, ?array $after, arra
     if ($import !== null) {
         $transition['import'] = $import;
     }
+    $waiting = &bms_waiting_publication_transitions();
+    if ($waiting !== null) {
+        $waiting[] = $transition;
+        return;
+    }
+    bms_announce_publication_transition($transition);
+}
 
+/** Pass a transition to each publication handler. One that fails is logged, and changes nothing about the post. */
+function bms_announce_publication_transition(array $transition): void
+{
     foreach (bms_publication_transition_handlers() as $name => $handler) {
         try {
             $handler($transition);

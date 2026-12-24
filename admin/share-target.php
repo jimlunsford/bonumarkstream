@@ -21,7 +21,13 @@ $pendingToken = $method === 'GET' && is_string($_GET['pending'] ?? null) ? $_GET
 // opens only in a session that signed in after it was sent. A refused
 // sender is told why, on a page of its own when signed out.
 if ($method === 'POST') {
-    if (!bms_request_origin_is_same_site_or_absent()) {
+    // A share another website's page sends is refused. One from a phone's
+    // share sheet is started by no website: a browser can say so with an
+    // Origin of null, together with Sec-Fetch-Site: none, which it sends for
+    // no request a page makes.
+    $startedByNoSite = trim((string)($_SERVER['HTTP_ORIGIN'] ?? '')) === 'null'
+        && strtolower(trim((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? ''))) === 'none';
+    if (!$startedByNoSite && !bms_request_origin_is_same_site_or_absent()) {
         bms_abort_request('Invalid share request origin.', 403);
     }
 

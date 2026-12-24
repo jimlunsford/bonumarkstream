@@ -17,6 +17,7 @@ require_once __DIR__ . '/publication.php';
 require_once __DIR__ . '/activitypub.php';
 require_once __DIR__ . '/stream-order.php';
 require_once __DIR__ . '/stream-sort-key.php';
+require_once __DIR__ . '/sitemap-edition.php';
 
 function bms_table_prefix(): string
 {
@@ -179,8 +180,12 @@ function bms_database_name_input_error(string $name): string
 function bms_db(): PDO
 {
     static $pdo = null;
+    static $refused = null;
     if ($pdo instanceof PDO) {
         return $pdo;
+    }
+    if ($refused !== null) {
+        throw $refused;
     }
 
     $db = bms_db_config();
@@ -192,11 +197,20 @@ function bms_db(): PDO
     $pass = (string)($db['password'] ?? '');
 
     $dsn = bms_db_dsn($db);
-    $pdo = new PDO($dsn, $user, $pass, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES => false,
-    ]);
+    try {
+        $pdo = new PDO($dsn, $user, $pass, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]);
+    } catch (PDOException $e) {
+        // A public page tries once (bms_answer_public_route()): a server that
+        // doesn't answer can take a minute to say so each time.
+        if (is_array($GLOBALS['bms_public_route'] ?? null)) {
+            $refused = $e;
+        }
+        throw $e;
+    }
 
     // All persisted system timestamps are canonical UTC. This removes any
     // dependence on the MySQL/MariaDB server's own session timezone for NOW().

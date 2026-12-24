@@ -75,7 +75,7 @@ function bms_media_usage_references(array $media, int $limit = 20): array
                 $status = match ((string)($row['status'] ?? 'draft')) {
                     'published' => 'Published', 'scheduled' => 'Scheduled', 'trash' => 'Trashed', default => 'Draft',
                 };
-                $slug = (string)($row['slug'] ?? '');
+                $slug = bms_slug_before_trash((string)($row['slug'] ?? ''));
                 $path = $slug !== ''
                     ? (($postType === 'Page') ? bms_url_path('pages/' . $slug . '/') : bms_url_path('stream/' . $slug . '/'))
                     : 'database record #' . (int)($row['id'] ?? 0);

@@ -69,7 +69,7 @@ function bms_account_recent_comments(int $userId, int $limit = 10): array
             if (!is_array($row)) {
                 continue;
             }
-            $slug = bms_slugify((string)($row['resolved_post_slug'] ?? $row['post_slug'] ?? ''));
+            $slug = bms_slugify(bms_slug_before_trash((string)($row['resolved_post_slug'] ?? $row['post_slug'] ?? '')));
             $body = trim((string)($row['body'] ?? ''));
             $items[] = [
                 'id' => (int)($row['id'] ?? 0),

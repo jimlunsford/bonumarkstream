@@ -77,42 +77,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ];
 
     try {
-        $updated = bms_stored_content_page_with($page, $changes, 'stream',
-            static fn(array $fields): array => bms_stream_prepare_metadata_fields($fields, (string)($page['body'] ?? ''), (string)($page['slug'] ?? '')));
-        $updated['post_id'] = (int)($page['post_id'] ?? $page['id'] ?? 0);
-        $updated['id'] = $updated['post_id'];
-        $newFilename = $updated['slug'] . '.md';
-        $oldSlug = bms_slugify((string)($page['slug'] ?? pathinfo($file, PATHINFO_FILENAME)));
-        $newSlug = bms_slugify((string)($updated['slug'] ?? pathinfo($newFilename, PATHINFO_FILENAME)));
+        // The fields go over the post as its held row has it, so what
+        // another action changed since it was read, such as its text, stays.
+        bms_change_held_post($page, static function (array $page) use ($changes, $file, $type, $postId, $targetStatus, $targetSection, $originalAuthorId, $scheduledAtUtc): void {
+            $updated = bms_stored_content_page_with($page, $changes, 'stream',
+                static fn(array $fields): array => bms_stream_prepare_metadata_fields($fields, (string)($page['body'] ?? ''), (string)($page['slug'] ?? '')));
+            $updated['post_id'] = (int)($page['post_id'] ?? $page['id'] ?? 0);
+            $updated['id'] = $updated['post_id'];
+            $newFilename = $updated['slug'] . '.md';
+            $oldSlug = bms_slugify((string)($page['slug'] ?? pathinfo($file, PATHINFO_FILENAME)));
+            $newSlug = bms_slugify((string)($updated['slug'] ?? pathinfo($newFilename, PATHINFO_FILENAME)));
 
-        if ($newSlug !== $oldSlug && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'stream')) {
-            throw new RuntimeException('Another stream post already uses this slug in the target status.');
-        }
+            if ($newSlug !== $oldSlug && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'stream')) {
+                throw new RuntimeException('Another stream post already uses this slug in the target status.');
+            }
 
-        if ($newSlug !== $oldSlug) {
-            foreach (['draft', 'published', 'scheduled'] as $conflictStatus) {
-                if ($conflictStatus !== $targetStatus && bms_find_database_content_by_slug_status($newSlug, $conflictStatus, 'stream')) {
-                    throw new RuntimeException('Another stream post already uses this slug.');
+            if ($newSlug !== $oldSlug) {
+                foreach (['draft', 'published', 'scheduled'] as $conflictStatus) {
+                    if ($conflictStatus !== $targetStatus && bms_find_database_content_by_slug_status($newSlug, $conflictStatus, 'stream')) {
+                        throw new RuntimeException('Another stream post already uses this slug.');
+                    }
                 }
             }
-        }
 
-        // Publishing under a scheduled post's slug, or scheduling under a
-        // published post's, is refused with a message that names that post.
-        $holder = $targetStatus !== $type ? bms_stream_slug_blocker($newSlug, $targetStatus, $postId) : null;
-        if ($holder !== null) {
-            throw new RuntimeException(bms_stream_slug_blocker_message($holder));
-        }
+            // Publishing under a scheduled post's slug, or scheduling under a
+            // published post's, is refused with a message that names that post.
+            $holder = $targetStatus !== $type ? bms_stream_slug_blocker($newSlug, $targetStatus, $postId) : null;
+            if ($holder !== null) {
+                throw new RuntimeException(bms_stream_slug_blocker_message($holder));
+            }
 
-        if ($type === 'published') {
-            bms_record_revision_from_page($page, 'published', $file, $originalAuthorId);
-        }
+            if ($type === 'published') {
+                bms_record_revision_from_page($page, 'published', $file, $originalAuthorId);
+            }
 
-        if ($targetStatus === 'scheduled') {
-            bms_schedule_post_page($updated, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc);
-        } else {
-            bms_sync_stream_metadata($updated, $targetSection, $newFilename, $originalAuthorId);
-        }
+            if ($targetStatus === 'scheduled') {
+                bms_schedule_post_page($updated, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc);
+            } else {
+                bms_sync_stream_metadata($updated, $targetSection, $newFilename, $originalAuthorId);
+            }
+        });
         if ($targetStatus === 'published') {
             bms_flash('Quick edit saved. The live stream post is current through dynamic rendering.', 'success');
             bms_redirect($quickEditUrl);

@@ -214,6 +214,12 @@ function bms_sync_page_metadata(array $page, string $section, string $filename, 
     bms_sync_post_metadata($page, $section, $filename, $authorId, 'page');
 }
 
+/**
+ * Give the post with $postId its category and tags. A save comes here after
+ * bms_stream_sort_key_refresh(), which holds the sitemap edition's row until
+ * the save is stored: two saves at once then add their terms one after the
+ * other, and neither waits for a term while the other waits for one of its.
+ */
 function bms_sync_post_terms(int $postId, array $page): void
 {
     $pdo = bms_db();
@@ -242,6 +248,7 @@ function bms_sync_post_terms(int $postId, array $page): void
     }
 }
 
+/** The id of the category or tag $name, added when there is none with its slug yet. */
 function bms_get_or_create_term(string $type, string $name): int
 {
     $pdo = bms_db();
@@ -258,7 +265,9 @@ function bms_get_or_create_term(string $type, string $name): int
         throw new RuntimeException('The term lookup did not complete.');
     }
 
-    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('terms') . ' (term_type, name, slug, created_at, updated_at) VALUES (:term_type, :name, :slug, NOW(), NOW())');
+    // A save at the same moment can have added it since: this transaction's
+    // lookup doesn't see that one, and the insert answers with its id.
+    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('terms') . ' (term_type, name, slug, created_at, updated_at) VALUES (:term_type, :name, :slug, NOW(), NOW()) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)');
     if ($stmt === false || !$stmt->execute(['term_type' => $type, 'name' => $name, 'slug' => $slug]) || ($id = (int)$pdo->lastInsertId()) < 1) {
         throw new RuntimeException('The term could not be created.');
     }
@@ -273,4 +282,5 @@ function bms_delete_post_metadata_by_id(int $postId): void
     }
     bms_db()->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => $postId]);
     bms_db()->prepare('DELETE FROM ' . bms_table('posts') . ' WHERE id = :id')->execute(['id' => $postId]);
+    bms_sitemap_changed();
 }

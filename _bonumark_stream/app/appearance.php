@@ -760,8 +760,10 @@ function bms_render_public_header(string $context = 'page', ?int $streamPostCoun
     $taglineHtml = bms_sanitize_site_identity_html($taglineRaw);
     $homeUrlRaw = bms_url_path();
     $previewMode = bms_public_preview_mode();
-    $count = $previewMode ? 0 : bms_stream_published_count($streamPostCount);
-    $countLabelRaw = $previewMode ? '' : bms_stream_count_label($count);
+    // A page shown because something couldn't be read names no number of posts.
+    $showCount = !$previewMode && $context !== 'unavailable';
+    $count = $showCount ? bms_stream_published_count($streamPostCount) : 0;
+    $countLabelRaw = $showCount ? bms_stream_count_label($count) : '';
     $staticExport = function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering();
     $includeAccountNavigation = !$staticExport;
     $navHtml = $previewMode ? '' : bms_render_public_navigation_list('site-nav stream-site-nav', 'site-primary-nav', $currentPath, $includeAccountNavigation);
@@ -779,7 +781,7 @@ function bms_render_public_header(string $context = 'page', ?int $streamPostCoun
         'home_url' => $homeUrlRaw,
         'count' => $count,
         'count_label' => $countLabelRaw,
-        'show_count_chip' => !$previewMode,
+        'show_count_chip' => $showCount,
         'show_public_menu' => !$previewMode,
         'navigation_html' => $previewMode ? '' : $navHtml,
         'navigation_current_path' => $previewMode ? null : $currentPath,

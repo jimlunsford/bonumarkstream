@@ -65,14 +65,19 @@ try {
         bms_stream_quick_edit_json(['ok' => false, 'message' => 'A Stream Post cannot be completely empty.'], 422);
     }
 
-    if ($body !== trim((string)($page['body'] ?? ''))) {
-        $authorId = bms_content_author_id_for_file('published', $file);
-        if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
-            $authorId = (int)$page['author_id'];
+    // The edit goes over the post as its held row has it: one that another
+    // action changed after the page loaded, or moved out of the Stream, is
+    // not written.
+    $page = bms_change_held_post($page, static function (array $held) use ($body, $expectedHash, $file): array {
+        if ($expectedHash !== '' && !hash_equals(hash('sha256', (string)$held['raw']), $expectedHash)) {
+            throw new BmsStreamPostChanged('This post changed after the page loaded. Reload the stream before saving your edit.');
         }
-        bms_record_revision_from_page($page, 'published', $file, $authorId);
-        $page = bms_update_stream_post_body($page, $body);
-    }
+        if ($body === trim((string)$held['body'])) {
+            return $held;
+        }
+        bms_record_revision_from_page($held, 'published', $file, (int)$held['author_id'] > 0 ? (int)$held['author_id'] : null);
+        return bms_update_stream_post_body($held, $body);
+    });
 
     $newHash = hash('sha256', (string)($page['raw'] ?? bms_database_content_raw($page)));
     bms_stream_quick_edit_json([
@@ -84,5 +89,5 @@ try {
     ]);
 } catch (Throwable $e) {
     bms_log_admin_exception('stream-quick-edit', $e);
-    bms_stream_quick_edit_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'Quick edit could not be saved. Please try again.')], 500);
+    bms_stream_quick_edit_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'Quick edit could not be saved. Please try again.')], $e instanceof BmsStreamPostChanged ? 409 : 500);
 }

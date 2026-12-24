@@ -22,7 +22,7 @@ function bms_run_public_scheduled_posts_check(string $context): void
  * patterns of internal detail below. Anything else gets the general notice;
  * the error log keeps the detail.
  */
-function bms_public_safe_exception_notice(Throwable $e, string $fallback = 'The request could not be completed. Try again or contact the site admin.'): string
+function bms_public_safe_exception_notice(Throwable $e, string $fallback = BMS_PUBLIC_FAILURE_NOTICE): string
 {
     $message = bms_bonumark_exception_message($e);
     if ($message === '') {
@@ -349,21 +349,8 @@ function bms_handle_profile_route(): void
     }
     bms_run_public_scheduled_posts_check('profile');
 
-    // A profile that cannot be read, as when the database fails, gets the
-    // notice the other public routes show; the error log keeps the detail.
-    try {
-        $user = bms_profile_route_user();
-        $html = bms_profile_page_html($user);
-    } catch (Throwable $e) {
-        http_response_code(500);
-        echo bms_render_public_theme_template('empty', [
-            'context' => 'profile',
-            'title' => 'This profile could not be shown.',
-            'message' => bms_public_safe_exception_notice($e),
-        ]);
-        return;
-    }
-
+    $user = bms_profile_route_user();
+    $html = bms_profile_page_html($user);
     if (!$user) {
         http_response_code(404);
     }
@@ -564,16 +551,31 @@ function bms_handle_sitemap_route(): void
     if ($pageParameter !== null) {
         $page = is_string($pageParameter) && preg_match('/^[1-9][0-9]{0,8}$/D', $pageParameter) === 1 ? (int)$pageParameter : -1;
     }
-    $plan = $page < 0 ? ['kind' => 'missing'] : bms_sitemap_plan($page);
-    if ($plan['kind'] === 'missing') {
-        http_response_code(404);
+    $document = $page < 0 ? ['status' => 404] : bms_sitemap_document($page);
+    if ($document['status'] !== 200) {
+        http_response_code($document['status']);
         header('Content-Type: text/plain; charset=UTF-8');
-        echo 'Sitemap not found.';
+        if ($document['status'] === 404) {
+            echo 'Sitemap not found.';
+            return;
+        }
+        // Another request is still making it, or this network has had too
+        // many made.
+        header('Retry-After: ' . $document['retry_after']);
+        bms_send_session_no_cache_headers();
+        echo 'The sitemap is not ready. Try again in a moment.';
         return;
     }
     header('Content-Type: application/xml; charset=UTF-8');
     bms_send_public_cache_headers();
-    bms_send_xml_sitemap($plan);
+    if (isset($document['file'])) {
+        // A finished file goes out as it is read, not held back in memory.
+        if (bms_finish_public_route()) {
+            fpassthru($document['file']);
+        }
+        return;
+    }
+    echo $document['text'];
 }
 
 function bms_handle_sitemap_xsl_route(): void

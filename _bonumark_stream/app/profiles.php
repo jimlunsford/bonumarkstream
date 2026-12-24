@@ -225,6 +225,8 @@ function bms_profile_identity_for_user(int $userId, ?array $user = null): array
     } catch (Throwable $e) {
         // Upgraded installs that have not run the new migration yet should keep
         // rendering the legacy profile instead of failing the public request.
+        // Any other failure is the page's (bms_answer_public_route()).
+        bms_public_route_keeps_failure($e);
     }
 
     if (!$identity['links'] && is_array($user)) {
@@ -359,6 +361,7 @@ function bms_update_current_user_identity(
             'profile_visibility' => $profileVisibility,
             'id' => $currentId,
         ]);
+        bms_sitemap_profile_changed();
 
         $existingIdentity = bms_profile_identity_for_user($currentId, $current);
         bms_profile_identity_save($currentId, array_replace($existingIdentity, [

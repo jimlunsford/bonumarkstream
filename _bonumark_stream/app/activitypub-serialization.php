@@ -136,7 +136,9 @@ function bms_activitypub_profile_media_url(string $value, ?string $baseUrl = nul
         return '';
     }
     if (preg_match('#^https?://#i', $value) === 1) {
-        return filter_var($value, FILTER_VALIDATE_URL) ? $value : '';
+        // One of this site stored with http, before its address said https,
+        // is given with https.
+        return filter_var($value, FILTER_VALIDATE_URL) ? bms_site_address_over_https($value) : '';
     }
     $value = ltrim($value, '/');
     if (!str_starts_with($value, 'media/') || preg_match('#(^|/)\.\.(/|$)#', $value) === 1) {

@@ -239,7 +239,9 @@ function bms_page_trash_label(string $originalStatus): string
  * Move a Page to Trash (Work 66D): its Trash copy, with its text, is written
  * and its row and terms removed in one transaction, so either the Page is in
  * Trash or nothing changed. $originalStatus is published or draft, the
- * status the Page was shown in; a Page that changed since is not moved.
+ * status the Page was shown in; a Page that has left it since is not moved.
+ * The copy is made from the Page's held row, so an edit saved after $page
+ * was read is in it.
  */
 function bms_move_page_to_trash(array $page, string $originalStatus, string $originalFilename, string $trashFilename): void
 {
@@ -250,13 +252,13 @@ function bms_move_page_to_trash(array $page, string $originalStatus, string $ori
     $pdo = bms_db();
     $pdo->beginTransaction();
     try {
-        $current = $pdo->prepare('SELECT status FROM ' . bms_table('posts') . " WHERE id = :id AND post_type = 'page' FOR UPDATE");
+        $current = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . " WHERE id = :id AND post_type = 'page' FOR UPDATE");
         $current->execute(['id' => $postId]);
-        $status = $current->fetchColumn();
-        if ($status === false || (string)$status !== ($originalStatus === 'published' ? 'published' : 'draft')) {
-            throw new RuntimeException('The Page changed before it could be moved to Trash.');
+        $row = $current->fetch();
+        if (!is_array($row) || (string)$row['status'] !== ($originalStatus === 'published' ? 'published' : 'draft')) {
+            throw new RuntimeException('The Page changed before it could be moved to Trash. Check it, then try again.');
         }
-        bms_record_trashed_page($page, $originalStatus, $originalFilename, $trashFilename, '');
+        bms_record_trashed_page(bms_database_row_to_content_page($row), $originalStatus, $originalFilename, $trashFilename, '');
         bms_delete_post_metadata_by_id($postId);
         $pdo->commit();
     } catch (Throwable $e) {

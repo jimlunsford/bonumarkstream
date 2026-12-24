@@ -675,6 +675,23 @@ body.bonumark-admin.admin-screen-settings .settings-general-form {
   gap: 24px;
 }
 
+/* General's notice while the site's address says http and Admin is open over HTTPS. */
+body.bonumark-admin.admin-screen-settings .settings-site-https {
+  margin: 0 0 32px;
+  overflow-wrap: anywhere;
+}
+
+body.bonumark-admin.admin-screen-settings .settings-site-https ul {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding-left: 20px;
+}
+
+body.bonumark-admin.admin-screen-settings .settings-site-https > :last-child {
+  margin-bottom: 0;
+}
+
 body.bonumark-admin.admin-screen-settings .settings-general-field {
   min-width: 0;
 }

@@ -133,8 +133,9 @@ bts_expect($count('posts') === $posts && !str_contains($html, 'Select stream pos
 
 // Content: unpublishing a published Page whose slug a draft Page uses, and
 // publishing and unpublishing a Stream Post whose slug a post of the other
-// status uses. A refused Stream unpublish still keeps the published post as
-// a revision, as it always has; a refused Page unpublish keeps none.
+// status uses. A refused unpublish keeps no revision, of a Page or, since
+// Work 76, of a Stream Post: the revision is stored with the move or not at
+// all.
 $pdo->exec("UPDATE `{$prefix}posts` SET slug = 'refused-live', markdown_path = 'content/pages/published/refused-live.md' WHERE slug = 'refused-draft' AND post_type = 'page' AND status = 'published'");
 $pdo->exec("UPDATE `{$prefix}posts` SET slug = 'refused-live', markdown_path = 'content/pages/drafts/refused-live.md' WHERE slug = 'refused-draft' AND post_type = 'page' AND status = 'draft'");
 $before = $pageRows();
@@ -153,7 +154,7 @@ $refused($get('/admin/content.php?status=draft')['body'], 'A published stream po
 bts_expect($response['status'] === 302 && $pageRows() === $before && $count('revisions') === $revisions, 'Publish: neither post changed');
 $response = $post('/admin/unpublish.php', ['file' => 'refused-post.md']);
 $refused($get('/admin/content.php?status=published')['body'], 'A draft with this slug already exists. Delete or rename the draft first.', 'The public stream post was removed.', 'Unpublish');
-bts_expect($response['status'] === 302 && $pageRows() === $before && $count('revisions') === $revisions + 1, 'Unpublish: neither post changed, and the published post was kept as a revision');
+bts_expect($response['status'] === 302 && $pageRows() === $before && $count('revisions') === $revisions, 'Unpublish: neither post changed and no revision was kept');
 
 // Uploads: a file type Bonumark does not accept, through Upload Media
 // and through the editor's Media picker.

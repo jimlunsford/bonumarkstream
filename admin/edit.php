@@ -113,8 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_flash('Confirm the live URL change before saving this published Stream Post.', 'warning');
                 bms_redirect($editUrl);
             }
-            bms_record_revision_from_page($page, 'published', $file, $originalAuthorId);
-            bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId);
+            $page = bms_editor_save_held_post($page, 'published', static fn() => bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId));
             $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
             bms_clear_submitted_autosave($file);
@@ -125,15 +124,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect($editUrl);
         }
         if ($targetStatus === 'scheduled') {
-            bms_record_revision_from_page($page, 'draft', $file, $originalAuthorId);
-            bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc);
+            bms_editor_save_held_post($page, 'draft', static fn() => bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc));
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
             bms_clear_submitted_autosave($file);
             bms_flash('Scheduled “' . $updatedPage['title'] . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
             bms_redirect($editUrl);
         }
-        bms_record_revision_from_page($page, 'draft', $file, $originalAuthorId);
-        bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId);
+        $page = bms_editor_save_held_post($page, 'draft', static fn() => bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId));
         $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         bms_clear_submitted_autosave($file);

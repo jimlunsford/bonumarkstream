@@ -16,7 +16,8 @@
  * them for a day. An import preview expires after an hour without use, a
  * pending upgrade is installed or canceled within a visit, and an export in
  * steps is abandoned after an hour without a step, so nothing that old is
- * still in use. Preview files that earlier versions wrote are never used
+ * still in use. A finished sitemap is kept for five minutes, and one that
+ * nobody has asked for since is removed too. Preview files that earlier versions wrote are never used
  * again, and neither are the rate limit files earlier versions kept in tmp/:
  * rate limits now share one database table (see throttle.php), so those are
  * removed whatever their age. While an upgrade waits for recovery, its
@@ -36,15 +37,15 @@ function bms_temporary_files_max_age(): int
 }
 
 /**
- * Remove abandoned import previews, upgrade packages, export leftovers, and
- * the rate limit files of earlier versions.
+ * Remove abandoned import previews, upgrade packages, export leftovers, old
+ * kept sitemaps, and the rate limit files of earlier versions.
  *
- * @return array{import_previews:int,import_files:int,upgrade_files:int,export_files:int,rate_limit_files:int}
+ * @return array{import_previews:int,import_files:int,upgrade_files:int,export_files:int,sitemap_files:int,rate_limit_files:int}
  */
 function bms_sweep_stale_temporary_files(?int $now = null): array
 {
     $cutoff = ($now ?? time()) - bms_temporary_files_max_age();
-    $removed = ['import_previews' => 0, 'import_files' => 0, 'upgrade_files' => 0, 'export_files' => 0, 'rate_limit_files' => 0];
+    $removed = ['import_previews' => 0, 'import_files' => 0, 'upgrade_files' => 0, 'export_files' => 0, 'sitemap_files' => 0, 'rate_limit_files' => 0];
 
     // Import previews in the database, then the preview files earlier
     // versions wrote, then the staged files no remaining preview uses.
@@ -110,6 +111,12 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
         }
     }
 
+    foreach (bms_temporary_files_entries(bms_sitemap_kept_folder(), BMS_SITEMAP_KEPT_FILE) as $path) {
+        if (bms_temporary_files_last_change($path) < $cutoff && @unlink($path)) {
+            $removed['sitemap_files']++;
+        }
+    }
+
     // The sign-in, registration and mobile share rate limit files earlier
     // versions kept. Nothing reads them any more.
     foreach (bms_temporary_files_entries(bms_root_path('tmp'), '/^(?:login-attempts|registration-attempts|share-target-rate-limits)\.json$/') as $path) {
@@ -127,12 +134,15 @@ function bms_temporary_files_sweep_message(array $removed): string
     $total = array_sum(array_map('intval', $removed));
     return $total === 0
         ? 'No abandoned temporary files were found.'
-        : 'Removed ' . $total . ' abandoned temporary item' . ($total === 1 ? '' : 's') . ': import previews and staged files, upgrade packages, and unfinished exports older than a day, and the rate limit files of earlier versions.';
+        : 'Removed ' . $total . ' abandoned temporary item' . ($total === 1 ? '' : 's') . ': import previews and staged files, upgrade packages, unfinished exports and kept sitemaps older than a day, and the rate limit files of earlier versions.';
 }
 
 /**
  * The entries of $directory whose names match $pattern. Symbolic links are
- * left out, so nothing outside the folder is ever reached.
+ * left out, so nothing outside the folder is ever reached. A folder this
+ * process may not read has none: where the server's cron runs as another
+ * user than the web server's PHP, the kept sitemaps' folder is private to
+ * the web server's.
  *
  * @return list<string>
  */
@@ -142,7 +152,7 @@ function bms_temporary_files_entries(string $directory, string $pattern): array
         return [];
     }
     $entries = [];
-    foreach (scandir($directory) ?: [] as $name) {
+    foreach (@scandir($directory) ?: [] as $name) {
         $path = $directory . '/' . $name;
         if ($name !== '.' && $name !== '..' && preg_match($pattern, $name) === 1 && !is_link($path)) {
             $entries[] = $path;

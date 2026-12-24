@@ -1081,7 +1081,7 @@ function bms_export_write_static_sitemap(string $path): void
     if ($output === false) {
         throw new RuntimeException('Could not write the static sitemap.');
     }
-    $plan = bms_sitemap_plan(0);
+    $plan = bms_sitemap_plan();
     if ($plan['kind'] !== 'legacy') {
         $plan = ['kind' => 'urlset', 'from' => 0, 'to' => null] + $plan;
     }

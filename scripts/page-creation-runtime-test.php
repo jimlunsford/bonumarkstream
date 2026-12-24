@@ -66,8 +66,9 @@ $snapshot = static function () use ($pdo, $prefix): array {
     foreach (['posts', 'trash', 'terms', 'post_terms', 'revisions', 'settings', 'media'] as $table) {
         // The scheduled-task check runs on the owner's Admin page loads, at
         // most once every 30 seconds, and records its own run in these five
-        // settings. Every other setting must stay as it was.
-        $where = $table === 'settings' ? " WHERE setting_key NOT IN ('scheduled_tasks_last_run_at', 'scheduled_tasks_last_source', 'scheduled_tasks_last_status', 'scheduled_tasks_last_message', 'scheduled_posts_last_due_check')" : '';
+        // settings, and each write to a post stores a new sitemap_edition.
+        // Every other setting must stay as it was.
+        $where = $table === 'settings' ? " WHERE setting_key NOT IN ('scheduled_tasks_last_run_at', 'scheduled_tasks_last_source', 'scheduled_tasks_last_status', 'scheduled_tasks_last_message', 'scheduled_posts_last_due_check', 'sitemap_edition')" : '';
         $rows = array_map('serialize', $pdo->query("SELECT * FROM `{$prefix}{$table}`" . $where)->fetchAll());
         sort($rows); $out[$table] = $rows;
     }
@@ -291,7 +292,7 @@ if (!$negative) {
         }
         bts_expect($visible($a['slug']) === 1 && $visible($b['slug']) === 1, "$suffix: both independent shared-term Pages ultimately commit");
         // Term lookup sees absence; another connection creates it before our
-        // INSERT. Keep the existing unique-key race behavior, prove rollback/retry.
+        // INSERT, which then uses that one (Work 76).
         $slug = 'shared-new-' . $suffix;
         $a = array_replace($makePage($slug . '-a','draft'), ['category' => $slug, 'tags' => ['Existing tag']]);
         $before = $snapshot();
@@ -300,13 +301,12 @@ if (!$negative) {
             $statement->execute([$slug,$slug]);
             bts_expect((int)$observer->lastInsertId() > 0, 'Separate connection commits shared new term between lookup and insert');
         };
-        $error = null;
-        try { bms_insert_new_page($a, 'pages/drafts', $a['slug'] . '.md',1); } catch (Throwable $e) { $error = $e; }
-        bts_expect($error instanceof PDOException && $error->getCode() === '23000' && !$pdo->inTransaction() && $visible($a['slug']) === 0, "$suffix: shared-term race fails recoverably without partial losing Page");
+        $id = bms_insert_new_page($a, 'pages/drafts', $a['slug'] . '.md',1);
+        bts_expect(BmsPageCreationTestPDO::$beforeTermInsert === null && !$pdo->inTransaction() && $visible($a['slug']) === 1, "$suffix: a Page whose new category another connection adds first is created");
         $after = $snapshot(); foreach ($before as $table => $rows) { bts_expect(array_diff($rows,$after[$table]) === [], "$suffix: shared-term race preserves original $table rows"); }
-        bts_expect(count($after['terms']) === count($before['terms']) + 1 && $after['posts'] === $before['posts'] && $after['post_terms'] === $before['post_terms'], "$suffix: only the independently committed winning term survives");
-        bms_insert_new_page($a, 'pages/drafts', $a['slug'] . '.md',1);
-        bts_expect($visible($a['slug']) === 1, "$suffix: shared-term loser retries using winning term");
+        $primary = $observer->prepare("SELECT t.slug FROM `{$prefix}post_terms` pt INNER JOIN `{$prefix}terms` t ON t.id = pt.term_id WHERE pt.post_id = ? AND pt.is_primary = 1");
+        $primary->execute([$id]);
+        bts_expect(count($after['terms']) === count($before['terms']) + 1 && $primary->fetchAll(PDO::FETCH_COLUMN) === [$slug], "$suffix: the Page has the category the other connection added, and there is one of it");
     }
     $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     foreach (['draft','published'] as $status) { bms_insert_new_page($makePage('cross-status-contract',$status), $status === 'draft' ? 'pages/drafts' : 'pages/published', 'cross-status-contract.md',1); }

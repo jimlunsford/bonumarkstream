@@ -315,3 +315,21 @@ function bms_slugify(string $text): string
     $text = bms_slug_text($text);
     return $text !== '' ? $text : 'untitled-' . date('Ymd-His');
 }
+
+/**
+ * The slug the row of the Stream Post with the id $postId holds in Trash:
+ * its own with a mark after it that no slug can hold, and the id. So the
+ * post leaves its address to others, and two posts in Trash can have had the
+ * same one. Its Trash record keeps the real slug, which Restore gives back.
+ */
+function bms_slug_in_trash(string $slug, int $postId): string
+{
+    $mark = '~trash~' . $postId;
+    return substr(bms_slug_before_trash($slug), 0, 190 - strlen($mark)) . $mark;
+}
+
+/** The slug of a post's row without the mark bms_slug_in_trash() gives it. */
+function bms_slug_before_trash(string $slug): string
+{
+    return (string)preg_replace('/~trash~[0-9]+$/D', '', $slug);
+}

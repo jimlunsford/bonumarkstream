@@ -377,6 +377,36 @@ function bms_mail_build_full_message(array $message, bool $includeBccHeader = fa
 }
 
 /**
+ * The full address of a page of this site for an email, such as an account
+ * link that holds a one-time token. It says https when the site's address
+ * does and, while that still says http, once the owner has used Admin over
+ * HTTPS at its host (bms_record_site_https_for_owner()), whatever scheme the
+ * request that sends the email used. Nothing in it comes from the request.
+ *
+ * An http address is checked against the database itself, past the
+ * fallbacks bms_setting() has: config.php can still hold the http address
+ * of a site whose address says https, so a database error stops the email,
+ * and never sends an http link in its place.
+ */
+function bms_mailed_site_url(string $path): string
+{
+    $url = bms_site_url($path);
+    if (preg_match('#^http://#i', $url) !== 1) {
+        return $url;
+    }
+    $pdo = bms_db();
+    $prefix = bms_table_prefix();
+    $address = bms_database_setting_value($pdo, $prefix, 'base_url');
+    if ($address === '') {
+        $address = (string)(bms_config()['base_url'] ?? '');
+    }
+    $host = bms_portless_address_host($address, 'http');
+    $https = preg_match('#^https://#i', $address) === 1
+        || ($host !== '' && bms_database_setting_value($pdo, $prefix, BMS_SITE_HTTPS_HOST_SETTING) === $host);
+    return $https ? 'https' . substr($url, 4) : $url;
+}
+
+/**
  * The opening of a mail to an account's address: "Hi," and a blank line,
  * without the account's name. Whoever typed the address chose the name,
  * and an account that registered while email verification was off has an

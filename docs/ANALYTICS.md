@@ -9,11 +9,15 @@ Analytics is disabled by default on new installs and upgrades. An administrator 
 - Aggregate page views
 - Page views by day
 - Top Stream posts and pages
-- Top entry-page paths
+- Top addresses: the public paths with the most views, of any kind
 - Referrer domains only, such as `google.com`, `x.com`, `facebook.com`, or `Direct`
 - Broad device categories: desktop, mobile, tablet, or other
 - Broad browser families: Chrome, Safari, Firefox, Edge, or Other
 - Sanitized `utm_source`, `utm_medium`, and `utm_campaign` totals
+
+**Pages Reached** is how many different public addresses were viewed in the range, and **Referrer Domains** how many different domains visitors came from, without `Direct`. The site's own address, which is the referrer when a visitor goes from one of its pages to another, is left out of the count and the list. The stored rows and the CSV keep it.
+
+An Android device whose browser does not call itself mobile counts as a tablet, and Edge counts as Edge on a phone too. A view is sorted when it is recorded, so views an earlier version recorded keep the category they were given.
 
 A page reload counts as a page view. Bonumark Stream intentionally does not estimate unique visitors, returning visitors, sessions, or time spent on a page.
 

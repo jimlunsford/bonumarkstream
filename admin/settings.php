@@ -7,6 +7,23 @@ bms_require_capability('manage_settings');
 $timezones = DateTimeZone::listIdentifiers();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
+    // Change the site's address from http to https: the form below, shown
+    // while this page is open over HTTPS and the address says http.
+    if (bms_request_text($_POST, 'action') === 'use_https') {
+        try {
+            if (bms_site_https_state() === 'ready') {
+                bms_check_current_password(bms_current_user(), bms_request_text($_POST, 'current_password'), 'Enter your current password to change the site\'s address. Nothing was changed.');
+            }
+            $address = bms_use_https_site_address();
+            bms_flash('The site\'s address is now ' . $address . '.', 'success');
+        } catch (Throwable $e) {
+            if (bms_bonumark_exception_message($e) === '') {
+                bms_log_admin_exception('settings', $e);
+            }
+            bms_admin_flash_exception($e, 'Could not change the site\'s address. Please try again.');
+        }
+        bms_redirect(bms_admin_url('settings.php'));
+    }
     $siteName = trim((string)($_POST['site_name'] ?? 'Bonumark Stream'));
     $tagline = bms_sanitize_site_identity_html((string)($_POST['site_tagline'] ?? ''));
     $timezone = (string)($_POST['timezone'] ?? 'UTC');
@@ -56,10 +73,43 @@ $timezone = (string)bms_setting_or_config('timezone');
 $adminEmail = (string)bms_setting_or_config('site_admin_email', (string)(bms_current_user()['email'] ?? ''));
 $baseUrl = (string)bms_setting_or_config('base_url');
 $basePath = (string)bms_setting_or_config('base_path');
+$httpsState = bms_site_https_state();
+$httpsUrl = $httpsState === 'ready' ? 'https' . substr($baseUrl, 4) : '';
 
 bms_admin_header('General settings');
 ?>
 <div class="settings-general">
+  <?php if ($httpsState === 'ready'): ?>
+  <section class="panel settings-attention-panel is-warning settings-site-https" aria-labelledby="site-https-heading">
+    <p class="eyebrow">Site address</p>
+    <h2 id="site-https-heading">The site's address still says http.</h2>
+    <p>This page is open over HTTPS, and the site's address is <strong><?= htmlspecialchars($baseUrl, ENT_QUOTES, 'UTF-8') ?></strong>. Links the site emails, such as password resets, already say https. Its public addresses say http until you change the address to <strong><?= htmlspecialchars($httpsUrl, ENT_QUOTES, 'UTF-8') ?></strong>.</p>
+    <p>When you do:</p>
+    <ul>
+      <li>Canonical and share addresses, the feeds, the sitemap and robots.txt change to https.</li>
+      <li>Feed readers may show existing posts as new once, because the feeds use a post's full address as its ID.</li>
+      <li>ActivityPub, which needs an https address, can be turned on after.</li>
+    </ul>
+    <p>Nothing else about the address changes.</p>
+    <form method="post" class="settings-general-form">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="action" value="use_https">
+      <div class="settings-general-field">
+        <label for="site_https_current_password">Your current password</label>
+        <input type="password" id="site_https_current_password" name="current_password" autocomplete="current-password" required>
+      </div>
+      <div class="settings-general-actions">
+        <button type="submit">Change the address to https</button>
+      </div>
+    </form>
+  </section>
+  <?php elseif ($httpsState !== ''): ?>
+  <section class="panel settings-attention-panel is-warning settings-site-https" aria-labelledby="site-https-heading">
+    <p class="eyebrow">Site address</p>
+    <h2 id="site-https-heading">The site's address still says http.</h2>
+    <p><?= htmlspecialchars(bms_site_https_notice(), ENT_QUOTES, 'UTF-8') ?></p>
+  </section>
+  <?php endif; ?>
   <form method="post" class="settings-general-form">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <div class="settings-general-field">

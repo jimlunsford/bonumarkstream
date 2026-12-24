@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-19.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-24.
 
 ## How To Use This File
 
@@ -22,20 +22,28 @@ Other records:
 
 ## Current State
 
-As of 2026-12-20:
+As of 2026-12-24:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.11 (`7e065e4`), a development build, delivered 2026-12-20. Not a public release. It packages Works 71 to 75.
 - **`main`:** `VERSION` reads 0.8.11.
 - **Next build number:** 0.8.12.
-- **Active Work:** none. v0.8.11 is built and delivered. The first area, Accounts and Sessions, is done: reviewed, fixed in Works 71 to 75, and checked again until it came back clean. Next: the second area, Public Pages, Feeds and Search. A public release is the owner's call.
+- **Active Work:** none. The first area, Accounts and Sessions, is done. The second area, Public Pages, Feeds and Search, is reviewed, and Work 76 made its first fixes. Next: two more Works of fixes, then that area is checked again, by a fresh review, until it comes back clean. When to build 0.8.12, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
-**Version:** 0.8.11, delivered as a development build on 2026-12-20 (see [`BUILDS.json`](../../BUILDS.json)). Whether it becomes a public release is the owner's decision.
+**Version:** 0.8.12, not built yet. When to build it is the owner's call. v0.8.11 was delivered as a development build on 2026-12-20 (see [`BUILDS.json`](../../BUILDS.json)); whether a build becomes a public release is the owner's decision.
 
-**Scope:** Works 71 to 75, merged since v0.8.10 (see Done Since v0.8.10).
+**Scope:** Work 76, merged since v0.8.11 (see Done Since v0.8.11), and the Works that follow it.
+
+### Done Since v0.8.11
+
+These ship in v0.8.12.
+
+| Work | PR | What |
+|---|---|---|
+| 76 | [#132](https://github.com/jimlunsford/bonumarkstream/pull/132) | Public Pages, Feeds and Search, the second area, its first fixes: once the owner opens Admin over HTTPS on a site whose address says `http`, every account link the site mails says `https`, and Admin → General and System Check say so and offer to change the site's address to `https`, with the current password; Publish, Move to Drafts, Move to Trash, both quick edits, the full editor's save and a scheduled post going out hold a post while they write it, so two changes at the same moment no longer undo each other, and a post's row and its tags are stored together or not at all; a public page that can't be made, because the database can't be read or for any other reason, answers with a notice that no cache keeps, never an empty site or a missing post; a finished sitemap is kept for five minutes and made by one request at a time, and any change to what it lists ends that at once; a post in Trash leaves its address to others, and Restore gives it back; Admin → Analytics counts every page and domain, shows a domain as it is, leaves the site's own address out of the referrers, and sorts Android tablets and Edge on phones as what they are; every page names UTF-8 itself, whatever character set the host gives PHP; the mobile share target takes a share the browser says no website started |
 
 ### Done Since v0.8.10
 
@@ -134,7 +142,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 6. **The build, 0.8.9.** Done: delivered on 2026-12-17 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 7. **The backlog decided for 0.8.10.** Done, in Works 69 and 70.
 8. **The build, 0.8.10.** Done: delivered on 2026-12-18 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
-9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, Works 74 and 75 after its first and second rechecks, and its third recheck came back clean, so its reviews are done. Public Pages, Feeds and Search is next.
+9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, Works 74 and 75 after its first and second rechecks, and its third recheck came back clean, so its reviews are done. Public Pages, Feeds and Search second: reviewed, and its first fixes made in Work 76; two more Works of fixes come next, and then its recheck.
 10. **The build, 0.8.11.** Done: delivered on 2026-12-20 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.

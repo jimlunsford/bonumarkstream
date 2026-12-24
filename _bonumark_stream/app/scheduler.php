@@ -400,14 +400,23 @@ function bms_run_due_scheduled_posts(int $limit = 20): array
 }
 
 /**
- * Publish the scheduled Stream Post with the id $id, at its scheduled time.
- * Answers false when it is no longer scheduled. Throws, changing nothing,
- * when it cannot be published: BmsSlugTakenException when a published post
- * already has its slug.
+ * Publish the due scheduled Stream Post with the id $id, at its scheduled
+ * time, from its held row (bms_content_transaction()): a save made at the
+ * same moment is in what goes out, and one that moved the post to a later
+ * time keeps it scheduled. Answers false when the post is no longer
+ * scheduled, or not due any more. Throws, changing nothing, when it cannot
+ * be published: BmsSlugTakenException when a published post already has its
+ * slug.
  */
 function bms_publish_scheduled_post(PDO $pdo, int $id): bool
 {
-    $select = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id AND status = :status LIMIT 1');
+    return bms_content_transaction(static fn(): bool => bms_publish_held_scheduled_post($pdo, $id));
+}
+
+/** Hold the due post $id and publish it, for bms_publish_scheduled_post(), inside its transaction. */
+function bms_publish_held_scheduled_post(PDO $pdo, int $id): bool
+{
+    $select = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id AND status = :status AND scheduled_at <= UTC_TIMESTAMP() FOR UPDATE');
     $select->execute(['id' => $id, 'status' => 'scheduled']);
     $row = $select->fetch();
     if (!is_array($row)) {
@@ -903,7 +912,7 @@ function bms_maybe_publish_due_scheduled_posts_for_public_request(string $contex
     if ($method !== 'GET' && $method !== 'HEAD') {
         return;
     }
-    bms_maybe_run_due_tasks('public_traffic');
+    bms_beside_public_route(static fn(): array => bms_maybe_run_due_tasks('public_traffic'));
 }
 
 function bms_handle_web_cron_request(): never

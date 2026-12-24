@@ -463,6 +463,13 @@
       ]
     },
     {
+      "name": "Run site over HTTPS HTTP regression test",
+      "seconds": {"php81-mysql": 22, "php81-mariadb": 12, "php83-mysql": 22, "php83-mariadb": 12, "php84-mariadb": 12, "php85-mysql": 22},
+      "run": [
+        "php scripts/site-https-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run accounts migration upgrade test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
@@ -690,6 +697,20 @@
       ]
     },
     {
+      "name": "Run posts changed together HTTP regression test",
+      "seconds": {"php81-mysql": 14, "php81-mariadb": 9, "php83-mysql": 14, "php83-mariadb": 9, "php84-mariadb": 9, "php85-mysql": 14},
+      "run": [
+        "php scripts/posts-changed-together-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run Trash address HTTP regression test",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 9},
+      "run": [
+        "php scripts/trash-address-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run revisions follow their post HTTP regression test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [
@@ -845,6 +866,28 @@
       "run": [
         "node --check scripts/folder-with-space-browser-test.cjs",
         "php scripts/folder-with-space-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run pages over HTTPS browser regression",
+      "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 12},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/https-pages-browser-test.cjs",
+        "php scripts/https-pages-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run character set browser regression",
+      "seconds": {"php81-mysql": 16, "php81-mariadb": 13, "php83-mysql": 16, "php83-mariadb": 13, "php84-mariadb": 13, "php85-mysql": 16},
+      "needs": ["chrome"],
+      "env": {
+        "BMS_CHARACTER_SET_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the test fails instead of being skipped.",
+      "run": [
+        "node --check scripts/character-set-browser-test.cjs",
+        "php scripts/character-set-runtime-test.php"
       ]
     },
     {
@@ -1431,6 +1474,13 @@
       ]
     },
     {
+      "name": "Run Analytics screen HTTP regression test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 4},
+      "run": [
+        "php scripts/analytics-screen-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run likes table test",
       "seconds": {"php81-mysql": 8, "php81-mariadb": 3, "php83-mysql": 6, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 6},
       "needs": ["earlier sources"],
@@ -1458,6 +1508,24 @@
       "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
       "run": [
         "php scripts/visitor-errors-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run public pages unavailable HTTP regression test",
+      "seconds": {"php81-mysql": 22, "php81-mariadb": 18, "php83-mysql": 22, "php83-mariadb": 18, "php84-mariadb": 18, "php85-mysql": 22},
+      "env": {
+        "BMS_PUBLIC_UNAVAILABLE_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the test fails instead of being skipped.",
+      "run": [
+        "php scripts/public-pages-unavailable-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run kept sitemap HTTP regression test",
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 7, "php83-mysql": 10, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 10},
+      "run": [
+        "php scripts/sitemap-kept-runtime-test.php"
       ]
     },
     {

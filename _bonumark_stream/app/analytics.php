@@ -215,14 +215,19 @@ function bms_analytics_classify_user_agent(string $userAgent): array
     $device = 'other';
     if (preg_match('/(?:ipad|tablet|kindle|silk\/)/i', $userAgent) === 1) {
         $device = 'tablet';
-    } elseif (preg_match('/(?:mobi|android|iphone|ipod|windows phone)/i', $userAgent) === 1) {
+    } elseif (preg_match('/(?:mobi|iphone|ipod|windows phone)/i', $userAgent) === 1) {
         $device = 'mobile';
+    } elseif (str_contains($userAgent, 'android')) {
+        // A browser on an Android phone calls itself mobile; one on a tablet doesn't.
+        $device = 'tablet';
     } elseif ($userAgent !== '') {
         $device = 'desktop';
     }
 
     $browser = 'Other';
-    if (preg_match('/edg\//i', $userAgent) === 1) {
+    // Edge names itself Edg on a computer, EdgA on Android, and EdgiOS on an
+    // iPhone or an iPad; before 2020 it was Edge.
+    if (preg_match('/edg(?:e|a|ios)?\//i', $userAgent) === 1) {
         $browser = 'Edge';
     } elseif (preg_match('/(?:chrome|crios)\//i', $userAgent) === 1 && preg_match('/(?:edg|opr|opera)\//i', $userAgent) !== 1) {
         $browser = 'Chrome';
@@ -235,21 +240,28 @@ function bms_analytics_classify_user_agent(string $userAgent): array
     return ['bot' => $bot, 'device_category' => $device, 'browser_family' => $browser];
 }
 
+/** The site's own host, in lowercase: its address's, or the one this request names where its address has none. */
+function bms_analytics_site_host(): string
+{
+    $host = strtolower((string)(@parse_url(bms_site_url(), PHP_URL_HOST) ?: ''));
+    if ($host === '') {
+        $host = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? '')));
+        $host = preg_replace('/:\d+$/', '', $host) ?? '';
+    }
+    return $host;
+}
+
 function bms_analytics_same_origin_request(): bool
 {
     $siteUrl = bms_site_url();
     $siteParts = @parse_url($siteUrl);
     $siteScheme = strtolower((string)(is_array($siteParts) ? ($siteParts['scheme'] ?? '') : ''));
-    $siteHost = strtolower((string)(is_array($siteParts) ? ($siteParts['host'] ?? '') : ''));
     $sitePort = (int)(is_array($siteParts) ? ($siteParts['port'] ?? 0) : 0);
 
     // A relative base_url is common on shared hosting. In that case, compare
     // against the current configured host while still rejecting cross-origin
     // browser requests when Origin or Fetch Metadata is available.
-    if ($siteHost === '') {
-        $siteHost = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? '')));
-        $siteHost = preg_replace('/:\d+$/', '', $siteHost) ?? '';
-    }
+    $siteHost = bms_analytics_site_host();
     if ($siteHost === '') {
         return false;
     }
@@ -263,7 +275,9 @@ function bms_analytics_same_origin_request(): bool
         if ($originHost === '' || !hash_equals($siteHost, $originHost)) {
             return false;
         }
-        if ($siteScheme !== '' && $originScheme !== '' && !hash_equals($siteScheme, $originScheme)) {
+        // A page of the site opened over the scheme its address doesn't say
+        // is the site's own too, as while it moves to HTTPS.
+        if ($siteScheme !== '' && $originScheme !== '' && !hash_equals($siteScheme, $originScheme) && !bms_is_site_address($origin)) {
             return false;
         }
         if ($sitePort > 0 && $originPort > 0 && $sitePort !== $originPort) {
@@ -387,6 +401,14 @@ function bms_analytics_query_rows(string $sql, array $params = []): array
     }
 }
 
+/**
+ * What Admin -> Analytics shows for $range: the totals of the stored rows,
+ * and the first ten of each list. addresses counts the different public
+ * addresses viewed, and domains the different domains visitors came from:
+ * not Direct, and not the site itself, whose pages are the referrer of every
+ * click from one to another. The rows keep the site's own address, and the
+ * CSV has it (bms_analytics_export_csv()); only the list leaves it out.
+ */
 function bms_analytics_summary(string $range = '30d'): array
 {
     $dates = bms_analytics_range_dates($range);
@@ -396,17 +418,21 @@ function bms_analytics_summary(string $range = '30d'): array
 
     $totalRows = bms_analytics_query_rows('SELECT COALESCE(SUM(page_views), 0) AS total FROM ' . $table . $where, $params);
     $total = (int)($totalRows[0]['total'] ?? 0);
+    $elsewhere = ['own_host' => bms_analytics_site_host()];
+    $counted = bms_analytics_query_rows("SELECT COUNT(DISTINCT page_path) AS addresses, COUNT(DISTINCT CASE WHEN referrer_domain NOT IN ('Direct', :own_host) THEN referrer_domain END) AS domains FROM " . $table . $where, $params + $elsewhere);
+    $addresses = (int)($counted[0]['addresses'] ?? 0);
+    $domains = (int)($counted[0]['domains'] ?? 0);
 
     $daily = bms_analytics_query_rows('SELECT report_date, SUM(page_views) AS page_views FROM ' . $table . $where . ' GROUP BY report_date ORDER BY report_date ASC', $params);
     $posts = bms_analytics_query_rows("SELECT page_path, content_type, content_slug, SUM(page_views) AS page_views FROM {$table}{$where} AND content_type = 'stream' GROUP BY page_path, content_type, content_slug ORDER BY page_views DESC, page_path ASC LIMIT 10", $params);
     $pages = bms_analytics_query_rows("SELECT page_path, content_type, content_slug, SUM(page_views) AS page_views FROM {$table}{$where} AND content_type = 'page' GROUP BY page_path, content_type, content_slug ORDER BY page_views DESC, page_path ASC LIMIT 10", $params);
     $entries = bms_analytics_query_rows('SELECT page_path, content_type, content_slug, SUM(page_views) AS page_views FROM ' . $table . $where . ' GROUP BY page_path, content_type, content_slug ORDER BY page_views DESC, page_path ASC LIMIT 10', $params);
-    $referrers = bms_analytics_query_rows('SELECT referrer_domain, SUM(page_views) AS page_views FROM ' . $table . $where . ' GROUP BY referrer_domain ORDER BY page_views DESC, referrer_domain ASC LIMIT 10', $params);
+    $referrers = bms_analytics_query_rows('SELECT referrer_domain, SUM(page_views) AS page_views FROM ' . $table . $where . ' AND referrer_domain <> :own_host GROUP BY referrer_domain ORDER BY page_views DESC, referrer_domain ASC LIMIT 10', $params + $elsewhere);
     $devices = bms_analytics_query_rows('SELECT device_category, SUM(page_views) AS page_views FROM ' . $table . $where . ' GROUP BY device_category ORDER BY page_views DESC, device_category ASC', $params);
     $browsers = bms_analytics_query_rows('SELECT browser_family, SUM(page_views) AS page_views FROM ' . $table . $where . ' GROUP BY browser_family ORDER BY page_views DESC, browser_family ASC', $params);
     $campaigns = bms_analytics_query_rows("SELECT utm_source, utm_medium, utm_campaign, SUM(page_views) AS page_views FROM {$table}{$where} AND (utm_source <> '' OR utm_medium <> '' OR utm_campaign <> '') GROUP BY utm_source, utm_medium, utm_campaign ORDER BY page_views DESC, utm_campaign ASC LIMIT 10", $params);
 
-    return compact('dates', 'total', 'daily', 'posts', 'pages', 'entries', 'referrers', 'devices', 'browsers', 'campaigns');
+    return compact('dates', 'total', 'addresses', 'domains', 'daily', 'posts', 'pages', 'entries', 'referrers', 'devices', 'browsers', 'campaigns');
 }
 
 function bms_analytics_content_label(array $row): string
