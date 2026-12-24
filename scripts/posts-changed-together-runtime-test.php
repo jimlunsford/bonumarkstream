@@ -32,6 +32,9 @@
  * another connection sees it. Where the database doesn't confirm a change,
  * the message says so.
  *
+ * And a new post whose category another save adds at the same moment, as on a
+ * new site with two first posts, is posted, with that category.
+ *
  * BMS_POSTS_CHANGED_TOGETHER_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
  * BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
@@ -174,10 +177,10 @@ function pt_answer(string $site, $socket, array &$jar): array
     return ['status' => (int)($status[1] ?? 0), 'message' => html_entity_decode($flash[2] ?? '', ENT_QUOTES, 'UTF-8'), 'ok' => ($flash[1] ?? '') === 'success'];
 }
 
-/** Wait until $waiting connections of the site wait for its posts table; false when that takes 20 seconds. */
-function pt_wait_for(string $site, int $waiting): bool
+/** Wait until $waiting connections of the site wait for its table $name; false when that takes 20 seconds. */
+function pt_wait_for(string $site, int $waiting, string $name = 'posts'): bool
 {
-    $table = trim(pt_table($site, 'posts'), '`');
+    $table = trim(pt_table($site, $name), '`');
     $own = (int)bts_pdo()->query('SELECT CONNECTION_ID()')->fetchColumn();
     $seen = [];
     $until = microtime(true) + 20;
@@ -353,6 +356,33 @@ bts_section('Where the database refuses the tags, nothing changed, and the answe
         $state = pt_state($site, $post);
         bts_check($answer['ok'] && str_contains($answer['message'], $done) && $state['status'] === $after, 'Sent again once the tags can be written, it works: "' . $answer['message'] . '"');
     }
+});
+
+bts_section('A new post whose category another save adds at the same moment', static function () use ($site, &$browsers): void {
+    // As on a new site: no post has brought the composer's category yet.
+    $terms = pt_table($site, 'terms');
+    bts_pdo()->exec("DELETE FROM {$terms} WHERE term_type = 'category' AND slug = 'stream'");
+    $composer = bts_request($site, '/admin/stream-composer.php', $browsers[0])['body'];
+    bts_expect(preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer, $key) === 1, 'The composer is open');
+    $form = ['csrf_token' => bts_token($composer), 'composer_request_key' => html_entity_decode($key[1], ENT_QUOTES, 'UTF-8'), 'stream_body' => PT_OLD, 'stream_slug' => 'first-of-two', 'stream_submit_action' => 'publish'];
+    $pdo = bts_pdo();
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec("INSERT INTO {$terms} (term_type, name, slug, created_at, updated_at) VALUES ('category', 'Stream', 'stream', NOW(), NOW())");
+        $category = (int)$pdo->lastInsertId();
+        $socket = pt_send($site, '/admin/quick-post.php', $browsers[0], $form);
+        bts_expect(pt_wait_for($site, 1, 'terms'), 'The new post waits for the category the other save adds');
+    } finally {
+        $pdo->commit();
+    }
+    $answer = pt_answer($site, $socket, $browsers[0]);
+    bts_check($answer['ok'], 'The composer says "' . $answer['message'] . '"');
+    $post = bts_row($site, 'posts', 'slug = ?', ['first-of-two']);
+    bts_check(($post['status'] ?? '') === 'published' && trim((string)$post['content_body']) === PT_OLD, 'The post is published');
+    $has = $pdo->prepare('SELECT term_id FROM ' . pt_table($site, 'post_terms') . ' WHERE post_id = ? AND is_primary = 1');
+    $has->execute([(int)($post['id'] ?? 0)]);
+    bts_check_same(array_map('intval', $has->fetchAll(PDO::FETCH_COLUMN)), [$category], 'Its category is the one the other save added');
+    bts_check_same((int)$pdo->query("SELECT COUNT(*) FROM {$terms} WHERE term_type = 'category' AND slug = 'stream'")->fetchColumn(), 1, 'How many of that category there are');
 });
 
 bts_section('What is announced is stored by then', static function () use ($site): void {

@@ -242,6 +242,7 @@ function bms_sync_post_terms(int $postId, array $page): void
     }
 }
 
+/** The id of the category or tag $name, added when there is none with its slug yet. */
 function bms_get_or_create_term(string $type, string $name): int
 {
     $pdo = bms_db();
@@ -258,7 +259,9 @@ function bms_get_or_create_term(string $type, string $name): int
         throw new RuntimeException('The term lookup did not complete.');
     }
 
-    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('terms') . ' (term_type, name, slug, created_at, updated_at) VALUES (:term_type, :name, :slug, NOW(), NOW())');
+    // A save at the same moment can have added it since: this transaction's
+    // lookup doesn't see that one, and the insert answers with its id.
+    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('terms') . ' (term_type, name, slug, created_at, updated_at) VALUES (:term_type, :name, :slug, NOW(), NOW()) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)');
     if ($stmt === false || !$stmt->execute(['term_type' => $type, 'name' => $name, 'slug' => $slug]) || ($id = (int)$pdo->lastInsertId()) < 1) {
         throw new RuntimeException('The term could not be created.');
     }
