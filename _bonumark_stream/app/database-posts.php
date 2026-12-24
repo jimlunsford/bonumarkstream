@@ -114,16 +114,34 @@ final class BmsStreamPostChanged extends RuntimeException
 }
 
 /**
- * Update only the Markdown body of an existing database-first Stream Post.
- *
- * Front-end Quick edit deliberately leaves title, slug, status, publishing
- * dates, media, Local Places, link previews, SEO data, authorship, pin state,
- * likes, comments, and all other record fields untouched.
+ * The Stream's Quick edit: $body in place of the text of the published
+ * Stream Post $held, in one write. Its title, search title and description
+ * follow the text while they are still what the site made
+ * (bms_stream_values_made_again()). Everything else stays: its own title,
+ * its address, its status and dates, its media, its place, its link
+ * preview, its author, its pin, its likes and comments. Returns the post as
+ * it is stored now, or $held when nothing changes.
+ */
+function bms_stream_quick_edit_post(array $held, string $body): array
+{
+    $values = bms_stream_values_made_again($held, $held, $body);
+    if ($values === [] && $body === trim((string)$held['body'])) {
+        return $held;
+    }
+    bms_record_revision_from_page($held, 'published', (string)$held['filename'], (int)$held['author_id'] > 0 ? (int)$held['author_id'] : null);
+    return bms_update_stream_post_body($held, $body, ['values' => $values]);
+}
+
+/**
+ * Update only the Markdown body of an existing database-first Stream Post,
+ * and, with it, the values in 'values'.
  *
  * $options: 'source' names the change for publication handlers ('quick_edit'
- * by default), and 'exact' => true stores $body byte for byte, without the
- * line-ending and whitespace clean-up Quick edit's text gets, as Link
- * recovery does so a restore changes only an address. 'unchanged' is the
+ * by default). 'values' holds a new title, seo_title or description to store
+ * with the body, as the Stream's Quick edit gives those the site made; every
+ * other field stays untouched. 'exact' => true stores $body byte for byte,
+ * without the line-ending and whitespace clean-up Quick edit's text gets, as
+ * Link recovery does so a restore changes only an address. 'unchanged' is the
  * posts row $body was planned from: the body is then written only while the
  * post still holds exactly what that row held, in every column its content
  * is read from, so an edit saved after the row was read is never written
@@ -170,18 +188,34 @@ function bms_update_post_body(array $page, string $body, array $options = []): a
 
     $updated = $page;
     $updated['body'] = $body;
-    $updated['raw'] = bms_database_content_raw($updated);
     $frontMatter = is_array($updated['front_matter'] ?? null) ? $updated['front_matter'] : [];
+    // The title and the description are in columns of their own, and the
+    // front matter keeps a copy of each, where a save wrote one.
+    $values = array_intersect_key((array)($options['values'] ?? []), ['title' => true, 'seo_title' => true, 'description' => true]);
+    foreach ($values as $field => $value) {
+        $updated[$field] = (string)$value;
+        if ($field === 'seo_title' || array_key_exists($field, $frontMatter)) {
+            $frontMatter[$field] = (string)$value;
+        }
+    }
+    $updated['front_matter'] = $frontMatter;
+    $updated['raw'] = bms_database_content_raw($updated);
     $encodedFrontMatter = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if ($values !== [] && !is_string($encodedFrontMatter)) {
+        throw new RuntimeException($label . ' could not be updated.');
+    }
     $contentHash = hash('sha256', $body . "\n" . (is_string($encodedFrontMatter) ? $encodedFrontMatter : ''));
 
-    $sql = 'UPDATE ' . bms_table('posts') . ' SET content_body = :content_body, content_hash = :content_hash, updated_at = NOW() WHERE id = :id AND post_type = :post_type';
+    $sql = 'UPDATE ' . bms_table('posts') . ' SET content_body = :content_body, content_hash = :content_hash, ' . ($values !== [] ? 'title = :title, description = :description, content_front_matter = :content_front_matter, ' : '') . 'updated_at = NOW() WHERE id = :id AND post_type = :post_type';
     $parameters = [
         'content_body' => $body,
         'content_hash' => $contentHash,
         'id' => $postId,
         'post_type' => $postType,
     ];
+    if ($values !== []) {
+        $parameters += ['title' => (string)$updated['title'], 'description' => (string)$updated['description'], 'content_front_matter' => $encodedFrontMatter];
+    }
     if ($unchanged !== null) {
         foreach (BMS_POST_CONTENT_COLUMNS as $index => $column) {
             if (array_key_exists($column, $unchanged)) {
@@ -193,7 +227,7 @@ function bms_update_post_body(array $page, string $body, array $options = []): a
     $stmt = bms_db()->prepare($sql);
     $stmt->execute($parameters);
     $before = (string)($page['body'] ?? '');
-    if ($stmt->rowCount() < 1 && ($exact ? $before : trim($before)) !== $body) {
+    if ($stmt->rowCount() < 1 && ($values !== [] || ($exact ? $before : trim($before)) !== $body)) {
         if ($unchanged !== null) {
             throw new BmsStreamPostChanged('The post changed after it was read, so nothing was written.');
         }

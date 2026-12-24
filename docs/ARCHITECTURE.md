@@ -33,6 +33,12 @@ A Stream Post in Trash keeps its row and leaves its address to others. The row's
 
 Pages are the one exception to keeping the row through Trash. Moving a Page to Trash removes its `posts` row, and its trash record keeps the Page's ID. Restoring the Page gives it back that ID when no row holds it. When a row does, or when the trash record holds no ID (a Page trashed by an earlier version), the restored Page gets a new ID.
 
+## Values the site makes for a post
+
+A Stream Post saved with its title, search title, description or slug blank gets each from its text, its media or, for a check-in, its place as the post shows it (`bms_stream_prepare_metadata_fields()` in `_bonumark_stream/app/functions-content.php`). A later save in the full editor or in either quick edit makes each of them again, in the save's own write, while it is still what the site made: while it equals what the site makes from the post as it is stored just before the save, or, for a check-in, from the same place in another display mode (`bms_stream_prepare_saved_post_fields()`, and `bms_stream_quick_edit_post()` for the Stream's Quick edit). Any other value is the owner's and is never changed. The two forms also send what the site had made as they opened (`stream_as_made`), so a field the owner left alone goes on from the post as it is stored now, also when it was saved in another window since; the editor's autosave copies leave such a field out.
+
+The slug follows only while the post was never public. `bms_stream_post_was_public()` says so from what is stored: the time a post was published at, which it keeps in Drafts, a revision of it kept as published, which moving it to Drafts leaves, and what ActivityPub keeps of it. When that can't be read, the slug stays. Restore Over Current makes such a slug again from the text it puts back. Everything else that writes a post, such as a new post, an import, the Remote API, Editor Recovery or Link Recovery, leaves these values as it is given them. `scripts/post-values-follow-runtime-test.php` checks each screen.
+
 ## Account model
 
 Bonumark Stream has two account types:

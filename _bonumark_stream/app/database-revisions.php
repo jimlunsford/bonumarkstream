@@ -581,7 +581,10 @@ function bms_revision_post_for_restore(array $revision): array
  * (bms_revision_post_for_restore()), keeping the post as it stood as a
  * revision first, in one transaction, from the post's held row
  * (bms_change_held_post()). The post keeps its id, its slug and address, and
- * its status, and a scheduled post its publish time.
+ * its status, and a scheduled post its publish time. The address of a post
+ * that was never public, while the site made it, goes back with the text it
+ * was made from (bms_stream_slug_made_again()): it names no text the restore
+ * takes away.
  */
 function bms_restore_revision_over_current(int $id): array
 {
@@ -602,8 +605,9 @@ function bms_restore_revision_over_current(int $id): array
         $section = (string)$currentPage['section'];
         $targetAuthorId = (int)($currentPage['author_id'] ?? 0) ?: null;
         bms_record_revision_from_page($currentPage, $status === 'published' ? 'published' : 'draft', (string)$currentPage['filename'], $targetAuthorId);
+        $madeSlug = bms_stream_slug_made_again($currentPage, bms_stored_document_fields($revisionPage), (string)$revisionPage['body']);
         $restored = bms_stored_content_page_with($revisionPage, [
-            'slug' => (string)$currentPage['slug'],
+            'slug' => $madeSlug !== '' ? $madeSlug : (string)$currentPage['slug'],
             'status' => $status,
             'scheduled_at' => $status === 'scheduled' ? (string)$currentPage['scheduled_at'] : '',
         ], 'stream');

@@ -63,7 +63,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
     $targetSection = $targetStatus === 'published' ? 'published' : ($targetStatus === 'scheduled' ? 'scheduled' : 'drafts');
-    $raw = bms_build_markdown_from_request($targetStatus, (string)($page['slug'] ?? ''));
+    $raw = bms_build_markdown_from_request($targetStatus, (string)($page['slug'] ?? ''), $page);
     $raw = str_replace(["\r\n", "\r"], "\n", $raw);
 
     if (trim($raw) === '') {
@@ -109,7 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($targetStatus === 'published') {
-            if ($oldSlug !== $newSlug && empty($_POST['confirm_slug_change'])) {
+            if ($section === 'published' && $oldSlug !== $newSlug && empty($_POST['confirm_slug_change'])) {
                 bms_flash('Confirm the live URL change before saving this published Stream Post.', 'warning');
                 bms_redirect($editUrl);
             }
@@ -161,6 +161,7 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
     <input type="hidden" name="post_id" value="<?= $postId ?>">
     <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key('edit', $file), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="autosave_saved_at" value="<?= htmlspecialchars(bms_editor_autosave_saved_at($path), ENT_QUOTES, 'UTF-8') ?>">
+    <?= bms_stream_as_made_inputs($page) ?>
     <div class="editor-workspace">
       <div class="editor-primary-column">
         <?php bms_stream_title_fields($page); ?>

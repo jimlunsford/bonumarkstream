@@ -64,7 +64,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     // Quick Edit changes only its own fields. Every other value, such as a
-    // Local Place or a link preview, stays as the post stores it.
+    // Local Place or a link preview, stays as the post stores it. A field
+    // the owner left as the site made it follows the post as it is saved.
     $changes = [
         'title' => (string)($_POST['stream_title'] ?? $page['title']),
         'slug' => (string)($_POST['stream_slug'] ?? $page['slug']),
@@ -81,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // another action changed since it was read, such as its text, stays.
         bms_change_held_post($page, static function (array $page) use ($changes, $file, $type, $postId, $targetStatus, $targetSection, $originalAuthorId, $scheduledAtUtc): void {
             $updated = bms_stored_content_page_with($page, $changes, 'stream',
-                static fn(array $fields): array => bms_stream_prepare_metadata_fields($fields, (string)($page['body'] ?? ''), (string)($page['slug'] ?? '')));
+                static fn(array $fields): array => bms_stream_prepare_saved_post_fields($fields, (string)($page['body'] ?? ''), $page, bms_stream_as_made_from_request()));
             $updated['post_id'] = (int)($page['post_id'] ?? $page['id'] ?? 0);
             $updated['id'] = $updated['post_id'];
             $newFilename = $updated['slug'] . '.md';
@@ -155,6 +156,7 @@ bms_admin_header('Quick Edit', $headerActions);
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="post_id" value="<?= $postId ?>">
+    <?= bms_stream_as_made_inputs($page) ?>
 
     <label for="stream_title">Internal title</label>
     <input type="text" id="stream_title" name="stream_title" value="<?= htmlspecialchars($page['title'], ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated as post text | site title if blank">

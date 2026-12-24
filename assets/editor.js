@@ -3617,10 +3617,19 @@
         syncVisualToMarkdown(root);
         return textarea.value;
       }
+      // What a copy keeps of the title, the slug or the description: '' while
+      // the field still holds what the site made for the post and the owner
+      // has left it alone. A copy restored later then leaves the post's own,
+      // which may have followed its text since.
+      function ownValue(name, field) {
+        const made = form.querySelector('input[name="stream_as_made[' + name + ']"]');
+        const value = field ? field.value : '';
+        return made && made.value === value ? '' : value;
+      }
       function snapshot() {
         return {
-          title: titleField ? titleField.value : '',
-          slug: slugField ? slugField.value : '',
+          title: ownValue('title', titleField),
+          slug: ownValue('slug', slugField),
           markdown: currentMarkdown(),
           savedAt: new Date().toISOString()
         };
@@ -3751,13 +3760,13 @@
         data.append('csrf_token', shared.csrfToken(form));
         data.append('action', action || 'save');
         data.append('key', autosaveKeyValue());
-        data.append('title', fieldValue('#stream_title'));
-        data.append('slug', fieldValue('#stream_slug'));
+        data.append('title', ownValue('title', titleField));
+        data.append('slug', ownValue('slug', slugField));
         data.append('section', fieldValue('input[name="type"]') === 'published' ? 'published' : 'drafts');
         data.append('post_id', fieldValue('input[name="post_id"]'));
         data.append('date', fieldValue('#stream_date'));
         data.append('content_type', fieldValue('#stream_content_type'));
-        data.append('description', fieldValue('#stream_description'));
+        data.append('description', ownValue('description', form.querySelector('#stream_description')));
         data.append('category', fieldValue('#stream_category'));
         data.append('tags', fieldValue('#stream_tags'));
         if ((action || 'save') === 'save') {
@@ -3860,9 +3869,12 @@
           .then(function (response) { return response.ok ? response.json() : null; })
           .then(function (data) {
             if (data && data.ok && data.autosave) {
+              // The slug as the editor sent it: the server names a copy
+              // without one itself.
+              const sent = data.autosave.fields || {};
               return {
                 title: data.autosave.title,
-                slug: data.autosave.slug,
+                slug: typeof sent.slug === 'string' ? sent.slug : data.autosave.slug,
                 markdown: data.autosave.markdown,
                 savedAt: data.autosave.updated_at,
                 source: 'server'

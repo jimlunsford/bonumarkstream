@@ -40,7 +40,6 @@ try {
     if (!$page || (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') !== 'stream') {
         bms_stream_quick_edit_json(['ok' => false, 'message' => 'Stream post was not found.'], 404);
     }
-    $file = (string)$page['filename'];
 
     $expectedHash = strtolower(trim((string)($_POST['content_hash'] ?? '')));
     $currentHash = hash('sha256', (string)($page['raw'] ?? bms_database_content_raw($page)));
@@ -68,15 +67,11 @@ try {
     // The edit goes over the post as its held row has it: one that another
     // action changed after the page loaded, or moved out of the Stream, is
     // not written.
-    $page = bms_change_held_post($page, static function (array $held) use ($body, $expectedHash, $file): array {
+    $page = bms_change_held_post($page, static function (array $held) use ($body, $expectedHash): array {
         if ($expectedHash !== '' && !hash_equals(hash('sha256', (string)$held['raw']), $expectedHash)) {
             throw new BmsStreamPostChanged('This post changed after the page loaded. Reload the stream before saving your edit.');
         }
-        if ($body === trim((string)$held['body'])) {
-            return $held;
-        }
-        bms_record_revision_from_page($held, 'published', $file, (int)$held['author_id'] > 0 ? (int)$held['author_id'] : null);
-        return bms_update_stream_post_body($held, $body);
+        return bms_stream_quick_edit_post($held, $body);
     });
 
     $newHash = hash('sha256', (string)($page['raw'] ?? bms_database_content_raw($page)));

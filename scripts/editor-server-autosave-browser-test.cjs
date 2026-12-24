@@ -127,6 +127,19 @@ const within = async (what, promise) => {
     await save();
     await point('new-page-saved', {kind: 'new-page', banner: await open('/admin/page-new.php')});
 
+    // A draft whose title the site made: its copy, restored once the draft
+    // was saved in another window, which the test does at the first point.
+    await open('/admin/edit.php?type=draft&file=server-draft.md');
+    await typeInVisual(' And more.');
+    await autosave();
+    await point('draft-autosaved', {kind: 'draft'});
+    const draftOffered = await open('/admin/edit.php?type=draft&file=server-draft.md');
+    if (draftOffered) { await page.locator('[data-autosave-restore]').click(); }
+    await point('draft-restored', {
+      kind: 'draft', banner: draftOffered, title: await page.locator('#stream_title').inputValue(),
+      slug: await page.locator('#stream_slug').inputValue(), text: await page.locator('#body_markdown').inputValue(),
+    });
+
     // Another post's server autosave, restored: the label gives the time the
     // server kept it, in the browser's time zone.
     const offered = await open('/admin/edit.php?type=published&file=server-other-post.md');

@@ -19,7 +19,10 @@
  * - the same for a new Page saved from Admin → Pages → New;
  * - another post's server autosave is kept throughout, and restoring it in a
  *   browser whose time zone is Asia/Kathmandu (UTC+05:45) labels it with
- *   the time the server kept it, in that zone (Work 66D).
+ *   the time the server kept it, in that zone (Work 66D);
+ * - a draft whose title the site made: its copy keeps no title of its own,
+ *   and restoring it once the draft was saved in another window leaves the
+ *   title the draft has now (Work 77A).
  *
  * BMS_EDITOR_SERVER_AUTOSAVE_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires Chrome
@@ -57,6 +60,7 @@ bts_section('Editor server autosave', static function () use ($source, $report):
         'page' => 'bonumark-autosave:' . $path . '/admin/page-edit.php:file:server-page.md',
         'new-page' => 'bonumark-autosave:' . $path . '/admin/page-new.php:new-stream-post',
         'other' => 'bonumark-autosave:' . $path . '/admin/edit.php:file:server-other-post.md',
+        'draft' => 'bonumark-autosave:' . $path . '/admin/edit.php:file:server-draft.md',
     ];
     bts_run($site, <<<'PHP'
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
@@ -66,6 +70,9 @@ bts_section('Editor server autosave', static function () use ($source, $report):
             $insert->execute([$owner, ucwords(str_replace('-', ' ', $slug)), $slug, $type, $body, $type === 'page' ? 'Page' : 'Stream', $type === 'page' ? 'page' : 'stream',
                 'content/' . ($type === 'page' ? 'pages/published' : 'published') . '/' . $slug . '.md', hash('sha256', $body)]);
         }
+        // A draft at the owner's own address, with what the site made from its text.
+        $insert->execute([$owner, 'First words here', 'server-draft', 'stream', "\nFirst words here.\n", 'Stream', 'stream', 'content/drafts/server-draft.md', hash('sha256', 'draft')]);
+        $pdo->exec('UPDATE `' . $prefix . "posts` SET status = 'draft', published_at = NULL, description = 'First words here.', content_front_matter = '{\"seo_title\":\"First words here\"}' WHERE slug = 'server-draft'");
         // Another post's server autosave, which no save here may delete.
         $pdo->prepare('INSERT INTO `' . $prefix . "autosaves` (user_id, draft_key, title, slug, section, filename, markdown, fields_json, created_at, updated_at) VALUES (?, ?, 'Server Other Post', 'server-other-post', 'published', 'server-other-post.md', 'Autosaved text of another post.', '{}', NOW(), NOW())")
             ->execute([$owner, substr(hash('sha256', (string)$arguments['other']), 0, 64)]);
@@ -83,7 +90,7 @@ bts_section('Editor server autosave', static function () use ($source, $report):
     $log = $report . '/browser.log';
     @unlink($log);
     $points = [];
-    $expected = ['post-autosaved', 'post-refused', 'post-saved', 'page-autosaved', 'page-refused', 'page-saved', 'new-page-autosaved', 'new-page-saved', 'other-restored'];
+    $expected = ['post-autosaved', 'post-refused', 'post-saved', 'page-autosaved', 'page-refused', 'page-saved', 'new-page-autosaved', 'new-page-saved', 'draft-autosaved', 'draft-restored', 'other-restored'];
     $results = [];
     $browser = bts_start(['node', __DIR__ . '/editor-server-autosave-browser-test.cjs', $base, BTS_OWNER_PASSWORD, $report], $log);
     // The browser stops at each point until the database has been read. Each
@@ -103,6 +110,10 @@ bts_section('Editor server autosave', static function () use ($source, $report):
                 $data = json_decode($m[2], true) ?: [];
                 $kind = (string)($data['kind'] ?? '');
                 $points[$m[1]] = $data + ['record' => $kind !== '' && isset($keys[$kind]) ? $record($keys[$kind]) : null, 'other' => $record($keys['other'])];
+                if ($m[1] === 'draft-autosaved') {
+                    // What a save in another window leaves.
+                    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET title = 'Second words here', description = 'Second words here.', content_body = '\nSecond words here.\n', content_front_matter = '{\"seo_title\":\"Second words here\"}' WHERE slug = 'server-draft'");
+                }
                 @file_put_contents($report . '/continue-' . $m[1], '1');
             }
         }
@@ -140,6 +151,12 @@ bts_section('Editor server autosave', static function () use ($source, $report):
     bts_check(array_key_exists('record', $newSaved) && $newSaved['record'] === null && ($newSaved['banner'] ?? true) === false, 'Once a new Page is saved, it has no server autosave, and a new Page offers no restore (' . (($newSaved['record'] ?? null) === null ? 'no record' : 'record kept') . ', ' . (($newSaved['banner'] ?? true) ? 'restore offered' : 'no restore') . ')');
     $kept = array_filter($points, static fn(array $point): bool => ($point['other'] ?? null) !== null);
     bts_check(count($points) === count($expected) && count($kept) === count($expected), 'Another post\'s server autosave is kept at every step (' . count($kept) . ' of ' . count($expected) . ')');
+
+    $copy = $points['draft-autosaved']['record'] ?? [];
+    bts_check(str_contains((string)($copy['markdown'] ?? ''), 'First words here.') && ($copy['title'] ?? null) === '', 'The copy of a draft whose title the site made holds its text and no title (' . bts_show($copy['title'] ?? null) . ')');
+    $draft = $points['draft-restored'] ?? [];
+    bts_check(($draft['banner'] ?? false) === true && str_contains((string)($draft['text'] ?? ''), 'First words here.') && ($draft['title'] ?? '') === 'Second words here' && ($draft['slug'] ?? '') === 'server-draft',
+        'Restored after a save in another window, the copy gives back the text, and the title and address are the draft\'s own now (' . ($draft['title'] ?? '') . ', ' . ($draft['slug'] ?? '') . ')');
 
     // The server keeps an autosave's time in UTC. Chrome writes the label
     // with en-US's toLocaleString(); its spaces may be narrow or no-break.

@@ -217,8 +217,11 @@ function bms_stream_url_fields(array $page, string $section = 'drafts'): void
     $urlHelp = !$hasSavedSlug
         ? 'Save the draft to create the final URL.'
         : ($isPublished ? 'This is the live public URL for this Stream Post.' : 'This draft preview URL exists for logged-in previewing. The post is not live until published.');
+    // An address that is public, or was, stays when its post stops showing
+    // the place it names. The card then opens by itself.
+    $hiddenPlace = $hasSavedSlug && bms_stream_post_was_public($page) ? bms_place_hidden_in_address($page) : '';
     ?>
-    <section class="side-card permalink-card editor-secondary-card" data-editor-card="post-url" data-editor-default-collapsed="1" aria-label="Post URL">
+    <section class="side-card permalink-card editor-secondary-card" data-editor-card="post-url" data-editor-default-collapsed="<?= $hiddenPlace !== '' ? '0' : '1' ?>" aria-label="Post URL">
       <h3>Post URL</h3>
       <div class="permalink-preview-row">
         <span><?= htmlspecialchars($urlLabel, ENT_QUOTES, 'UTF-8') ?></span>
@@ -235,8 +238,14 @@ function bms_stream_url_fields(array $page, string $section = 'drafts'): void
       <p class="field-help permalink-status-help" data-permalink-status-help><?= htmlspecialchars($urlHelp, ENT_QUOTES, 'UTF-8') ?></p>
 
       <label for="stream_slug">Slug</label>
-      <input class="editor-slug-input" type="text" id="stream_slug" name="stream_slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated on save" data-original-slug="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" data-is-published="<?= $isPublished ? '1' : '0' ?>">
+      <input class="editor-slug-input" type="text" id="stream_slug" name="stream_slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated on save" data-original-slug="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" data-is-published="<?= $isPublished ? '1' : '0' ?>"<?= $hiddenPlace !== '' ? ' aria-describedby="stream-slug-hidden-place"' : '' ?>>
       <p class="field-help">The slug controls the public Stream Post URL. Leave blank to generate a clean URL from the title, first heading, post text, or attached media.</p>
+      <?php if ($hiddenPlace !== ''): ?>
+        <div class="slug-change-warning" id="stream-slug-hidden-place">
+          <strong>This address names “<?= htmlspecialchars($hiddenPlace, ENT_QUOTES, 'UTF-8') ?>”.</strong>
+          <p>The post no longer shows that place. Its address <?= $isPublished ? 'is' : 'was' ?> public, and it stays as it is until you change Slug.</p>
+        </div>
+      <?php endif; ?>
       <?php if ($isPublished): ?>
         <div class="slug-change-warning" data-slug-change-warning hidden>
           <strong>Changing this slug changes the live URL.</strong>

@@ -51,14 +51,8 @@ function bms_preview_current_page_from_request(): array
         }
     }
 
-    $raw = $contentKind === 'page'
-        ? bms_build_page_markdown_from_request($status, $currentSlug)
-        : bms_build_markdown_from_request($status, $currentSlug);
-    $page = bms_parse_markdown_string($raw);
-    // A post the Remote API created keeps its mark here, as every save keeps
-    // it, so its preview shows its images as the post will show them
-    // (bms_content_with_media_names()). A scheduled post's editor sends the
-    // status it was opened in, which the lookup above does not take.
+    // A scheduled post's editor sends the status it was opened in, which the
+    // lookup above does not take.
     $stored = $existing ?? null;
     if (!$stored && $postId > 0 && $contentKind !== 'page') {
         $stored = bms_find_database_content_by_id($postId, ['scheduled']);
@@ -66,6 +60,15 @@ function bms_preview_current_page_from_request(): array
             bms_require_content_file_access('scheduled', (string)$stored['filename'], 'edit_content', $stored);
         }
     }
+    // The preview gives a saved post the title and the description its save
+    // would (bms_stream_prepare_saved_post_fields()).
+    $raw = $contentKind === 'page'
+        ? bms_build_page_markdown_from_request($status, $currentSlug)
+        : bms_build_markdown_from_request($status, $currentSlug, $stored);
+    $page = bms_parse_markdown_string($raw);
+    // A post the Remote API created keeps its mark here, as every save keeps
+    // it, so its preview shows its images as the post will show them
+    // (bms_content_with_media_names()).
     if ($stored && bms_content_is_remote_api_post($stored)) {
         $page['front_matter'] = ['remote_api' => '1'] + (is_array($page['front_matter'] ?? null) ? $page['front_matter'] : []);
     }
