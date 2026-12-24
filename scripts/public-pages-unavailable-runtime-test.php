@@ -333,6 +333,23 @@ function pu_check_site(string $site, string $log): void
             });
         }
     }
+    // A config.php that PHP can't run: a missing comma, and a name nothing defines.
+    $config = bts_site($site)['root'] . '/_bonumark_stream/config.php';
+    $stored = (string)file_get_contents($config);
+    foreach (['a comma missing' => ['/,\n/', "\n"], 'an unknown name' => ['/=>\s*\'[^\']*\'/', '=> DETAIL_FOR_THE_LOG']] as $label => [$pattern, $wrong]) {
+        file_put_contents($config, (string)preg_replace($pattern, $wrong, $stored, 1));
+        try {
+            foreach (PU_ROUTES as $name => [$path, $plain]) {
+                $before = strlen(pu_log($log));
+                $why = pu_not_unavailable($site, pu_open($site, $path), 500, $plain);
+                $logged = array_values(array_filter(explode("\n", trim(substr(pu_log($log), $before)))));
+                bts_check($why === '' && count($logged) === 1 && preg_match('/\[public-route-[a-z_]+\]: .+config\.php on line \d+$/', $logged[0]) === 1,
+                    'With ' . $label . ' in config.php, ' . $path . ' answers HTTP 500 with the notice, and the error log names the file and the line in one line' . ($why === '' && count($logged) === 1 ? '' : ' (' . $why . '; ' . count($logged) . ' lines: ' . substr(implode(' / ', $logged), 0, 400) . ')'));
+            }
+        } finally {
+            file_put_contents($config, $stored);
+        }
+    }
     // A page whose read failed says so, also when an error stops it after.
     pu_with_view_code($site, 'home', 'try { bms_db()->query(\'SELECT 1 FROM \' . bms_table(\'nothing_here\')); } catch (Throwable $e) { bms_log_lookup_failure(\'nothing_here\', $e); } ' . $failures['an error that stops PHP'][0], static function () use ($site): void {
         $why = pu_not_unavailable($site, pu_open($site, '/'), 503, false);

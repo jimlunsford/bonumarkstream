@@ -180,7 +180,9 @@ const BMS_ERRORS_THAT_STOP_PHP = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ER
  *   also one whose lookup went on with a default, such as an empty list
  *   (bms_log_lookup_failure()). The page is held back until it is finished,
  *   so nothing of it has been sent by then.
- * - HTTP 500 for anything else: an uncaught error, or one that stops PHP.
+ * - HTTP 500 for anything else: an uncaught error, one that stops PHP, or a
+ *   config.php that PHP can't run, as after a typing error in it. The error
+ *   log names the file and the line.
  *
  * The notice never holds the error's text, whatever PHP's display_errors is
  * set to.
@@ -195,7 +197,14 @@ const BMS_ERRORS_THAT_STOP_PHP = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ER
  */
 function bms_answer_public_route(string $kind, callable $route): void
 {
-    if (!bms_is_installed()) {
+    $unread = null;
+    try {
+        // This runs config.php.
+        $installed = bms_is_installed();
+    } catch (Throwable $e) {
+        $unread = $e;
+    }
+    if ($unread === null && !$installed) {
         $route();
         return;
     }
@@ -222,6 +231,9 @@ function bms_answer_public_route(string $kind, callable $route): void
     }
     register_shutdown_function('bms_finish_public_route');
     try {
+        if ($unread !== null) {
+            throw $unread;
+        }
         bms_check_public_route_database($kind);
         // A form's answer says itself what became of it: only a page that
         // was asked for stands or falls with each lookup.
@@ -365,6 +377,10 @@ function bms_finish_public_route(): bool
         $failure = new ErrorException($last['message'] . ' in ' . $last['file'] . ' on line ' . $last['line'], 0, $last['type'], $last['file'], $last['line']);
     }
     if ($failure !== null) {
+        if (!$stopped && !$route['unreadable']) {
+            // An error in the code, or in config.php, is found by its place.
+            $failure = new RuntimeException($failure->getMessage() . ' in ' . $failure->getFile() . ' on line ' . $failure->getLine(), 0, $failure->getPrevious());
+        }
         // PHP has logged any other error that stopped it itself.
         bms_log_sanitized_exception('public-route-' . $route['kind'], $failure, 'public page failed');
     }
