@@ -92,22 +92,24 @@ function bms_find_public_user_by_username(string $username): ?array
     return bms_profile_user_is_viewable($user) ? $user : null;
 }
 
-
+/**
+ * What an account's avatar shows without a picture: the first letter of each
+ * of the first two words of its name, in any script. A word without a letter
+ * or a digit, such as an emoji, counts only when the name has no other.
+ */
 function bms_user_initials(array $user): string
 {
     $name = trim((string)($user['display_name'] ?? $user['username'] ?? ''));
     if ($name === '') {
         return 'B';
     }
-    $parts = preg_split('/\s+/', $name) ?: [];
-    $initials = '';
-    foreach ($parts as $part) {
-        $initials .= strtoupper(substr($part, 0, 1));
-        if (strlen($initials) >= 2) {
-            break;
+    $initials = [];
+    foreach (preg_split('/\s+/u', $name) ?: [] as $word) {
+        if (count($initials) < 2 && preg_match('/[\p{L}\p{N}]\p{M}*/u', $word, $letter) === 1) {
+            $initials[] = function_exists('mb_convert_case') ? mb_convert_case($letter[0], MB_CASE_TITLE_SIMPLE, 'UTF-8') : strtoupper($letter[0]);
         }
     }
-    return $initials !== '' ? $initials : 'B';
+    return $initials !== [] ? implode('', $initials) : bms_text_substr($name, 0, 1);
 }
 
 function bms_author_for_stream_page(array $page): array

@@ -1,13 +1,13 @@
 // Drives a disposable install in a folder named "my blog" in Chrome: signs
-// in without and with Remember this device, opens Admin pages, signs out,
-// and likes a post. Started by scripts/folder-with-space-runtime-test.php,
+// in without and with Remember this device, opens Admin pages, saves a post
+// in the full editor, signs out, and likes a post. Started by scripts/folder-with-space-runtime-test.php,
 // which seeds the post and checks the results. Every wait has a time limit,
 // and a wait that runs out says what it was waiting for.
 const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
-const [base, password, out, sessionName] = process.argv.slice(2);
+const [base, password, out, sessionName, post] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+\/my%20blog$/.test(base) || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install in the folder "my blog" is required.');
 }
@@ -81,6 +81,23 @@ const within = async (what, promise) => {
       await within(address, first.page.goto(base + address));
       pages[address] = await signedIn(first.page);
     }
+    // The full editor, with the copy it keeps in the browser when an
+    // autosave fails.
+    const copies = () => first.page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.indexOf('bonumark-autosave:') === 0));
+    const editor = async () => {
+      await within('the full editor', first.page.goto(base + '/admin/edit.php?id=' + post));
+      await first.page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+    };
+    await editor();
+    await first.page.evaluate((key) => window.localStorage.setItem(key, JSON.stringify({title: 'A Post To Like', slug: 'post-to-like', markdown: 'Text the browser kept.', savedAt: new Date(Date.now() + 3600000).toISOString(), source: 'browser'})), await first.page.locator('form input[name=autosave_key]').first().inputValue());
+    const save = result.steps['editor save'] = {kept: await copies()};
+    await within('the save', Promise.all([first.page.waitForNavigation(), first.page.locator('.publish-main-button').first().click()]));
+    save.left = await copies();
+    const answered = first.page.waitForResponse((response) => response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/admin/autosave.php'));
+    await editor();
+    await within('the server\'s answer about its copy', answered);
+    save.offered = await first.page.locator('[data-autosave-banner]').evaluate((banner) => !banner.hidden && banner.style.display !== 'none');
+
     const before = (await cookies(first.context)).find((cookie) => cookie.name === sessionName);
     const signedOut = await signOut(first.page);
     const after = (await cookies(first.context)).find((cookie) => cookie.name === sessionName);
