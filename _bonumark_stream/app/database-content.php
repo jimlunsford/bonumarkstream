@@ -105,13 +105,16 @@ function bms_post_federation_withheld(int $postId): bool
     return (int)$stmt->fetchColumn() === 1;
 }
 
-/** Store whether a Stream Post is withheld from ActivityPub followers. */
-function bms_set_post_federation_withheld(int $postId, bool $withheld): void
+/**
+ * Store whether a Stream Post is withheld from ActivityPub followers. With
+ * $unlessPublished, a post that is published by now stays as it is marked.
+ */
+function bms_set_post_federation_withheld(int $postId, bool $withheld, bool $unlessPublished = false): void
 {
     if ($postId < 1 || !bms_posts_federation_withheld_ready()) {
         return;
     }
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . " SET federation_withheld = :withheld WHERE id = :id AND post_type = 'stream'");
+    $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . " SET federation_withheld = :withheld WHERE id = :id AND post_type = 'stream'" . ($unlessPublished ? " AND status <> 'published'" : ''));
     $stmt->execute(['withheld' => $withheld ? 1 : 0, 'id' => $postId]);
     bms_stream_sort_key_refresh($postId);
 }

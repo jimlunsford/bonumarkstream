@@ -525,7 +525,9 @@ function bms_activitypub_store_publication_transition(array $transition): bool
         $humanUrl = trim((string)($snapshot['url'] ?? ''));
         $updateObject = $pdo->prepare('UPDATE ' . bms_table('activitypub_local_objects') . ' SET content_hash = :content_hash, last_object_json = :object_json, last_human_url = :human_url, transition_sequence = :sequence, published_at = CASE WHEN :published_activity_type = \'Create\' THEN :generation_published_at ELSE published_at END, updated_at = UTC_TIMESTAMP(), deleted_at = CASE WHEN :deleted_activity_type = \'Delete\' THEN UTC_TIMESTAMP() ELSE NULL END WHERE id = :id');
         $updateObject->execute([
-            'content_hash' => (string)($transition['content_hash'] ?? ''),
+            // Of the text the object was made from, which a later change can
+            // have written: bms_activitypub_live_object() goes by it.
+            'content_hash' => (string)($effectiveActivityType !== 'Delete' && is_array($page) ? bms_publication_state($page)['content_hash'] ?? '' : $transition['content_hash'] ?? ''),
             'object_json' => is_string($snapshotJson) ? $snapshotJson : null,
             'human_url' => $humanUrl !== '' ? $humanUrl : null,
             'sequence' => $sequence,

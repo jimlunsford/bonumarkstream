@@ -24,6 +24,8 @@
  *   withdrawal records nothing, and the Publish an Update only when the post
  *   differs from what they were sent. A Create the queue passed over while
  *   the post was withdrawn is sent then.
+ * - A post's first Publish sends it once, also when an edit, or a withdrawal
+ *   and another Publish, stored at the same moment, are recorded before it.
  *
  * A stand-in for a follower's server then takes what the queue sends:
  *
@@ -32,8 +34,8 @@
  *   withdrawn since, the server gets the Delete alone. Admin's list of
  *   deliveries says why the other wasn't sent, and so does a retry there.
  * - A later try sends the text the post has by then, as the activity's own
- *   address serves it, and never text an edit took out. What is stored for
- *   it stays as it was.
+ *   address serves it, and never text an edit took out, in whatever order
+ *   two edits were recorded. What is stored for it stays as it was.
  *
  * And where the database ends the recording of one of two posts published at
  * the same moment, it is recorded again: both are announced.
@@ -325,8 +327,7 @@ bts_section('A retry in Admin', static function () use ($site, &$browsers): void
             bts_request($site, '/admin/activitypub.php', $browsers[0], ['csrf_token' => bts_token(bts_request($site, '/admin/activitypub.php', $browsers[0])['body']), 'activitypub_action' => $action, 'delivery_id' => $delivery]);
             return aw_notice($site, $browsers[0]);
         };
-        $said = $retry((string)$deliveries[0]);
-        bts_check(str_contains($said, 'queued for'), 'While the post is published, a retry of the Create is queued (' . $said . ')');
+        bts_check_same($retry((string)$deliveries[0]), $action === 'retry_delivery' ? 'The delivery was queued for retry.' : 'Publication delivery queued for a safe retry.', 'While the post is published, a retry of the Create says');
         bts_check_same(aw_queue($site, $id), ['Create Tickets are on board.'], 'It sends the text the post has by then:');
         aw_do($site, $browsers[0], $id, 'drafts');
         bts_check_same($retry((string)$deliveries[1]), AW_WITHDRAWN, 'Once the post is in Drafts, a retry of the Update says');
@@ -335,7 +336,7 @@ bts_section('A retry in Admin', static function () use ($site, &$browsers): void
     }
 });
 
-bts_section('A later try after an edit', static function () use ($site, &$browsers): void {
+bts_section('A later try after an edit', static function () use ($site, $turns, &$browsers): void {
     $prefix = bts_site($site)['prefix'];
     $id = aw_post($site, $browsers[0], 'Meet Kowalski at the pier.');
     bts_expect(aw_queue($site, $id, 503) === ['Create Meet Kowalski at the pier.'], 'A server that is down is sent the Create');
@@ -355,6 +356,21 @@ bts_section('A later try after an edit', static function () use ($site, &$browse
     aw_do($site, $browsers[0], $id, 'edit', 'Meet at the library.');
     $paused('0');
     bts_check_same(aw_queue($site, $id), ['Update Meet at the library.', 'Update Meet at the library.'], 'And after a third, made while ActivityPub was paused');
+
+    // Two edits at the same moment, the second one recorded first, and then
+    // the text of the first one again, while ActivityPub is paused.
+    $id = aw_post($site, $browsers[0], 'Tea at noon.');
+    $edit = aw_hold($site, $turns, $browsers[0], $id, 'edit', 'Tea at one.');
+    $form = bts_form_fields(bts_request($site, '/admin/edit.php?id=' . $id, $browsers[1])['body'], 'name="stream_title"');
+    bts_request($site, '/admin/edit.php?id=' . $id, $browsers[1], array_merge($form, ['body_markdown' => 'Tea at Kowalski\'s.']));
+    aw_release($turns, $edit);
+    bts_check_same([aw_sent($site, $id), aw_queue($site, $id, 503)], [['Create', 'Update', 'Update'], ['Create Tea at Kowalski\'s.', 'Update Tea at Kowalski\'s.', 'Update Tea at Kowalski\'s.']], 'Two edits, the second one recorded first: what was recorded, and what a server that is down is sent');
+    $paused('1');
+    aw_do($site, $browsers[0], $id, 'edit', 'Tea at one.');
+    $paused('0');
+    $visitor = [];
+    $object = bts_request($site, '/activitypub/objects/' . $id, $visitor, null, ['headers' => ['Accept: application/activity+json']])['body'];
+    bts_check_same([aw_queue($site, $id), str_contains($object, 'Tea at one.'), str_contains($object, 'Kowalski')], [['Create Tea at one.', 'Update Tea at one.', 'Update Tea at one.'], true, false], 'With the first one\'s text again: what the server is sent once it is back, and whether the post\'s own address has that text, and the other');
 
     // The body is the one the activity's address serves.
     $id = aw_post($site, $browsers[0], 'Seen from the "north" tower & <b>below</b>.');
@@ -423,6 +439,40 @@ foreach (['drafts' => ['Move to Drafts', 'publish', 'Publish'], 'trash' => ['Mov
         bts_check_same([aw_sent($site, $id), aw_queue($site, $id), aw_served($site, $id, 'The bridge is gone.')], [['Create', 'Delete'], ['Delete'], []], 'Withdrawn a second time before either turn came: what was recorded, what the server is sent, and where it still finds the post');
     });
 }
+
+bts_section('A post published for the first time, and changed at the same moment', static function () use ($site, $turns, &$browsers): void {
+    $withheld = static fn(int $id): int => (int)bts_row($site, 'posts', 'id = ?', [$id])['federation_withheld'];
+    $id = aw_post($site, $browsers[0], 'The first bell.', 'draft');
+    $publish = aw_hold($site, $turns, $browsers[0], $id, 'publish');
+    bts_check(aw_do($site, $browsers[1], $id, 'edit', 'The first bell rings.') === 200 && aw_sent($site, $id) === [], 'An edit in the other browser is recorded first, and sends nothing');
+    aw_release($turns, $publish);
+    bts_check_same([aw_sent($site, $id), aw_queue($site, $id), $withheld($id)], [['Create'], ['Create The first bell rings.'], 0], 'Once the Publish\'s turn came: what was recorded, what the server is sent, and whether the post is marked as never sent');
+    aw_do($site, $browsers[1], $id, 'edit', 'The first bell rings at one.');
+    bts_check_same(aw_queue($site, $id), ['Update The first bell rings at one.'], 'What it is sent after a later edit');
+
+    // Moved to Trash and restored before any of the three was recorded.
+    foreach ([['trash', 'publish', 'restore'], ['trash', 'restore', 'publish'], ['restore', 'publish', 'trash']] as $order) {
+        $id = aw_post($site, $browsers[0], 'The second bell.', 'draft');
+        $held = [];
+        foreach (['publish', 'trash', 'restore'] as $number => $change) {
+            $held[$change] = aw_hold($site, $turns, $browsers[$number], $id, $change);
+        }
+        foreach ($order as $turn) {
+            aw_release($turns, $held[$turn]);
+        }
+        bts_check_same([bts_row($site, 'posts', 'id = ?', [$id])['status'], aw_sent($site, $id), aw_queue($site, $id), $withheld($id)], ['published', ['Create'], ['Create The second bell.'], 0], 'Published, moved to Trash and restored, recorded as ' . implode(', ', $order) . ': the post\'s status, what was recorded, what the server is sent, and whether the post is marked as never sent');
+    }
+
+    // One that followers never got, as when it was public before ActivityPub
+    // recorded anything, stays theirs to be sent only as a new post.
+    $id = aw_post($site, $browsers[0], 'The old bell.', 'draft');
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET status = 'published', published_at = '2020-01-01 00:00:00' WHERE id = " . $id);
+    aw_do($site, $browsers[0], $id, 'edit', 'The old bell rings.');
+    $offered = str_contains(bts_request($site, '/admin/edit.php?id=' . $id, $browsers[0])['body'], 'send-to-followers-action-form');
+    aw_do($site, $browsers[0], $id, 'drafts');
+    aw_do($site, $browsers[0], $id, 'publish');
+    bts_check_same([$offered, aw_sent($site, $id), $withheld($id)], [true, [], 1], 'A public post followers never got, edited, moved to Drafts and published again: whether the editor offers to send it, what was recorded, and whether it is marked');
+});
 
 bts_section('Two posts published at the same moment', static function () use ($site, &$browsers): void {
     // The database ends one of two recordings that wait for each other. The
