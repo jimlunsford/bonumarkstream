@@ -6,7 +6,7 @@ const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
-const [base, password, out, post, moving] = process.argv.slice(2);
+const [base, password, out, post, moving, placed] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base) || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install is required.');
 }
@@ -166,6 +166,21 @@ result.preserved = preserved;
     await point('draft-moved', {source, slug: await page.locator('#stream_slug').inputValue(), text: await page.locator('#body_markdown').inputValue()});
     await save();
     await point('draft-saved');
+
+    // A post with a note at Slug, while this browser remembers the Post URL
+    // card closed, and then hidden by Screen Controls as well.
+    const remember = (name, value) => page.evaluate(([name, value]) => window.localStorage.setItem('bonumark-editor-state:' + name, JSON.stringify(value)), [name, value]);
+    const noteSeen = () => page.locator('#stream-slug-hidden-place').isVisible();
+    await remember('sidebar-cards', {'post-url': true});
+    await open('/admin/edit.php?id=' + placed);
+    result.note = {closed: await noteSeen()};
+    await remember('screen-controls', {cards: {'post-url': false}});
+    await open('/admin/edit.php?id=' + placed);
+    result.note.hidden = await noteSeen();
+    result.note.cards = await page.evaluate(() => window.localStorage.getItem('bonumark-editor-state:sidebar-cards'));
+    await remember('screen-controls', {cards: {'post-url': true}});
+    await open('/admin/edit.php?id=' + post);
+    result.note.other = await page.locator('#stream_slug').isVisible();
 
     // Each way to sign out. Offline, or refused by the server, it keeps every
     // copy; once the server has signed out, the page it lands on deletes them.

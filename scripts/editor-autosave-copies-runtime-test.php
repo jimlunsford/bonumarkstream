@@ -29,6 +29,12 @@
  *   which sets no cookie;
  * - a link that carries a sign-out code deletes nothing.
  *
+ * What the browser remembers of the editor's cards doesn't hide the note at
+ * Slug that a published post's address names a place the post no longer
+ * shows: the Post URL card opens with that post's editor, though it was
+ * closed there or on another post, and though Screen Controls hides it
+ * (Work 77A).
+ *
  * Throughout, the Screen Controls and sidebar card preferences, the editor's
  * remembered mode, a key of another application, a sessionStorage key, and
  * the public site's service worker registration stay as they were.
@@ -85,13 +91,17 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
         // A draft whose title is the owner's and whose address the site made from it.
         $insert->execute([$owner, 'Harbor notes', 'harbor-notes', 'stream', "\nThe tide is out.\n", 'Stream', 'stream', 'content/drafts/harbor-notes.md', hash('sha256', 'moving')]);
         $pdo->exec('UPDATE `' . $prefix . "posts` SET status = 'draft', published_at = NULL WHERE slug = 'harbor-notes'");
+        // A check-in that is out, set to City only since its address was made.
+        $insert->execute([$owner, 'Checked in at Tempe', 'checked-in-at-kowalski-bar', 'stream', '', 'Stream', 'stream', 'content/published/checked-in-at-kowalski-bar.md', hash('sha256', 'placed')]);
+        $pdo->prepare('UPDATE `' . $prefix . "posts` SET content_front_matter = ? WHERE slug = 'checked-in-at-kowalski-bar'")
+            ->execute([json_encode(['location_name' => 'Kowalski Bar', 'location_locality' => 'Tempe', 'location_region' => 'Arizona', 'location_display_mode' => 'city'])]);
         bts_out($pdo->query('SELECT slug, id FROM `' . $prefix . "posts` WHERE post_type = 'stream'")->fetchAll(PDO::FETCH_KEY_PAIR));
         PHP);
 
     @mkdir($report, 0700, true);
     $log = $report . '/browser.log';
     // Each of the browser's waits has a time limit, and so has the whole run.
-    $run = bts_command(['node', __DIR__ . '/editor-autosave-copies-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report, (string)$ids['copy-post'], (string)$ids['harbor-notes']], $log, 240);
+    $run = bts_command(['node', __DIR__ . '/editor-autosave-copies-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report, (string)$ids['copy-post'], (string)$ids['harbor-notes'], (string)$ids['checked-in-at-kowalski-bar']], $log, 240);
     $status = $run['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $points = $result['points'] ?? [];
@@ -131,6 +141,9 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
         'A draft opened again at the new address a Quick Edit gave it offers this browser\'s copy, and restoring it gives the text back (' . ($moved['slug'] ?? '') . ', ' . (($moved['source'] ?? '') ?: 'no restore') . ')');
     bts_check(($result['otherSite'] ?? true) === false, 'A copy of a post with the same id, made at another time, is not offered');
     bts_check(isset($points['draft-saved']) && !$has('draft-saved', $movingKey), 'Once that draft is saved, its copy is deleted (' . copies_show($copies('draft-saved')) . ')');
+    $note = $result['note'] ?? [];
+    bts_check(($note['closed'] ?? false) === true && ($note['hidden'] ?? false) === true, 'The note at Slug is seen as the editor opens, though this browser remembers the Post URL card closed, and though Screen Controls hides it (' . bts_show($note) . ')');
+    bts_check(($note['cards'] ?? '') === '{"post-url":true}' && ($note['other'] ?? true) === false, 'What the browser remembers stays, and holds for a post without such a note');
     foreach ($signOutWays as $way => $where) {
         $kept = static function (string $point) use ($points, $copies): bool {
             $before = $points[$point]['copiesBefore'] ?? [];

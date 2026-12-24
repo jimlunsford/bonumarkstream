@@ -219,10 +219,11 @@ function bms_stream_url_fields(array $page, string $section = 'drafts'): void
         ? 'Save the draft to create the final URL.'
         : ($isPublished ? 'This is the live public URL for this Stream Post.' : 'This draft preview URL exists for logged-in previewing. The post is not live until published.');
     // An address that is public, or was, stays when its post stops showing
-    // the place it names. The card then opens by itself.
+    // the place it names. The card with that note opens with the editor,
+    // whatever this browser remembers of it (assets/editor.js).
     $hiddenPlace = $hasSavedSlug && bms_stream_post_was_public($page) ? bms_place_hidden_in_address($page) : '';
     ?>
-    <section class="side-card permalink-card editor-secondary-card" data-editor-card="post-url" data-editor-default-collapsed="<?= $hiddenPlace !== '' ? '0' : '1' ?>" aria-label="Post URL">
+    <section class="side-card permalink-card editor-secondary-card" data-editor-card="post-url" data-editor-default-collapsed="1"<?= $hiddenPlace !== '' ? ' data-editor-card-note' : '' ?> aria-label="Post URL">
       <h3>Post URL</h3>
       <div class="permalink-preview-row">
         <span><?= htmlspecialchars($urlLabel, ENT_QUOTES, 'UTF-8') ?></span>

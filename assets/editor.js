@@ -2914,7 +2914,10 @@
 
       const hasStoredState = Object.prototype.hasOwnProperty.call(state, cardKey);
       const defaultCollapsed = card.getAttribute('data-editor-default-collapsed') === '1';
-      setCardCollapsed(card, toggle, hasStoredState ? state[cardKey] === true : defaultCollapsed);
+      // A card with a note for the owner opens with the editor, however the
+      // card was left on this post or another.
+      const hasNote = card.hasAttribute('data-editor-card-note');
+      setCardCollapsed(card, toggle, !hasNote && (hasStoredState ? state[cardKey] === true : defaultCollapsed));
       toggle.addEventListener('click', function () {
         const current = readStoredJson(key, {});
         const collapsed = !card.classList.contains('is-collapsed');
@@ -2990,7 +2993,7 @@
         card.hidden = false;
         return;
       }
-      card.hidden = normalized.cards[key] === false;
+      card.hidden = normalized.cards[key] === false && !card.hasAttribute('data-editor-card-note');
     });
   }
 
