@@ -309,6 +309,12 @@ function bms_public_route_keeps_failure(Throwable $e): bool
     return true;
 }
 
+/** The failure the public page being made has met so far, or null: what it holds by then is not whole. */
+function bms_public_route_failure(): ?Throwable
+{
+    return $GLOBALS['bms_public_route']['failure'] ?? null;
+}
+
 /**
  * What $work returns, run beside the public page being made: a read that
  * fails in it, as in a scheduled task a visitor's request runs, says
@@ -330,14 +336,16 @@ function bms_beside_public_route(callable $work): mixed
 
 /**
  * Send the public page bms_answer_public_route() held back, or the notice
- * in its place when it could not be made. Runs once, as the route returns,
- * or as PHP ends after the route's own exit or an error that stops PHP.
+ * in its place when it could not be made. Runs once: as the route returns,
+ * as PHP ends after the route's own exit or an error that stops PHP, or
+ * from a route whose page is a finished file, which then follows without
+ * being held back. False when the notice was sent.
  */
-function bms_finish_public_route(): void
+function bms_finish_public_route(): bool
 {
     $route = $GLOBALS['bms_public_route'] ?? null;
     if (!is_array($route)) {
-        return;
+        return true;
     }
     $GLOBALS['bms_public_route'] = null;
     $route['room'] = '';
@@ -348,7 +356,7 @@ function bms_finish_public_route(): void
         while (ob_get_level() > $route['level']) {
             ob_end_flush();
         }
-        return;
+        return true;
     }
     while (ob_get_level() > $route['level']) {
         ob_end_clean();
@@ -373,6 +381,7 @@ function bms_finish_public_route(): void
         bms_send_security_headers();
     }
     echo $plain ? BMS_PUBLIC_FAILURE_NOTICE . "\n" : bms_public_failure_page($stopped);
+    return false;
 }
 
 /**

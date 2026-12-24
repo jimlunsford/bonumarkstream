@@ -17,6 +17,7 @@ require_once __DIR__ . '/publication.php';
 require_once __DIR__ . '/activitypub.php';
 require_once __DIR__ . '/stream-order.php';
 require_once __DIR__ . '/stream-sort-key.php';
+require_once __DIR__ . '/sitemap-edition.php';
 
 function bms_table_prefix(): string
 {

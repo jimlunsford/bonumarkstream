@@ -273,4 +273,5 @@ function bms_delete_post_metadata_by_id(int $postId): void
     }
     bms_db()->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => $postId]);
     bms_db()->prepare('DELETE FROM ' . bms_table('posts') . ' WHERE id = :id')->execute(['id' => $postId]);
+    bms_sitemap_changed();
 }

@@ -28,6 +28,7 @@
  */
 
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/sitemap-edition.php';
 
 /** Settings a stored key reads: changing one recomputes every post's key. */
 function bms_stream_sort_key_settings(): array
@@ -154,11 +155,16 @@ function bms_stream_sort_keys_write(PDO $pdo, string $table, array $rows): void
 /**
  * Recompute and store the key of post $id. Every write to a posts row calls
  * this for the row it wrote. If the key cannot be computed it is cleared,
- * so the next list fills it, and the write itself still stands.
+ * so the next list fills it, and the write itself still stands. The write
+ * is noted for the sitemap as well (bms_sitemap_changed()).
  */
 function bms_stream_sort_key_refresh(int $id): void
 {
-    if ($id < 1 || !bms_stream_sort_keys_stored()) {
+    if ($id < 1) {
+        return;
+    }
+    bms_sitemap_changed();
+    if (!bms_stream_sort_keys_stored()) {
         return;
     }
     $pdo = bms_db();

@@ -1495,6 +1495,13 @@
       ]
     },
     {
+      "name": "Run kept sitemap HTTP regression test",
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 7, "php83-mysql": 10, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 10},
+      "run": [
+        "php scripts/sitemap-kept-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Markdown import HTTP regression test",
       "seconds": {"php81-mysql": 10, "php81-mariadb": 6, "php83-mysql": 10, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
       "run": [

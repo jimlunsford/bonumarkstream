@@ -551,16 +551,31 @@ function bms_handle_sitemap_route(): void
     if ($pageParameter !== null) {
         $page = is_string($pageParameter) && preg_match('/^[1-9][0-9]{0,8}$/D', $pageParameter) === 1 ? (int)$pageParameter : -1;
     }
-    $plan = $page < 0 ? ['kind' => 'missing'] : bms_sitemap_plan($page);
-    if ($plan['kind'] === 'missing') {
-        http_response_code(404);
+    $document = $page < 0 ? ['status' => 404] : bms_sitemap_document($page);
+    if ($document['status'] !== 200) {
+        http_response_code($document['status']);
         header('Content-Type: text/plain; charset=UTF-8');
-        echo 'Sitemap not found.';
+        if ($document['status'] === 404) {
+            echo 'Sitemap not found.';
+            return;
+        }
+        // Another request is still making it, or this network has had too
+        // many made.
+        header('Retry-After: ' . $document['retry_after']);
+        bms_send_session_no_cache_headers();
+        echo 'The sitemap is not ready. Try again in a moment.';
         return;
     }
     header('Content-Type: application/xml; charset=UTF-8');
     bms_send_public_cache_headers();
-    bms_send_xml_sitemap($plan);
+    if (isset($document['file'])) {
+        // A finished file goes out as it is read, not held back in memory.
+        if (bms_finish_public_route()) {
+            fpassthru($document['file']);
+        }
+        return;
+    }
+    echo $document['text'];
 }
 
 function bms_handle_sitemap_xsl_route(): void

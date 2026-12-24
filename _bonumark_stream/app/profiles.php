@@ -361,6 +361,7 @@ function bms_update_current_user_identity(
             'profile_visibility' => $profileVisibility,
             'id' => $currentId,
         ]);
+        bms_sitemap_profile_changed();
 
         $existingIdentity = bms_profile_identity_for_user($currentId, $current);
         bms_profile_identity_save($currentId, array_replace($existingIdentity, [

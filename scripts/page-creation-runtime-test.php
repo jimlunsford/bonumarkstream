@@ -66,8 +66,9 @@ $snapshot = static function () use ($pdo, $prefix): array {
     foreach (['posts', 'trash', 'terms', 'post_terms', 'revisions', 'settings', 'media'] as $table) {
         // The scheduled-task check runs on the owner's Admin page loads, at
         // most once every 30 seconds, and records its own run in these five
-        // settings. Every other setting must stay as it was.
-        $where = $table === 'settings' ? " WHERE setting_key NOT IN ('scheduled_tasks_last_run_at', 'scheduled_tasks_last_source', 'scheduled_tasks_last_status', 'scheduled_tasks_last_message', 'scheduled_posts_last_due_check')" : '';
+        // settings, and each write to a post stores a new sitemap_edition.
+        // Every other setting must stay as it was.
+        $where = $table === 'settings' ? " WHERE setting_key NOT IN ('scheduled_tasks_last_run_at', 'scheduled_tasks_last_source', 'scheduled_tasks_last_status', 'scheduled_tasks_last_message', 'scheduled_posts_last_due_check', 'sitemap_edition')" : '';
         $rows = array_map('serialize', $pdo->query("SELECT * FROM `{$prefix}{$table}`" . $where)->fetchAll());
         sort($rows); $out[$table] = $rows;
     }
