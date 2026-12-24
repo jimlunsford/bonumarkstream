@@ -46,11 +46,12 @@ A Page keeps revisions as a Stream Post does. `bms_update_existing_page()` keeps
 
 The public menu shows an item for a Page only while that Page is published (`bms_navigation_items_shown()`).
 
-- The rule covers a Page added in Admin → Settings → Navigation and a link typed there to one of the site's own Pages: `/pages/<slug>/`, or `page.php` with the slug in its query, as a path or as a full address on the site's own host, read as a browser and the site's routes read it (`bms_navigation_page_slugs()`). A link to anything else stays, and so does one that names another host, such as one with `www.` when the site's address has none.
+- The rule covers a Page added in Admin → Settings → Navigation and a link typed there to one of the site's own Pages: `/pages/<slug>/`, or `page.php`, also with a path after it, with the slug in its query, as a path or as a full address on the site's own host, read as a browser and the site's routes read it (`bms_navigation_page_slugs()`). The host counts in any spelling a browser takes for the same one (`bms_navigation_site_address()`): with a dot at its end, percent-encoded, and, where PHP has intl, an internationalized name in its own letters or in punycode. A link to anything else stays.
+- A link whose host differs from the site's only by a `www.` in front can be another site's. It is left out only while this site has that Page and the Page isn't published: it is a draft or in Trash. Once the Page is deleted for good, or has another Slug, visitors see the link again.
 - The item itself is kept. It is there again once a Page with that slug is published, and Navigation goes on listing it, marked **Not shown**, and says why: the Page is a draft or in Trash, or no Page has the address.
-- Moving a Page to Drafts or Trash, and changing its Slug, say so when the menu has the Page, unless another Page is published at that address, which the item then shows. The item keeps its address, so after a new Slug its URL is changed in Navigation.
-- The Static Site Export's menu follows the same rule.
-- The Pages of the whole menu are read in one query. When that read fails, a public page answers HTTP 503 with its notice, which names no Page, and the export stops: neither shows a shorter menu. The page that says what became of a form or a mailed link is shown without the items of Pages.
+- Moving a Page to Drafts or Trash, and changing its Slug, say so when the menu has the Page, unless another Page is published at that address, which the item then shows. The item keeps its address, so after a new Slug its URL is changed in Navigation. Where visitors go on seeing the item with the old address, as with a link that differs by `www.`, Admin says that too.
+- The Static Site Export's menu follows the same rule. Its pages are for visitors, whoever makes it, so its menu links to the owner's Profile only when a visitor would see that Profile (`bms_profile_user_is_viewable()`).
+- The Pages of the whole menu are read in one query, and Trash in a second one only for a link that differs by `www.`. When a read fails, a public page answers HTTP 503 with its notice, which names no Page, and the export stops: neither shows a shorter menu. The page that says what became of a form or a mailed link is shown without the items of Pages.
 
 ## What is not promised
 

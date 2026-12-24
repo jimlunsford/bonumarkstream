@@ -1,7 +1,8 @@
 <?php
 /**
  * The public menu shows only published Pages: HTTP regression test
- * (Work 77A), against a disposable install (scripts/fixtures/disposable-site.php).
+ * (Works 77A and 77B), against a disposable install
+ * (scripts/fixtures/disposable-site.php).
  *
  * - An item whose Page isn't published is left out of the menu on every
  *   public page, and nothing of it is in the page: neither its label nor its
@@ -10,11 +11,18 @@
  *   its address has. The item is there again once the Page is published.
  *   The Page is moved to Drafts, published again, moved to Trash, restored,
  *   and given another Slug, each in Admin.
+ * - A typed link counts at the site's own host in any spelling: with a dot at
+ *   the end, percent-encoded, and, where PHP has intl, an internationalized
+ *   name in its own letters or in punycode. With www. where the site's
+ *   address has none, or the reverse, it can be another site's: it is left
+ *   out only while this site has the Page and it isn't published.
  * - A link to anything else stays, and so does the order of the items.
  * - Settings -> Navigation goes on listing every item, says which one
  *   visitors don't see, and why. Moving a Page to Drafts or Trash, or
  *   changing its Slug, says so when the menu has that Page, and only then.
- * - The Static Site Export's menu follows the same rule.
+ * - The Static Site Export's menu follows the same rule. It links to the
+ *   owner's Profile only when a visitor would see that Profile, and nothing
+ *   else in the export links to a private one.
  * - The Pages of the whole menu are read in one query. When that read
  *   fails, the public page answers HTTP 503 with its notice, which names no
  *   Page, and the export stops: neither shows a shorter menu. The page that
@@ -252,6 +260,8 @@ $forms = static function (string $site, string $slug): array {
         'a full address by way of an empty folder' => $base . '/pages//%2E./' . $slug . '/',
         'page.php' => '/page.php?slug=' . $slug,
         'page.php, with more in its query' => '/page.php?from=menu&slug=' . $slug . '#hours',
+        'page.php, with a path after it' => '/page.php/x?slug=' . $slug,
+        'page.php, with a path after it, in full' => $base . '/page.php/x/y/?slug=' . $slug,
         'the page route' => '/?__bonumark_route=page&slug=' . $slug,
         'the page route by index.php' => '/index.php?__bonumark_route=page&slug=' . $slug,
         'the page route in a full address' => $base . '/?__bonumark_route=page&slug=' . $slug,
@@ -317,6 +327,82 @@ foreach (['' => 'at the root of its host', '/blog' => 'in a folder'] as $folder 
     });
 }
 
+// The hosts a site's address can be typed with. The menu is read from the
+// site's own code: a test server answers at one host only.
+/** The labels of the items in $menu visitors see, with the site's address $address. */
+$shown = static function (string $site, string $address, array $menu): array {
+    return (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        bms_set_setting('base_url', $arguments['address']);
+        bms_save_navigation_items(array_map(static fn(array $item): array => ['label' => $item[0], 'url' => $item[1]], $arguments['menu']));
+        $items = bms_navigation_items();
+        bts_out(['shown' => array_column(bms_navigation_items_shown($items), 'label'), 'notes' => array_filter(array_combine(array_column($items, 'label'), bms_navigation_hidden_notes($items)))]);
+        PHP, ['address' => $address, 'menu' => $menu]);
+};
+
+bts_section('A link to one of the site\'s Pages at its host in another spelling', static function () use ($site, $shown): void {
+    $address = 'https://' . 'harbor.example';
+    $page = mp_page($site, 'tide-table', 'Tide table');
+    $spellings = ['a dot at the end' => 'https://harbor.example./pages/tide-table/', 'in capitals, with a port' => 'https://HARBOR.example:443/pages/tide-table', 'percent-encoded' => 'https://h%61rbor.example/pages/tide-table/',
+        'with www.' => 'https://www.harbor.example/pages/tide-table/', 'with www. and a dot, by page.php' => 'http://www.harbor.example./page.php/x?slug=tide-table'];
+    $others = ['another site' => 'https://harbor.example.test/pages/tide-table/', 'a name that ends the same' => 'https://myharbor.example/pages/tide-table/', 'another port' => 'https://www.harbor.example:8443/pages/tide-table/',
+        'www. and another path' => 'https://www.harbor.example/files/tide-table/', 'www. and a Page this site hasn\'t' => 'https://www.harbor.example/pages/moon-table/'];
+    $menu = [];
+    foreach ($spellings + $others as $label => $url) {
+        $menu[] = [$label, $url];
+    }
+    $all = array_column($menu, 0);
+    bts_check_same($shown($site, $address, $menu), ['shown' => $all, 'notes' => []], 'While the Page is published, the items visitors see, and why not');
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET status = 'draft' WHERE id = " . $page);
+    $result = $shown($site, $address, $menu);
+    bts_check_same([$result['shown'], array_keys($result['notes']), array_values(array_unique($result['notes']))], [array_keys($others), array_keys($spellings), ['The Page “Tide table” is a draft. Visitors see this item again once it is published.']], 'While it is a draft: the items they see, the items marked in Navigation, and why');
+    // In Trash.
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/pages.php';
+        bms_move_page_to_trash(bms_find_database_content_by_slug_status('tide-table', 'draft', 'page'), 'draft', 'tide-table.md', 'trashed-tide-table.md');
+        bts_out(true);
+        PHP);
+    $result = $shown($site, $address, $menu);
+    bts_check_same([$result['shown'], array_values(array_unique($result['notes']))], [array_keys($others), ['The Page “Tide table” is in Trash. Visitors see this item again once it is restored and published.']], 'In Trash: the items they see, and why not the others');
+    // Gone for good: www. can be another site, the other spellings can't.
+    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'trash`');
+    $result = $shown($site, $address, $menu);
+    bts_check_same([$result['shown'], array_values(array_unique($result['notes']))], [array_merge(['with www.', 'with www. and a dot, by page.php'], array_keys($others)), ['No Page has this address. Change the URL to a published Page\'s, or remove the item.']], 'Deleted for good: the items they see, and why not the others');
+
+    // A site whose own address has www., and one with an internationalized name.
+    $page = mp_page($site, 'tide-table', 'Tide table', 'draft');
+    bts_check_same($shown($site, 'https://www.harbor.example', [['bare', 'https://harbor.example/pages/tide-table/'], ['www', 'https://www.harbor.example/pages/tide-table/'], ['deeper', 'https://www.www.harbor.example/pages/tide-table/']])['shown'], ['deeper'], 'With www. in the site\'s address, and the Page a draft');
+    $names = [['its letters', 'https://käsekuchen.example/pages/tide-table/'], ['capitals', 'https://KÄSEKUCHEN.example./pages/tide-table/'], ['punycode', 'https://xn--ksekuchen-v2a.example/pages/tide-table/'], ['www.', 'https://www.käsekuchen.example/pages/tide-table/'], ['another name', 'https://kasekuchen.example/pages/tide-table/']];
+    if (!function_exists('idn_to_ascii')) {
+        bts_skip('An internationalized name in its own letters', 'this PHP has no intl');
+        return;
+    }
+    foreach (['https://xn--ksekuchen-v2a.example', 'https://käsekuchen.example'] as $address) {
+        bts_check_same($shown($site, $address, $names)['shown'], ['another name'], 'At ' . $address . ', with the Page a draft');
+    }
+});
+bts_run($site, 'bms_set_setting(\'base_url\', $arguments[\'address\']); bts_out(true);', ['address' => bts_site($site)['base']]);
+
+bts_section('What Admin says of such a link when its Page moves', static function () use ($site, &$owner): void {
+    // The site's own address, with www. in front: only the menu's items use it.
+    $own = bts_site($site)['base'];
+    $address = 'http://pier.example';
+    $address === $own || bts_run($site, 'bms_set_setting(\'base_url\', $arguments[\'address\']); bts_out(true);', ['address' => $address]);
+    try {
+        $page = mp_page($site, 'net-loft', 'Net loft');
+        mp_menu($site, [['Home', '/'], ['The loft', 'http://www.pier.example/pages/net-loft/']]);
+        bts_check_same(mp_act($site, $owner, '/admin/page-unpublish.php', ['post_id' => (string)$page]), ['Moved page “Net loft” back to drafts.', 'The menu has this Page. Visitors don\'t see that item until the Page is published again.'], 'Move to Drafts says');
+        bts_check_same([mp_labels(mp_visit($site, '/')['body']), mp_listed($site, $owner)[1]], [['Home'], ['The loft', 'Custom link', 'Not shown The Page “Net loft” is a draft. Visitors see this item again once it is published.']], 'Home\'s menu, and the item in Navigation');
+        $notices = mp_rename($site, $owner, $page, 'net-loft-2');
+        bts_check(in_array('The menu still has this Page\'s old address, /pages/net-loft/. Visitors see that item, with the old address: change its URL to /pages/net-loft-2/ in Settings → Navigation, or remove the item.', $notices, true) && mp_labels(mp_visit($site, '/')['body']) === ['Home', 'The loft'], 'With another Slug, no Page of the site has the address, which can be another site\'s: Admin says that visitors see it (' . implode(' ', $notices) . ')');
+        mp_rename($site, $owner, $page, 'net-loft');
+        bts_check_same(mp_act($site, $owner, '/admin/page-delete.php', ['type' => 'draft', 'post_id' => (string)$page]), ['Moved page “Net loft” to trash.', 'The menu has this Page. Visitors don\'t see that item until the Page is restored and published.'], 'Move to Trash says');
+        bts_check_same(mp_labels(mp_visit($site, '/')['body']), ['Home'], 'Home\'s menu then');
+    } finally {
+        bts_run($site, 'bms_set_setting(\'base_url\', $arguments[\'address\']); bts_out(true);', ['address' => $own]);
+    }
+});
+
 bts_section('One query for the whole menu', static function () use ($site): void {
     $count = static fn(int $pages): array => (array)bts_run($site, <<<'PHP'
         require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
@@ -337,8 +423,8 @@ bts_section('One query for the whole menu', static function () use ($site): void
     bts_check($one === $none + 1 && $many === $one && $shown === 1, 'A menu of 60 Pages asks the database as often as a menu of one Page, once more than a menu of none (' . $none . ', ' . $one . ', ' . $many . ')');
 });
 
-/** The menu of each page in a Static Site Export: the labels, by the page's file. */
-$exported = static function (string $site, array &$owner): array {
+/** The menu of each page in a Static Site Export: the labels, by the page's file. $linked gets the files that name the owner's Profile. */
+$exported = static function (string $site, array &$owner, array &$linked = []): array {
     $form = bts_request($site, '/admin/export.php', $owner);
     $answer = bts_request($site, '/admin/export.php', $owner, ['csrf_token' => bts_token($form['body']), 'export_kind' => 'static']);
     if (!str_starts_with($answer['body'], 'PK')) {
@@ -351,6 +437,9 @@ $exported = static function (string $site, array &$owner): array {
     $menus = [];
     for ($index = 0; $index < $archive->numFiles; $index++) {
         $name = (string)$archive->getNameIndex($index);
+        if (preg_match('/\.(?:html|xml|xsl|txt)$/', $name) === 1 && str_contains((string)$archive->getFromIndex($index), '/profile/owner')) {
+            $linked[] = $name;
+        }
         if (str_ends_with($name, '.html')) {
             $menus[$name] = mp_labels((string)$archive->getFromIndex($index));
         }
@@ -367,9 +456,15 @@ bts_section('The Static Site Export', static function () use ($site, &$owner, $e
     $visibility = static fn(string $value) => bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "users` SET profile_visibility = '" . $value . "' WHERE username = 'owner'");
     $visibility('public');
     $menus = $exported($site, $owner);
-    $visibility('private');
     $files = ['static/index.html', 'static/stream/index.html', 'static/stream/a-post/index.html', 'static/pages/mooring-rates/index.html'];
     bts_check(array_diff($files, array_keys($menus)) === [] && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Rates","Profile"]'], 'Every page of the export has the menu with the published Page, the owner\'s Profile, and no other Page (' . bts_show($menus) . ')');
+    // Private, as the live site shows it to visitors.
+    $visibility('private');
+    $linked = [];
+    $menus = $exported($site, $owner, $linked);
+    bts_check(array_diff($files, array_keys($menus)) === [] && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Rates"]'], 'While the owner\'s Profile is private, no page\'s menu links to it (' . bts_show($menus) . ')');
+    bts_check_same($linked, [], 'The files of the export that name its address');
+    bts_check(in_array('Profile', mp_labels(bts_request($site, '/', $owner)['body']), true), 'On the site itself the owner, signed in, goes on seeing that link');
 });
 
 bts_section('When the Pages can\'t be read', static function () use ($site, &$owner, $exported): void {

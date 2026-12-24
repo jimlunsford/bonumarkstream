@@ -35,7 +35,11 @@ function bms_public_profile_url_for_user(array $user): string
     return bms_url_path('profile');
 }
 
-
+/**
+ * Whether the visitor of this page may see the Profile of $user. A private
+ * one is its owner's and the Admin's to see. The pages of a Static Site
+ * Export are for visitors, whoever makes it.
+ */
 function bms_profile_user_is_viewable(array $user): bool
 {
     if ((string)($user['status'] ?? '') !== 'active') {
@@ -44,6 +48,10 @@ function bms_profile_user_is_viewable(array $user): bool
 
     if ((string)($user['profile_visibility'] ?? 'public') !== 'private') {
         return true;
+    }
+
+    if (function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering()) {
+        return false;
     }
 
     $current = bms_current_user();
