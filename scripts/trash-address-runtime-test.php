@@ -15,9 +15,9 @@
  * one. A post that an earlier version moved to Trash still holds its own in
  * its row, with no migration to change it, and gives it up when another one
  * needs it. Trash and its search, the revisions screen, the Database export,
- * an account's list of comments, and ActivityPub's record of the change go
- * on showing the real address, and the site gives no new post the slug of a
- * post in Trash.
+ * an account's list of comments, a media item's list of the posts that use
+ * it, and ActivityPub's record of the change go on showing the real address,
+ * and the site gives no new post the slug of a post in Trash.
  *
  * BMS_TRASH_ADDRESS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -200,6 +200,14 @@ bts_section('The other screens show the real address of a post in Trash', static
         PHP, ['post' => $post]);
     bts_check(($made['stream'] ?? '') === 'lighthouse-2' && ($made['page'] ?? '') === 'lighthouse-2', 'A slug the site makes for a new post or Page is another one (' . ($made['stream'] ?? '') . ', ' . ($made['page'] ?? '') . ')');
     bts_check(str_starts_with((string)($made['draft'] ?? ''), 'lighthouse-revision-'), 'Restore as Draft gives a revision\'s draft another one (' . ($made['draft'] ?? '') . ')');
+
+    // A media item's uses name the posts in Trash that hold it.
+    $used = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        $pdo->prepare('UPDATE `' . $prefix . "posts` SET content_body = CONCAT(content_body, '\n\n![The lamp](/media/2026/03/lamp.jpg)') WHERE id = ?")->execute([$arguments['post']]);
+        bts_out(bms_media_usage_references(['public_path' => 'media/2026/03/lamp.jpg']));
+        PHP, ['post' => $post]);
+    bts_check(count($used) === 1 && ($used[0]['label'] ?? '') === 'Trashed Stream Post' && ($used[0]['path'] ?? '') === '/stream/lighthouse/', 'A media item\'s uses name the post by its real address (' . ($used[0]['path'] ?? '') . ')');
 
     // The Database export holds the Trash record, with the address.
     $export = bts_request($site, '/admin/export.php', $owner);
