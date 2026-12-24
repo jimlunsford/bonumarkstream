@@ -47,7 +47,7 @@ The publishing model is intentionally owner-controlled rather than multi-author:
 - `/` renders the Stream home.
 - `/stream/` remains a supported alias.
 - Clean public routes are handled by `index.php`.
-- `bms_answer_public_route()` (`_bonumark_stream/app/functions-errors.php`) answers every public route. It holds the page back until it is finished. When a read the page was made with failed, the general notice takes the page's place, with HTTP 503; any other error gives the notice with HTTP 500. A lookup that goes on with a default after a database error reports it through `bms_log_lookup_failure()`, so a page never passes off a failed read as an empty list or a missing post.
+- `bms_answer_public_route()` (`_bonumark_stream/app/functions-errors.php`) answers every public route. It holds the page back until it is finished. When a read the page was made with failed, the general notice takes the page's place, with HTTP 503; any other error gives the notice with HTTP 500. The account page changes sign-ins, so it is not held back, and only a failure that ends it gives the notice: one of its lookups can still go on with a default. A lookup that goes on with a default after a database error reports it through `bms_log_lookup_failure()`, so a page never passes off a failed read as an empty list or a missing post.
 - Admin routes live under `/admin/`.
 - Public rendering is dynamic by default.
 - Static Site Export reuses the normal core rendering path as optional tooling.
