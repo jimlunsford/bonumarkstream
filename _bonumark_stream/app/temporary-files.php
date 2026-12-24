@@ -139,7 +139,10 @@ function bms_temporary_files_sweep_message(array $removed): string
 
 /**
  * The entries of $directory whose names match $pattern. Symbolic links are
- * left out, so nothing outside the folder is ever reached.
+ * left out, so nothing outside the folder is ever reached. A folder this
+ * process may not read has none: where the server's cron runs as another
+ * user than the web server's PHP, the kept sitemaps' folder is private to
+ * the web server's.
  *
  * @return list<string>
  */
@@ -149,7 +152,7 @@ function bms_temporary_files_entries(string $directory, string $pattern): array
         return [];
     }
     $entries = [];
-    foreach (scandir($directory) ?: [] as $name) {
+    foreach (@scandir($directory) ?: [] as $name) {
         $path = $directory . '/' . $name;
         if ($name !== '.' && $name !== '..' && preg_match($pattern, $name) === 1 && !is_link($path)) {
             $entries[] = $path;

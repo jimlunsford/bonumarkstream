@@ -57,7 +57,7 @@ function bms_sitemap_profile_changed(): void
 function bms_sitemap_remove_kept(string $except = ''): void
 {
     $folder = bms_sitemap_kept_folder();
-    foreach (is_dir($folder) ? (scandir($folder) ?: []) : [] as $file) {
+    foreach (is_dir($folder) ? (@scandir($folder) ?: []) : [] as $file) {
         if (preg_match(BMS_SITEMAP_KEPT_FILE, $file, $part) === 1 && ($part[1] !== $except || isset($part[2]))) {
             @unlink($folder . '/' . $file);
         }

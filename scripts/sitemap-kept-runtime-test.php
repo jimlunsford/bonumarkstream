@@ -217,6 +217,44 @@ bts_section('The kept files are private', static function () use ($site): void {
     bts_check(sk_open($site, $path)['status'] === 403, 'The file has no public address (HTTP ' . sk_open($site, $path)['status'] . ')');
 });
 
+bts_section('Where the server\'s cron runs as another user, the daily cleanup leaves the folder alone', static function () use ($site): void {
+    sk_open($site);
+    $root = bts_site($site)['root'];
+    $folder = $root . '/_bonumark_stream/tmp/sitemap';
+    $asRoot = function_exists('posix_geteuid') && posix_geteuid() === 0;
+    if ($asRoot) {
+        // Another user can read the site, but not this folder.
+        chmod(dirname($root), 0755);
+        bts_capture(['chmod', '-R', 'a+rX', $root]);
+    }
+    chmod($folder, $asRoot ? 0700 : 0);
+    try {
+        $cleanup = (array)bts_run($site, <<<'PHP'
+            require_once __DIR__ . '/_bonumark_stream/app/temporary-files.php';
+            $said = [];
+            set_error_handler(static function (int $level, string $message) use (&$said): bool {
+                // One the code expects, and silences, is not shown.
+                if ((error_reporting() & $level) !== 0) {
+                    $said[] = $message;
+                }
+                return true;
+            });
+            if ($arguments['root']) {
+                posix_seteuid(65534);
+            }
+            $there = is_dir(bms_sitemap_kept_folder());
+            $removed = bms_sweep_stale_temporary_files(time() + 2 * 86400);
+            if ($arguments['root']) {
+                posix_seteuid(0);
+            }
+            bts_out(['there' => $there, 'removed' => $removed['sitemap_files'], 'said' => $said]);
+            PHP, ['root' => $asRoot]);
+    } finally {
+        chmod($folder, 0700);
+    }
+    bts_check($cleanup === ['there' => true, 'removed' => 0, 'said' => []], 'It finds the folder, removes nothing from it, and gives no warning (' . json_encode($cleanup) . ')');
+});
+
 bts_section('One request at a time makes the sitemap', static function () use ($site): void {
     sk_start_over($site);
     [$seen, $first, $second] = sk_holding_profiles($site, static function (callable $release) use ($site): array {
