@@ -562,6 +562,7 @@ if ($isRepositoryTree) {
         'Run ActivityPub followed notes test' => ['activitypub', 'followed notes'],
         'Run ActivityPub folder addresses HTTP regression test' => ['http', "ActivityPub's folder addresses"],
         'Run ActivityPub stored activities HTTP regression test' => ['http', 'stored activities'],
+        'Run ActivityPub withdrawn post HTTP regression test' => ['http', 'withdrawn posts'],
         'Run remote reply text HTTP regression test' => ['http', 'remote reply text'],
     ];
     $compatibilityDoc = $docsClaimText('docs/COMPATIBILITY.md');

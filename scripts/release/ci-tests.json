@@ -1206,6 +1206,13 @@
       ]
     },
     {
+      "name": "Run ActivityPub withdrawn post HTTP regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
+      "run": [
+        "php scripts/activitypub-withdrawn-post-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run remote reply text HTTP regression test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [

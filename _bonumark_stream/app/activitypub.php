@@ -594,7 +594,7 @@ function bms_activitypub_send_post_as_new(int $postId): array
     $pdo->beginTransaction();
     try {
         bms_set_post_federation_withheld($postId, false);
-        bms_activitypub_record_actionable_publication_transition([
+        $recorded = bms_activitypub_record_actionable_publication_transition([
             'event_type' => 'published',
             'source' => 'send_as_new',
             'post_id' => $postId,
@@ -604,6 +604,10 @@ function bms_activitypub_send_post_as_new(int $postId): array
             'before' => null,
             'after' => $state,
         ]);
+        if (!$recorded) {
+            // It was moved to Drafts or Trash since it was read above.
+            throw new RuntimeException('Only a published Stream Post can be sent to followers.');
+        }
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
