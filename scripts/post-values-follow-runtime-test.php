@@ -10,8 +10,8 @@
  *
  * - A draft's first text, and the name of a place a check-in showed before
  *   it was set to City only, are in nothing a visitor, a feed reader, a
- *   search engine or a follower gets once the post is published, whichever
- *   screens changed and published it.
+ *   search engine or a follower gets once the post is published. The posts
+ *   are changed and published by each way the sections below name.
  * - A title, a search title, a description or a Slug the owner wrote stays
  *   letter for letter through every one of those saves, one changed in the
  *   form being saved included.
@@ -21,6 +21,10 @@
  *   says so at Slug.
  * - One save is one write, one revision and one ActivityPub Update, and a
  *   second Quick edit from the same open page still saves.
+ * - A title or a description an earlier version stored with a backslash
+ *   before each quote counts as the site's, and so does the description of a
+ *   photo that went out on another day than it was saved. Only the exact
+ *   value does: one the owner made of it is the owner's.
  * - The composer, the full editor and Quick Edit say under the Internal title
  *   that the address is made from it while Slug is blank, and it is.
  *
@@ -361,6 +365,63 @@ bts_section('An address the site numbered, and a form opened before another save
     bts_expect(str_contains(pv_post($site, $draft)['slug'], 'kowalskifirm-in-march-revision-'), 'A revision restored as a draft gets an address marked as one');
     pv_save($site, $owner, 'edit', $draft, ['body_markdown' => 'A restored text.']);
     bts_check_same(pv_post($site, $draft)['slug'], 'a-restored-text', 'Its address, once its text has changed,');
+});
+
+bts_section('What an earlier version made is the site\'s too', static function () use ($site, &$owner): void {
+    // As that version stored it: $values over what the post has now.
+    $store = static function (int $id, array $values) use ($site): void {
+        $post = pv_post($site, $id);
+        $values += array_intersect_key($post, array_flip(PV_MADE));
+        $front = ['seo_title' => $values['seo_title'], 'title' => $values['title'], 'description' => $values['description'], 'slug' => $values['slug']] + $post['front'];
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET title = ?, description = ?, slug = ?, markdown_path = ?, content_front_matter = ? WHERE id = ?')
+            ->execute([$values['title'], $values['description'], $values['slug'], 'content/drafts/' . $values['slug'] . '.md', json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+    };
+    $values = static fn(int $id): array => array_values(array_intersect_key(pv_post($site, $id), array_flip(PV_MADE)));
+
+    // Through v0.8.5, with a backslash before each quote, once for each save.
+    foreach (['saved once' => 'My boss said \\"leave Kowalskifirm\\" today', 'saved twice' => 'My boss said \\\\\\"leave Kowalskifirm\\\\\\" today'] as $saves => $title) {
+        $id = pv_compose($site, $owner, ['stream_body' => 'My boss said "leave Kowalskifirm" today.']);
+        $store($id, ['title' => $title, 'seo_title' => $title, 'description' => $title . '.']);
+        $slug = pv_post($site, $id)['slug'];
+        pv_save($site, $owner, 'quick-edit', $id, ['stream_robots' => 'noindex,follow']);
+        bts_check_same($values($id), [$title, $title, $title . '.', $slug], 'Quoted, and ' . $saves . ' by v0.8.3, after a save with the same text');
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking, ' . $saves . '.']);
+        bts_check_same($values($id), ['Thinking, ' . $saves, 'Thinking, ' . $saves, 'Thinking, ' . $saves . '.', 'thinking-' . str_replace(' ', '-', $saves)], 'And with another text');
+    }
+    // Such a version dropped a quote or an apostrophe at either end.
+    foreach (['They call it "Kowalskifirm"' => ['They call it \\"Kowalskifirm\\', 'They call it \\"Kowalskifirm\\'], '\'Tis Kowalskifirm season.' => ['Tis Kowalskifirm season', 'Tis Kowalskifirm season.']] as $text => [$title, $description]) {
+        $id = pv_compose($site, $owner, ['stream_body' => $text]);
+        $store($id, ['title' => $title, 'seo_title' => $title, 'description' => $description]);
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'We call it a day ' . $id . '.']);
+        bts_check_same($values($id), ['We call it a day ' . $id, 'We call it a day ' . $id, 'We call it a day ' . $id . '.', 'we-call-it-a-day-' . $id], $text . ' as v0.8.3 stored it, with another text');
+    }
+    // A photo that went out by its schedule, two days after it was saved.
+    $id = pv_compose($site, $owner, ['stream_body' => 'A caption.']);
+    $front = pv_post($site, $id)['front'];
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "posts` SET content_body = '', status = 'published', published_at = UTC_TIMESTAMP(), created_at = '2026-12-02 12:00:00', content_front_matter = ? WHERE id = ?")->execute([json_encode(['featured_media' => '/media/2026/12/harbor-dusk.jpg', 'media_gallery' => ['/media/2026/12/harbor-dusk.jpg']] + $front, JSON_UNESCAPED_SLASHES), $id]);
+    $made = 'Media post from Disposable Test Site on December 2, 2026.';
+    $store($id, ['title' => 'harbor dusk', 'seo_title' => 'harbor dusk', 'description' => $made, 'slug' => 'harbor-dusk']);
+    pv_save($site, $owner, 'quick-edit', $id, ['stream_robots' => 'noindex,follow']);
+    bts_check_same($values($id)[2], $made, 'A photo\'s description, made the day it was saved, after a save that changes nothing it is made from');
+    pv_quick($site, $owner, $id, 'Sunrise over the harbor.');
+    bts_check_same($values($id), ['Sunrise over the harbor', 'Sunrise over the harbor', 'Sunrise over the harbor.', 'harbor-dusk'], 'And once the photo has a caption');
+
+    // What the owner made of such a value is the owner's.
+    foreach ([
+        'a short Slug the text begins with, before a tag' => [['stream_body' => 'Paris <3 always', 'stream_slug' => 'paris'], 'slug', 'paris'],
+        'a title with its own backslashes' => [['stream_body' => 'Say "hi" to Bob.', 'stream_title' => 'Say \\"hi\\" to Bob'], 'title', 'Say \\"hi\\" to Bob'],
+        'a title the text has between apostrophes' => [['stream_body' => '\'Tis the season.', 'stream_title' => 'Tis the season'], 'title', 'Tis the season'],
+    ] as $what => [$fields, $field, $typed]) {
+        $id = pv_compose($site, $owner, $fields);
+        bts_expect(pv_post($site, $id)[$field] === $typed, 'A draft has ' . $what);
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Another text for ' . $what . '.']);
+        bts_check_same(pv_post($site, $id)[$field], $typed, 'With another text, ' . $what);
+    }
+    $id = pv_compose($site, $owner, ['stream_body' => 'A caption.']);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "posts` SET content_body = '', content_front_matter = ? WHERE id = ?")->execute([json_encode(['featured_media' => '/media/2026/12/lake.jpg', 'media_gallery' => ['/media/2026/12/lake.jpg']] + $front, JSON_UNESCAPED_SLASHES), $id]);
+    pv_save($site, $owner, 'edit', $id, ['stream_description' => 'Media post from Lake Tahoe on July 4, 2026.']);
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Fireworks.']);
+    bts_check_same($values($id)[2], 'Media post from Lake Tahoe on July 4, 2026.', 'With a caption, a photo\'s description the owner wrote over the site\'s');
 });
 
 bts_section('Under the Internal title, the help says what a blank Slug does', static function () use ($site, &$owner): void {

@@ -247,7 +247,9 @@ function bms_stream_made_value(string $field, string $text, string $createdAt, s
  *   the line its place gives in each other display mode, since the place may
  *   have been shown another way when they were made;
  * - dates: the times a post with no text and no media file name is dated by:
- *   its place in the Stream, the time its front matter keeps, and its date;
+ *   its place in the Stream, the time its front matter keeps, its date, and
+ *   the time it was first saved, as one that went out by its schedule since
+ *   keeps none of the others;
  * - media: its first photo or file.
  *
  * @return array{texts:list<string>,dates:list<string>,media:string}
@@ -269,7 +271,9 @@ function bms_stream_made_sources(array $page, string $body): array
             $texts[] = bms_place_check_in_text(['location_display_mode' => $mode] + $place);
         }
     }
-    $dates = array_map(static fn(mixed $date): string => is_scalar($date) ? trim((string)$date) : '', [$page['stream_created_at'] ?? '', $stored['stream_created_at'] ?? '', $page['date'] ?? '']);
+    // The row keeps that time in UTC, and a value is dated by the site's clock.
+    $saved = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string)($page['created_at'] ?? ''), bms_utc_timezone());
+    $dates = array_map(static fn(mixed $date): string => is_scalar($date) ? trim((string)$date) : '', [$page['stream_created_at'] ?? '', $stored['stream_created_at'] ?? '', $page['date'] ?? '', $saved !== false ? $saved->setTimezone(bms_site_timezone())->format('Y-m-d H:i:s') : '']);
     return [
         'texts' => array_values(array_unique(array_merge([$texts[0]], array_filter($texts, static fn(string $text): bool => $text !== '')))),
         'dates' => array_values(array_unique(array_filter($dates, static fn(string $date): bool => $date !== ''))) ?: [''],
@@ -289,7 +293,8 @@ function bms_stream_made_sources(array $page, string $body): array
 function bms_stream_values_made(array $page): array
 {
     $sources = bms_stream_made_sources($page, (string)($page['body'] ?? ''));
-    $made = [];
+    $made = $earlier = [];
+    $madeSince = false;
     foreach (['title', 'seo_title', 'description'] as $field) {
         $value = trim((string)($page[$field] ?? ''));
         if ($value === '') {
@@ -298,9 +303,18 @@ function bms_stream_values_made(array $page): array
         foreach ($sources['texts'] as $number => $text) {
             // The date is part of the value only when there is no text.
             foreach (bms_stream_clean_text_for_seo($text) !== '' ? [$sources['dates'][0]] : $sources['dates'] as $date) {
-                if (bms_stream_text_is_generated($value, static fn(): string => bms_stream_made_value($field, $text, $date, $sources['media']))) {
+                $make = static fn(): string => bms_stream_made_value($field, $text, $date, $sources['media']);
+                if (bms_stream_text_is_generated($value, $make)) {
                     $made[$field] = ['text' => $number, 'date' => $date];
+                    $madeSince = $madeSince || bms_stream_value_through_v085($value) !== $value;
                     continue 3;
+                }
+                for ($save = 1, $stored = $make(); $save <= 8; $save++) {
+                    $stored = bms_stream_value_through_v085($stored);
+                    if ($stored === $value) {
+                        $earlier[$field] = ['text' => $number, 'date' => $date];
+                        continue 4;
+                    }
                 }
             }
         }
@@ -308,7 +322,20 @@ function bms_stream_values_made(array $page): array
             $made[$field] = ['text' => -1, 'date' => $sources['dates'][0]];
         }
     }
-    return $made;
+    // Versions through v0.8.5 stored all three alike. Beside one made since,
+    // with its quotes as they are, such a value is the owner's.
+    return $madeSince ? $made : $made + $earlier;
+}
+
+/**
+ * $value as a save of a version through v0.8.5 stored it: with a backslash
+ * before every quote and backslash, and without a quote or an apostrophe at
+ * either end. He said "no" became He said \"no\, and at the next save
+ * He said \\\"no\\.
+ */
+function bms_stream_value_through_v085(string $value): string
+{
+    return trim(trim(bms_front_matter_quote($value), '"\''));
 }
 
 /**
@@ -397,7 +424,8 @@ function bms_stream_slug_made_from(array $page): string
  * $base itself, or with the number it gets when other posts have the ones
  * before it, as in $base-2 (bms_first_free_slug()), or as Restore as Draft
  * marks it, $base-revision-<date>-<time>. A number counts only while other
- * posts have, or had, every slug before it: another is the owner's.
+ * posts have, or had, every slug before it. Without a trace of one of them,
+ * nothing says who gave the number, and the slug stays as the owner's.
  */
 function bms_stream_slug_is_made_of(string $slug, string $base, int $postId): bool
 {
