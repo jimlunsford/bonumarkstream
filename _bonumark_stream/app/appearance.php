@@ -599,10 +599,10 @@ function bms_navigation_hiding_slug(array $named, array $pages): ?string
  * whether it was added as a Page or typed as a link
  * (bms_navigation_page_slugs()). It is there again once the Page is
  * published. When the Pages can't be read, the page being made fails
- * (bms_log_lookup_failure(), or, on the account page, the error itself), and
- * so does the static export: neither shows a shorter menu. The notice in the
- * page's place, and the page a form is answered with, which must say what
- * became of it, name no Page, as nothing says that it is published.
+ * (bms_log_lookup_failure()), and so does the static export: neither shows a
+ * shorter menu. The notice in the page's place, and the page a form is
+ * answered with, which must say what became of it, name no Page, as nothing
+ * says that it is published.
  */
 function bms_navigation_items_shown(array $items): array
 {
@@ -610,9 +610,6 @@ function bms_navigation_items_shown(array $items): array
     try {
         $pages = bms_navigation_pages($named);
     } catch (Throwable $e) {
-        if (!empty($GLOBALS['bms_public_route']['alone'])) {
-            throw $e;
-        }
         bms_log_lookup_failure('bms_navigation_pages', $e);
         if (function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering()) {
             throw $e;

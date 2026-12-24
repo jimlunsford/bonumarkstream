@@ -73,6 +73,12 @@ $formatDate = static function ($value): string {
               </div>
             </section>
 
+            <?php if (!empty($data['profile_unreadable'])): ?>
+            <section class="stream-state-card account-card ledger-panel ledger-account-panel">
+              <h2>Your Profile can't be read right now</h2>
+              <p class="meta">It can't be edited or exported until it can. Open this page again in a few minutes.</p>
+            </section>
+            <?php else: ?>
             <form method="post" class="account-form profile-edit-form" enctype="multipart/form-data">
               <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
               <input type="hidden" name="action" value="profile">
@@ -398,6 +404,7 @@ $formatDate = static function ($value): string {
                 <p class="field-help account-profile-help">Save Profile changes before exporting. The package excludes email, passwords, roles, activity counts, post/comment contents, security records, and theme presentation settings.</p>
               <?php endif; ?>
             </section>
+            <?php endif; ?>
           <?php else: ?>
             <section class="profile-card stream-state-card account-card account-overview-card ledger-panel ledger-account-panel ledger-account-overview">
               <div class="profile-header">

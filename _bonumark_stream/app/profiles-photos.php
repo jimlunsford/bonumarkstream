@@ -156,7 +156,7 @@ function bms_apply_current_user_profile_photos_from_request(array $post, array $
         throw new RuntimeException('You must be signed in to edit Profile photos.');
     }
 
-    $identity = bms_profile_identity_for_user($userId, $current);
+    $identity = bms_profile_identity_to_use($current, 'its photos were not changed');
     $currentPhotos = bms_profile_safe_photos(is_array($identity['profile_photos'] ?? null) ? $identity['profile_photos'] : [], $userId);
     $currentByPath = [];
     foreach ($currentPhotos as $photo) {

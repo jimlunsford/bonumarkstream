@@ -431,7 +431,7 @@ function bms_update_current_user_profile_image(array $file, string $kind): array
         return $kind === 'avatar' ? $current : bms_profile_identity_for_user($userId, $current);
     }
 
-    $identity = $kind === 'avatar' ? [] : bms_profile_identity_for_user($userId, $current);
+    $identity = $kind === 'avatar' ? [] : bms_profile_identity_to_use($current, 'its cover image was not changed');
     $path = bms_profile_image_store_upload($valid, $kind, $userId);
     try {
         if ($kind === 'avatar') {
@@ -472,7 +472,7 @@ function bms_remove_current_user_profile_image(string $kind): array
         return bms_find_user_by_id($userId) ?? bms_current_user();
     }
 
-    $identity = bms_profile_identity_for_user($userId, $current);
+    $identity = bms_profile_identity_to_use($current, 'its cover image was not removed');
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('user_profiles') . " SET cover_image_path = '', updated_at = NOW() WHERE user_id = :user_id");
     $stmt->execute(['user_id' => $userId]);
     bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);

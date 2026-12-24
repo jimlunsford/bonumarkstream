@@ -37,6 +37,8 @@
  *   account page's rule, and nothing is left in _bonumark_stream/tmp/. The
  *   ZIP writer, failing after its first entry, leaves no file. Once the
  *   cause is gone, the export downloads, and its file is removed.
+ * - A Profile ZIP larger than the memory PHP may use downloads whole: it goes
+ *   out as it is read, never held back in memory (Work 77B).
  * - The Profile images, on a second site (Work 65G): the answer to each
  *   upload the profile picture, the cover and the photos refuse, among them
  *   a picture over 4 MB, a cover over 6 MB and an upload folder that cannot
@@ -569,6 +571,27 @@ bts_section('A Profile export that cannot create its folder', static function ()
     bts_check(profile_export_tmp($site) === $before, 'Nothing is left in _bonumark_stream/tmp/');
     $again = bts_request($site, '/account.php?section=profile', $cookies);
     bts_check(profile_export_notice($again['body']) === '', 'The notice is shown once');
+    bts_site_stop($site);
+});
+
+bts_section('A Profile export larger than the memory PHP may use', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'php_ini' => ['memory_limit=32M']]);
+    $cookies = bts_login($site);
+    $page = bts_request($site, '/account.php?section=profile', $cookies);
+    // Bytes that don't get smaller in a ZIP, in the place of the Profile picture.
+    $picture = 'media/avatars/avatar-large.png';
+    $file = bts_site($site)['root'] . '/' . $picture;
+    is_dir(dirname($file)) || mkdir(dirname($file), 0755, true);
+    $bytes = random_bytes(40 * 1048576);
+    file_put_contents($file, $bytes);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "users` SET avatar_path = ? WHERE username = 'owner'")->execute([$picture]);
+    $response = bts_request($site, '/profile-export.php', $cookies, bts_form_fields($page['body'], 'profile-portability-form'), ['timeout' => 120]);
+    $path = bts_temp_file('large-profile', '.zip');
+    file_put_contents($path, $response['body']);
+    $zip = new ZipArchive();
+    $whole = $zip->open($path, ZipArchive::CHECKCONS) === true && hash('sha256', (string)$zip->getFromName('profile-media/avatar.png')) === hash('sha256', $bytes);
+    bts_check($response['status'] === 200 && $whole && (int)bts_header($response, 'Content-Length') === strlen($response['body']), 'With 32 MB of memory for PHP, a Profile ZIP of ' . number_format(strlen($response['body']) / 1048576, 1) . ' MB downloads whole (HTTP ' . $response['status'] . ')');
+    bts_check(profile_export_tmp($site) === ['profile-exports' => 'folder'], 'And leaves no file');
     bts_site_stop($site);
 });
 

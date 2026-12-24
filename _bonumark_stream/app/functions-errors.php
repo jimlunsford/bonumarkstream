@@ -202,8 +202,14 @@ const BMS_ERRORS_THAT_STOP_PHP = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ER
  * sitemap and robots.txt answer the notice as plain text, and every other
  * route as a page. The account page is held back only until the database has
  * been read once: it changes sign-ins, and does that as it always has, by
- * whether its output has begun. A site that is not installed yet runs
- * $route with nothing held back.
+ * whether its output has begun. It sends its page in one piece, once it knows
+ * whether a read failed. A site that is not installed yet runs $route with
+ * nothing held back.
+ *
+ * An answer to a form, or to a link the site mailed, says itself what became
+ * of it (bms_public_route_answers()), so a failed read doesn't take its page
+ * away: a lookup in it goes on with its default. Where that page can't be
+ * made at all, the notice in its place says it too.
  *
  * A site whose files are ahead of its migrations goes on showing what it
  * can: a table or a column a pending migration adds is not a failed read.
@@ -219,9 +225,8 @@ function bms_answer_public_route(string $kind, callable $route): void
         'reads' => true,
         'failure' => null,
         'unreadable' => false,
-        // The account page when it was asked for alone, and has nothing to
-        // say of a form or a mailed link: a menu it can't read ends it.
-        'alone' => false,
+        // What the page says of a form or a mailed link.
+        'answer' => '',
         // Given back for the notice, when the page used up PHP's memory.
         'room' => str_repeat("\0", 262144),
     ];
@@ -245,9 +250,9 @@ function bms_answer_public_route(string $kind, callable $route): void
                 ob_end_flush();
             }
         }
-        // A form's answer says itself what became of it: only a page that
-        // was asked for stands or falls with each lookup.
-        $GLOBALS['bms_public_route']['reads'] = $held && in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true);
+        // Only a page asked for on its own stands or falls with each lookup.
+        $GLOBALS['bms_public_route']['reads'] = $installed && in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true)
+            && !($kind === 'account' && in_array(bms_request_text($_GET, 'action'), ['confirm_email', 'verify'], true));
         $route();
     } catch (Throwable $e) {
         // The first failure counts: what follows can come from it.
@@ -316,19 +321,44 @@ function bms_public_route_keeps_failure(Throwable $e): bool
     if (str_starts_with($state, '22')) {
         return false;
     }
-    if (in_array($state, ['42S02', '42S22'], true)) {
-        require_once __DIR__ . '/database.php';
-        try {
-            if (bms_pending_migration_names() !== []) {
-                return false;
-            }
-        } catch (Throwable $unread) {
-            // The list of migrations can't be read either.
-        }
+    if (bms_pending_migration_adds_what_is_missing($error)) {
+        return false;
     }
     $GLOBALS['bms_public_route']['failure'] ??= $e;
     $GLOBALS['bms_public_route']['unreadable'] = true;
     return true;
+}
+
+/** Whether $error is a missing table or column that a migration which has yet to run adds. */
+function bms_pending_migration_adds_what_is_missing(PDOException $error): bool
+{
+    if (!in_array((string)($error->errorInfo[0] ?? $error->getCode()), ['42S02', '42S22'], true)) {
+        return false;
+    }
+    require_once __DIR__ . '/database.php';
+    try {
+        return bms_pending_migration_names() !== [];
+    } catch (Throwable $e) {
+        // The list of migrations can't be read either.
+        return false;
+    }
+}
+
+/**
+ * The public page being made says $message of a form or of a mailed link.
+ * From here on a failed read doesn't take the page away; one that failed
+ * before is logged, and the page goes on without it.
+ */
+function bms_public_route_answers(string $message): void
+{
+    if (!is_array($GLOBALS['bms_public_route'] ?? null)) {
+        return;
+    }
+    $failure = $GLOBALS['bms_public_route']['failure'];
+    $GLOBALS['bms_public_route'] = array_replace($GLOBALS['bms_public_route'], ['answer' => $message, 'reads' => false, 'failure' => null, 'unreadable' => false]);
+    if ($failure !== null) {
+        bms_log_lookup_failure('public-route-' . $GLOBALS['bms_public_route']['kind'], $failure);
+    }
 }
 
 /** The failure the public page being made has met so far, or null: what it holds by then is not whole. */
@@ -406,7 +436,7 @@ function bms_finish_public_route(): bool
         bms_send_session_no_cache_headers();
         bms_send_security_headers();
     }
-    echo $plain ? BMS_PUBLIC_FAILURE_NOTICE . "\n" : bms_public_failure_page($stopped);
+    echo $plain ? BMS_PUBLIC_FAILURE_NOTICE . "\n" : bms_public_failure_page($stopped, $route['answer']);
     return false;
 }
 
@@ -415,10 +445,14 @@ function bms_finish_public_route(): bool
  * the site's header and footer, while the settings can be read; without
  * them otherwise, since the name, the theme and the menu are not known then,
  * and after an error that stopped PHP ($bare), which leaves little room.
+ * $answer is what the page would have said of a form or a mailed link
+ * (bms_public_route_answers()).
  */
-function bms_public_failure_page(bool $bare): string
+function bms_public_failure_page(bool $bare, string $answer = ''): string
 {
     $title = 'This page could not be shown.';
+    $message = $answer === '' || $answer === BMS_PUBLIC_FAILURE_NOTICE ? BMS_PUBLIC_FAILURE_NOTICE
+        : $answer . ' The rest of this page can\'t be shown right now. Open it again in a few minutes.';
     // The page's failure is logged: what else can't be read for the notice
     // is not logged again.
     $GLOBALS['bms_public_notice_rendering'] = true;
@@ -427,7 +461,7 @@ function bms_public_failure_page(bool $bare): string
             require_once __DIR__ . '/renderer.php';
             bms_db()->query('SELECT 1 FROM ' . bms_table('settings') . ' LIMIT 1')->fetchAll();
             // A private page has no sharing tags, and counts as no page view.
-            return bms_render_public_notice_page('unavailable', $title, BMS_PUBLIC_FAILURE_NOTICE, [
+            return bms_render_public_notice_page('unavailable', $title, $message, [
                 'private_surface' => true,
                 'title' => rtrim($title, '.') . ' | ' . (string)bms_setting_or_config('site_name'),
             ]);
@@ -441,5 +475,5 @@ function bms_public_failure_page(bool $bare): string
     }
     return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . rtrim($title, '.') . '</title>' . $css
         . '</head><body class="bonumark-public public-theme-default context-unavailable ledger-accent-copper ledger-density-comfortable ledger-width-standard"><div class="site-wrapper stream-site-wrapper"><div class="site-shell stream-site-shell"><main class="site-main stream-shell timeline ledger-layout-shell" id="site-main">'
-        . '<section class="stream-empty stream-state-card ledger-panel ledger-empty-panel"><h1>' . $title . '</h1><p>' . BMS_PUBLIC_FAILURE_NOTICE . '</p></section></main></div></div></body></html>';
+        . '<section class="stream-empty stream-state-card ledger-panel ledger-empty-panel"><h1>' . $title . '</h1><p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p></section></main></div></div></body></html>';
 }
