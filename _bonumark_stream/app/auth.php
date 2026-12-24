@@ -675,11 +675,12 @@ function bms_filter_content_items_for_current_user(array $items): array
     return $items;
 }
 
+/** The Trash record $id, for an account that may restore it or delete it for good. BmsNotInTrash is thrown when it is gone. */
 function bms_require_trash_item_access(int $id): array
 {
     $item = bms_get_trash_item($id);
     if (!$item) {
-        bms_abort_request('Trash item not found.', 404);
+        throw new BmsNotInTrash(bms_not_in_trash_message('post'));
     }
     $authorId = (int)($item['original_author_id'] ?? $item['author_id'] ?? $item['deleted_by'] ?? 0);
     bms_require_capability('restore_trash', ['author_id' => $authorId]);

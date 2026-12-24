@@ -347,23 +347,20 @@ function bms_list_page_trash_items(): array
     return $items;
 }
 
-function bms_get_page_trash_item(int $id): ?array
+/**
+ * A Page's Trash record, held until the transaction ends, as
+ * bms_hold_trash_item() holds a Stream Post's. A locking read sees the
+ * record as it is now, also from a caller's older snapshot, so two requests
+ * never restore, or delete for good, one Page. BmsNotInTrash is thrown when
+ * it is gone.
+ */
+function bms_hold_page_trash_item(int $id): array
 {
-    if ($id < 1 || !bms_is_installed()) {
-        return null;
-    }
-    $stmt = bms_db()->prepare("SELECT * FROM " . bms_table('trash') . " WHERE id = :id AND original_status IN ('page_draft', 'page_published') LIMIT 1");
-    $stmt->execute(['id' => $id]);
-    $row = $stmt->fetch();
-    return is_array($row) ? $row : null;
-}
-
-function bms_require_page_trash_item_access(int $id): array
-{
-    bms_require_capability('manage_pages');
-    $item = bms_get_page_trash_item($id);
-    if (!$item) {
-        bms_abort_request('Page trash item not found.', 404);
+    $record = bms_db()->prepare('SELECT * FROM ' . bms_table('trash') . " WHERE id = :id AND original_status IN ('page_draft', 'page_published') FOR UPDATE");
+    $record->execute(['id' => $id]);
+    $item = $record->fetch();
+    if (!is_array($item)) {
+        throw new BmsNotInTrash(bms_not_in_trash_message('Page'));
     }
     return $item;
 }
@@ -448,8 +445,7 @@ function bms_insert_new_page(array $page, string $section, string $filename, ?in
 
 function bms_restore_page_trash_item(int $id): array
 {
-    // Preserve the existing access/not-found contract before acquiring locks.
-    bms_require_page_trash_item_access($id);
+    bms_require_capability('manage_pages');
     if (!bms_database_content_columns_ready()) {
         throw new RuntimeException('Database Page storage is required for restoration.');
     }
@@ -462,14 +458,7 @@ function bms_restore_page_trash_item(int $id): array
             throw new RuntimeException('Page restoration transaction could not be started.');
         }
         $started = true;
-        // A locking read sees current state even in a caller's older snapshot.
-        // Two restorers cannot consume the same recovery record.
-        $select = $pdo->prepare("SELECT * FROM " . bms_table('trash') . " WHERE id = :id AND original_status IN ('page_draft', 'page_published') FOR UPDATE");
-        $select->execute(['id' => $id]);
-        $item = $select->fetch();
-        if (!is_array($item)) {
-            throw new RuntimeException('The Page Trash item is no longer available.');
-        }
+        $item = bms_hold_page_trash_item($id);
         $restored = bms_trash_row_to_content_page($item, 'page');
         $status = bms_page_status_from_trash_status((string)$item['original_status']);
         $section = $status === 'published' ? 'pages/published' : 'pages/drafts';
@@ -519,27 +508,21 @@ function bms_restore_page_trash_item(int $id): array
     }
 }
 
-function bms_delete_page_trash_item_permanently(int $id): ?array
+/** Delete a Page in Trash for good, and return its record, as bms_delete_trash_item_permanently() does a Stream Post. A Page in Trash has no row. */
+function bms_delete_page_trash_item_permanently(int $id): array
 {
-    $item = bms_require_page_trash_item_access($id);
-    $path = bms_root_path((string)($item['markdown_path'] ?? ''));
-    if (is_file($path)) {
-        @unlink($path);
-    }
-    bms_db()->prepare('DELETE FROM ' . bms_table('trash') . ' WHERE id = :id')->execute(['id' => $id]);
+    bms_require_capability('manage_pages');
+    $item = bms_content_transaction(static function () use ($id): array {
+        $item = bms_hold_page_trash_item($id);
+        bms_db()->prepare('DELETE FROM ' . bms_table('trash') . ' WHERE id = :id')->execute(['id' => $id]);
+        return $item;
+    });
+    bms_delete_trash_item_file($item);
     return $item;
 }
 
-function bms_empty_page_trash(): int
+/** Delete every Page in Trash for good (bms_delete_trash_items()). */
+function bms_empty_page_trash(?int &$left = null): int
 {
-    $items = bms_list_page_trash_items();
-    $count = 0;
-    foreach ($items as $item) {
-        $id = (int)($item['trash_id'] ?? 0);
-        if ($id > 0) {
-            bms_delete_page_trash_item_permanently($id);
-            $count++;
-        }
-    }
-    return $count;
+    return bms_delete_trash_items(bms_list_page_trash_items(), 'bms_delete_page_trash_item_permanently', $left);
 }

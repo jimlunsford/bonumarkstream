@@ -9,14 +9,11 @@ $id = (int)($_POST['trash_id'] ?? 0);
 try {
     if ($empty) {
         bms_require_capability('restore_trash');
-        $count = bms_empty_trash();
-        bms_flash('Trash emptied. ' . $count . ' item' . ($count === 1 ? '' : 's') . ' permanently deleted.', 'success');
+        $count = bms_empty_trash($left);
+        bms_flash('Trash emptied. ' . $count . ' item' . ($count === 1 ? '' : 's') . ' permanently deleted.' . ($left > 0 ? ' ' . $left . ($left === 1 ? ' post was' : ' posts were') . ' no longer in Trash.' : ''), 'success');
     } else {
         bms_require_trash_item_access($id);
         $item = bms_delete_trash_item_permanently($id);
-        if (!$item) {
-            throw new RuntimeException('Trash item not found.');
-        }
         bms_flash('Permanently deleted “' . ($item['title'] ?? 'content') . '”.', 'success');
     }
 } catch (Throwable $e) {

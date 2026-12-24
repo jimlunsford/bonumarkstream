@@ -33,6 +33,8 @@ A Stream Post in Trash keeps its row and leaves its address to others. The row's
 
 Restore gives a Stream Post back its status too, except a scheduled one whose time has passed by the database's clock: that one comes back as a draft (`bms_restore_trash_item()`), since the next run of the scheduled tasks would publish it.
 
+Restore, Delete for good, the bulk delete and Empty Trash each hold a post's Trash record and its row in one transaction (`bms_hold_trash_item()`), and a Page's record in the same way. So a post is restored or deleted for good, never both: the one that comes second finds it gone, and throws `BmsNotInTrash`.
+
 Pages are the one exception to keeping the row through Trash. Moving a Page to Trash removes its `posts` row, and its trash record keeps the Page's ID. Restoring the Page gives it back that ID when no row holds it. When a row does, or when the trash record holds no ID (a Page trashed by an earlier version), the restored Page gets a new ID.
 
 ## Values the site makes for a post

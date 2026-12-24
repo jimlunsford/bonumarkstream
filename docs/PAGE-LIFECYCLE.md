@@ -19,13 +19,17 @@ The term helpers are shared with `bms_upsert_database_content()`, `bms_sync_stre
 
 `bms_restore_page_trash_item()` restores one Page from **Trash** in Admin → Content → Pages.
 
-- It first checks that the user may manage Pages and that the Trash item exists.
+- It first checks that the user may manage Pages.
 - It starts a transaction, or, inside a caller's transaction, a savepoint named `bms_page_restore_` followed by random hex.
-- It locks and reads the Trash row again (`SELECT … FOR UPDATE`), so two requests cannot restore the same item, even when the caller's transaction holds an older REPEATABLE READ snapshot. A request for an item that was already restored finds it gone and creates nothing.
+- It locks and reads the Trash row (`bms_hold_page_trash_item()`, `SELECT … FOR UPDATE`), so two requests cannot restore the same item, or one restore it while another deletes it, even when the caller's transaction holds an older REPEATABLE READ snapshot. A request for an item that was already restored or deleted finds it gone, creates nothing, and says that the Page is no longer in Trash.
 - It rebuilds the Page from the stored body and front matter. The body is neither trimmed nor rebuilt. Every front-matter key, the original date, tags, supported media references, SEO fields, and the original author are kept; when no original author is stored, the user restoring the Page becomes its author. The stored original status decides Draft or Published.
 - When a Page with the same status already uses the slug, it stops and asks for that Page to be renamed or removed first.
 - It creates the Page with `bms_insert_new_page()`, in that function's own savepoint, and then deletes exactly one Trash row.
 - It returns only after the commit or the savepoint release succeeds. On any failure it rolls back: no Page is created, the Trash item stays, and the error reaches the caller.
+
+## Deleting a Page for good
+
+`bms_delete_page_trash_item_permanently()` deletes one Page in Trash, and `bms_empty_page_trash()` each of them. The Trash row is locked and deleted in one transaction, as Restore takes it. The one that comes second finds it gone, deletes nothing, and says that the Page is no longer in Trash; Empty Trash counts only the Pages it deleted. A file an earlier version kept beside the row is removed once the row is gone.
 
 ## Keeping revisions
 
@@ -63,10 +67,11 @@ With a disposable database, set `BMS_DB_HOST`, `BMS_DB_NAME`, `BMS_DB_USER`, `BM
 php scripts/page-creation-runtime-test.php
 php scripts/page-restore-runtime-test.php
 php scripts/page-lifecycle-runtime-test.php
+php scripts/posts-changed-together-runtime-test.php
 php scripts/menu-pages-runtime-test.php
 php scripts/admin-content-runtime-test.php
 ```
 
-`scripts/admin-content-runtime-test.php` covers a Page's revisions on the Revisions screens (Pages keep revisions), and `scripts/page-lifecycle-runtime-test.php` the revision each save keeps. `scripts/revisions-follow-post-runtime-test.php` covers revisions after a Page's slug changes and Restore Over Current of a Page in Trash, and `scripts/revisions-restore-needs-text-runtime-test.php` a revision with no text. `scripts/menu-pages-runtime-test.php` covers a Page in the public menu.
+`scripts/admin-content-runtime-test.php` covers a Page's revisions on the Revisions screens (Pages keep revisions), and `scripts/page-lifecycle-runtime-test.php` the revision each save keeps. `scripts/revisions-follow-post-runtime-test.php` covers revisions after a Page's slug changes and Restore Over Current of a Page in Trash, and `scripts/revisions-restore-needs-text-runtime-test.php` a revision with no text. `scripts/posts-changed-together-runtime-test.php` covers a Page restored and deleted for good at the same moment, and `scripts/menu-pages-runtime-test.php` a Page in the public menu.
 
 `scripts/page-creation-runtime-test.php` also runs its Chrome check of a failed creation, its retry with the same slug, and success when `BMS_CREATION_BROWSER_REPORT` names a folder for its report and `NODE_PATH` finds `playwright-core`. The tests inject their faults only into their own disposable copies of the application, never into application code.
