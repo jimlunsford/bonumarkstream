@@ -883,12 +883,21 @@ function bms_take_back_session_cache_headers(string $limiter): void
     }
 }
 
+/**
+ * Send the headers every page is sent with. A page also names its own type
+ * and character set, unless the answer has named another: a browser takes
+ * the header's word over the page's, reads the page by it, and sends its
+ * forms back in it.
+ */
 function bms_send_security_headers(): void
 {
     if (headers_sent()) {
         return;
     }
 
+    if (preg_grep('/^Content-Type:/i', headers_list()) === []) {
+        header('Content-Type: text/html; charset=UTF-8');
+    }
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: DENY');
     header('Referrer-Policy: same-origin');

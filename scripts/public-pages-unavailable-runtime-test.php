@@ -43,6 +43,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require __DIR__ . '/fixtures/disposable-site.php';
+require __DIR__ . '/fixtures/fpm-site.php';
 bts_require_database();
 
 $source = rtrim((string)getenv('BMS_PUBLIC_UNAVAILABLE_TEST_SOURCE') ?: dirname(__DIR__), '/');
@@ -358,101 +359,14 @@ bts_section('A site whose files are ahead of its migrations shows its pages', st
 });
 bts_site_stop($site);
 
-/** A program on PATH or in the usual system folders, or ''. */
-function pu_binary(array $names): string
-{
-    $folders = array_unique(array_merge(array_filter(explode(PATH_SEPARATOR, (string)getenv('PATH'))), ['/usr/sbin', '/usr/local/sbin', '/sbin', '/usr/bin', '/usr/local/bin']));
-    foreach ($names as $name) {
-        foreach ($folders as $folder) {
-            $path = rtrim($folder, '/') . '/' . $name;
-            if (is_file($path) && is_executable($path)) {
-                return $path;
-            }
-        }
-    }
-    return '';
-}
-
-/** A PHP-FPM that loads pdo_mysql, this PHP's version first, or ''. */
-function pu_php_fpm(): string
-{
-    foreach (array_unique(['php-fpm' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'php-fpm', 'php-fpm8.5', 'php-fpm8.4', 'php-fpm8.3', 'php-fpm8.2', 'php-fpm8.1']) as $name) {
-        $binary = pu_binary([$name]);
-        if ($binary !== '' && str_contains((string)shell_exec(escapeshellarg($binary) . ' -m 2>/dev/null'), 'pdo_mysql')) {
-            return $binary;
-        }
-    }
-    return '';
-}
-
-/** fastcgi_params from the system's Nginx, or the parameters PHP needs. */
-function pu_fastcgi_params(string $directory): void
-{
-    if (is_file('/etc/nginx/fastcgi_params')) {
-        copy('/etc/nginx/fastcgi_params', $directory . '/fastcgi_params');
-        return;
-    }
-    $params = '';
-    foreach (['QUERY_STRING' => '$query_string', 'REQUEST_METHOD' => '$request_method', 'CONTENT_TYPE' => '$content_type', 'CONTENT_LENGTH' => '$content_length', 'SCRIPT_NAME' => '$fastcgi_script_name', 'REQUEST_URI' => '$request_uri', 'DOCUMENT_URI' => '$document_uri', 'DOCUMENT_ROOT' => '$document_root', 'SERVER_PROTOCOL' => '$server_protocol', 'REQUEST_SCHEME' => '$scheme', 'GATEWAY_INTERFACE' => 'CGI/1.1', 'SERVER_SOFTWARE' => 'nginx', 'REMOTE_ADDR' => '$remote_addr', 'REMOTE_PORT' => '$remote_port', 'SERVER_ADDR' => '$server_addr', 'SERVER_PORT' => '$server_port', 'SERVER_NAME' => '$server_name', 'REDIRECT_STATUS' => '200'] as $key => $value) {
-        $params .= "fastcgi_param {$key} {$value};\n";
-    }
-    file_put_contents($directory . '/fastcgi_params', $params);
-}
-
 bts_section('Under PHP-FPM behind Nginx, with display_errors locked on and output_buffering 0, every public address says so as well', static function () use ($source): void {
-    $isRoot = function_exists('posix_geteuid') && posix_geteuid() === 0;
-    $fpm = pu_php_fpm();
-    $nginx = pu_binary(['nginx']);
-    if ($fpm === '' || $nginx === '') {
-        $missing = $fpm === '' ? 'PHP-FPM with pdo_mysql' : 'Nginx';
-        if (getenv('BMS_PUBLIC_UNAVAILABLE_TEST_REQUIRE') === '1') {
-            bts_check(false, $missing . ' is installed');
-        } else {
-            bts_skip('Public pages under PHP-FPM', $missing . ' is not installed');
-        }
+    if (bts_fpm_missing('Public pages under PHP-FPM', (string)getenv('BMS_PUBLIC_UNAVAILABLE_TEST_REQUIRE')) !== '') {
         return;
     }
-    fwrite(STDOUT, 'PHP-FPM is ' . $fpm . ', ' . trim((string)strtok((string)shell_exec(escapeshellarg($fpm) . ' -v 2>/dev/null'), "\n")) . ".\n");
-    $directory = bts_temp_dir('public-unavailable-servers');
-    chmod($directory, 0755);
-    $address = bts_free_address();
-    $site = pu_site($source, ['address' => $address, 'serve' => false]);
-    $socket = $directory . '/pool.sock';
-    $sessions = bts_site($site)['root'] . '/sessions';
-    $log = $directory . '/pool-php-error.log';
-    file_put_contents($directory . '/php-fpm.conf', "[global]\npid = {$directory}/php-fpm.pid\nerror_log = {$directory}/php-fpm.log\ndaemonize = no\n"
-        . "\n[pool]\n" . ($isRoot ? "user = root\ngroup = root\n" : '')
-        . "listen = {$socket}\nlisten.mode = 0666\npm = ondemand\npm.max_children = 4\npm.process_idle_timeout = 30s\ncatch_workers_output = yes\nclear_env = no\n"
-        . "php_admin_value[session.save_path] = {$sessions}\nphp_admin_value[error_log] = {$log}\nphp_admin_flag[log_errors] = on\nphp_admin_value[error_reporting] = -1\n"
-        . "php_admin_flag[display_errors] = on\nphp_admin_value[output_buffering] = 0\n");
-    $example = (string)file_get_contents($source . '/docs/server/bonumark-stream-nginx.conf');
-    if (preg_match('/^server \{.*^\}/ms', $example, $block) !== 1) {
-        throw new RuntimeException('The shipped Nginx example has no server block.');
-    }
-    $server = str_replace(['listen 80;', 'server_name example.com;', 'root /var/www/example.com;', 'fastcgi_pass unix:/run/php/php8.3-fpm.sock;'],
-        ['listen ' . $address . ';', 'server_name 127.0.0.1;', 'root ' . bts_site($site)['docroot'] . ';', 'fastcgi_pass unix:' . $socket . ';'], $block[0]);
-    pu_fastcgi_params($directory);
-    $temp = '';
-    foreach (['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi'] as $kind) {
-        @mkdir($directory . '/nginx-' . $kind, 0777, true);
-        $temp .= "{$kind}_temp_path {$directory}/nginx-{$kind};\n";
-    }
-    $types = is_file('/etc/nginx/mime.types') ? "include /etc/nginx/mime.types;\n" : "types { text/html html; text/css css; text/javascript js; }\n";
-    file_put_contents($directory . '/nginx.conf', ($isRoot ? "user root;\n" : '') . "worker_processes 1;\ndaemon off;\npid {$directory}/nginx.pid;\nerror_log {$directory}/nginx-error.log warn;\n"
-        . "events { worker_connections 256; }\nhttp {\n{$types}default_type application/octet-stream;\naccess_log {$directory}/nginx-access.log;\n{$temp}{$server}\n}\n");
-    $processes = [];
+    $site = pu_site($source, ['address' => bts_free_address(), 'serve' => false]);
     try {
-        $processes[] = bts_start(array_merge([$fpm, '-d', 'opcache.enable=0', '-y', $directory . '/php-fpm.conf', '-F'], $isRoot ? ['-R'] : []), $directory . '/php-fpm.out', $directory, null, $directory . '/php-fpm.conf');
-        $processes[] = bts_start([$nginx, '-e', $directory . '/nginx-startup.log', '-c', $directory . '/nginx.conf', '-p', $directory], $directory . '/nginx.out', $directory, null, $directory . '/nginx.conf');
-        for ($attempt = 0; $attempt < 100 && !file_exists($socket); $attempt++) {
-            usleep(100000);
-        }
-        bts_expect(bts_wait_for_address($address, 10.0), 'Nginx serves the site');
-        pu_check_site($site, $log);
+        bts_fpm_serve($site, ['php_admin_flag[display_errors] = on', 'php_admin_value[output_buffering] = 0'], static fn(string $log) => pu_check_site($site, $log));
     } finally {
-        foreach (array_reverse($processes) as $process) {
-            bts_stop($process);
-        }
         bts_site_stop($site);
     }
 });

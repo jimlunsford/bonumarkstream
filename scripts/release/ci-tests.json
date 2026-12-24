@@ -878,6 +878,19 @@
       ]
     },
     {
+      "name": "Run character set browser regression",
+      "seconds": {"php81-mysql": 16, "php81-mariadb": 13, "php83-mysql": 16, "php83-mariadb": 13, "php84-mariadb": 13, "php85-mysql": 16},
+      "needs": ["chrome"],
+      "env": {
+        "BMS_CHARACTER_SET_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the test fails instead of being skipped.",
+      "run": [
+        "node --check scripts/character-set-browser-test.cjs",
+        "php scripts/character-set-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run refused comment and another account browser regression",
       "seconds": {"php81-mysql": 22, "php81-mariadb": 22, "php83-mysql": 22, "php83-mariadb": 22, "php84-mariadb": 22, "php85-mysql": 22},
       "needs": ["chrome"],

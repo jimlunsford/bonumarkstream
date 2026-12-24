@@ -57,12 +57,12 @@ function bms_seo_strip_site_title(string $title, ?string $siteTitle = null, bool
             $prefixLower = bms_seo_title_lower($prefix);
 
             if (str_ends_with($titleLower, $suffixLower)) {
-                $title = trim((string)(function_exists('mb_substr') ? mb_substr($title, 0, -1 * (function_exists('mb_strlen') ? mb_strlen($suffix) : strlen($suffix)), 'UTF-8') : substr($title, 0, -1 * strlen($suffix))));
+                $title = trim((string)(function_exists('mb_substr') ? mb_substr($title, 0, -1 * (function_exists('mb_strlen') ? mb_strlen($suffix, 'UTF-8') : strlen($suffix)), 'UTF-8') : substr($title, 0, -1 * strlen($suffix))));
                 $changed = true;
                 break;
             }
             if (str_starts_with($titleLower, $prefixLower)) {
-                $title = trim((string)(function_exists('mb_substr') ? mb_substr($title, (function_exists('mb_strlen') ? mb_strlen($prefix) : strlen($prefix)), null, 'UTF-8') : substr($title, strlen($prefix))));
+                $title = trim((string)(function_exists('mb_substr') ? mb_substr($title, (function_exists('mb_strlen') ? mb_strlen($prefix, 'UTF-8') : strlen($prefix)), null, 'UTF-8') : substr($title, strlen($prefix))));
                 $changed = true;
                 break;
             }
