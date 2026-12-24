@@ -761,6 +761,13 @@
       ]
     },
     {
+      "name": "Run menu Pages HTTP regression test",
+      "seconds": {"php81-mysql": 24, "php81-mariadb": 19, "php83-mysql": 24, "php83-mariadb": 19, "php84-mariadb": 20, "php85-mysql": 25},
+      "run": [
+        "php scripts/menu-pages-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run atomic Page creation runtime and browser regression",
       "seconds": {"php81-mysql": 14, "php81-mariadb": 12, "php83-mysql": 12, "php83-mariadb": 12, "php84-mariadb": 12, "php85-mysql": 13},
       "needs": ["chrome"],

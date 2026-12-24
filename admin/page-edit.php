@@ -71,6 +71,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             bms_flash('Draft page saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');
         }
+        $menuNote = $oldSlug !== $newSlug ? bms_navigation_page_change_note($oldSlug, $targetStatus, $newSlug) : '';
+        if ($menuNote !== '') {
+            bms_flash($menuNote, 'warning');
+        }
         if ($folderFile !== null) {
             bms_flash($folderFile['message'], $folderFile['type']);
         }

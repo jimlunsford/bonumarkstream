@@ -147,6 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $items = bms_navigation_items();
+$hiddenNotes = bms_navigation_hidden_notes($items);
 $navigationEnabled = bms_public_navigation_enabled();
 $accountLinksEnabled = bms_public_navigation_account_links_enabled();
 $menuUrls = [];
@@ -195,6 +196,7 @@ bms_admin_header('Navigation', [
         <p class="eyebrow">Current menu</p>
         <h2>Order and edit menu items.</h2>
         <p class="meta">Move controls save the new order immediately. Edit labels and URLs, then use Save navigation.</p>
+        <?php if ($hiddenNotes === null): ?><p class="meta">The Pages could not be read, so this list doesn't say which items visitors see. Reload it to try again.</p><?php endif; ?>
       </div>
       <span class="appearance-record-count"><?= $menuItemCount ?></span>
     </div>
@@ -211,6 +213,7 @@ bms_admin_header('Navigation', [
           $source = (string)($item['source'] ?? 'custom');
           $objectType = (string)($item['object_type'] ?? '');
           $objectSlug = (string)($item['object_slug'] ?? '');
+          $hiddenNote = (string)($hiddenNotes[$index] ?? '');
         ?>
         <article class="appearance-navigation-item">
           <input type="hidden" name="nav_source[]" value="<?= htmlspecialchars($source, ENT_QUOTES, 'UTF-8') ?>">
@@ -220,9 +223,10 @@ bms_admin_header('Navigation', [
           <header class="appearance-navigation-item-header">
             <span class="appearance-navigation-index"><?= $index + 1 ?></span>
             <div class="appearance-navigation-item-copy">
-              <span><?= htmlspecialchars($source === 'page' ? 'Published page' : 'Custom link', ENT_QUOTES, 'UTF-8') ?></span>
+              <span><?= htmlspecialchars($source !== 'page' ? 'Custom link' : ($hiddenNotes !== null && $hiddenNote === '' ? 'Published page' : 'Page'), ENT_QUOTES, 'UTF-8') ?></span>
               <h3><?= htmlspecialchars($label !== '' ? $label : 'Menu item', ENT_QUOTES, 'UTF-8') ?></h3>
               <code><?= htmlspecialchars($url !== '' ? $url : 'No URL set', ENT_QUOTES, 'UTF-8') ?></code>
+              <?php if ($hiddenNote !== ''): ?><p class="meta appearance-navigation-hidden"><span class="status-pill warning">Not shown</span> <span><?= htmlspecialchars($hiddenNote, ENT_QUOTES, 'UTF-8') ?></span></p><?php endif; ?>
             </div>
             <div class="appearance-navigation-item-actions" aria-label="Menu item controls">
               <button type="submit" class="secondary-button compact-button" name="nav_action" value="move-up:<?= $index ?>" <?= $index === 0 ? 'disabled' : '' ?>>Up</button>
