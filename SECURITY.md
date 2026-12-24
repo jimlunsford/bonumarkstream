@@ -24,6 +24,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Mutating admin actions use CSRF protection.
 - Public comments use CSRF protection and are rate limited per account and per network. The owner can hold a new commenter's first comment for review.
 - Public likes are unauthenticated but rate-limited: 30 a minute per browser and per network. Asking which posts a browser liked names at most 100 posts a request.
+- The mobile share target takes a share from the site's own app, and one that no website started, which a browser marks with `Sec-Fetch-Site: none`. A share another website's page sends is refused. A share never publishes: it opens in the composer.
 - Mobile shares are limited to 30 in five minutes per network, and registration to 8 failed attempts an hour per network, username, or email address.
 - Search is rate limited per network. The signed-in owner is not limited.
 - The sitemap is made by one request at a time and kept for up to five minutes in a private folder, which the others get it from. A change to a post, a Page or a listed Profile ends that at once.

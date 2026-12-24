@@ -34,9 +34,16 @@
  *   share that cannot be read after sign-in says so; and that a share from
  *   another site is refused as before;
  * - that a signed-in owner's share reaches the composer as before, with no
- *   record kept, and that no share is published or saved as a post.
+ *   record kept, and that no share is published or saved as a post;
+ * - that a share no website started, sent with Origin: null and
+ *   Sec-Fetch-Site: none, is taken as any other, signed in or out (Work 76);
+ *   that Origin: null with any other Sec-Fetch-Site, or without one, and
+ *   another site's Origin with Sec-Fetch-Site: none, are refused; and that
+ *   sign-in and Likes still refuse Origin: null.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
+ * BMS_SHARE_TARGET_TEST_SOURCE optionally selects the application tree to
+ * test, for example a checkout of an earlier commit.
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
  * removed. Application files and the loopback HTTP server are temporary.
@@ -55,6 +62,7 @@ $pdo = bts_pdo();
 fwrite(STDOUT, 'Runtime: PHP ' . PHP_VERSION . ' / ' . $pdo->getAttribute(PDO::ATTR_SERVER_VERSION) . "\n");
 
 $site = bts_site_start([
+    'source' => rtrim((string)getenv('BMS_SHARE_TARGET_TEST_SOURCE') ?: dirname(__DIR__), '/'),
     'config' => ['site_name' => 'Pending Share Fixture', 'site_tagline' => 'Shares', 'pwa_enabled' => '1', 'pwa_share_target_enabled' => '1'],
     'accounts' => ['reader' => 'commenter'],
 ]);
@@ -402,6 +410,57 @@ bts_section('A signed-in owner\'s share', static function () use ($context, $pos
     bts_check($sent['status'] === 302 && str_ends_with($sent['location'], '/?bms-shared=1') && count($rows()) === $before, 'A signed-in owner\'s share opens the composer, and no record is kept (' . $sent['location'] . ')');
     $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
     bts_check($filled['body'] === "Field notes\n\nLow tide at dawn.\n\nhttps://example.com/tide" && $filled['ready'] && !$filled['any_notice'], 'The composer holds what was shared, with no notice of a share sent while signed out');
+    bts_check($posts() === $postsBefore, 'No share was published or saved as a post');
+});
+
+bts_section('A share no website started', static function () use ($context, $postsBefore): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'table' => $table, 'shared' => $shared, 'share' => $share, 'rows' => $rows, 'token' => $tokenOf, 'signIn' => $signIn, 'composer' => $composer, 'posts' => $posts] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $pdo->exec('DELETE FROM `' . $table . '`');
+    $noSite = ['Origin: null', 'Sec-Fetch-Site: none', 'Sec-Fetch-Mode: navigate', 'Sec-Fetch-Dest: document'];
+    $text = "Field notes\n\nLow tide at dawn.\n\nhttps://example.com/tide";
+
+    $owner = bts_login($site);
+    $sent = $share($owner, $shared, $noSite);
+    $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
+    bts_check($sent['status'] === 302 && str_ends_with($sent['location'], '/?bms-shared=1') && $filled['body'] === $text, 'Signed in, a share with Origin: null and Sec-Fetch-Site: none opens the composer with what was shared (HTTP ' . $sent['status'] . ')');
+
+    $phone = [];
+    $sent = $share($phone, $shared, $noSite);
+    $token = $tokenOf($sent);
+    bts_check($token !== '' && count($rows()) === 1 && bts_set_cookies($sent) === [], 'Signed out, it waits for sign-in (HTTP ' . $sent['status'] . ')');
+    if ($token !== '') {
+        $browser = $signIn($token)['cookies'];
+        bts_request($site, '/admin/share-target.php?pending=' . $token, $browser);
+        $filled = $composer(bts_request($site, '/?bms-shared=1', $browser)['body']);
+        bts_check($filled['body'] === $text && $filled['notice'], 'After sign-in it fills the composer, under the notice that it was sent while signed out');
+        $phone = [];
+        $token = $tokenOf($share($phone, $shared, $noSite));
+        // Sent after this browser signed in, whichever second that was in.
+        $pdo->exec('UPDATE `' . $table . '` SET created_at = created_at + INTERVAL 5 SECOND');
+        bts_request($site, '/admin/share-target.php?pending=' . $token, $owner);
+        $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
+        bts_check($token !== '' && $filled['body'] !== $text && $rows() === [], 'A browser that was already signed in doesn\'t open it');
+    }
+
+    foreach ([
+        'Origin: null without Sec-Fetch-Site' => ['Origin: null'],
+        'Origin: null from another site\'s page' => ['Origin: null', 'Sec-Fetch-Site: cross-site'],
+        'Origin: null from a page on a sibling address' => ['Origin: null', 'Sec-Fetch-Site: same-site'],
+        'Origin: null from a page of the site' => ['Origin: null', 'Sec-Fetch-Site: same-origin'],
+        'Origin: null with a Sec-Fetch-Site of its own' => ['Origin: null', 'Sec-Fetch-Site: none, cross-site'],
+        'another site\'s Origin with Sec-Fetch-Site: none' => ['Origin: https://elsewhere.example', 'Sec-Fetch-Site: none'],
+        'an Origin that only holds null' => ['Origin: null.example', 'Sec-Fetch-Site: none'],
+    ] as $label => $headers) {
+        foreach (['signed in' => $owner, 'signed out' => []] as $who => $jar) {
+            $refused = $share($jar, $shared, $headers);
+            bts_check($refused['status'] === 403 && str_contains($refused['body'], 'Invalid share request origin.') && $rows() === [], 'A share with ' . $label . ', ' . $who . ', is refused, and nothing is kept (HTTP ' . $refused['status'] . ')');
+        }
+    }
+    $visitor = [];
+    $form = bts_form_fields(bts_request($site, '/admin/login.php', $visitor)['body'], 'name="password"');
+    $signedIn = bts_request($site, '/admin/login.php', $visitor, array_merge($form, ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD]), ['headers' => $noSite]);
+    bts_check($signedIn['status'] !== 302, 'Sign-in still refuses Origin: null, whatever Sec-Fetch-Site says (HTTP ' . $signedIn['status'] . ')');
     bts_check($posts() === $postsBefore, 'No share was published or saved as a post');
 });
 
