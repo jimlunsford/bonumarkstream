@@ -25,8 +25,9 @@
 # SHA-256 and the size BUILDS.json records. A machine whose git compresses
 # differently stops there, before it makes a ZIP. With --fetch, a build
 # commit that is not in REPOSITORY is fetched from origin first, alone and
-# without history, as CI fetches the commits it needs. Reading BUILDS.json
-# takes PHP.
+# without history, as CI fetches the commits it needs. When origin does not
+# give it, build.sh asks twice more, a few seconds apart, before it gives
+# up. Reading BUILDS.json takes PHP.
 #
 # It builds the ZIP twice and fails if the two differ. Then it prints the
 # commit, the version, the ZIP's path, its SHA-256, and its size, and the
@@ -78,6 +79,23 @@ version="$(git_in show "$commit:VERSION" 2>/dev/null | tr -d '\r\n')" || fail "C
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "Commit $commit's VERSION does not hold a version such as 1.2.3: $version"
 name="bonumark-stream-v$version"
 
+# Fetch the commit $1 from origin, alone and without history. An origin that
+# does not give it is asked again: now and then GitHub leaves one of CI's
+# runners without an answer, while the runners beside it get theirs.
+fetch_commit() {
+  local pause
+  git -C "$repository" remote get-url origin >/dev/null 2>&1 || return 1
+  for pause in 3 6 0; do
+    # Fetched with the builder's own git settings, which may hold what origin
+    # needs; the archives below use none of them.
+    if git -C "$repository" fetch --no-tags --quiet --depth=1 origin "$1" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep "$pause"
+  done
+  return 1
+}
+
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | cut -d' ' -f1
@@ -111,9 +129,7 @@ read -r last_version last_commit last_sha256 last_size <<<"$last" || true
 [[ "${last_version:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "${last_commit:-}" =~ ^[0-9a-f]{40}$ && "${last_sha256:-}" =~ ^[0-9a-f]{64}$ && "${last_size:-}" =~ ^[0-9]+$ ]] \
   || fail "BUILDS.json at $repository's HEAD names no delivered build with a build commit, SHA-256 and size that build.sh can rebuild to check that this machine's git makes the same bytes. Nothing was built."
 if ! git_in rev-parse --verify --quiet "$last_commit^{commit}" >/dev/null; then
-  # Fetched with the builder's own git settings, which may hold what origin
-  # needs; the archive below uses none of them.
-  [ -z "$fetch" ] || git -C "$repository" fetch --no-tags --quiet --depth=1 origin "$last_commit" >/dev/null 2>&1 || true
+  [ -z "$fetch" ] || fetch_commit "$last_commit" || true
   git_in rev-parse --verify --quiet "$last_commit^{commit}" >/dev/null \
     || fail "The last delivered build, v$last_version, was built from $last_commit, which is not in $repository$([ -n "$fetch" ] && echo ", and origin did not give it" || echo "; --fetch fetches it from origin"). build.sh rebuilds it first, to check that this machine's git makes the same bytes. Nothing was built."
 fi

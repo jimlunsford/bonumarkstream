@@ -25,7 +25,8 @@
  * build.sh first rebuilds the last delivered build in BUILDS.json, and
  * builds nothing unless that has the bytes the ledger records. --fetch lets
  * it fetch that build's commit from origin, alone and without history,
- * where CHECKOUT does not hold it, as in CI's shallow checkouts.
+ * where CHECKOUT does not hold it, as in CI's shallow checkouts. An origin
+ * that does not give it is asked again before the build gives up.
  *
  * CHECKOUT is this repository unless another is named. PACKAGE_FOLDER and
  * TEST_TREE must be outside it, and TEST_TREE must not exist yet or be an
