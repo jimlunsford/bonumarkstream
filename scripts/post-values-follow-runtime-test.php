@@ -1,7 +1,7 @@
 <?php
 /**
  * A post's title, search title, description and address follow it: HTTP
- * regression test (Work 77A).
+ * regression test (Works 77A and 77B).
  *
  * A Stream Post saved with these fields blank gets them from its text, its
  * media or its place. Each save of the post in the full editor, the Stream's
@@ -19,6 +19,10 @@
  *   out keeps its address, and so does one that was out and is back in
  *   Drafts. Where it names a place the post no longer shows, the full editor
  *   says so at Slug.
+ * - So does one with a number at its end, such as hello-2, when hello is what
+ *   the site makes from the text or the place, also once no post has hello
+ *   any more. One made from an Internal title follows only while another post
+ *   has, or had, the address without the number.
  * - One save is one write, one revision and one ActivityPub Update, and a
  *   second Quick edit from the same open page still saves.
  * - A title or a description an earlier version stored with a backslash
@@ -275,11 +279,19 @@ bts_section('What the owner wrote stays letter for letter', static function () u
         bts_check_same($values($id), $typed, 'And at the next save, with another text,');
     }
     // A title that begins as those of versions before v0.5.0 did, and an
-    // address that ends in a number the site did not give.
+    // address with a number at its end: words of the owner's stay, and the
+    // site's own words with a number follow the text (the owner's call).
     $id = pv_compose($site, $owner, ['stream_body' => 'Kyoto notes.']);
-    pv_save($site, $owner, 'edit', $id, ['stream_title' => 'Stream Post: my trip', 'stream_slug' => 'kyoto-notes-7']);
+    pv_save($site, $owner, 'edit', $id, ['stream_title' => 'Stream Post: my trip', 'stream_slug' => 'my-kyoto-notes-7']);
     pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Osaka notes.']);
-    bts_check_same([pv_post($site, $id)['title'], pv_post($site, $id)['slug'], pv_post($site, $id)['description']], ['Stream Post: my trip', 'kyoto-notes-7', 'Osaka notes.'], 'A title that begins with Stream Post:, a Slug that ends in a number of the owner\'s, and the description');
+    bts_check_same([pv_post($site, $id)['title'], pv_post($site, $id)['slug'], pv_post($site, $id)['description']], ['Stream Post: my trip', 'my-kyoto-notes-7', 'Osaka notes.'], 'A title that begins with Stream Post:, a Slug of the owner\'s that ends in a number, and the description');
+    $id = pv_compose($site, $owner, ['stream_body' => 'Kyoto notes.']);
+    pv_save($site, $owner, 'edit', $id, ['stream_slug' => 'kyoto-notes-7']);
+    bts_expect(pv_post($site, $id)['slug'] === 'kyoto-notes-7', 'A Slug that is the site\'s own words and a number is saved as it is typed');
+    pv_save($site, $owner, 'quick-edit', $id, ['stream_robots' => 'noindex,follow']);
+    bts_check_same(pv_post($site, $id)['slug'], 'kyoto-notes-7', 'It stays while the text does:');
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Osaka notes.']);
+    bts_check_same(pv_post($site, $id)['slug'], 'osaka-notes', 'It follows the text once that has changed:');
     // Typed on a draft that has its address: the address goes on from the text.
     $id = pv_compose($site, $owner, ['stream_body' => 'Gardens in April.']);
     pv_save($site, $owner, 'edit', $id, ['stream_title' => 'Zebulon biopsy call', 'body_markdown' => 'Gardens in May.']);
@@ -365,6 +377,60 @@ bts_section('An address the site numbered, and a form opened before another save
     bts_expect(str_contains(pv_post($site, $draft)['slug'], 'kowalskifirm-in-march-revision-'), 'A revision restored as a draft gets an address marked as one');
     pv_save($site, $owner, 'edit', $draft, ['body_markdown' => 'A restored text.']);
     bts_check_same(pv_post($site, $draft)['slug'], 'a-restored-text', 'Its address, once its text has changed,');
+});
+
+bts_section('An address the site numbered, once no post has it without the number', static function () use ($site, &$owner): void {
+    $place = (int)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/places.php';
+        bts_out((int)bms_place_save(['name' => 'Quillon Loft', 'category' => 'bar', 'area_label' => 'Old Town', 'locality' => 'Tempe', 'region' => 'Arizona', 'country' => 'United States', 'latitude' => '33.4256', 'longitude' => '-111.95', 'default_display_mode' => 'exact'])['id']);
+        PHP);
+    /** Delete the post for good, in Admin -> Content. */
+    $delete = static function (int $id) use ($site, &$owner): void {
+        $token = pv_form($site, $owner, 'edit', $id)['csrf_token'];
+        bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id, 'type' => 'draft']);
+        bts_request($site, '/admin/delete-permanent.php', $owner, ['csrf_token' => $token, 'trash_id' => (string)(bts_row($site, 'trash', 'post_id = ?', [$id])['id'] ?? 0)]);
+        bts_expect(bts_row($site, 'posts', 'id = ?', [$id]) === [], 'The first draft is deleted for good');
+    };
+    $rename = static function (int $id) use ($site, &$owner): void {
+        pv_save($site, $owner, 'quick-edit', $id, ['stream_slug' => 'renamed-' . $id]);
+        bts_expect(pv_post($site, $id)['slug'] === 'renamed-' . $id, 'The first draft gets another Slug in Quick Edit');
+    };
+    foreach (['is deleted for good' => $delete, 'gets another Slug in Quick Edit' => $rename] as $way => $leave) {
+        // The same draft, saved twice.
+        [$first, $second] = [pv_compose($site, $owner, ['stream_body' => PV_FIRST]), pv_compose($site, $owner, ['stream_body' => PV_FIRST])];
+        bts_expect(preg_match('/^thinking-of-leaving-kowalskifirm-in-march-\d+$/', pv_post($site, $second)['slug']) === 1, 'A draft saved twice: the second address gets a number (' . pv_post($site, $second)['slug'] . ')');
+        $leave($first);
+        pv_save($site, $owner, 'edit', $second, ['body_markdown' => 'Thinking about ' . ($way === 'is deleted for good' ? 'lunch' : 'dinner') . '.']);
+        pv_publish($site, $owner, $second);
+        bts_check(pv_shown($site, $second, 'kowalskifirm') === [], 'Once the first draft ' . $way . ', the second, changed and published, shows its first text nowhere (' . (implode(', ', pv_shown($site, $second, 'kowalskifirm')) ?: 'nowhere') . ')');
+        bts_check_same(pv_post($site, $second)['slug'], $way === 'is deleted for good' ? 'thinking-about-lunch' : 'thinking-about-dinner', 'Its address');
+
+        // Two check-ins at one place, the second set to City only.
+        $checkIn = ['stream_body' => '', 'location_place_id' => (string)$place, 'location_display_mode' => 'exact'];
+        [$first, $second] = [pv_compose($site, $owner, $checkIn), pv_compose($site, $owner, $checkIn)];
+        bts_expect(preg_match('/^checked-in-at-quillon-loft-\d+$/', pv_post($site, $second)['slug']) === 1, 'Two check-ins at one place: the second address gets a number (' . pv_post($site, $second)['slug'] . ')');
+        $leave($first);
+        pv_save($site, $owner, 'edit', $second, ['location_display_mode' => 'city']);
+        pv_publish($site, $owner, $second);
+        bts_check(pv_shown($site, $second, 'quillon') === [] && preg_match('/^checked-in-at-tempe(?:-\d+)?$/', pv_post($site, $second)['slug']) === 1, 'Once the first check-in ' . $way . ', the second, set to City only and published, names its place nowhere (' . pv_post($site, $second)['slug'] . ')');
+    }
+    // As the thousandth post with the same words gets it.
+    $id = pv_compose($site, $owner, ['stream_body' => 'Coffee at the Zebulon.']);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET slug = ? WHERE id = ?')->execute(['coffee-at-the-zebulon-1001', $id]);
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Coffee at home.']);
+    bts_check_same(pv_post($site, $id)['slug'], 'coffee-at-home', 'An address that ends in 1001, once the text has changed');
+
+    // One made from an Internal title keeps its rule.
+    $titled = ['stream_body' => 'A call today.', 'stream_title' => 'Zebulon budget'];
+    [$first, $second] = [pv_compose($site, $owner, $titled), pv_compose($site, $owner, $titled)];
+    bts_expect(pv_post($site, $second)['slug'] === 'zebulon-budget-2', 'Two drafts with one Internal title: the second address gets a number');
+    pv_save($site, $owner, 'quick-edit', $second, ['stream_title' => 'Phone budget']);
+    bts_check_same(pv_post($site, $second)['slug'], 'phone-budget', 'It follows its title while the first draft has the address without the number:');
+    [$first, $second] = [$first, pv_compose($site, $owner, $titled)];
+    bts_expect(pv_post($site, $second)['slug'] === 'zebulon-budget-2', 'A third draft with that title');
+    $rename($first);
+    pv_save($site, $owner, 'quick-edit', $second, ['stream_title' => 'Paper budget']);
+    bts_check_same(pv_post($site, $second)['slug'], 'zebulon-budget-2', 'Once no post has it, or had it, the number counts as the owner\'s, and the address stays:');
 });
 
 bts_section('What an earlier version made is the site\'s too', static function () use ($site, &$owner): void {
