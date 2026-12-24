@@ -336,9 +336,6 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     } elseif ($item->metaValue('source_not_public') === '1') {
         if ($status !== 'draft') {
             $summary['not_public_as_draft'][] = $label;
-            if ($item->metaValue('source_private') === '1') {
-                $summary['private_as_draft'][] = $label;
-            }
         }
         $status = 'draft';
     }
@@ -573,6 +570,10 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $summary['published']++;
     } else {
         $summary['drafted']++;
+    }
+    if ($item->metaValue('source_private') === '1') {
+        // Whatever status was chosen: its address is the source's.
+        $summary['private_as_draft'][] = $label;
     }
     $summary['imported']++;
     $sourceSlug = bms_slug_text($item->slug);

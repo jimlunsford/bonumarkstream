@@ -560,7 +560,14 @@ bts_section('A time that is still to come, and the address of a private post', s
     ], 'What the preview says of each post');
     bts_check(str_contains($text($preview['body']), '4 WordPress post(s) are not public in WordPress (2 private, 1 draft, 1 scheduled), so they import as drafts, whatever status you choose below, and stay private until you publish them. The address of a private one ' . $check), 'The preview\'s warning says it for the private ones too');
     importers_confirm($site, $owner, $preview, ['target_status' => 'published', 'duplicate_policy' => 'skip']);
-    bts_check(str_contains($text(bts_request($site, '/admin/import.php', $owner)['body']), 'scheduled WordPress posts, were imported as drafts. The address of a private one ' . $check), 'So does the import\'s result');
+    $kept = 'private WordPress post(s) keep the address WordPress gave them: check Slug before you publish one.';
+    bts_check(str_contains($text(bts_request($site, '/admin/import.php', $owner)['body']), 'scheduled WordPress posts, were imported as drafts. 2 ' . $kept), 'So does the import\'s result');
+    // With drafts chosen, as the form opens.
+    foreach (['private' => [true, 'So does the result of a private post imported with "Import as drafts"'], 'draft' => [false, 'The result of a draft says nothing of it']] as $status => [$says, $label]) {
+        importers_confirm($site, $owner, importers_preview($site, $owner, 'one-' . $status . '.xml', 'text/xml', importers_wxr([['id' => 90, 'title' => 'One ' . $status, 'slug' => 'one-' . $status, 'status' => $status] + $items[0]])), ['target_status' => 'draft', 'duplicate_policy' => 'skip']);
+        $result = $text(bts_request($site, '/admin/import.php', $owner)['body']);
+        bts_check(str_contains($result, 'Imported 1 item(s).' . ($says ? ' 1 ' . $kept : '')) && str_contains($result, $kept) === $says, $label);
+    }
 
     // The other formats.
     importers_import($site, $owner, 'later.json', 'application/json', (string)json_encode(['posts' => [

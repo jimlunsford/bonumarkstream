@@ -220,6 +220,19 @@ bts_section('Markdown Folders drafts dated ahead', static function () use ($sour
     bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET published_at = '2031-06-01 00:00:00' WHERE slug IN ('folder-later', 'folder-later-page')");
     mdf_import_folders($site, $owner, ['force_import' => '1']);
     bts_check_same($stored(), $expected, 'Imported again over drafts that had a time still to come, they are stored');
+    // Its first save in Admin puts the file aside: it holds a date the draft
+    // doesn't. The file of any other draft is removed.
+    foreach (['folder-later' => true, 'folder-planned' => false] as $slug => $kept) {
+        $editor = '/admin/edit.php?id=' . (int)bts_row($site, 'posts', 'slug = ?', [$slug])['id'];
+        $fields = bts_form_fields(bts_request($site, $editor, $owner)['body'], 'name="body_markdown"');
+        bts_request($site, $editor, $owner, ['body_markdown' => 'Edited in Admin.', 'stream_submit_action' => 'save'] + $fields);
+        $notices = mdf_notices(bts_request($site, $editor, $owner));
+        $folder = '_bonumark_stream/content/drafts/';
+        $aside = bts_site($site)['root'] . '/' . $folder . 'set-aside/' . $slug . '.md';
+        bts_check(is_file($aside) === $kept && !is_file(bts_site($site)['root'] . '/' . $folder . $slug . '.md') && str_contains($notices, $kept
+            ? 'The Markdown file ' . $folder . $slug . '.md differed from this Stream Post only in its date, so it was kept: it is now ' . $folder . 'set-aside/' . $slug . '.md'
+            : 'Removed the Markdown file ' . $folder . $slug . '.md'), $slug . ': what its first save does with the file, and says (' . $notices . ')');
+    }
     bts_site_stop($site);
 });
 

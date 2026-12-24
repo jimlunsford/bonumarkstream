@@ -61,9 +61,11 @@ function bms_database_content_hash(array $page): string
  * imported from, unchanged since, is removed. Any other file, such as one
  * placed there to be imported later, is never deleted: it is moved into a
  * set-aside/ folder beside it, which Markdown Folders does not read, under
- * its own name, or with -2, -3 and so on when that name is taken. Returns
- * the notice that tells the owner what happened to the file, or null when
- * there was none.
+ * its own name, or with -2, -3 and so on when that name is taken. So is the
+ * file of a draft whose time was still to come when it was imported, which
+ * the draft doesn't keep (bms_import_draft_dates()): the notice says that
+ * only the date differs. Returns the notice that tells the owner what
+ * happened to the file, or null when there was none.
  *
  * @return array{message:string,type:string}|null
  */
@@ -74,11 +76,16 @@ function bms_markdown_folder_file_after_save(array $original, string $noun): ?ar
         return null;
     }
     $label = bms_site_path_label($path);
+    $same = false;
+    $differs = '';
     try {
         $file = bms_parse_markdown_file($path);
-        $same = $file['encoding_problem'] === '' && hash_equals((string)($original['content_hash'] ?? ''), bms_database_content_hash($file));
+        $holds = static fn(array $page): bool => $file['encoding_problem'] === '' && hash_equals((string)($original['content_hash'] ?? ''), bms_database_content_hash($page));
+        $same = $holds($file);
+        $dates = array_intersect_key((array)($original['front_matter'] ?? []), ['date' => true, 'stream_created_at' => true]);
+        $differs = !$same && $holds(array_replace($file, $dates, ['front_matter' => array_replace($file['front_matter'], $dates)])) ? ' only in its date' : '';
     } catch (Throwable $e) {
-        $same = false;
+        // A file that can't be read is kept, as one that differs.
     }
     if ($same) {
         if (@unlink($path)) {
@@ -93,9 +100,9 @@ function bms_markdown_folder_file_after_save(array $original, string $noun): ?ar
         $target = $folder . '/' . $name . '-' . $number . '.md';
     }
     if ((is_dir($folder) || @mkdir($folder, 0755, true)) && @rename($path, $target)) {
-        return ['message' => 'The Markdown file ' . $label . ' differed from this ' . $noun . ', so it was kept: it is now ' . bms_site_path_label($target) . ', where Markdown Folders does not import it. To import it, move it back and select Force re-import.', 'type' => 'warning'];
+        return ['message' => 'The Markdown file ' . $label . ' differed from this ' . $noun . $differs . ', so it was kept: it is now ' . bms_site_path_label($target) . ', where Markdown Folders does not import it. To import it, move it back and select Force re-import.', 'type' => 'warning'];
     }
-    return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
+    return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . $differs . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
 }
 
 /**
