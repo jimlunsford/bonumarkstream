@@ -22,7 +22,7 @@ function bms_run_public_scheduled_posts_check(string $context): void
  * patterns of internal detail below. Anything else gets the general notice;
  * the error log keeps the detail.
  */
-function bms_public_safe_exception_notice(Throwable $e, string $fallback = 'The request could not be completed. Try again or contact the site admin.'): string
+function bms_public_safe_exception_notice(Throwable $e, string $fallback = BMS_PUBLIC_FAILURE_NOTICE): string
 {
     $message = bms_bonumark_exception_message($e);
     if ($message === '') {
@@ -349,21 +349,8 @@ function bms_handle_profile_route(): void
     }
     bms_run_public_scheduled_posts_check('profile');
 
-    // A profile that cannot be read, as when the database fails, gets the
-    // notice the other public routes show; the error log keeps the detail.
-    try {
-        $user = bms_profile_route_user();
-        $html = bms_profile_page_html($user);
-    } catch (Throwable $e) {
-        http_response_code(500);
-        echo bms_render_public_theme_template('empty', [
-            'context' => 'profile',
-            'title' => 'This profile could not be shown.',
-            'message' => bms_public_safe_exception_notice($e),
-        ]);
-        return;
-    }
-
+    $user = bms_profile_route_user();
+    $html = bms_profile_page_html($user);
     if (!$user) {
         http_response_code(404);
     }

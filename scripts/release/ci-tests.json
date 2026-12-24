@@ -1484,6 +1484,17 @@
       ]
     },
     {
+      "name": "Run public pages unavailable HTTP regression test",
+      "seconds": {"php81-mysql": 22, "php81-mariadb": 18, "php83-mysql": 22, "php83-mariadb": 18, "php84-mariadb": 18, "php85-mysql": 22},
+      "env": {
+        "BMS_PUBLIC_UNAVAILABLE_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the test fails instead of being skipped.",
+      "run": [
+        "php scripts/public-pages-unavailable-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Markdown import HTTP regression test",
       "seconds": {"php81-mysql": 10, "php81-mariadb": 6, "php83-mysql": 10, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
       "run": [

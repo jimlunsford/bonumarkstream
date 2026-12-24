@@ -92,6 +92,7 @@ function bms_users_columns(): array
         $columns = $found;
         return $columns;
     } catch (Throwable $e) {
+        bms_public_route_keeps_failure($e);
         return [];
     }
 }

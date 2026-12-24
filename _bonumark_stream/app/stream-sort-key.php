@@ -52,6 +52,7 @@ function bms_stream_sort_keys_stored(): bool
     try {
         $stored = (bool)bms_db()->query('SHOW COLUMNS FROM ' . bms_table('posts') . " LIKE 'in_sitemap'")->fetch();
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_stream_sort_keys_stored', $e);
         $stored = false;
     }
     return $stored;
@@ -74,6 +75,7 @@ function bms_stream_sort_keys_ready(): bool
     try {
         $ready = (bool)bms_db()->query('SHOW INDEX FROM ' . bms_table('posts') . " WHERE Key_name = 'stream_order'")->fetch();
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_stream_sort_keys_ready', $e);
         $ready = false;
     }
     return $ready;

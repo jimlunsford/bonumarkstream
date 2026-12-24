@@ -157,7 +157,9 @@ function bms_sitemap_profile_lastmod(array $user): string
             }
         } catch (Throwable $e) {
             // Older upgraded installs that have not created user_profiles yet
-            // fall back to the user record timestamp below.
+            // fall back to the user record timestamp below. Any other failure
+            // is the sitemap's (bms_answer_public_route()).
+            bms_public_route_keeps_failure($e);
         }
     }
 

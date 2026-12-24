@@ -11,7 +11,8 @@
  *   visitor. A profile or a search asked for with ?user[]=x or ?q[]=x shows
  *   no PHP message.
  * - A database error on the profile route shows the visitor the notice the
- *   other public routes show, with HTTP 500, and the error log keeps it.
+ *   other public routes show, with HTTP 503, and the error log keeps it
+ *   (public-pages-unavailable-runtime-test.php opens every public route).
  * - A missing Stream post or Page answers 404 inside the theme's layout,
  *   with the site's header, menu and footer, as a missing Profile does.
  * - The command line keeps its own display_errors.
@@ -115,7 +116,7 @@ bts_section('A database error on the profile route shows the notice the other pu
         $pdo->exec('RENAME TABLE `' . $prefix . 'users_away` TO `' . $prefix . 'users`');
     }
     $detail = ve_internal_detail($failed['body']);
-    bts_check($failed['status'] === 500 && str_contains($failed['body'], 'The request could not be completed. Try again or contact the site admin.'), 'The visitor gets HTTP 500 and the notice: The request could not be completed. Try again or contact the site admin. (HTTP ' . $failed['status'] . ')');
+    bts_check($failed['status'] === 503 && str_contains($failed['body'], 'The request could not be completed. Try again or contact the site admin.'), 'The visitor gets HTTP 503 and the notice: The request could not be completed. Try again or contact the site admin. (HTTP ' . $failed['status'] . ')');
     bts_check($detail === [] && !str_contains($failed['body'], 'users_away') && !str_contains($failed['body'], $prefix), 'The page names no table, query, file or PHP message' . ($detail === [] ? '' : ' (shows: ' . implode(', ', $detail) . ')'));
     $logged = substr(ve_error_log(), $before);
     bts_check(str_contains($logged, 'public-route'), 'The error log keeps the error');

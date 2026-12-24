@@ -79,7 +79,7 @@ function bms_media_api_token_ready(): bool
         $stmt = bms_db()->query('SHOW COLUMNS FROM ' . bms_table('media') . " LIKE 'api_token_id'");
         $ready = $stmt !== false && (bool)$stmt->fetch();
     } catch (Throwable $e) {
-        bms_log_lookup_failure('bms_media_api_token_ready', $e);
+        bms_log_lookup_failure('bms_media_api_token_ready', $e, true);
         return false;
     }
     return $ready;
@@ -217,7 +217,7 @@ function bms_media_find_existing_public_path_by_filename(string $filename): stri
             }
         }
     } catch (Throwable $e) {
-        bms_log_lookup_failure('bms_media_find_existing_public_path_by_filename', $e);
+        bms_log_lookup_failure('bms_media_find_existing_public_path_by_filename', $e, true);
     }
 
     return '';

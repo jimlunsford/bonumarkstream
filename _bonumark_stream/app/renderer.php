@@ -1082,9 +1082,23 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1, bool 
  */
 function bms_render_public_not_found(string $context, string $title, string $message): string
 {
+    return bms_render_public_notice_page('not-found', $title, $message, [
+        'robots_meta' => '<meta name="robots" content="noindex,nofollow">',
+    ], $context);
+}
+
+/**
+ * A page that is one notice, inside the theme's layout with the site's
+ * header, menu and footer: for a missing post ('not-found'), or a page that
+ * can't be made ('unavailable', bms_answer_public_route()), whose header
+ * names no number of posts. $noticeContext is the context the theme's
+ * notice gets, when it is another than the page's.
+ */
+function bms_render_public_notice_page(string $context, string $title, string $message, array $extra = [], string $noticeContext = ''): string
+{
     $siteNameRaw = (string)bms_setting_or_config('site_name');
     $pageTitle = rtrim($title, '.');
-    $view = [
+    $view = $extra + [
         'site_name' => $siteNameRaw,
         'title' => $pageTitle,
         'page_title' => $pageTitle,
@@ -1093,13 +1107,12 @@ function bms_render_public_not_found(string $context, string $title, string $mes
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
         'favicon_tags' => bms_site_favicon_tags(),
         'theme_script_tags' => bms_public_theme_script_tags(),
-        'robots_meta' => '<meta name="robots" content="noindex,nofollow">',
-        'body_class' => bms_public_theme_class('not-found'),
-        'header_html' => bms_render_public_header('not-found'),
+        'body_class' => bms_public_theme_class($context),
+        'header_html' => bms_render_public_header($context),
         'footer_html' => bms_render_public_footer(),
         'home_url' => bms_url_path(),
         'content_html' => (string)bms_render_public_theme_template('empty', [
-            'context' => $context,
+            'context' => $noticeContext !== '' ? $noticeContext : $context,
             'title' => $title,
             'message' => $message,
             'heading_level' => 1,

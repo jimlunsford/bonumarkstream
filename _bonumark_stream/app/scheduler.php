@@ -903,7 +903,7 @@ function bms_maybe_publish_due_scheduled_posts_for_public_request(string $contex
     if ($method !== 'GET' && $method !== 'HEAD') {
         return;
     }
-    bms_maybe_run_due_tasks('public_traffic');
+    bms_beside_public_route(static fn(): array => bms_maybe_run_due_tasks('public_traffic'));
 }
 
 function bms_handle_web_cron_request(): never

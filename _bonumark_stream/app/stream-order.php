@@ -274,7 +274,7 @@ function bms_stream_query_page(array $options, ?int $limit, int $offset = 0, ?ca
         }
         return ['total' => (int)$total, 'pages' => $pages];
     } catch (Throwable $e) {
-        error_log('Bonumark Stream post list query failed: ' . $e->getMessage());
+        bms_log_lookup_failure('bms_stream_query', $e);
         return ['total' => 0, 'pages' => []];
     }
 }
@@ -314,7 +314,7 @@ function bms_stream_query_count(array $options): int
         bms_stream_query_execute($statement, $sql, $filters['params']);
         return max(0, (int)$statement->fetchColumn());
     } catch (Throwable $e) {
-        error_log('Bonumark Stream post count failed: ' . $e->getMessage());
+        bms_log_lookup_failure('bms_stream_query_count', $e);
         return 0;
     }
 }

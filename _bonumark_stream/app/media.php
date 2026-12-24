@@ -327,7 +327,7 @@ function bms_media_find(int $id): ?array
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
     } catch (Throwable $e) {
-        bms_log_lookup_failure('bms_media_find', $e);
+        bms_log_lookup_failure('bms_media_find', $e, true);
         return null;
     }
 }
@@ -355,7 +355,7 @@ function bms_media_find_by_public_path(string $publicPath): ?array
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
     } catch (Throwable $e) {
-        bms_log_lookup_failure('bms_media_find_by_public_path', $e);
+        bms_log_lookup_failure('bms_media_find_by_public_path', $e, true);
         return null;
     }
 }

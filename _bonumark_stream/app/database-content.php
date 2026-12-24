@@ -61,7 +61,9 @@ function bms_database_content_columns_ready(): bool
         $stmt = bms_db()->query('SHOW COLUMNS FROM ' . bms_table('posts') . " LIKE 'content_body'");
         $ready = (bool)$stmt->fetch();
     } catch (Throwable $e) {
-        $ready = false;
+        // Asked again next time: this says nothing about the columns.
+        bms_log_lookup_failure('bms_database_content_columns_ready', $e);
+        return false;
     }
     return $ready;
 }

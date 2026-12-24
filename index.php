@@ -39,32 +39,34 @@ if (!bms_is_installed()) {
     bms_redirect(bms_url_path('install.php'));
 }
 
-require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
-bms_maybe_publish_due_scheduled_posts_for_public_request('front-controller');
-
 if ($route === '' && isset($_GET['stream_page'])) {
     // Load More uses this explicit query key so shared-hosting installs do not
     // need a separate endpoint or a successful clean URL rewrite to page the stream.
     $route = 'stream';
 }
-if ($route !== '') {
-    require_once __DIR__ . '/_bonumark_stream/app/routes.php';
-    if (bms_dispatch_public_route($route)) {
-        exit;
+bms_answer_public_route($route !== '' ? $route : 'home', static function () use ($route): void {
+    require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+    bms_maybe_publish_due_scheduled_posts_for_public_request('front-controller');
+
+    if ($route !== '') {
+        require_once __DIR__ . '/_bonumark_stream/app/routes.php';
+        if (bms_dispatch_public_route($route)) {
+            return;
+        }
     }
-}
 
-require_once __DIR__ . '/_bonumark_stream/app/auth.php';
-// The menu's Create account item asks whether registration is open, as
-// it does on every other public page.
-require_once __DIR__ . '/_bonumark_stream/app/registration.php';
-require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+    require_once __DIR__ . '/_bonumark_stream/app/auth.php';
+    // The menu's Create account item asks whether registration is open, as
+    // it does on every other public page.
+    require_once __DIR__ . '/_bonumark_stream/app/registration.php';
+    require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
 
-if (bms_homepage_mode() === 'stream') {
-    $includeComposer = bms_is_logged_in()
-        && bms_current_user_can('edit_content');
-    echo bms_render_stream_index_from_database($includeComposer, 1, 'home');
-    exit;
-}
+    if (bms_homepage_mode() === 'stream') {
+        $includeComposer = bms_is_logged_in()
+            && bms_current_user_can('edit_content');
+        echo bms_render_stream_index_from_database($includeComposer, 1, 'home');
+        return;
+    }
 
-bms_redirect(bms_admin_url());
+    bms_redirect(bms_admin_url());
+});
