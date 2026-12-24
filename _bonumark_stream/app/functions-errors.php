@@ -20,6 +20,10 @@ function bms_log_sanitized_exception(string $context, Throwable $e, string $kind
     $parts = [];
     for ($current = $e, $depth = 0; $current !== null && $depth < 5; $current = $current->getPrevious(), $depth++) {
         $message = str_replace(["\r", "\n"], ' ', trim($current->getMessage()));
+        if (basename($current->getFile()) === 'config.php') {
+            // PHP quotes the text of config.php it stopped at, which can be a password.
+            $message = preg_replace('/".*"/', '"…"', $message) ?? 'An error';
+        }
         $message = preg_replace('/\b(password|pass|token|secret|api[_ -]?key|cron[_ -]?key|authorization|cookie|session(?:[_ -]?id)?)\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1=[redacted]', $message) ?? $message;
         $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b/i', '[redacted]', $message) ?? $message;
         if (strlen($message) > 900) {
@@ -192,40 +196,29 @@ const BMS_ERRORS_THAT_STOP_PHP = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ER
  *
  * $kind names the route, as the address does (index.php). The feeds, the
  * sitemap and robots.txt answer the notice as plain text, and every other
- * route as a page. The account page is not held back: it changes sign-ins,
- * and does that as it always has, by whether its output has begun.
+ * route as a page. The account page is held back only until the database has
+ * been read once: it changes sign-ins, and does that as it always has, by
+ * whether its output has begun. A site that is not installed yet runs
+ * $route with nothing held back.
  *
  * A site whose files are ahead of its migrations goes on showing what it
  * can: a table or a column a pending migration adds is not a failed read.
  */
 function bms_answer_public_route(string $kind, callable $route): void
 {
-    $unread = null;
-    try {
-        // This runs config.php.
-        $installed = bms_is_installed();
-    } catch (Throwable $e) {
-        $unread = $e;
-    }
-    if ($unread === null && !$installed) {
-        $route();
-        return;
-    }
     // The error log names the route: any other text in the address is Home's.
     $kind = preg_match('/^[a-z_]{1,30}$/D', $kind = strtolower(trim($kind))) === 1 ? $kind : 'home';
-    $held = $kind !== 'account';
+    $level = ob_get_level();
     $GLOBALS['bms_public_route'] = [
         'kind' => $kind,
-        'level' => ob_get_level(),
+        'level' => $level,
         'reads' => true,
         'failure' => null,
         'unreadable' => false,
         // Given back for the notice, when the page used up PHP's memory.
         'room' => str_repeat("\0", 262144),
     ];
-    if ($held) {
-        ob_start();
-    }
+    ob_start();
     if (PHP_SAPI !== 'cli' && ini_get('display_errors') !== '0') {
         // The host keeps display_errors on (functions.php turns it off).
         // PHP prints an error that stops it in place of the page held back
@@ -234,10 +227,17 @@ function bms_answer_public_route(string $kind, callable $route): void
     }
     register_shutdown_function('bms_finish_public_route');
     try {
-        if ($unread !== null) {
-            throw $unread;
+        // This runs config.php, where an error can stop PHP as well.
+        $installed = bms_is_installed();
+        if ($installed) {
+            bms_check_public_route_database($kind);
         }
-        bms_check_public_route_database($kind);
+        $held = $installed && $kind !== 'account';
+        if (!$held) {
+            while (ob_get_level() > $level) {
+                ob_end_flush();
+            }
+        }
         // A form's answer says itself what became of it: only a page that
         // was asked for stands or falls with each lookup.
         $GLOBALS['bms_public_route']['reads'] = $held && in_array(strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')), ['GET', 'HEAD'], true);

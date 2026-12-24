@@ -333,21 +333,46 @@ function pu_check_site(string $site, string $log): void
             });
         }
     }
-    // A config.php that PHP can't run: a missing comma, and a name nothing defines.
+    // A config.php that PHP can't run. PHP throws the first errors, and stops
+    // at a comma too many; the arrow is the password's, which PHP quotes.
     $config = bts_site($site)['root'] . '/_bonumark_stream/config.php';
     $stored = (string)file_get_contents($config);
-    foreach (['a comma missing' => ['/,\n/', "\n"], 'an unknown name' => ['/=>\s*\'[^\']*\'/', '=> DETAIL_FOR_THE_LOG']] as $label => [$pattern, $wrong]) {
-        file_put_contents($config, (string)preg_replace($pattern, $wrong, $stored, 1));
+    $secret = (string)getenv('BMS_DB_PASS');
+    foreach ([
+        'a comma missing' => ['/,\n/', "\n"],
+        'an unknown name' => ['/=>\s*\'[^\']*\'/', '=> DETAIL_FOR_THE_LOG'],
+        'a comma too many' => ['/,\n/', ",,\n"],
+        'the password\'s arrow missing' => ['/\'password\'\s*=>/', '\'password\''],
+    ] as $label => [$pattern, $wrong]) {
+        $text = (string)preg_replace($pattern, $wrong, $stored, 1, $replaced);
+        bts_check($replaced === 1, 'The test puts ' . $label . ' in config.php');
+        file_put_contents($config, $text);
         try {
             foreach (PU_ROUTES as $name => [$path, $plain]) {
                 $before = strlen(pu_log($log));
-                $why = pu_not_unavailable($site, pu_open($site, $path), 500, $plain);
+                $answer = pu_open($site, $path);
+                $why = pu_not_unavailable($site, $answer, 500, $plain);
                 $logged = array_values(array_filter(explode("\n", trim(substr(pu_log($log), $before)))));
-                bts_check($why === '' && count($logged) === 1 && preg_match('/\[public-route-[a-z_]+\]: .+config\.php on line \d+$/', $logged[0]) === 1,
-                    'With ' . $label . ' in config.php, ' . $path . ' answers HTTP 500 with the notice, and the error log names the file and the line in one line' . ($why === '' && count($logged) === 1 ? '' : ' (' . $why . '; ' . count($logged) . ' lines: ' . substr(implode(' / ', $logged), 0, 400) . ')'));
+                $line = $logged[0] ?? '';
+                $kept = $secret === '' || !str_contains($line . $answer['body'], $secret);
+                bts_check($why === '' && count($logged) === 1 && preg_match('/config\.php on line \d+$/', $line) === 1 && $kept,
+                    'With ' . $label . ' in config.php, ' . $path . ' answers HTTP 500 with the notice, and the error log names the file and the line in one line, without the password'
+                    . ($why === '' && count($logged) === 1 && $kept ? '' : ' (' . $why . '; ' . count($logged) . ' lines' . ($kept ? ': ' . substr(implode(' / ', $logged), 0, 400) : ', with the password') . ')'));
             }
         } finally {
             file_put_contents($config, $stored);
+        }
+    }
+    if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+        // Root opens every file, whatever its mode.
+        chmod($config, 0);
+        try {
+            foreach (PU_ROUTES as $name => [$path, $plain]) {
+                $why = pu_not_unavailable($site, pu_open($site, $path), 500, $plain);
+                bts_check($why === '', 'With a config.php that PHP may not open, ' . $path . ' answers HTTP 500 with the notice' . ($why === '' ? '' : ' (' . $why . ')'));
+            }
+        } finally {
+            chmod($config, 0600);
         }
     }
     // A page whose read failed says so, also when an error stops it after.
