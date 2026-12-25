@@ -636,6 +636,15 @@ function ws_check_addresses(array $site, string $label, string $base = ''): void
             $wrong[] = '/' . $relative . ' (HTTP ' . $response['status'] . ')';
         }
     }
+    // Doubled slashes, as a proxy can send, count as one.
+    if ($site['server'] !== 'builtin') {
+        foreach (['/', '/index.php'] as $relative) {
+            $response = $get($relative);
+            if ($response['status'] !== 200 || $missing($response) || ws_canonical($response['body']) !== rawurldecode($base) . '/') {
+                $wrong[] = '//' . ltrim($relative, '/') . ' (HTTP ' . $response['status'] . ')';
+            }
+        }
+    }
     // Home without its last slash: the server redirects to it, or it is Home.
     // In front of a proxy's own path, that is the proxy's to answer.
     $folder = (string)parse_url($base, PHP_URL_PATH);
@@ -1107,6 +1116,20 @@ function ws_check_site(array $site): void
     bts_check($profile['status'] === 200 && ws_canonical($profile['body']) === $url . '/profile/owner', "{$label}: Profile canonical is {$url}/profile/owner");
 
     ws_check_addresses($site, $label);
+    // A site in a folder that the server also hands the domain's root, as a
+    // shared host can be set up: the root shows Home.
+    if ($site['server'] === 'apache' && $site['layout'] !== '') {
+        $htaccess = $site['docroot'] . '/.htaccess';
+        file_put_contents($htaccess, 'DirectoryIndex ' . ltrim($site['layout'], '/') . "/index.php\n");
+        chmod($htaccess, 0644);
+        try {
+            $none = [];
+            $root = bts_http($site['origin'] . '/', $none, null, WS_HTTP);
+            bts_check($root['status'] === 200 && ws_canonical($root['body']) === $url . '/', "{$label}: The domain's root, handed to the site in its folder, shows Home (HTTP {$root['status']})");
+        } finally {
+            unlink($htaccess);
+        }
+    }
     // With no favicon the app icon is the Bonumark one, which no cache keeps,
     // also with Apache's mod_expires.
     $none = [];

@@ -297,7 +297,7 @@ function bms_display_name_from_input(string $name): string
     // What is left to see, without spaces, joiners, variation selectors,
     // tag characters, Hangul fillers, the blank Braille pattern and other
     // characters that draw nothing.
-    $seen = (string)preg_replace('/[\p{Z}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200C}\x{200D}\x{206A}-\x{206F}\x{2800}\x{3164}\x{FE00}-\x{FE0F}\x{FFA0}\x{FFF0}-\x{FFFB}\x{1BCA0}-\x{1BCA3}\x{1D173}-\x{1D17A}\x{E0000}-\x{E0FFF}]/u', '', $name);
+    $seen = (string)preg_replace('/[\p{Z}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200C}\x{200D}\x{2065}\x{206A}-\x{206F}\x{2800}\x{3164}\x{FE00}-\x{FE0F}\x{FFA0}\x{FFF0}-\x{FFFB}\x{13430}-\x{13440}\x{16FE4}\x{1BCA0}-\x{1BCA3}\x{1D159}\x{1D173}-\x{1D17A}\x{E0000}-\x{E0FFF}]/u', '', $name);
     if ($name === '' || $seen === '') {
         throw new RuntimeException('Display name cannot be empty.');
     }

@@ -93,16 +93,28 @@ function bms_markdown_folder_file_after_save(array $original, string $noun): ?ar
         }
         return ['message' => 'The Markdown file ' . $label . ' holds what this ' . $noun . ' held before you saved, and it could not be removed. A Force re-import would bring that text back over your edit: remove the file with FTP or SFTP.', 'type' => 'warning'];
     }
+    $target = bms_markdown_folder_set_aside($path);
+    if ($target !== '') {
+        return ['message' => 'The Markdown file ' . $label . ' differed from this ' . $noun . $differs . ', so it was kept: it is now ' . bms_site_path_label($target) . ', where Markdown Folders does not import it. To import it, move it back and select Force re-import.', 'type' => 'warning'];
+    }
+    return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . $differs . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
+}
+
+/**
+ * Move the Markdown Folders file at $path into the set-aside/ folder beside
+ * it, which Markdown Folders does not read, under its own name, or with -2,
+ * -3 and so on when that name is taken. Returns where it is now, or '' when
+ * it could not be moved.
+ */
+function bms_markdown_folder_set_aside(string $path): string
+{
     $folder = dirname($path) . '/set-aside';
     $name = pathinfo($path, PATHINFO_FILENAME);
     $target = $folder . '/' . basename($path);
     for ($number = 2; file_exists($target); $number++) {
         $target = $folder . '/' . $name . '-' . $number . '.md';
     }
-    if ((is_dir($folder) || @mkdir($folder, 0755, true)) && @rename($path, $target)) {
-        return ['message' => 'The Markdown file ' . $label . ' differed from this ' . $noun . $differs . ', so it was kept: it is now ' . bms_site_path_label($target) . ', where Markdown Folders does not import it. To import it, move it back and select Force re-import.', 'type' => 'warning'];
-    }
-    return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . $differs . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
+    return (is_dir($folder) || @mkdir($folder, 0755, true)) && @rename($path, $target) ? $target : '';
 }
 
 /**
@@ -400,8 +412,9 @@ function bms_import_markdown_slug_holder(array $page, string $section, string $f
  * published at the time of the import, as before. $report['times_approximate']
  * names each file whose time could not be stored exactly on this site,
  * $report['refused'] each file left out with the reason, $report['renamed']
- * each Stream Post file that got another address than its own, the one the
- * Stream archive keeps (bms_stream_slug_is_reserved()), with that address, and
+ * each Stream Post file whose own address the Stream archive keeps
+ * (bms_stream_slug_is_reserved()), with the address its post got and where the
+ * file was set aside ('' when it couldn't be), and
  * $report['converted'] each file converted to UTF-8; see
  * bms_list_import_markdown_files(). A Stream Post file whose slug a post has
  * in the other of published and scheduled is left out, naming that post
@@ -444,7 +457,15 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     $approximate = [];
     $held = [];
     $renamed = [];
-    $count = bms_publication_import($federate, static function () use ($files, $cutover, &$approximate, &$held, &$renamed): int {
+    // The addresses the Stream Post files name. A file that gets another
+    // than its own is given none of them, so it takes no other file's post.
+    $named = [];
+    foreach ($files as $file) {
+        if (!str_starts_with($file['section'], 'pages/')) {
+            $named[bms_slugify((string)($file['page']['slug'] ?? ''))] = true;
+        }
+    }
+    $count = bms_publication_import($federate, static function () use ($files, $named, $cutover, &$approximate, &$held, &$renamed): int {
         $count = 0;
         foreach ($files as $file) {
             $page = $file['page'];
@@ -452,20 +473,23 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
             $filename = (string)($page['filename'] ?? ((string)($page['slug'] ?? 'content') . '.md'));
             $given = bms_slugify((string)($page['slug'] ?? pathinfo($filename, PATHINFO_FILENAME)));
             $status = bms_content_status_for_section($section);
+            $moved = '';
+            $source = $section . '/' . $filename;
             if (!str_starts_with($section, 'pages/') && bms_stream_slug_is_reserved($given) && !bms_find_database_content_by_slug_status($given, $status, 'stream')) {
                 // The Stream archive's own address: the post gets another, as
-                // when another post has it.
-                // A file imported before refreshes the post it made then.
-                $slug = bms_import_numbered_slug_holding($given, (string)($page['body'] ?? ''), [$status]);
-                $slug = $slug !== '' ? $slug : bms_stream_unique_slug($given);
+                // when another post has it. A file whose text a numbered post
+                // holds already, as one that couldn't be set aside, is that
+                // post's.
+                $slug = bms_import_earlier_archive_slug($given, $named, static fn(array $post): bool => bms_import_post_holds($post, (string)($page['body'] ?? '')), [$status]);
+                $slug = $slug !== '' ? $slug : bms_import_free_archive_slug($given, $named);
+                $moved = (string)($page['path'] ?? '');
                 $page['slug'] = $slug;
                 $page['front_matter'] = array_replace(is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [], ['slug' => $slug]);
-                $renamed[$section . '/' . $filename] = $slug;
                 $filename = $slug . '.md';
             }
             $holder = bms_import_markdown_slug_holder($page, $section, $filename);
             if ($holder !== null) {
-                $held[$section . '/' . $filename] = 'The ' . ((string)$holder['status'] === 'scheduled' ? 'scheduled' : 'published') . ' post “' . bms_post_name_for_message($holder) . '” already uses its slug. Change that post\'s slug or this file\'s slug first.';
+                $held[$source] = 'The ' . ((string)$holder['status'] === 'scheduled' ? 'scheduled' : 'published') . ' post “' . bms_post_name_for_message($holder) . '” already uses its slug. Change that post\'s slug or this file\'s slug first.';
                 continue;
             }
             $postId = bms_upsert_database_content($page, $section, $filename, null);
@@ -481,6 +505,13 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
                 // A draft an earlier version gave a time that is still to come.
                 bms_db()->prepare('UPDATE ' . bms_table('posts') . " SET published_at = NULL WHERE id = ? AND status = 'draft' AND published_at > UTC_TIMESTAMP()")->execute([$postId]);
                 bms_stream_sort_key_refresh($postId);
+            }
+            if ($moved !== '' && $postId > 0) {
+                // Its file names an address the post doesn't have, so a later
+                // import would not find the post by it: the file is set aside,
+                // as a save sets aside one that differs.
+                $target = bms_markdown_folder_set_aside($moved);
+                $renamed[$source] = ['slug' => (string)$page['slug'], 'file' => $target !== '' ? bms_site_path_label($target) : ''];
             }
             $count++;
         }

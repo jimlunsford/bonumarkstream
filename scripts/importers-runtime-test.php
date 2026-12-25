@@ -1611,10 +1611,25 @@ bts_section('The Stream archive\'s own addresses (Work 78)', static function () 
     importers_confirm($site, $owner, $preview, ['duplicate_policy' => 'skip', 'batch_size' => '0', 'range_start' => '3']);
     bts_check_same($slugs(), ['published page-2 One', 'published stream-2 Two', 'draft page-3 Three'], 'Posts an import brings at page and stream get the next free addresses, with "Skip duplicate slugs" too:');
 
+    // Again, after the owner's edit of one, and with other text for another
+    // at the same title and time.
+    bts_pdo()->exec("UPDATE {$posts} SET content_body = 'Edited by the owner.' WHERE slug = 'page-2'");
     importers_import($site, $owner, 'addresses-again.json', 'application/json', (string)json_encode(['posts' => [
         ['title' => 'One', 'slug' => 'page', 'body' => 'First.', 'date' => '2024-03-01T07:00:00Z', 'status' => 'published'],
+        ['title' => '', 'slug' => 'stream', 'body' => 'Second, changed in the file.', 'date' => '2024-03-02T07:00:00Z', 'status' => 'published'],
     ]]), ['duplicate_policy' => 'skip']);
-    bts_check(count($slugs()) === 3, 'Importing one of them again with "Skip duplicate slugs" makes no second post (' . implode(', ', $slugs()) . ')');
+    bts_check(count($slugs()) === 3, 'Importing them again with "Skip duplicate slugs" makes no second post (' . implode(', ', $slugs()) . ')');
+
+    // Posts at page and page-2, as a site before this version can hold them,
+    // exported or imported into an empty site: both are kept.
+    foreach (['skip' => 'Skip', 'rename' => 'Rename'] as $policy => $name) {
+        bts_pdo()->exec("DELETE FROM {$posts} WHERE post_type = 'stream'");
+        importers_import($site, $owner, 'both-' . $policy . '.json', 'application/json', (string)json_encode(['posts' => [
+            ['title' => 'Page', 'slug' => 'page', 'body' => 'The first of two.', 'date' => '2024-03-01T07:00:00Z', 'status' => 'draft'],
+            ['title' => 'Page', 'slug' => 'page-2', 'body' => 'The second of two.', 'date' => '2024-03-02T07:00:00Z', 'status' => 'published'],
+        ]]), ['duplicate_policy' => $policy]);
+        bts_check_same($slugs(), ['draft page-3 Page', 'published page-2 Page'], 'With "' . $name . ' duplicate slugs", items at page and page-2 are both kept, page-2 at its own address:');
+    }
 
     // Markdown Folders.
     bts_pdo()->exec("DELETE FROM {$posts} WHERE post_type = 'stream'");
@@ -1630,8 +1645,20 @@ bts_section('The Stream archive\'s own addresses (Work 78)', static function () 
     $said = $folders(true);
     bts_check_same($slugs(), ['draft stream-2 Folder stream', 'published page-2 Folder page'], 'Markdown Folders files at page and stream get the next free addresses:');
     bts_check(str_contains($said, 'published/page.md was imported with the slug page-2.') && str_contains($said, 'drafts/stream.md was imported with the slug stream-2.'), 'The result says so');
+    $aside = $root . '/_bonumark_stream/content/published/set-aside/page.md';
+    clearstatcache();
+    bts_check(is_file($aside) && !is_file($root . '/_bonumark_stream/content/published/page.md') && str_contains($said, 'published/set-aside/page.md'), 'Their files are set aside, and the result says where');
+    bts_pdo()->exec("UPDATE {$posts} SET content_body = 'Edited by the owner.' WHERE slug = 'page-2'");
     $folders(true);
-    bts_check_same($slugs(), ['draft stream-2 Folder stream', 'published page-2 Folder page'], 'A forced re-import of the same files makes no second post:');
+    bts_check_same($slugs(), ['draft stream-2 Folder stream', 'published page-2 Folder page'], 'A forced re-import makes no second post:');
+    bts_check((string)(bts_row($site, 'posts', 'slug = ?', ['page-2'])['content_body'] ?? '') === 'Edited by the owner.', 'and the owner\'s edit stays');
+
+    // A file at stream takes no address another file names.
+    bts_pdo()->exec("DELETE FROM {$posts} WHERE post_type = 'stream'");
+    file_put_contents($root . '/_bonumark_stream/content/published/a.md', "---\ntitle: A\nslug: stream\ndate: 2024-03-02\n---\nText of a.\n");
+    file_put_contents($root . '/_bonumark_stream/content/published/b.md', "---\ntitle: B\nslug: stream-2\ndate: 2024-03-01\n---\nText of b.\n");
+    $folders(true);
+    bts_check_same($slugs(), ['published stream-3 A', 'published stream-2 B'], 'Two files at stream and stream-2 make two posts:');
 });
 
 bts_finish('Importer test');

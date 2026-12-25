@@ -296,7 +296,7 @@ bts_section('Characters that turn text around or draw nothing are taken out, and
 
     $empty = ['only spaces' => " \u{00A0}\u{3000} ", 'only joiners' => "\u{200C}\u{200D}", 'only selectors' => "\u{FE0F}\u{FE00}", 'only U+115F' => "\u{115F}", 'only U+1160' => "\u{1160}",
         'only U+2800' => "\u{2800}", 'only U+3164' => "\u{3164}", 'only U+FFA0' => "\u{FFA0}", 'only zero width spaces' => "\u{200B}\u{200B}\u{200B}", 'only a direction control' => "\u{202E}",
-        'only tag characters' => "\u{E0067}\u{E007F}"];
+        'only tag characters' => "\u{E0067}\u{E007F}", 'only U+2065' => "\u{2065}", 'only U+16FE4' => "\u{16FE4}", 'only U+1D159' => "\u{1D159}"];
     $answers = (array)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/functions.php';\nbts_out(array_map(static function (string \$name): string { try { return 'saved ' . json_encode(bms_display_name_from_input(\$name)); } catch (RuntimeException \$e) { return \$e->getMessage(); } }, \$arguments['names']));", ['names' => $empty]);
     foreach ($empty as $label => $name) {
         bts_check(($answers[$label] ?? null) === 'Display name cannot be empty.', 'A name of ' . $label . ' is refused (' . bts_show($answers[$label] ?? null) . ')');

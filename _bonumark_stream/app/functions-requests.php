@@ -1147,8 +1147,10 @@ function bms_base_path_for_script(string $scriptName, string $scriptFile, string
  * Whether this request is for Home's own address: the site's folder, or
  * index.php in it, with or without its last slash. The folder is taken both
  * as the request gives it and as the site has it configured: behind a proxy
- * that changes the path they differ, and either is Home. A query doesn't
- * change the address. When the server gives no path to read, it is Home.
+ * that changes the path they differ, and either is Home. So is the domain's
+ * root, which reaches a site in a folder only when the server hands it there.
+ * Doubled slashes count as one. A query doesn't change the address. When the
+ * server gives no path to read, it is Home.
  */
 function bms_request_is_home_path(): bool
 {
@@ -1158,8 +1160,8 @@ function bms_request_is_home_path(): bool
     if ($path === '') {
         return true;
     }
-    $path = rawurldecode($path);
-    foreach ([bms_request_base_path(), bms_base_path()] as $folder) {
+    $path = (string)preg_replace('#/{2,}#', '/', rawurldecode($path));
+    foreach ([bms_request_base_path(), bms_base_path(), ''] as $folder) {
         foreach ([$folder, rawurldecode($folder)] as $written) {
             if (in_array($path, [$written, $written . '/', $written . '/index.php', $written . '/index.php/'], true)) {
                 return true;

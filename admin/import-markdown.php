@@ -35,8 +35,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if (!empty($report['renamed'])) {
             $given = [];
-            foreach (array_slice($report['renamed'], 0, 10, true) as $name => $slug) {
-                $given[] = $name . ' was imported with the slug ' . $slug . '.';
+            foreach (array_slice($report['renamed'], 0, 10, true) as $name => $renamed) {
+                $given[] = $name . ' was imported with the slug ' . $renamed['slug'] . '.' . ($renamed['file'] !== ''
+                    ? ' The file is now ' . $renamed['file'] . ', where Markdown Folders does not import it. To refresh that post from it, give it the slug ' . $renamed['slug'] . ', move it back and select Force re-import.'
+                    : ' The file could not be set aside: give it the slug ' . $renamed['slug'] . ' before a Force re-import.');
             }
             bms_flash(implode(' ', $given) . $more($report['renamed']), 'info');
         }
