@@ -14,6 +14,8 @@ Core compatibility targets:
 
 For production, use PHP and database releases that still receive vendor security updates. Optional capabilities such as cURL, ZipArchive, GD/Imagick, and Fileinfo are reported separately by **Admin → System Check**. mbstring is required: the installer refuses to install without it, and **Admin → System Check** reports it.
 
+MariaDB 11.6.2 and later turn `innodb_snapshot_isolation` on by default. Bonumark Stream turns it off for its own connections there, so two saves at the same moment are both stored, and the server's setting can stay as it is. On an earlier MariaDB, leave it off, as it is by default.
+
 Bonumark Stream works with PHP's session settings as the host sets them. Keep `session.auto_start` and `session.upload_progress.enabled` off, as PHP's current releases have them by default; see [PHP sessions](INSTALL.md#php-sessions). **Admin → System Check** warns while either is on.
 
 Link previews, remote media imports, the Remote API's included, and ActivityPub's requests need PHP's cURL built with libcurl 7.49 or later, the first with the option that holds a request to the address its host was checked at. With an older libcurl each such request is refused with a message that says so, and the rest of Bonumark Stream works. **Admin → System Check** names the version in its **libcurl version** row, which warns below 7.49, and ActivityPub's outbound HTTP row then fails; the installer's requirements and a WordPress import with remote images say so too. A PHP built with libcurl 7.49 or later that runs with an older one can refuse that option: each request then checks that cURL took every option it sets, and is refused, with cURL's reason, when it did not.
@@ -66,8 +68,8 @@ The repository workflow under `.github/workflows/compatibility.yml` exercises th
 | 8.1 | MySQL 8.0 | Documented PHP/database floor |
 | 8.1 | MariaDB 10.6 | Documented PHP/database floor |
 | 8.3 | MySQL 8.4 | Newer MySQL LTS reference; also System's Chrome acceptance and the dead CSS browser regressions |
-| 8.3 | MariaDB 11.4 | Newer MariaDB LTS reference; also System's Chrome acceptance |
-| 8.4 | MariaDB 11.4 | Newer PHP, with opcache's JIT in tracing mode, and the MariaDB LTS reference on a server whose own time zone is UTC+05:45 |
+| 8.3 | MariaDB 12.3 | Current MariaDB LTS, with `innodb_snapshot_isolation` on, its default; also System's Chrome acceptance |
+| 8.4 | MariaDB 11.4 | Newer PHP, with opcache's JIT in tracing mode, and the last MariaDB LTS with `innodb_snapshot_isolation` off by default, on a server whose own time zone is UTC+05:45 |
 | 8.5 | MySQL 8.4 | Newest PHP, with opcache's JIT in function mode, and the MySQL LTS reference |
 
 Each of these six database setups runs its tests in three parts, side by side, each a job with its own database server, named after its setup, such as **PHP 8.1 / MySQL 8.0 floor / part 1 of 3**. `scripts/release/ci-tests.json` is the one list of the tests each setup runs: each test's name, its commands, where it runs, what its part must prepare, and how long it took in each setup. `scripts/release/ci-tests.php` cuts a setup's list into three parts of about equal time, by those times, and a part runs its tests one at a time; a test that fails does not stop the others. Each setup then has one check with the setup's name, such as **PHP 8.1 / MySQL 8.0 floor**. It reads the results every part uploaded, and passes only when every part passed and every test of the setup's list ran in exactly one part. The release tools test checks that every setup's parts hold each of its tests once, and that the workflow runs the list's setups.

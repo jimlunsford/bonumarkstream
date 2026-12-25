@@ -220,13 +220,14 @@ jobs:
             job_index: 2
           - setup: php83-mariadb
             php: '8.3'
-            database_image: 'mariadb:11.4'
+            database_image: 'mariadb:12.3'
             database_label: 'MariaDB current LTS'
             job_index: 3
-          # The newest PHP versions, each with one of the two servers. The
-          # MariaDB server's own time zone is UTC+05:45, used by no test
-          # site, so a time written in the server's zone instead of UTC
-          # shows; BMS_TEST_DATABASE_OFF_UTC=1 makes a test that needs it
+          # The newest PHP versions, each with one of the two servers. MariaDB
+          # 11.4 is the last LTS with innodb_snapshot_isolation off by
+          # default; the current LTS above has it on. This MariaDB server's
+          # own time zone is UTC+05:45, used by no test site, so a time
+          # written in the server's zone instead of UTC shows; BMS_TEST_DATABASE_OFF_UTC=1 makes a test that needs it
           # fail if the server is on UTC after all. Both run with opcache's
           # JIT on, PHP 8.4 in tracing mode and PHP 8.5 in function mode, so
           # the whole list runs with the JIT in each mode: PHP 8.4 and 8.5
@@ -235,7 +236,7 @@ jobs:
           - setup: php84-mariadb
             php: '8.4'
             database_image: 'mariadb:11.4'
-            database_label: 'MariaDB current LTS, server at UTC+05:45'
+            database_label: 'MariaDB 11.4 LTS, server at UTC+05:45'
             database_time_zone: '<+0545>-5:45'
             opcache_jit: tracing
             job_index: 4
@@ -580,7 +581,7 @@ jobs:
             database_label: 'MariaDB current LTS'
           - setup: php84-mariadb
             php: '8.4'
-            database_label: 'MariaDB current LTS, server at UTC+05:45'
+            database_label: 'MariaDB 11.4 LTS, server at UTC+05:45'
           - setup: php85-mysql
             php: '8.5'
             database_label: 'MySQL current LTS'

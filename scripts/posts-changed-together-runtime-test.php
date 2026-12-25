@@ -1,7 +1,7 @@
 <?php
 /**
  * Two changes to one post at the same moment: HTTP regression test
- * (Works 76 and 77B).
+ * (Works 76, 77B and 77C).
  *
  * The owner uses two browsers, and one post gets two changes at once. Each
  * of Publish, Move to Drafts, Move to Trash, both quick edits and the full
@@ -39,6 +39,11 @@
  * another connection sees it. Where the database doesn't confirm a change,
  * the message says so. Where it refuses the Trash record, a move to Trash
  * fails and the post stays where it was.
+ *
+ * Two saves of different posts write one row both, the setting that says the
+ * sitemap changed. A post published while an import writes is published, and
+ * the import leaves nothing out, whichever writes that row first. On a
+ * MariaDB with innodb_snapshot_isolation, the site's connection has it off.
  *
  * And a new post whose category another save adds at the same moment, as on a
  * new site with two first posts, is posted, with that category. Where that
@@ -576,6 +581,53 @@ $meets = static function (string $theirs) use ($site, &$browsers): void {
 };
 bts_section('A new post whose category another save adds at the same moment', static fn() => $meets('Stream'));
 bts_section('A new post whose category\'s slug another save takes for another name', static fn() => $meets('Stream?'));
+
+bts_section('The site\'s connection to the database', static function () use ($site): void {
+    $server = bts_pdo()->query("SHOW VARIABLES LIKE 'innodb_snapshot_isolation'")->fetch(PDO::FETCH_NUM);
+    $its = bts_run($site, 'bts_out([$pdo->query("SHOW VARIABLES LIKE \'innodb_snapshot_isolation\'")->fetchAll(PDO::FETCH_NUM), $pdo->query("SELECT @@session.time_zone")->fetchColumn(), $pdo->query("SELECT VERSION()")->fetchColumn()]);');
+    bts_check_same($its[0], $server === false ? [] : [['innodb_snapshot_isolation', 'OFF']], 'On ' . $its[2] . ', whose default is ' . ($server[1] ?? 'none') . ', the connection\'s innodb_snapshot_isolation');
+    bts_check_same($its[1], '+00:00', 'Its time zone');
+});
+
+// The settings row both write is held until each waits for it, so the one
+// that is let go second writes a row the other has written since it began.
+$importing = static function (string $first) use ($site, &$browsers): void {
+    static $number = 0;
+    $number++;
+    $post = pt_post($site, 'draft');
+    $titles = array_map(static fn(int $item): string => 'Imported ' . $number . '-' . $item, [1, 2, 3]);
+    $page = bts_request($site, '/admin/import.php', $browsers[1])['body'];
+    $file = json_encode(array_map(static fn(string $title): array => ['title' => $title, 'slug' => strtolower(str_replace(' ', '-', $title)), 'body' => $title . '.', 'status' => 'published', 'tags' => ['harbor']], $titles));
+    bts_request($site, '/admin/import.php', $browsers[1], ['csrf_token' => bts_token($page), 'import_action' => 'preview', 'import_source' => 'upload'], ['files' => ['import_file' => ['meets.json', 'application/json', $file]]]);
+    $preview = bts_request($site, '/admin/import.php', $browsers[1])['body'];
+    bts_expect(str_contains($preview, 'name="preview_token"'), 'The import has a preview');
+    $forms = [
+        'import' => ['/admin/import.php', array_merge(bts_form_fields($preview, 'name="preview_token"'), ['target_status' => 'published'])],
+        'publish' => pt_form($site, $browsers[0], 'publish', $post),
+    ];
+    $order = $first === 'import' ? ['import', 'publish'] : ['publish', 'import'];
+    $pdo = bts_pdo();
+    $pdo->beginTransaction();
+    $sockets = [];
+    try {
+        $held = $pdo->query('SELECT setting_value FROM ' . pt_table($site, 'settings') . " WHERE setting_key = 'sitemap_edition' FOR UPDATE")->fetchAll();
+        bts_expect(count($held) === 1, 'The setting both write is there');
+        foreach ($order as $index => $kind) {
+            $sockets[$kind] = pt_send($site, $forms[$kind][0], $browsers[$kind === 'import' ? 1 : 0], $forms[$kind][1]);
+            bts_expect(pt_wait_for($site, $index + 1, 'settings'), ($kind === 'import' ? 'The import' : 'Publish') . ' has written its post and waits for the setting');
+        }
+    } finally {
+        $pdo->commit();
+    }
+    $published = pt_answer($site, $sockets['publish'], $browsers[0]);
+    $imported = pt_answer($site, $sockets['import'], $browsers[1]);
+    bts_check($published['ok'] && str_contains($published['message'], 'is live'), 'Publish says "' . $published['message'] . '"');
+    bts_check_same(array_intersect_key(pt_state($site, $post), ['status' => '', 'public' => '']), ['status' => 'published', 'public' => true], 'The post\'s status, and whether visitors can open it');
+    bts_check($imported['ok'] && str_contains($imported['message'], 'Import complete'), 'The import says "' . $imported['message'] . '"');
+    bts_check_same($pdo->query('SELECT title FROM ' . pt_table($site, 'posts') . " WHERE status = 'published' AND title LIKE 'Imported {$number}-%' ORDER BY title")->fetchAll(PDO::FETCH_COLUMN), $titles, 'The posts the import brought');
+};
+bts_section('A post published while an import writes, the import first', static fn() => $importing('import'));
+bts_section('A post published while an import writes, Publish first', static fn() => $importing('publish'));
 
 bts_section('What is announced is stored by then', static function () use ($site): void {
     $posts = [pt_post($site, 'draft'), pt_post($site, 'draft')];

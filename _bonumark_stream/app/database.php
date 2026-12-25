@@ -214,7 +214,11 @@ function bms_db(): PDO
 
     // All persisted system timestamps are canonical UTC. This removes any
     // dependence on the MySQL/MariaDB server's own session timezone for NOW().
-    $pdo->exec("SET time_zone = '+00:00'");
+    // MariaDB 11.6.2 and later also turn innodb_snapshot_isolation off for
+    // this connection. It is on by default there, and a save would fail once
+    // another one had written a row of it since it began. The other servers
+    // read that part as a comment.
+    $pdo->exec("SET time_zone = '+00:00' /*M!110602 , SESSION innodb_snapshot_isolation = OFF */");
 
     return $pdo;
 }
