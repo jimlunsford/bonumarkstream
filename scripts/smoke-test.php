@@ -541,6 +541,7 @@ if ($isRepositoryTree) {
         'Run refused comment and another account browser regression' => ['browser', 'a refused comment sent again after another account signs in'],
         'Run pages over HTTPS browser regression' => ['browser', 'pages over HTTPS on a site that moved to it'],
         'Run character set browser regression' => ['browser', 'pages on a host with another character set'],
+        'Run Analytics screen HTTP regression test' => ['browser', "the Analytics screen's cards"],
         'Run palette consistency browser regression' => ['browser', 'palette consistency'],
         'Run service worker browser regression' => ['browser', 'the service worker'],
         'Run dead Admin CSS browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'dead Admin CSS'],

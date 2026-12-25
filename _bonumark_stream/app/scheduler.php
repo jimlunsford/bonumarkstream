@@ -665,6 +665,19 @@ function bms_scheduled_task_handlers(): array
             },
             ['label' => 'Temporary files']
         );
+        // Analytics rows past their period go once a day, with analytics on
+        // or off.
+        bms_register_scheduled_task_handler(
+            'analytics_retention',
+            static function (array $context): array {
+                require_once __DIR__ . '/analytics.php';
+                $removed = bms_analytics_cleanup_expired(false);
+                return ['ok' => true, 'count' => $removed, 'message' => $removed > 0
+                    ? 'Removed ' . $removed . ' analytics row' . ($removed === 1 ? '' : 's') . ' older than ' . bms_analytics_retention_days() . ' days.'
+                    : ''];
+            },
+            ['label' => 'Analytics retention']
+        );
         if (bms_activitypub_enabled() || bms_activitypub_actor_is_retired()) {
             bms_register_scheduled_task_handler(
                 'activitypub_publications',

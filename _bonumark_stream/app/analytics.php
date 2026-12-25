@@ -330,11 +330,14 @@ function bms_analytics_record_page_view(array $payload, string $userAgent = ''):
 
     $sql = 'INSERT INTO ' . bms_table('analytics_daily')
         . ' (report_date, page_path, content_type, content_slug, referrer_domain, device_category, browser_family, utm_source, utm_medium, utm_campaign, page_views, updated_at)'
-        . ' VALUES (:report_date, :page_path, :content_type, :content_slug, :referrer_domain, :device_category, :browser_family, :utm_source, :utm_medium, :utm_campaign, 1, UTC_TIMESTAMP())'
-        . ' ON DUPLICATE KEY UPDATE page_views = page_views + 1, updated_at = UTC_TIMESTAMP()';
+        . ' VALUES (:report_date, :page_path, :content_type, :content_slug, :referrer_domain, :device_category, :browser_family, :utm_source, :utm_medium, :utm_campaign, 1, :updated_at)'
+        . ' ON DUPLICATE KEY UPDATE page_views = page_views + 1, updated_at = report_date';
     $stmt = bms_db()->prepare($sql);
+    $day = bms_analytics_site_day();
     $stmt->execute([
-        'report_date' => bms_analytics_site_day(),
+        'report_date' => $day,
+        // The row's day and no time: when a page was viewed is not kept.
+        'updated_at' => $day . ' 00:00:00',
         'page_path' => $content['page_path'],
         'content_type' => $content['content_type'],
         'content_slug' => bms_analytics_clean_text((string)$content['content_slug'], 190),
@@ -350,6 +353,12 @@ function bms_analytics_record_page_view(array $payload, string $userAgent = ''):
     return true;
 }
 
+/**
+ * Remove the rows older than the retention period, at most once a day unless
+ * $force, as when the period is saved. A row an earlier version stored keeps
+ * the time of its last view in updated_at: the same run sets it to the row's
+ * day. Returns how many rows it removed.
+ */
 function bms_analytics_cleanup_expired(bool $force = false): int
 {
     if (!bms_is_installed()) {
@@ -367,6 +376,7 @@ function bms_analytics_cleanup_expired(bool $force = false): int
         ->format('Y-m-d');
     $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('analytics_daily') . ' WHERE report_date < :cutoff');
     $stmt->execute(['cutoff' => $cutoff]);
+    bms_db()->exec('UPDATE ' . bms_table('analytics_daily') . ' SET updated_at = report_date WHERE updated_at <> report_date');
     bms_set_setting('analytics_last_cleanup_date', $today);
     return $stmt->rowCount();
 }

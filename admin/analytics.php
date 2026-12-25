@@ -73,9 +73,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         bms_set_setting('analytics_enabled', $enabled);
         bms_set_setting('analytics_retention_days', (string)$retention);
-        if ($enabled === '1') {
-            bms_analytics_cleanup_expired(false);
-        }
+        // Rows older than the period go now, with analytics on or off.
+        bms_analytics_cleanup_expired(true);
         bms_flash($enabled === '1' ? 'Privacy-First Analytics is enabled. It will count eligible public page views only.' : 'Privacy-First Analytics is disabled. No new analytics data will be collected.', 'success');
         bms_redirect(bms_admin_url('analytics.php'));
     }

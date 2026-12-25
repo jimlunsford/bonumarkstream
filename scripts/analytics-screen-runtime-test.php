@@ -12,6 +12,12 @@
  *   so does the CSV.
  * - The collector sorts an Android tablet as a tablet, and Edge as Edge, on
  *   a phone too.
+ * - Rows older than the period go at once when the period is saved, and
+ *   once a day from the scheduled tasks, with analytics on or off. A failure
+ *   there doesn't stop the other tasks. No row keeps the time of a view
+ *   (Work 78).
+ * - The report's cards start at the same height, in Chrome, at 1440 x 900
+ *   and in one column.
  *
  * BMS_ANALYTICS_SCREEN_TEST_SOURCE optionally selects the application tree
  * to test, for example a checkout of an earlier commit. Requires
@@ -37,7 +43,7 @@ $table = '`' . bts_site($site)['prefix'] . 'analytics_daily`';
 function as_store(string $path, string $domain, int $views): void
 {
     global $table;
-    bts_pdo()->prepare("INSERT INTO {$table} (report_date, page_path, content_type, content_slug, referrer_domain, device_category, browser_family, utm_source, utm_medium, utm_campaign, page_views, updated_at) VALUES (UTC_DATE(), ?, 'stream', ?, ?, 'desktop', 'Chrome', '', '', '', ?, UTC_TIMESTAMP())")
+    bts_pdo()->prepare("INSERT INTO {$table} (report_date, page_path, content_type, content_slug, referrer_domain, device_category, browser_family, utm_source, utm_medium, utm_campaign, page_views, updated_at) VALUES (UTC_DATE(), ?, 'stream', ?, ?, 'desktop', 'Chrome', '', '', '', ?, UTC_DATE())")
         ->execute([$path, basename($path), $domain, $views]);
 }
 
@@ -122,6 +128,117 @@ bts_section('Tablets and Edge are sorted as what they are', static function () u
         ]);
         $row = bts_pdo()->query("SELECT device_category, browser_family FROM {$table}")->fetch(PDO::FETCH_NUM) ?: ['nothing', 'nothing'];
         bts_check($row === [$device, $browser], $label . ' counts as ' . $device . ' and ' . $browser . ' (' . implode(', ', $row) . ')');
+    }
+});
+
+/** The stored rows' report days, oldest first, and whether each holds no time. */
+function as_days(): array
+{
+    global $table;
+    return bts_pdo()->query("SELECT CONCAT(report_date, IF(updated_at = report_date, '', CONCAT(' viewed at ', TIME(updated_at)))) FROM {$table} ORDER BY report_date")->fetchAll(PDO::FETCH_COLUMN);
+}
+
+/** Store a row from $age days ago, last viewed at 13:45:07, as earlier versions stored it. */
+function as_store_old(int $age): void
+{
+    global $table;
+    bts_pdo()->prepare("INSERT INTO {$table} (report_date, page_path, content_type, content_slug, referrer_domain, device_category, browser_family, utm_source, utm_medium, utm_campaign, page_views, updated_at) VALUES (DATE_SUB(UTC_DATE(), INTERVAL ? DAY), ?, 'stream', 'old', 'Direct', 'desktop', 'Chrome', '', '', '', 1, TIMESTAMP(DATE_SUB(UTC_DATE(), INTERVAL ? DAY), '13:45:07'))")
+        ->execute([$age, '/stream/old-' . $age . '/', $age]);
+}
+
+/** The report day $age days ago. */
+function as_day(int $age): string
+{
+    return (string)bts_pdo()->query('SELECT DATE_SUB(UTC_DATE(), INTERVAL ' . $age . ' DAY)')->fetchColumn();
+}
+
+/** Run the scheduled tasks as Admin's Run Now does, and give each task's answer. */
+function as_run_tasks(string $site): array
+{
+    return bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';\nbts_out(bms_run_due_tasks('manual', true)['task_results']);");
+}
+
+bts_section('Rows older than the period go when it is saved and from the scheduled tasks, on or off', static function () use ($site, &$owner, $table): void {
+    bts_run($site, "bms_set_setting('base_url', " . var_export(bts_site($site)['base'], true) . ");\nbms_set_setting('timezone', 'UTC');\nbts_out(true);");
+    $save = static function (string $enabled, int $days) use ($site, &$owner): int {
+        $page = bts_request($site, '/admin/analytics.php', $owner);
+        return bts_request($site, '/admin/analytics.php', $owner, ['csrf_token' => bts_token($page['body']), 'analytics_action' => 'save_settings', 'analytics_retention_days' => (string)$days] + ($enabled === '1' ? ['analytics_enabled' => '1'] : []))['status'];
+    };
+    foreach (['0' => 'off', '1' => 'on'] as $enabled => $state) {
+        bts_pdo()->exec("DELETE FROM {$table}");
+        // Today's cleanup has run already.
+        bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/analytics.php';\nbms_set_setting('analytics_last_cleanup_date', bms_analytics_site_day());\nbts_out(true);");
+        as_store_old(0);
+        as_store_old(60);
+        as_store_old(200);
+        $status = $save((string)$enabled, 30);
+        bts_check($status === 302, 'The settings are saved, analytics ' . $state);
+        bts_check_same(as_days(), [as_day(0)], 'With analytics ' . $state . ', saving a period of 30 days removes the older rows at once, and no row keeps a time');
+    }
+
+    // The scheduled tasks remove them once a day, with analytics off.
+    $save('0', 90);
+    bts_pdo()->exec("DELETE FROM {$table}");
+    bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/analytics.php';\nbms_set_setting('analytics_last_cleanup_date', '2000-01-01');\nbts_out(true);");
+    as_store_old(10);
+    as_store_old(200);
+    $results = as_run_tasks($site);
+    bts_check(($results['analytics_retention']['ok'] ?? false) === true && ($results['analytics_retention']['count'] ?? 0) === 1, 'The scheduled tasks remove the rows older than the period, with analytics off (' . json_encode($results['analytics_retention'] ?? null) . ')');
+    bts_check_same(as_days(), [as_day(10)], 'The newer row stays, and no row keeps a time');
+    as_store_old(200);
+    $results = as_run_tasks($site);
+    bts_check(($results['analytics_retention']['count'] ?? -1) === 0 && as_days()[0] === as_day(200) . ' viewed at 13:45:07', 'They do so once a day');
+
+    // A failure there doesn't stop the other tasks.
+    bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/analytics.php';\nbms_set_setting('analytics_last_cleanup_date', '2000-01-01');\nbts_out(true);");
+    $prefix = bts_site($site)['prefix'];
+    bts_pdo()->exec("RENAME TABLE {$table} TO `{$prefix}analytics_away`");
+    try {
+        $results = as_run_tasks($site);
+    } finally {
+        bts_pdo()->exec("RENAME TABLE `{$prefix}analytics_away` TO {$table}");
+    }
+    bts_check(($results['analytics_retention']['ok'] ?? null) === false && ($results['temporary_files']['ok'] ?? null) === true && ($results['scheduled_posts']['ok'] ?? null) === true, 'When the rows can\'t be removed, the other tasks still run (' . json_encode(array_map(static fn(array $result): bool => (bool)$result['ok'], $results)) . ')');
+});
+
+bts_section('A view is stored with its day and no time', static function () use ($site, $table): void {
+    bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/analytics.php';\nbms_set_setting('analytics_enabled', '1');\nbms_set_setting('analytics_last_cleanup_date', bms_analytics_site_day());\nbts_out(true);");
+    bts_pdo()->exec("DELETE FROM {$table}");
+    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'throttle_hits`');
+    $view = static function () use ($site): void {
+        $jar = [];
+        bts_request($site, '/analytics.php', $jar, null, ['method' => 'POST', 'user_agent' => 'Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0 Safari/537.36', 'headers' => ['Content-Type: application/json', 'Origin: ' . bts_site($site)['origin']], 'body' => json_encode(['path' => '/'])]);
+    };
+    $view();
+    bts_check_same(as_days(), [as_day(0)], 'A first view stores its day');
+    bts_pdo()->exec("UPDATE {$table} SET updated_at = TIMESTAMP(report_date, '08:09:10')");
+    $view();
+    bts_check(as_days() === [as_day(0)] && (int)bts_pdo()->query("SELECT page_views FROM {$table}")->fetchColumn() === 2, 'A view that adds to a row leaves it with its day alone (' . implode(', ', as_days()) . ')');
+});
+
+bts_section('The report\'s cards start at the same height', static function () use ($site): void {
+    if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
+        return;
+    }
+    $report = bts_temp_dir('analytics-screen-browser');
+    $status = bts_command(['node', __DIR__ . '/analytics-screen-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], $report . '/browser.log')['status'];
+    $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
+    if (!bts_check($status === 0 && $result !== [], 'Chrome measured the cards')) {
+        fwrite(STDOUT, (string)@file_get_contents($report . '/browser.log'));
+        return;
+    }
+    foreach ($result['widths'] as $width => $cards) {
+        $rows = [];
+        foreach ($cards as $card) {
+            $rows[$card['left']][] = $card;
+        }
+        $columns = array_values($rows);
+        bts_check(count($columns) === ((int)$width >= 1440 ? 2 : 1), 'At ' . $width . ' the cards are in ' . ((int)$width >= 1440 ? 'two columns' : 'one column'));
+        bts_check(count(array_unique(array_column($cards, 'margin'))) === 1, 'At ' . $width . ' every card has the same top margin (' . implode(', ', array_column($cards, 'margin')) . ')');
+        if ((int)$width >= 1440) {
+            bts_check(array_column($columns[0], 'top') === array_slice(array_column($columns[1], 'top'), 0, count($columns[0])) || array_column($columns[1], 'top') === array_slice(array_column($columns[0], 'top'), 0, count($columns[1])),
+                'At ' . $width . ' the cards side by side start at the same height (' . implode(', ', array_column($columns[0], 'top')) . ' beside ' . implode(', ', array_column($columns[1], 'top')) . ')');
+        }
     }
 });
 
