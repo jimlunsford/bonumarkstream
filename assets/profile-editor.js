@@ -177,6 +177,10 @@
     list.addEventListener('input', function (event) {
       syncRow(event.target.closest('[data-profile-featured-row]'));
     });
+    // Back can put typed text in the rows again, with no input event.
+    window.addEventListener('pageshow', function () {
+      rows().forEach(syncRow);
+    });
 
     addButton.addEventListener('click', function () {
       var currentRows = rows();

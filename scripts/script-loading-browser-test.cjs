@@ -80,8 +80,9 @@
 //                editors (with where focus is after a photo moves to the
 //                top, back, and to the bottom), and Robin's blank starter
 //                rows; under saving, for the owner and for Robin, each save
-//                with no Featured work, with an address and no title, with
-//                the address taken out again and with both: whether Chrome
+//                with no Featured work, with an address and no title, the
+//                same after another page and Back, with the address taken
+//                out again and with both: whether Chrome
 //                sent the form, the field it asked for, and the headline and
 //                the number of items the page then has; and whether the title
 //                is required as the row changes
@@ -935,6 +936,13 @@ const editorState = (element, selectors) => {
         rows = await open();
         await field(rows, 'target').fill('https://example.org/work');
         saved.address = await save();
+        // Another page, then Back: Chrome puts back what was typed.
+        await view.goto(base + '/');
+        await view.goBack();
+        rows = view.getByRole('heading', {name: 'Featured work', exact: true}).locator('xpath=ancestor::section[1]').locator('[data-profile-featured-row]');
+        const typed = await field(rows, 'target').inputValue();
+        saved.back = Object.assign({typed}, await save());
+        rows = await open();
         const required = () => field(rows, 'title').evaluate((title) => title.required);
         await field(rows, 'target').fill('');
         await field(rows, 'description').fill('Why it matters.');
