@@ -2,8 +2,7 @@
 /**
  * Feeds, sitemap, and robots.txt: HTTP regression test (Work 51).
  *
- * The RSS feeds, the sitemap and its stylesheet, and robots.txt are the same
- * for every visitor, but every request for one started a PHP session: it set
+ * The RSS feeds, the sitemap, and robots.txt are the same for every visitor, but every request for one started a PHP session: it set
  * a session cookie, wrote a session file, and sent PHP's no-cache headers,
  * so neither browsers nor shared caches could keep them.
  *
@@ -16,6 +15,10 @@
  * visitor stays signed in, and the remembered login keeps its token. Signing
  * in, which starts a session, still sets a session cookie, so the cookie
  * checks can fail. The server log must show no PHP warning.
+ *
+ * Work 80: sitemap.xml names no stylesheet, and /sitemap.xsl answers 404
+ * with the not-found page, as it does when a server rule of an earlier
+ * version still sends it to index.php as the stylesheet's route.
  *
  * BMS_PROTOCOL_RESPONSES_TEST_SOURCE optionally selects the application tree
  * to test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -83,7 +86,7 @@ bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): 
     $log = bts_site($site)['root'] . '/http.log';
     clearstatcache();
     $logOffset = (int)@filesize($log);
-    $paths = ['/feed.xml', '/stream/feed.xml', '/sitemap.xml', '/sitemap.xsl', '/robots.txt'];
+    $paths = ['/feed.xml', '/stream/feed.xml', '/sitemap.xml', '/robots.txt'];
     foreach ($paths as $path) {
         $responses = [];
         $cookies = [];
@@ -115,6 +118,13 @@ bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): 
         bts_check($problems === [], "{$path} may be cached: public, with a max-age and an Expires time" . ($problems === [] ? ' (' . bts_header($visitorResponse, 'Cache-Control') . ')' : ' (' . implode('; ', $problems) . ')'));
         $same = $responses['signed-in visitor']['body'] === $visitorResponse['body'] && $responses['remembered visitor']['body'] === $visitorResponse['body'];
         bts_check($same, "{$path} is the same for every visitor");
+    }
+    $none = [];
+    $sitemap = bts_request($site, '/sitemap.xml', $none);
+    bts_check($sitemap['status'] === 200 && !str_contains($sitemap['body'], '<?xml-stylesheet'), '/sitemap.xml names no stylesheet');
+    foreach (['/sitemap.xsl' => '/sitemap.xsl', '/sitemap.xsl?__bonumark_route=sitemap_xsl' => '/sitemap.xsl under a server rule kept from an earlier version'] as $address => $what) {
+        $answer = bts_request($site, $address, $none);
+        bts_check($answer['status'] === 404 && str_contains($answer['body'], '<h1>Page not found.</h1>'), "{$what} answers 404 with the not-found page (HTTP {$answer['status']})");
     }
     clearstatcache();
     $logged = (string)@file_get_contents($log, false, null, $logOffset);

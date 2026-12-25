@@ -153,9 +153,10 @@ $inspect = static function (array $response, string $kind, string $label) use ($
     });
     bms_export_check($unexpected === [], $label . ': existing archive category layout only');
     if ($kind === 'static' || $kind === 'full') {
-        foreach (['index.html', 'stream/index.html', 'stream/public-post/index.html', 'pages/public-page/index.html', 'feed.xml', 'stream/feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt', 'assets/style.css', 'assets/stream.js', 'assets/themes/default/assets/css/theme.css'] as $required) {
+        foreach (['index.html', 'stream/index.html', 'stream/public-post/index.html', 'pages/public-page/index.html', 'feed.xml', 'stream/feed.xml', 'sitemap.xml', 'robots.txt', 'assets/style.css', 'assets/stream.js', 'assets/themes/default/assets/css/theme.css'] as $required) {
             bms_export_check(isset($entries['static/' . $required]) && $entries['static/' . $required] !== '', $label . ': includes ' . $required);
         }
+        bms_export_check(!isset($entries['static/sitemap.xsl']), $label . ': no sitemap.xsl');
         // A static server ignores the query: each file the static homepage
         // links must be in the copy at its path, and a fingerprint in its
         // address must name the copied bytes.

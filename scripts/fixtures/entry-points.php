@@ -489,7 +489,7 @@ function ep_links(array $site, string $html): array
         }
         $pathOnly = (string)parse_url($href, PHP_URL_PATH);
         // Files, sign-out, and the links that act on GET: revoking a token or an invitation.
-        if (preg_match('#^/(?:media|assets|_bonumark_stream|scripts)/|\.(?:css|js|png|jpe?g|gif|webp|avif|svg|ico|xml|xsl|txt|zip|json)$#', $pathOnly) === 1
+        if (preg_match('#^/(?:media|assets|_bonumark_stream|scripts)/|\.(?:css|js|png|jpe?g|gif|webp|avif|svg|ico|xml|txt|zip|json)$#', $pathOnly) === 1
             || str_contains($pathOnly, 'logout') || preg_match('/[?&]revoke_/', $href) === 1) {
             continue;
         }
@@ -553,7 +553,7 @@ function ep_crawl_site(array $site, string $tree, bool $activityPub): void
 
     $public = ['/', '/stream/', '/stream/page/2/', '/stream/?stream_page=2', '/stream/entry-point-first/', '/stream/entry-point-second/', '/stream/entry-point-markup/', '/stream/entry-point-missing/',
         '/pages/entry-point-page/', '/page.php?slug=entry-point-page', '/profile/', '/profile/owner/', '/profile/commenter/', '/profile.php', '/account/', '/account.php',
-        '/account.php?section=profile', '/comments.php', '/search/?q=post', '/search.php?q=first', '/feed.xml', '/stream/feed.xml', '/sitemap.xml', '/sitemap.xsl', '/robots.txt',
+        '/account.php?section=profile', '/comments.php', '/search/?q=post', '/search.php?q=first', '/feed.xml', '/stream/feed.xml', '/sitemap.xml', '/robots.txt',
         '/manifest.php', '/pwa-icon.php?size=192', '/following/', '/following/conversation/', '/profile-export.php', '/install.php', '/no-such-page/', '/sw.js'];
     $protocol = ['/.well-known/webfinger?resource=' . rawurlencode('acct:owner@' . $host), '/.well-known/webfinger?resource=' . rawurlencode('acct:nobody@' . $host),
         '/activitypub/actor', '/activitypub/outbox', '/activitypub/outbox?page=1', '/activitypub/followers', '/activitypub/following', '/activitypub/objects/' . $postId,

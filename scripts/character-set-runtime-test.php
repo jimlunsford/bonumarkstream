@@ -133,7 +133,7 @@ function cs_check_site(string $site): void
     bts_check($pages > 35 && $wrong === [], 'All ' . $pages . ' Admin pages the owner can open name UTF-8' . ($wrong === [] ? '' : ': not ' . implode(', ', $wrong)));
 
     // Everything that is no page keeps its type.
-    foreach (['/feed.xml' => 'application/rss+xml; charset=utf-8', '/stream/feed.xml' => 'application/rss+xml; charset=utf-8', '/sitemap.xml' => 'application/xml; charset=utf-8', '/sitemap.xsl' => 'text/xsl; charset=utf-8',
+    foreach (['/feed.xml' => 'application/rss+xml; charset=utf-8', '/stream/feed.xml' => 'application/rss+xml; charset=utf-8', '/sitemap.xml' => 'application/xml; charset=utf-8',
         '/robots.txt' => 'text/plain; charset=utf-8', '/manifest.php' => 'application/manifest+json; charset=utf-8', '/pwa-icon.php?size=192' => 'image/png', '/stream-like.php?slugs=accents' => 'application/json; charset=utf-8',
         '/api/v1/status' => 'application/json; charset=utf-8'] as $path => $type) {
         $answer = bts_request($site, $path, $visitor);

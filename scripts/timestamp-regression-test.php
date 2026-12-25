@@ -208,7 +208,7 @@ $page = timestamp_post(['slug' => 'page', 'content_type' => 'page', 'updated_at'
 $xml = bms_render_xml_sitemap([$older, $newer], [$page]);
 $doc = timestamp_xml($xml);
 timestamp_check($doc->documentElement->namespaceURI === 'http://www.sitemaps.org/schemas/sitemap/0.9', 'Sitemap namespace');
-timestamp_check(str_contains($xml, '<?xml-stylesheet type="text/xsl" href="/sitemap.xsl"?>'), 'Sitemap stylesheet');
+timestamp_check(!str_contains($xml, '<?xml-stylesheet'), 'Sitemap names no stylesheet');
 $urls = $doc->getElementsByTagName('url');
 timestamp_check($urls->length === 5, 'Sitemap entry count');
 foreach (['', 'stream/', 'stream/newer/', 'stream/older/', 'pages/page/'] as $i => $path) {

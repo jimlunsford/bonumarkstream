@@ -77,7 +77,6 @@ const PU_ROUTES = [
     'feed' => ['/feed.xml', true, ['posts']],
     'feed, the Stream\'s' => ['/stream/feed.xml', true, ['posts']],
     'sitemap' => ['/sitemap.xml', true, ['posts']],
-    'sitemap_xsl' => ['/sitemap.xsl', true, []],
     'robots' => ['/robots.txt', true, []],
     'profile' => ['/profile/owner/', false, ['posts']],
     'comments' => ['/comments.php?slug=harbor-3', false, ['posts', 'comments']],

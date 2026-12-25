@@ -240,7 +240,6 @@ function export_steps_reference(string $site): array
         $entries['static/feed.xml'] = bms_render_rss_feed_items($feedItems, 'root');
         $entries['static/stream/feed.xml'] = bms_render_rss_feed_items($feedItems, 'stream');
         $entries['static/sitemap.xml'] = bms_render_xml_sitemap($published, bms_list_page_records('published'));
-        $entries['static/sitemap.xsl'] = bms_render_sitemap_xsl();
         $entries['static/robots.txt'] = bms_render_robots_txt();
         foreach (bms_list_page_records('published') as $page) {
             $entries['static/' . bms_page_relative_directory_for_page($page) . '/index.html'] = bms_render_page($page);

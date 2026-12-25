@@ -228,7 +228,6 @@ bts_section('Large archive', static function () use ($source, $largeCount, $memo
                 // whole archive.
                 'comments panel' => '/comments.php?slug=archived-post-123',
                 'page.php' => '/page.php?slug=measured-page',
-                'sitemap.xsl' => '/sitemap.xsl',
                 'manifest' => '/manifest.php',
                 'API status' => '/api/v1/status',
                 'API single post' => '/api/v1/stream/posts?id=123',

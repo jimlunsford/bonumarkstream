@@ -18,8 +18,9 @@
  * search, and a Profile; the RSS feeds; the sitemap and robots.txt; the
  * email verification, email change, and password reset links in captured
  * mail, each of which must also open; and the URLs the Remote API returns.
- * The feeds, the sitemap and its stylesheet, and robots.txt must set no
- * cookie and carry one five-minute expiry, which the web server leaves alone.
+ * The feeds, the sitemap, and robots.txt must set no cookie and carry one
+ * five-minute expiry, which the web server leaves alone. The sitemap names no
+ * stylesheet, and /sitemap.xsl answers 404.
  * Each of Home's addresses, with index.php or a query, shows Home, and an
  * address the site doesn't have answers 404 with the not-found page, at the
  * domain root and in /blog, and, on Apache and Nginx, in a folder with a
@@ -1179,6 +1180,11 @@ function ws_check_site(array $site): void
     $expected = [$url . '/', $url . '/pages/about-fixture/', $url . '/profile/owner', $url . '/profile/reader', $url . '/stream/', $url . '/stream/url-fixture/'];
     sort($expected);
     bts_check($sitemap['status'] === 200 && $locations === $expected, "{$label}: Sitemap lists Home, Stream, the post, the Page, and both public Profiles under {$url}");
+    $none = [];
+    $stylesheet = bts_http(ws_path($site, 'sitemap.xsl'), $none, null, WS_HTTP);
+    // Apache answers an address the site doesn't have itself. The others
+    // send it to Bonumark, which answers with its not-found page.
+    bts_check(!str_contains($sitemap['body'], '<?xml-stylesheet') && $stylesheet['status'] === 404 && ($site['server'] === 'apache' || str_contains($stylesheet['body'], '<h1>Page not found.</h1>')), "{$label}: The sitemap names no stylesheet, and /sitemap.xsl answers 404 ({$stylesheet['status']})");
     $robots = $fetch('robots.txt', 'robots.txt');
     bts_check($robots['status'] === 200 && str_contains($robots['body'], "Sitemap: {$url}/sitemap.xml\n"), "{$label}: robots.txt names {$url}/sitemap.xml");
 
@@ -1186,7 +1192,7 @@ function ws_check_site(array $site): void
     // cookie and caches may keep them. The web server must not add a second
     // expiry, as Apache's mod_expires does to a response that names none.
     $uncacheable = [];
-    foreach (['feed.xml', 'stream/feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt'] as $relative) {
+    foreach (['feed.xml', 'stream/feed.xml', 'sitemap.xml', 'robots.txt'] as $relative) {
         $fresh = [];
         $response = bts_http(ws_path($site, $relative), $fresh, null, WS_HTTP);
         $lines = static fn(string $name): array => array_values(array_map(static fn(string $line): string => trim(substr($line, strlen($name) + 1)), array_filter($response['headers'], static fn(string $line): bool => stripos($line, $name . ':') === 0)));

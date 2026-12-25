@@ -147,14 +147,14 @@ $expect($labelClasses('a.php', '<p class="eyebrow">A</p>') === ['eyebrow'] && $l
     && $labelClasses('a.css', 'p.page-kicker a { color: red; }') === ['page-kicker'], 'A label class is found in markup, in a script and in a selector');
 $expect($labelClasses('a.php', '<?php // class="eyebrow"' . "\n" . '$eyebrow = $_POST["homepage_eyebrow"];') === []
     && $labelClasses('a.css', '/* .eyebrow */ .eyebrows, .kicker-row { color: red; }') === [], 'A comment, a variable, a setting name and a longer name are not one');
-$releaseFiles = bac_runtime_files($root, 'php|js|json|css|html|svg|xsl');
+$releaseFiles = bac_runtime_files($root, 'php|js|json|css|html|svg');
 $labelled = [];
 foreach ($releaseFiles as $file) {
     foreach ($labelClasses($file, (string)file_get_contents($root . '/' . $file)) as $class) {
         $labelled[] = $file . ' ' . $class;
     }
 }
-$expect(in_array('admin/_layout.php', $releaseFiles, true) && in_array('assets/sitemap.css', $releaseFiles, true) && $labelled === [],
+$expect(in_array('admin/_layout.php', $releaseFiles, true) && in_array('assets/style.css', $releaseFiles, true) && $labelled === [],
     'No file of the release has a label above a heading, or a style for one (' . count($labelled) . ($labelled === [] ? '' : ', such as ' . implode('; ', array_slice($labelled, 0, 8))) . ')');
 
 fwrite(STDOUT, "\nDead Admin CSS static test: {$checks} checks, {$failures} failed.\n");
