@@ -268,11 +268,12 @@ function bac_blocks(string $css): array
 }
 
 /**
- * The runtime source files: every shipped PHP, JavaScript and JSON file
+ * The runtime source files: every shipped PHP, JavaScript and JSON file, or
+ * every shipped file with one of the extensions named,
  * outside scripts/, docs/ and the release metadata. The repository-only
  * paths, which .gitattributes export-ignores, such as BUILDS.json, never ship.
  */
-function bac_runtime_files(string $root): array
+function bac_runtime_files(string $root, string $extensions = 'php|js|json'): array
 {
     $files = [];
     $skip = ['.git', 'scripts', 'docs', 'node_modules', '_bonumark_stream/RELEASE-MANIFEST.json', '_bonumark_stream/PACKAGE.json',
@@ -283,7 +284,7 @@ function bac_runtime_files(string $root): array
         return !in_array($relative, $skip, true) && !bm_export_ignored($relative . ($file->isDir() ? '/' : ''), $ignored);
     }));
     foreach ($iterator as $file) {
-        if ($file->isFile() && preg_match('/\.(php|js|json)$/', $file->getFilename()) === 1) {
+        if ($file->isFile() && preg_match('/\.(' . $extensions . ')$/', $file->getFilename()) === 1) {
             $files[] = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($root) + 1));
         }
     }

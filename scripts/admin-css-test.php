@@ -19,6 +19,9 @@
  * 4. The rules and declarations Work 57 retired are gone: each listed in
  *    scripts/fixtures/admin-css-retired.json occurs no more often than the
  *    number it lists as kept (the same selector or declaration elsewhere).
+ *
+ * 5. No label goes above a heading: no file of the release has an element
+ *    with the class eyebrow or a class ending in -kicker, or a style for one.
  */
 declare(strict_types=1);
 
@@ -115,6 +118,44 @@ foreach (['rules' => $ruleCounts, 'declarations' => $declarationCounts] as $kind
     $expect($listed > 0 && $remaining === [], 'Every retired ' . substr($kind, 0, -1) . ' is gone (' . $listed . ' listed, ' . count($remaining) . ' remaining'
         . ($remaining === [] ? '' : ', such as ' . implode('; ', array_slice($remaining, 0, 5))) . ')');
 }
+
+// 5. No label above a heading, in any file of the release.
+/** The label classes a file of the release names, as markup or as a selector. */
+$labelClasses = static function (string $name, string $source): array {
+    if (str_ends_with($name, '.css')) {
+        preg_match_all('/\.(eyebrow|[A-Za-z0-9_-]*-kicker)(?![A-Za-z0-9_-])/', bac_strip_comments($source), $match);
+        return array_values(array_unique($match[1]));
+    }
+    $pieces = match (pathinfo($name, PATHINFO_EXTENSION)) {
+        'php' => bac_php_pieces($source),
+        'js' => bac_js_pieces($source),
+        'json' => bac_json_pieces($source),
+        default => [['text' => $source]],
+    };
+    $found = [];
+    foreach ($pieces as $piece) {
+        foreach (preg_split('/[^A-Za-z0-9_-]+/', $piece['text']) ?: [] as $word) {
+            if ($word === 'eyebrow' || str_ends_with($word, '-kicker')) {
+                $found[$word] = true;
+            }
+        }
+    }
+    return array_keys($found);
+};
+$expect($labelClasses('a.php', '<p class="eyebrow">A</p>') === ['eyebrow'] && $labelClasses('a.php', "<?php echo '<p class=\"card-kicker\">A</p>';") === ['card-kicker']
+    && $labelClasses('a.js', "node.className = 'eyebrow';") === ['eyebrow'] && $labelClasses('a.css', '.meta, .eyebrow { color: red; }') === ['eyebrow']
+    && $labelClasses('a.css', 'p.page-kicker a { color: red; }') === ['page-kicker'], 'A label class is found in markup, in a script and in a selector');
+$expect($labelClasses('a.php', '<?php // class="eyebrow"' . "\n" . '$eyebrow = $_POST["homepage_eyebrow"];') === []
+    && $labelClasses('a.css', '/* .eyebrow */ .eyebrows, .kicker-row { color: red; }') === [], 'A comment, a variable, a setting name and a longer name are not one');
+$releaseFiles = bac_runtime_files($root, 'php|js|json|css|html|svg|xsl');
+$labelled = [];
+foreach ($releaseFiles as $file) {
+    foreach ($labelClasses($file, (string)file_get_contents($root . '/' . $file)) as $class) {
+        $labelled[] = $file . ' ' . $class;
+    }
+}
+$expect(in_array('admin/_layout.php', $releaseFiles, true) && in_array('assets/sitemap.css', $releaseFiles, true) && $labelled === [],
+    'No file of the release has a label above a heading, or a style for one (' . count($labelled) . ($labelled === [] ? '' : ', such as ' . implode('; ', array_slice($labelled, 0, 8))) . ')');
 
 fwrite(STDOUT, "\nDead Admin CSS static test: {$checks} checks, {$failures} failed.\n");
 exit($failures === 0 ? 0 : 1);
