@@ -283,10 +283,12 @@ function bms_stream_link_preview_request_fields(string $currentSlug = ''): array
 /**
  * The document of the Stream Post the editor's form holds. $stored is the
  * post it edits, as it is stored: what the site made for it follows what the
- * form holds (bms_stream_prepare_saved_post_fields()).
+ * form holds (bms_stream_prepare_saved_post_fields()), and its tags, which an
+ * import brought and the form doesn't show, stay.
  */
 function bms_build_markdown_from_request(string $forcedStatus = 'draft', string $currentSlug = '', ?array $stored = null): string
 {
+    require_once __DIR__ . '/database.php';
     $body = (string)($_POST['body_markdown'] ?? '');
     $fields = [
         'title' => (string)($_POST['stream_title'] ?? ''),
@@ -296,7 +298,7 @@ function bms_build_markdown_from_request(string $forcedStatus = 'draft', string 
         'content_type' => 'stream',
         'description' => (string)($_POST['stream_description'] ?? ''),
         'category' => 'Stream',
-        'tags' => '',
+        'tags' => $stored !== null ? bms_stored_document_fields($stored)['tags'] ?? [] : [],
         'featured_media' => (string)($_POST['featured_media'] ?? ''),
         'media_gallery' => bms_normalize_media_gallery($_POST['media_gallery'] ?? [], (string)($_POST['featured_media'] ?? '')),
         'stream_created_at' => (string)($_POST['stream_created_at'] ?? ($_POST['stream_date'] ?? date('Y-m-d H:i:s'))),

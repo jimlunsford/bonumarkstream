@@ -57,7 +57,13 @@
  * a name without a Latin letter or digit gets a slug made from it, the same
  * on both sites. A tag an earlier version stored under another slug is used
  * and stays as it is. A post an earlier import gave the wrong tag gets its
- * own again when Admin's Quick Edit saves it.
+ * own again when Admin's Quick Edit or the full editor saves it.
+ *
+ * An imported post's tags in the full editor (Work 77C). A save there, with
+ * each of its buttons, and its Preview keep the two tags a post was imported
+ * with: the Remote API and the Markdown, Database and Full exports name both.
+ * A post whose tags an earlier version's save took has them again after
+ * Restore Over Current, and keeps them when its newer text is saved over that.
  *
  * Import preview warnings. The preview shows the importer's warnings in the
  * Admin's warning notice, which the Admin stylesheet draws, with each
@@ -644,10 +650,10 @@ bts_section('A time that is still to come, and the address of a private post', s
     bts_site_stop($site);
 });
 
-/** A Markdown export from Admin -> System -> Export, as its owner downloads it. */
-function importers_export(string $site, array &$cookies): string
+/** An export from Admin -> System -> Export, as its owner downloads it. */
+function importers_export(string $site, array &$cookies, string $kind = 'markdown'): string
 {
-    $response = bts_request($site, '/admin/export.php', $cookies, ['csrf_token' => bts_token(bts_request($site, '/admin/export.php', $cookies)['body']), 'export_kind' => 'markdown'], ['timeout' => 120]);
+    $response = bts_request($site, '/admin/export.php', $cookies, ['csrf_token' => bts_token(bts_request($site, '/admin/export.php', $cookies)['body']), 'export_kind' => $kind], ['timeout' => 120]);
     for ($steps = 1; $response['status'] === 302 && $steps < 20; $steps++) {
         $response = bts_request($site, '/admin/export.php', $cookies, bts_form_fields(bts_request($site, '/admin/export.php', $cookies)['body'], 'name="export_action" value="continue"'), ['timeout' => 120]);
     }
@@ -752,6 +758,148 @@ bts_section('Imported tags', static function () use ($source): void {
     bts_request($site, '/admin/quick-edit.php?id=' . $id('one-4'), $owner, $form);
     $tags = $read($site)['tags'];
     bts_check_same([$tags['one-4'] ?? null, $tags['one-6'] ?? null], [['東京'], ['日本']], 'Of two posts an earlier import gave the tag of another post, the one Quick Edit saved has its own again, and the other one has');
+    $form = bts_form_fields(bts_request($site, '/admin/edit.php?id=' . $id('one-6'), $owner)['body'], 'id="stream-editor-form"');
+    bts_request($site, '/admin/edit.php?id=' . $id('one-6'), $owner, $form);
+    bts_check_same($read($site)['tags']['one-6'] ?? null, ['🎂'], 'Once the full editor saved that one, it has');
+    bts_site_stop($site);
+});
+
+bts_section('An imported post\'s tags in the full editor', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $prefix = bts_site($site)['prefix'];
+    // Each button of the editor: the status the post is imported or put in, what the button sends, and the post's status then.
+    $buttons = [
+        'save-draft' => ['draft', [], 'draft'],
+        'draft-post-now' => ['draft', ['stream_submit_action' => 'publish'], 'published'],
+        'draft-schedule' => ['draft', ['stream_submit_action' => 'schedule', 'stream_scheduled_at' => '2031-05-05T10:00'], 'scheduled'],
+        'update-post' => ['published', [], 'published'],
+        'save-scheduled' => ['scheduled', [], 'scheduled'],
+        'reschedule' => ['scheduled', ['stream_submit_action' => 'schedule', 'stream_scheduled_at' => '2032-06-06T11:00'], 'scheduled'],
+        'scheduled-post-now' => ['scheduled', ['stream_submit_action' => 'publish'], 'published'],
+        'cancel-schedule' => ['scheduled', ['stream_submit_action' => 'draft'], 'draft'],
+    ];
+    $tags = ['Harbor, old', 'Tide: low'];
+    foreach (['draft', 'published'] as $status) {
+        $items = [];
+        foreach ($buttons as $slug => [$from]) {
+            if (($from === 'published') === ($status === 'published')) {
+                $items[] = ['title' => ucfirst(str_replace('-', ' ', $slug)), 'slug' => $slug, 'markdown' => 'Imported.', 'date' => '2024-05-01T10:00:00Z', 'status' => $status, 'tags' => $tags];
+            }
+        }
+        importers_import($site, $owner, $status . '.json', 'application/json', (string)json_encode(['posts' => $items]));
+    }
+    $id = static fn(string $slug): int => (int)(bts_row($site, 'posts', 'slug = ?', [$slug])['id'] ?? 0);
+    $save = static function (string $slug, array $change) use ($site, &$owner, $id): array {
+        $path = '/admin/edit.php?id=' . $id($slug);
+        $form = bts_form_fields(bts_request($site, $path, $owner)['body'], 'id="stream-editor-form"');
+        bts_request($site, $path, $owner, array_replace($form, $change));
+        return $form;
+    };
+    $stored = static function () use ($prefix): array {
+        $found = [];
+        foreach (bts_pdo()->query("SELECT p.slug, p.status, t.name FROM `{$prefix}posts` p LEFT JOIN `{$prefix}post_terms` pt ON pt.post_id = p.id LEFT JOIN `{$prefix}terms` t ON t.id = pt.term_id AND t.term_type = 'tag' WHERE pt.is_primary = 0 OR pt.post_id IS NULL OR t.id IS NULL ORDER BY p.slug, t.name")->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $found[$row['slug']] ??= [$row['status'], []];
+            if ($row['name'] !== null) {
+                $found[$row['slug']][1][] = $row['name'];
+            }
+        }
+        ksort($found);
+        return $found;
+    };
+    foreach ($buttons as $slug => [$from]) {
+        if ($from === 'scheduled') {
+            // Scheduled in Admin's Quick Edit, which keeps the tags.
+            $path = '/admin/quick-edit.php?id=' . $id($slug);
+            $form = bts_form_fields(bts_request($site, $path, $owner)['body'], 'name="stream_title"');
+            bts_request($site, $path, $owner, array_replace($form, ['stream_status' => 'scheduled', 'stream_scheduled_at' => '2031-05-05T10:00']));
+        }
+    }
+    $before = $after = [];
+    foreach ($buttons as $slug => [$from, , $to]) {
+        $before[$slug] = [$from, $tags];
+        $after[$slug] = [$to, $tags];
+    }
+    ksort($before);
+    ksort($after);
+    bts_check_same($stored(), $before, 'The imported posts, with their two tags');
+    $form = bts_form_fields(bts_request($site, '/admin/edit.php?id=' . $id('update-post'), $owner)['body'], 'id="stream-editor-form"');
+    $preview = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/preview.php';
+        $_POST = $arguments['form'];
+        $_SESSION['bms_user_id'] = 1;
+        $post = bms_find_database_content_by_id((int)$arguments['id'], ['published']);
+        bts_out(bms_parse_markdown_string(bms_build_markdown_from_request('published', 'update-post', $post))['tags']);
+        PHP, ['form' => $form, 'id' => $id('update-post')]);
+    bts_check_same($preview, $tags, 'The tags of the post Preview makes from the form');
+    foreach ($buttons as $slug => [, $change]) {
+        $save($slug, $change + ['body_markdown' => 'Edited with ' . $slug . '.']);
+    }
+    bts_check_same($stored(), $after, 'Each post\'s status and tags once its button has saved it');
+    $edited = bts_pdo()->query("SELECT slug FROM `{$prefix}posts` WHERE content_body LIKE '%Edited with %' ORDER BY slug")->fetchAll(PDO::FETCH_COLUMN);
+    bts_check_same($edited, array_keys($after), 'The posts that have their new text');
+
+    // The Remote API lists published posts.
+    $token = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        bms_set_setting('remote_posting_enabled', '1');
+        $made = bms_api_create_token('Reader', ['stream:read'], null, (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn());
+        bts_out((string)($made['plain_token'] ?? ''));
+        PHP);
+    $visitor = [];
+    $named = [];
+    foreach ((array)(json_decode(bts_request($site, '/api/v1/stream/posts?per_page=100', $visitor, null, ['headers' => ['Authorization: Bearer ' . $token]])['body'], true)['posts'] ?? []) as $post) {
+        $named[$post['slug']] = array_column($post['tags'], 'name');
+        sort($named[$post['slug']]);
+    }
+    ksort($named);
+    bts_check_same($named, array_map(static fn(array $post): array => $post[1], array_filter($after, static fn(array $post): bool => $post[0] === 'published')), 'The tags the Remote API gives');
+
+    foreach (['markdown', 'full', 'database'] as $kind) {
+        $path = bts_temp_file('tags-' . $kind, '.zip');
+        file_put_contents($path, importers_export($site, $owner, $kind));
+        $zip = new ZipArchive();
+        bts_expect($zip->open($path) === true, 'The ' . $kind . ' export opens');
+        if ($kind !== 'database') {
+            $written = [];
+            for ($index = 0; $index < $zip->numFiles; $index++) {
+                if (preg_match('#^markdown/posts/[a-z]+/(.+)\.md$#', (string)$zip->getNameIndex($index), $match) === 1) {
+                    $written[$match[1]] = (array)bts_run($site, 'bts_out(bms_parse_markdown_string($arguments[\'text\'])[\'tags\']);', ['text' => (string)$zip->getFromIndex($index)]);
+                    sort($written[$match[1]]);
+                }
+            }
+            ksort($written);
+            bts_check_same($written, array_map(static fn(array $post): array => $post[1], $after), 'The tags in the Markdown files of the ' . $kind . ' export');
+        }
+        if ($kind !== 'markdown') {
+            $sql = (string)$zip->getFromName('database/bonumark.sql');
+            // The front matter of each post and of its revisions names both.
+            $named = substr_count($sql, '\\"tags\\":[\\"Harbor, old\\",\\"Tide: low\\"]');
+            bts_check($named >= count($buttons) && $named === substr_count($sql, '\\"tags\\":'), 'Each post in the database of the ' . $kind . ' export has both tags (' . $named . ' of ' . substr_count($sql, '\\"tags\\":') . ' lists of tags, revisions\' included)');
+        }
+        $zip->close();
+    }
+
+    // A save made before the upgrade took a post's tags; Restore Over Current
+    // brings them back, with the text from then, and the editor then keeps them.
+    $text = 'Written after the tags were gone.';
+    bts_run($site, <<<'PHP'
+        $post = bms_find_database_content_by_id((int)$arguments['id'], ['published']);
+        bms_record_revision_from_page($post, 'published', (string)$post['filename'], null);
+        $post['tags'] = $post['front_matter']['tags'] = [];
+        $post['body'] = $arguments['text'];
+        unset($post['raw']);
+        bms_upsert_database_content($post, 'published', (string)$post['filename'], null);
+        bts_out(true);
+        PHP, ['id' => $id('update-post'), 'text' => $text]);
+    $its = static fn(): array => [trim((string)bts_row($site, 'posts', 'slug = ?', ['update-post'])['content_body']), $stored()['update-post'][1]];
+    bts_check_same($its(), [$text, []], 'A post whose tags an earlier save took: its text and tags');
+    $revision = (int)bts_pdo()->query("SELECT MAX(id) FROM `{$prefix}revisions` WHERE post_id = " . $id('update-post'))->fetchColumn();
+    $page = bts_request($site, '/admin/revisions.php?post_id=' . $id('update-post'), $owner)['body'];
+    bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => bts_token($page), 'revision_id' => (string)$revision, 'restore_mode' => 'current']);
+    bts_check_same($its(), ['Edited with update-post.', $tags], 'Once Restore Over Current put back the revision from before that save');
+    $save('update-post', ['body_markdown' => $text]);
+    bts_check_same($its(), [$text, $tags], 'Once its newer text is saved over that in the full editor');
     bts_site_stop($site);
 });
 

@@ -745,6 +745,11 @@ function bms_public_navigation_items(bool $includeAccountItems = true): array
         $items = bms_default_navigation_items();
     }
     $items = bms_navigation_items_shown($items);
+    // Numbered again once hidden items are out, so the site's own links
+    // below come after all of these.
+    foreach ($items as $position => $item) {
+        $items[$position]['order'] = ($position + 1) * 10;
+    }
 
     // Bonumark Stream has one publishing owner and one existing Stream. The
     // owner's public Profile is the identity counterpart to that Stream, not a
@@ -930,6 +935,36 @@ function bms_save_navigation_items(array $items): void
         throw new RuntimeException('The menu was not saved, and stays as it was: a label or a URL in it has characters this site can\'t store. Type it again, then save.');
     }
     bms_set_setting('primary_navigation', $menu);
+}
+
+/**
+ * Add an item to the menu as it is stored, in one transaction: $item gets
+ * the menu's items and returns the one to add, $save gets them with it at
+ * the end. The menu's row in the settings is held from the read to the
+ * write, so of two items added at the same moment the second is added to a
+ * menu that has the first. A site that never saved a menu has no such row:
+ * it is made first, with what the site shows without one.
+ */
+function bms_add_navigation_item(callable $item, callable $save): void
+{
+    $cache = &bms_setting_cache();
+    try {
+        bms_content_transaction(static function () use ($item, $save, &$cache): void {
+            $pdo = bms_db();
+            $settings = bms_table('settings');
+            $pdo->prepare('INSERT INTO ' . $settings . " (setting_key, setting_value, updated_at) VALUES ('primary_navigation', ?, NOW()) ON DUPLICATE KEY UPDATE setting_key = setting_key")
+                ->execute([(string)(bms_config()['primary_navigation'] ?? '')]);
+            // This request may have read the menu before it held it.
+            $cache['primary_navigation'] = $pdo->query('SELECT setting_value FROM ' . $settings . " WHERE setting_key = 'primary_navigation' FOR UPDATE")->fetchColumn();
+            $items = bms_navigation_items();
+            $items[] = $item($items);
+            $save($items);
+        }, 'Check the menu before you try again.');
+    } catch (Throwable $e) {
+        // What was written is undone, so it is read again.
+        $cache = [];
+        throw $e;
+    }
 }
 
 function bms_render_public_navigation_list(string $class = 'site-nav', string $id = 'site-primary-nav', ?string $currentPath = null, bool $includeAccountItems = true): string

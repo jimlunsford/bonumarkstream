@@ -148,6 +148,70 @@ function bms_profile_photo_store_upload(array $file, int $userId): string
     }
 }
 
+/**
+ * The photo rows the Edit Profile form sent, in its order, at most four: each
+ * one's stored photo or '', its text, whether to remove it, and the file
+ * uploaded for it, which is stored now. $newPaths gets each file stored.
+ */
+function bms_profile_photo_rows_from_request(array $post, array $files, int $userId, array &$newPaths): array
+{
+    $sent = is_array($post['profile_photos'] ?? null) ? $post['profile_photos'] : [];
+    $order = is_array($post['profile_photo_order'] ?? null) ? array_values($post['profile_photo_order']) : array_keys($sent);
+    $removePaths = array_map(static fn(mixed $path): string => bms_profile_image_stored_path((string)$path, 'photo', $userId), is_array($post['profile_photo_remove_paths'] ?? null) ? $post['profile_photo_remove_paths'] : []);
+    $rows = [];
+    foreach ($order as $slotRaw) {
+        $slot = (int)$slotRaw;
+        if ($slot < 0 || $slot > 3 || isset($rows[$slot]) || !is_array($sent[$slot] ?? null)) {
+            continue;
+        }
+        $path = bms_profile_image_stored_path((string)($sent[$slot]['existing_path'] ?? ''), 'photo', $userId);
+        $row = ['path' => $path, 'remove' => $path !== '' && (!empty($sent[$slot]['remove']) || in_array($path, $removePaths, true)), 'upload' => '', 'alt' => '', 'caption' => ''];
+        if (!$row['remove']) {
+            $row['alt'] = bms_profile_text_with_limit((string)($sent[$slot]['alt'] ?? ''), 240, 'Profile photo alt text');
+            $row['caption'] = bms_profile_text_with_limit((string)($sent[$slot]['caption'] ?? ''), 500, 'Profile photo caption');
+            $file = bms_profile_photo_file_for_slot($files, $slot);
+            if ($file && (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $row['upload'] = $newPaths[] = bms_profile_photo_store_upload($file, $userId);
+            }
+        }
+        $rows[$slot] = $row;
+    }
+    foreach ($removePaths as $path) {
+        if ($path !== '' && !in_array($path, array_column($rows, 'path'), true)) {
+            $rows[] = ['path' => $path, 'remove' => true, 'upload' => '', 'alt' => '', 'caption' => ''];
+        }
+    }
+    return array_values($rows);
+}
+
+/**
+ * The photos $stored once the form's $rows are applied to them
+ * (bms_profile_photo_rows_from_request()). A stored photo the form doesn't
+ * name, which another browser added since the form was opened, stays, after
+ * the form's own, and one that is no longer stored stays removed.
+ */
+function bms_profile_photos_with_rows(array $stored, array $rows): array
+{
+    $left = array_column($stored, null, 'path');
+    $photos = [];
+    foreach ($rows as $row) {
+        $path = $row['upload'] !== '' ? $row['upload'] : (isset($left[$row['path']]) ? $row['path'] : '');
+        if (!$row['remove'] && $path !== '') {
+            $photos[] = ['path' => $path, 'alt' => $row['alt'], 'caption' => $row['caption']];
+        }
+        unset($left[$row['path']]);
+    }
+    return array_merge($photos, array_values($left));
+}
+
+/**
+ * The photos part of a Profile save. The account's row is held from the read
+ * of the stored photos to the write, as a Profile can have no row of its own
+ * yet: a photo another browser added or removed since the form was opened
+ * stays added or removed. When the two together are more than four, no photo
+ * changes. Uploads are stored before the row is held. A file goes only once
+ * the stored photos no longer name it, and a new one also when the save fails.
+ */
 function bms_apply_current_user_profile_photos_from_request(array $post, array $files): array
 {
     $current = bms_current_user();
@@ -156,99 +220,45 @@ function bms_apply_current_user_profile_photos_from_request(array $post, array $
         throw new RuntimeException('You must be signed in to edit Profile photos.');
     }
 
-    $identity = bms_profile_identity_to_use($current, 'its photos were not changed');
-    $currentPhotos = bms_profile_safe_photos(is_array($identity['profile_photos'] ?? null) ? $identity['profile_photos'] : [], $userId);
-    $currentByPath = [];
-    foreach ($currentPhotos as $photo) {
-        $currentByPath[(string)$photo['path']] = $photo;
-    }
-
-    $rows = is_array($post['profile_photos'] ?? null) ? $post['profile_photos'] : [];
-    $order = is_array($post['profile_photo_order'] ?? null) ? array_values($post['profile_photo_order']) : array_keys($rows);
-    $removePaths = is_array($post['profile_photo_remove_paths'] ?? null) ? $post['profile_photo_remove_paths'] : [];
-    $remove = [];
-    foreach ($removePaths as $path) {
-        $path = bms_profile_image_stored_path((string)$path, 'photo', $userId);
-        if ($path !== '' && isset($currentByPath[$path])) {
-            $remove[$path] = true;
-        }
-    }
-
     $newPaths = [];
-    $replacedOrRemoved = [];
-    $represented = [];
-    $photos = [];
-
+    $written = false;
     try {
-        foreach ($order as $slotRaw) {
-            if (count($photos) >= 4) {
-                break;
+        $rows = bms_profile_photo_rows_from_request($post, $files, $userId, $newPaths);
+        $gone = bms_content_transaction(static function () use ($current, $userId, $rows, &$written): array {
+            $held = bms_db()->prepare('SELECT id FROM ' . bms_table('users') . ' WHERE id = ? FOR UPDATE');
+            $held->execute([$userId]);
+            if ($held->fetchColumn() === false) {
+                throw new RuntimeException('You must be signed in to edit Profile photos.');
             }
-            $slot = (int)$slotRaw;
-            if ($slot < 0 || $slot > 3 || !is_array($rows[$slot] ?? null)) {
-                continue;
+            $identity = bms_profile_identity_to_use($current, 'its photos were not changed');
+            $stored = bms_profile_safe_photos(is_array($identity['profile_photos'] ?? null) ? $identity['profile_photos'] : [], $userId);
+            $photos = bms_profile_photos_with_rows($stored, $rows);
+            if (count($photos) > 4) {
+                throw new RuntimeException('Your Profile was saved, but not its photos. A photo was added in another browser meanwhile, and a Profile has up to four. Check the photos here, then make your change again.');
             }
-            $row = $rows[$slot];
-            $existingPath = bms_profile_image_stored_path((string)($row['existing_path'] ?? ''), 'photo', $userId);
-            if ($existingPath !== '' && !isset($currentByPath[$existingPath])) {
-                $existingPath = '';
-            }
-            if ($existingPath !== '') {
-                $represented[$existingPath] = true;
-            }
-            if (!empty($row['remove']) && $existingPath !== '') {
-                $remove[$existingPath] = true;
-                continue;
-            }
-            if ($existingPath !== '' && isset($remove[$existingPath])) {
-                continue;
-            }
-
-            $alt = bms_profile_text_with_limit((string)($row['alt'] ?? ''), 240, 'Profile photo alt text');
-            $caption = bms_profile_text_with_limit((string)($row['caption'] ?? ''), 500, 'Profile photo caption');
-            $file = bms_profile_photo_file_for_slot($files, $slot);
-            $hasUpload = $file && (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
-            $path = $existingPath;
-
-            if ($hasUpload) {
-                $path = bms_profile_photo_store_upload($file, $userId);
-                $newPaths[] = $path;
-                if ($existingPath !== '') {
-                    $replacedOrRemoved[$existingPath] = true;
-                }
-            }
-
-            if ($path === '') {
-                continue;
-            }
-            $photos[] = ['path' => $path, 'alt' => $alt, 'caption' => $caption];
-        }
-
-        foreach ($currentPhotos as $photo) {
-            if (count($photos) >= 4) {
-                break;
-            }
-            $path = (string)$photo['path'];
-            if (isset($represented[$path]) || isset($remove[$path]) || isset($replacedOrRemoved[$path])) {
-                continue;
-            }
-            $photos[] = $photo;
-        }
-
-        foreach ($remove as $path => $_) {
-            $replacedOrRemoved[$path] = true;
-        }
-
-        bms_profile_identity_save($userId, array_replace($identity, ['profile_photos' => array_values($photos)]), ['profile_photos_json']);
+            bms_profile_identity_save($userId, array_replace($identity, ['profile_photos' => $photos]), ['profile_photos_json']);
+            $written = true;
+            return array_diff(array_column($stored, 'path'), array_column($photos, 'path'));
+        }, 'Check the photos before you try again.');
     } catch (Throwable $e) {
-        foreach ($newPaths as $path) {
-            bms_profile_image_delete_file((string)$path, 'photo', $userId);
+        // Where the database didn't confirm what was written, a new file the
+        // stored photos name, or may name, stays.
+        $named = [];
+        if ($written) {
+            try {
+                $named = array_column(bms_stored_profile_identity($userId, $current)['profile_photos'], 'path');
+            } catch (Throwable $unread) {
+                $named = $newPaths;
+            }
+        }
+        foreach (array_diff($newPaths, $named) as $path) {
+            bms_profile_image_delete_file($path, 'photo', $userId);
         }
         throw $e;
     }
 
-    foreach (array_keys($replacedOrRemoved) as $path) {
-        bms_profile_image_delete_file((string)$path, 'photo', $userId);
+    foreach ($gone as $path) {
+        bms_profile_image_delete_file($path, 'photo', $userId);
     }
 
     return bms_profile_identity_for_user($userId, $current);

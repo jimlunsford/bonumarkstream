@@ -99,7 +99,9 @@
  * - The Profile editor's links, Featured work and photos editors: Add,
  *   Remove, limits, blank starter rows, type-dependent fields, reordering,
  *   where focus goes after a photo moves (Work 66D), and the order the
- *   Profile saves.
+ *   Profile saves. With no Featured work Save Profile saves, for the owner
+ *   and for a commenter; an External link's title is asked for only while its
+ *   row holds something, also once Back has put its text there (Work 77C).
  * - The Profile's photos in their gallery grid, and the photo viewer on them
  *   and on a post's gallery: what it shows, the arrow keys, Previous, Escape
  *   and Close, focus, its boxes, the open class and overflow of the body and
@@ -835,11 +837,22 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
     bts_check($rows === [$stream, $pageFields, $external], "Featured work: each item's target and title fields follow its type when the editor opens (" . bts_show($rows) . ')');
     bts_check(($featured['changed'] ?? null) === ['stream' => $stream, 'page' => $pageFields, 'external' => $external], "Featured work: changing an item's type changes its target suggestions, placeholder and whether a title is required (" . bts_show($featured['changed'] ?? null) . ')');
     $added = (array)($featured['added'] ?? []);
-    bts_check(($featured['initial']['rows'] ?? 0) === 3 && ($added['max'] ?? '') === '4' && ($added['rows'] ?? 0) === 4 && ($added['focus'] ?? '') === 'row 4 featured_items[type][]' && ($added['fields'] ?? null) === $external && !empty($added['disabled']) && ($added['limit'] ?? '') === 'Featured work is limited to four items.',
+    bts_check(($featured['initial']['rows'] ?? 0) === 3 && ($added['max'] ?? '') === '4' && ($added['rows'] ?? 0) === 4 && ($added['focus'] ?? '') === 'row 4 featured_items[type][]' && ($added['fields'] ?? null) === array_replace($external, ['titleRequired' => false]) && !empty($added['disabled']) && ($added['limit'] ?? '') === 'Featured work is limited to four items.',
         'Featured work: Add featured item adds an external link item with focus on its type, and at four items is disabled with "Featured work is limited to four items." (' . bts_show($added) . ')');
     bts_check(($featured['removed']['rows'] ?? 0) === 3 && isset($featured['removed']['disabled']) && empty($featured['removed']['disabled']) && ($featured['removed']['limit'] ?? 'shown') === '' && ($featured['removed']['focus'] ?? '') === 'add', 'Featured work: Remove takes an item away and enables Add featured item again, with focus on it (' . bts_show($featured['removed'] ?? null) . ')');
     bts_check(($starter['featured']['rows'] ?? 0) === 1 && ($starter['featured']['afterAdd'] ?? 0) === 1 && ($starter['featured']['focus'] ?? '') === 'featured_items[target][]' && ($starter['featured']['afterFilled'] ?? 0) === 2,
         'Featured work: with no saved items, Add featured item moves focus into the one blank item instead of adding another, and adds one once it is filled (' . bts_show($starter['featured'] ?? null) . ')');
+    // Saved in Chrome, whose own check of the form comes before the server's.
+    foreach (['owner' => 'the owner', 'robin' => 'a commenter'] as $who => $as) {
+        $saving = (array)($profile['saving'][$who] ?? []);
+        $sent = ['sent' => true, 'missing' => ''];
+        bts_check_same($saving['headline'] ?? null, $sent + ['headline' => 'Saved with no Featured work, ' . $who, 'items' => 0], 'With no Featured work, ' . $as . ' changes Headline and presses Save Profile: the page then');
+        bts_check_same($saving['address'] ?? null, ['sent' => false, 'missing' => 'featured_items[title][]'], 'With an address and no title, ' . $as . ' is asked by Chrome');
+        bts_check_same($saving['back'] ?? null, ['typed' => 'https://example.org/work', 'sent' => false, 'missing' => 'featured_items[title][]'], 'After another page and Back, with the address Chrome put back, ' . $as . ' is asked again');
+        bts_check_same($saving['required'] ?? null, ['description' => true, 'spaces' => false, 'stream' => false, 'external' => true, 'cleared' => false], 'Whether the title is required for ' . $as . ' as the row is filled, changed and emptied');
+        bts_check_same($saving['cleared'] ?? null, $sent + ['headline' => 'Saved with no Featured work, ' . $who, 'items' => 0], 'With the address taken out again, ' . $as . ' saves: the page then');
+        bts_check_same($saving['titled'] ?? null, $sent + ['headline' => 'Saved with no Featured work, ' . $who, 'items' => 1], 'With an address and a title, ' . $as . ' saves: the page then');
+    }
     $photos = (array)($profile['photos'] ?? []);
     $violet = 'A violet evening';
     $golden = 'A golden morning';

@@ -12,7 +12,7 @@
     "php81-mariadb": "PHP 8.1 / MariaDB 10.6 floor",
     "php83-mysql": "PHP 8.3 / MySQL current LTS",
     "php83-mariadb": "PHP 8.3 / MariaDB current LTS",
-    "php84-mariadb": "PHP 8.4 / MariaDB current LTS, server at UTC+05:45",
+    "php84-mariadb": "PHP 8.4 / MariaDB 11.4 LTS, server at UTC+05:45",
     "php85-mysql": "PHP 8.5 / MySQL current LTS"
   },
   "tests": [

@@ -1,7 +1,7 @@
 <?php
 /**
  * The public menu shows only published Pages: HTTP regression test
- * (Works 77A and 77B), against a disposable install
+ * (Works 77A, 77B and 77C), against a disposable install
  * (scripts/fixtures/disposable-site.php).
  *
  * - An item whose Page isn't published is left out of the menu on every
@@ -16,7 +16,13 @@
  *   name in its own letters or in punycode. With www. where the site's
  *   address has none, or the reverse, it can be another site's: it is left
  *   out only while this site has the Page and it isn't published.
- * - A link to anything else stays, and so does the order of the items.
+ * - A link to anything else stays, and so does the order of the items. The
+ *   links the site adds, Profile and the account links, come after all of
+ *   them, also while a Page of the menu is hidden.
+ * - A Page and a custom link added to the menu at the same moment, in two
+ *   browsers, both end up in it, whichever is first, also on a site that
+ *   never saved a menu. Save, Move and Remove write the list their screen
+ *   shows.
  * - Settings -> Navigation goes on listing every item, says which one
  *   visitors don't see, and why. Moving a Page to Drafts or Trash, or
  *   changing its Slug, says so when the menu has that Page, and only then.
@@ -555,6 +561,95 @@ bts_section('When the Pages can\'t be read', static function () use ($site, &$ow
     }
     mp_menu($site, [['Home', '/'], ['Rates', '/pages/mooring-rates/'], ['Winter', '/pages/winter-closing/']]);
     mp_check($site, 'Once they can be read again', ['Home', 'Rates'], ['winter-closing']);
+});
+
+bts_section('The site\'s own links while Pages of the menu are hidden', static function () use ($site, &$owner, $exported): void {
+    foreach (['about' => 'draft', 'contact' => 'draft', 'now' => 'published'] as $slug => $status) {
+        mp_page($site, $slug, ucfirst($slug), $status);
+    }
+    mp_menu($site, [['Home', '/'], ['About', '/pages/about/'], ['Contact', '/pages/contact/'], ['Now', '/pages/now/'], ['Feed', '/feed.xml'], ['Code', 'https://example.com/code']]);
+    $set = static function (string $visibility, string $links) use ($site): void {
+        bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "users` SET profile_visibility = '" . $visibility . "' WHERE username = 'owner'");
+        bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "settings` SET setting_value = '" . $links . "' WHERE setting_key = 'public_navigation_account_links_enabled'");
+    };
+    $set('public', '1');
+    mp_check($site, 'With two of its Pages in Drafts', ['Home', 'Now', 'Feed', 'Code', 'Profile', 'Sign in'], ['/pages/about/', '/pages/contact/']);
+    bts_check_same(mp_labels(bts_request($site, '/', $owner)['body']), ['Home', 'Now', 'Feed', 'Code', 'Profile', 'Dashboard'], 'The menu the owner sees');
+    $menus = $exported($site, $owner);
+    bts_check(isset($menus['static/index.html']) && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Now","Feed","Code","Profile"]'], 'So does the menu of every page of the export (' . bts_show($menus) . ')');
+    $set('private', '0');
+});
+
+// Both forms are sent while a connection of the test keeps the settings from
+// being written, so each has read what it reads before either writes.
+$meet = static function (string $first, bool $saved) use ($site, &$owner): void {
+    $second = bts_login($site);
+    $settings = '`' . bts_site($site)['prefix'] . 'settings`';
+    mp_menu($site, [['Home', '/'], ['Feed', '/feed.xml']]);
+    if (!$saved) {
+        bts_pdo()->exec("DELETE FROM {$settings} WHERE setting_key = 'primary_navigation'");
+    }
+    $kinds = $first === 'page' ? ['page', 'custom'] : ['custom', 'page'];
+    $jars = [$owner, $second];
+    $forms = [];
+    foreach ($kinds as $index => $kind) {
+        $forms[$index] = ['csrf_token' => bts_token(bts_request($site, '/admin/navigation.php', $jars[$index])['body']), 'primary_navigation_enabled' => '1']
+            + ($kind === 'page' ? ['nav_action' => 'add_page', 'page_slug' => 'now'] : ['nav_action' => 'add_custom', 'custom_label' => 'Code', 'custom_url' => 'https://example.com/code']);
+    }
+    $pdo = bts_pdo();
+    if ($saved) {
+        $pdo->beginTransaction();
+        $pdo->query("SELECT setting_key FROM {$settings} WHERE setting_key = 'primary_navigation' FOR UPDATE")->fetchAll();
+    } else {
+        $pdo->exec("LOCK TABLES {$settings} READ");
+    }
+    $sockets = [];
+    try {
+        foreach ($forms as $index => $form) {
+            $sockets[$index] = bts_send($site, '/admin/navigation.php', $jars[$index], $form);
+            bts_expect(bts_wait_for_rows($site, $index + 1, ['settings']), 'The ' . ['first', 'second'][$index] . ' waits to write the menu');
+        }
+    } finally {
+        $saved ? $pdo->commit() : $pdo->exec('UNLOCK TABLES');
+    }
+    foreach ($kinds as $index => $kind) {
+        $answer = bts_answer($sockets[$index]);
+        $notices = mp_notices(bts_request($site, '/admin/navigation.php', $jars[$index])['body']);
+        bts_check($answer['status'] === 302 && $notices === [$kind === 'page' ? 'Page added to navigation.' : 'Custom link added to navigation.'], 'The ' . ['first', 'second'][$index] . ' says ' . bts_show($notices) . ' (HTTP ' . $answer['status'] . ')');
+    }
+    $labels = array_column(mp_listed($site, $owner), 0);
+    $added = array_map(static fn(string $kind): string => $kind === 'page' ? 'Now' : 'Code', $kinds);
+    if ($saved) {
+        bts_check_same($labels, ['Home', 'Feed', ...$added], 'The menu then');
+        return;
+    }
+    // Both write once the table is free, in either order.
+    sort($added);
+    $last = array_slice($labels, 1);
+    sort($last);
+    bts_check_same([array_slice($labels, 0, 1), $last], [['Home'], $added], 'The menu then, with the item a site shows without one,');
+};
+bts_section('A Page and a custom link added at the same moment, the Page first', static fn() => $meet('page', true));
+bts_section('A Page and a custom link added at the same moment, the link first', static fn() => $meet('custom', true));
+bts_section('The same on a site that never saved a menu', static fn() => $meet('page', false));
+
+bts_section('What an addition refuses, and what Save writes', static function () use ($site, &$owner): void {
+    $now = ['nav_action' => 'add_page', 'page_slug' => 'now', 'primary_navigation_enabled' => '1'];
+    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . "settings` WHERE setting_key = 'primary_navigation'");
+    $add = static function (array $fields) use ($site, &$owner): array {
+        $answer = bts_request($site, '/admin/navigation.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/navigation.php', $owner)['body'])] + $fields);
+        return mp_notices($answer['status'] === 302 ? bts_request($site, '/admin/navigation.php', $owner)['body'] : $answer['body']);
+    };
+    $stored = static fn(): array => bts_row($site, 'settings', "setting_key = 'primary_navigation'", [], 'setting_key');
+    bts_check_same($add(['nav_action' => 'add_custom', 'custom_label' => "Bad \xB1", 'custom_url' => '/x'] + $now), ['The menu was not saved, and stays as it was: a label or a URL in it has characters this site can\'t store. Type it again, then save.'], 'An item that can\'t be stored');
+    bts_check($stored() === [] && array_column(mp_listed($site, $owner), 0) === ['Home'], 'The site still has no saved menu, and shows Home');
+    bts_check_same([$add($now), $add($now)], [['Page added to navigation.'], ['That page is already in the menu.']], 'The same Page added twice');
+    // A screen opened before another browser added an item writes its own list.
+    $open = bts_request($site, '/admin/navigation.php', $owner)['body'];
+    $add(['nav_action' => 'add_custom', 'custom_label' => 'Later', 'custom_url' => '/later/'] + $now);
+    bts_check_same(array_column(mp_listed($site, $owner), 0), ['Home', 'Now', 'Later'], 'The menu with a third item');
+    bts_request($site, '/admin/navigation.php', $owner, ['csrf_token' => bts_token($open), 'nav_action' => 'move-up:1', 'primary_navigation_enabled' => '1', 'nav_label' => ['Home', 'Now'], 'nav_url' => ['/', '/pages/now/'], 'nav_target' => ['_self', '_self'], 'nav_source' => ['custom', 'page'], 'nav_object_type' => ['', 'page'], 'nav_object_slug' => ['', 'now']]);
+    bts_check_same(array_column(mp_listed($site, $owner), 0), ['Now', 'Home'], 'The menu once Up is pressed on a screen that shows two');
 });
 
 bts_finish('Menu Pages test');

@@ -112,13 +112,15 @@
       return Array.prototype.slice.call(list.querySelectorAll('[data-profile-featured-row]'));
     }
 
+    // As the server reads a row (bms_profile_normalize_featured_input()): one
+    // with no target, title or description is no item, whatever its type.
     function rowIsBlank(row) {
       if (!row) {
         return true;
       }
       var values = row.querySelectorAll('input, textarea');
       return Array.prototype.every.call(values, function (field) {
-        return String(field.value || '').trim() === '';
+        return /^[ \t\n\r\0\x0B]*$/.test(String(field.value || ''));
       });
     }
 
@@ -146,7 +148,7 @@
       } else {
         target.removeAttribute('list');
         target.setAttribute('placeholder', 'https://example.com');
-        title.required = true;
+        title.required = !rowIsBlank(row);
         title.setAttribute('placeholder', 'Title shown on your Profile');
       }
     }
@@ -168,6 +170,16 @@
         return;
       }
       syncRow(type.closest('[data-profile-featured-row]'));
+    });
+
+    // An External link needs its title once its row holds something, and not
+    // while the row is empty: decided again as the owner types.
+    list.addEventListener('input', function (event) {
+      syncRow(event.target.closest('[data-profile-featured-row]'));
+    });
+    // Back can put typed text in the rows again, with no input event.
+    window.addEventListener('pageshow', function () {
+      rows().forEach(syncRow);
     });
 
     addButton.addEventListener('click', function () {

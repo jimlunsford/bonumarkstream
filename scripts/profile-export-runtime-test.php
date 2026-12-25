@@ -57,6 +57,12 @@
  *   stored paths and deletes no file outside the folders. A new picture,
  *   cover or photo whose save the database refuses leaves the stored paths,
  *   the old file and its candidates as they were, and no new file.
+ * - Edit Profile saved in two browsers at the same moment (Work 77C): a photo
+ *   one adds stays when the other saves, and one it removes stays removed,
+ *   whichever writes its photos first. When the two together make more than
+ *   four, the one that comes second changes no photo, says so and that the
+ *   rest was saved, and leaves no file. The files in the account's folder are
+ *   those of the photos it has.
  *
  * BMS_PROFILE_EXPORT_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit, to show what it does.
@@ -1598,4 +1604,129 @@ bts_section('A save that fails keeps the image it would replace', static functio
 });
 
 bts_site_stop($imageSite);
+
+// Two browsers save Edit Profile at once. On this site a save waits just
+// before it writes the photos, while the file photos-wait is there, and says
+// so with the file photos-waiting: the other browser's save runs meanwhile.
+$meetSite = bts_site_start(['source' => $source, 'php_ini' => ['opcache.enable=0'], 'accounts' => ['writer' => 'commenter']]);
+$meetRoot = bts_site($meetSite)['root'];
+$file = $meetRoot . '/_bonumark_stream/app/profiles.php';
+$start = "function bms_profile_identity_save(int \$userId, array \$identity, array \$columns): void\n{\n";
+$code = str_replace($start, $start . <<<'PHP'
+        $wait = bms_root_path('photos-wait');
+        if ($columns === ['profile_photos_json'] && @unlink($wait)) {
+            touch($wait . 'ing');
+            for ($tries = 0; $tries < 1500 && is_file($wait . 'ing'); $tries++) {
+                usleep(20000);
+                clearstatcache();
+            }
+        }
+
+    PHP, (string)file_get_contents($file), $replaced);
+file_put_contents($file, $code);
+// bms_root_path() is the private folder.
+$wait = $meetRoot . '/_bonumark_stream/photos-wait';
+
+/**
+ * Save Edit Profile in two browsers, each from a form it opened before
+ * either saved. $changes has what each does: 'add' a photo with this text,
+ * 'remove' the photo with this text, and 'headline'. The first is about to
+ * write its photos when the second is sent, and goes on once the second is
+ * answered or waits for it. Returns the two answers' notices, '' for a save
+ * that went through.
+ */
+$meet = static function (string $username, array $changes) use ($meetSite, $wait): array {
+    $sockets = [];
+    foreach ($changes as $index => $change) {
+        $jars[$index] = bts_login($meetSite, $username);
+        $editors[$index] = profile_editor($meetSite, $jars[$index]);
+    }
+    foreach ($changes as $index => $change) {
+        $fields = $editors[$index]['fields'];
+        $files = array_fill_keys($editors[$index]['files'], ['', 'application/octet-stream', '']);
+        foreach (array_keys($fields) as $name) {
+            if (preg_match('/^profile_photos\[(\d)\]\[existing_path\]$/', (string)$name, $match) !== 1) {
+                continue;
+            }
+            $row = 'profile_photos[' . $match[1] . ']';
+            if ($fields[$name] === '' && isset($change['add'])) {
+                $fields[$row . '[alt]'] = $change['add'];
+                $files['profile_photo_files[' . $match[1] . ']'] = ['new.png', 'image/png', profile_image('png', 300, 200 + $index)];
+            }
+            if (isset($change['remove']) && $fields[$row . '[alt]'] === $change['remove']) {
+                $fields[$row . '[remove]'] = '1';
+            }
+        }
+        $fields['headline'] = $change['headline'] ?? $fields['headline'];
+        if ($index === 0) {
+            touch($wait);
+        }
+        $sockets[$index] = bts_send($meetSite, '/account.php?section=profile', $jars[$index], $fields, $files);
+        for ($tries = 0; $index === 0 && $tries < 1000 && !is_file($wait . 'ing'); $tries++) {
+            usleep(20000);
+            clearstatcache();
+        }
+        if ($index === 0) {
+            bts_expect(is_file($wait . 'ing'), 'The first save is about to write its photos');
+            continue;
+        }
+        $answered = static function () use ($sockets): bool {
+            $read = [$sockets[1]];
+            $none = null;
+            return (int)stream_select($read, $none, $none, 0) > 0;
+        };
+        $waits = bts_wait_for_rows($meetSite, 1, ['users'], $answered);
+        fwrite(STDOUT, '  The second save ' . ($waits ? 'waits for the first' : 'is answered while the first waits') . "\n");
+        unlink($wait . 'ing');
+    }
+    return array_map(static function ($socket): string {
+        $answer = bts_answer($socket);
+        return $answer['status'] === 302 ? '' : ($answer['status'] === 200 ? profile_export_notice($answer['body']) : 'HTTP ' . $answer['status']);
+    }, $sockets);
+};
+$accounts = array_column(bts_pdo()->query('SELECT username, id FROM `' . bts_site($meetSite)['prefix'] . 'users`')->fetchAll(PDO::FETCH_ASSOC), 'id', 'username');
+/** The account's photos by their text, its headline, and whether its folder holds their files and no other. */
+$now = static function (string $username) use ($meetSite, $meetRoot, $accounts): array {
+    $row = profile_row($meetSite, (int)$accounts[$username]);
+    $photos = (array)($row['profile_photos_json'] ?? []);
+    $files = profile_photo_files($meetRoot, (int)$accounts[$username]);
+    $named = array_map('basename', array_column($photos, 'path'));
+    sort($files);
+    sort($named);
+    return ['photos' => array_column($photos, 'alt'), 'headline' => (string)($row['headline'] ?? ''), 'files' => array_map('basename', $files) === $named ? 'its photos\' own' : bts_show($files)];
+};
+const PROFILE_MEET_REFUSED = 'error: Your Profile was saved, but not its photos. A photo was added in another browser meanwhile, and a Profile has up to four. Check the photos here, then make your change again.';
+
+bts_section('A photo added in one browser while another saves Edit Profile', static function () use ($meetSite, $meet, $now, $accounts, $replaced): void {
+    bts_expect($replaced === 1, 'The save of the photos can be made to wait');
+    // An account without a Profile of its own yet.
+    foreach (['writer', 'owner'] as $username) {
+        bts_check_same(profile_row($meetSite, (int)$accounts[$username]), [], 'The stored Profile of ' . $username . ' before');
+        bts_check_same($meet($username, [['headline' => 'First'], ['add' => 'Harbor', 'headline' => 'Second']]), ['', ''], 'The other save first: the notices');
+        bts_check_same($now($username), ['photos' => ['Harbor'], 'headline' => 'Second', 'files' => 'its photos\' own'], 'The Profile then');
+        bts_check_same($meet($username, [['add' => 'Lighthouse', 'headline' => 'Third'], ['headline' => 'Fourth']]), ['', ''], 'The photo first: the notices');
+        bts_check_same($now($username), ['photos' => ['Harbor', 'Lighthouse'], 'headline' => 'Fourth', 'files' => 'its photos\' own'], 'The Profile then');
+    }
+});
+
+bts_section('A photo removed in one browser while another saves Edit Profile', static function () use ($meet, $now): void {
+    bts_check_same($meet('owner', [['headline' => 'Fifth'], ['remove' => 'Harbor']]), ['', ''], 'The other save first: the notices');
+    bts_check_same(array_diff_key($now('owner'), ['headline' => '']), ['photos' => ['Lighthouse'], 'files' => 'its photos\' own'], 'The photos then');
+    bts_check_same($meet('owner', [['remove' => 'Lighthouse'], ['add' => 'Quay']]), ['', ''], 'The removal first: the notices');
+    bts_check_same(array_diff_key($now('owner'), ['headline' => '']), ['photos' => ['Quay'], 'files' => 'its photos\' own'], 'The photos then');
+});
+
+bts_section('Photos added in two browsers', static function () use ($meet, $now): void {
+    bts_check_same($meet('owner', [['add' => 'Tide'], ['add' => 'Buoy']]), ['', ''], 'Three in all: the notices');
+    bts_check_same($now('owner')['photos'], ['Quay', 'Buoy', 'Tide'], 'The photos then, a save\'s own before the other browser\'s');
+    foreach ([['Mole', 'Pier'], ['Pier', 'Mole']] as [$first, $second]) {
+        bts_check_same($meet('owner', [['add' => $first, 'headline' => 'Of ' . $first], ['add' => $second, 'headline' => 'Of ' . $second]]), ['', PROFILE_MEET_REFUSED], 'Five in all, ' . $first . ' first: the notices');
+        bts_check_same($now('owner'), ['photos' => ['Quay', 'Buoy', 'Tide', $first], 'headline' => 'Of ' . $second, 'files' => 'its photos\' own'], 'The Profile then');
+        // A photo makes room for the next, also in another browser's save.
+        bts_check_same($meet('owner', [['remove' => $first], ['headline' => 'Three again']]), ['', ''], $first . ' removed: the notices');
+        bts_check_same($now('owner')['photos'], ['Quay', 'Buoy', 'Tide'], 'The photos then, a save\'s own before the other browser\'s');
+    }
+});
+
+bts_site_stop($meetSite);
 bts_finish('Profile export test');
