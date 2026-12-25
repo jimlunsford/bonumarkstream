@@ -16,7 +16,9 @@
  *   name in its own letters or in punycode. With www. where the site's
  *   address has none, or the reverse, it can be another site's: it is left
  *   out only while this site has the Page and it isn't published.
- * - A link to anything else stays, and so does the order of the items.
+ * - A link to anything else stays, and so does the order of the items. The
+ *   links the site adds, Profile and the account links, come after all of
+ *   them, also while a Page of the menu is hidden.
  * - A Page and a custom link added to the menu at the same moment, in two
  *   browsers, both end up in it, whichever is first, also on a site that
  *   never saved a menu. Save, Move and Remove write the list their screen
@@ -561,7 +563,23 @@ bts_section('When the Pages can\'t be read', static function () use ($site, &$ow
     mp_check($site, 'Once they can be read again', ['Home', 'Rates'], ['winter-closing']);
 });
 
-mp_page($site, 'now', 'Now');
+bts_section('The site\'s own links while Pages of the menu are hidden', static function () use ($site, &$owner, $exported): void {
+    foreach (['about' => 'draft', 'contact' => 'draft', 'now' => 'published'] as $slug => $status) {
+        mp_page($site, $slug, ucfirst($slug), $status);
+    }
+    mp_menu($site, [['Home', '/'], ['About', '/pages/about/'], ['Contact', '/pages/contact/'], ['Now', '/pages/now/'], ['Feed', '/feed.xml'], ['Code', 'https://example.com/code']]);
+    $set = static function (string $visibility, string $links) use ($site): void {
+        bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "users` SET profile_visibility = '" . $visibility . "' WHERE username = 'owner'");
+        bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "settings` SET setting_value = '" . $links . "' WHERE setting_key = 'public_navigation_account_links_enabled'");
+    };
+    $set('public', '1');
+    mp_check($site, 'With two of its Pages in Drafts', ['Home', 'Now', 'Feed', 'Code', 'Profile', 'Sign in'], ['/pages/about/', '/pages/contact/']);
+    bts_check_same(mp_labels(bts_request($site, '/', $owner)['body']), ['Home', 'Now', 'Feed', 'Code', 'Profile', 'Dashboard'], 'The menu the owner sees');
+    $menus = $exported($site, $owner);
+    bts_check(isset($menus['static/index.html']) && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Now","Feed","Code","Profile"]'], 'So does the menu of every page of the export (' . bts_show($menus) . ')');
+    $set('private', '0');
+});
+
 // Both forms are sent while a connection of the test keeps the settings from
 // being written, so each has read what it reads before either writes.
 $meet = static function (string $first, bool $saved) use ($site, &$owner): void {

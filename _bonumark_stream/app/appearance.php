@@ -745,6 +745,11 @@ function bms_public_navigation_items(bool $includeAccountItems = true): array
         $items = bms_default_navigation_items();
     }
     $items = bms_navigation_items_shown($items);
+    // Numbered again once hidden items are out, so the site's own links
+    // below come after all of these.
+    foreach ($items as $position => $item) {
+        $items[$position]['order'] = ($position + 1) * 10;
+    }
 
     // Bonumark Stream has one publishing owner and one existing Stream. The
     // owner's public Profile is the identity counterpart to that Stream, not a
