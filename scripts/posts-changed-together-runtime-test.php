@@ -194,27 +194,7 @@ function pt_answer(string $site, $socket, array &$jar): array
 /** Wait until $waiting connections of the site wait for a row of its tables $names; false when that takes 20 seconds. */
 function pt_wait_for(string $site, int $waiting, string ...$names): bool
 {
-    $tables = implode('|', array_map(static fn(string $name): string => preg_quote(trim(pt_table($site, $name), '`'), '/'), $names ?: ['posts']));
-    $own = (int)bts_pdo()->query('SELECT CONNECTION_ID()')->fetchColumn();
-    $seen = [];
-    $until = microtime(true) + 20;
-    do {
-        $now = [];
-        foreach (bts_pdo()->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC) as $process) {
-            $info = (string)($process['Info'] ?? '');
-            if ((int)$process['Id'] !== $own && preg_match('/\b(?:' . $tables . ')\b/', $info) === 1 && preg_match('/^\s*(?:UPDATE|DELETE|INSERT)\b|FOR UPDATE\s*$/i', $info) === 1) {
-                // The same statement, seen three times in a row, is waiting.
-                $key = $process['Id'] . ' ' . $info;
-                $now[$key] = ($seen[$key] ?? 0) + 1;
-            }
-        }
-        $seen = $now;
-        if (count(array_filter($seen, static fn(int $times): bool => $times >= 3)) >= $waiting) {
-            return true;
-        }
-        usleep(30000);
-    } while (microtime(true) < $until);
-    return false;
+    return bts_wait_for_rows($site, $waiting, $names ?: ['posts']);
 }
 
 /**

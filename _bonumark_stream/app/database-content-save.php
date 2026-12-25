@@ -124,9 +124,9 @@ final class BmsSlugTakenException extends RuntimeException
  *
  * A failure is thrown once what $work wrote is undone. Where the database
  * doesn't say whether it stored the transaction, as when its connection is
- * lost at that moment, the message says to check.
+ * lost at that moment, the message says to check, in the words of $check.
  */
-function bms_content_transaction(callable $work): mixed
+function bms_content_transaction(callable $work, string $check = 'Check the post before you try again.'): mixed
 {
     $pdo = bms_db();
     if ($pdo->inTransaction()) {
@@ -153,7 +153,7 @@ function bms_content_transaction(callable $work): mixed
             // The database undoes the transaction of a connection it lost.
         }
         if ($committing && !$undone) {
-            throw new RuntimeException('The database did not confirm this change. Check the post before you try again.', 0, $e);
+            throw new RuntimeException('The database did not confirm this change. ' . $check, 0, $e);
         }
         throw $e;
     } finally {

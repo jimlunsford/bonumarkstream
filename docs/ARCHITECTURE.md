@@ -35,6 +35,8 @@ Restore gives a Stream Post back its status too, except a scheduled one whose ti
 
 Restore, Delete for good, the bulk delete and Empty Trash each hold a post's Trash record and its row in one transaction (`bms_hold_trash_item()`), and a Page's record in the same way. So a post is restored or deleted for good, never both: the one that comes second finds it gone, and throws `BmsNotInTrash`.
 
+What two browsers can change at once is written the same way elsewhere: `bms_content_transaction()` runs one transaction, which holds a row, reads it again once it is held, and writes. The menu's items are added so (`bms_add_navigation_item()`), and Profile photos are saved so, under the account's row, as a Profile can have none of its own (`bms_apply_current_user_profile_photos_from_request()`). With MariaDB's `innodb_snapshot_isolation` on, such a transaction fails when another one has changed a row it writes since it began, so `bms_db()` turns that off for the site's connection where the server has it on by default.
+
 Pages are the one exception to keeping the row through Trash. Moving a Page to Trash removes its `posts` row, and its trash record keeps the Page's ID. Restoring the Page gives it back that ID when no row holds it. When a row does, or when the trash record holds no ID (a Page trashed by an earlier version), the restored Page gets a new ID.
 
 ## Values the site makes for a post

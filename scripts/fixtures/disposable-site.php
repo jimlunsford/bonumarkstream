@@ -1342,6 +1342,84 @@ function bts_http(string $url, array &$cookies, ?array $form = null, array $opti
     return ['status' => (int)($status[1] ?? 0), 'headers' => $lines, 'body' => $body, 'location' => $location, 'bytes' => (int)$bytes];
 }
 
+/**
+ * Send a form to a site without waiting for its answer, as a second browser
+ * does while the first one's is under way: multipart when $files (name =>
+ * [filename, content type, bytes]) is given. bts_answer() reads the answer.
+ *
+ * @return resource
+ */
+function bts_send(string $id, string $path, array $cookies, array $form, ?array $files = null)
+{
+    $address = bts_site($id)['address'];
+    $socket = stream_socket_client('tcp://' . $address, $number, $error, 10);
+    if ($socket === false) {
+        throw new RuntimeException('Could not connect to the test site: ' . $error);
+    }
+    $type = 'application/x-www-form-urlencoded';
+    $body = $files === null ? http_build_query($form) : '';
+    if ($files !== null) {
+        $boundary = 'bts-' . bin2hex(random_bytes(12));
+        $type = 'multipart/form-data; boundary=' . $boundary;
+        foreach ($form as $key => $value) {
+            $body .= "--{$boundary}\r\nContent-Disposition: form-data; name=\"{$key}\"\r\n\r\n{$value}\r\n";
+        }
+        foreach ($files as $key => [$filename, $fileType, $bytes]) {
+            $body .= "--{$boundary}\r\nContent-Disposition: form-data; name=\"{$key}\"; filename=\"{$filename}\"\r\nContent-Type: {$fileType}\r\n\r\n{$bytes}\r\n";
+        }
+        $body .= "--{$boundary}--\r\n";
+    }
+    $cookie = implode('; ', array_map(static fn(string $key, string $value): string => $key . '=' . $value, array_keys($cookies), $cookies));
+    fwrite($socket, implode("\r\n", ['POST ' . bts_site($id)['path'] . $path . ' HTTP/1.0', 'Host: ' . $address, 'User-Agent: Bonumark Disposable Site Regression', 'Connection: close', 'Cookie: ' . $cookie, 'Content-Type: ' . $type, 'Content-Length: ' . strlen($body)]) . "\r\n\r\n" . $body);
+    return $socket;
+}
+
+/** The answer to a form bts_send() sent. @return array{status:int,location:string,body:string} */
+function bts_answer($socket): array
+{
+    stream_set_timeout($socket, 90);
+    [$head, $body] = array_pad(explode("\r\n\r\n", (string)stream_get_contents($socket), 2), 2, '');
+    fclose($socket);
+    preg_match('/^HTTP\/\S+\s+(\d{3})/', $head, $status);
+    preg_match('/^Location:\s*(.*)$/mi', $head, $location);
+    return ['status' => (int)($status[1] ?? 0), 'location' => trim($location[1] ?? ''), 'body' => $body];
+}
+
+/**
+ * Wait until $waiting connections of the site wait to write a row of its
+ * tables $names, or to hold one; false when that takes 20 seconds, or once
+ * $enough, when given, returns true.
+ *
+ * @param list<string> $names
+ */
+function bts_wait_for_rows(string $id, int $waiting, array $names, ?callable $enough = null): bool
+{
+    $tables = implode('|', array_map(static fn(string $name): string => preg_quote(bts_site($id)['prefix'] . $name, '/'), $names));
+    $own = (int)bts_pdo()->query('SELECT CONNECTION_ID()')->fetchColumn();
+    $seen = [];
+    $until = microtime(true) + 20;
+    do {
+        $now = [];
+        foreach (bts_pdo()->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC) as $process) {
+            $info = (string)($process['Info'] ?? '');
+            if ((int)$process['Id'] !== $own && preg_match('/\b(?:' . $tables . ')\b/', $info) === 1 && preg_match('/^\s*(?:UPDATE|DELETE|INSERT)\b|FOR UPDATE\s*$/i', $info) === 1) {
+                // The same statement, seen three times in a row, is waiting.
+                $key = $process['Id'] . ' ' . $info;
+                $now[$key] = ($seen[$key] ?? 0) + 1;
+            }
+        }
+        $seen = $now;
+        if (count(array_filter($seen, static fn(int $times): bool => $times >= 3)) >= $waiting) {
+            return true;
+        }
+        if ($enough !== null && $enough()) {
+            return false;
+        }
+        usleep(30000);
+    } while (microtime(true) < $until);
+    return false;
+}
+
 /** The value of one response header, or '' when it was not sent. */
 function bts_header(array $response, string $name): string
 {

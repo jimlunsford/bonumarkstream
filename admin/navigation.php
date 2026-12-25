@@ -82,7 +82,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         if ($action === 'add_page') {
-            $items = bms_navigation_items();
             $page = bms_admin_navigation_find_page_by_slug($publishedPages, (string)($_POST['page_slug'] ?? ''));
             if (!$page) {
                 throw new RuntimeException('Choose a published page to add.');
@@ -91,29 +90,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($pageItem === null) {
                 throw new RuntimeException('The selected page could not be added to navigation.');
             }
-            if (bms_admin_navigation_item_exists($items, (string)$pageItem['url'])) {
-                throw new RuntimeException('That page is already in the menu.');
-            }
-            $items[] = $pageItem;
-            bms_admin_navigation_save_state($enabled, $accountLinksEnabled, $items);
+            bms_add_navigation_item(static function (array $items) use ($pageItem): array {
+                if (bms_admin_navigation_item_exists($items, (string)$pageItem['url'])) {
+                    throw new RuntimeException('That page is already in the menu.');
+                }
+                return $pageItem;
+            }, static fn(array $items) => bms_admin_navigation_save_state($enabled, $accountLinksEnabled, $items));
             bms_flash('Page added to navigation.', 'success');
             bms_redirect(bms_admin_url('navigation.php'));
         }
 
         if ($action === 'add_custom') {
-            $items = bms_navigation_items();
             $label = trim((string)($_POST['custom_label'] ?? ''));
             $url = trim((string)($_POST['custom_url'] ?? ''));
             if ($label === '' || $url === '') {
                 throw new RuntimeException('Custom links need both a label and a URL.');
             }
-            $items[] = [
+            bms_add_navigation_item(static fn(): array => [
                 'label' => $label,
                 'url' => $url,
                 'target' => ((string)($_POST['custom_target'] ?? '_self')) === '_blank' ? '_blank' : '_self',
                 'source' => 'custom',
-            ];
-            bms_admin_navigation_save_state($enabled, $accountLinksEnabled, $items);
+            ], static fn(array $items) => bms_admin_navigation_save_state($enabled, $accountLinksEnabled, $items));
             bms_flash('Custom link added to navigation.', 'success');
             bms_redirect(bms_admin_url('navigation.php'));
         }
