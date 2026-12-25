@@ -100,7 +100,7 @@ if (!defined('BMS_ADMIN_ACTIVITYPUB_VIEW')) { http_response_code(403); exit; }
 
 <details class="ap-disclosure"<?= $attention['failed'] > 0 || $pages['deliveries']['number'] > 1 ? ' open' : '' ?>><summary>Publication delivery history</summary>
 <section id="ap-deliveries" class="panel settings-section-panel">
-  <div class="settings-record-heading"><div><h3>Outbound federation</h3><p class="meta">Each row belongs to one durable local activity. Retries reuse that activity and never recreate the post or expose signing material.</p></div><span class="static-pill draft"><?= count($publicationDeliveries) ?> SHOWN</span></div>
+  <div class="settings-record-heading"><div><h3>Outbound federation</h3><p class="meta">Each row belongs to one durable local activity. A retry sends that activity again, with the post as it is by then, and never recreates the post or exposes signing material. An activity whose post was withdrawn before it was sent is superseded: it is not sent, and the row says why.</p></div><span class="static-pill draft"><?= count($publicationDeliveries) ?> SHOWN</span></div>
   <?php if (!$publicationDeliveries): ?><div class="settings-empty-state"><h3>No publication delivery has been queued.</h3><p class="meta">Existing historical posts remain discoverable through the outbox but are not backfilled to followers.</p></div><?php else: ?>
   <div class="ap-record-list"><?php foreach ($publicationDeliveries as $delivery):
     $deliveryStatus = (string)($delivery['status'] ?? 'pending');

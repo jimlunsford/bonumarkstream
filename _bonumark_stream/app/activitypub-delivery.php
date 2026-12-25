@@ -14,6 +14,13 @@ function bms_activitypub_publication_payload_max_bytes(): int
     return 5242880;
 }
 
+/**
+ * Why a Create or an Update is not sent any more, as Admin's list of
+ * deliveries says it (bms_activitypub_activity_to_send()).
+ */
+const BMS_ACTIVITYPUB_POST_NOT_PUBLISHED = 'Not sent: the post is no longer published.';
+const BMS_ACTIVITYPUB_POST_PUBLISHED_ANEW = 'Not sent: the post was withdrawn, then published again as a new one.';
+
 function bms_activitypub_find_stream_post(int $postId): ?array
 {
     if ($postId < 1 || !bms_is_installed()) {
@@ -304,18 +311,60 @@ function bms_activitypub_queue_publication_fanout(int $eventId, int $generation,
 }
 
 /**
+ * What $work, which makes a transaction of its own, returns. When the
+ * database ends that transaction because it and another one wait for each
+ * other, or asks for it to be tried again (MariaDB's error 1020), nothing of
+ * it is stored, and $work runs again, a moment later.
+ */
+function bms_activitypub_retry_after_deadlock(callable $work): mixed
+{
+    for ($try = 1; ; $try++) {
+        try {
+            return $work();
+        } catch (PDOException $e) {
+            if ($try >= 10 || !in_array((int)($e->errorInfo[1] ?? 0), [1213, 1020], true)) {
+                throw $e;
+            }
+            usleep(random_int(2000, 20000) * $try);
+        }
+    }
+}
+
+/**
+ * Store what a change to a Stream Post sends followers
+ * (bms_activitypub_store_publication_transition()). Two posts published at
+ * the same moment can wait for each other here, and the database then ends
+ * one: that one is tried again. Inside a transaction, that is the caller's
+ * to do.
+ */
+function bms_activitypub_record_actionable_publication_transition(array $transition): bool
+{
+    return bms_db()->inTransaction()
+        ? bms_activitypub_store_publication_transition($transition)
+        : bms_activitypub_retry_after_deadlock(static fn(): bool => bms_activitypub_store_publication_transition($transition));
+}
+
+/**
  * Store the Create, the Update or the Delete that a change to a Stream Post
  * sends followers, with its deliveries, in one transaction. A change is
  * announced once it is stored, so another one to the same post can be stored
  * before its turn comes: the post is read again here, and its row held, and
  * what is sent is the post as it is by then.
  *
- * A Create or an Update is stored only while the post is published. When it
- * was moved to Drafts or Trash, or deleted, before its turn came, nothing is
- * stored that would send it again: its withdrawal sends the Delete. The
- * answer is then false.
+ * - A Create or an Update is stored only while the post is published. When
+ *   it was moved to Drafts or Trash, or deleted, before its turn came,
+ *   nothing is stored that would send it again: its withdrawal sends the
+ *   Delete.
+ * - A Delete is stored only while the post is not published. When it was
+ *   published again before the withdrawal's turn came, followers keep it.
+ * - The Publish then finds followers' generation of the post still live. It
+ *   stores an Update when the post differs from what they were sent, and
+ *   nothing when it doesn't.
+ *
+ * The answer is false when the post, as it is by then, leaves nothing to
+ * send.
  */
-function bms_activitypub_record_actionable_publication_transition(array $transition): bool
+function bms_activitypub_store_publication_transition(array $transition): bool
 {
     $postId = (int)($transition['post_id'] ?? 0);
     $activityType = bms_activitypub_publication_activity_type((string)($transition['event_type'] ?? ''));
@@ -353,24 +402,24 @@ function bms_activitypub_record_actionable_publication_transition(array $transit
             );
         }
 
-        $deleted = $activityType === 'Delete' && is_array($localObject) && trim((string)($localObject['deleted_at'] ?? '')) !== '';
-        if ($deleted || ($activityType !== 'Delete' && !$published)) {
+        $live = is_array($localObject) && trim((string)($localObject['deleted_at'] ?? '')) === '';
+        $deleted = $activityType === 'Delete' && is_array($localObject) && !$live;
+        if ($live && $published) {
+            bms_activitypub_queue_superseded_again($postId, (int)$localObject['publication_generation']);
+        }
+        if ($deleted || ($activityType === 'Delete' ? $published : !$published)) {
             if ($ownsTransaction) {
                 $pdo->commit();
             }
             return $deleted;
         }
 
-        $effectiveActivityType = $activityType;
-        if ($activityType === 'Update' && (!is_array($localObject) || trim((string)($localObject['deleted_at'] ?? '')) !== '')) {
-            $effectiveActivityType = 'Create';
-        }
-        if ($effectiveActivityType === 'Create' && is_array($localObject) && trim((string)($localObject['deleted_at'] ?? '')) === '') {
-            throw new RuntimeException('A live ActivityPub publication generation cannot be replaced without Delete.');
-        }
-        $recordedEventType = $effectiveActivityType === 'Create'
-            ? 'published'
-            : (string)$transition['event_type'];
+        $effectiveActivityType = $activityType === 'Delete' ? 'Delete' : ($live ? 'Update' : 'Create');
+        $recordedEventType = match ($effectiveActivityType) {
+            'Create' => 'published',
+            'Update' => 'updated',
+            default => (string)$transition['event_type'],
+        };
         $state = json_encode(['before' => $transition['before'] ?? null, 'after' => $transition['after'] ?? null], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $state = is_string($state) ? $state : '{}';
         $latest = $pdo->prepare("SELECT event_type, content_hash, state_json FROM " . bms_table('activitypub_publication_events') . " WHERE post_id = :post_id AND status <> 'observed' ORDER BY id DESC LIMIT 1");
@@ -420,6 +469,12 @@ function bms_activitypub_record_actionable_publication_transition(array $transit
             ]), null, false);
         }
         $snapshot['id'] = $objectUri;
+        if ($activityType === 'Create' && $live && bms_activitypub_same_object($snapshot, json_decode((string)($localObject['last_object_json'] ?? ''), true, bms_activitypub_json_max_depth()))) {
+            if ($ownsTransaction) {
+                $pdo->commit();
+            }
+            return true;
+        }
 
         $sequenceStmt = $pdo->prepare('SELECT COALESCE(MAX(transition_sequence), 0) FROM ' . bms_table('activitypub_local_objects') . ' WHERE post_id = :post_id');
         $sequenceStmt->execute(['post_id' => $postId]);
@@ -470,7 +525,9 @@ function bms_activitypub_record_actionable_publication_transition(array $transit
         $humanUrl = trim((string)($snapshot['url'] ?? ''));
         $updateObject = $pdo->prepare('UPDATE ' . bms_table('activitypub_local_objects') . ' SET content_hash = :content_hash, last_object_json = :object_json, last_human_url = :human_url, transition_sequence = :sequence, published_at = CASE WHEN :published_activity_type = \'Create\' THEN :generation_published_at ELSE published_at END, updated_at = UTC_TIMESTAMP(), deleted_at = CASE WHEN :deleted_activity_type = \'Delete\' THEN UTC_TIMESTAMP() ELSE NULL END WHERE id = :id');
         $updateObject->execute([
-            'content_hash' => (string)($transition['content_hash'] ?? ''),
+            // Of the text the object was made from, which a later change can
+            // have written: bms_activitypub_live_object() goes by it.
+            'content_hash' => (string)($effectiveActivityType !== 'Delete' && is_array($page) ? bms_publication_state($page)['content_hash'] ?? '' : $transition['content_hash'] ?? ''),
             'object_json' => is_string($snapshotJson) ? $snapshotJson : null,
             'human_url' => $humanUrl !== '' ? $humanUrl : null,
             'sequence' => $sequence,
@@ -491,6 +548,37 @@ function bms_activitypub_record_actionable_publication_transition(array $transit
             $pdo->rollBack();
         }
         throw $e;
+    }
+}
+
+/**
+ * Whether the object $sent, as it was last stored for followers, is
+ * $object, apart from the time the post was last changed: moving a post to
+ * Drafts and publishing it again changes nothing else.
+ */
+function bms_activitypub_same_object(array $object, mixed $sent): bool
+{
+    $text = static fn(array $object): string|false => json_encode(array_diff_key($object, ['@context' => true, 'updated' => true]), JSON_INVALID_UTF8_SUBSTITUTE);
+    return is_array($sent) && $text($object) !== false && $text($object) === $text($sent);
+}
+
+/**
+ * Queue again each Create and Update of the live generation $generation of
+ * the post that was superseded while the post was not published: it was
+ * moved to Drafts or Trash, and published again before that was recorded.
+ * The post's row is held (bms_activitypub_store_publication_transition()).
+ */
+function bms_activitypub_queue_superseded_again(int $postId, int $generation): void
+{
+    $superseded = bms_db()->prepare('SELECT d.id, d.event_id FROM ' . bms_table('activitypub_publication_events') . ' e INNER JOIN ' . bms_table('activitypub_deliveries') . " d ON d.event_id = e.id WHERE e.post_id = :post_id AND e.publication_generation = :generation AND d.delivery_type = 'publication' AND d.status = 'superseded' AND d.last_error = :reason ORDER BY d.id");
+    $superseded->execute(['post_id' => $postId, 'generation' => $generation, 'reason' => BMS_ACTIVITYPUB_POST_NOT_PUBLISHED]);
+    $eventIds = array_column($superseded->fetchAll(), 'event_id', 'id');
+    $queue = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = 'pending', attempt_count = 0, available_at = UTC_TIMESTAMP(), http_status = NULL, last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'superseded'");
+    foreach (array_keys($eventIds) as $deliveryId) {
+        $queue->execute(['id' => $deliveryId]);
+    }
+    foreach (array_unique($eventIds) as $eventId) {
+        bms_activitypub_update_publication_event_status((int)$eventId);
     }
 }
 
@@ -551,11 +639,64 @@ function bms_activitypub_publication_delivery_rows(int $limit = 100, int $offset
     return $stmt ? ($stmt->fetchAll() ?: []) : [];
 }
 
+/**
+ * The activity a delivery of $event sends now, from the one stored for it,
+ * $document. A Create or an Update is sent only while its generation of the
+ * post is live (bms_activitypub_generation_is_live()), and as its own
+ * address serves it at this moment (bms_activitypub_served_activity()). So a
+ * later try sends neither a post that was withdrawn nor text an edit took
+ * out. One that isn't live is marked superseded, and the answer is why. A
+ * Delete is sent as it is stored.
+ *
+ * The post's row is held for this, as every change to a post holds it: the
+ * answer and the text are of one moment, and a Publish that is stored next
+ * finds the mark (bms_activitypub_queue_superseded_again()).
+ */
+function bms_activitypub_activity_to_send(array $delivery, array $event, array $document): array|string
+{
+    if (!in_array((string)($document['type'] ?? ''), ['Create', 'Update'], true)) {
+        return $document;
+    }
+    return bms_content_transaction(static function () use ($delivery, $event, $document): array|string {
+        $postId = (int)($event['post_id'] ?? 0);
+        $hold = bms_db()->prepare('SELECT id FROM ' . bms_table('posts') . ' WHERE id = :id FOR UPDATE');
+        $hold->execute(['id' => $postId]);
+        $hold->fetchAll();
+        if (bms_activitypub_generation_is_live($postId, (int)($event['publication_generation'] ?? 0))) {
+            return bms_activitypub_served_activity($document, $event);
+        }
+        $reason = is_array(bms_activitypub_find_published_stream_post($postId)) ? BMS_ACTIVITYPUB_POST_PUBLISHED_ANEW : BMS_ACTIVITYPUB_POST_NOT_PUBLISHED;
+        // The try the worker counted as it took the delivery sends nothing.
+        $supersede = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET attempt_count = CASE WHEN status = 'processing' AND attempt_count > 0 THEN attempt_count - 1 ELSE attempt_count END, status = 'superseded', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND status IN ('pending', 'retry', 'processing', 'dead')");
+        $supersede->execute(['reason' => $reason, 'id' => (int)($delivery['id'] ?? 0)]);
+        return $reason;
+    });
+}
+
+/**
+ * Stop a retry in Admin of a Create or an Update that is not sent any more
+ * (bms_activitypub_activity_to_send()), with the reason.
+ */
+function bms_activitypub_require_sendable_delivery(int $deliveryId): void
+{
+    $select = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_deliveries') . " WHERE id = :id AND delivery_type = 'publication' AND status IN ('retry', 'dead')");
+    $select->execute(['id' => $deliveryId]);
+    $delivery = $select->fetch();
+    $event = is_array($delivery) ? bms_activitypub_publication_event((int)$delivery['event_id']) : null;
+    $document = is_array($event) ? json_decode((string)$event['payload_json'], true, bms_activitypub_json_max_depth()) : null;
+    $activity = is_array($document) ? bms_activitypub_activity_to_send($delivery, $event, $document) : [];
+    if (is_string($activity)) {
+        bms_activitypub_update_publication_event_status((int)$event['id']);
+        throw new RuntimeException($activity);
+    }
+}
+
 function bms_activitypub_manual_retry_publication_delivery(int $deliveryId): bool
 {
     if ($deliveryId < 1 || !bms_activitypub_enabled()) {
         return false;
     }
+    bms_activitypub_require_sendable_delivery($deliveryId);
     $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', attempt_count = 0, available_at = UTC_TIMESTAMP(), last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND event_id IS NOT NULL AND status IN ('retry', 'dead')");
     $stmt->execute(['id' => $deliveryId]);
     return $stmt->rowCount() > 0;
@@ -657,6 +798,19 @@ function bms_activitypub_deliver_publication_row(array $delivery, array $key, ?c
         || !hash_equals((string)($event['payload_json'] ?? ''), (string)($delivery['payload_json'] ?? ''))) {
         throw new RuntimeException('The publication delivery no longer matches its immutable generation event.');
     }
+    $payload = (string)($delivery['payload_json'] ?? '');
+    $document = bms_activitypub_decode_json_document($payload, bms_activitypub_publication_payload_max_bytes());
+    if (!in_array((string)($document['type'] ?? ''), ['Create', 'Update', 'Delete'], true)) {
+        throw new RuntimeException('Only local publication activities are eligible for publication delivery.');
+    }
+    $activity = bms_activitypub_activity_to_send($delivery, $event, $document);
+    if (is_string($activity)) {
+        return ['superseded' => $activity];
+    }
+    $payloadObjectUri = trim((string)($activity['object']['id'] ?? ''));
+    if ($payloadObjectUri === '' || !hash_equals($objectUri, $payloadObjectUri)) {
+        throw new RuntimeException('The publication delivery payload targets the wrong generation object.');
+    }
     $retiredBeforeEvent = bms_db()->prepare("SELECT COUNT(*) FROM " . bms_table('activitypub_publication_events') . " WHERE post_id = :post_id AND object_uri = :object_uri AND id < :event_id AND event_type IN ('unpublished', 'deleted') AND status <> 'observed'");
     $retiredBeforeEvent->execute([
         'post_id' => (int)($event['post_id'] ?? 0),
@@ -666,14 +820,12 @@ function bms_activitypub_deliver_publication_row(array $delivery, array $key, ?c
     if ((int)$retiredBeforeEvent->fetchColumn() > 0) {
         throw new RuntimeException('The publication delivery targets an ActivityPub object URI that was already retired.');
     }
-    $payload = (string)($delivery['payload_json'] ?? '');
-    $document = bms_activitypub_decode_json_document($payload, bms_activitypub_publication_payload_max_bytes());
-    if (!in_array((string)($document['type'] ?? ''), ['Create', 'Update', 'Delete'], true)) {
-        throw new RuntimeException('Only local publication activities are eligible for publication delivery.');
-    }
-    $payloadObjectUri = trim((string)($document['object']['id'] ?? ''));
-    if ($payloadObjectUri === '' || !hash_equals($objectUri, $payloadObjectUri)) {
-        throw new RuntimeException('The publication delivery payload targets the wrong generation object.');
+    if ($activity !== $document) {
+        // As the activity's own address writes it (bms_activitypub_emit_json()).
+        $payload = json_encode($activity, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if (!is_string($payload)) {
+            throw new RuntimeException('The publication activity could not be encoded.');
+        }
     }
     $url = trim((string)$delivery['inbox_url']);
     $mode = (string)($delivery['signature_mode'] ?? 'legacy') === 'rfc9421' ? 'rfc9421' : 'legacy';
@@ -743,6 +895,10 @@ function bms_activitypub_run_publication_deliveries(int $limit = 20, ?callable $
                 continue;
             }
             $response = bms_activitypub_deliver_publication_row($row, $key, $transport, $resolver);
+            if (isset($response['superseded'])) {
+                bms_activitypub_update_publication_event_status($eventId);
+                continue;
+            }
             $statusCode = (int)($response['status'] ?? 0);
             bms_activitypub_record_delivery_recipient_outcome($row, $statusCode);
             if ($statusCode >= 200 && $statusCode < 300) {

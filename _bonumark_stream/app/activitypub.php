@@ -483,7 +483,13 @@ function bms_activitypub_record_publication_transition(array $transition): void
  *   0031); or
  * - it is edited, unpublished, or deleted without ever having federated:
  *   followers never received it, so there is nothing to update or delete.
- *   It stays withheld when it is published again.
+ *
+ * Such a post is marked once it is moved to Drafts or Trash, so it stays
+ * withheld when it is published again. An edit doesn't mark it, nor does a
+ * withdrawal when the post is published again by the time it is recorded: a
+ * Publish stored at the same moment can have yet to be recorded, and sends
+ * the post as it is by then. Without one, the editor still says that
+ * followers never got the post (bms_activitypub_post_federation_status()).
  *
  * A Stream Post that has never federated and is not withheld, such as a new
  * draft, an imported draft, or a scheduled post, sends Create when it is
@@ -508,7 +514,9 @@ function bms_activitypub_transition_is_withheld(array $transition): bool
     if ((string)($transition['event_type'] ?? '') === 'published' || bms_activitypub_post_has_publication_history($postId)) {
         return false;
     }
-    bms_set_post_federation_withheld($postId, true);
+    if ((string)($transition['event_type'] ?? '') !== 'updated') {
+        bms_set_post_federation_withheld($postId, true, true);
+    }
     return true;
 }
 
@@ -590,31 +598,33 @@ function bms_activitypub_send_post_as_new(int $postId): array
         throw new RuntimeException('Followers already received this Stream Post.');
     }
     $state = bms_publication_state($page);
-    $pdo = bms_db();
-    $pdo->beginTransaction();
-    try {
-        bms_set_post_federation_withheld($postId, false);
-        $recorded = bms_activitypub_record_actionable_publication_transition([
-            'event_type' => 'published',
-            'source' => 'send_as_new',
-            'post_id' => $postId,
-            'post_type' => 'stream',
-            'slug' => (string)($state['slug'] ?? ''),
-            'content_hash' => (string)($state['content_hash'] ?? ''),
-            'before' => null,
-            'after' => $state,
-        ]);
-        if (!$recorded) {
-            // It was moved to Drafts or Trash since it was read above.
-            throw new RuntimeException('Only a published Stream Post can be sent to followers.');
+    bms_activitypub_retry_after_deadlock(static function () use ($postId, $state): void {
+        $pdo = bms_db();
+        $pdo->beginTransaction();
+        try {
+            bms_set_post_federation_withheld($postId, false);
+            $recorded = bms_activitypub_record_actionable_publication_transition([
+                'event_type' => 'published',
+                'source' => 'send_as_new',
+                'post_id' => $postId,
+                'post_type' => 'stream',
+                'slug' => (string)($state['slug'] ?? ''),
+                'content_hash' => (string)($state['content_hash'] ?? ''),
+                'before' => null,
+                'after' => $state,
+            ]);
+            if (!$recorded) {
+                // It was moved to Drafts or Trash since it was read above.
+                throw new RuntimeException('Only a published Stream Post can be sent to followers.');
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
         }
-        $pdo->commit();
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $e;
-    }
+    });
     return $page;
 }
 

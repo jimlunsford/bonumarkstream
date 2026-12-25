@@ -38,12 +38,13 @@ function bms_get_flash(): array
  * next Admin page names that key, and assets/admin.js deletes the copy. The
  * key is noted with the others the same editor screen has used: its path
  * alone, and, for the Stream Post with $postId, both the one with its id and
- * the one with its file, $file, that an earlier version used.
+ * the one with its file, $file, that an earlier version used. The path can
+ * have a space in it, as in a site's folder, and no other whitespace.
  */
 function bms_note_saved_editor_copy(string $key, string $file = '', int $postId = 0): void
 {
     $key = trim($key);
-    if (session_status() !== PHP_SESSION_ACTIVE || preg_match('/^bonumark-autosave:[^\s"\'<>\\\\]{1,300}$/', $key) !== 1) {
+    if (session_status() !== PHP_SESSION_ACTIVE || preg_match('/^bonumark-autosave:(?:[^\s"\'<>\\\\]| ){1,300}$/', $key) !== 1) {
         return;
     }
     $keys = is_array($_SESSION['bms_saved_editor_copies'] ?? null) ? $_SESSION['bms_saved_editor_copies'] : [];
@@ -92,7 +93,7 @@ function bms_clear_submitted_autosave(string $file = '', int $postId = 0): void
         $names[] = ':post:' . $postId;
     }
     $named = implode('|', array_map(static fn(string $name): string => preg_quote($name, '/'), $names));
-    if (preg_match('/^(bonumark-autosave:\/[^\s:"\'<>\\\\]*)(?:' . $named . ')$/', $key, $match) !== 1 || !function_exists('bms_delete_autosave')) {
+    if (preg_match('/^(bonumark-autosave:\/(?:[^\s:"\'<>\\\\]| )*)(?:' . $named . ')$/', $key, $match) !== 1 || !function_exists('bms_delete_autosave')) {
         return;
     }
     try {

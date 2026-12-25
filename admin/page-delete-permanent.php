@@ -8,13 +8,10 @@ $empty = !empty($_POST['empty_page_trash']);
 $id = (int)($_POST['trash_id'] ?? 0);
 try {
     if ($empty) {
-        $count = bms_empty_page_trash();
-        bms_flash('Page Trash emptied. ' . $count . ' page' . ($count === 1 ? '' : 's') . ' permanently deleted.', 'success');
+        $count = bms_empty_page_trash($left);
+        bms_flash('Page Trash emptied. ' . $count . ' page' . ($count === 1 ? '' : 's') . ' permanently deleted.' . ($left > 0 ? ' ' . $left . ($left === 1 ? ' Page was' : ' Pages were') . ' no longer in Trash.' : ''), 'success');
     } else {
         $item = bms_delete_page_trash_item_permanently($id);
-        if (!$item) {
-            throw new RuntimeException('Page trash item not found.');
-        }
         bms_flash('Permanently deleted page “' . ($item['title'] ?? 'content') . '”.', 'success');
     }
 } catch (Throwable $e) {

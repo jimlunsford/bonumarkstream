@@ -328,7 +328,7 @@ function bms_normalize_navigation_item(array $item, int $position = 0): ?array
     $objectSlug = preg_replace('/[^a-z0-9_-]+/i', '-', (string)($item['object_slug'] ?? '')) ?: '';
 
     return [
-        'label' => substr($label, 0, 80),
+        'label' => bms_text_substr($label, 0, 80),
         'url' => bms_navigation_site_relative_url(bms_sanitize_navigation_url($url)),
         'target' => $target === '_blank' ? '_blank' : '_self',
         'order' => ($position + 1) * 10,
@@ -444,26 +444,66 @@ function bms_navigation_has_url(array $items, string $url): bool
 }
 
 /**
- * The slugs of the Pages of this site that $url, a menu item's address,
- * names, as the site's routes read it from a visitor's browser. A Page's
- * address is /pages/<slug>/, with or without its last slash or index.html;
- * page.php, and any address that names the page route, takes the slug from
- * its query. It counts with the site's folder or without, as a full address
- * of this site (bms_is_site_address()), in other letter case,
- * percent-encoded, and with a query or a fragment. '' stands for a slug no
- * Page can have, and [] for the address of anything else.
+ * A host as a browser asks for it: percent-decoded, in lower case, without
+ * a dot at its end, and, where PHP has intl, an internationalized name in
+ * punycode.
+ */
+function bms_navigation_host(string $host): string
+{
+    $host = rawurldecode($host);
+    if (function_exists('idn_to_ascii') && preg_match('/[^\x00-\x7F]/', $host) === 1) {
+        $host = idn_to_ascii($host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46) ?: $host;
+    }
+    return strtolower(str_ends_with($host, '.') ? substr($host, 0, -1) : $host);
+}
+
+/**
+ * Whether the full address $url is one of this site's, for the menu: 'own'
+ * when its host is the site's, in any spelling bms_navigation_host() knows,
+ * 'www' when the two differ by www. at the start, which can be another site,
+ * and '' for any other address. The scheme and the port count as in
+ * bms_is_site_address(), which compares the host letter by letter.
+ */
+function bms_navigation_site_address(string $url): string
+{
+    $site = (string)parse_url(bms_site_url(), PHP_URL_HOST);
+    $host = (string)parse_url($url, PHP_URL_HOST);
+    $names = array_map('bms_navigation_host', [$host, $site]);
+    if ($host === '' || preg_replace('/^www\./', '', $names[0]) !== preg_replace('/^www\./', '', $names[1])) {
+        return '';
+    }
+    $url = preg_replace_callback('~^(https?://(?:[^/?#]*@)?)[^/?#:]*~i', static fn(array $match): string => $match[1] . $site, $url) ?? $url;
+    return !bms_is_site_address($url) ? '' : ($names[0] === $names[1] ? 'own' : 'www');
+}
+
+/**
+ * The Pages of this site that $url, a menu item's address, names, as the
+ * site's routes read it from a visitor's browser: their slugs, and whether
+ * the address can be another site's ('elsewhere'). A Page's address is
+ * /pages/<slug>/, with or without its last slash or index.html; page.php,
+ * also with a path after it, and any address that names the page route, take
+ * the slug from the query. It counts with the site's folder or without, as a
+ * full address of this site (bms_navigation_site_address()), in other letter
+ * case, percent-encoded, and with a query or a fragment. '' stands for a
+ * slug no Page can have, and [] for the address of anything else.
+ *
+ * @return array{slugs:list<string>,elsewhere:bool}
  */
 function bms_navigation_page_slugs(string $url): array
 {
+    $none = ['slugs' => [], 'elsewhere' => false];
     // A browser leaves tabs out of an address.
     $url = str_replace("\t", '', bms_resolve_navigation_url($url));
+    $elsewhere = false;
     if (preg_match('~^https?://~i', $url) === 1) {
-        if (!bms_is_site_address($url)) {
-            return [];
+        $address = bms_navigation_site_address($url);
+        if ($address === '') {
+            return $none;
         }
+        $elsewhere = $address === 'www';
         $url = (string)preg_replace('~^https?://[^/?#]*~i', '', $url);
     } elseif (!str_starts_with($url, '/')) {
-        return [];
+        return $none;
     }
     [$path, $query] = explode('?', explode('#', $url, 2)[0], 2) + [1 => ''];
     // The browser resolves . and .. first; then the server decodes the path
@@ -480,7 +520,7 @@ function bms_navigation_page_slugs(string $url): array
     $segments = array_values(array_filter(explode('/', rawurldecode(implode('/', $segments))), static fn(string $segment): bool => $segment !== ''));
     $folder = bms_base_path() !== '' ? explode('/', trim(rawurldecode(bms_base_path()), '/')) : [];
     if (array_slice($segments, 0, count($folder)) !== $folder) {
-        return [];
+        return $none;
     }
     $segments = array_slice($segments, count($folder));
     $names = array_map('strtolower', $segments);
@@ -489,28 +529,34 @@ function bms_navigation_page_slugs(string $url): array
         $slugs[] = bms_slug_text($segments[1]);
     }
     parse_str($query, $parameters);
-    $route = $parameters['__bonumark_route'] ?? ($slugs !== [] || $names === ['page.php'] ? 'page' : '');
+    // page.php is the page route, whatever route its query names. Elsewhere
+    // the name is read as bms_dispatch_public_route() reads it.
+    $route = $parameters['__bonumark_route'] ?? ($slugs !== [] ? 'page' : '');
+    $route = ($names[0] ?? '') === 'page.php' ? 'page' : (is_string($route) ? strtolower(trim($route)) : '');
     $slug = $parameters['slug'] ?? (($names[0] ?? '') === 'stream' && count($names) === 2 ? $segments[1] : '');
     if ($route === 'page' && is_string($slug) && $slug !== '') {
         $slugs[] = bms_slug_text($slug);
     }
-    return array_values(array_unique($slugs));
+    return ['slugs' => array_values(array_unique($slugs)), 'elsewhere' => $elsewhere];
 }
 
-/** The slugs of the Pages each of $items names (bms_navigation_page_slugs()), by the item's key. */
-function bms_navigation_items_page_slugs(array $items): array
+/** What each of $items names (bms_navigation_page_slugs()), by the item's key. */
+function bms_navigation_items_named(array $items): array
 {
     return array_map(static fn(array $item): array => bms_navigation_page_slugs((string)($item['url'] ?? '')), $items);
 }
 
 /**
- * The Pages that have the slugs in $slugs, each as its title and its status,
- * by its slug: the published one where a draft has the same slug. They are
- * read in one query, and a failed read is thrown.
+ * The Pages $named, from bms_navigation_items_named(), stands for, each as
+ * its title and its status, by its slug: the published one where a draft has
+ * the same slug, and 'trash' for one that is only in Trash. The Pages of the
+ * whole menu are read in one query, and Trash in a second one, only for what
+ * asks for it: $reasons, Admin's list of the items, or a link that can be
+ * another site's. A failed read is thrown.
  */
-function bms_navigation_pages(array $slugs): array
+function bms_navigation_pages(array $named, bool $reasons = false): array
 {
-    $slugs = array_values(array_unique($slugs));
+    $slugs = array_values(array_unique(array_merge([], ...array_column($named, 'slugs'))));
     if ($slugs === []) {
         return [];
     }
@@ -523,37 +569,57 @@ function bms_navigation_pages(array $slugs): array
             $pages[$slug] = ['title' => (string)$row['title'], 'status' => (string)$row['status']];
         }
     }
+    $slugs = array_values(array_diff($reasons ? $slugs : array_merge([], ...array_column(array_filter($named, static fn(array $item): bool => $item['elsewhere']), 'slugs')), array_keys($pages)));
+    if ($slugs !== []) {
+        $statement = bms_db()->prepare('SELECT slug, title FROM ' . bms_table('trash') . " WHERE original_status IN ('page_draft', 'page_published') AND slug IN (" . implode(', ', array_fill(0, count($slugs), '?')) . ') ORDER BY deleted_at, id');
+        $statement->execute($slugs);
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $pages[strtolower((string)$row['slug'])] = ['title' => (string)$row['title'], 'status' => 'trash'];
+        }
+    }
     return $pages;
+}
+
+/**
+ * The first slug that keeps an item of the menu from visitors, or null when
+ * they see it: one of the Pages in $named, what the item names, isn't
+ * published, by $pages (bms_navigation_pages()). A link that can be another
+ * site's is kept from them only when this site has the Page.
+ */
+function bms_navigation_hiding_slug(array $named, array $pages): ?string
+{
+    foreach ($named['slugs'] as $slug) {
+        $status = $pages[$slug]['status'] ?? '';
+        if ($status !== 'published' && ($status !== '' || !$named['elsewhere'])) {
+            return $slug;
+        }
+    }
+    return null;
 }
 
 /**
  * $items as visitors see them: without each one whose Page isn't published,
  * whether it was added as a Page or typed as a link
  * (bms_navigation_page_slugs()). It is there again once the Page is
- * published. The Pages of the whole menu are read in one query. When they
- * can't be read, the page being made fails (bms_log_lookup_failure(), or,
- * on the account page, the error itself), and so does the static export:
- * neither shows a shorter menu. The notice in the page's place, and the page
- * a form is answered with, which must say what became of it, name no Page,
- * as nothing says that it is published.
+ * published. When the Pages can't be read, the page being made fails
+ * (bms_log_lookup_failure()), and so does the static export: neither shows a
+ * shorter menu. The notice in the page's place, and the page a form is
+ * answered with, which must say what became of it, name no Page, as nothing
+ * says that it is published.
  */
 function bms_navigation_items_shown(array $items): array
 {
-    $named = bms_navigation_items_page_slugs($items);
-    $pages = [];
+    $named = bms_navigation_items_named($items);
     try {
-        $pages = bms_navigation_pages(array_merge([], ...array_values($named)));
+        $pages = bms_navigation_pages($named);
     } catch (Throwable $e) {
-        if (!empty($GLOBALS['bms_public_route']['alone'])) {
-            throw $e;
-        }
         bms_log_lookup_failure('bms_navigation_pages', $e);
         if (function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering()) {
             throw $e;
         }
+        return array_values(array_filter($items, static fn(int|string $key): bool => $named[$key]['slugs'] === [], ARRAY_FILTER_USE_KEY));
     }
-    $published = array_keys(array_filter($pages, static fn(array $page): bool => $page['status'] === 'published'));
-    return array_values(array_filter($items, static fn(int|string $key): bool => array_diff($named[$key], $published) === [], ARRAY_FILTER_USE_KEY));
+    return array_values(array_filter($items, static fn(int|string $key): bool => bms_navigation_hiding_slug($named[$key], $pages) === null, ARRAY_FILTER_USE_KEY));
 }
 
 /**
@@ -563,46 +629,44 @@ function bms_navigation_items_shown(array $items): array
  */
 function bms_navigation_hidden_notes(array $items): ?array
 {
-    $named = bms_navigation_items_page_slugs($items);
-    $slugs = array_values(array_unique(array_merge([], ...array_values($named))));
-    if ($slugs === []) {
-        return array_map(static fn(array $none): string => '', $named);
-    }
+    $named = bms_navigation_items_named($items);
     try {
-        $pages = bms_navigation_pages($slugs);
-        $statement = bms_db()->prepare('SELECT slug, title FROM ' . bms_table('trash') . " WHERE original_status IN ('page_draft', 'page_published') AND slug IN (" . implode(', ', array_fill(0, count($slugs), '?')) . ') ORDER BY deleted_at, id');
-        $statement->execute($slugs);
-        $trashed = array_change_key_case(array_column($statement->fetchAll(PDO::FETCH_ASSOC), 'title', 'slug'));
+        $pages = bms_navigation_pages($named, true);
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_navigation_hidden_notes', $e);
         return null;
     }
-    $note = static function (string $slug) use ($pages, $trashed): string {
-        if (isset($pages[$slug])) {
-            return $pages[$slug]['status'] === 'published' ? ''
-                : 'The Page “' . bms_post_name_for_message($pages[$slug]) . '” is a draft. Visitors see this item again once it is published.';
+    return array_map(static function (array $item) use ($pages): string {
+        $slug = bms_navigation_hiding_slug($item, $pages);
+        if ($slug === null) {
+            return '';
         }
-        return isset($trashed[$slug])
-            ? 'The Page “' . bms_post_name_for_message(['title' => $trashed[$slug]]) . '” is in Trash. Visitors see this item again once it is restored and published.'
-            : 'No Page has this address. Change the URL to a published Page\'s, or remove the item.';
-    };
-    return array_map(static fn(array $slugs): string => (string)current(array_filter(array_map($note, $slugs))), $named);
+        if (!isset($pages[$slug])) {
+            return 'No Page has this address. Change the URL to a published Page\'s, or remove the item.';
+        }
+        return 'The Page “' . bms_post_name_for_message($pages[$slug]) . '” is ' . ($pages[$slug]['status'] === 'trash'
+            ? 'in Trash. Visitors see this item again once it is restored and published.'
+            : 'a draft. Visitors see this item again once it is published.');
+    }, $named);
 }
 
 /**
  * What Admin adds when a change to the Page that had $slug keeps its item in
- * the menu from visitors: '' when the menu has none, and when another Page
- * is published at that address, which the item then shows. $status is what
- * the Page is now: 'draft', 'trash', or, with the new slug $newSlug,
- * 'published' or 'draft'.
+ * the menu from visitors, or leaves it with an old address: '' when the menu
+ * has none, and when another Page is published at that address, which the
+ * item then shows. $status is what the Page is now: 'draft', 'trash', or,
+ * with the new slug $newSlug, 'published' or 'draft'.
  */
 function bms_navigation_page_change_note(string $slug, string $status, string $newSlug = ''): string
 {
-    if (!in_array($slug, array_merge([], ...bms_navigation_items_page_slugs(bms_navigation_items())), true)) {
+    $named = array_filter(bms_navigation_items_named(bms_navigation_items()), static fn(array $item): bool => in_array($slug, $item['slugs'], true));
+    if ($named === []) {
         return '';
     }
+    $pages = [];
     try {
-        if ((bms_navigation_pages([$slug])[$slug]['status'] ?? '') === 'published') {
+        $pages = bms_navigation_pages([['slugs' => [$slug], 'elsewhere' => true]]);
+        if (($pages[$slug]['status'] ?? '') === 'published') {
             return '';
         }
     } catch (Throwable $e) {
@@ -613,8 +677,12 @@ function bms_navigation_page_change_note(string $slug, string $status, string $n
         return 'The menu has this Page. Visitors don\'t see that item until the Page is ' . ($status === 'trash' ? 'restored and published.' : 'published again.');
     }
     $change = 'hange its URL to /' . bms_page_relative_directory($newSlug) . '/ in Settings → Navigation';
-    return 'The menu still has this Page\'s old address, /' . bms_page_relative_directory($slug) . '/. '
-        . ($status === 'published' ? 'Visitors don\'t see that item now: c' . $change . '.' : 'C' . $change . ', so visitors see that item once the Page is published.');
+    $old = 'The menu still has this Page\'s old address, /' . bms_page_relative_directory($slug) . '/. ';
+    if (array_filter($named, static fn(array $item): bool => bms_navigation_hiding_slug($item, $pages) !== null) === []) {
+        // Links with or without www., which can be another site's.
+        return $old . 'Visitors see that item, with the old address: c' . $change . ', or remove the item.';
+    }
+    return $old . ($status === 'published' ? 'Visitors don\'t see that item now: c' . $change . '.' : 'C' . $change . ', so visitors see that item once the Page is published.');
 }
 
 function bms_public_navigation_account_items(): array
@@ -835,6 +903,10 @@ function bms_navigation_item_is_active(array $item, ?string $currentPath = null)
     return $current === $itemPath;
 }
 
+/**
+ * Store $items as the menu. Throws, and the stored menu stays, when they
+ * can't be written, as when a label or a URL isn't valid UTF-8.
+ */
 function bms_save_navigation_items(array $items): void
 {
     $normalizedItems = [];
@@ -851,7 +923,13 @@ function bms_save_navigation_items(array $items): void
         $position++;
     }
 
-    bms_set_setting('primary_navigation', json_encode(bms_sort_navigation_items($normalizedItems), JSON_UNESCAPED_SLASHES));
+    $menu = json_encode(bms_sort_navigation_items($normalizedItems), JSON_UNESCAPED_SLASHES);
+    // The items as they came count too: where a label isn't valid UTF-8,
+    // cutting it writes a question mark there.
+    if ($menu === false || json_encode($items) === false) {
+        throw new RuntimeException('The menu was not saved, and stays as it was: a label or a URL in it has characters this site can\'t store. Type it again, then save.');
+    }
+    bms_set_setting('primary_navigation', $menu);
 }
 
 function bms_render_public_navigation_list(string $class = 'site-nav', string $id = 'site-primary-nav', ?string $currentPath = null, bool $includeAccountItems = true): string
@@ -890,7 +968,7 @@ function bms_navigation_prepare_page_item(array $page, string $label = ''): ?arr
     }
 
     return [
-        'label' => substr($pageLabel, 0, 80),
+        'label' => bms_text_substr($pageLabel, 0, 80),
         'url' => '/' . trim(bms_page_relative_directory($slug), '/') . '/',
         'target' => '_self',
         'source' => 'page',

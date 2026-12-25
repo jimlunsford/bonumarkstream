@@ -120,7 +120,8 @@ foreach (['draft', 'published'] as $status) {
     }
     $before = $snapshot();
     $repeat = bts_request($site, '/admin/page-restore.php', $owner, ['trash_id' => $f['id'], 'csrf_token' => $csrf]);
-    bts_expect($repeat['status'] === 404 && $snapshot() === $before, 'Repeated restoration cannot create a duplicate');
+    $said = bts_request($site, '/admin/pages.php?status=trash', $owner)['body'];
+    bts_expect($repeat['status'] === 302 && $snapshot() === $before && str_contains($said, 'This Page is no longer in Trash: it was restored or deleted for good meanwhile.'), 'Repeated restoration cannot create a duplicate, and says that the Page has left Trash');
 }
 
 foreach ([false, true] as $nested) {

@@ -140,6 +140,10 @@ function bms_password_recovery_request_reset(string $identifier): string
     return bms_password_recovery_public_message();
 }
 
+/**
+ * The reset link $token with its account, or null when it is no link that
+ * still works. Throws when that can't be read: the link may work.
+ */
 function bms_password_recovery_find_token(string $token): ?array
 {
     $token = trim($token);
@@ -155,9 +159,12 @@ function bms_password_recovery_find_token(string $token): ?array
         ]);
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
-    } catch (Throwable $e) {
-        bms_log_lookup_failure('bms_password_recovery_find_token', $e);
-        return null;
+    } catch (PDOException $e) {
+        if (bms_pending_migration_adds_what_is_missing($e)) {
+            bms_log_lookup_failure('bms_password_recovery_find_token', $e);
+            return null;
+        }
+        throw $e;
     }
 }
 

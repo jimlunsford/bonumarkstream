@@ -13,7 +13,10 @@
  * Asia/Tokyo and America/Los_Angeles. A time that names its offset reads the
  * same on both; one without is read on the site's clock. A file that names no
  * time is published at the time of the import, and a forced re-import keeps
- * each file's own time.
+ * each file's own time. A draft file dated ahead, of a Stream Post or a Page,
+ * keeps no time that is still to come: it counts as never public and is
+ * dated when it is imported. So does a draft an earlier version gave such a
+ * time, once its file is imported again (Work 77B).
  *
  * The folders System Check names. System Check names the folders Markdown
  * Folders reads, and a file placed in each of them is imported: drafts/ as a
@@ -179,6 +182,58 @@ bts_section('Markdown Folders publication dates', static function () use ($sourc
         bts_check($kept && ($again['folder-undated']['published'] ?? '') === $undated, $timezone . ' site: a forced re-import keeps each file\'s publication time');
         bts_site_stop($site);
     }
+});
+
+bts_section('Markdown Folders drafts dated ahead', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'Asia/Tokyo']);
+    $owner = bts_login($site);
+    $clock = static fn(string $format): string => (new DateTimeImmutable('now', new DateTimeZone('Asia/Tokyo')))->format($format);
+    $started = [$clock('Y-m-d'), $clock('Y-m-d H:i:s')];
+    $files = [
+        'folder-later' => ['drafts', 'date: 2031-06-01', 'today', ''],
+        'folder-later-page' => ['pages/drafts', "content_type: page\ndate: 2031-06-02\nstream_created_at: \"2031-06-02 09:00:00\"\npublished_at: \"2031-06-02T00:00:00Z\"", 'today', 'now'],
+        // Written before, for a time still to come.
+        'folder-planned' => ['drafts', "date: 2024-06-03\nstream_created_at: \"2024-06-03 10:00:00\"\npublished_at: \"2031-06-03T01:00:00Z\"", '2024-06-03', '2024-06-03 10:00:00'],
+        'folder-earlier' => ['drafts', 'date: 2024-06-04', '2024-06-04', ''],
+    ];
+    foreach ($files as $slug => [$section, $dates]) {
+        mdf_write($site, $section, $slug . '.md', "---\ntitle: " . ucwords(str_replace('-', ' ', $slug)) . "\nslug: {$slug}\nstatus: draft\n{$dates}\n---\n\nA file in {$section}.\n");
+    }
+    $expected = [];
+    foreach ($files as $slug => [, , $date, $created]) {
+        $expected[$slug] = ['draft', $slug === 'folder-earlier' ? '2024-06-03 15:00:00' : '', $date, $created];
+    }
+    $stored = static function () use ($site, $files, $clock, $started): array {
+        $posts = mdf_posts($site, array_keys($files));
+        $stored = [];
+        foreach (array_keys($files) as $slug) {
+            $row = bts_row($site, 'posts', 'slug = ?', [$slug]);
+            $created = (string)(((array)json_decode((string)($row['content_front_matter'] ?? ''), true))['stream_created_at'] ?? '');
+            $date = (string)($row['date_published'] ?? '');
+            $stored[$slug] = [$posts[$slug]['status'] ?? '(no post)', $posts[$slug]['published'] ?? '', in_array($date, [$started[0], $clock('Y-m-d')], true) ? 'today' : $date, $created >= $started[1] && $created <= $clock('Y-m-d H:i:s') ? 'now' : $created];
+        }
+        return $stored;
+    };
+    mdf_import_folders($site, $owner);
+    bts_check_same($stored(), $expected, 'The status, the publication time, the date and the creation time each draft is stored with');
+    // As an earlier version stored them.
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET published_at = '2031-06-01 00:00:00' WHERE slug IN ('folder-later', 'folder-later-page')");
+    mdf_import_folders($site, $owner, ['force_import' => '1']);
+    bts_check_same($stored(), $expected, 'Imported again over drafts that had a time still to come, they are stored');
+    // Its first save in Admin puts the file aside: it holds a date the draft
+    // doesn't. The file of any other draft is removed.
+    foreach (['folder-later' => true, 'folder-planned' => false] as $slug => $kept) {
+        $editor = '/admin/edit.php?id=' . (int)bts_row($site, 'posts', 'slug = ?', [$slug])['id'];
+        $fields = bts_form_fields(bts_request($site, $editor, $owner)['body'], 'name="body_markdown"');
+        bts_request($site, $editor, $owner, ['body_markdown' => 'Edited in Admin.', 'stream_submit_action' => 'save'] + $fields);
+        $notices = mdf_notices(bts_request($site, $editor, $owner));
+        $folder = '_bonumark_stream/content/drafts/';
+        $aside = bts_site($site)['root'] . '/' . $folder . 'set-aside/' . $slug . '.md';
+        bts_check(is_file($aside) === $kept && !is_file(bts_site($site)['root'] . '/' . $folder . $slug . '.md') && str_contains($notices, $kept
+            ? 'The Markdown file ' . $folder . $slug . '.md differed from this Stream Post only in its date, so it was kept: it is now ' . $folder . 'set-aside/' . $slug . '.md'
+            : 'Removed the Markdown file ' . $folder . $slug . '.md'), $slug . ': what its first save does with the file, and says (' . $notices . ')');
+    }
+    bts_site_stop($site);
 });
 
 /**

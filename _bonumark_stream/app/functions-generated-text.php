@@ -425,7 +425,7 @@ function bms_stream_slug_made_from(array $page): string
     foreach ($sources['texts'] as $number => $text) {
         $make = static fn(): string => bms_slugify(bms_stream_slug_base($text, '', $media));
         foreach (array_unique([$make(), bms_stream_text_made_before_65d($make)]) as $base) {
-            if (bms_stream_slug_is_made_of($slug, $base, $postId)) {
+            if (bms_stream_slug_is_made_of($slug, $base)) {
                 return $number === 0 ? 'text' : 'place';
             }
         }
@@ -444,28 +444,41 @@ function bms_stream_slug_made_from(array $page): string
 }
 
 /**
- * Whether $slug is $base as the site gives it to the post with $postId:
- * $base itself, or with the number it gets when other posts have the ones
- * before it, as in $base-2 (bms_first_free_slug()), or as Restore as Draft
- * marks it, $base-revision-<date>-<time>. A number counts only while other
- * posts have, or had, every slug before it. Without a trace of one of them,
- * nothing says who gave the number, and the slug stays as the owner's.
+ * Whether $slug is $base as the site gives it: $base itself, or with the
+ * number it gets when other posts have the ones before it, as in $base-2
+ * (bms_first_free_slug()), or as Restore as Draft marks it,
+ * $base-revision-<date>-<time>.
+ *
+ * Any number counts for an address made from the post's text or its place,
+ * whether or not another post still has, or had, the ones before it: that
+ * post can be gone without a trace, and the words are the post's own. For
+ * one made from its title, $titledPostId is the post's id, and a number
+ * counts only while other posts have, or had, every slug before it. Without
+ * a trace of one of them, nothing says who gave the number, and the slug
+ * stays as the owner's.
  */
-function bms_stream_slug_is_made_of(string $slug, string $base, int $postId): bool
+function bms_stream_slug_is_made_of(string $slug, string $base, ?int $titledPostId = null): bool
 {
     $slug = (string)preg_replace('/-revision-\d{8}-\d{6}(?:-\d+)?$/D', '', $slug);
     if ($slug === $base) {
         return true;
     }
-    if (!str_starts_with($slug, $base . '-') || preg_match('/^[1-9][0-9]{0,2}$/D', substr($slug, strlen($base) + 1), $match) !== 1 || (int)$match[0] < 2) {
+    $number = str_starts_with($slug, $base . '-') ? substr($slug, strlen($base) + 1) : '';
+    if (preg_match('/^(?:[2-9]|[1-9][0-9]+)$/D', $number) !== 1) {
+        return false;
+    }
+    if ($titledPostId === null) {
+        return true;
+    }
+    if (strlen($number) > 3) {
         return false;
     }
     $before = [$base];
-    for ($number = 2; $number < (int)$match[0]; $number++) {
-        $before[] = $base . '-' . $number;
+    for ($earlier = 2; $earlier < (int)$number; $earlier++) {
+        $before[] = $base . '-' . $earlier;
     }
     require_once __DIR__ . '/database.php';
-    return bms_stream_slugs_were_held($before, $postId);
+    return bms_stream_slugs_were_held($before, $titledPostId);
 }
 
 /**

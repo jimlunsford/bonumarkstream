@@ -27,38 +27,26 @@ function bms_record_trashed_content(array $page, string $originalStatus, string 
         : 'content/trash/' . basename($trashFilename ?: (date('Ymd-His') . '-' . $normalizedStatus . '-' . bms_database_content_filename_for_page($page)));
     $postId = (int)($page['post_id'] ?? $page['id'] ?? 0);
 
-    try {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (post_id, title, slug, original_status, original_filename, trash_filename, markdown_path, post_type, content_body, content_front_matter, content_source, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:post_id, :title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :post_type, :content_body, :content_front_matter, :content_source, :content_hash, :original_author_id, :deleted_by, NOW())');
-        $stmt->execute([
-            'post_id' => $postId > 0 ? $postId : null,
-            'title' => (string)($page['title'] ?? 'Untitled'),
-            'slug' => (string)($page['slug'] ?? bms_slugify((string)($page['title'] ?? 'untitled'))),
-            'original_status' => $normalizedStatus,
-            'original_filename' => basename($originalFilename),
-            'trash_filename' => basename($trashFilename),
-            'markdown_path' => $virtualPath,
-            'post_type' => 'stream',
-            'content_body' => $body,
-            'content_front_matter' => $frontMatterJson ?: '{}',
-            'content_source' => 'database',
-            'content_hash' => $hash,
-            'original_author_id' => $originalAuthorId,
-            'deleted_by' => bms_current_user_id(),
-        ]);
-    } catch (Throwable $e) {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (title, slug, original_status, original_filename, trash_filename, markdown_path, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :content_hash, :original_author_id, :deleted_by, NOW())');
-        $stmt->execute([
-            'title' => (string)($page['title'] ?? 'Untitled'),
-            'slug' => (string)($page['slug'] ?? bms_slugify((string)($page['title'] ?? 'untitled'))),
-            'original_status' => $normalizedStatus,
-            'original_filename' => basename($originalFilename),
-            'trash_filename' => basename($trashFilename),
-            'markdown_path' => $virtualPath,
-            'content_hash' => $hash,
-            'original_author_id' => $originalAuthorId,
-            'deleted_by' => bms_current_user_id(),
-        ]);
-    }
+    // The record keeps the post's text and its id: without them the post
+    // could not be brought back, so a record that can't hold them is an error,
+    // and the post stays where it is (bms_delete_content_file()).
+    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (post_id, title, slug, original_status, original_filename, trash_filename, markdown_path, post_type, content_body, content_front_matter, content_source, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:post_id, :title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :post_type, :content_body, :content_front_matter, :content_source, :content_hash, :original_author_id, :deleted_by, NOW())');
+    $stmt->execute([
+        'post_id' => $postId > 0 ? $postId : null,
+        'title' => (string)($page['title'] ?? 'Untitled'),
+        'slug' => (string)($page['slug'] ?? bms_slugify((string)($page['title'] ?? 'untitled'))),
+        'original_status' => $normalizedStatus,
+        'original_filename' => basename($originalFilename),
+        'trash_filename' => basename($trashFilename),
+        'markdown_path' => $virtualPath,
+        'post_type' => 'stream',
+        'content_body' => $body,
+        'content_front_matter' => $frontMatterJson ?: '{}',
+        'content_source' => 'database',
+        'content_hash' => $hash,
+        'original_author_id' => $originalAuthorId,
+        'deleted_by' => bms_current_user_id(),
+    ]);
 }
 
 function bms_trash_row_to_content_page(array $row, string $postType = 'stream'): array
@@ -264,19 +252,59 @@ function bms_restored_past_schedule_notice(array $restored): string
 }
 
 /**
+ * Thrown when a post or a Page that was to be restored or deleted for good
+ * is no longer in Trash: another Restore or Delete came first.
+ */
+final class BmsNotInTrash extends RuntimeException
+{
+}
+
+/** What a Restore or a Delete for good says that another one came before. $what is 'post' or 'Page'. */
+function bms_not_in_trash_message(string $what): string
+{
+    return 'This ' . $what . ' is no longer in Trash: it was restored or deleted for good meanwhile. Nothing was done to it here.';
+}
+
+/**
+ * The Trash record $id and its post's row, both held until the transaction
+ * ends (bms_content_transaction()). Restore and each way of deleting for
+ * good take them so. When two of these meet, the one that comes second finds
+ * the record gone: BmsNotInTrash is thrown, before anything is written. The
+ * row is [] when the record has no post, as after that was lost in an
+ * earlier version.
+ *
+ * @return array{0:array,1:array}
+ */
+function bms_hold_trash_item(int $id): array
+{
+    $record = bms_db()->prepare('SELECT * FROM ' . bms_table('trash') . " WHERE id = :id AND original_status NOT IN ('page_draft', 'page_published') FOR UPDATE");
+    $record->execute(['id' => $id]);
+    $item = $record->fetch();
+    if (!is_array($item)) {
+        throw new BmsNotInTrash(bms_not_in_trash_message('post'));
+    }
+    $post = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id FOR UPDATE');
+    $post->execute(['id' => (int)($item['post_id'] ?? 0)]);
+    return [$item, $post->fetch() ?: []];
+}
+
+/**
  * Bring a Stream Post back from Trash as it was: published, scheduled for
  * the time it was scheduled for, or a draft. A scheduled post whose time
  * passed while it was in Trash would go out at the next visit, so it comes
  * back as a draft, and scheduled_time_passed holds that time; otherwise it
  * is ''. The post is refused while another post has its slug in the status
- * it comes back in.
+ * it comes back in. Its row and its Trash record change together or not at
+ * all (bms_hold_trash_item()).
  */
 function bms_restore_trash_item(int $id): array
 {
-    $item = bms_get_trash_item($id);
-    if (!$item) {
-        throw new RuntimeException('Trash item not found.');
-    }
+    return bms_content_transaction(static fn(): array => bms_restore_held_trash_item(...bms_hold_trash_item($id)));
+}
+
+/** Bring back the Stream Post of the Trash record $item, whose row is $row, for bms_restore_trash_item(). */
+function bms_restore_held_trash_item(array $item, array $row): array
+{
     $page = bms_trash_row_to_content_page($item, 'stream');
     $originalStatus = (string)($item['original_status'] ?? 'draft');
     $status = in_array($originalStatus, ['published', 'scheduled'], true) ? $originalStatus : 'draft';
@@ -290,6 +318,9 @@ function bms_restore_trash_item(int $id): array
     $filename = basename((string)($item['original_filename'] ?: bms_database_content_filename_for_page($restored)));
     $slug = bms_slugify((string)($restored['slug'] ?? pathinfo($filename, PATHINFO_FILENAME)));
     $linkedPostId = (int)($item['post_id'] ?? 0);
+    if ($row !== [] && (string)$row['status'] !== 'trash') {
+        throw new BmsNotInTrash(bms_not_in_trash_message('post'));
+    }
     $conflict = bms_find_database_content_by_slug_status($slug, $status, 'stream');
     if ($conflict && (int)($conflict['post_id'] ?? $conflict['id'] ?? 0) !== $linkedPostId) {
         throw new RuntimeException('A ' . ($status === 'published' ? 'published stream post' : ($status === 'scheduled' ? 'scheduled stream post' : 'draft')) . ' already uses this slug. Rename or remove it first.');
@@ -299,62 +330,77 @@ function bms_restore_trash_item(int $id): array
         throw new RuntimeException(bms_stream_slug_blocker_message($holder));
     }
     if ($linkedPostId > 0) {
-        $linked = bms_db()->prepare('SELECT id, status, post_type FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
-        $linked->execute(['id' => $linkedPostId]);
-        $linkedRow = $linked->fetch();
-        if (!is_array($linkedRow) || (string)($linkedRow['status'] ?? '') !== 'trash' || (string)($linkedRow['post_type'] ?? '') !== 'stream') {
-            throw new RuntimeException('The trashed post identity is unavailable or no longer in Trash.');
+        if ((string)($row['post_type'] ?? '') !== 'stream') {
+            throw new RuntimeException('The trashed post identity is unavailable.');
         }
         $restored['post_id'] = $linkedPostId;
         $restored['id'] = $linkedPostId;
     }
     $originalAuthorId = (int)($item['original_author_id'] ?? 0);
-    $pdo = bms_db();
-    $pdo->beginTransaction();
-    try {
-        bms_sync_stream_metadata($restored, $section, $filename, $originalAuthorId > 0 ? $originalAuthorId : null);
-        $pdo->prepare('DELETE FROM ' . bms_table('trash') . ' WHERE id = :id')->execute(['id' => $id]);
-        $pdo->commit();
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $e;
-    }
+    bms_sync_stream_metadata($restored, $section, $filename, $originalAuthorId > 0 ? $originalAuthorId : null);
+    bms_db()->prepare('DELETE FROM ' . bms_table('trash') . ' WHERE id = :id')->execute(['id' => (int)$item['id']]);
     return $restored + ['filename' => $filename, 'restored_status' => $status, 'scheduled_time_passed' => $timePassed];
 }
 
-function bms_delete_trash_item_permanently(int $id): ?array
+/**
+ * Delete the Stream Post of the Trash record $id for good: its row and its
+ * tags, with the record, together or not at all, and only while it is in
+ * Trash (bms_hold_trash_item()). Returns the record. A record whose post is
+ * elsewhere, as an earlier version could leave one, goes alone, and the
+ * message says so. A file kept beside the record goes last, once the rows
+ * are gone.
+ */
+function bms_delete_trash_item_permanently(int $id): array
 {
-    $item = bms_get_trash_item($id);
-    if (!$item) {
-        return null;
+    [$item, $elsewhere] = bms_content_transaction(static function () use ($id): array {
+        [$item, $row] = bms_hold_trash_item($id);
+        $pdo = bms_db();
+        $elsewhere = $row !== [] && (string)$row['status'] !== 'trash';
+        if ($row !== [] && !$elsewhere) {
+            $postId = (int)$row['id'];
+            bms_activitypub_ensure_tombstone_before_permanent_delete($postId);
+            $pdo->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => $postId]);
+            $pdo->prepare('DELETE FROM ' . bms_table('posts') . ' WHERE id = :id')->execute(['id' => $postId]);
+        }
+        $pdo->prepare('DELETE FROM ' . bms_table('trash') . ' WHERE id = :id')->execute(['id' => $id]);
+        return [$item, $elsewhere];
+    });
+    bms_delete_trash_item_file($item);
+    if ($elsewhere) {
+        throw new BmsNotInTrash('This post is no longer in Trash, so it was not deleted. Only the copy of it left in Trash is gone.');
     }
+    return $item;
+}
+
+/** Remove the file an earlier version kept beside the Trash record $item, which is gone by now. */
+function bms_delete_trash_item_file(array $item): void
+{
     $path = bms_root_path((string)($item['markdown_path'] ?? ''));
     if (is_file($path)) {
         @unlink($path);
     }
-    $postId = (int)($item['post_id'] ?? 0);
-    if ($postId > 0) {
-        $pdo = bms_db();
-        bms_activitypub_ensure_tombstone_before_permanent_delete($postId);
-        $pdo->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => $postId]);
-        $pdo->prepare("DELETE FROM " . bms_table('posts') . " WHERE id = :id AND status = 'trash'")->execute(['id' => $postId]);
-    }
-    bms_db()->prepare('DELETE FROM ' . bms_table('trash') . ' WHERE id = :id')->execute(['id' => $id]);
-    return $item;
 }
 
-function bms_empty_trash(): int
+/**
+ * Delete for good what $delete gets one at a time: the Trash records of
+ * $items. Returns how many were deleted. $left is how many had left Trash by
+ * the time their turn came, and stay as they are.
+ */
+function bms_delete_trash_items(array $items, callable $delete, ?int &$left = null): int
 {
-    $items = bms_list_trash_items();
-    $count = 0;
+    $left = 0;
     foreach ($items as $item) {
-        $id = (int)($item['trash_id'] ?? 0);
-        if ($id > 0) {
-            bms_delete_trash_item_permanently($id);
-            $count++;
+        try {
+            $delete((int)$item['trash_id']);
+        } catch (BmsNotInTrash $e) {
+            $left++;
         }
     }
-    return $count;
+    return count($items) - $left;
+}
+
+/** Delete every Stream Post in Trash for good (bms_delete_trash_items()). */
+function bms_empty_trash(?int &$left = null): int
+{
+    return bms_delete_trash_items(bms_list_trash_items(), 'bms_delete_trash_item_permanently', $left);
 }

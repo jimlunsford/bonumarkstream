@@ -1,6 +1,6 @@
 <?php
 /**
- * A public page that can't be made: HTTP regression test (Work 76).
+ * A public page that can't be made: HTTP regression test (Works 76 and 77B).
  *
  * Every public address is opened as it is, and again while the database
  * can't be read: Home, the Stream and its pages, a post, a Page, a search,
@@ -21,7 +21,18 @@
  *
  * Any other failure answers HTTP 500 with the same notice and one line in
  * the log. The owner's sign-in outlasts a page that failed. A site whose
- * files are ahead of its migrations shows its pages as before.
+ * files are ahead of its migrations shows its pages as before, the account
+ * page and Edit Profile of someone signed in included.
+ *
+ * The account page, with each table of the site away in turn, opened by a
+ * visitor, from a mailed reset link, by a commenter, on Edit Profile, and by
+ * a browser that stays signed in: it is as it always is, or it answers the
+ * notice. So a failed read never shows the sign-in page to someone signed
+ * in, no comments to someone who wrote some, or a working link as expired.
+ * The page that answers a form or a mailed link says what became of it
+ * whichever table is away. While the stored Profile can't be read, that page
+ * has no Edit Profile form and says why, a save of Edit Profile changes
+ * nothing and says so, and so does a Profile export.
  *
  * The addresses are opened with PHP's display_errors on, which the site
  * turns off for a web request, and again under PHP-FPM behind Nginx with
@@ -76,7 +87,7 @@ const PU_ROUTES = [
 /** A site with ten Stream Posts on a page, two pages of them, a Page, a comment and a like. */
 function pu_site(string $source, array $options): string
 {
-    $site = bts_site_start($options + ['source' => $source, 'accounts' => ['reader' => 'commenter']]);
+    $site = bts_site_start($options + ['source' => $source, 'accounts' => ['reader' => 'commenter', 'walker' => 'commenter']]);
     bts_run($site, <<<'PHP'
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
         $reader = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'reader'")->fetchColumn();
@@ -403,6 +414,179 @@ function pu_check_site(string $site, string $log): void
     bts_check($changed === [], 'Once everything can be read again, every address is as it was' . ($changed === [] ? '' : ' (' . implode('; ', $changed) . ' changed)'));
 }
 
+/** The tables of the site, without their prefix. */
+function pu_tables(string $site): array
+{
+    $prefix = bts_site($site)['prefix'];
+    return array_map(static fn(string $name): string => substr($name, strlen($prefix)), bts_pdo()->query('SHOW TABLES LIKE ' . bts_pdo()->quote(str_replace('_', '\_', $prefix) . '%'))->fetchAll(PDO::FETCH_COLUMN));
+}
+
+/** What an account page says at its top, or, on the notice in its place, under the heading; '' for neither. */
+function pu_said(array $answer): string
+{
+    $text = static fn(string $html): string => trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES, 'UTF-8')));
+    if (preg_match('#<div class="account-notice[^"]*">(.*?)</div>#s', $answer['body'], $match) === 1) {
+        return $text($match[1]);
+    }
+    return preg_match('#<h1[^>]*>\s*This page could not be shown\.\s*</h1>\s*(<p.*?</p>)#s', $answer['body'], $match) === 1 ? $text($match[1]) : '';
+}
+
+/** The account page and the Profile export while each of $tables is away, on a site already served. */
+function pu_check_account(string $site, string $log, array $tables): void
+{
+    $users = '`' . bts_site($site)['prefix'] . 'users`';
+    $profiles = '`' . bts_site($site)['prefix'] . 'user_profiles`';
+    $token = str_repeat('c', 64);
+    $id = (int)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/auth.php';
+        require_once __DIR__ . '/_bonumark_stream/app/registration.php';
+        require_once __DIR__ . '/_bonumark_stream/app/password-recovery.php';
+        require_once __DIR__ . '/_bonumark_stream/app/profiles.php';
+        require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
+        $reader = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'reader'")->fetchColumn();
+        bms_profile_identity_save($reader, ['headline' => 'Harbor walker', 'about_markdown' => 'I walk the harbor.', 'location' => 'The quay', 'now_text' => 'Walking.', 'interests' => ['Boats']], ['headline']);
+        bms_password_recovery_store_token($reader, $arguments['token']);
+        bms_set_setting('primary_navigation_enabled', '1');
+        bms_save_navigation_items([['label' => 'Home', 'url' => '/'], ['label' => 'About', 'url' => '/pages/about-the-harbor/']]);
+        bts_out($reader);
+        PHP, ['token' => $token]);
+    $reader = bts_login($site, 'reader');
+    $owner = bts_login($site);
+    $remembered = bts_login($site, 'reader', BTS_OWNER_PASSWORD, ['remember' => true]);
+    // Each way to open the page: who, the address, and the cookies.
+    $visitor = [];
+    $pages = [
+        'a visitor' => ['/account.php', &$visitor],
+        'a visitor, for a new password' => ['/account.php?action=forgot', &$visitor],
+        'a mailed reset link' => ['/account.php?action=reset&token=' . $token, &$visitor],
+        'a commenter' => ['/account.php', &$reader],
+        'a commenter, on Edit Profile' => ['/account.php?section=profile', &$reader],
+        'the owner' => ['/account.php', &$owner],
+        'a browser that stays signed in' => ['/account.php', &$remembered],
+    ];
+    $open = static function (string $who) use ($site, &$pages): array {
+        [$path] = $pages[$who];
+        $jar = &$pages[$who][1];
+        if ($who === 'a browser that stays signed in') {
+            // Its session is over: the remembered device signs it in.
+            $jar = array_filter($jar, static fn(string $name): bool => $name === 'bms_remember', ARRAY_FILTER_USE_KEY);
+        }
+        return bts_request($site, $path, $jar);
+    };
+    $normal = [];
+    foreach (array_keys($pages) as $who) {
+        $normal[$who] = $open($who);
+    }
+    $holds = ['a visitor' => 'name="password"', 'a mailed reset link' => 'Reset your password', 'a commenter' => 'A comment about the harbor.', 'a commenter, on Edit Profile' => 'value="Harbor walker"', 'the owner' => 'My stream posts', 'a browser that stays signed in' => 'Signed in as @reader.'];
+    $missing = array_keys(array_filter($holds, static fn(string $text, string $who): bool => $normal[$who]['status'] !== 200 || !str_contains($normal[$who]['body'], $text), ARRAY_FILTER_USE_BOTH));
+    bts_check($missing === [], 'While everything can be read, each account page holds what it should' . ($missing === [] ? '' : ' (not for ' . implode('; ', $missing) . ')'));
+
+    // The mailed link is another account's: opening it changes that account.
+    $mailed = str_repeat('d', 64);
+    $waiting = static fn() => bts_pdo()->exec("UPDATE {$users} SET pending_email = 'walker-2@example.test', pending_email_token_hash = '" . hash('sha256', $mailed) . "', pending_email_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE username = 'walker'");
+    $post = static function (array &$jar, array $fields) use ($site): array {
+        return bts_request($site, '/account.php?section=' . ($fields['section'] ?? ''), $jar, array_diff_key($fields, ['section' => '']));
+    };
+    $none = 'No email change is waiting for confirmation.';
+    $forms = bts_form_fields($normal['a commenter']['body'], 'value="password"');
+    $refused = $wrong = $unsaid = [];
+    foreach ($tables as $table) {
+        // What an earlier form leads to is opened once the table is away.
+        // Without the settings or the posts the site opens nothing, and the
+        // page says it once it opens again.
+        $carried = $post($reader, ['csrf_token' => $forms['csrf_token'], 'action' => 'cancel_email_change']);
+        pu_without($site, $table, static function () use ($site, $table, $open, $none, $carried, &$unsaid, &$later): void {
+            $answer = $open('a commenter');
+            $later = pu_said($answer) === PU_NOTICE && in_array($table, ['posts', 'settings'], true);
+            if ($carried['status'] !== 302 || (!$later && !str_starts_with(pu_said($answer), $none)) || pu_detail($site, $answer['body']) !== []) {
+                $unsaid[] = $table . ', the page a form led to: HTTP ' . $answer['status'] . ' "' . pu_said($answer) . '"';
+            }
+        }, true);
+        $answer = $open('a commenter');
+        if (pu_said($answer) !== ($later ? $none : '')) {
+            $unsaid[] = $table . ', the page a form led to, opened again: "' . pu_said($answer) . '"';
+        }
+        pu_without($site, $table, static function () use ($site, $log, $table, &$pages, &$reader, $open, $normal, $forms, $post, $none, &$refused, &$wrong, &$unsaid): void {
+            foreach (array_keys($pages) as $who) {
+                $before = strlen(pu_log($log));
+                $answer = $open($who);
+                if ($answer['status'] === $normal[$who]['status'] && pu_text($answer['body']) === pu_text($normal[$who]['body'])) {
+                    continue;
+                }
+                $refused[$who][] = $table;
+                $why = pu_not_unavailable($site, $answer, 503, false);
+                $logged = pu_logged($log, $before);
+                if ($why !== '' || count($logged) !== 1) {
+                    $wrong[] = $who . ' without ' . $table . ': ' . ($why ?: count($logged) . ' lines logged');
+                }
+            }
+            $answer = $post($reader, ['csrf_token' => $forms['csrf_token'], 'action' => 'cancel_email_change']);
+            if ($answer['status'] === 302) {
+                $answer = $open('a commenter');
+            }
+            if (!in_array(pu_said($answer), [$none, PU_NOTICE], true) || pu_detail($site, $answer['body']) !== []) {
+                $unsaid[] = $table . ', a form: HTTP ' . $answer['status'] . ' "' . pu_said($answer) . '"';
+            }
+        }, true);
+        $waiting();
+        pu_without($site, $table, static function () use ($site, $table, $mailed, &$unsaid): void {
+            $answer = pu_open($site, '/account.php?action=confirm_email&token=' . $mailed);
+            if (!in_array(pu_said($answer), ['Email address confirmed. Your account now uses the new address.', PU_NOTICE], true) || pu_detail($site, $answer['body']) !== []) {
+                $unsaid[] = $table . ', a mailed link: HTTP ' . $answer['status'] . ' "' . pu_said($answer) . '"';
+            }
+        }, true);
+    }
+    bts_check($wrong === [], 'With each table away in turn, the account page is as it always is, or answers HTTP 503 with the notice and one line in the log' . ($wrong === [] ? '' : ' (' . substr(implode('; ', $wrong), 0, 900) . ')'));
+    $needs = ['a visitor' => ['posts', 'settings', 'users'], 'a visitor, for a new password' => ['posts', 'settings', 'users'], 'a mailed reset link' => ['password_reset_tokens', 'posts', 'settings', 'users'],
+        'a commenter' => ['comments', 'posts', 'settings', 'users'], 'a commenter, on Edit Profile' => ['posts', 'settings', 'user_profiles', 'users'], 'the owner' => ['comments', 'posts', 'settings', 'users'],
+        'a browser that stays signed in' => ['comments', 'posts', 'remember_tokens', 'settings', 'users']];
+    foreach ($refused as &$needed) {
+        sort($needed);
+    }
+    unset($needed);
+    bts_check_same(array_replace(array_fill_keys(array_keys($needs), []), $refused), $needs, 'The tables each way to open it can\'t do without');
+    bts_check($unsaid === [], 'A page that answers a form or a mailed link says what became of it, whichever table is away' . ($unsaid === [] ? '' : ' (' . substr(implode('; ', $unsaid), 0, 1200) . ')'));
+    bts_check(pu_text($open('a browser that stays signed in')['body']) === pu_text($normal['a browser that stays signed in']['body']) && pu_text($open('a commenter')['body']) === pu_text($normal['a commenter']['body']), 'Afterwards both browsers are still signed in');
+
+    // Edit Profile, opened before the stored Profile can't be read.
+    $stored = static fn(): array => [bts_pdo()->query("SELECT * FROM {$profiles} WHERE user_id = {$id}")->fetch(PDO::FETCH_ASSOC), bts_pdo()->query("SELECT display_name, bio, website, profile_visibility FROM {$users} WHERE id = {$id}")->fetch(PDO::FETCH_ASSOC)];
+    $before = $stored();
+    $form = bts_form_fields($normal['a commenter, on Edit Profile']['body'], 'name="headline"');
+    pu_without($site, 'user_profiles', static function () use ($site, $post, &$reader, $form, $open): void {
+        $answer = $post($reader, ['section' => 'profile', 'display_name' => 'Another name', 'headline' => 'Another headline'] + $form);
+        bts_check_same(pu_said($answer), 'Your Profile can\'t be read right now, so nothing was changed. Try again in a few minutes.', 'A save of Edit Profile while the stored Profile can\'t be read says');
+        bts_check($answer['status'] === 200 && !str_contains($answer['body'], 'name="headline"') && str_contains(html_entity_decode($answer['body'], ENT_QUOTES, 'UTF-8'), 'Your Profile can\'t be read right now</h2>') && pu_detail($site, $answer['body']) === [], 'Its page has no Edit Profile form, and says why (HTTP ' . $answer['status'] . ')');
+        $answer = bts_request($site, '/profile-export.php', $reader, ['csrf_token' => $form['csrf_token']]);
+        bts_check($answer['status'] === 302, 'A Profile export then leads back to Edit Profile (HTTP ' . $answer['status'] . ')');
+        $answer = $open('a commenter, on Edit Profile');
+        bts_check_same(pu_said($answer), 'Your Profile can\'t be read right now, so it was not exported. Try again in a few minutes.', 'Which says');
+        bts_check($answer['status'] === 200 && !str_contains($answer['body'], 'name="headline"') && pu_detail($site, $answer['body']) === [], 'And has no Edit Profile form either (HTTP ' . $answer['status'] . ')');
+    }, true);
+    bts_check($stored() === $before, 'Nothing of the Profile changed');
+
+    // The export with each table away.
+    $wrong = [];
+    foreach ($tables as $table) {
+        pu_without($site, $table, static function () use ($site, $table, &$reader, $form, &$wrong): void {
+            $answer = bts_request($site, '/profile-export.php', $reader, ['csrf_token' => $form['csrf_token']]);
+            $expected = match ($table) {
+                'posts', 'settings', 'users' => pu_not_unavailable($site, $answer, 503, false),
+                'user_profiles' => $answer['status'] === 302 ? '' : 'HTTP ' . $answer['status'],
+                default => $answer['status'] === 200 && str_starts_with($answer['body'], 'PK') ? '' : 'HTTP ' . $answer['status'],
+            };
+            if ($expected !== '') {
+                $wrong[] = $table . ': ' . $expected;
+            }
+        }, true);
+    }
+    // The page that says why the last one wasn't made.
+    $open('a commenter, on Edit Profile');
+    bts_check($wrong === [], 'With each table away in turn, a Profile export downloads, or answers HTTP 503 with the notice, or leads back to Edit Profile' . ($wrong === [] ? '' : ' (' . substr(implode('; ', $wrong), 0, 900) . ')'));
+    $guest = [];
+    $answer = bts_request($site, '/profile-export.php', $guest, ['csrf_token' => 'none']);
+    bts_check($answer['status'] === 302 && str_ends_with($answer['location'], '/account.php'), 'A visitor who asks for one is led to the account page (HTTP ' . $answer['status'] . ')');
+}
+
 // The cases change files the site runs, so nothing keeps them compiled.
 $errorLog = bts_temp_dir('public-unavailable') . '/php-errors.log';
 $site = pu_site($source, ['php_ini' => ['display_errors=1', 'error_reporting=-1', 'html_errors=0', 'log_errors=1', 'opcache.enable=0', 'error_log=' . $errorLog]]);
@@ -413,7 +597,7 @@ bts_section('While the database can\'t be read, every public address says so', s
 
 bts_section('The owner stays signed in', static function () use ($site): void {
     $owner = bts_login($site);
-    $remembered = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['fields' => ['remember_me' => '1']]);
+    $remembered = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);
     $open = static function (string $state, bool $unread) use ($site, &$owner, &$remembered): void {
         foreach (['/', '/stream/harbor-3/', '/account.php'] as $path) {
             $answer = bts_request($site, $path, $owner);
@@ -429,12 +613,17 @@ bts_section('The owner stays signed in', static function () use ($site): void {
     bts_check(bts_request($site, '/admin/', $remembered)['status'] === 200, 'So is a browser that stays signed in');
 });
 
+bts_section('The account page and the Profile export, with each table away in turn', static function () use ($site, $errorLog): void {
+    pu_check_account($site, $errorLog, pu_tables($site));
+});
+
 bts_section('A site whose files are ahead of its migrations shows its pages', static function () use ($site, $errorLog): void {
     // What the migrations a public page meets first added, taken away again
     // with their names in the list of the ones that have run.
     $prefix = bts_site($site)['prefix'];
     $pdo = bts_pdo();
     $normal = pu_normal($site);
+    $reader = bts_login($site, 'reader');
     $pdo->exec("RENAME TABLE `{$prefix}user_profiles` TO `{$prefix}user_profiles_away`");
     $pdo->exec("RENAME TABLE `{$prefix}throttle_hits` TO `{$prefix}throttle_hits_away`");
     $pdo->exec("ALTER TABLE `{$prefix}posts` DROP KEY stream_order, DROP KEY stream_order_all, DROP COLUMN sort_time, DROP COLUMN sort_file, DROP COLUMN sort_tie, DROP COLUMN in_sitemap, DROP COLUMN federation_withheld");
@@ -448,6 +637,10 @@ bts_section('A site whose files are ahead of its migrations shows its pages', st
             && substr_count($answer['body'], 'arbor') === substr_count($normal[$name]['body'], 'arbor');
         bts_check($kept, $path . ' shows what it did (HTTP ' . $answer['status'] . ')');
     }
+    foreach (['/account.php' => 'A comment about the harbor.', '/account.php?section=profile' => 'name="headline"'] as $path => $text) {
+        $answer = bts_request($site, $path, $reader);
+        bts_check($answer['status'] === 200 && str_contains($answer['body'], $text) && pu_said($answer) === '', 'For a commenter signed in, so does ' . $path . ' (HTTP ' . $answer['status'] . ')');
+    }
 });
 bts_site_stop($site);
 
@@ -457,7 +650,10 @@ bts_section('Under PHP-FPM behind Nginx, with display_errors locked on and outpu
     }
     $site = pu_site($source, ['address' => bts_free_address(), 'serve' => false]);
     try {
-        bts_fpm_serve($site, ['php_admin_flag[display_errors] = on', 'php_admin_value[output_buffering] = 0'], static fn(string $log) => pu_check_site($site, $log));
+        bts_fpm_serve($site, ['php_admin_flag[display_errors] = on', 'php_admin_value[output_buffering] = 0'], static function (string $log) use ($site): void {
+            pu_check_site($site, $log);
+            pu_check_account($site, $log, ['comments', 'media', 'password_reset_tokens', 'posts', 'remember_tokens', 'settings', 'user_profiles', 'users']);
+        });
     } finally {
         bts_site_stop($site);
     }

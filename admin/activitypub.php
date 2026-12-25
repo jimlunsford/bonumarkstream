@@ -77,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!bms_activitypub_retry_delivery(max(0, (int)($_POST['delivery_id'] ?? 0)))) {
                 throw new RuntimeException('The delivery is not eligible for safe retry.');
             }
-            bms_flash('The immutable delivery was queued for retry.', 'success');
+            bms_flash('The delivery was queued for retry.', 'success');
         } elseif ($action === 'cancel_delivery') {
             if (!bms_activitypub_cancel_delivery(max(0, (int)($_POST['delivery_id'] ?? 0)))) {
                 throw new RuntimeException('The delivery is not eligible for permanent cancellation.');

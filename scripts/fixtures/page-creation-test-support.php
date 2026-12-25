@@ -28,6 +28,11 @@ class BmsPageCreationTestPDO extends PDO
         $path = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
         return ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && str_ends_with($path, '/admin/page-new.php');
     }
+    /** Whether $sql looks a term up, as bms_get_or_create_term() does. */
+    public static function looksUpTerm(string $sql): bool
+    {
+        return preg_match('/^SELECT id(?:, name)? FROM /', $sql) === 1 && str_contains($sql, 'terms ');
+    }
     public static function hit(string $fault): bool
     {
         if (self::$fault !== $fault) { return false; }
@@ -63,7 +68,7 @@ class BmsPageCreationTestPDO extends PDO
     }
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
-        if (str_starts_with($query, 'SELECT id FROM ') && str_contains($query, 'terms ') && self::hit('lookup-prepare-false')) { return false; }
+        if (self::looksUpTerm($query) && self::hit('lookup-prepare-false')) { return false; }
         return parent::prepare($query, $options);
     }
 }
@@ -71,12 +76,12 @@ class BmsPageCreationTestStatement extends PDOStatement
 {
     private bool $failedFetch = false;
     protected function __construct() {}
-    public function fetchColumn(int $column = 0): mixed
+    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array
     {
-        if (str_starts_with($this->queryString, 'SELECT id FROM ') && str_contains($this->queryString, 'terms ') && BmsPageCreationTestPDO::hit('lookup-fetch-false')) {
-            $this->failedFetch = true; return false;
+        if (BmsPageCreationTestPDO::looksUpTerm($this->queryString) && BmsPageCreationTestPDO::hit('lookup-fetch-false')) {
+            $this->failedFetch = true; return [];
         }
-        return parent::fetchColumn($column);
+        return parent::fetchAll($mode, ...$args);
     }
     public function errorCode(): ?string
     {
@@ -86,7 +91,7 @@ class BmsPageCreationTestStatement extends PDOStatement
     {
         $sql = $this->queryString;
         $insert = str_starts_with($sql, 'INSERT INTO ') && str_contains($sql, 'posts ');
-        $lookup = str_starts_with($sql, 'SELECT id FROM ') && str_contains($sql, 'terms ');
+        $lookup = BmsPageCreationTestPDO::looksUpTerm($sql);
         $term = str_starts_with($sql, 'INSERT INTO ') && str_contains($sql, 'terms ') && !str_contains($sql, 'post_terms ');
         $clear = str_starts_with($sql, 'DELETE FROM ') && str_contains($sql, 'post_terms ');
         $assoc = str_starts_with($sql, 'INSERT IGNORE INTO ') && str_contains($sql, 'post_terms ');

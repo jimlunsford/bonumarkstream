@@ -850,7 +850,8 @@ function bms_account_send_email_change_confirmation(array $user, string $newEmai
 function bms_account_confirm_email_change(string $token): array
 {
     $token = trim($token);
-    if ($token === '' || strlen($token) < 32 || !bms_users_has_column('pending_email')) {
+    // Where the accounts can't be read, the lookup below fails, and says so.
+    if ($token === '' || strlen($token) < 32 || (bms_users_columns() !== [] && !bms_users_has_column('pending_email'))) {
         throw new RuntimeException('Email confirmation link is invalid or expired.');
     }
 

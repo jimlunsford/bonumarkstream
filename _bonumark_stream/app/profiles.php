@@ -35,7 +35,11 @@ function bms_public_profile_url_for_user(array $user): string
     return bms_url_path('profile');
 }
 
-
+/**
+ * Whether the visitor of this page may see the Profile of $user. A private
+ * one is its owner's and the Admin's to see. The pages of a Static Site
+ * Export are for visitors, whoever makes it.
+ */
 function bms_profile_user_is_viewable(array $user): bool
 {
     if ((string)($user['status'] ?? '') !== 'active') {
@@ -44,6 +48,10 @@ function bms_profile_user_is_viewable(array $user): bool
 
     if ((string)($user['profile_visibility'] ?? 'public') !== 'private') {
         return true;
+    }
+
+    if (function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering()) {
+        return false;
     }
 
     $current = bms_current_user();
@@ -84,22 +92,24 @@ function bms_find_public_user_by_username(string $username): ?array
     return bms_profile_user_is_viewable($user) ? $user : null;
 }
 
-
+/**
+ * What an account's avatar shows without a picture: the first letter of each
+ * of the first two words of its name, in any script. A word without a letter
+ * or a digit, such as an emoji, counts only when the name has no other.
+ */
 function bms_user_initials(array $user): string
 {
     $name = trim((string)($user['display_name'] ?? $user['username'] ?? ''));
     if ($name === '') {
         return 'B';
     }
-    $parts = preg_split('/\s+/', $name) ?: [];
-    $initials = '';
-    foreach ($parts as $part) {
-        $initials .= strtoupper(substr($part, 0, 1));
-        if (strlen($initials) >= 2) {
-            break;
+    $initials = [];
+    foreach (preg_split('/\s+/u', $name) ?: [] as $word) {
+        if (count($initials) < 2 && preg_match('/[\p{L}\p{N}]\p{M}*/u', $word, $letter) === 1) {
+            $initials[] = function_exists('mb_convert_case') ? mb_convert_case($letter[0], MB_CASE_TITLE_SIMPLE, 'UTF-8') : strtoupper($letter[0]);
         }
     }
-    return $initials !== '' ? $initials : 'B';
+    return $initials !== [] ? implode('', $initials) : bms_text_substr($name, 0, 1);
 }
 
 function bms_author_for_stream_page(array $page): array
@@ -197,7 +207,13 @@ function bms_profile_json_list(mixed $raw): array
     return is_array($decoded) ? array_values($decoded) : [];
 }
 
-function bms_profile_identity_for_user(int $userId, ?array $user = null): array
+/**
+ * The stored Profile of the account $userId, or the defaults when it never
+ * saved one. Throws when it can't be read: what is shown or saved in its
+ * place would be blank. A site whose files are ahead of its migrations may
+ * have no table for it yet, and has the Profile the account's row holds.
+ */
+function bms_stored_profile_identity(int $userId, ?array $user = null): array
 {
     $identity = bms_profile_identity_defaults();
     if ($userId < 1 || !bms_is_installed()) {
@@ -222,11 +238,10 @@ function bms_profile_identity_for_user(int $userId, ?array $user = null): array
             $identity['show_comment_count'] = (int)($row['show_comment_count'] ?? 0) === 1;
             $identity['show_member_since'] = (int)($row['show_member_since'] ?? 0) === 1;
         }
-    } catch (Throwable $e) {
-        // Upgraded installs that have not run the new migration yet should keep
-        // rendering the legacy profile instead of failing the public request.
-        // Any other failure is the page's (bms_answer_public_route()).
-        bms_public_route_keeps_failure($e);
+    } catch (PDOException $e) {
+        if (!bms_pending_migration_adds_what_is_missing($e)) {
+            throw $e;
+        }
     }
 
     if (!$identity['links'] && is_array($user)) {
@@ -234,6 +249,37 @@ function bms_profile_identity_for_user(int $userId, ?array $user = null): array
     }
 
     return $identity;
+}
+
+/**
+ * The stored Profile of the account $userId (bms_stored_profile_identity()),
+ * or what the account's own row says when it can't be read: a public page is
+ * not shown then (bms_answer_public_route()), and elsewhere the error log
+ * says why.
+ */
+function bms_profile_identity_for_user(int $userId, ?array $user = null): array
+{
+    try {
+        return bms_stored_profile_identity($userId, $user);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_profile_identity_for_user', $e);
+        return array_replace(bms_profile_identity_defaults(), is_array($user) ? ['links' => bms_profile_social_links_for_user($user)] : []);
+    }
+}
+
+/**
+ * The stored Profile of the account $user, for what is about to change or
+ * export it. Where it can't be read, that is refused, with $consequence to
+ * say what was not done: nothing blank is written over the stored Profile.
+ */
+function bms_profile_identity_to_use(array $user, string $consequence): array
+{
+    try {
+        return bms_stored_profile_identity((int)($user['id'] ?? 0), $user);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_stored_profile_identity', $e);
+        throw new RuntimeException('Your Profile can\'t be read right now, so ' . $consequence . '. Try again in a few minutes.', 0, $e);
+    }
 }
 
 /**
@@ -353,6 +399,7 @@ function bms_update_current_user_identity(
     }
 
     try {
+        $existingIdentity = bms_profile_identity_to_use($current, 'nothing was changed');
         $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET display_name = :display_name, bio = :bio, website = :website, profile_visibility = :profile_visibility, updated_at = NOW() WHERE id = :id');
         $stmt->execute([
             'display_name' => $displayName,
@@ -363,7 +410,6 @@ function bms_update_current_user_identity(
         ]);
         bms_sitemap_profile_changed();
 
-        $existingIdentity = bms_profile_identity_for_user($currentId, $current);
         bms_profile_identity_save($currentId, array_replace($existingIdentity, [
             'headline' => $headline,
             'about_markdown' => $aboutMarkdown,
@@ -375,7 +421,7 @@ function bms_update_current_user_identity(
             'show_post_count' => $showPostCount,
             'show_comment_count' => $showCommentCount,
             'show_member_since' => $showMemberSince,
-        ]), ['headline', 'about_markdown', 'location', 'now_text', 'links_json', 'interests_json', 'featured_items_json', 'profile_photos_json', 'show_post_count', 'show_comment_count', 'show_member_since']);
+        ]), ['headline', 'about_markdown', 'location', 'now_text', 'links_json', 'interests_json', 'featured_items_json', 'show_post_count', 'show_comment_count', 'show_member_since']);
 
         if (bms_normalize_role((string)($current['role'] ?? 'commenter')) === 'admin') {
             bms_set_setting('author_name', $displayName);

@@ -61,9 +61,11 @@ function bms_database_content_hash(array $page): string
  * imported from, unchanged since, is removed. Any other file, such as one
  * placed there to be imported later, is never deleted: it is moved into a
  * set-aside/ folder beside it, which Markdown Folders does not read, under
- * its own name, or with -2, -3 and so on when that name is taken. Returns
- * the notice that tells the owner what happened to the file, or null when
- * there was none.
+ * its own name, or with -2, -3 and so on when that name is taken. So is the
+ * file of a draft whose time was still to come when it was imported, which
+ * the draft doesn't keep (bms_import_draft_dates()): the notice says that
+ * only the date differs. Returns the notice that tells the owner what
+ * happened to the file, or null when there was none.
  *
  * @return array{message:string,type:string}|null
  */
@@ -74,11 +76,16 @@ function bms_markdown_folder_file_after_save(array $original, string $noun): ?ar
         return null;
     }
     $label = bms_site_path_label($path);
+    $same = false;
+    $differs = '';
     try {
         $file = bms_parse_markdown_file($path);
-        $same = $file['encoding_problem'] === '' && hash_equals((string)($original['content_hash'] ?? ''), bms_database_content_hash($file));
+        $holds = static fn(array $page): bool => $file['encoding_problem'] === '' && hash_equals((string)($original['content_hash'] ?? ''), bms_database_content_hash($page));
+        $same = $holds($file);
+        $dates = array_intersect_key((array)($original['front_matter'] ?? []), ['date' => true, 'stream_created_at' => true]);
+        $differs = !$same && $holds(array_replace($file, $dates, ['front_matter' => array_replace($file['front_matter'], $dates)])) ? ' only in its date' : '';
     } catch (Throwable $e) {
-        $same = false;
+        // A file that can't be read is kept, as one that differs.
     }
     if ($same) {
         if (@unlink($path)) {
@@ -93,9 +100,9 @@ function bms_markdown_folder_file_after_save(array $original, string $noun): ?ar
         $target = $folder . '/' . $name . '-' . $number . '.md';
     }
     if ((is_dir($folder) || @mkdir($folder, 0755, true)) && @rename($path, $target)) {
-        return ['message' => 'The Markdown file ' . $label . ' differed from this ' . $noun . ', so it was kept: it is now ' . bms_site_path_label($target) . ', where Markdown Folders does not import it. To import it, move it back and select Force re-import.', 'type' => 'warning'];
+        return ['message' => 'The Markdown file ' . $label . ' differed from this ' . $noun . $differs . ', so it was kept: it is now ' . bms_site_path_label($target) . ', where Markdown Folders does not import it. To import it, move it back and select Force re-import.', 'type' => 'warning'];
     }
-    return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
+    return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . $differs . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
 }
 
 /**
@@ -388,7 +395,8 @@ function bms_import_markdown_slug_holder(array $page, string $section, string $f
  *
  * Each file keeps its own publication time, stored in UTC, read as an
  * uploaded Markdown file is with "Preserve imported dates": see
- * bms_import_markdown_published_instant(). A file that names no time is
+ * bms_import_markdown_published_instant(). A draft keeps no time that is
+ * still to come (bms_import_draft_dates()). A file that names no time is
  * published at the time of the import, as before. $report['times_approximate']
  * names each file whose time could not be stored exactly on this site,
  * $report['refused'] each file left out with the reason, and
@@ -418,7 +426,13 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
             // The date is stored as an uploaded file's is: a date with a
             // time, such as 2024-03-10T08:30:00-05:00, by its day.
             $page['date'] = bms_import_normalize_date((string)($page['date'] ?? ''));
-            $files[] = ['section' => $section, 'page' => $page, 'published_at' => bms_import_markdown_published_instant($page)];
+            $publishedAt = bms_import_markdown_published_instant($page);
+            if ($publishedAt > gmdate('Y-m-d H:i:s') && bms_content_status_for_section($section) === 'draft') {
+                ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt] = bms_import_draft_dates($page['date'], (string)($page['stream_created_at'] ?? ''), $publishedAt);
+                $dates = ['date' => $date, 'stream_created_at' => $createdAt];
+                $page = array_replace($page, $dates, ['front_matter' => array_replace($page['front_matter'], $dates)]);
+            }
+            $files[] = ['section' => $section, 'page' => $page, 'published_at' => $publishedAt];
         }
     }
     // Let this site read the files' publication times as UTC first; see
@@ -447,6 +461,10 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
                 if (!$storage['exact']) {
                     $approximate[] = $section . '/' . $filename;
                 }
+            } elseif ($postId > 0) {
+                // A draft an earlier version gave a time that is still to come.
+                bms_db()->prepare('UPDATE ' . bms_table('posts') . " SET published_at = NULL WHERE id = ? AND status = 'draft' AND published_at > UTC_TIMESTAMP()")->execute([$postId]);
+                bms_stream_sort_key_refresh($postId);
             }
             $count++;
         }

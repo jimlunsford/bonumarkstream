@@ -1,7 +1,7 @@
 <?php
 /**
  * Two changes to one post at the same moment: HTTP regression test
- * (Work 76).
+ * (Works 76 and 77B).
  *
  * The owner uses two browsers, and one post gets two changes at once. Each
  * of Publish, Move to Drafts, Move to Trash, both quick edits and the full
@@ -25,15 +25,24 @@
  * gives the row to the one that has waited longer, so each case runs the
  * same way every time, with no timing. Each pair runs in both orders.
  *
+ * Restore, Delete for good, the bulk delete and Empty Trash hold a post's
+ * Trash record and its row in the same way, and so do a Page's: the one that
+ * comes second does nothing, says that the post is no longer in Trash, and
+ * counts only what it deleted. The post the first one restored stays, with
+ * its tags. A page left open shows the same once the post has left Trash. A
+ * file kept beside a Trash record goes only once the rows are gone.
+ *
  * A post's revision, its row and its tags are also stored together or not
  * at all: where the database refuses the tags, Publish and Move to Drafts
  * say they failed, the post is as it was, no revision is left, and
  * ActivityPub announces nothing. What is announced is stored by then:
  * another connection sees it. Where the database doesn't confirm a change,
- * the message says so.
+ * the message says so. Where it refuses the Trash record, a move to Trash
+ * fails and the post stays where it was.
  *
  * And a new post whose category another save adds at the same moment, as on a
- * new site with two first posts, is posted, with that category.
+ * new site with two first posts, is posted, with that category. Where that
+ * save adds another category with the same slug, the post has its own.
  *
  * BMS_POSTS_CHANGED_TOGETHER_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -177,10 +186,10 @@ function pt_answer(string $site, $socket, array &$jar): array
     return ['status' => (int)($status[1] ?? 0), 'message' => html_entity_decode($flash[2] ?? '', ENT_QUOTES, 'UTF-8'), 'ok' => ($flash[1] ?? '') === 'success'];
 }
 
-/** Wait until $waiting connections of the site wait for its table $name; false when that takes 20 seconds. */
-function pt_wait_for(string $site, int $waiting, string $name = 'posts'): bool
+/** Wait until $waiting connections of the site wait for a row of its tables $names; false when that takes 20 seconds. */
+function pt_wait_for(string $site, int $waiting, string ...$names): bool
 {
-    $table = trim(pt_table($site, $name), '`');
+    $tables = implode('|', array_map(static fn(string $name): string => preg_quote(trim(pt_table($site, $name), '`'), '/'), $names ?: ['posts']));
     $own = (int)bts_pdo()->query('SELECT CONNECTION_ID()')->fetchColumn();
     $seen = [];
     $until = microtime(true) + 20;
@@ -188,7 +197,7 @@ function pt_wait_for(string $site, int $waiting, string $name = 'posts'): bool
         $now = [];
         foreach (bts_pdo()->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC) as $process) {
             $info = (string)($process['Info'] ?? '');
-            if ((int)$process['Id'] !== $own && str_contains($info, $table) && preg_match('/^\s*(?:UPDATE|DELETE|INSERT)\b|FOR UPDATE\s*$/i', $info) === 1) {
+            if ((int)$process['Id'] !== $own && preg_match('/\b(?:' . $tables . ')\b/', $info) === 1 && preg_match('/^\s*(?:UPDATE|DELETE|INSERT)\b|FOR UPDATE\s*$/i', $info) === 1) {
                 // The same statement, seen three times in a row, is waiting.
                 $key = $process['Id'] . ' ' . $info;
                 $now[$key] = ($seen[$key] ?? 0) + 1;
@@ -337,6 +346,184 @@ bts_section('A Page edited and moved to Trash', static function () use ($site, &
     bts_check_same(pt_state($site, $page)['trash'], [PT_NEW], 'The text of the Page\'s Trash record');
 });
 
+const PT_LEFT = 'This post is no longer in Trash: it was restored or deleted for good meanwhile. Nothing was done to it here.';
+const PT_LEFT_PAGE = 'This Page is no longer in Trash: it was restored or deleted for good meanwhile. Nothing was done to it here.';
+
+/** Empty Trash of posts and Pages, so that a section's counts are its own. */
+function pt_empty_trash(string $site): void
+{
+    bts_pdo()->exec('DELETE FROM ' . pt_table($site, 'posts') . " WHERE status = 'trash'");
+    bts_pdo()->exec('DELETE FROM ' . pt_table($site, 'trash'));
+}
+
+/** A new published Stream Post with a tag, as an import stores it, or Page, moved to Trash: its id and its Trash record's. */
+function pt_trashed(string $site, array &$jar, string $type = 'stream'): array
+{
+    $post = pt_post($site, 'published', $type);
+    if ($type === 'stream') {
+        bts_run($site, <<<'PHP'
+            $page = bms_find_database_content_by_id((int)$arguments['id'], ['published']);
+            $page['tags'] = $page['front_matter']['tags'] = ['harbor'];
+            bms_upsert_database_content($page, 'published', (string)$page['filename'], null);
+            bts_out(true);
+            PHP, ['id' => $post]);
+    }
+    [$path, $form] = pt_form($site, $jar, $type === 'stream' ? 'trash' : 'page-trash', $post);
+    $answer = pt_answer($site, pt_send($site, $path, $jar, $form), $jar);
+    $record = (int)(bts_row($site, 'trash', 'post_id = ?', [$post])['id'] ?? 0);
+    bts_expect($answer['ok'] && $record > 0, 'A ' . ($type === 'stream' ? 'post' : 'Page') . ' is in Trash');
+    return [$post, $record];
+}
+
+/** The path and the form of one of Trash's actions on the records $records. */
+function pt_trash_form(string $site, array &$jar, string $kind, array $records): array
+{
+    $form = ['csrf_token' => bts_token(bts_request($site, '/admin/content.php', $jar)['body'])];
+    return match ($kind) {
+        'restore' => ['/admin/restore.php', $form + ['trash_id' => (string)$records[0]]],
+        'delete' => ['/admin/delete-permanent.php', $form + ['trash_id' => (string)$records[0]]],
+        'empty' => ['/admin/delete-permanent.php', $form + ['empty_trash' => '1']],
+        'bulk-delete' => ['/admin/content.php?status=trash', $form + ['bulk_action' => 'delete_permanent', 'selected' => array_map(static fn(int $record): string => 'trash|' . $record, $records)]],
+        'page-restore' => ['/admin/page-restore.php', $form + ['trash_id' => (string)$records[0]]],
+        'page-delete' => ['/admin/page-delete-permanent.php', $form + ['trash_id' => (string)$records[0]]],
+        'page-empty' => ['/admin/page-delete-permanent.php', $form + ['empty_page_trash' => '1']],
+    };
+}
+
+/** pt_meet() for two of Trash's actions: both are sent while the first record of $records and its post's row are held. */
+function pt_meet_in_trash(string $site, array &$browsers, int $postId, array $records, string $first, string $second): array
+{
+    $forms = [pt_trash_form($site, $browsers[0], $first, $records), pt_trash_form($site, $browsers[1], $second, $records)];
+    $pdo = bts_pdo();
+    $pdo->beginTransaction();
+    try {
+        foreach (['trash' => $records[0], 'posts' => $postId] as $table => $id) {
+            $pdo->query('SELECT id FROM ' . pt_table($site, $table) . ' WHERE id = ' . (int)$id . ' FOR UPDATE')->fetchAll();
+        }
+        $sockets = [];
+        foreach ($forms as $index => [$path, $form]) {
+            $sockets[$index] = pt_send($site, $path, $browsers[$index], $form);
+            bts_expect(pt_wait_for($site, $index + 1, 'trash', 'posts'), ($index === 0 ? $first : $second) . ' waits for the post');
+        }
+    } finally {
+        $pdo->commit();
+    }
+    return [pt_answer($site, $sockets[0], $browsers[0]), pt_answer($site, $sockets[1], $browsers[1])];
+}
+
+/** How many of the tag of pt_trashed() the post has. */
+function pt_tagged(string $site, int $postId): int
+{
+    return (int)bts_pdo()->query('SELECT COUNT(*) FROM ' . pt_table($site, 'post_terms') . ' pt INNER JOIN ' . pt_table($site, 'terms') . " t ON t.id = pt.term_id WHERE t.term_type = 'tag' AND t.name = 'harbor' AND pt.post_id = " . $postId)->fetchColumn();
+}
+
+bts_section('Restore and Delete for good', static function () use ($site, &$browsers): void {
+    $live = ['status' => 'published', 'text' => PT_OLD, 'trash' => [], 'public' => true];
+    $gone = ['status' => 'none', 'trash' => [], 'public' => false];
+    [$post, $record] = pt_trashed($site, $browsers[0]);
+    pt_check('Restore first', pt_meet_in_trash($site, $browsers, $post, [$record], 'restore', 'delete'), [[true, 'Restored “'], [false, PT_LEFT]], pt_state($site, $post), $live);
+    bts_check_same(pt_tagged($site, $post), 1, 'Restore first: how many of its tag the post has');
+    [$post, $record] = pt_trashed($site, $browsers[0]);
+    pt_check('Delete for good first', pt_meet_in_trash($site, $browsers, $post, [$record], 'delete', 'restore'), [[true, 'Permanently deleted “'], [false, PT_LEFT]], pt_state($site, $post), $gone);
+    [$post, $record] = pt_trashed($site, $browsers[0]);
+    pt_check('Delete for good twice', pt_meet_in_trash($site, $browsers, $post, [$record], 'delete', 'delete'), [[true, 'Permanently deleted “'], [false, PT_LEFT]], pt_state($site, $post), $gone);
+
+    // From a page opened before: what it lists has left Trash since.
+    [$post, $record] = pt_trashed($site, $browsers[0]);
+    $forms = ['delete' => pt_trash_form($site, $browsers[1], 'delete', [$record]), 'restore' => pt_trash_form($site, $browsers[1], 'restore', [$record])];
+    [$path, $form] = pt_trash_form($site, $browsers[0], 'restore', [$record]);
+    bts_expect(pt_answer($site, pt_send($site, $path, $browsers[0], $form), $browsers[0])['ok'], 'The post is restored');
+    foreach ($forms as $kind => [$path, $form]) {
+        $answer = pt_answer($site, pt_send($site, $path, $browsers[1], $form), $browsers[1]);
+        bts_check($answer['status'] === 302 && !$answer['ok'] && $answer['message'] === PT_LEFT, 'Restored before that, ' . $kind . ' says "' . $answer['message'] . '" (HTTP ' . $answer['status'] . ')');
+    }
+    bts_check_same(array_intersect_key(pt_state($site, $post), $live), $live, 'The post then');
+});
+
+bts_section('Restore, and a bulk delete or Empty Trash', static function () use ($site, &$browsers): void {
+    pt_empty_trash($site);
+    foreach (['bulk-delete' => ['Bulk action complete. 1 post permanently deleted. 1 selected item could not be changed. ' . PT_LEFT, 'Nothing changed. 2 selected items could not be changed. The first reason: ' . PT_LEFT],
+        'empty' => ['Trash emptied. 1 item permanently deleted. 1 post was no longer in Trash.', 'Trash emptied. 0 items permanently deleted. 2 posts were no longer in Trash.']] as $kind => [$one, $none]) {
+        [$post, $record] = pt_trashed($site, $browsers[0]);
+        [$other, $otherRecord] = pt_trashed($site, $browsers[0]);
+        $answers = pt_meet_in_trash($site, $browsers, $post, [$record, $otherRecord], 'restore', $kind);
+        bts_check($answers[0]['ok'], 'Restore first: it says "' . $answers[0]['message'] . '"');
+        bts_check_same($answers[1]['message'], $one, 'Restore first: ' . $kind . ' of that post and another says');
+        bts_check_same([pt_state($site, $post)['status'], pt_state($site, $post)['public'], pt_tagged($site, $post), pt_state($site, $other)['status']], ['published', true, 1, 'none'], 'The post, whether visitors can open it, its tag, and the other post');
+
+        // Two at once: each post is counted once.
+        [$post, $record] = pt_trashed($site, $browsers[0]);
+        [$other, $otherRecord] = pt_trashed($site, $browsers[0]);
+        $answers = pt_meet_in_trash($site, $browsers, $post, [$record, $otherRecord], $kind, $kind);
+        $counts = array_map(static fn(array $answer): int => preg_match('/(\d+) (?:items?|posts?) permanently deleted/', $answer['message'], $match) === 1 ? (int)$match[1] : 0, $answers);
+        bts_check_same([array_sum($counts), pt_state($site, $post)['status'], pt_state($site, $other)['status']], [2, 'none', 'none'], 'Two of ' . $kind . ' at once: how many posts the two say they deleted ("' . $answers[0]['message'] . '", "' . $answers[1]['message'] . '"), and the posts');
+    }
+});
+
+bts_section('A Page in Trash', static function () use ($site, &$browsers): void {
+    pt_empty_trash($site);
+    $where = static fn(int $page): array => [(string)(bts_row($site, 'posts', 'id = ?', [$page])['status'] ?? 'none'), pt_state($site, $page)['trash']];
+    [$page, $record] = pt_trashed($site, $browsers[0], 'page');
+    $answers = pt_meet_in_trash($site, $browsers, $page, [$record], 'page-restore', 'page-delete');
+    bts_check_same([$answers[0]['ok'], $answers[1]['ok'], $answers[1]['message'], $where($page)], [true, false, PT_LEFT_PAGE, ['published', []]], 'Restore first, then Delete for good: whether each says that it worked, what the second says, and the Page');
+    [$page, $record] = pt_trashed($site, $browsers[0], 'page');
+    $answers = pt_meet_in_trash($site, $browsers, $page, [$record], 'page-delete', 'page-restore');
+    bts_check_same([$answers[0]['ok'], $answers[1]['ok'], $answers[1]['message'], $where($page)], [true, false, PT_LEFT_PAGE, ['none', []]], 'Delete for good first, then Restore');
+    [$page, $record] = pt_trashed($site, $browsers[0], 'page');
+    [$other] = pt_trashed($site, $browsers[0], 'page');
+    $answers = pt_meet_in_trash($site, $browsers, $page, [$record], 'page-restore', 'page-empty');
+    bts_check_same([$answers[1]['message'], $where($page), $where($other)], ['Page Trash emptied. 1 page permanently deleted. 1 Page was no longer in Trash.', ['published', []], ['none', []]], 'Restore first, then Empty Trash, with another Page there: what it says, and the Pages');
+});
+
+bts_section('What is left beside a Trash record, and in Trash', static function () use ($site, &$browsers): void {
+    $terms = trim(pt_table($site, 'post_terms'), '`');
+    [$post, $record] = pt_trashed($site, $browsers[0]);
+    $file = bts_site($site)['root'] . '/_bonumark_stream/' . bts_row($site, 'trash', 'id = ?', [$record])['markdown_path'];
+    @mkdir(dirname($file), 0700, true);
+    file_put_contents($file, 'Kept by an earlier version.');
+    [$path, $form] = pt_trash_form($site, $browsers[0], 'delete', [$record]);
+    bts_pdo()->exec("RENAME TABLE `{$terms}` TO `{$terms}_away`");
+    try {
+        $answer = pt_answer($site, pt_send($site, $path, $browsers[0], $form), $browsers[0]);
+    } finally {
+        bts_pdo()->exec("RENAME TABLE `{$terms}_away` TO `{$terms}`");
+    }
+    clearstatcache();
+    bts_check(!$answer['ok'] && is_file($file) && pt_state($site, $post)['trash'] === [PT_OLD], 'Where the database refuses the delete, the post stays in Trash with the file beside it ("' . $answer['message'] . '")');
+    $answer = pt_answer($site, pt_send($site, $path, $browsers[0], $form), $browsers[0]);
+    clearstatcache();
+    bts_check($answer['ok'] && !is_file($file) && pt_state($site, $post)['status'] === 'none', 'Sent again, it deletes the post, and then the file ("' . $answer['message'] . '")');
+
+    // A record an earlier version left in Trash, of a post that is out.
+    [$post, $record] = pt_trashed($site, $browsers[0]);
+    [$path, $form] = pt_trash_form($site, $browsers[0], 'delete', [$record]);
+    bts_pdo()->exec('UPDATE ' . pt_table($site, 'posts') . " SET status = 'published', slug = 'out-again-{$post}' WHERE id = {$post}");
+    $answer = pt_answer($site, pt_send($site, $path, $browsers[0], $form), $browsers[0]);
+    $state = pt_state($site, $post);
+    bts_check_same([$answer['message'], $state['status'], $state['public'], $state['trash'], pt_tagged($site, $post)], ['This post is no longer in Trash, so it was not deleted. Only the copy of it left in Trash is gone.', 'published', true, [], 1], 'A copy left in Trash of a post that is out, deleted for good: what Admin says, and the post');
+});
+
+bts_section('Where the database refuses the Trash record, the post stays where it was', static function () use ($site, &$browsers): void {
+    $trash = pt_table($site, 'trash');
+    foreach (['published' => ['trash', 'stream-trash'], 'draft' => ['trash']] as $status => $kinds) {
+        foreach ($kinds as $kind) {
+            $post = pt_post($site, $status);
+            $before = bts_row($site, 'posts', 'id = ?', [$post]);
+            [$path, $form] = pt_form($site, $browsers[0], $kind, $post);
+            bts_pdo()->exec("ALTER TABLE {$trash} CHANGE content_body content_body_away LONGTEXT NULL");
+            try {
+                $answer = pt_answer($site, pt_send($site, $path, $browsers[0], $form), $browsers[0]);
+            } finally {
+                bts_pdo()->exec("ALTER TABLE {$trash} CHANGE content_body_away content_body LONGTEXT NULL");
+            }
+            bts_check(!$answer['ok'] && str_contains($answer['message'], 'rash') && str_contains($answer['message'], 'Please try again.'), 'Moving a ' . $status . ' post to Trash (' . $kind . ') says "' . $answer['message'] . '"');
+            bts_check(bts_row($site, 'posts', 'id = ?', [$post]) === $before && (int)bts_pdo()->query("SELECT COUNT(*) FROM {$trash} WHERE slug = " . bts_pdo()->quote($before['slug']))->fetchColumn() === 0, 'The post is as it was, to the letter, and Trash has no record of it');
+            $answer = pt_answer($site, pt_send($site, $path, $browsers[0], $form), $browsers[0]);
+            bts_check($answer['ok'] && pt_state($site, $post)['trash'] === [PT_OLD], 'Sent again once it takes the record, it works: "' . $answer['message'] . '"');
+        }
+    }
+});
+
 bts_section('Where the database refuses the tags, nothing changed, and the answer says so', static function () use ($site, &$browsers): void {
     $terms = trim(pt_table($site, 'post_terms'), '`');
     foreach (['publish' => ['draft', 'Publish failed. Please try again.', 'published', 'is live'], 'drafts' => ['published', 'Move to drafts failed. Please try again.', 'draft', 'back to drafts']] as $kind => [$status, $failed, $after, $done]) {
@@ -358,32 +545,37 @@ bts_section('Where the database refuses the tags, nothing changed, and the answe
     }
 });
 
-bts_section('A new post whose category another save adds at the same moment', static function () use ($site, &$browsers): void {
+/** Post in the composer while another save, not stored yet, adds the category $theirs with the slug of the post's own, Stream. */
+$meets = static function (string $theirs) use ($site, &$browsers): void {
     // As on a new site: no post has brought the composer's category yet.
     $terms = pt_table($site, 'terms');
+    $slug = $theirs === 'Stream' ? 'first-of-two' : 'second-of-two';
     bts_pdo()->exec("DELETE FROM {$terms} WHERE term_type = 'category' AND slug = 'stream'");
     $composer = bts_request($site, '/admin/stream-composer.php', $browsers[0])['body'];
     bts_expect(preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer, $key) === 1, 'The composer is open');
-    $form = ['csrf_token' => bts_token($composer), 'composer_request_key' => html_entity_decode($key[1], ENT_QUOTES, 'UTF-8'), 'stream_body' => PT_OLD, 'stream_slug' => 'first-of-two', 'stream_submit_action' => 'publish'];
+    $form = ['csrf_token' => bts_token($composer), 'composer_request_key' => html_entity_decode($key[1], ENT_QUOTES, 'UTF-8'), 'stream_body' => PT_OLD, 'stream_slug' => $slug, 'stream_submit_action' => 'publish'];
     $pdo = bts_pdo();
     $pdo->beginTransaction();
     try {
-        $pdo->exec("INSERT INTO {$terms} (term_type, name, slug, created_at, updated_at) VALUES ('category', 'Stream', 'stream', NOW(), NOW())");
+        $pdo->prepare("INSERT INTO {$terms} (term_type, name, slug, created_at, updated_at) VALUES ('category', ?, 'stream', NOW(), NOW())")->execute([$theirs]);
         $category = (int)$pdo->lastInsertId();
         $socket = pt_send($site, '/admin/quick-post.php', $browsers[0], $form);
-        bts_expect(pt_wait_for($site, 1, 'terms'), 'The new post waits for the category the other save adds');
+        bts_expect(pt_wait_for($site, 1, 'terms'), 'The new post waits for the category the other save adds, ' . $theirs);
     } finally {
         $pdo->commit();
     }
     $answer = pt_answer($site, $socket, $browsers[0]);
     bts_check($answer['ok'], 'The composer says "' . $answer['message'] . '"');
-    $post = bts_row($site, 'posts', 'slug = ?', ['first-of-two']);
+    $post = bts_row($site, 'posts', 'slug = ?', [$slug]);
     bts_check(($post['status'] ?? '') === 'published' && trim((string)$post['content_body']) === PT_OLD, 'The post is published');
-    $has = $pdo->prepare('SELECT term_id FROM ' . pt_table($site, 'post_terms') . ' WHERE post_id = ? AND is_primary = 1');
+    $has = $pdo->prepare("SELECT t.id, t.name, t.slug FROM {$terms} t INNER JOIN " . pt_table($site, 'post_terms') . ' pt ON pt.term_id = t.id WHERE pt.post_id = ? AND pt.is_primary = 1');
     $has->execute([(int)($post['id'] ?? 0)]);
-    bts_check_same(array_map('intval', $has->fetchAll(PDO::FETCH_COLUMN)), [$category], 'Its category is the one the other save added');
-    bts_check_same((int)$pdo->query("SELECT COUNT(*) FROM {$terms} WHERE term_type = 'category' AND slug = 'stream'")->fetchColumn(), 1, 'How many of that category there are');
-});
+    $its = $has->fetchAll(PDO::FETCH_NUM);
+    bts_check_same(array_map(static fn(array $term): array => [(int)$term[0] === $category, $term[1], $term[2]], $its), [$theirs === 'Stream' ? [true, 'Stream', 'stream'] : [false, 'Stream', 'stream-2']], 'Whether its category is the one the other save added, its name and its slug');
+    bts_check_same($pdo->query("SELECT name FROM {$terms} WHERE term_type = 'category' AND slug LIKE 'stream%' ORDER BY slug")->fetchAll(PDO::FETCH_COLUMN), $theirs === 'Stream' ? ['Stream'] : [$theirs, 'Stream'], 'The categories there are');
+};
+bts_section('A new post whose category another save adds at the same moment', static fn() => $meets('Stream'));
+bts_section('A new post whose category\'s slug another save takes for another name', static fn() => $meets('Stream?'));
 
 bts_section('What is announced is stored by then', static function () use ($site): void {
     $posts = [pt_post($site, 'draft'), pt_post($site, 'draft')];

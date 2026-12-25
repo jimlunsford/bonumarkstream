@@ -72,8 +72,10 @@ function bms_handle_account_route(): void
     $carried = $_SESSION['bms_account_notice'] ?? null;
     unset($_SESSION['bms_account_notice']);
     if (is_array($carried) && (string)($carried['message'] ?? '') !== '') {
+        // What became of a form, said on the page the form led to.
         $notice = (string)$carried['message'];
         $noticeType = (string)($carried['type'] ?? 'info');
+        bms_public_route_answers($notice);
     }
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && bms_request_text($_GET, 'action') === 'confirm_email') {
@@ -113,6 +115,7 @@ function bms_handle_account_route(): void
         if (!$resetTokenValid) {
             $notice = 'Password reset link is invalid or expired.';
             $noticeType = 'error';
+            bms_public_route_answers($notice);
         }
     }
 
@@ -255,28 +258,46 @@ function bms_handle_account_route(): void
             if ($postedAction === 'reset_password') {
                 $accountAction = 'reset';
                 $resetToken = bms_request_text($_POST, 'token');
-                $resetTokenValid = bms_password_recovery_token_is_valid($resetToken);
+                try {
+                    $resetTokenValid = bms_password_recovery_token_is_valid($resetToken);
+                } catch (Throwable $unread) {
+                    // Whether the link still works can't be read: the form
+                    // stays, to be sent again.
+                    $resetTokenValid = true;
+                }
             }
         }
     }
 
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' || in_array(bms_request_text($_GET, 'action'), ['confirm_email', 'verify'], true)) {
+        bms_public_route_answers($notice);
+    }
     $user = bms_is_logged_in() ? bms_current_user() : null;
     $canViewAdmin = $user && bms_current_user_can('view_admin');
     $pendingEmail = $user ? bms_account_pending_email($user) : '';
-    $accountDashboard = $user ? bms_account_dashboard_data($user) : [];
-    $profileIdentity = $user ? bms_profile_identity_for_user((int)$user['id'], $user) : bms_profile_identity_defaults();
-    $profileFeaturedOptions = $user ? bms_profile_featured_content_options() : ['stream' => [], 'page' => []];
-    // A page that says what became of a form or a mailed link is shown
-    // whatever its menu can't read.
-    if (is_array($GLOBALS['bms_public_route'] ?? null)) {
-        $GLOBALS['bms_public_route']['alone'] = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && $notice === '';
+    // Edit Profile shows the stored Profile, and the account page the counts
+    // and the lists: each reads only what it shows.
+    $editing = $user && $accountSection === 'profile';
+    $accountDashboard = $user && !$editing ? bms_account_dashboard_data($user) : [];
+    $profileIdentity = bms_profile_identity_defaults();
+    $profileUnreadable = false;
+    if ($editing) {
+        try {
+            $profileIdentity = bms_stored_profile_identity((int)$user['id'], $user);
+        } catch (Throwable $e) {
+            // Without the form: its blank fields would be saved over the
+            // stored Profile.
+            bms_log_lookup_failure('bms_stored_profile_identity', $e);
+            $profileUnreadable = true;
+        }
     }
+    $profileFeaturedOptions = $editing ? bms_profile_featured_content_options() : ['stream' => [], 'page' => []];
     $view = [
         'site_name' => (string)bms_setting_or_config('site_name'),
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         // The Profile editor's links, Featured work and photos.
-        'profile_editor_script_url' => $user && $accountSection === 'profile' ? bms_asset_url('assets/profile-editor.js') : '',
+        'profile_editor_script_url' => $editing && !$profileUnreadable ? bms_asset_url('assets/profile-editor.js') : '',
         'sign_out_script_url' => bms_asset_url('assets/sign-out.js'),
         'sign_out_every_copy' => !bms_request_at_base_path(),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
@@ -302,6 +323,7 @@ function bms_handle_account_route(): void
         'avatar_markup' => $user ? bms_user_avatar_markup($user, 'account-avatar-image', 192, 192) : '',
         'has_avatar' => $user ? bms_user_avatar_url($user) !== '' || bms_profile_image_stored((string)($user['avatar_path'] ?? ''), 'avatar') : false,
         'profile_identity' => $profileIdentity,
+        'profile_unreadable' => $profileUnreadable,
         'profile_link_rows' => $user ? bms_profile_link_form_rows($profileIdentity, 8) : [],
         'profile_interests_value' => $user ? bms_profile_interests_form_value($profileIdentity) : '',
         'profile_featured_rows' => $user ? bms_profile_featured_form_rows($profileIdentity, 4) : [],
@@ -344,7 +366,15 @@ function bms_handle_account_route(): void
         'verification_resend_available' => bms_registration_require_email_verification() && bms_registration_mail_ready(),
     ];
 
-    echo bms_render_public_theme_template('account', $view);
+    $page = bms_render_public_theme_template('account', $view);
+    // Asked for on its own, the page is not shown with less than there is:
+    // a visitor would read that nobody is signed in, or that there are no
+    // comments.
+    $failure = bms_public_route_failure();
+    if ($failure !== null) {
+        throw $failure;
+    }
+    echo $page;
 }
 
 function bms_handle_profile_route(): void

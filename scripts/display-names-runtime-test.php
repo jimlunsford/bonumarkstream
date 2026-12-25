@@ -1,6 +1,6 @@
 <?php
 /**
- * Display names: HTTP regression test (Work 66H).
+ * Display names: HTTP regression test (Works 66H and 77B).
  *
  * On a disposable install with open registration, email verification on,
  * and mail captured by a fake Sendmail program:
@@ -19,6 +19,10 @@
  *   registrant gave while email verification was off, which registration
  *   counts as verified though no one confirmed it. A name saved before with
  *   line breaks is not in the reset email either.
+ * - An avatar without a picture shows the first letter of each of the name's
+ *   first two words, on a post and on its comments: in Latin letters with
+ *   accents, in Cyrillic, Japanese and Georgian, after punctuation, and
+ *   without an emoji beside the words.
  *
  * BMS_DISPLAY_NAMES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -188,6 +192,30 @@ bts_section('Admin\'s new account, its account editor and the profile save save 
     $fields['display_name'] = "Tab\tand\u{2029}paragraph\x0Bnames";
     bts_request($site, '/account.php', $reader, $fields);
     bts_check(dn_name($site, 'profiler') === 'Tab and paragraph names', 'The profile save saves a tab, a paragraph separator and a vertical tab as spaces (' . bts_show(dn_name($site, 'profiler')) . ')');
+});
+
+bts_section('The initials an avatar shows', static function () use ($site): void {
+    $names = ['jim lunsford' => 'JL', 'Émile Zola' => 'ÉZ', 'Анна каренина' => 'АК', 'Ольга' => 'О', '山田 太郎' => '山太', 'ქეთი მაისურაძე' => 'ქმ', 'Mary Jane Watson' => 'MJ', '"Bob" o\'neil' => 'BO', '🌊 Ocean Club' => 'OC', '3 Doors' => '3D', '🎉' => '🎉'];
+    $shown = (array)bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $names = $arguments['names'];
+        $pdo->prepare('UPDATE `' . $prefix . 'users` SET display_name = ? WHERE id = ?')->execute([array_shift($names), $owner]);
+        $post = bms_upsert_database_content(['slug' => 'initials', 'title' => 'Initials', 'description' => 'Initials.', 'body' => 'Who writes here.', 'date' => '2026-03-01', 'stream_created_at' => '2026-03-01 09:00:00', 'content_type' => 'stream', 'post_type' => 'stream'], 'published', 'initials.md', $owner);
+        foreach ($names as $number => $name) {
+            $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, password_hash, role, status, created_at, updated_at) VALUES (?, ?, 'none', 'commenter', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute(['initials-' . $number, $name]);
+            $pdo->prepare('INSERT INTO `' . $prefix . "comments` (post_slug, post_id, user_id, parent_id, body, status, created_at, updated_at, approved_at) VALUES ('initials', ?, ?, NULL, 'Hello.', 'approved', DATE_ADD('2026-03-01 10:00:00', INTERVAL ? MINUTE), UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute([$post, (int)$pdo->lastInsertId(), $number]);
+        }
+        bts_out(true);
+        PHP, ['names' => array_keys($names)]);
+    bts_expect($shown === [true], 'A post by the owner and comments by ten commenters are stored');
+    $visitor = [];
+    $page = bts_request($site, '/stream/initials/', $visitor)['body'] . bts_request($site, '/comments.php?slug=initials', $visitor)['body'];
+    preg_match_all('#<span class="stream-author-avatar stream-author-initials[^"]*">([^<]*)</span>#', $page, $found);
+    $initials = array_values(array_unique(array_map(static fn(string $text): string => html_entity_decode($text, ENT_QUOTES, 'UTF-8'), $found[1])));
+    sort($initials, SORT_STRING);
+    $expected = array_values($names);
+    sort($expected, SORT_STRING);
+    bts_check_same($initials, $expected, 'The initials on the post and its comments, for ' . implode(', ', array_keys($names)));
 });
 
 bts_section('Account mail greets without the name', static function () use ($site): void {

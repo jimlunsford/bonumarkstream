@@ -36,6 +36,29 @@
  * import as drafts, and they do: only the published post is public, and a
  * signed-out request for each of the others gets no post.
  *
+ * A time that is still to come (Work 77B). A draft an import brings keeps no
+ * time that is still to come: a post scheduled in WordPress, a private one
+ * with such a date, and a draft of Generic JSON, of a Markdown file and of a
+ * Bonumark export count as never public, and are dated when they are
+ * imported. Given another title and text and published, the scheduled
+ * post's address follows, and its page, the lists, the feeds, the sitemap
+ * and the Remote API date it that day and name nothing of the first title.
+ * A private post, and a draft that was out in WordPress, keep their
+ * WordPress date and address, and the preview and the import's result say of
+ * a private post that its address comes from WordPress, and to check Slug
+ * before publishing it. A date the owner gave a draft of a Bonumark export
+ * stays.
+ *
+ * Imported tags (Work 77B). A tag is found by its name, ignoring letter
+ * case, never by its slug alone: C++ and C#, names in Japanese, emoji, and
+ * Café and Cafe each stay one tag of their own through an import, the Remote
+ * API's read, an export, and that export's import on another site, and News
+ * and news are one tag. A second name with the same slug gets a number, and
+ * a name without a Latin letter or digit gets a slug made from it, the same
+ * on both sites. A tag an earlier version stored under another slug is used
+ * and stays as it is. A post an earlier import gave the wrong tag gets its
+ * own again when Admin's Quick Edit saves it.
+ *
  * Import preview warnings. The preview shows the importer's warnings in the
  * Admin's warning notice, which the Admin stylesheet draws, with each
  * warning, such as the password and status warnings, in its own paragraph.
@@ -301,7 +324,8 @@ function importers_wxr(array $posts): string
             . "<content:encoded><![CDATA[" . ($post['html'] ?? "<p>{$post['body']}</p>") . "]]></content:encoded>\n<excerpt:encoded><![CDATA[" . ($post['excerpt'] ?? '') . "]]></excerpt:encoded>\n"
             . "<wp:post_id>{$post['id']}</wp:post_id>\n<wp:post_date><![CDATA[{$post['post_date']}]]></wp:post_date>\n<wp:post_date_gmt><![CDATA[{$post['post_date_gmt']}]]></wp:post_date_gmt>\n"
             . "<wp:post_name><![CDATA[{$post['slug']}]]></wp:post_name>\n<wp:status><![CDATA[{$post['status']}]]></wp:status>\n<wp:post_type><![CDATA[post]]></wp:post_type>\n"
-            . "<wp:post_password><![CDATA[" . ($post['password'] ?? '') . "]]></wp:post_password>\n</item>\n";
+            . "<wp:post_password><![CDATA[" . ($post['password'] ?? '') . "]]></wp:post_password>\n"
+            . implode('', array_map(static fn(string $tag): string => '<category domain="post_tag" nicename="' . rawurlencode($tag) . '"><![CDATA[' . $tag . "]]></category>\n", $post['tags'] ?? [])) . "</item>\n";
     }
     return "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<rss version=\"2.0\" xmlns:excerpt=\"http://wordpress.org/export/1.2/excerpt/\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:wp=\"http://wordpress.org/export/1.2/\">\n<channel>\n<title>Fixture blog</title>\n<wp:wxr_version>1.2</wp:wxr_version>\n{$items}</channel>\n</rss>\n";
 }
@@ -492,6 +516,242 @@ bts_section('WordPress post status', static function () use ($source): void {
         }
         bts_check($shown === [], 'Signed out, a request for each private, draft, pending, or scheduled post gets no post, and none is listed or in the feed ("' . $choice . '")' . ($shown === [] ? '' : ': ' . implode(', ', $shown)));
     }
+    bts_site_stop($site);
+});
+
+bts_section('A time that is still to come, and the address of a private post', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/Los_Angeles']);
+    $owner = bts_login($site);
+    $clock = static fn(string $format): string => (new DateTimeImmutable('now', new DateTimeZone('America/Los_Angeles')))->format($format);
+    $started = [$clock('Y-m-d'), $clock('Y-m-d H:i:s')];
+    // title => [slug, status in WordPress, post_date_gmt, post_date on a clock in New York]
+    $posts = [
+        'Garden party plans' => ['garden-party-plans', 'private', '2024-04-02 17:00:00', '2024-04-02 13:00:00'],
+        'Old news' => ['old-news', 'draft', '2024-03-05 18:00:00', '2024-03-05 13:00:00'],
+        'Open letter' => ['open-letter', 'publish', '2024-03-01 18:00:00', '2024-03-01 13:00:00'],
+        'Summer fair' => ['summer-fair', 'future', '2031-02-03 18:00:00', '2031-02-03 13:00:00'],
+        'Letter for later' => ['letter-for-later', 'private', '2031-02-04 18:00:00', '2031-02-04 13:00:00'],
+    ];
+    $items = [];
+    foreach ($posts as $title => [$slug, $status, $gmt, $local]) {
+        $items[] = ['id' => 71 + count($items), 'title' => $title, 'slug' => $slug, 'body' => 'First words of ' . $slug . '.', 'pubDate' => gmdate('D, d M Y H:i:s', (int)strtotime($gmt . ' UTC')) . ' +0000', 'post_date' => $local, 'post_date_gmt' => $gmt, 'status' => $status];
+    }
+    $check = 'comes from WordPress: check Slug before you publish it.';
+    $text = static fn(string $html): string => trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES, 'UTF-8')) ?? '');
+    $said = static function (array $preview) use ($text): array {
+        preg_match_all('#<article class="import-preview-item[^"]*">.*?<h3>([^<]*)</h3>(.*?)</article>#s', $preview['body'], $articles, PREG_SET_ORDER);
+        $said = [];
+        foreach ($articles as $article) {
+            $said[$text($article[1])] = preg_match('#<p class="meta warning-text">([^<]*)</p>#', $article[2], $match) === 1 ? $text($match[1]) : '';
+        }
+        return $said;
+    };
+    $preview = importers_preview($site, $owner, 'scheduled.xml', 'text/xml', importers_wxr([$items[2], $items[3]]));
+    bts_check(!str_contains($text($preview['body']), $check), 'Without a private post, the preview says nothing of an address from WordPress');
+    $preview = importers_preview($site, $owner, 'times.xml', 'text/xml', importers_wxr($items));
+    $draft = 'It imports as a draft, whatever status you choose.';
+    $author = 'Original WordPress author: writer.';
+    bts_check_same($said($preview), [
+        'Garden party plans' => 'This post is private in WordPress. ' . $draft . ' Its address ' . $check . ' ' . $author,
+        'Old news' => 'This post is a draft in WordPress. ' . $draft . ' ' . $author,
+        'Open letter' => $author,
+        'Summer fair' => 'This post is scheduled in WordPress. ' . $draft . ' ' . $author,
+        'Letter for later' => 'This post is private in WordPress. ' . $draft . ' Its address ' . $check . ' ' . $author,
+    ], 'What the preview says of each post');
+    bts_check(str_contains($text($preview['body']), '4 WordPress post(s) are not public in WordPress (2 private, 1 draft, 1 scheduled), so they import as drafts, whatever status you choose below, and stay private until you publish them. The address of a private one ' . $check), 'The preview\'s warning says it for the private ones too');
+    importers_confirm($site, $owner, $preview, ['target_status' => 'published', 'duplicate_policy' => 'skip']);
+    $kept = 'Private WordPress posts keep the address WordPress gave them: check Slug before you publish one.';
+    bts_check(str_contains($text(bts_request($site, '/admin/import.php', $owner)['body']), 'scheduled WordPress posts, were imported as drafts. ' . $kept), 'So does the import\'s result');
+    // With drafts chosen, as the form opens.
+    foreach (['private' => [true, 'So does the result of a private post imported with "Import as drafts"'], 'draft' => [false, 'The result of a draft says nothing of it']] as $status => [$says, $label]) {
+        importers_confirm($site, $owner, importers_preview($site, $owner, 'one-' . $status . '.xml', 'text/xml', importers_wxr([['id' => 90, 'title' => 'One ' . $status, 'slug' => 'one-' . $status, 'status' => $status] + $items[0]])), ['target_status' => 'draft', 'duplicate_policy' => 'skip']);
+        $result = $text(bts_request($site, '/admin/import.php', $owner)['body']);
+        bts_check(str_contains($result, 'Imported 1 item(s).' . ($says ? ' ' . $kept : '')) && str_contains($result, $kept) === $says, $label);
+    }
+
+    // The other formats.
+    importers_import($site, $owner, 'later.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'Boat trip', 'slug' => 'boat-trip', 'body' => 'Planned.', 'date' => '2031-05-06T10:00:00Z', 'status' => 'draft'],
+        ['title' => 'Past trip', 'slug' => 'past-trip', 'body' => 'Written before.', 'date' => '2024-05-06T10:00:00Z', 'status' => 'draft'],
+    ]]));
+    importers_import($site, $owner, 'quay-walk.md', 'text/markdown', "---\ntitle: Quay walk\nslug: quay-walk\nstatus: draft\ndate: 2031-06-07\n---\n\nPlanned.\n");
+    $path = bts_temp_file('export', '.zip');
+    $zip = new ZipArchive();
+    $zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('EXPORT.txt', "Bonumark Stream export\nType: markdown\nVersion: 0.8.11\n");
+    $zip->addFromString('content/drafts/harbour-tour.md', "---\ntitle: Harbour tour\nslug: harbour-tour\nstatus: draft\ndate: 2031-07-08\nstream_created_at: \"2031-07-08T09:00:00-07:00\"\npublished_at: \"2031-07-08T16:00:00Z\"\n---\n\nPlanned.\n");
+    $zip->addFromString('content/drafts/owner-dated.md', "---\ntitle: Owner dated\nslug: owner-dated\nstatus: draft\ndate: 2031-12-24\nstream_created_at: \"2024-07-08T09:00:00-07:00\"\n---\n\nDated by its owner.\n");
+    $zip->close();
+    importers_import($site, $owner, 'export.zip', 'application/zip', (string)file_get_contents($path));
+
+    // Each post's publication time in UTC, its date, and its creation time on the site's clock.
+    $slugs = ['garden-party-plans', 'old-news', 'open-letter', 'summer-fair', 'letter-for-later', 'boat-trip', 'past-trip', 'quay-walk', 'harbour-tour', 'owner-dated'];
+    $published = importers_posts($site, $slugs);
+    $times = [];
+    foreach ($slugs as $slug) {
+        $row = bts_row($site, 'posts', 'slug = ?', [$slug]);
+        $front = (array)json_decode((string)($row['content_front_matter'] ?? ''), true);
+        $date = (string)($row['date_published'] ?? '') . ((string)($front['date'] ?? '') === (string)($row['date_published'] ?? '') ? '' : ', and ' . ($front['date'] ?? 'none') . ' in its front matter');
+        $created = (string)($front['stream_created_at'] ?? '');
+        $times[$slug] = [$published[$slug]['published'] ?? '(no post)', in_array($date, [$started[0], $clock('Y-m-d')], true) ? 'today' : $date, $created >= $started[1] && $created <= $clock('Y-m-d H:i:s') ? 'now' : $created];
+    }
+    bts_check_same($times, [
+        'garden-party-plans' => ['2024-04-02 17:00:00', '2024-04-02', '2024-04-02 10:00:00'],
+        'old-news' => ['2024-03-05 18:00:00', '2024-03-05', '2024-03-05 10:00:00'],
+        'open-letter' => ['2024-03-01 18:00:00', '2024-03-01', '2024-03-01 10:00:00'],
+        'summer-fair' => ['', 'today', 'now'],
+        'letter-for-later' => ['', 'today', 'now'],
+        'boat-trip' => ['', 'today', 'now'],
+        'past-trip' => ['2024-05-06 10:00:00', '2024-05-06', '2024-05-06 03:00:00'],
+        'quay-walk' => ['', 'today', 'now'],
+        'harbour-tour' => ['', 'today', 'now'],
+        'owner-dated' => ['', '2031-12-24', '2024-07-08 09:00:00'],
+    ], 'The publication time, the date and the creation time each post is stored with');
+
+    // Another title and text, then Publish.
+    $shown = [];
+    foreach (['summer-fair' => 'Harvest supper', 'garden-party-plans' => 'Lawn notes', 'old-news' => 'Fresh words'] as $slug => $title) {
+        $id = (int)(bts_row($site, 'posts', 'slug = ?', [$slug])['id'] ?? 0);
+        $editor = '/admin/edit.php?id=' . $id;
+        $fields = bts_form_fields(bts_request($site, $editor, $owner)['body'], 'name="body_markdown"');
+        bts_request($site, $editor, $owner, array_merge($fields, ['stream_title' => $title, 'body_markdown' => $title . ', and nothing else.', 'stream_submit_action' => 'save']));
+        $fields = bts_form_fields(bts_request($site, $editor, $owner)['body'], 'name="body_markdown"');
+        bts_request($site, '/admin/publish.php', $owner, ['csrf_token' => $fields['csrf_token'], 'post_id' => (string)$id]);
+        $address = (string)(bts_row($site, 'posts', "id = ? AND status = 'published'", [$id])['slug'] ?? '(not published)');
+        $visitor = [];
+        $page = bts_request($site, '/stream/' . $address . '/', $visitor);
+        preg_match('/<time[^>]*datetime="(\d{4}-\d{2}-\d{2})/', $page['body'], $time);
+        $shown[$slug] = [$address, $page['status'], in_array($time[1] ?? '', [$started[0], $clock('Y-m-d')], true) ? 'today' : ($time[1] ?? '')];
+    }
+    bts_check_same($shown, [
+        'summer-fair' => ['harvest-supper', 200, 'today'],
+        'garden-party-plans' => ['garden-party-plans', 200, '2024-04-02'],
+        'old-news' => ['old-news', 200, '2024-03-05'],
+    ], 'Given another title and text and published: the address, the answer, and the day the page shows');
+    $token = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        bms_set_setting('remote_posting_enabled', '1');
+        $made = bms_api_create_token('Reader', ['stream:read'], null, (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn());
+        bts_out((string)($made['plain_token'] ?? ''));
+        PHP);
+    $named = [];
+    foreach (['/stream/harvest-supper/', '/', '/stream/', '/feed.xml', '/stream/feed.xml', '/sitemap.xml', '/api/v1/stream/posts'] as $path) {
+        $visitor = [];
+        $answer = bts_request($site, $path, $visitor, null, str_starts_with($path, '/api/') ? ['headers' => ['Authorization: Bearer ' . $token]] : []);
+        $named[$path] = $answer['status'] . (preg_match_all('/2031|summer.fair/i', $answer['body'], $found) > 0 ? ': ' . implode(', ', array_unique($found[0])) : '');
+    }
+    bts_check_same($named, array_fill_keys(array_keys($named), '200'), 'Every page answers, and none names the coming time or the scheduled post\'s first title');
+    bts_site_stop($site);
+});
+
+/** A Markdown export from Admin -> System -> Export, as its owner downloads it. */
+function importers_export(string $site, array &$cookies): string
+{
+    $response = bts_request($site, '/admin/export.php', $cookies, ['csrf_token' => bts_token(bts_request($site, '/admin/export.php', $cookies)['body']), 'export_kind' => 'markdown'], ['timeout' => 120]);
+    for ($steps = 1; $response['status'] === 302 && $steps < 20; $steps++) {
+        $response = bts_request($site, '/admin/export.php', $cookies, bts_form_fields(bts_request($site, '/admin/export.php', $cookies)['body'], 'name="export_action" value="continue"'), ['timeout' => 120]);
+    }
+    if (!str_starts_with($response['body'], 'PK')) {
+        throw new RuntimeException('The export did not download (HTTP ' . $response['status'] . ').');
+    }
+    return $response['body'];
+}
+
+bts_section('Imported tags', static function () use ($source): void {
+    $names = ['C++', 'C#', 'News', '日本', '東京', '🎉', '🎂', 'Café', 'Cafe'];
+    $sorted = static function (array $tags): array {
+        sort($tags, SORT_STRING);
+        return $tags;
+    };
+    // The tags of each published post as the Remote API gives them: its slug => their names; and each name's slug.
+    $read = static function (string $site) use ($sorted): array {
+        $token = (string)bts_run($site, <<<'PHP'
+            require_once __DIR__ . '/_bonumark_stream/app/api.php';
+            bms_set_setting('remote_posting_enabled', '1');
+            $made = bms_api_create_token('Reader', ['stream:read'], null, (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn());
+            bts_out((string)($made['plain_token'] ?? ''));
+            PHP);
+        $visitor = [];
+        $answer = bts_request($site, '/api/v1/stream/posts?per_page=100', $visitor, null, ['headers' => ['Authorization: Bearer ' . $token]]);
+        $tags = $slugs = [];
+        foreach ((array)(json_decode($answer['body'], true)['posts'] ?? []) as $post) {
+            $tags[$post['slug']] = $sorted(array_column($post['tags'], 'name'));
+            $slugs += array_column($post['tags'], 'slug', 'name');
+        }
+        ksort($tags);
+        return ['tags' => $tags, 'slugs' => $slugs];
+    };
+
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $terms = '`' . bts_site($site)['prefix'] . 'terms`';
+    // As earlier versions stored a tag without a Latin letter or digit: one row for each second it was saved in.
+    bts_pdo()->exec("INSERT INTO {$terms} (term_type, name, slug, created_at, updated_at) VALUES ('tag', '大阪', 'untitled-20260101-000000', NOW(), NOW()), ('tag', '大阪', 'untitled-20260101-000001', NOW(), NOW())");
+    $posts = $expected = [];
+    foreach ($names as $number => $name) {
+        $posts[] = ['slug' => 'one-' . $number, 'tags' => [$name]];
+        $expected['one-' . $number] = [$name];
+    }
+    $posts[] = ['slug' => 'all', 'tags' => $names];
+    $posts[] = ['slug' => 'lower', 'tags' => ['news', 'c++']];
+    $posts[] = ['slug' => 'stored', 'tags' => ['大阪']];
+    $expected += ['all' => $sorted($names), 'lower' => $sorted(['News', 'C++']), 'stored' => ['大阪']];
+    importers_import($site, $owner, 'tags.json', 'application/json', (string)json_encode(['posts' => array_map(static fn(array $post): array => $post + ['title' => ucfirst($post['slug']), 'markdown' => 'Tagged.', 'date' => '2024-05-01T10:00:00Z', 'status' => 'published'], $posts)]));
+    importers_import($site, $owner, 'tags.xml', 'text/xml', importers_wxr(array_map(static fn(int $number): array => ['id' => 80 + $number, 'title' => 'WordPress ' . $number, 'slug' => 'wordpress-' . $number, 'body' => 'Tagged.', 'pubDate' => 'Mon, 01 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-01 10:00:00', 'post_date_gmt' => '2024-04-01 10:00:00', 'status' => 'publish', 'tags' => [$names[$number]]], array_keys($names))));
+    importers_import($site, $owner, 'tags.md', 'text/markdown', "---\ntitle: Markdown tags\nslug: markdown-tags\nstatus: published\ndate: 2024-06-01\ntags:\n  - \"C#\"\n  - \"東京\"\n  - \"🎂\"\n---\n\nTagged.\n");
+    foreach ($names as $number => $name) {
+        $expected['wordpress-' . $number] = [$name];
+    }
+    $expected['markdown-tags'] = $sorted(['C#', '東京', '🎂']);
+    ksort($expected);
+    $first = $read($site);
+    bts_check_same($first['tags'], $expected, 'The tags of each imported post, as the Remote API gives them');
+    $slugs = $made = [];
+    foreach (['C++', 'C#', 'News', 'Café', 'Cafe', '日本', '🎉', '大阪'] as $name) {
+        $slugs[$name] = $first['slugs'][$name] ?? '(none)';
+        if (preg_match('/^term-[0-9a-f]{16}$/D', $slugs[$name]) === 1) {
+            $made[$name] = $slugs[$name];
+            $slugs[$name] = 'made from it';
+        }
+    }
+    bts_check_same($slugs, ['C++' => 'c', 'C#' => 'c-2', 'News' => 'news', 'Café' => 'caf', 'Cafe' => 'cafe', '日本' => 'made from it', '🎉' => 'made from it', '大阪' => 'untitled-20260101-000000'], 'The slug of each of these names');
+    $counts = array_count_values(bts_pdo()->query("SELECT name FROM {$terms} WHERE term_type = 'tag'")->fetchAll(PDO::FETCH_COLUMN));
+    bts_check_same(array_filter($counts, static fn(int $count): bool => $count > 1), ['大阪' => 2], 'The names stored more than once: only the one that was before');
+
+    // The export, and its import on another site.
+    $export = importers_export($site, $owner);
+    $path = bts_temp_file('tags', '.zip');
+    file_put_contents($path, $export);
+    $zip = new ZipArchive();
+    bts_expect($zip->open($path) === true, 'The export opens');
+    $written = [];
+    for ($index = 0; $index < $zip->numFiles; $index++) {
+        $name = (string)$zip->getNameIndex($index);
+        if (preg_match('#^markdown/posts/published/(.+)\.md$#', $name, $match) === 1) {
+            $found = (array)bts_run($site, 'bts_out(bms_parse_markdown_string($arguments[\'text\'])[\'tags\']);', ['text' => (string)$zip->getFromIndex($index)]);
+            $written[$match[1]] = $sorted($found);
+        }
+    }
+    $zip->close();
+    ksort($written);
+    bts_check_same($written, $expected, 'The tags of each post in the export');
+    $other = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $otherOwner = bts_login($other);
+    importers_import($other, $otherOwner, 'export.zip', 'application/zip', $export);
+    $second = $read($other);
+    bts_check_same($second['tags'], $expected, 'The tags of each post on the other site');
+    bts_check_same([count($made), array_intersect_key(array_replace($made, $second['slugs']), $made)], [2, $made], 'The slugs made from a name, on that site too');
+    bts_site_stop($other);
+
+    // As an earlier import mixed tags up: two posts linked to another post's tag.
+    $table = '`' . bts_site($site)['prefix'] . 'post_terms`';
+    $id = static fn(string $slug): int => (int)(bts_row($site, 'posts', 'slug = ?', [$slug])['id'] ?? 0);
+    $japan = (int)bts_pdo()->query("SELECT id FROM {$terms} WHERE term_type = 'tag' AND name COLLATE utf8mb4_bin = '日本'")->fetchColumn();
+    bts_pdo()->exec("UPDATE {$table} SET term_id = {$japan} WHERE is_primary = 0 AND post_id IN (" . $id('one-4') . ', ' . $id('one-6') . ')');
+    $form = bts_form_fields(bts_request($site, '/admin/quick-edit.php?id=' . $id('one-4'), $owner)['body'], 'name="stream_title"');
+    bts_request($site, '/admin/quick-edit.php?id=' . $id('one-4'), $owner, $form);
+    $tags = $read($site)['tags'];
+    bts_check_same([$tags['one-4'] ?? null, $tags['one-6'] ?? null], [['東京'], ['日本']], 'Of two posts an earlier import gave the tag of another post, the one Quick Edit saved has its own again, and the other one has');
     bts_site_stop($site);
 });
 

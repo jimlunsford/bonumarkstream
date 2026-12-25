@@ -89,14 +89,28 @@ Details that matter when restoring:
 With **Preserve imported dates when available**, Generic JSON, WordPress, Twitter/X, Bluesky, and Markdown imports keep each item's own publication time and store it in UTC:
 
 - **Generic JSON** reads the first of `date`, `date_published`, `published_at`, `created_at`, `post_date`, and `timestamp`. A Unix timestamp is read as one.
-- **WordPress** reads `post_date_gmt`, the moment in UTC, not `post_date`, which is the WordPress site's clock. A draft that was never published has no publication time.
+- **WordPress** reads `post_date_gmt`, the moment in UTC, not `post_date`, which is the WordPress site's clock. A draft that was never published has no publication time. See [Private, scheduled, and draft WordPress posts](#private-scheduled-and-draft-wordpress-posts).
 - **Twitter/X** and **Bluesky** read each post's creation time.
 - **Markdown** reads a Bonumark `published_at` when the file has one, otherwise its `stream_created_at`, otherwise its `date`.
 - **Markdown Folders** reads each file the same way. It has no **Preserve imported dates when available** option: it always keeps each file's time. See [Markdown Folders](#markdown-folders).
 
 A time that names its offset, as most of these formats do, is the same moment on every site. A time that names none, such as a Markdown `date`, is read on this site's clock. The post is dated on this site's clock. Without **Preserve imported dates when available**, an imported post is published at the time of the import.
 
+A draft keeps no time that is still to come, whatever the format, Markdown Folders included. Its time is left out, a date or a creation time its source gave it with that time becomes the time of the import, and the post is dated the day it is published here.
+
 A draft or a scheduled post that comes with neither its publication time nor a revision from when it was public counts as never public on this site. An address the site would make from its text then follows that text when it is changed, as any such draft's does. To keep the address it had elsewhere, type it in Slug once the text is changed.
+
+## Private, scheduled, and draft WordPress posts
+
+WordPress shows everyone only a published post. A private, scheduled, pending, or draft post, and one with a password, imports as a draft, whatever status you choose, and stays private until you publish it. The preview counts them and says so. With **Preserve imported dates when available**:
+
+- **A private post** keeps its WordPress date and its address, so it isn't dated the day you publish it here. WordPress made that address, usually from the post's title when it was first saved, and it stays when you change the title and the text. So check **Slug** before you publish the post. The preview and the import's result say so too.
+- **A scheduled post** whose time is still to come keeps no time, so it counts as never public on this site. Published here, it is dated that day.
+- **A draft that was out in WordPress** keeps its time and its address.
+
+## Tags
+
+An import keeps each tag by its name, in any script: `C++` and `C#` are two tags, and so are `東京` and `大阪`, or two emoji. Upper and lower case count as the same, so `News` and `news` are one tag, with the name that was stored first. WordPress categories and tags, and the hashtags of Twitter/X and Bluesky posts, become tags.
 
 ## Generic JSON bodies
 
@@ -127,9 +141,9 @@ A Generic JSON body written in HTML becomes Markdown blocks that the public page
 
 A file in a `drafts/` folder imports as a draft, and one in a `published/` folder is published. A file in `published/` whose slug a scheduled Stream Post has is not imported, as publishing it in Admin would be refused: the import names the file and the post. Change one of the two slugs, then select **Force re-import**. Create a folder with FTP or SFTP if it is not there yet. **Admin → System Check** names the same folders. Earlier versions of System Check named `_bonumark_stream/content/import-markdown/`, which Markdown Folders has never read; System Check now warns when Markdown files are left there.
 
-Each file keeps its own publication time, stored in UTC and read as for an uploaded Markdown file with **Preserve imported dates when available**: its Bonumark `published_at`, otherwise its `stream_created_at`, otherwise its `date`, read on this site's clock unless it names an offset. A `date` that names a time, such as `2024-03-10T08:30:00-05:00`, gives the post's date by its day. A file that names no time is published at the time of the import. **Force re-import** reads the files again and refreshes the records they made, keeping each file's time.
+Each file keeps its own publication time, stored in UTC and read as for an uploaded Markdown file with **Preserve imported dates when available**: its Bonumark `published_at`, otherwise its `stream_created_at`, otherwise its `date`, read on this site's clock unless it names an offset. A `date` that names a time, such as `2024-03-10T08:30:00-05:00`, gives the post's date by its day. A file that names no time is published at the time of the import. A file in a `drafts/` folder keeps no time that is still to come: see [Dates from other formats](#dates-from-other-formats). **Force re-import** reads the files again and refreshes the records they made, keeping each file's time.
 
-Saving a Stream Post or a Page in its Admin editor also settles the file at its place in these folders, such as `published/my-post.md`, so that **Force re-import** cannot bring older text back over the edit. A file that holds exactly what the post or Page held before the save, such as the file it was imported from, unchanged since, is removed. Any other file, such as a newer one waiting to be imported, is never deleted: it is moved into a `set-aside/` folder beside it, such as `published/set-aside/my-post.md`, which Markdown Folders does not read, with `-2`, `-3` and so on added to its name when that name is taken there. The editor says which it did. To import a file that was set aside, move it back and select **Force re-import**. When PHP cannot change the folder, the file stays where it is and the editor says so.
+Saving a Stream Post or a Page in its Admin editor also settles the file at its place in these folders, such as `published/my-post.md`, so that **Force re-import** cannot bring older text back over the edit. A file that holds exactly what the post or Page held before the save, such as the file it was imported from, unchanged since, is removed. Any other file, such as a newer one waiting to be imported, is never deleted: it is moved into a `set-aside/` folder beside it, such as `published/set-aside/my-post.md`, which Markdown Folders does not read, with `-2`, `-3` and so on added to its name when that name is taken there. The editor says which it did. The file of a draft whose date was still to come when it was imported is set aside too, since the draft doesn't keep that date. To import a file that was set aside, move it back and select **Force re-import**. When PHP cannot change the folder, the file stays where it is and the editor says so.
 
 Deleting a Stream Post or a Page for good from Trash, one at a time, with **Empty Trash**, or from Page Trash, leaves the file at its place in these folders as it is: a file waiting there keeps its bytes, and **Force re-import** imports it.
 

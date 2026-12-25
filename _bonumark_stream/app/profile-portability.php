@@ -410,7 +410,7 @@ function bms_create_current_user_profile_export_zip(): array
         throw new RuntimeException('You must be signed in to export a Profile.');
     }
 
-    $identity = bms_profile_identity_for_user($userId, $user);
+    $identity = bms_profile_identity_to_use($user, 'it was not exported');
     $media = bms_profile_portability_export_media($user, $identity);
     $payload = bms_profile_portability_payload($user, $identity, $media);
 
