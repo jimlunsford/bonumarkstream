@@ -78,7 +78,13 @@
 //                blank part of the card, leaves the page
 //   profile      the Profile editor's links, Featured work and photos
 //                editors (with where focus is after a photo moves to the
-//                top, back, and to the bottom), and Robin's blank starter rows
+//                top, back, and to the bottom), and Robin's blank starter
+//                rows; under saving, for the owner and for Robin, each save
+//                with no Featured work, with an address and no title, with
+//                the address taken out again and with both: whether Chrome
+//                sent the form, the field it asked for, and the headline and
+//                the number of items the page then has; and whether the title
+//                is required as the row changes
 //   viewer       the Profile's photos in their grid, and the photo viewer
 //                on them and on a post's gallery: what it shows, keys and
 //                buttons, focus, its boxes, the open class and overflow of
@@ -899,6 +905,56 @@ const editorState = (element, selectors) => {
       const linkEditor = {row: '[data-profile-link-row]', add: '[data-profile-link-add]', limit: '[data-profile-link-limit]', max: 'data-max-links'};
       const featuredEditor = {row: '[data-profile-featured-row]', add: '[data-profile-featured-add]', limit: '[data-profile-featured-limit]', max: 'data-max-featured'};
       const photoEditor = {row: '[data-profile-photo-row]', add: '[data-profile-photo-add]', limit: '[data-profile-photo-limit]', max: 'data-max-photos'};
+      // Save Edit Profile with no Featured work, then with a row filled in part.
+      const savingFeatured = async (view, who) => {
+        const open = async () => {
+          await view.goto(base + '/account.php?section=profile');
+          return view.getByRole('heading', {name: 'Featured work', exact: true}).locator('xpath=ancestor::section[1]').locator('[data-profile-featured-row]');
+        };
+        const field = (rows, name) => rows.first().locator('[name="featured_items[' + name + '][]"]');
+        const save = async () => {
+          const posted = view.waitForRequest((request) => request.method() === 'POST' && request.url().includes('/account.php'), {timeout: 3000}).then(() => true, () => false);
+          await view.locator('form.profile-edit-form button[type="submit"]', {hasText: 'Save Profile'}).click();
+          if (!await posted) {
+            return {sent: false, missing: await view.evaluate(() => (document.querySelector('form.profile-edit-form input:invalid') || {}).name || '')};
+          }
+          const rows = await open();
+          return {sent: true, missing: '', headline: await view.locator('[name="headline"]').inputValue(), items: (await rows.locator('[name="featured_items[title][]"]').evaluateAll((inputs) => inputs.filter((input) => input.value !== '').length))};
+        };
+        const saved = {};
+        let rows = await open();
+        while (await rows.count() > 0) {
+          await rows.first().locator('[data-profile-featured-remove]').click();
+        }
+        await view.locator('[name="headline"]').fill('No row, ' + who);
+        await save();
+        // The page now has its one empty row.
+        rows = await open();
+        await view.locator('[name="headline"]').fill('Saved with no Featured work, ' + who);
+        saved.headline = await save();
+        rows = await open();
+        await field(rows, 'target').fill('https://example.org/work');
+        saved.address = await save();
+        const required = () => field(rows, 'title').evaluate((title) => title.required);
+        await field(rows, 'target').fill('');
+        await field(rows, 'description').fill('Why it matters.');
+        saved.required = {description: await required()};
+        await field(rows, 'description').fill(' ');
+        saved.required.spaces = await required();
+        await field(rows, 'target').fill('https://example.org/work');
+        await field(rows, 'type').selectOption('stream');
+        saved.required.stream = await required();
+        await field(rows, 'type').selectOption('external');
+        saved.required.external = await required();
+        await field(rows, 'target').fill('');
+        saved.required.cleared = await required();
+        saved.cleared = await save();
+        rows = await open();
+        await field(rows, 'target').fill('https://example.org/work');
+        await field(rows, 'title').fill('Work elsewhere');
+        saved.titled = await save();
+        return saved;
+      };
       await step('Profile links editor', async () => {
         await page.goto(base + '/account.php?section=profile');
         // The form's Links section, found by its heading.
@@ -973,6 +1029,7 @@ const editorState = (element, selectors) => {
         await featuredRows.first().locator('[data-profile-featured-target]').fill('https://example.org/notes');
         await featured.getByRole('button', {name: 'Add featured item', exact: true}).click();
         result.profile.starter.featured.afterFilled = await featuredRows.count();
+        result.profile.saving = {robin: await savingFeatured(robin, 'robin')};
         await robinContext.close();
       });
 
@@ -1132,6 +1189,10 @@ const editorState = (element, selectors) => {
         }
         result.profile.photos.saving = await state();
         await Promise.all([page.waitForNavigation(), page.locator('form.profile-edit-form button[type="submit"]', {hasText: 'Save Profile'}).click()]);
+      });
+
+      await step('Profile saved with no Featured work', async () => {
+        result.profile.saving = Object.assign(result.profile.saving || {}, {owner: await savingFeatured(page, 'owner')});
       });
 
       // Last, as it publishes a post: Home's composer and its photos.
