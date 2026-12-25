@@ -1182,9 +1182,10 @@ function ws_check_site(array $site): void
     bts_check($sitemap['status'] === 200 && $locations === $expected, "{$label}: Sitemap lists Home, Stream, the post, the Page, and both public Profiles under {$url}");
     $none = [];
     $stylesheet = bts_http(ws_path($site, 'sitemap.xsl'), $none, null, WS_HTTP);
-    // Apache answers an address the site doesn't have itself. The others
-    // send it to Bonumark, which answers with its not-found page.
-    bts_check(!str_contains($sitemap['body'], '<?xml-stylesheet') && $stylesheet['status'] === 404 && ($site['server'] === 'apache' || str_contains($stylesheet['body'], '<h1>Page not found.</h1>')), "{$label}: The sitemap names no stylesheet, and /sitemap.xsl answers 404 ({$stylesheet['status']})");
+    // The Nginx example sends an address the site doesn't have to Bonumark,
+    // which answers with its not-found page. Apache answers it itself, and so
+    // does PHP's built-in server before PHP 8.4.
+    bts_check(!str_contains($sitemap['body'], '<?xml-stylesheet') && $stylesheet['status'] === 404 && ($site['server'] !== 'nginx' || str_contains($stylesheet['body'], '<h1>Page not found.</h1>')), "{$label}: The sitemap names no stylesheet, and /sitemap.xsl answers 404 ({$stylesheet['status']})");
     $robots = $fetch('robots.txt', 'robots.txt');
     bts_check($robots['status'] === 200 && str_contains($robots['body'], "Sitemap: {$url}/sitemap.xml\n"), "{$label}: robots.txt names {$url}/sitemap.xml");
 
