@@ -126,7 +126,10 @@ function bms_site_identity_allowed_link_url(string $url): string
 function bms_site_identity_anchor_attributes(string $rawAttributes): array
 {
     $attributes = [];
-    if (preg_match_all('/([a-zA-Z][a-zA-Z0-9:-]*)\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/', $rawAttributes, $matches, PREG_SET_ORDER) !== false) {
+    // A value in single quotes or in none is read as one in double quotes is:
+    // PREG_UNMATCHED_AS_NULL leaves the groups that didn't match null, so ??
+    // goes on to the one that did.
+    if (preg_match_all('/([a-zA-Z][a-zA-Z0-9:-]*)\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/', $rawAttributes, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL) !== false) {
         foreach ($matches as $match) {
             $name = strtolower((string)$match[1]);
             $value = (string)($match[3] ?? $match[4] ?? $match[5] ?? '');
