@@ -28,7 +28,6 @@ bms_admin_header('Add Commenter', [
 ]);
 ?>
 <section class="panel page-intro-panel account-create-intro">
-  <p class="eyebrow">Commenter account</p>
   <h2>Create a sign-in for someone who participates through comments.</h2>
   <p class="meta">Commenters can manage their profile and join conversations when comments are enabled. They cannot publish Stream Posts or enter the publishing tools.</p>
 </section>

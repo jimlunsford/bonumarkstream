@@ -38,7 +38,6 @@ bms_admin_header('Add New Media', [
 ]);
 ?>
 <section class="panel page-intro-panel">
-  <p class="eyebrow">Media</p>
   <h2>Add New Media</h2>
   <p class="meta">Upload a supported media file. Bonumark Stream randomizes the public filename, attempts image metadata removal on shared-hosting PHP, and shows a warning when metadata removal cannot be confirmed.</p>
 </section>

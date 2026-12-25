@@ -174,7 +174,7 @@ bms_admin_header('Navigation', [
 
   <section class="panel appearance-navigation-options-panel">
     <div class="appearance-section-heading">
-      <div><p class="eyebrow">Menu behavior</p><h2>Choose what visitors see.</h2></div>
+      <h2>Choose what visitors see.</h2>
       <button type="submit">Save navigation</button>
     </div>
     <div class="appearance-option-list appearance-navigation-option-list">
@@ -192,7 +192,6 @@ bms_admin_header('Navigation', [
   <section class="panel appearance-navigation-items-panel">
     <div class="appearance-section-heading">
       <div>
-        <p class="eyebrow">Current menu</p>
         <h2>Order and edit menu items.</h2>
         <p class="meta">Move controls save the new order immediately. Edit labels and URLs, then use Save navigation.</p>
         <?php if ($hiddenNotes === null): ?><p class="meta">The Pages could not be read, so this list doesn't say which items visitors see. Reload it to try again.</p><?php endif; ?>
@@ -249,7 +248,7 @@ bms_admin_header('Navigation', [
 
 <section class="panel appearance-navigation-add-panel">
   <div class="appearance-section-heading">
-    <div><p class="eyebrow">Add destinations</p><h2>Add pages and custom links.</h2></div>
+    <h2>Add pages and custom links.</h2>
     <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('page-new.php'), ENT_QUOTES, 'UTF-8') ?>">New Page</a>
   </div>
   <div class="appearance-navigation-add-grid">
@@ -258,7 +257,7 @@ bms_admin_header('Navigation', [
       <input type="hidden" name="nav_action" value="add_page">
       <?php if ($navigationEnabled): ?><input type="hidden" name="primary_navigation_enabled" value="1"><?php endif; ?>
       <?php if ($accountLinksEnabled): ?><input type="hidden" name="public_navigation_account_links_enabled" value="1"><?php endif; ?>
-      <div><p class="eyebrow">Published content</p><h3>Add a page</h3><p class="meta">Use a published stable page as a menu destination.</p></div>
+      <div><h3>Add a page</h3><p class="meta">Use a published stable page as a menu destination.</p></div>
       <?php if (!$publishedPages): ?>
         <div class="empty-state appearance-empty-state compact"><h3>No published pages.</h3><p class="meta">Publish a page before adding it to navigation.</p></div>
       <?php else: ?>
@@ -278,7 +277,7 @@ bms_admin_header('Navigation', [
       <input type="hidden" name="nav_action" value="add_custom">
       <?php if ($navigationEnabled): ?><input type="hidden" name="primary_navigation_enabled" value="1"><?php endif; ?>
       <?php if ($accountLinksEnabled): ?><input type="hidden" name="public_navigation_account_links_enabled" value="1"><?php endif; ?>
-      <div><p class="eyebrow">Any destination</p><h3>Add a custom link</h3><p class="meta">Link to feeds, external sites, downloads, or any valid URL.</p></div>
+      <div><h3>Add a custom link</h3><p class="meta">Link to feeds, external sites, downloads, or any valid URL.</p></div>
       <label for="custom_label">Label</label><input type="text" id="custom_label" name="custom_label" maxlength="80" placeholder="Example: RSS">
       <label for="custom_url">URL</label><input type="text" id="custom_url" name="custom_url" maxlength="255" placeholder="/feed.xml">
       <label for="custom_target">Open</label><select id="custom_target" name="custom_target"><option value="_self">Same tab</option><option value="_blank">New tab</option></select>

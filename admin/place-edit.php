@@ -68,7 +68,6 @@ bms_admin_header($title, [
 ?>
 <section class="panel places-workflow-hero">
   <div class="places-workflow-hero-copy">
-    <p class="eyebrow">Local Places</p>
     <h2><?= $isEdit ? 'Manage a reusable private place.' : 'Save a reusable private place.' ?></h2>
     <p class="meta">Coordinates stay inside this Bonumark Stream installation. Public posts use only the label previewed on this screen.</p>
   </div>
@@ -84,7 +83,6 @@ bms_admin_header($title, [
       <section class="panel places-section-panel">
         <div class="places-section-header">
           <div>
-            <p class="eyebrow">Identity</p>
             <h2>Name and public location labels</h2>
             <p class="meta">Use clear labels that remain useful when this place appears on a Stream Post months or years later.</p>
           </div>
@@ -132,7 +130,6 @@ bms_admin_header($title, [
       <section class="panel places-section-panel">
         <div class="places-section-header">
           <div>
-            <p class="eyebrow">Private location</p>
             <h2>Coordinates and nearby matching</h2>
             <p class="meta">Coordinates are required for nearby recognition, but they are never printed on public Stream Posts.</p>
           </div>
@@ -163,7 +160,6 @@ bms_admin_header($title, [
       <section class="panel places-preview-panel">
         <div class="places-section-header">
           <div>
-            <p class="eyebrow">Public display</p>
             <h2>Location preview</h2>
             <p class="meta">This is the default label used when the place is attached to a post.</p>
           </div>
@@ -200,7 +196,6 @@ bms_admin_header($title, [
       </section>
 
       <section class="panel places-save-panel">
-        <p class="eyebrow">Save</p>
         <h2><?= $isEdit ? 'Update this place' : 'Create this place' ?></h2>
         <p class="meta"><?= $isEdit ? 'Existing posts keep the location snapshot saved when they were published.' : 'The place becomes available in the Stream composer and full editor immediately.' ?></p>
         <button type="submit" class="primary-button"><?= $isEdit ? 'Save Changes' : 'Save Place' ?></button>
@@ -209,7 +204,6 @@ bms_admin_header($title, [
 
       <?php if ($isEdit): ?>
         <section class="panel places-danger-panel">
-          <p class="eyebrow">Destructive action</p>
           <h2>Delete saved place</h2>
           <p class="meta">Deleting this directory record does not erase the public location text already saved on existing posts.</p>
           <a class="button-link secondary danger-link" href="<?= htmlspecialchars(bms_admin_url('place-delete.php?id=' . (int)$place['id']), ENT_QUOTES, 'UTF-8') ?>">Delete Place</a>

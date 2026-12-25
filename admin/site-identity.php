@@ -169,7 +169,6 @@ bms_admin_header('Site Identity', [
     <section class="panel appearance-identity-copy-panel">
       <div class="appearance-section-heading">
         <div>
-          <p class="eyebrow">Public framing</p>
           <h2>Name and describe the site.</h2>
           <p class="meta">Keep these values broad enough to work in the homepage header, browser chrome, and footer.</p>
         </div>
@@ -207,7 +206,6 @@ bms_admin_header('Site Identity', [
     <aside class="panel appearance-favicon-panel">
       <div class="appearance-section-heading">
         <div>
-          <p class="eyebrow">Site icon</p>
           <h2>Browser and app identity.</h2>
           <p class="meta">Use one clear square image for browser tabs, bookmarks, Apple touch icons, and installed app icons.</p>
         </div>
@@ -265,10 +263,7 @@ bms_admin_header('Site Identity', [
 
     <aside class="panel appearance-favicon-panel appearance-share-image-panel">
       <div class="appearance-section-heading">
-        <div>
-          <p class="eyebrow">Share image</p>
-          <h2>Link preview image.</h2>
-        </div>
+        <h2>Link preview image.</h2>
       </div>
 
       <div class="appearance-favicon-current appearance-share-image-current">

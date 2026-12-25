@@ -102,7 +102,6 @@ function bms_editor_media_picker_markup(): void
       <section class="media-picker-panel" role="dialog" aria-modal="true" aria-labelledby="media-picker-title" aria-describedby="media-picker-description" tabindex="-1">
         <header class="media-picker-header">
           <div>
-            <p class="eyebrow">Media</p>
             <h3 id="media-picker-title">Add Media</h3>
             <p class="meta" id="media-picker-description">Upload a new file or insert something already in the library without leaving the editor.</p>
           </div>
@@ -748,10 +747,7 @@ function bms_dual_editor(string $bodyMarkdown, array $page = []): void
       <div id="editor-shortcuts-panel" class="editor-shortcuts-panel" data-shortcuts-panel role="dialog" aria-modal="true" aria-labelledby="editor-shortcuts-title" hidden>
         <div class="editor-shortcuts-card" tabindex="-1">
           <div class="editor-shortcuts-header">
-            <div>
-              <p class="eyebrow">Editor help</p>
-              <h3 id="editor-shortcuts-title">Keyboard Shortcuts</h3>
-            </div>
+            <h3 id="editor-shortcuts-title">Keyboard Shortcuts</h3>
             <button type="button" class="secondary-button compact-button" data-shortcuts-close aria-label="Close keyboard shortcuts">Close</button>
           </div>
           <dl class="editor-shortcuts-list">

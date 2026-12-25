@@ -229,7 +229,7 @@ function bm_installer_header(string $title): void
     bms_send_security_headers();
     // The installer shares the sign-in page's header: its Admin color
     // tokens, and the site's icon.
-    echo bms_sign_in_page_head($title) . '<main class="admin-wrap narrow install-wrap"><p class="eyebrow">Bonumark Stream install</p><h1>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h1>';
+    echo bms_sign_in_page_head($title) . '<main class="admin-wrap narrow install-wrap"><h1>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h1>';
 }
 
 function bm_installer_footer(): void

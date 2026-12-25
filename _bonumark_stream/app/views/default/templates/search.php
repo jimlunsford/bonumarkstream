@@ -14,7 +14,6 @@ ml_open_document($data, [
 ?>
         <?= (string)($data['notices_html'] ?? '') ?>
         <section class="stream-state-card search-card ledger-panel ledger-search-panel">
-          <p class="eyebrow">Search</p>
           <h1>Search the stream</h1>
           <form class="public-search-form ledger-search-form" method="get" action="<?= ml_h((string)($data['search_url'] ?? 'search.php')) ?>">
             <label class="screen-reader-text" for="stream_search_q">Search stream posts</label>

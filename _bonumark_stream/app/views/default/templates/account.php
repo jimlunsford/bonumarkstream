@@ -410,7 +410,6 @@ $formatDate = static function ($value): string {
               <div class="profile-header">
                 <div class="stream-card-avatar account-avatar"><?= (string)($data['avatar_markup'] ?? '') ?></div>
                 <div>
-                  <p class="eyebrow">Account</p>
                   <h1>Your account</h1>
                   <p class="meta">Signed in as @<?= $h((string)($user['username'] ?? '')) ?>.</p>
                 </div>
@@ -436,7 +435,6 @@ $formatDate = static function ($value): string {
             </section>
 
             <section class="stream-state-card account-card account-dashboard-card ledger-panel ledger-account-panel ledger-account-dashboard">
-              <p class="eyebrow">Dashboard</p>
               <h2>Your activity</h2>
               <div class="account-stat-grid">
                 <div class="account-stat"><strong><?= (int)($postCounts['published'] ?? 0) ?></strong><span>Published posts</span></div>
@@ -552,7 +550,6 @@ $formatDate = static function ($value): string {
         <?php else: ?>
           <?php if ((string)($data['account_action'] ?? '') === 'reset' && !empty($data['password_reset_token_valid'])): ?>
             <section class="stream-state-card account-card ledger-panel ledger-account-panel">
-              <p class="eyebrow">Password recovery</p>
               <h1>Reset your password</h1>
               <p class="meta">Choose a new password for your account. This reset link expires after 1 hour.</p>
               <form method="post" class="account-form">
@@ -567,7 +564,6 @@ $formatDate = static function ($value): string {
             </section>
           <?php elseif ((string)($data['account_action'] ?? '') === 'forgot'): ?>
             <section class="stream-state-card account-card ledger-panel ledger-account-panel">
-              <p class="eyebrow">Password recovery</p>
               <h1>Forgot your password?</h1>
               <?php if (empty($data['password_recovery_mail_ready'])): ?>
                 <div class="account-notice account-notice-warning">Password recovery is not available until mail is configured.</div>
