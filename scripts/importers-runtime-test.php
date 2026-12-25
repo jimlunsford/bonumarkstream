@@ -644,7 +644,10 @@ bts_section('A time that is still to come, and the address of a private post', s
     foreach (['/stream/harvest-supper/', '/', '/stream/', '/feed.xml', '/stream/feed.xml', '/sitemap.xml', '/api/v1/stream/posts'] as $path) {
         $visitor = [];
         $answer = bts_request($site, $path, $visitor, null, str_starts_with($path, '/api/') ? ['headers' => ['Authorization: Bearer ' . $token]] : []);
-        $named[$path] = $answer['status'] . (preg_match_all('/2031|summer.fair/i', $answer['body'], $found) > 0 ? ': ' . implode(', ', array_unique($found[0])) : '');
+        // The read API's content_hash is a salted hash, new in every run, so
+        // any digits can be in it.
+        $body = preg_replace('/"content_hash"\s*:\s*"[^"]*"/', '"content_hash":""', $answer['body']);
+        $named[$path] = $answer['status'] . (preg_match_all('/2031|summer.fair/i', (string)$body, $found) > 0 ? ': ' . implode(', ', array_unique($found[0])) : '');
     }
     bts_check_same($named, array_fill_keys(array_keys($named), '200'), 'Every page answers, and none names the coming time or the scheduled post\'s first title');
     bts_site_stop($site);
