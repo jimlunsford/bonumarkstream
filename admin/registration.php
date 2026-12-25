@@ -206,7 +206,7 @@ bms_admin_header('Registration', [
   </section>
 
   <details class="registration-public-panel"><summary>Current public account access</summary>
-    <h2>What visitors can do now</h2>
+    <h2>What visitors can do on the account page</h2>
     <dl class="registration-public-summary">
       <div><dt>Account creation</dt><dd><?= htmlspecialchars($modeLabel, ENT_QUOTES, 'UTF-8') ?></dd></div>
       <div><dt>New account type</dt><dd>Commenter</dd></div>

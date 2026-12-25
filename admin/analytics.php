@@ -136,7 +136,7 @@ bms_admin_header('Analytics', [
   </form>
 
   <section class="panel operations-diagnostic-panel analytics-boundaries-card">
-    <h2>What this mode does and does not do</h2>
+    <h2>What Analytics does and does not do</h2>
     <div class="analytics-boundaries-columns">
       <div><h3>Collected</h3><ul><li>Aggregate page views</li><li>Clean public page paths</li><li>Referrer domains</li><li>Broad device and browser groups</li><li>Approved UTM campaign fields</li></ul></div>
       <div><h3>Not collected</h3><ul><li>Cookies or browser storage</li><li>IPs, IP hashes, or user agents</li><li>Visitor IDs, sessions, or fingerprints</li><li>Full referrers or query strings</li><li>Private, admin, account, API, feed, sitemap, cron, install, or upgrade activity</li></ul></div>
@@ -146,7 +146,7 @@ bms_admin_header('Analytics', [
 
 <section class="panel operations-panel analytics-report-panel">
   <div class="section-header-row analytics-report-header">
-    <div><h2><?= bms_analytics_admin_escape($rangeOptions[$range]) ?></h2><p class="meta"><?= bms_analytics_admin_escape((string)$summary['dates']['start']) ?> through <?= bms_analytics_admin_escape((string)$summary['dates']['end']) ?>, using the configured site timezone.</p></div>
+    <div><h2>Report: <?= bms_analytics_admin_escape($rangeOptions[$range]) ?></h2><p class="meta"><?= bms_analytics_admin_escape((string)$summary['dates']['start']) ?> through <?= bms_analytics_admin_escape((string)$summary['dates']['end']) ?>, using the configured site timezone.</p></div>
     <form method="get" class="analytics-range-form"><label for="analytics-range" class="screen-reader-text">Date range</label><select id="analytics-range" name="range" data-auto-submit><?php foreach ($rangeOptions as $key => $label): ?><option value="<?= bms_analytics_admin_escape($key) ?>" <?= $range === $key ? 'selected' : '' ?>><?= bms_analytics_admin_escape($label) ?></option><?php endforeach; ?></select><noscript><button type="submit">View</button></noscript></form>
   </div>
   <div class="dashboard-metric-grid analytics-metric-grid">

@@ -56,7 +56,7 @@ bms_admin_header('Install Theme', [
 
 <div class="appearance-install-layout">
   <section class="panel appearance-upload-panel">
-    <h2>Upload package</h2>
+    <h2>Upload a theme ZIP</h2>
     <p class="meta">Bonumark validates the archive before installing it. Executable code and server configuration files are rejected.</p>
     <form method="post" enctype="multipart/form-data" class="appearance-upload-form">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">

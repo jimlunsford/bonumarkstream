@@ -150,7 +150,7 @@ bms_admin_header('Remote Posting', [
 <?php if ($enabled && $activeTokens === 0): ?><section class="panel settings-attention-panel"><h2>The API is enabled without an active token.</h2><p class="meta">No client can authenticate until a scoped token is created. Disable the API if remote access is not currently needed.</p></section><?php endif; ?>
 
 <?php if ($newPlainToken !== ''): ?>
-<section class="panel settings-attention-panel"><h2><?= htmlspecialchars($newTokenName !== '' ? $newTokenName : 'New API Token', ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Bonumark Stream stores only a hash. This is the only time the full token will be displayed.</p><label for="new_api_token">API token</label><textarea id="new_api_token" class="settings-token-once" rows="3" readonly><?= htmlspecialchars($newPlainToken, ENT_QUOTES, 'UTF-8') ?></textarea></section>
+<section class="panel settings-attention-panel"><h2>Copy this token now: <?= htmlspecialchars($newTokenName !== '' ? $newTokenName : 'New API Token', ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Bonumark Stream stores only a hash. This is the only time the full token will be displayed.</p><label for="new_api_token">API token</label><textarea id="new_api_token" class="settings-token-once" rows="3" readonly><?= htmlspecialchars($newPlainToken, ENT_QUOTES, 'UTF-8') ?></textarea></section>
 <?php endif; ?>
 
 <div class="settings-workflow-grid">

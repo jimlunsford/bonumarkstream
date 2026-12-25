@@ -130,7 +130,7 @@ bms_admin_header('Theme Settings', [
         <?php endif; ?>
       </div>
       <div class="appearance-active-theme-copy">
-        <h2><?= htmlspecialchars((string)($activeTheme['name'] ?? 'Midnight Ledger'), ENT_QUOTES, 'UTF-8') ?></h2>
+        <h2>Active theme: <?= htmlspecialchars((string)($activeTheme['name'] ?? 'Midnight Ledger'), ENT_QUOTES, 'UTF-8') ?></h2>
         <p class="meta"><?= htmlspecialchars((string)($activeTheme['description'] ?? 'A Bonumark Stream public theme.'), ENT_QUOTES, 'UTF-8') ?></p>
       </div>
       <dl class="appearance-theme-facts appearance-active-theme-facts">

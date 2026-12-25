@@ -116,7 +116,7 @@ bms_admin_header('Theme Details', [
 <?php if (!empty($summary['layout_aware'])): ?>
   <section class="panel appearance-detail-record-panel">
     <div class="appearance-section-heading">
-      <h2>Core-validated composition files</h2>
+      <h2>Declarative layouts</h2>
       <span class="appearance-record-count"><?= count($layoutRows) ?></span>
     </div>
     <p class="meta">Layout files are private JSON composition documents. Core still owns data, component markup, behavior, permissions, forms, accessibility, and application logic.</p>
