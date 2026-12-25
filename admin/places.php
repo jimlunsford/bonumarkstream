@@ -28,7 +28,7 @@ bms_admin_header('Local Places', $actions);
 ?>
 <section class="panel places-workflow-hero">
   <div class="places-workflow-hero-copy">
-    <h2>Manage reusable places without publishing private coordinates.</h2>
+    <h2 class="heading-flush">Manage reusable places without publishing private coordinates.</h2>
     <p class="meta">Saved coordinates help Bonumark recognize nearby places. Public posts receive only the place, approximate area, or city label selected for that post.</p>
   </div>
   <span class="static-pill generated">PRIVATE</span>
@@ -36,7 +36,7 @@ bms_admin_header('Local Places', $actions);
 
 <?php if (!$tableReady): ?>
   <section class="panel places-attention-panel">
-    <h2>Local Places is not available yet.</h2>
+    <h2 class="heading-flush">Local Places is not available yet.</h2>
     <p>The Local Places database table could not be loaded. Complete the current Bonumark Stream upgrade, then return to this screen.</p>
     <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('upgrade.php'), ENT_QUOTES, 'UTF-8') ?>">Open Upgrade</a>
   </section>
@@ -53,7 +53,7 @@ bms_admin_header('Local Places', $actions);
   <section class="panel places-nearby-panel" data-places-directory-nearby data-nearby-endpoint="<?= htmlspecialchars(bms_admin_url('places-nearby.php'), ENT_QUOTES, 'UTF-8') ?>" data-edit-base="<?= htmlspecialchars(bms_admin_url('place-edit.php?id='), ENT_QUOTES, 'UTF-8') ?>">
     <div class="places-section-header">
       <div>
-        <h2>Find saved places around this device.</h2>
+        <h2 class="heading-flush">Find saved places around this device.</h2>
         <p class="meta">Location access starts only when requested. The current device coordinates are sent to this private Admin endpoint and are not stored by the search.</p>
       </div>
       <button type="button" class="button-link secondary" data-places-nearby-find<?= $placeCount < 1 ? ' disabled' : '' ?>>Find nearby places</button>

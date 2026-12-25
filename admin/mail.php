@@ -183,15 +183,15 @@ bms_admin_header('Mail Settings', [
 <p class="meta">Transport: <strong><?= htmlspecialchars(bms_mail_transport_label($transport), ENT_QUOTES, 'UTF-8') ?></strong>. <?= $mailReady ? 'Sender configured; confirm delivery with a test.' : htmlspecialchars($mailStateLabel, ENT_QUOTES, 'UTF-8') ?></p>
 
 <?php if ($transport !== 'disabled' && !$mailReady): ?>
-<section class="panel settings-attention-panel"><h2>Add a valid From email before relying on Mail.</h2><p class="meta">The selected transport cannot support registration verification or password recovery until a sender address is configured.</p></section>
+<section class="panel settings-attention-panel"><h2 class="heading-flush">Add a valid From email before relying on Mail.</h2><p class="meta">The selected transport cannot support registration verification or password recovery until a sender address is configured.</p></section>
 <?php endif; ?>
 <?php if ($passwordState === 'unreadable'): ?>
-<section class="panel settings-attention-panel"><h2>Enter the SMTP password again.</h2><p class="meta">The saved SMTP password cannot be decrypted with the security salt in <code>_bonumark_stream/config.php</code>, so SMTP sign-in will fail. Enter the password below and save to replace it.</p></section>
+<section class="panel settings-attention-panel"><h2 class="heading-flush">Enter the SMTP password again.</h2><p class="meta">The saved SMTP password cannot be decrypted with the security salt in <code>_bonumark_stream/config.php</code>, so SMTP sign-in will fail. Enter the password below and save to replace it.</p></section>
 <?php elseif ($passwordState === 'plaintext'): ?>
-<section class="panel settings-attention-panel"><h2>The saved SMTP password is not encrypted.</h2><p class="meta">Bonumark Stream encrypts the SMTP password with the security salt in <code>_bonumark_stream/config.php</code>. Add a <code>security_salt</code> of at least 32 characters and make sure PHP OpenSSL is available, then reload this page.</p></section>
+<section class="panel settings-attention-panel"><h2 class="heading-flush">The saved SMTP password is not encrypted.</h2><p class="meta">Bonumark Stream encrypts the SMTP password with the security salt in <code>_bonumark_stream/config.php</code>. Add a <code>security_salt</code> of at least 32 characters and make sure PHP OpenSSL is available, then reload this page.</p></section>
 <?php endif; ?>
 <?php if ($smtpLoginUnencrypted): ?>
-<section class="panel settings-attention-panel is-warning"><?php if ($transport === 'smtp'): ?><h2>The SMTP login is sent unencrypted.</h2><p class="meta">SMTP encryption is None, so Native SMTP sends the SMTP username and password to the mail server without encryption, and anyone on the network between can read them. Choose TLS or SSL, as your mail provider's settings say, and save.</p><?php else: ?><h2>The SMTP login can be sent unencrypted.</h2><p class="meta">SMTP encryption is None, so PHPMailer encrypts the connection only when the mail server offers it, and otherwise sends the SMTP username and password without encryption. Choose TLS or SSL, as your mail provider's settings say, and save.</p><?php endif; ?></section>
+<section class="panel settings-attention-panel is-warning"><?php if ($transport === 'smtp'): ?><h2 class="heading-flush">The SMTP login is sent unencrypted.</h2><p class="meta">SMTP encryption is None, so Native SMTP sends the SMTP username and password to the mail server without encryption, and anyone on the network between can read them. Choose TLS or SSL, as your mail provider's settings say, and save.</p><?php else: ?><h2 class="heading-flush">The SMTP login can be sent unencrypted.</h2><p class="meta">SMTP encryption is None, so PHPMailer encrypts the connection only when the mail server offers it, and otherwise sends the SMTP username and password without encryption. Choose TLS or SSL, as your mail provider's settings say, and save.</p><?php endif; ?></section>
 <?php endif; ?>
 
 <div class="settings-workflow-grid">
@@ -254,7 +254,7 @@ bms_admin_header('Mail Settings', [
 
   <aside class="settings-workflow-rail is-sticky">
     <section class="panel settings-section-panel" id="mail-test">
-      <h2>Send a test email</h2><p class="meta">A plain-text message will be sent with the saved transport settings.</p>
+      <h2 class="heading-flush">Send a test email</h2><p class="meta">A plain-text message will be sent with the saved transport settings.</p>
       <form method="post" class="settings-section-list">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="mail_action" value="test">
         <div class="settings-field-card"><label for="test_recipient">Recipient</label><input type="email" id="test_recipient" name="test_recipient" value="<?= htmlspecialchars($defaultTestRecipient, ENT_QUOTES, 'UTF-8') ?>" maxlength="190" required></div>
@@ -265,7 +265,7 @@ bms_admin_header('Mail Settings', [
 </div>
 
 <section class="panel settings-section-panel">
-  <div class="settings-record-heading"><div><h2>Recent test messages</h2><p class="meta">The last eight delivery attempts are retained for troubleshooting.</p></div><span class="static-pill draft"><?= count($recentTests) ?> RECORD<?= count($recentTests) === 1 ? '' : 'S' ?></span></div>
+  <div class="settings-record-heading"><div><h2 class="heading-flush">Recent test messages</h2><p class="meta">The last eight delivery attempts are retained for troubleshooting.</p></div><span class="static-pill draft"><?= count($recentTests) ?> RECORD<?= count($recentTests) === 1 ? '' : 'S' ?></span></div>
   <?php if (!$recentTests): ?><div class="settings-empty-state"><h3>No test emails recorded yet.</h3><p class="meta">Save a transport and send a test message to confirm delivery.</p></div><?php else: ?>
   <div class="settings-record-header settings-mail-record"><span>When</span><span>Recipient</span><span>Transport</span><span>Status</span><span>Details</span></div>
   <div class="settings-record-list"><?php foreach ($recentTests as $test): ?>

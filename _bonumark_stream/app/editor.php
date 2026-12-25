@@ -747,7 +747,7 @@ function bms_dual_editor(string $bodyMarkdown, array $page = []): void
       <div id="editor-shortcuts-panel" class="editor-shortcuts-panel" data-shortcuts-panel role="dialog" aria-modal="true" aria-labelledby="editor-shortcuts-title" hidden>
         <div class="editor-shortcuts-card" tabindex="-1">
           <div class="editor-shortcuts-header">
-            <h3 id="editor-shortcuts-title">Keyboard Shortcuts</h3>
+            <h3 id="editor-shortcuts-title" class="heading-flush">Keyboard Shortcuts</h3>
             <button type="button" class="secondary-button compact-button" data-shortcuts-close aria-label="Close keyboard shortcuts">Close</button>
           </div>
           <dl class="editor-shortcuts-list">

@@ -147,10 +147,10 @@ bms_admin_header('Remote Posting', [
 <p class="meta settings-detail-intro">Control remote publishing through scoped API tokens and explicit publishing rules.</p>
 <p class="meta">API <strong><?= $enabled ? 'enabled' : 'disabled' ?></strong> · <?= (int)$activeTokens ?> active token<?= $activeTokens === 1 ? '' : 's' ?></p>
 
-<?php if ($enabled && $activeTokens === 0): ?><section class="panel settings-attention-panel"><h2>The API is enabled without an active token.</h2><p class="meta">No client can authenticate until a scoped token is created. Disable the API if remote access is not currently needed.</p></section><?php endif; ?>
+<?php if ($enabled && $activeTokens === 0): ?><section class="panel settings-attention-panel"><h2 class="heading-flush">The API is enabled without an active token.</h2><p class="meta">No client can authenticate until a scoped token is created. Disable the API if remote access is not currently needed.</p></section><?php endif; ?>
 
 <?php if ($newPlainToken !== ''): ?>
-<section class="panel settings-attention-panel"><h2>Copy this token now: <?= htmlspecialchars($newTokenName !== '' ? $newTokenName : 'New API Token', ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Bonumark Stream stores only a hash. This is the only time the full token will be displayed.</p><label for="new_api_token">API token</label><textarea id="new_api_token" class="settings-token-once" rows="3" readonly><?= htmlspecialchars($newPlainToken, ENT_QUOTES, 'UTF-8') ?></textarea></section>
+<section class="panel settings-attention-panel"><h2 class="heading-flush">Copy this token now: <?= htmlspecialchars($newTokenName !== '' ? $newTokenName : 'New API Token', ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Bonumark Stream stores only a hash. This is the only time the full token will be displayed.</p><label for="new_api_token">API token</label><textarea id="new_api_token" class="settings-token-once" rows="3" readonly><?= htmlspecialchars($newPlainToken, ENT_QUOTES, 'UTF-8') ?></textarea></section>
 <?php endif; ?>
 
 <div class="settings-workflow-grid">
@@ -187,7 +187,7 @@ bms_admin_header('Remote Posting', [
 </section>
 
 <section class="panel settings-section-panel">
-  <div class="settings-record-heading"><div><h2>Existing API tokens</h2><p class="meta">Full token values cannot be recovered. Revoke a token when a client should lose access.</p></div><span class="static-pill draft"><?= count($tokens) ?> TOKEN<?= count($tokens) === 1 ? '' : 'S' ?></span></div>
+  <div class="settings-record-heading"><div><h2 class="heading-flush">Existing API tokens</h2><p class="meta">Full token values cannot be recovered. Revoke a token when a client should lose access.</p></div><span class="static-pill draft"><?= count($tokens) ?> TOKEN<?= count($tokens) === 1 ? '' : 'S' ?></span></div>
   <?php if (!$tokens): ?><div class="settings-empty-state"><h3>No API tokens yet.</h3><p class="meta">Create a scoped token when a trusted client is ready to connect.</p></div><?php else: ?>
   <div class="settings-record-header settings-token-record"><span>Token</span><span>Scopes</span><span>Status</span><span>Use and expiration</span><span>Action</span></div><div class="settings-record-list"><?php foreach ($tokens as $token): ?><?php $status = bms_admin_api_token_state($token); ?>
     <article class="settings-token-record">
@@ -200,7 +200,7 @@ bms_admin_header('Remote Posting', [
 </section>
 
 <section class="panel settings-section-panel">
-  <div class="settings-record-heading"><div><h2>Recent API activity</h2><p class="meta">The latest authenticated and failed API events are retained for review.</p></div><span class="static-pill draft"><?= count($auditLog) ?> EVENT<?= count($auditLog) === 1 ? '' : 'S' ?></span></div>
+  <div class="settings-record-heading"><div><h2 class="heading-flush">Recent API activity</h2><p class="meta">The latest authenticated and failed API events are retained for review.</p></div><span class="static-pill draft"><?= count($auditLog) ?> EVENT<?= count($auditLog) === 1 ? '' : 'S' ?></span></div>
   <?php if (!$auditLog): ?><div class="settings-empty-state"><h3>No API activity logged yet.</h3><p class="meta">Events appear after clients begin using the API.</p></div><?php else: ?>
   <div class="settings-record-header settings-audit-record"><span>Time</span><span>Event</span><span>Token</span><span>Status</span><span>Route</span><span>Message</span></div><div class="settings-record-list"><?php foreach ($auditLog as $event): ?>
     <article class="settings-audit-record"><div class="settings-record-cell"><span class="settings-mobile-label">Time</span><?= htmlspecialchars(bms_format_stored_datetime((string)($event['created_at'] ?? '')), ENT_QUOTES, 'UTF-8') ?></div><div class="settings-record-cell"><span class="settings-mobile-label">Event</span><?= htmlspecialchars((string)($event['event'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div><div class="settings-record-cell"><span class="settings-mobile-label">Token</span><?= htmlspecialchars((string)($event['token_name'] ?? 'Unknown'), ENT_QUOTES, 'UTF-8') ?></div><div class="settings-record-cell"><span class="settings-mobile-label">Status</span><span class="static-pill <?= !empty($event['success']) ? 'generated' : 'warning' ?>"><?= !empty($event['success']) ? 'SUCCESS' : 'FAILED' ?> <?= (int)($event['status_code'] ?? 0) ?></span></div><div class="settings-record-cell"><span class="settings-mobile-label">Route</span><code class="settings-technical-value"><?= htmlspecialchars((string)($event['route'] ?? ''), ENT_QUOTES, 'UTF-8') ?></code></div><div class="settings-record-cell"><span class="settings-mobile-label">Message</span><?= htmlspecialchars((string)($event['message'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div></article>

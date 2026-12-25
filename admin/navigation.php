@@ -257,7 +257,7 @@ bms_admin_header('Navigation', [
       <input type="hidden" name="nav_action" value="add_page">
       <?php if ($navigationEnabled): ?><input type="hidden" name="primary_navigation_enabled" value="1"><?php endif; ?>
       <?php if ($accountLinksEnabled): ?><input type="hidden" name="public_navigation_account_links_enabled" value="1"><?php endif; ?>
-      <div><h3>Add a page</h3><p class="meta">Use a published stable page as a menu destination.</p></div>
+      <div><h3 class="heading-flush">Add a page</h3><p class="meta">Use a published stable page as a menu destination.</p></div>
       <?php if (!$publishedPages): ?>
         <div class="empty-state appearance-empty-state compact"><h3>No published pages.</h3><p class="meta">Publish a page before adding it to navigation.</p></div>
       <?php else: ?>
@@ -277,7 +277,7 @@ bms_admin_header('Navigation', [
       <input type="hidden" name="nav_action" value="add_custom">
       <?php if ($navigationEnabled): ?><input type="hidden" name="primary_navigation_enabled" value="1"><?php endif; ?>
       <?php if ($accountLinksEnabled): ?><input type="hidden" name="public_navigation_account_links_enabled" value="1"><?php endif; ?>
-      <div><h3>Add a custom link</h3><p class="meta">Link to feeds, external sites, downloads, or any valid URL.</p></div>
+      <div><h3 class="heading-flush">Add a custom link</h3><p class="meta">Link to feeds, external sites, downloads, or any valid URL.</p></div>
       <label for="custom_label">Label</label><input type="text" id="custom_label" name="custom_label" maxlength="80" placeholder="Example: RSS">
       <label for="custom_url">URL</label><input type="text" id="custom_url" name="custom_url" maxlength="255" placeholder="/feed.xml">
       <label for="custom_target">Open</label><select id="custom_target" name="custom_target"><option value="_self">Same tab</option><option value="_blank">New tab</option></select>

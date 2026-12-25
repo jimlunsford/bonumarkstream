@@ -128,7 +128,7 @@ bms_admin_header('Registration', [
 <?php if ($registrationEnabled && $verify && !$mailReady): ?>
 <section class="panel admin-warning-panel registration-attention-panel">
   <div>
-    <h2>Mail is not ready for verification.</h2>
+    <h2 class="heading-flush">Mail is not ready for verification.</h2>
     <p>Registration requires email verification, but Mail is disabled or missing a From address. Configure Mail before opening registration.</p>
   </div>
   <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('mail.php'), ENT_QUOTES, 'UTF-8') ?>">Open Mail Settings</a>
@@ -138,7 +138,7 @@ bms_admin_header('Registration', [
 <?php if ((int)($pendingCounts['pending_approval'] ?? 0) > 0 || (int)($pendingCounts['pending_verification'] ?? 0) > 0): ?>
 <section class="panel registration-attention-panel">
   <div>
-    <h2>New commenter accounts need attention.</h2>
+    <h2 class="heading-flush">New commenter accounts need attention.</h2>
     <p><?= (int)($pendingCounts['pending_verification'] ?? 0) ?> waiting for email verification and <?= (int)($pendingCounts['pending_approval'] ?? 0) ?> waiting for admin approval.</p>
   </div>
   <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('users.php?status=pending'), ENT_QUOTES, 'UTF-8') ?>">Review Pending Accounts</a>
@@ -206,7 +206,7 @@ bms_admin_header('Registration', [
   </section>
 
   <details class="registration-public-panel"><summary>Current public account access</summary>
-    <h2>What visitors can do on the account page</h2>
+    <h2 class="heading-flush">What visitors can do on the account page</h2>
     <dl class="registration-public-summary">
       <div><dt>Account creation</dt><dd><?= htmlspecialchars($modeLabel, ENT_QUOTES, 'UTF-8') ?></dd></div>
       <div><dt>New account type</dt><dd>Commenter</dd></div>

@@ -596,6 +596,13 @@ body.bonumark-admin h3 {
   letter-spacing: -0.012em;
 }
 
+/* A heading that is the first thing in its panel or group starts at its top
+   edge. It overrides the margins the screens' own heading rules set. */
+body.bonumark-admin .heading-flush,
+body.bonumark-admin-login .heading-flush {
+  margin-top: 0 !important;
+}
+
 body.bonumark-admin .meta,
 body.bonumark-admin .field-help {
   color: var(--admin-muted);

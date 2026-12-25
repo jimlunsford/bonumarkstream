@@ -36,7 +36,7 @@ bms_admin_header('Security', [
 
 <?php if (!$httpsEnabled): ?>
 <section class="panel settings-attention-panel is-danger">
-  <h2>HTTPS was not confirmed from the configured site URL.</h2>
+  <h2 class="heading-flush">HTTPS was not confirmed from the configured site URL.</h2>
   <p class="meta">Use the hosting System Check to verify HTTPS, private storage protection, file permissions, and server readiness before exposing account or API features publicly.</p>
   <div class="settings-inline-actions"><a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('system-check.php'), ENT_QUOTES, 'UTF-8') ?>">Run System Check</a></div>
 </section>

@@ -54,7 +54,7 @@ function bms_admin_error_page(string $title, string $message, int $status = 404,
     }
     bms_admin_header($title, $actions);
     echo '<section class="panel admin-error-panel">';
-    echo '<h2>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h2>';
+    echo '<h2 class="heading-flush">' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h2>';
     echo '<p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p>';
     echo '</section>';
     bms_admin_footer();

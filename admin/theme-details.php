@@ -56,7 +56,7 @@ bms_admin_header('Theme Details', [
 ?>
 <section class="panel appearance-hero-panel appearance-theme-detail-hero">
   <div class="appearance-hero-copy">
-    <h2><?= htmlspecialchars((string)($theme['name'] ?? $slug), ENT_QUOTES, 'UTF-8') ?></h2>
+    <h2 class="heading-flush"><?= htmlspecialchars((string)($theme['name'] ?? $slug), ENT_QUOTES, 'UTF-8') ?></h2>
     <p class="meta"><?= htmlspecialchars((string)($theme['description'] ?? 'A Bonumark Stream public theme.'), ENT_QUOTES, 'UTF-8') ?></p>
   </div>
   <div class="appearance-theme-status">
@@ -93,7 +93,7 @@ bms_admin_header('Theme Details', [
   </section>
 
   <aside class="panel appearance-theme-package-panel">
-    <h2>Theme information</h2>
+    <h2 class="heading-flush">Theme information</h2>
     <dl class="appearance-detail-facts">
       <div><dt>Slug</dt><dd><code><?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?></code></dd></div>
       <div><dt>Version</dt><dd><?= htmlspecialchars((string)($theme['version'] ?? '1.0.0'), ENT_QUOTES, 'UTF-8') ?></dd></div>
@@ -116,7 +116,7 @@ bms_admin_header('Theme Details', [
 <?php if (!empty($summary['layout_aware'])): ?>
   <section class="panel appearance-detail-record-panel">
     <div class="appearance-section-heading">
-      <h2>Declarative layouts</h2>
+      <h2 class="heading-flush">Declarative layouts</h2>
       <span class="appearance-record-count"><?= count($layoutRows) ?></span>
     </div>
     <p class="meta">Layout files are private JSON composition documents. Core still owns data, component markup, behavior, permissions, forms, accessibility, and application logic.</p>
@@ -135,7 +135,7 @@ bms_admin_header('Theme Details', [
 <?php if ($errors || $warnings): ?>
   <section class="panel appearance-attention-panel appearance-theme-health-panel">
     <div>
-      <h2>Theme health</h2>
+      <h2 class="heading-flush">Theme health</h2>
       <p class="meta">Resolve errors before activation. Warnings describe optional or incomplete package details.</p>
     </div>
     <div class="appearance-health-columns">
@@ -148,7 +148,7 @@ bms_admin_header('Theme Details', [
 <div class="appearance-detail-record-grid">
   <section class="panel appearance-detail-record-panel">
     <div class="appearance-section-heading">
-      <h2>Declared public assets</h2>
+      <h2 class="heading-flush">Declared public assets</h2>
       <span class="appearance-record-count"><?= count($assetRows) ?></span>
     </div>
     <?php if (!$assetRows): ?>
@@ -168,7 +168,7 @@ bms_admin_header('Theme Details', [
 
   <section class="panel appearance-detail-record-panel">
     <div class="appearance-section-heading">
-      <h2>Declared theme settings</h2>
+      <h2 class="heading-flush">Declared theme settings</h2>
       <span class="appearance-record-count"><?= count($settings) ?></span>
     </div>
     <?php if (!$settings): ?>

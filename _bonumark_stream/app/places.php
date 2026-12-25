@@ -534,7 +534,7 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
         <button type="button" class="local-places-create-backdrop" aria-label="Close add place dialog" data-place-create-close></button>
         <section class="local-places-create-dialog" role="dialog" aria-modal="true" aria-labelledby="<?= htmlspecialchars($dialogTitleId, ENT_QUOTES, 'UTF-8') ?>">
           <div class="local-places-create-header">
-            <h3 id="<?= htmlspecialchars($dialogTitleId, ENT_QUOTES, 'UTF-8') ?>">Add a place</h3>
+            <h3 id="<?= htmlspecialchars($dialogTitleId, ENT_QUOTES, 'UTF-8') ?>" class="heading-flush">Add a place</h3>
             <button type="button" class="local-places-create-close" aria-label="Close" data-place-create-close>×</button>
           </div>
           <div class="local-places-create-fields">

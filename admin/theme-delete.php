@@ -44,7 +44,7 @@ bms_admin_header('Delete Theme', [
 ?>
 <section class="panel appearance-hero-panel appearance-danger-hero">
   <div class="appearance-hero-copy">
-    <h2>Remove <?= htmlspecialchars($name !== '' ? $name : 'theme', ENT_QUOTES, 'UTF-8') ?>.</h2>
+    <h2 class="heading-flush">Remove <?= htmlspecialchars($name !== '' ? $name : 'theme', ENT_QUOTES, 'UTF-8') ?>.</h2>
     <p class="meta">Deleting a theme removes its private package and public assets. It does not remove content, accounts, media, comments, navigation, or unrelated settings.</p>
   </div>
   <span class="status-pill trash">Permanent</span>
@@ -54,7 +54,7 @@ bms_admin_header('Delete Theme', [
   <div class="appearance-delete-summary">
     <?php if ($screenshotUrl !== ''): ?><img src="<?= htmlspecialchars($screenshotUrl, ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars($name, ENT_QUOTES, 'UTF-8') ?> screenshot"><?php endif; ?>
     <div>
-      <h2><?= htmlspecialchars($name !== '' ? $name : 'Unknown theme', ENT_QUOTES, 'UTF-8') ?></h2>
+      <h2 class="heading-flush"><?= htmlspecialchars($name !== '' ? $name : 'Unknown theme', ENT_QUOTES, 'UTF-8') ?></h2>
       <dl class="appearance-detail-facts compact">
         <div><dt>Slug</dt><dd><code><?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?></code></dd></div>
         <div><dt>Private package</dt><dd><code>_bonumark_stream/themes/<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?></code></dd></div>
@@ -65,7 +65,7 @@ bms_admin_header('Delete Theme', [
 
   <?php if (!$slug || $errors): ?>
     <div class="appearance-blocked-state">
-      <h3>This theme cannot be deleted.</h3>
+      <h3 class="heading-flush">This theme cannot be deleted.</h3>
       <ul class="appearance-issue-list"><?php foreach ($errors ?: ['Invalid theme slug.'] as $error): ?><li><span><?= htmlspecialchars((string)$error, ENT_QUOTES, 'UTF-8') ?></span></li><?php endforeach; ?></ul>
       <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('theme.php'), ENT_QUOTES, 'UTF-8') ?>">Back to Themes</a>
     </div>
