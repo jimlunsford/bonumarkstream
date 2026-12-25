@@ -133,7 +133,7 @@ function bms_import_notes_text(array $notes): string
         $text .= ' ' . $notes['not_public_as_draft'] . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled WordPress posts, were imported as drafts.';
     }
     if ($notes['private_as_draft'] > 0) {
-        $text .= ' ' . $notes['private_as_draft'] . ' private WordPress post(s) keep the address WordPress gave them: check Slug before you publish one.';
+        $text .= ' Private WordPress posts keep the address WordPress gave them: check Slug before you publish one.';
     }
     if ($notes['times_approximate'] > 0) {
         $text .= ' ' . $notes['times_approximate'] . ' publication time(s) could not be stored exactly because of this site\'s pre-0.5.23 timestamp history.';
