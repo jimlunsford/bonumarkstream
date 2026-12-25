@@ -562,11 +562,40 @@ function bms_stream_slug_text_candidate(string $body, array $media = [], string 
     return '';
 }
 
+/**
+ * Whether $slug is one the Stream archive keeps for itself: /stream/page/ and
+ * /stream/stream/ show the archive (bms_stream_route_is_archive_request()), so
+ * no Stream Post gets either. A post that has one already keeps it.
+ */
+function bms_stream_slug_is_reserved(string $slug): bool
+{
+    return $slug === 'page' || $slug === 'stream';
+}
+
+/**
+ * Why the Slug an owner typed for a Stream Post can't be its address, or ''
+ * when it can. $stored is the slug the post has now.
+ */
+function bms_stream_typed_slug_problem(string $typed, string $stored = ''): string
+{
+    if (trim($typed) === '') {
+        return '';
+    }
+    $slug = bms_slugify($typed);
+    if (!bms_stream_slug_is_reserved($slug) || ($stored !== '' && $slug === bms_slugify($stored))) {
+        return '';
+    }
+    return 'The Slug “' . $slug . '” can\'t be used, because /stream/' . $slug . '/ shows the Stream archive. Choose another Slug.';
+}
+
+/** A free address for a Stream Post from $baseSlug; $currentSlug is the one the post has now. */
 function bms_stream_unique_slug(string $baseSlug, string $currentSlug = ''): string
 {
     $baseSlug = bms_slugify($baseSlug);
+    $currentSlug = bms_slugify($currentSlug);
+    $held = bms_slug_held_by(['stream'], $currentSlug);
 
-    return bms_first_free_slug($baseSlug, bms_slug_held_by(['stream'], bms_slugify($currentSlug)));
+    return bms_first_free_slug($baseSlug, static fn(string $slug): bool => (bms_stream_slug_is_reserved($slug) && $slug !== $currentSlug) || $held($slug));
 }
 
 /** $base, or the first of $base-2, $base-3, ... that $taken answers false for. */

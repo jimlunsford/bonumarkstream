@@ -62,7 +62,7 @@ function bms_comments_admin_delete_confirmation(string $returnUrl, array $ids, b
       <p>The selected comments will be removed permanently. This cannot be undone. Only comments currently in Trash can be deleted.</p>
       <ul class="comments-delete-previews">
         <?php foreach ($previews as $preview): ?>
-          <li><strong><?= htmlspecialchars($preview['author'], ENT_QUOTES, 'UTF-8') ?></strong><p><?= htmlspecialchars($preview['excerpt'], ENT_QUOTES, 'UTF-8') ?></p></li>
+          <li><strong><bdi><?= htmlspecialchars($preview['author'], ENT_QUOTES, 'UTF-8') ?></bdi></strong><p><?= htmlspecialchars($preview['excerpt'], ENT_QUOTES, 'UTF-8') ?></p></li>
         <?php endforeach; ?>
       </ul>
       <?php if (count($ids) > count($previews)): ?><p class="field-help">And <?= count($ids) - count($previews) ?> more selected comments.</p><?php endif; ?>

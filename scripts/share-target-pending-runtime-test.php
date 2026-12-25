@@ -317,8 +317,8 @@ bts_section('What a share keeps', static function () use ($context): void {
     $phone = [];
     $token = $tokenOf($share($phone, ['title' => 'Fish &amp; chips', 'text' => "Low tide\x07 at dawn.\r\nSecond line.", 'url' => 'ftp://example.com/tide']));
     $held = $rows()[0] ?? [];
-    bts_check($token !== '' && ($held['title'] ?? '') === 'Fish & chips' && ($held['body_text'] ?? '') === "Low tide at dawn.\nSecond line." && ($held['url'] ?? null) === '',
-        'Text is kept without control characters, and a web address only when it is http or https');
+    bts_check($token !== '' && ($held['title'] ?? '') === 'Fish &amp; chips' && ($held['body_text'] ?? '') === "Low tide at dawn.\nSecond line." && ($held['url'] ?? null) === '',
+        'Text is kept as it was shared, without control characters, and a web address only when it is http or https');
     $signedIn = $signIn($token);
     bts_request($site, $signedIn['response']['location'], $signedIn['cookies']);
     bts_check($rows() === [], 'Taking it deletes it');
@@ -334,7 +334,7 @@ bts_section('What a share keeps', static function () use ($context): void {
     $owner = bts_login($site);
     $share($owner, $named);
     $whileSignedIn = $composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'];
-    bts_check($afterSignIn === "Fish &amp; chips\n\nTide tables use <br> and &nbsp;." && $afterSignIn === $whileSignedIn,
+    bts_check($afterSignIn === "Fish &amp;amp;amp; chips\n\nTide tables use &amp;lt;br&amp;gt; and &amp;amp;nbsp;." && $afterSignIn === $whileSignedIn,
         'A share fills the composer after sign-in as it does when sent signed in (' . bts_show($afterSignIn) . ', ' . bts_show($whileSignedIn) . ')');
 
     $phone = [];

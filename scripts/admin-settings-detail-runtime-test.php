@@ -355,6 +355,10 @@ $r=$post('remote-posting',['action'=>'create_token','token_name'=>'','scopes'=>[
 
 $post('site-identity',['site_name'=>'New identity','site_tagline'=>'<a href="https://example.test">Safe</a><script>unsafe()</script>','homepage_eyebrow'=>'Hello','site_footer_text'=>'Footer','show_powered_by'=>1,'favicon_action'=>'keep']);
 bts_expect($setting('site_name')==='New identity'&&$setting('homepage_eyebrow')==='Hello'&&$setting('site_footer_text')==='Footer'&&$setting('show_powered_by')==='1'&&!str_contains($setting('site_tagline'),'<script'),'Site identity persists text, credit and sanitization');
+// A link's address in single quotes, or in none, is kept as one in double quotes is (Work 78).
+$post('site-identity',['site_name'=>'New identity','site_tagline'=>"Read <a href='https://example.test/a' title='Plain' target='_blank'>this</a> and <a href=/about/>that</a>",'homepage_eyebrow'=>'Hello','site_footer_text'=>"<a href=https://example.test/b>Elsewhere</a> <a href='javascript:alert(1)'>No</a>",'show_powered_by'=>1,'favicon_action'=>'keep']);
+bts_check_same([$setting('site_tagline'),$setting('site_footer_text')],['Read <a href="https://example.test/a" title="Plain" target="_blank" rel="noopener noreferrer">this</a> and <a href="/about/">that</a>','<a href="https://example.test/b">Elsewhere</a> No'],'Links with addresses in single quotes or none keep them, and only allowed addresses');
+$post('site-identity',['site_name'=>'New identity','site_tagline'=>'<a href="https://example.test">Safe</a>','homepage_eyebrow'=>'Hello','site_footer_text'=>'Footer','show_powered_by'=>1,'favicon_action'=>'keep']);
 // Site Identity: public framing, the favicon and the share image (Work
 // 65H), then one save bar after them. The form as rendered saves the values
 // it shows.

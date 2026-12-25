@@ -1496,8 +1496,10 @@
     },
     {
       "name": "Run Analytics screen HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 12, "php81-mariadb": 11, "php83-mysql": 12, "php83-mariadb": 11, "php84-mariadb": 11, "php85-mysql": 12},
+      "needs": ["chrome"],
       "run": [
+        "node --check scripts/analytics-screen-browser-test.cjs",
         "php scripts/analytics-screen-runtime-test.php"
       ]
     },

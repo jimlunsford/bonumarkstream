@@ -29,6 +29,11 @@
 //            that is not Bonumark's; then open Admin > Reading and follow its
 //            link that clears the app's caches, and wait, at most 10 seconds,
 //            until the worker's probes are gone
+//   reload   serve the install's sw.js, with four files it precaches, from a
+//            server that lets the browser keep them for a year: a first
+//            version of each, then, once the worker of that version is
+//            installed and the files changed with the worker's cache name, a
+//            second; record what the new worker's cache holds (stored)
 //   stream   as the owner, whose session cookies BMS_SW_COOKIES holds, on a
 //            site without the app metadata: in a 1440 by 900 window, use the
 //            Stream cards of the posts BMS_SW_STREAM names (a JSON object of
@@ -52,10 +57,11 @@
 // error of a step that failed, and goes on to the next step.
 const {chromium} = require('playwright-core');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 
 const [phase, base, out, profile] = process.argv.slice(2);
-if (!['install', 'edited', 'private', 'clear', 'stream'].includes(phase) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || !out || !profile || process.env.BMS_DB_DANGER_RESET !== '1') {
+if (!['install', 'edited', 'private', 'clear', 'stream', 'reload'].includes(phase) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || !out || !profile || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A phase and a disposable loopback install are required.');
 }
 fs.mkdirSync(out, {recursive: true});
@@ -172,6 +178,55 @@ async function watchCached(context, page, text) {
       }
     },
   };
+}
+
+// The reload phase: the install's own sw.js in front of files this server
+// lets the browser keep for a year, as the shipped server rules do.
+async function reloadCheck(context) {
+  const script = await (await fetch(base + '/sw.js')).text();
+  const assets = ['assets/style.css', 'assets/shared.js', 'assets/stream.js', 'assets/pwa.js'];
+  let version = 1;
+  const server = http.createServer((request, response) => {
+    const address = request.url.slice(1);
+    if (address === 'sw.js') {
+      response.writeHead(200, {'Content-Type': 'text/javascript', 'Cache-Control': 'no-cache'});
+      response.end(script.replace(/const BMS_CACHE_NAME = '([^']+)'/, (match, name) => "const BMS_CACHE_NAME = '" + name + '-' + version + "'"));
+      return;
+    }
+    if (assets.includes(address)) {
+      response.writeHead(200, {'Content-Type': address.endsWith('.css') ? 'text/css' : 'text/javascript', 'Cache-Control': 'public, max-age=31536000, immutable'});
+      response.end('/* version ' + version + ' */');
+      return;
+    }
+    response.writeHead(200, {'Content-Type': 'text/html', 'Cache-Control': 'no-cache'});
+    response.end('<!doctype html><title>Reload</title><link rel="stylesheet" href="assets/style.css">' + assets.slice(1).map((file) => '<script src="' + file + '"></script>').join(''));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const page = await context.newPage();
+    const address = 'http://127.0.0.1:' + server.address().port + '/';
+    await page.goto(address, {waitUntil: 'load'});
+    await page.evaluate(() => navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready));
+    await page.evaluate(controlled);
+    version = 2;
+    await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.getRegistration();
+      const replaced = new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, {once: true}));
+      await registration.update();
+      await Promise.race([replaced, new Promise((resolve) => setTimeout(resolve, 15000))]);
+    });
+    result.page.stored = await page.evaluate(async () => {
+      const stored = {};
+      for (const name of await caches.keys()) {
+        if (!name.endsWith('-2')) continue;
+        const cache = await caches.open(name);
+        for (const request of await cache.keys()) stored[new URL(request.url).pathname.slice(1)] = await (await cache.match(request)).text();
+      }
+      return stored;
+    });
+  } finally {
+    server.close();
+  }
 }
 
 // The private phase, after the home page: fetch the addresses through the
@@ -436,6 +491,10 @@ async function streamCard(page, out) {
     if (phase === 'clear' || phase === 'private' || phase === 'stream') {
       const cookies = JSON.parse(process.env.BMS_SW_COOKIES || '{}');
       await context.addCookies(Object.entries(cookies).map(([name, value]) => ({name, value: String(value), url: base})));
+    }
+    if (phase === 'reload') {
+      await reloadCheck(context);
+      return;
     }
     if (phase === 'stream') {
       await page.setViewportSize({width: 1440, height: 900});

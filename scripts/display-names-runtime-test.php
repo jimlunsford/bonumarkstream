@@ -19,6 +19,11 @@
  *   registrant gave while email verification was off, which registration
  *   counts as verified though no one confirmed it. A name saved before with
  *   line breaks is not in the reset email either.
+ * - Names in Arabic, Hebrew, Persian with U+200C, Hindi with U+200D, and
+ *   emoji made with joiners and tags are saved as typed. Characters that turn
+ *   text around or draw nothing are taken out, and a name with nothing to see
+ *   is refused. Each place that shows a name as page text puts it in a bdi
+ *   element (Work 78).
  * - An avatar without a picture shows the first letter of each of the name's
  *   first two words, on a post and on its comments: in Latin letters with
  *   accents, in Cyrillic, Japanese and Georgian, after punctuation, and
@@ -255,6 +260,76 @@ bts_section('Account mail greets without the name', static function () use ($sit
     bts_check(str_starts_with($message['body'], "Hi,\n\nA password reset was requested"), 'A password reset to an address a registrant gave while email verification was off greets without the name (' . dn_opening($message) . ')');
     bts_check($message['body'] !== '' && !str_contains($message['body'], 'other.example') && !str_contains($message['body'], 'Friday'), 'No part of that name is in the email');
     $verification('1');
+});
+
+bts_section('Names in other scripts and emoji are saved as typed', static function () use ($site): void {
+    $names = [
+        'Arabic' => 'أحمد علي',
+        'Hebrew' => 'שרה לוי',
+        'Persian with U+200C' => "می\u{200C}خواهم",
+        'Hindi with U+200D' => "क\u{094D}\u{200D}ष",
+        'emoji made with joiners' => "👨\u{200D}👩\u{200D}👧 Family",
+        'a flag made with tag characters' => "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+        'a selector' => "❤\u{FE0F} Heart",
+    ];
+    $saved = (array)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/functions.php';\nbts_out(array_map('bms_display_name_from_input', \$arguments['names']));", ['names' => $names]);
+    foreach ($names as $label => $name) {
+        bts_check(($saved[$label] ?? null) === $name, 'A name in ' . $label . ' is saved as typed (' . bts_show($saved[$label] ?? null) . ')');
+    }
+
+    $owner = bts_login($site);
+    $id = dn_account($site, 'scripts', 'Scripts', 'scripts@example.test', true);
+    $jar = $owner;
+    $page = bts_request($site, '/admin/user-edit.php?id=' . $id, $jar);
+    $fields = bts_form_fields($page['body'], 'name="display_name"');
+    $fields['display_name'] = $names['Persian with U+200C'];
+    bts_request($site, '/admin/user-edit.php?id=' . $id, $jar, $fields);
+    bts_check(dn_name($site, 'scripts') === $names['Persian with U+200C'], 'Admin\'s account editor saves a Persian name with its U+200C (' . bts_show(dn_name($site, 'scripts')) . ')');
+});
+
+bts_section('Characters that turn text around or draw nothing are taken out, and a name with nothing to see is refused', static function () use ($site): void {
+    $taken = "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}\u{00AD}\u{200B}\u{2060}\u{2061}\u{2062}\u{2063}\u{2064}\u{FEFF}";
+    $result = (array)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/functions.php';\nbts_out([bms_display_name_from_input('A' . \$arguments['taken'] . 'B'), bms_display_name_from_input(\"A \" . \"\\u{200B} B\")]);", ['taken' => $taken]);
+    bts_check(($result[0] ?? null) === 'AB' && ($result[1] ?? null) === 'A B', 'Each of them is taken out of a name, and the spaces left are one space (' . bts_show($result) . ')');
+    $answer = dn_register($site, 'turned', "\u{202E}evilO nimdA", 'turned@example.test');
+    bts_check(str_contains(dn_text($answer['body']), DN_REGISTERED) && dn_name($site, 'turned') === 'evilO nimdA', 'Registration saves a name without the character that would turn it around (' . bts_show(dn_name($site, 'turned')) . ')');
+
+    $empty = ['only spaces' => " \u{00A0}\u{3000} ", 'only joiners' => "\u{200C}\u{200D}", 'only selectors' => "\u{FE0F}\u{FE00}", 'only U+115F' => "\u{115F}", 'only U+1160' => "\u{1160}",
+        'only U+2800' => "\u{2800}", 'only U+3164' => "\u{3164}", 'only U+FFA0' => "\u{FFA0}", 'only zero width spaces' => "\u{200B}\u{200B}\u{200B}", 'only a direction control' => "\u{202E}",
+        'only tag characters' => "\u{E0067}\u{E007F}", 'only U+2065' => "\u{2065}", 'only U+16FE4' => "\u{16FE4}", 'only U+1D159' => "\u{1D159}"];
+    $answers = (array)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/functions.php';\nbts_out(array_map(static function (string \$name): string { try { return 'saved ' . json_encode(bms_display_name_from_input(\$name)); } catch (RuntimeException \$e) { return \$e->getMessage(); } }, \$arguments['names']));", ['names' => $empty]);
+    foreach ($empty as $label => $name) {
+        bts_check(($answers[$label] ?? null) === 'Display name cannot be empty.', 'A name of ' . $label . ' is refused (' . bts_show($answers[$label] ?? null) . ')');
+    }
+    $answer = dn_register($site, 'unseen', "\u{3164}\u{2800}", 'unseen@example.test');
+    bts_check(str_contains(dn_text($answer['body']), 'Display name cannot be empty.') && dn_name($site, 'unseen') === null, 'Registration refuses it, saying what an empty name gets, and creates no account');
+});
+
+bts_section('A stored name is shown in an element of its own', static function () use ($site): void {
+    // A name stored before this version stays as it is.
+    $stored = "\u{202E}nimdA evilO";
+    $ids = (array)bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $pdo->prepare('UPDATE `' . $prefix . 'users` SET display_name = ? WHERE id = ?')->execute([$arguments['name'], $owner]);
+        $post = bms_upsert_database_content(['slug' => 'bdi-note', 'title' => 'Bdi note', 'description' => 'Bdi.', 'body' => 'A note.', 'date' => '2026-03-02', 'stream_created_at' => '2026-03-02 09:00:00', 'content_type' => 'stream', 'post_type' => 'stream'], 'published', 'bdi-note.md', $owner);
+        $pdo->prepare('INSERT INTO `' . $prefix . "comments` (post_slug, post_id, user_id, parent_id, body, status, created_at, updated_at, approved_at) VALUES ('bdi-note', ?, ?, NULL, 'Hello.', 'approved', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute([$post, $owner]);
+        bts_out(['owner' => $owner, 'comment' => (int)$pdo->lastInsertId()]);
+        PHP, ['name' => $stored]);
+    $wrapped = '<bdi>' . $stored . '</bdi>';
+    $visitor = [];
+    bts_check(substr_count(bts_request($site, '/comments.php?slug=bdi-note', $visitor)['body'], $wrapped) === 1, 'A comment shows it in a bdi element');
+    bts_check(str_contains(bts_request($site, '/stream/bdi-note/', $visitor)['body'], $wrapped), 'A post\'s card shows it in a bdi element');
+    $profile = bts_request($site, '/profile/owner', $visitor)['body'];
+    bts_check(str_contains($profile, '<h1 id="profile-name">' . $wrapped . '</h1>'), 'The Profile\'s heading shows it in a bdi element');
+    bts_check(!str_contains((string)preg_replace('#<body.*#s', '', $profile), '<bdi>') && !preg_match('/="[^"]*<bdi>/', $profile), 'The page\'s title and attributes hold the name alone');
+    $owner = bts_login($site);
+    bts_check(substr_count(bts_request($site, '/admin/comments.php', $owner)['body'], '<bdi>' . $stored . '</bdi>') >= 1, 'Admin → Comments shows it in a bdi element');
+    $confirm = bts_request($site, '/admin/comments.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/comments.php', $owner)['body']), 'moderation_action' => 'delete', 'comment_id' => (string)$ids['comment'], 'selected' => [(string)$ids['comment']]])['body'];
+    bts_check(str_contains($confirm, '<li><strong>' . $wrapped . '</strong>'), 'Admin → Comments\' question before a delete shows it in a bdi element');
+    $users = bts_request($site, '/admin/users.php', $owner)['body'];
+    bts_check(str_contains($users, '<strong>' . $wrapped . '</strong>'), 'Admin → Accounts shows it in a bdi element');
+    bts_check(str_contains(bts_request($site, '/admin/user-edit.php?id=' . (int)$ids['owner'], $owner)['body'], '<h2>' . $wrapped . '</h2>'), 'The account editor\'s heading shows it in a bdi element');
+    bts_check(dn_name($site, 'owner') === $stored, 'The stored name is as it was');
 });
 
 bts_finish('Display names test');

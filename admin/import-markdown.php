@@ -23,8 +23,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 : ' Nothing was sent to your fediverse followers.';
         }
         bms_flash($message, 'success');
-        // The files left out, with the reason, and the files converted to
-        // UTF-8. A long list names the first ten.
+        // The files left out, with the reason, those given another address,
+        // and those converted to UTF-8. A long list names the first ten.
         $more = static fn(array $names): string => count($names) > 10 ? ' And ' . (count($names) - 10) . ' more.' : '';
         if (!empty($report['refused'])) {
             $refused = [];
@@ -32,6 +32,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $refused[] = $name . ': ' . $reason;
             }
             bms_flash(count($report['refused']) . ' file(s) were not imported. ' . implode(' ', $refused) . $more($report['refused']) . ' To import them once they are fixed, select Force re-import.', 'warning');
+        }
+        if (!empty($report['renamed'])) {
+            $given = [];
+            foreach (array_slice($report['renamed'], 0, 10, true) as $name => $renamed) {
+                $given[] = $name . ' was imported with the slug ' . $renamed['slug'] . '.' . ($renamed['file'] !== ''
+                    ? ' The file is now ' . $renamed['file'] . ', where Markdown Folders does not import it. To refresh that post from it, give it the slug ' . $renamed['slug'] . ', move it back and select Force re-import.'
+                    : ' The file could not be set aside: give it the slug ' . $renamed['slug'] . ' before a Force re-import.');
+            }
+            bms_flash(implode(' ', $given) . $more($report['renamed']), 'info');
         }
         if (!empty($report['converted'])) {
             bms_flash(count($report['converted']) . ' file(s) were not UTF-8. They were read as Windows-1252 (Latin-1) and converted to UTF-8; check their accented letters and punctuation: ' . implode(', ', array_slice(array_keys($report['converted']), 0, 10)) . '.' . $more($report['converted']), 'warning');

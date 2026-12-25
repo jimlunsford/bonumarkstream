@@ -330,7 +330,9 @@ function bms_stream_slugs_were_held(array $slugs, int $postId): bool
         return false;
     }
     foreach ($slugs as $slug) {
-        if (!isset($held[$slug]) && !is_file(bms_content_path('published/' . $slug . '.md')) && !is_file(bms_content_path('drafts/' . $slug . '.md'))) {
+        // No post has a reserved slug, so it counts as held: the site numbers
+        // past it.
+        if (!bms_stream_slug_is_reserved($slug) && !isset($held[$slug]) && !is_file(bms_content_path('published/' . $slug . '.md')) && !is_file(bms_content_path('drafts/' . $slug . '.md'))) {
             return false;
         }
     }

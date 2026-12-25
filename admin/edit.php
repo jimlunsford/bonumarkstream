@@ -63,6 +63,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
     $targetSection = $targetStatus === 'published' ? 'published' : ($targetStatus === 'scheduled' ? 'scheduled' : 'drafts');
+    $slugProblem = bms_stream_typed_slug_problem(bms_request_text($_POST, 'stream_slug'), (string)($page['slug'] ?? ''));
+    if ($slugProblem !== '') {
+        bms_flash($slugProblem, 'error');
+        bms_redirect($editUrl);
+    }
     $raw = bms_build_markdown_from_request($targetStatus, (string)($page['slug'] ?? ''), $page);
     $raw = str_replace(["\r\n", "\r"], "\n", $raw);
 

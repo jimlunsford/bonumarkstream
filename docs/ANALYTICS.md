@@ -45,13 +45,13 @@ The collector records at most 60 page views in ten minutes from one network; mor
 
 ## Data design
 
-Analytics does not keep a per-view event log. It stores a daily aggregate counter keyed by the reporting date, clean public path, content type and slug, referrer domain, broad device category, broad browser family, and approved UTM fields. This supports useful aggregate reporting while avoiding visitor-level browsing records.
+Analytics does not keep a per-view event log. It stores a daily aggregate counter keyed by the reporting date, clean public path, content type and slug, referrer domain, broad device category, broad browser family, and approved UTM fields. No time of day is kept: the row's `updated_at` column holds its reporting date at midnight. Rows an earlier version stored held the time of their last view, and the daily cleanup sets it to the date. This supports useful aggregate reporting while avoiding visitor-level browsing records.
 
 Query strings are stripped before a page path is stored. Referrers are reduced to the hostname only. UTM values are lowercased, length-limited, and restricted to safe campaign characters before storage.
 
 ## Retention, export, and deletion
 
-The default retention period is 90 days. Administrators can select 30, 90, 180, 365, or 730 days. Cleanup removes expired rows from the analytics aggregate table only.
+The default retention period is 90 days. Administrators can select 30, 90, 180, 365, or 730 days. Cleanup removes expired rows from the analytics aggregate table only. Rows older than the period go at once when the period is saved, with analytics on or off. They also go once a day from [Scheduled Tasks](SCHEDULED-TASKS.md), on or off, and as a view is recorded.
 
 The Analytics screen can export the selected range as CSV. The CSV contains aggregate rows only and does not include IP addresses, raw user agents, cookies, session data, identifiers, or visitor-level records.
 

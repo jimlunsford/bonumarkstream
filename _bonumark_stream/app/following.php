@@ -272,12 +272,12 @@ function bms_handle_activitypub_following_route(bool $conversation = false): voi
     }
     bms_activitypub_following_private_headers();
 
-    $objectUri = trim((string)($_GET['object'] ?? $_POST['object_uri'] ?? ''));
+    $objectUri = trim(bms_request_text($_GET, 'object', bms_request_text($_POST, 'object_uri')));
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
             bms_verify_csrf();
-            $action = strtolower(trim((string)($_POST['following_action'] ?? '')));
-            $objectUri = bms_activitypub_stored_identifier_uri((string)($_POST['object_uri'] ?? ''), false);
+            $action = strtolower(trim(bms_request_text($_POST, 'following_action')));
+            $objectUri = bms_activitypub_stored_identifier_uri(bms_request_text($_POST, 'object_uri'), false);
             if ($action === 'like' || $action === 'boost') {
                 $type = $action === 'like' ? 'Like' : 'Announce';
                 bms_activitypub_owner_interact($type, $objectUri);

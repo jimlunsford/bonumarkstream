@@ -5,7 +5,7 @@ $data = ml_theme_data($bms_component_data ?? []);
           <div class="profile-hero-body ledger-profile-body">
             <div class="profile-identity-heading">
               <div>
-                <h1 id="profile-name"><?= ml_h((string)($data['display_name'] ?? '')) ?></h1>
+                <h1 id="profile-name"><bdi><?= ml_h((string)($data['display_name'] ?? '')) ?></bdi></h1>
                 <p class="profile-handle ledger-profile-handle">@<?= ml_h((string)($data['username'] ?? '')) ?></p>
               </div>
               <?php if (!empty($data['is_profile_owner']) && (string)($data['edit_profile_url'] ?? '') !== ''): ?>

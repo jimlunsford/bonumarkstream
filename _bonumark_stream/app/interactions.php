@@ -16,7 +16,7 @@ function bms_stream_like_cookie_name(): string
 function bms_stream_like_cookie_value(bool $create = false): string
 {
     $cookieName = bms_stream_like_cookie_name();
-    $existing = (string)($_COOKIE[$cookieName] ?? '');
+    $existing = bms_cookie_text($cookieName);
     if (preg_match('/^[A-Fa-f0-9]{64}$/', $existing) === 1) {
         return strtolower($existing);
     }

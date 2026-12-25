@@ -57,8 +57,8 @@ const EQUIVALENCE_TIMEZONE = 'America/New_York';
 const EQUIVALENCE_CUTOVER = '2024-06-01 00:00:00';
 // Text copied from a post finds it, in any script, as before; how the two
 // lowercase differs is reported in docs/UPGRADING.md.
-const EQUIVALENCE_SEARCHES = ['ordinary', 'tide report', '100%', 'snake_case', 'wow!', 'CAFÉ', 'zephyr', 'c:\\temp', 'İstanbul', 'ΟΔΟΣ', 'ᲐᲑᲒ', 'nothing matches this', ''];
-const EQUIVALENCE_ADMIN_SEARCHES = ['', 'ordinary', 'CAFÉ', '100%'];
+const EQUIVALENCE_SEARCHES = ['ordinary', 'tide report', 'water harbor', 'zebulon', '100%', 'snake_case', 'wow!', 'CAFÉ', 'zephyr', 'c:\\temp', 'İstanbul', 'ΟΔΟΣ', 'ᲐᲑᲒ', 'nothing matches this', ''];
+const EQUIVALENCE_ADMIN_SEARCHES = ['', 'ordinary', 'CAFÉ', '100%', 'zebulon'];
 
 /** The posts of the fixture: slug => columns that differ from an ordinary published post. */
 function equivalence_fixture_posts(): array
@@ -86,7 +86,10 @@ function equivalence_fixture_posts(): array
         'u-first' => ['published_at' => '2024-06-01 01:00:00'],
         'noindex-post' => ['published_at' => '2024-06-12 10:00:00', 'front' => ['robots' => 'noindex,follow']],
         'media-only' => ['published_at' => '2024-06-12 11:00:00', 'content_body' => '', 'front' => ['featured_media' => '/media/photo.jpg']],
-        'morning-tide' => ['published_at' => '2024-06-13 07:00:00', 'title' => 'Morning tide', 'slug_override' => 'report-on-the-water'],
+        // Search looks in the address, the description and the text, joined,
+        // and not in the Internal title: 'zebulon' is in this title alone.
+        'morning-tide' => ['published_at' => '2024-06-13 07:00:00', 'title' => 'Morning tide', 'slug_override' => 'report-on-the-water', 'description' => 'Harbor notes'],
+        'internal-named' => ['published_at' => '2024-06-13 07:30:00', 'title' => 'Zebulon second call'],
         'percent' => ['published_at' => '2024-06-13 08:00:00', 'content_body' => "\nWe gave 100% effort, wow!\n"],
         'percent-word' => ['published_at' => '2024-06-13 09:00:00', 'content_body' => "\nA 100 percent ordinary day.\n"],
         'snake' => ['published_at' => '2024-06-13 10:00:00', 'content_body' => "\nThe snake_case value.\n"],
@@ -345,7 +348,9 @@ function equivalence_expected_lists(string $site, int $archivePages): array
         };
         // The reference: every record loaded and sorted in PHP, as
         // bms_render_stream_index(), bms_render_rss_feed(), and
-        // bms_filter_stream_posts_for_search() did before Work 53 removed them.
+        // bms_filter_stream_posts_for_search() did before Work 53 removed
+        // them, but for the Internal title, which search leaves out since
+        // Work 78.
         $streamIndex = static function (array $pages, int $pageNumber, string $context): string {
             $perPage = bms_stream_posts_per_page();
             $all = bms_sort_stream_posts(bms_filter_main_stream_posts($pages));
@@ -357,7 +362,7 @@ function equivalence_expected_lists(string $site, int $archivePages): array
         $search = static function (array $pages, string $query): array {
             $needle = mb_strtolower(trim($query));
             return array_values(array_filter(bms_sort_stream_posts(bms_filter_stream_posts($pages)), static function (array $page) use ($needle): bool {
-                $haystack = mb_strtolower(implode(' ', [(string)($page['title'] ?? ''), (string)($page['slug'] ?? ''), (string)($page['description'] ?? ''), (string)($page['body'] ?? '')]));
+                $haystack = mb_strtolower(implode(' ', [(string)($page['slug'] ?? ''), (string)($page['description'] ?? ''), (string)($page['body'] ?? '')]));
                 return $needle !== '' && str_contains($haystack, $needle);
             }));
         };

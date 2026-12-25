@@ -636,6 +636,10 @@ body.bonumark-admin .appearance-favicon-current {
   padding: 16px;
 }
 
+body.bonumark-admin .appearance-favicon-panel > .notice-stack {
+  margin-top: 12px;
+}
+
 body.bonumark-admin .appearance-favicon-current img,
 body.bonumark-admin .appearance-favicon-fallback {
   border-radius: 18px;

@@ -81,6 +81,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // The fields go over the post as its held row has it, so what
         // another action changed since it was read, such as its text, stays.
         bms_change_held_post($page, static function (array $page) use ($changes, $file, $type, $postId, $targetStatus, $targetSection, $originalAuthorId, $scheduledAtUtc): void {
+            $slugProblem = bms_stream_typed_slug_problem($changes['slug'], (string)($page['slug'] ?? ''));
+            if ($slugProblem !== '') {
+                throw new RuntimeException($slugProblem);
+            }
             $updated = bms_stored_content_page_with($page, $changes, 'stream',
                 static fn(array $fields): array => bms_stream_prepare_saved_post_fields($fields, (string)($page['body'] ?? ''), $page, bms_stream_as_made_from_request()));
             $updated['post_id'] = (int)($page['post_id'] ?? $page['id'] ?? 0);

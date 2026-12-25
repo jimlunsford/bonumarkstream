@@ -40,7 +40,7 @@ try {
     }
 
     if ($method === 'GET') {
-        $raw = (string)($_GET['slugs'] ?? $_GET['slug'] ?? '');
+        $raw = bms_request_text($_GET, 'slugs', bms_request_text($_GET, 'slug'));
         $slugs = preg_split('/[\s,]+/', $raw) ?: [];
         $slugs = array_values(array_unique(array_filter(array_map('bms_slugify', $slugs))));
 
@@ -63,7 +63,7 @@ try {
         bms_stream_like_json(['ok' => false, 'message' => 'Invalid request origin.'], 403);
     }
 
-    $slug = bms_slugify((string)($_POST['slug'] ?? ''));
+    $slug = bms_slugify(bms_request_text($_POST, 'slug'));
 
     $result = bms_stream_register_like($slug);
     bms_stream_like_json(['ok' => true, 'data' => $result]);

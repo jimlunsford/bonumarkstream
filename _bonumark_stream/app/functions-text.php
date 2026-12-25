@@ -126,7 +126,10 @@ function bms_site_identity_allowed_link_url(string $url): string
 function bms_site_identity_anchor_attributes(string $rawAttributes): array
 {
     $attributes = [];
-    if (preg_match_all('/([a-zA-Z][a-zA-Z0-9:-]*)\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/', $rawAttributes, $matches, PREG_SET_ORDER) !== false) {
+    // A value in single quotes or in none is read as one in double quotes is:
+    // PREG_UNMATCHED_AS_NULL leaves the groups that didn't match null, so ??
+    // goes on to the one that did.
+    if (preg_match_all('/([a-zA-Z][a-zA-Z0-9:-]*)\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/', $rawAttributes, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL) !== false) {
         foreach ($matches as $match) {
             $name = strtolower((string)$match[1]);
             $value = (string)($match[3] ?? $match[4] ?? $match[5] ?? '');
@@ -264,26 +267,38 @@ function bms_text_lower(string $value): string
  * character, line separator (U+2028) and paragraph separator (U+2029)
  * becomes a space, each run of spaces one space, and the spaces at either
  * end are removed. Bytes that are not UTF-8 become question marks first.
+ *
+ * Characters that turn the direction text runs in (U+061C, U+200E, U+200F,
+ * U+202A to U+202E, U+2066 to U+2069) and characters with no shape (U+00AD,
+ * U+200B, U+2060 to U+2064, U+FEFF) are taken out. The joiners (U+200C,
+ * U+200D), variation selectors and tag characters stay: some scripts and
+ * emoji need them.
  */
 function bms_normalize_display_name(string $name): string
 {
     if (function_exists('mb_check_encoding') && !mb_check_encoding($name, 'UTF-8')) {
         $name = (string)mb_scrub($name, 'UTF-8');
     }
+    $name = (string)preg_replace('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{00AD}\x{200B}\x{2060}-\x{2064}\x{FEFF}]/u', '', $name);
     $name = preg_replace('/[\p{Cc}\x{2028}\x{2029}]/u', ' ', $name) ?? (string)preg_replace('/[\x00-\x1F\x7F]/', ' ', $name);
     return trim((string)preg_replace('/ {2,}/', ' ', $name));
 }
 
 /**
  * The display name $name gives (bms_normalize_display_name()). A
- * RuntimeException says why when it is empty, or longer than the 120
- * characters an account's display name holds. Registration, Admin's
- * account screens and the profile save each check a name with it.
+ * RuntimeException says why when it has nothing to see, or is longer than
+ * the 120 characters an account's display name holds. A name of only spaces,
+ * joiners, selectors, fillers or blanks has nothing to see. Registration,
+ * Admin's account screens and the profile save each check a name with it.
  */
 function bms_display_name_from_input(string $name): string
 {
     $name = bms_normalize_display_name($name);
-    if ($name === '') {
+    // What is left to see, without spaces, joiners, variation selectors,
+    // tag characters, Hangul fillers, the blank Braille pattern and other
+    // characters that draw nothing.
+    $seen = (string)preg_replace('/[\p{Z}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{200C}\x{200D}\x{2065}\x{206A}-\x{206F}\x{2800}\x{3164}\x{FE00}-\x{FE0F}\x{FFA0}\x{FFF0}-\x{FFFB}\x{13430}-\x{13440}\x{16FE4}\x{1BCA0}-\x{1BCA3}\x{1D159}\x{1D173}-\x{1D17A}\x{E0000}-\x{E0FFF}]/u', '', $name);
+    if ($name === '' || $seen === '') {
         throw new RuntimeException('Display name cannot be empty.');
     }
     if (bms_text_length($name) > 120) {

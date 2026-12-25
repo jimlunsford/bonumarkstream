@@ -150,6 +150,46 @@ function bms_pwa_can_render_site_icon(array $source = []): bool
     return $gdReady || class_exists('Imagick');
 }
 
+/** The memory a request that makes an app icon holds beside the favicon it opens. */
+const BMS_PWA_ICON_MEMORY = 8388608;
+
+/** The most megapixels a favicon can have to be made into an app icon, or null when PHP sets no limit. */
+function bms_pwa_icon_megapixel_limit(): ?float
+{
+    $limit = bms_php_ini_bytes((string)ini_get('memory_limit'));
+    if ($limit === null || $limit <= 0) {
+        return null;
+    }
+    return floor(max(0, $limit - BMS_PWA_ICON_MEMORY) / bms_media_image_decode_bytes(1000, 100)) / 10;
+}
+
+/**
+ * Whether the favicon is too large for this server to make into an app icon.
+ * The icon address answers by it, and so does Admin -> Site Identity, so the
+ * two agree. A server without an image library hands the favicon itself to
+ * the browser, so no favicon is too large for it.
+ */
+function bms_pwa_favicon_too_large(array $source): bool
+{
+    if (!bms_pwa_can_render_site_icon($source)) {
+        return false;
+    }
+    $limit = bms_php_ini_bytes((string)ini_get('memory_limit'));
+    return $limit !== null && $limit > 0
+        && bms_media_image_decode_bytes((int)($source['width'] ?? 0), (int)($source['height'] ?? 0)) > $limit - BMS_PWA_ICON_MEMORY;
+}
+
+/** What Admin says of a favicon that is too large for an app icon, or ''. */
+function bms_pwa_favicon_too_large_message(): string
+{
+    $source = bms_pwa_icon_source();
+    if (!$source || !bms_pwa_favicon_too_large($source)) {
+        return '';
+    }
+    return 'This favicon is too large to be made into an app icon: ' . $source['width'] . ' × ' . $source['height'] . ' pixels, where this server can use at most '
+        . number_format((float)bms_pwa_icon_megapixel_limit(), 1) . ' megapixels. The installed app shows the Bonumark icon. Choose a smaller image.';
+}
+
 function bms_pwa_site_icon_version(array $source): string
 {
     $path = (string)($source['path'] ?? '');
@@ -346,23 +386,49 @@ function bms_pwa_output_fallback_icon(int $size): void
     http_response_code(404);
 }
 
+/** The site's own icon at $size, as a PNG, or null when it can't be made. */
+function bms_pwa_site_icon_png(int $size): ?string
+{
+    $source = bms_pwa_icon_source();
+    if (!$source || !bms_pwa_can_render_site_icon($source) || bms_pwa_favicon_too_large($source)) {
+        return null;
+    }
+    foreach (['bms_pwa_render_site_icon_with_gd', 'bms_pwa_render_site_icon_with_imagick'] as $render) {
+        ob_start();
+        $made = false;
+        try {
+            $made = $render($source, $size);
+        } finally {
+            $png = (string)ob_get_clean();
+        }
+        if ($made && $png !== '') {
+            return $png;
+        }
+    }
+    return null;
+}
+
+/**
+ * Send the app icon at $size. Browsers keep the site's own icon for a year
+ * under its address. The Bonumark icon, in the place of one that can't be
+ * made now, as while the database can't be read, is not kept, so the site's
+ * own takes its address as soon as it can be made.
+ */
 function bms_pwa_output_icon(int $size): void
 {
     $size = in_array($size, [180, 192, 512], true) ? $size : 192;
+    // Which icon it is decides the headers, so it is made first.
+    $icon = bms_pwa_site_icon_png($size);
     header('Content-Type: image/png');
     header('X-Content-Type-Options: nosniff');
-    header('Cache-Control: public, max-age=31536000, immutable');
-
-    $source = bms_pwa_icon_source();
-    if ($source && bms_pwa_can_render_site_icon($source)) {
-        if (bms_pwa_render_site_icon_with_gd($source, $size)) {
-            return;
-        }
-        if (bms_pwa_render_site_icon_with_imagick($source, $size)) {
-            return;
-        }
+    if ($icon !== null) {
+        header('Cache-Control: public, max-age=31536000, immutable');
+        echo $icon;
+        return;
     }
-
+    header('Cache-Control: no-store');
+    // With its own Expires, Apache's mod_expires leaves the answer alone.
+    header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
     bms_pwa_output_fallback_icon($size);
 }
 
@@ -454,9 +520,15 @@ function bms_pwa_manifest_data(): array
     return $manifest;
 }
 
+/**
+ * $value as a share keeps it: as it was shared, with nothing decoded, but for
+ * line breaks made one kind, control characters taken out, the ends trimmed
+ * and the text cut to $limit characters. A share is cleaned once as it
+ * arrives and once as the composer takes it, and the second time changes
+ * nothing.
+ */
 function bms_share_target_clean_text(string $value, int $limit): string
 {
-    $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $value = str_replace(["\r\n", "\r"], "\n", $value);
     $value = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $value) ?? $value;
     $value = trim($value);
@@ -467,19 +539,47 @@ function bms_share_target_clean_text(string $value, int $limit): string
     } elseif (strlen($value) > $limit) {
         $value = substr($value, 0, $limit);
     }
-    return $value;
+    return rtrim($value);
 }
 
 function bms_share_target_clean_url(string $url): string
 {
-    $url = bms_share_target_clean_text($url, bms_share_target_limits()['url']);
+    $limit = bms_share_target_limits()['url'];
+    $url = bms_share_target_clean_text($url, $limit);
     if ($url === '') {
         return '';
     }
     if (!preg_match('#^https?://#i', $url)) {
         return '';
     }
-    return filter_var($url, FILTER_VALIDATE_URL) ? $url : '';
+    $url = bms_share_target_ascii_url($url);
+    // One that grows past the limit once it is encoded can't be kept whole.
+    return strlen($url) <= $limit && filter_var($url, FILTER_VALIDATE_URL) ? $url : '';
+}
+
+/**
+ * The web address $url written in ASCII, as a browser sends it: a host with
+ * other letters in its punycode form, where PHP can write it, and every other
+ * letter outside ASCII percent-encoded. An address that is ASCII already is
+ * returned as it is.
+ */
+function bms_share_target_ascii_url(string $url): string
+{
+    if (preg_match('/[^\x00-\x7F]/', $url) !== 1 || preg_match('~^(https?://)([^/?#]*)(.*)$~is', $url, $parts) !== 1) {
+        return $url;
+    }
+    [, $scheme, $authority, $rest] = $parts;
+    $encode = static fn(string $part): string => (string)preg_replace_callback('/[^\x00-\x7F]+/', static fn(array $match): string => rawurlencode($match[0]), $part);
+    $at = strrpos($authority, '@');
+    $user = $at === false ? '' : substr($authority, 0, $at + 1);
+    $host = $at === false ? $authority : substr($authority, $at + 1);
+    $port = preg_match('/:\d*$/D', $host, $match) === 1 ? $match[0] : '';
+    $host = substr($host, 0, strlen($host) - strlen($port));
+    if (preg_match('/[^\x00-\x7F]/', $host) === 1 && function_exists('idn_to_ascii')) {
+        $ascii = idn_to_ascii($host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
+        $host = is_string($ascii) && $ascii !== '' ? $ascii : $host;
+    }
+    return $scheme . $encode($user) . $host . $port . $encode($rest);
 }
 
 /** The most characters a share keeps of its title, its text, and its web address. */
@@ -491,9 +591,9 @@ function bms_share_target_limits(): array
 function bms_share_target_payload_from_array(array $source): array
 {
     $limits = bms_share_target_limits();
-    $title = bms_share_target_clean_text((string)($source['title'] ?? ''), $limits['title']);
-    $text = bms_share_target_clean_text((string)($source['text'] ?? ''), $limits['text']);
-    $url = bms_share_target_clean_url((string)($source['url'] ?? ''));
+    $title = bms_share_target_clean_text(bms_request_text($source, 'title'), $limits['title']);
+    $text = bms_share_target_clean_text(bms_request_text($source, 'text'), $limits['text']);
+    $url = bms_share_target_clean_url(bms_request_text($source, 'url'));
     return [
         'title' => $title,
         'text' => $text,

@@ -201,6 +201,73 @@ function bms_import_slug_is_taken(string $slug, string $contentType): bool
 }
 
 /**
+ * The slugs of the Stream archive's numbered family, such as page-2, that the
+ * preview's own Stream Post items carry. None of them is given to another
+ * item, so every item keeps its post. An item's own slug is used as it is.
+ *
+ * @return array<string,true>
+ */
+function bms_import_carried_archive_slugs(array $context): array
+{
+    $previewId = (int)($context['preview_id'] ?? 0);
+    if ($previewId < 1) {
+        return [];
+    }
+    $statement = bms_db()->prepare('SELECT DISTINCT slug FROM ' . bms_table('import_preview_items') . " WHERE preview_id = ? AND content_type = 'stream' AND (slug LIKE 'page-%' OR slug LIKE 'stream-%')");
+    $statement->execute([$previewId]);
+    return array_fill_keys($statement->fetchAll(PDO::FETCH_COLUMN), true);
+}
+
+/**
+ * The first numbered address, such as page-2, for a Stream Post whose slug
+ * $slug the Stream archive keeps (bms_stream_slug_is_reserved()): one no post
+ * holds and that nothing else in this import carries ($carried).
+ *
+ * @param array<string,true> $carried
+ */
+function bms_import_free_archive_slug(string $slug, array $carried): string
+{
+    $held = bms_slug_held_by(['stream'], '');
+    return bms_first_free_slug($slug, static fn(string $candidate): bool => bms_stream_slug_is_reserved($candidate) || isset($carried[$candidate]) || $held($candidate));
+}
+
+/**
+ * The numbered address an earlier import gave the post whose slug $slug the
+ * Stream archive keeps, as $same answers for a stored post, or ''. An address
+ * something else in this import carries is that item's own, not an earlier
+ * one of this post.
+ *
+ * @param array<string,true> $carried
+ * @param Closure(array):bool $same
+ * @param list<string> $statuses
+ */
+function bms_import_earlier_archive_slug(string $slug, array $carried, Closure $same, array $statuses = ['published', 'draft', 'scheduled']): string
+{
+    for ($number = 2; ; $number++) {
+        $numbered = $slug . '-' . $number;
+        if (isset($carried[$numbered])) {
+            continue;
+        }
+        if (!bms_database_slug_exists($numbered, '', 'stream')) {
+            return '';
+        }
+        foreach ($statuses as $status) {
+            $post = bms_find_database_content_by_slug_status($numbered, $status, 'stream');
+            if ($post && $same($post)) {
+                return $numbered;
+            }
+        }
+    }
+}
+
+/** Whether the stored post $post holds the text $body, line breaks of any kind aside. A post without text holds none. */
+function bms_import_post_holds(array $post, string $body): bool
+{
+    $text = static fn(string $value): string => trim(str_replace(["\r\n", "\r"], "\n", $value));
+    return $text($body) !== '' && $text((string)($post['body'] ?? '')) === $text($body);
+}
+
+/**
  * An item's text, featured media, and gallery as its import reads them for
  * media. A Bonumark export restores its own media library: its posts keep
  * their bodies, and only references to restored or removed library files
@@ -376,16 +443,38 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             : bms_stream_unique_slug(bms_stream_slug_base($item->body, $createdAt, bms_stream_media_context_from_path($item->featuredMedia)));
     }
 
+    // The Stream archive's own address: no post gets it.
+    $reserved = $contentType === 'stream' && bms_stream_slug_is_reserved($slug);
+
     if (bms_import_slug_is_taken($slug, $contentType)) {
         if ($duplicatePolicy === 'skip') {
             $summary['skipped']++;
             $summary['details'][] = 'Skipped duplicate slug: ' . $slug;
             return ['status' => 'skipped', 'post_id' => 0, 'message' => 'Skipped: a post with the slug ' . $slug . ' already exists.'];
         }
-        $slug = $contentType === 'page' ? bms_page_unique_slug($slug) : bms_stream_unique_slug($slug);
-        if (strlen($slug) > 190) {
-            throw new RuntimeException('Renaming its duplicate slug would make the slug longer than the 190 characters Bonumark Stream stores.');
+        if (!$reserved) {
+            $slug = $contentType === 'page' ? bms_page_unique_slug($slug) : bms_stream_unique_slug($slug);
+            if (strlen($slug) > 190) {
+                throw new RuntimeException('Renaming its duplicate slug would make the slug longer than the 190 characters Bonumark Stream stores.');
+            }
         }
+    }
+    if ($reserved) {
+        $carried = bms_import_carried_archive_slugs($context);
+        // An earlier import gave the post a numbered address. It is that
+        // post again when it holds the same text, the same title, or, where
+        // the import keeps the source's, the same time.
+        $time = $preserveDates ? $createdAt : '';
+        $earlier = $duplicatePolicy !== 'skip' ? '' : bms_import_earlier_archive_slug($slug, $carried, static fn(array $post): bool => bms_import_post_holds($post, $item->body)
+            || (trim($item->title) !== '' && trim((string)($post['title'] ?? '')) === trim($item->title))
+            || ($time !== '' && (string)($post['stream_created_at'] ?? '') === $time));
+        if ($earlier !== '') {
+            $summary['skipped']++;
+            $summary['details'][] = 'Skipped duplicate slug: ' . $earlier;
+            return ['status' => 'skipped', 'post_id' => 0, 'message' => 'Skipped: a post with the slug ' . $earlier . ' already exists.'];
+        }
+        // As when another post has it: the next free one.
+        $slug = bms_import_free_archive_slug($slug, $carried);
     }
 
     ['body' => $body, 'featured' => $featuredMedia, 'gallery' => $mediaGallery] = bms_import_item_media_sources($item, $context);

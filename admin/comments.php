@@ -191,9 +191,9 @@ bms_admin_header('Comments');
                 <?php if ($avatarMarkup !== ''): ?><span class="comment-author-avatar"><?= $avatarMarkup ?></span><?php endif; ?>
                 <div class="comment-author-text">
                   <?php if ($authorUrl !== ''): ?>
-                    <a href="<?= htmlspecialchars($authorUrl, ENT_QUOTES, 'UTF-8') ?>"><strong><?= htmlspecialchars($displayName, ENT_QUOTES, 'UTF-8') ?></strong></a>
+                    <a href="<?= htmlspecialchars($authorUrl, ENT_QUOTES, 'UTF-8') ?>"><strong><bdi><?= htmlspecialchars($displayName, ENT_QUOTES, 'UTF-8') ?></bdi></strong></a>
                   <?php else: ?>
-                    <strong><?= htmlspecialchars($displayName, ENT_QUOTES, 'UTF-8') ?></strong>
+                    <strong><bdi><?= htmlspecialchars($displayName, ENT_QUOTES, 'UTF-8') ?></bdi></strong>
                   <?php endif; ?>
                   <?php if ($username !== ''): ?><span>@<?= htmlspecialchars($username, ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
                 </div>

@@ -466,6 +466,19 @@ body.admin-screen-analytics .analytics-report-card {
   min-width: 0;
 }
 
+/* The report's cards start at the same height: the shell takes the top
+   margin off a first panel, which in this grid is one card among its
+   neighbors. These are the margins the shell gives the others. */
+body.bonumark-admin.admin-screen-analytics .analytics-report-grid > .panel:first-child {
+  margin-top: 18px;
+}
+
+@media (max-width: 900px) {
+  body.bonumark-admin.admin-screen-analytics .analytics-report-grid > .panel:first-child {
+    margin-top: 14px;
+  }
+}
+
 body.admin-screen-analytics .analytics-danger-zone {
   border-color: var(--admin-danger);
 }

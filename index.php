@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/_bonumark_stream/app/functions.php';
 
-$route = (string)($_GET['__bonumark_route'] ?? '');
+$route = bms_request_text($_GET, '__bonumark_route');
 // The feeds, the sitemap, and robots.txt are the same for every visitor.
 // They start no session, so they set no cookie and caches may keep them.
 if (in_array($route, ['feed', 'sitemap', 'sitemap_xsl', 'robots'], true) && !defined('BMS_STATELESS_PROTOCOL_REQUEST')) {
@@ -35,14 +35,17 @@ if ($route === 'web_cron') {
     bms_handle_web_cron_request();
 }
 
-if ($route === '' && isset($_GET['stream_page'])) {
-    // Load More uses this explicit query key so shared-hosting installs do not
-    // need a separate endpoint or a successful clean URL rewrite to page the stream.
-    $route = 'stream';
-}
-bms_answer_public_route($route !== '' ? $route : 'home', static function () use ($route): void {
+// Load More uses this explicit query key so shared-hosting installs do not
+// need a separate endpoint or a successful clean URL rewrite to page the stream.
+$loadMore = $route === '' && isset($_GET['stream_page']);
+bms_answer_public_route($loadMore ? 'stream' : ($route !== '' ? $route : 'home'), static function () use ($route, $loadMore): void {
     if (!bms_is_installed()) {
         bms_redirect(bms_url_path('install.php'));
+    }
+    // Home's address is read from the configuration, so it is asked here,
+    // where a config.php that can't be read gets the page's notice.
+    if ($loadMore && bms_request_is_home_path()) {
+        $route = 'stream';
     }
 
     require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
@@ -60,6 +63,15 @@ bms_answer_public_route($route !== '' ? $route : 'home', static function () use 
     // it does on every other public page.
     require_once __DIR__ . '/_bonumark_stream/app/registration.php';
     require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+
+    // With no route, or one the site doesn't know, only Home's own address
+    // shows Home. Any other address is one the site doesn't have, and gets
+    // the page a missing Page gets.
+    if (!bms_request_is_home_path()) {
+        http_response_code(404);
+        echo bms_render_public_not_found('page', 'Page not found.', 'The requested page could not be found.');
+        return;
+    }
 
     if (bms_homepage_mode() === 'stream') {
         $includeComposer = bms_is_logged_in()

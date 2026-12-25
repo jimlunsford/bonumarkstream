@@ -217,7 +217,7 @@ function bms_scheduled_tasks_extract_web_cron_key(): string
     if (preg_match('/^Bearer\\s+(.+)$/i', $authorization, $matches) === 1) {
         return trim((string)$matches[1]);
     }
-    return trim((string)($_GET['key'] ?? $_POST['key'] ?? ''));
+    return trim(bms_request_text($_GET, 'key', bms_request_text($_POST, 'key')));
 }
 
 /**
@@ -664,6 +664,19 @@ function bms_scheduled_task_handlers(): array
                 return ['ok' => true, 'count' => array_sum($removed), 'message' => bms_temporary_files_sweep_message($removed)];
             },
             ['label' => 'Temporary files']
+        );
+        // Analytics rows past their period go once a day, with analytics on
+        // or off.
+        bms_register_scheduled_task_handler(
+            'analytics_retention',
+            static function (array $context): array {
+                require_once __DIR__ . '/analytics.php';
+                $removed = bms_analytics_cleanup_expired(false);
+                return ['ok' => true, 'count' => $removed, 'message' => $removed > 0
+                    ? 'Removed ' . $removed . ' analytics row' . ($removed === 1 ? '' : 's') . ' older than ' . bms_analytics_retention_days() . ' days.'
+                    : ''];
+            },
+            ['label' => 'Analytics retention']
         );
         if (bms_activitypub_enabled() || bms_activitypub_actor_is_retired()) {
             bms_register_scheduled_task_handler(

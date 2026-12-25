@@ -134,6 +134,10 @@ try {
     ];
     $fields = array_merge($fields, bms_link_preview_front_matter_fields(bms_link_preview_payload_from_request()));
     $fields = array_merge($fields, $locationFields);
+    $slugProblem = bms_stream_typed_slug_problem($fields['slug']);
+    if ($slugProblem !== '') {
+        throw new RuntimeException($slugProblem);
+    }
     $fields = bms_stream_prepare_metadata_fields($fields, $body);
 
     $raw = bms_build_markdown_document($fields, $body);
