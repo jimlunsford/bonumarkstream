@@ -227,12 +227,12 @@ jobs:
           # 11.4 is the last LTS with innodb_snapshot_isolation off by
           # default; the current LTS above has it on. This MariaDB server's
           # own time zone is UTC+05:45, used by no test site, so a time
-          # written in the server's zone instead of UTC shows; BMS_TEST_DATABASE_OFF_UTC=1 makes a test that needs it
-          # fail if the server is on UTC after all. Both run with opcache's
-          # JIT on, PHP 8.4 in tracing mode and PHP 8.5 in function mode, so
-          # the whole list runs with the JIT in each mode: PHP 8.4 and 8.5
-          # computed some loops wrongly in both (a PHP bug; see
-          # docs/COMPATIBILITY.md).
+          # written in the server's zone instead of UTC shows;
+          # BMS_TEST_DATABASE_OFF_UTC=1 makes a test that needs it fail if the
+          # server is on UTC after all. Both run with opcache's JIT on, PHP
+          # 8.4 in tracing mode and PHP 8.5 in function mode, so the whole
+          # list runs with the JIT in each mode: PHP 8.4 and 8.5 computed some
+          # loops wrongly in both (a PHP bug; see docs/COMPATIBILITY.md).
           - setup: php84-mariadb
             php: '8.4'
             database_image: 'mariadb:11.4'
