@@ -437,11 +437,6 @@ body.bonumark-admin h1 {
   margin: 0 0 22px;
 }
 
-body.bonumark-admin .eyebrow {
-  font-size: 12px;
-  letter-spacing: .12em;
-}
-
 body.bonumark-admin input:focus,
 body.bonumark-admin select:focus,
 body.bonumark-admin textarea:focus,
@@ -634,12 +629,6 @@ body.bonumark-admin .panel strong,
 body.bonumark-admin .card strong,
 body.bonumark-admin .action-card strong {
   color: var(--admin-text);
-}
-
-body.bonumark-admin .meta,
-body.bonumark-admin .eyebrow,
-body.bonumark-admin .field-help {
-  color: var(--admin-muted);
 }
 
 body.bonumark-admin input:focus,
@@ -4077,7 +4066,6 @@ body.bonumark-admin .local-places-create-backdrop:hover {
   padding: 18px;
 }
 .local-places-create-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-.local-places-create-header .eyebrow { margin: 0 0 2px; }
 .local-places-create-header h3 { margin: 0; }
 .local-places-create-close { margin: 0; padding: 2px 7px; font-size: 1.5rem; line-height: 1; }
 .local-places-create-fields { display: grid; gap: 11px; }
@@ -4110,10 +4098,6 @@ body.bonumark-admin .local-places-directory-header {
   display: flex;
   gap: 20px;
   justify-content: space-between;
-}
-
-body.bonumark-admin .local-places-directory-header .eyebrow {
-  margin: 0 0 8px;
 }
 
 body.bonumark-admin .local-places-directory-header h2 {

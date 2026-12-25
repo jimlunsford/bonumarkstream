@@ -60,15 +60,6 @@ body {
   background: linear-gradient(90deg, var(--sitemap-link), var(--sitemap-accent));
 }
 
-.bonumark-sitemap-kicker {
-  margin: 0 0 10px;
-  color: var(--sitemap-accent);
-  font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
 .bonumark-sitemap-hero h1 {
   margin: 0;
   color: var(--sitemap-text);

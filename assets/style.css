@@ -52,7 +52,7 @@ a:hover { opacity: .8; }
   letter-spacing: -.05em;
 }
 
-.hero p:not(.eyebrow) {
+.hero p {
   max-width: 640px;
   color: var(--muted);
   font-size: 1.15rem;
@@ -64,16 +64,9 @@ a:hover { opacity: .8; }
   margin: 0 0 16px;
 }
 
-.meta, .eyebrow {
+.meta {
   color: var(--muted);
   font-size: .9rem;
-}
-
-.eyebrow {
-  text-transform: uppercase;
-  letter-spacing: .12em;
-  font-weight: 800;
-  margin: 0 0 12px;
 }
 
 .content {
@@ -184,11 +177,6 @@ img {
 
 .terms.compact {
   margin-top: 12px;
-}
-
-.eyebrow a {
-  color: var(--muted);
-  text-decoration: none;
 }
 
 .registration-honeypot {
@@ -582,7 +570,6 @@ body.local-places-modal-open { overflow: hidden; }
   gap: 16px;
   margin-bottom: 14px;
 }
-.local-places-create-header .eyebrow { margin: 0 0 2px; }
 .local-places-create-header h3 { margin: 0; }
 .local-places-create-close {
   margin: 0;

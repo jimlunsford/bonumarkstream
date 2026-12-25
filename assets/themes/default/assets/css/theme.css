@@ -204,16 +204,6 @@ body.bonumark-public .ledger-title-group {
   gap: 0.18rem;
 }
 
-body.bonumark-public .eyebrow {
-  margin: 0;
-  color: var(--ledger-accent);
-  font-size: 0.72rem;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
 body.bonumark-public .site-title {
   margin: 0;
   font-family: var(--ledger-display);

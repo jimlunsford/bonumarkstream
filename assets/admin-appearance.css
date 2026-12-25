@@ -1031,7 +1031,6 @@ body.bonumark-admin .appearance-detail .appearance-active-theme-preview { max-wi
 body.bonumark-admin .appearance-detail :is(.appearance-active-theme-copy, .appearance-active-theme-facts) { padding-inline: 0; margin-inline: 0; }
 body.bonumark-admin .appearance-detail .appearance-full-action { margin-inline: 0; width: auto; }
 body.bonumark-admin .appearance-detail .appearance-section-heading { flex-wrap: wrap; gap: 16px; }
-body.bonumark-admin .appearance-detail .appearance-section-heading .eyebrow { display: none; }
 body.bonumark-admin .appearance-detail .appearance-navigation-option-list { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 body.bonumark-admin .appearance-detail .appearance-navigation-item { background: transparent; border: 0; border-top: 1px solid var(--admin-border); border-radius: 0; }
 body.bonumark-admin .appearance-detail .appearance-navigation-item-header { padding: 20px 0 12px; grid-template-columns: 36px minmax(0, 1fr); }

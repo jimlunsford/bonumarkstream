@@ -463,18 +463,9 @@ body.bonumark-admin .admin-topbar-context {
   min-width: 0;
 }
 
-body.bonumark-admin .admin-topbar-context span {
-  color: var(--admin-subtle);
-  font-size: 0.67rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
 body.bonumark-admin .admin-topbar-context strong {
   color: var(--admin-text);
   font-size: 0.88rem;
-  margin-top: 2px;
 }
 
 body.bonumark-admin .admin-topbar-actions {
