@@ -635,11 +635,14 @@ bts_section('The app icon kept for a year, and a favicon too large for one', sta
     bts_check($own['status'] === 200 && str_starts_with($own['body'], "\x89PNG") && $own['body'] !== $bonumark(192) && $kept($own), 'The site\'s own icon is kept for a year (' . bts_header($own, 'Cache-Control') . ')');
 
     // While the database can't be read, the Bonumark icon stands in, not kept.
-    $config = $root . '/_bonumark_stream/config.php';
-    $saveConfig = (string)file_get_contents($config);
-    file_put_contents($config, str_replace("'password' => '", "'password' => 'not-it-", $saveConfig));
-    $down = $icon();
-    file_put_contents($config, $saveConfig);
+    // The settings can't be read, so the site doesn't know its favicon.
+    $prefix = bts_site($site)['prefix'];
+    bts_pdo()->exec("RENAME TABLE `{$prefix}settings` TO `{$prefix}settings_away`");
+    try {
+        $down = $icon();
+    } finally {
+        bts_pdo()->exec("RENAME TABLE `{$prefix}settings_away` TO `{$prefix}settings`");
+    }
     bts_check($down['status'] === 200 && $down['body'] === $bonumark(192) && $notKept($down), 'While the database can\'t be read, the Bonumark icon goes out, not kept (' . bts_header($down, 'Cache-Control') . ')');
 
     // The picked favicon becomes too large for the server's memory.
