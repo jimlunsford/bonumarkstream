@@ -171,25 +171,23 @@ function bms_site_favicon_view_data(): array
 
 /**
  * The site's icon tags for a page's head: the Site Identity favicon, or the
- * empty icon of bms_site_favicon_placeholder_tags(). $xml writes each tag
- * closed, as an XML document such as the sitemap's styled view needs.
+ * empty icon of bms_site_favicon_placeholder_tags().
  */
-function bms_site_favicon_tags(bool $xml = false): string
+function bms_site_favicon_tags(): string
 {
     $favicon = bms_site_favicon_view_data();
     $url = trim((string)($favicon['url'] ?? ''));
     if ($url === '') {
-        return bms_site_favicon_placeholder_tags($xml);
+        return bms_site_favicon_placeholder_tags();
     }
 
-    $end = $xml ? '/>' : '>';
     $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
     $mime = trim((string)($favicon['mime'] ?? ''));
     $typeAttribute = $mime !== '' ? ' type="' . htmlspecialchars($mime, ENT_QUOTES, 'UTF-8') . '"' : '';
-    $tags = '  <link rel="icon" href="' . $safeUrl . '"' . $typeAttribute . $end . "\n";
-    $tags .= '  <link rel="shortcut icon" href="' . $safeUrl . '"' . $typeAttribute . $end . "\n";
+    $tags = '  <link rel="icon" href="' . $safeUrl . '"' . $typeAttribute . '>' . "\n";
+    $tags .= '  <link rel="shortcut icon" href="' . $safeUrl . '"' . $typeAttribute . '>' . "\n";
     if (!empty($favicon['apple_touch_icon'])) {
-        $tags .= '  <link rel="apple-touch-icon" href="' . $safeUrl . '"' . $end . "\n";
+        $tags .= '  <link rel="apple-touch-icon" href="' . $safeUrl . '">' . "\n";
     }
     return $tags;
 }
@@ -203,14 +201,14 @@ function bms_site_favicon_tags(bool $xml = false): string
  * favicon.ico beside index.php, and a static site export, whose host may
  * serve one, name no icon, as before.
  */
-function bms_site_favicon_placeholder_tags(bool $xml = false): string
+function bms_site_favicon_placeholder_tags(): string
 {
     if (bms_base_path() !== ''
         || is_file(bms_public_path('favicon.ico'))
         || (function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering())) {
         return '';
     }
-    return '  <link rel="icon" href="data:,"' . ($xml ? '/>' : '>') . "\n";
+    return '  <link rel="icon" href="data:,">' . "\n";
 }
 
 /**

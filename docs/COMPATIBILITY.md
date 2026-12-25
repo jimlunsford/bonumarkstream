@@ -35,7 +35,7 @@ The shipped stylesheets need these browser versions or later:
 | Firefox | 121 | `:has()` |
 | Safari, macOS and iOS | 16.2 | `color-mix()` |
 
-The stylesheets are Midnight Ledger's `assets/themes/default/assets/css/theme.css`, the public `assets/style.css`, `assets/following.css` and `assets/sitemap.css`, and the Admin's `assets/admin*.css`. They use the features below without a fallback, so an older browser drops the rules and declarations that use them, and pages lose colors or layout. The newest of them sets each version above.
+The stylesheets are Midnight Ledger's `assets/themes/default/assets/css/theme.css`, the public `assets/style.css` and `assets/following.css`, and the Admin's `assets/admin*.css`. They use the features below without a fallback, so an older browser drops the rules and declarations that use them, and pages lose colors or layout. The newest of them sets each version above.
 
 | Feature | Used in | Chrome | Edge | Firefox | Safari |
 | --- | --- | --- | --- | --- | --- |

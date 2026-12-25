@@ -1046,7 +1046,6 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
                 bms_export_write_static_sitemap($sitemap);
                 $zip->addFile('static/sitemap.xml', $sitemap, true);
                 @unlink($sitemap);
-                $zip->addString('static/sitemap.xsl', bms_render_sitemap_xsl());
                 $zip->addString('static/robots.txt', bms_render_robots_txt());
             }
             return true;

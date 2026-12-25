@@ -264,8 +264,8 @@ function bms_answer_public_route(string $kind, callable $route): void
 
 /**
  * Stop a public page that has no database to read before it does anything
- * else: the settings and the posts are read once. robots.txt and the
- * sitemap's stylesheet read the settings alone.
+ * else: the settings and the posts are read once. robots.txt reads the
+ * settings alone.
  */
 function bms_check_public_route_database(string $kind): void
 {
@@ -273,7 +273,7 @@ function bms_check_public_route_database(string $kind): void
         // Loading the application reads settings.
         require_once __DIR__ . '/database.php';
         bms_db()->query('SELECT 1 FROM ' . bms_table('settings') . ' LIMIT 1')->fetchAll();
-        if (!in_array($kind, ['robots', 'sitemap_xsl'], true)) {
+        if (!in_array($kind, ['robots'], true)) {
             bms_db()->query('SELECT 1 FROM ' . bms_table('posts') . ' LIMIT 1')->fetchAll();
         }
         if ($GLOBALS['bms_public_route']['failure'] !== null) {
@@ -421,7 +421,7 @@ function bms_finish_public_route(): bool
         // the code, or in config.php, is found by its file and line.
         bms_log_sanitized_exception('public-route-' . $route['kind'], $failure, 'public page failed', !$route['unreadable']);
     }
-    $plain = in_array($route['kind'], ['feed', 'sitemap', 'sitemap_xsl', 'robots'], true);
+    $plain = in_array($route['kind'], ['feed', 'sitemap', 'robots'], true);
     if (!headers_sent()) {
         header_remove('Location');
         header_remove('Content-Length');

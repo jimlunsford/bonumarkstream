@@ -4,7 +4,7 @@ require_once __DIR__ . '/_bonumark_stream/app/functions.php';
 $route = bms_request_text($_GET, '__bonumark_route');
 // The feeds, the sitemap, and robots.txt are the same for every visitor.
 // They start no session, so they set no cookie and caches may keep them.
-if (in_array($route, ['feed', 'sitemap', 'sitemap_xsl', 'robots'], true) && !defined('BMS_STATELESS_PROTOCOL_REQUEST')) {
+if (in_array($route, ['feed', 'sitemap', 'robots'], true) && !defined('BMS_STATELESS_PROTOCOL_REQUEST')) {
     define('BMS_STATELESS_PROTOCOL_REQUEST', true);
 }
 if (str_starts_with($route, 'activitypub_')) {
