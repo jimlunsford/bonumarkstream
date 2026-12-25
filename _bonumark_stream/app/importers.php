@@ -260,11 +260,11 @@ function bms_import_earlier_archive_slug(string $slug, array $carried, Closure $
     }
 }
 
-/** Whether the stored post $post holds the text $body, line breaks of any kind aside. */
+/** Whether the stored post $post holds the text $body, line breaks of any kind aside. A post without text holds none. */
 function bms_import_post_holds(array $post, string $body): bool
 {
     $text = static fn(string $value): string => trim(str_replace(["\r\n", "\r"], "\n", $value));
-    return $text((string)($post['body'] ?? '')) === $text($body);
+    return $text($body) !== '' && $text((string)($post['body'] ?? '')) === $text($body);
 }
 
 /**

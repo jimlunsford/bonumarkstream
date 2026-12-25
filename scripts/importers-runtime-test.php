@@ -1620,6 +1620,15 @@ bts_section('The Stream archive\'s own addresses (Work 78)', static function () 
     ]]), ['duplicate_policy' => 'skip']);
     bts_check(count($slugs()) === 3, 'Importing them again with "Skip duplicate slugs" makes no second post (' . implode(', ', $slugs()) . ')');
 
+    // Two posts without text are two posts.
+    bts_pdo()->exec("DELETE FROM {$posts} WHERE post_type = 'stream'");
+    foreach (['A' => '2024-04-01T07:00:00Z', 'B' => '2024-04-05T07:00:00Z'] as $picture => $time) {
+        importers_import($site, $owner, 'picture-' . $picture . '.json', 'application/json', (string)json_encode(['posts' => [
+            ['title' => 'Picture ' . $picture, 'slug' => 'page', 'body' => '', 'featured_media' => 'https://images.example/' . $picture . '.png', 'date' => $time, 'status' => 'published'],
+        ]]), ['duplicate_policy' => 'skip']);
+    }
+    bts_check_same($slugs(), ['published page-2 Picture A', 'published page-3 Picture B'], 'Two posts without text, at the same address in two imports, are both kept:');
+
     // Posts at page and page-2, as a site before this version can hold them,
     // exported or imported into an empty site: both are kept.
     foreach (['skip' => 'Skip', 'rename' => 'Rename'] as $policy => $name) {
