@@ -430,6 +430,18 @@ bts_section('Mobile share target', static function () use ($source): void {
         'A share whose text holds its title and address, and a control character,');
     bsw_share($site, $owner, ['text' => 'An address that is not a web page.', 'url' => 'ftp://example.com/tide']);
     bts_check_same(bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'], 'An address that is not a web page.', 'A share with an address that is not http or https');
+    // Text arrives as it was shared, and an address with letters outside
+    // ASCII is written as a browser writes it (Work 78).
+    bsw_share($site, $owner, ['text' => 'Use &lt;b&gt; for bold &amp; &nbsp;', 'url' => 'https://example.com/café/tide pool?q=ëtude#räk']);
+    bts_check_same(bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'], 'Use &lt;b&gt; for bold &amp; &nbsp;', 'A share with a space in its address keeps its text as it was shared, without the address');
+    bsw_share($site, $owner, ['text' => 'Use &lt;b&gt; for bold', 'url' => 'https://example.com/café/tide?q=ëtude&r=%C3%A9#räk']);
+    bts_check_same(bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'], "Use &lt;b&gt; for bold\n\nhttps://example.com/caf%C3%A9/tide?q=%C3%ABtude&r=%C3%A9#r%C3%A4k", 'A share with entities in its text and letters outside ASCII in its address');
+    if (function_exists('idn_to_ascii')) {
+        bsw_share($site, $owner, ['url' => 'http://user@münchen.example:8080/straße']);
+        bts_check_same(bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'], 'http://user@xn--mnchen-3ya.example:8080/stra%C3%9Fe', 'An address with such letters in its host');
+    } else {
+        bts_skip('A shared address with letters outside ASCII in its host', 'PHP has no intl extension to write it with');
+    }
     $sameSite = bsw_share($site, $owner, $shared, ['Origin: ' . $info['origin']]);
     bts_check($sameSite['status'] === 302 && str_ends_with($sameSite['location'], '/?bms-shared=1'), 'A share from the site itself is taken');
     bts_request($site, '/?bms-shared=1', $owner);

@@ -520,9 +520,15 @@ function bms_pwa_manifest_data(): array
     return $manifest;
 }
 
+/**
+ * $value as a share keeps it: as it was shared, with nothing decoded, but for
+ * line breaks made one kind, control characters taken out, the ends trimmed
+ * and the text cut to $limit characters. A share is cleaned once as it
+ * arrives and once as the composer takes it, and the second time changes
+ * nothing.
+ */
 function bms_share_target_clean_text(string $value, int $limit): string
 {
-    $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $value = str_replace(["\r\n", "\r"], "\n", $value);
     $value = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $value) ?? $value;
     $value = trim($value);
@@ -533,19 +539,47 @@ function bms_share_target_clean_text(string $value, int $limit): string
     } elseif (strlen($value) > $limit) {
         $value = substr($value, 0, $limit);
     }
-    return $value;
+    return rtrim($value);
 }
 
 function bms_share_target_clean_url(string $url): string
 {
-    $url = bms_share_target_clean_text($url, bms_share_target_limits()['url']);
+    $limit = bms_share_target_limits()['url'];
+    $url = bms_share_target_clean_text($url, $limit);
     if ($url === '') {
         return '';
     }
     if (!preg_match('#^https?://#i', $url)) {
         return '';
     }
-    return filter_var($url, FILTER_VALIDATE_URL) ? $url : '';
+    $url = bms_share_target_ascii_url($url);
+    // One that grows past the limit once it is encoded can't be kept whole.
+    return strlen($url) <= $limit && filter_var($url, FILTER_VALIDATE_URL) ? $url : '';
+}
+
+/**
+ * The web address $url written in ASCII, as a browser sends it: a host with
+ * other letters in its punycode form, where PHP can write it, and every other
+ * letter outside ASCII percent-encoded. An address that is ASCII already is
+ * returned as it is.
+ */
+function bms_share_target_ascii_url(string $url): string
+{
+    if (preg_match('/[^\x00-\x7F]/', $url) !== 1 || preg_match('~^(https?://)([^/?#]*)(.*)$~is', $url, $parts) !== 1) {
+        return $url;
+    }
+    [, $scheme, $authority, $rest] = $parts;
+    $encode = static fn(string $part): string => (string)preg_replace_callback('/[^\x00-\x7F]+/', static fn(array $match): string => rawurlencode($match[0]), $part);
+    $at = strrpos($authority, '@');
+    $user = $at === false ? '' : substr($authority, 0, $at + 1);
+    $host = $at === false ? $authority : substr($authority, $at + 1);
+    $port = preg_match('/:\d*$/D', $host, $match) === 1 ? $match[0] : '';
+    $host = substr($host, 0, strlen($host) - strlen($port));
+    if (preg_match('/[^\x00-\x7F]/', $host) === 1 && function_exists('idn_to_ascii')) {
+        $ascii = idn_to_ascii($host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
+        $host = is_string($ascii) && $ascii !== '' ? $ascii : $host;
+    }
+    return $scheme . $encode($user) . $host . $port . $encode($rest);
 }
 
 /** The most characters a share keeps of its title, its text, and its web address. */
