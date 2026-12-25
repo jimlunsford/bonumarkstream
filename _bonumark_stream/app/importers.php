@@ -201,6 +201,36 @@ function bms_import_slug_is_taken(string $slug, string $contentType): bool
 }
 
 /**
+ * The numbered address, such as page-2, of a Stream Post that holds the text
+ * $body, for a slug the Stream archive keeps (bms_stream_slug_is_reserved()):
+ * an earlier import of the same post was given it, so importing it again
+ * with Skip duplicate slugs makes no second one. '' when none does. $statuses
+ * are the statuses looked in.
+ *
+ * @param list<string> $statuses
+ */
+function bms_import_numbered_slug_holding(string $slug, string $body, array $statuses = ['published', 'draft', 'scheduled']): string
+{
+    $text = static fn(string $value): string => trim(str_replace(["\r\n", "\r"], "\n", $value));
+    for ($number = 2; ; $number++) {
+        $numbered = $slug . '-' . $number;
+        $taken = false;
+        foreach ($statuses as $status) {
+            $post = bms_find_database_content_by_slug_status($numbered, $status, 'stream');
+            if ($post) {
+                $taken = true;
+                if ($text((string)($post['body'] ?? '')) === $text($body)) {
+                    return $numbered;
+                }
+            }
+        }
+        if (!$taken) {
+            return '';
+        }
+    }
+}
+
+/**
  * An item's text, featured media, and gallery as its import reads them for
  * media. A Bonumark export restores its own media library: its posts keep
  * their bodies, and only references to restored or removed library files
@@ -376,6 +406,13 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             : bms_stream_unique_slug(bms_stream_slug_base($item->body, $createdAt, bms_stream_media_context_from_path($item->featuredMedia)));
     }
 
+    if ($contentType === 'stream' && $duplicatePolicy === 'skip' && bms_stream_slug_is_reserved($slug) && !bms_import_slug_is_taken($slug, $contentType)
+        && ($earlier = bms_import_numbered_slug_holding($slug, $item->body)) !== '') {
+        $summary['skipped']++;
+        $summary['details'][] = 'Skipped duplicate slug: ' . $earlier;
+        return ['status' => 'skipped', 'post_id' => 0, 'message' => 'Skipped: a post with the slug ' . $earlier . ' already exists.'];
+    }
+
     if (bms_import_slug_is_taken($slug, $contentType)) {
         if ($duplicatePolicy === 'skip') {
             $summary['skipped']++;
@@ -386,6 +423,11 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         if (strlen($slug) > 190) {
             throw new RuntimeException('Renaming its duplicate slug would make the slug longer than the 190 characters Bonumark Stream stores.');
         }
+    }
+    if ($contentType === 'stream' && bms_stream_slug_is_reserved($slug)) {
+        // The Stream archive's own address: the post gets the next free one,
+        // as when another post has it.
+        $slug = bms_stream_unique_slug($slug);
     }
 
     ['body' => $body, 'featured' => $featuredMedia, 'gallery' => $mediaGallery] = bms_import_item_media_sources($item, $context);

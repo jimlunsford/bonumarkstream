@@ -1589,4 +1589,46 @@ bts_section('Downloads before the transaction (Work 66D)', static function () us
     bts_site_stop($site);
 });
 
+bts_section('The Stream archive\'s own addresses (Work 78)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $root = bts_site($site)['root'];
+    $posts = '`' . bts_site($site)['prefix'] . 'posts`';
+    $slugs = static fn(): array => bts_pdo()->query("SELECT CONCAT(status, ' ', slug, ' ', title) FROM {$posts} WHERE post_type = 'stream' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+    // Two items at a time, so the preview shows what the first step did.
+    $preview = importers_preview($site, $owner, 'addresses.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'One', 'slug' => 'page', 'body' => 'First.', 'date' => '2024-03-01T07:00:00Z', 'status' => 'published'],
+        ['title' => 'Two', 'slug' => 'stream', 'body' => 'Second.', 'date' => '2024-03-02T07:00:00Z', 'status' => 'published'],
+        ['title' => 'Three', 'slug' => 'Page', 'body' => 'Third.', 'date' => '2024-03-03T07:00:00Z', 'status' => 'draft'],
+    ]]));
+    importers_confirm($site, $owner, $preview, ['duplicate_policy' => 'skip', 'batch_size' => '2']);
+    $preview = bts_request($site, '/admin/import.php', $owner);
+    $result = $preview['body'];
+    bts_check(str_contains($result, 'Imported with the slug page-2.') && str_contains($result, 'Imported with the slug stream-2.'), 'The import\'s result says so, as for a taken address');
+    importers_confirm($site, $owner, $preview, ['duplicate_policy' => 'skip', 'batch_size' => '0', 'range_start' => '3']);
+    bts_check_same($slugs(), ['published page-2 One', 'published stream-2 Two', 'draft page-3 Three'], 'Posts an import brings at page and stream get the next free addresses, with "Skip duplicate slugs" too:');
+
+    importers_import($site, $owner, 'addresses-again.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'One', 'slug' => 'page', 'body' => 'First.', 'date' => '2024-03-01T07:00:00Z', 'status' => 'published'],
+    ]]), ['duplicate_policy' => 'skip']);
+    bts_check(count($slugs()) === 3, 'Importing one of them again with "Skip duplicate slugs" makes no second post (' . implode(', ', $slugs()) . ')');
+
+    // Markdown Folders.
+    bts_pdo()->exec("DELETE FROM {$posts} WHERE post_type = 'stream'");
+    @mkdir($root . '/_bonumark_stream/content/published', 0700, true);
+    @mkdir($root . '/_bonumark_stream/content/drafts', 0700, true);
+    file_put_contents($root . '/_bonumark_stream/content/published/page.md', "---\ntitle: Folder page\nslug: page\ndate: 2024-04-01\n---\nFrom the folder.\n");
+    file_put_contents($root . '/_bonumark_stream/content/drafts/stream.md', "---\ntitle: Folder stream\nslug: stream\ndate: 2024-04-02\n---\nA draft from the folder.\n");
+    $folders = static function (bool $force) use ($site, &$owner): string {
+        $page = bts_request($site, '/admin/import-markdown.php', $owner);
+        bts_request($site, '/admin/import-markdown.php', $owner, ['csrf_token' => bts_token($page['body'])] + ($force ? ['force_import' => '1'] : []));
+        return html_entity_decode(strip_tags(bts_request($site, '/admin/import-markdown.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
+    };
+    $said = $folders(true);
+    bts_check_same($slugs(), ['draft stream-2 Folder stream', 'published page-2 Folder page'], 'Markdown Folders files at page and stream get the next free addresses:');
+    bts_check(str_contains($said, 'published/page.md was imported with the slug page-2.') && str_contains($said, 'drafts/stream.md was imported with the slug stream-2.'), 'The result says so');
+    $folders(true);
+    bts_check_same($slugs(), ['draft stream-2 Folder stream', 'published page-2 Folder page'], 'A forced re-import of the same files makes no second post:');
+});
+
 bts_finish('Importer test');

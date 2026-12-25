@@ -31,6 +31,9 @@
  *   value does: one the owner made of it is the owner's.
  * - The composer, the full editor and Quick Edit say under the Internal title
  *   that the address is made from it while Slug is blank, and it is.
+ * - No post gets /stream/page/ or /stream/stream/, the archive's addresses:
+ *   one the site makes is numbered, one the owner types is refused with the
+ *   reason, and a post that has one already keeps it (Work 78).
  *
  * BMS_POST_VALUES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -516,6 +519,92 @@ bts_section('Under the Internal title, the help says what a blank Slug does', st
     bts_check_same(pv_post($site, $id)['slug'], 'ferry-third-try', 'Its address after Quick Edit, with another title and Slug blank');
     pv_save($site, $owner, 'edit', $id, ['stream_title' => 'Ferry, last try', 'stream_slug' => '']);
     bts_check_same(pv_post($site, $id)['slug'], 'ferry-last-try', 'Its address after the full editor, with another title and Slug blank');
+});
+
+bts_section('No post gets the archive\'s own addresses, /stream/page/ and /stream/stream/', static function () use ($site, &$owner): void {
+    $count = static fn(): int => (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'posts`')->fetchColumn();
+    // Made by the site, from the text or the Internal title.
+    $made = [];
+    foreach (['Stream' => ['stream_body' => 'Stream'], 'Page!' => ['stream_body' => 'Page!'], 'an Internal title' => ['stream_body' => 'Kestrel words.', 'stream_title' => 'Page']] as $way => $fields) {
+        $made[$way] = pv_compose($site, $owner, $fields, 'publish');
+    }
+    bts_check_same([pv_post($site, $made['Stream'])['slug'], pv_post($site, $made['Page!'])['slug'], pv_post($site, $made['an Internal title'])['slug']], ['stream-2', 'page-2', 'page-3'], 'The addresses made from "Stream", "Page!" and the Internal title "Page"');
+    $visitor = [];
+    $opened = bts_request($site, '/stream/' . pv_post($site, $made['an Internal title'])['slug'] . '/', $visitor);
+    bts_check($opened['status'] === 200 && str_contains($opened['body'], 'Kestrel words.') && str_contains(bts_request($site, '/stream/page/', $visitor)['body'], 'data-stream-card'), 'The post opens at its address, and /stream/page/ is still the archive');
+
+    // Typed by the owner: refused, saying why.
+    $why = static fn(string $slug): string => 'The Slug “' . $slug . '” can\'t be used, because /stream/' . $slug . '/ shows the Stream archive.';
+    $before = $count();
+    foreach (['page' => 'page', 'stream' => ' Stream! '] as $slug => $typed) {
+        $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+        $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+        $answer = bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key, 'stream_submit_action' => 'draft', 'location_control_present' => '1', 'stream_body' => 'Typed.', 'stream_slug' => $typed]);
+        $after = bts_request($site, $answer['location'] !== '' ? preg_replace('#^https?://[^/]+#', '', $answer['location']) : '/admin/stream-composer.php', $owner)['body'];
+        bts_check(str_contains(html_entity_decode($after . $answer['body'], ENT_QUOTES, 'UTF-8'), $why($slug)), 'The composer refuses the Slug "' . $typed . '", saying why');
+    }
+    bts_check($count() === $before, 'The composer saved no post with them');
+
+    $draft = pv_compose($site, $owner, ['stream_body' => 'A draft with its own address.']);
+    $slug = pv_post($site, $draft)['slug'];
+    foreach (['edit' => 'the full editor', 'quick-edit' => 'Quick Edit'] as $screen => $name) {
+        $notice = pv_save($site, $owner, $screen, $draft, ['stream_slug' => 'page', 'stream_description' => 'Changed in ' . $name]);
+        bts_check(str_contains($notice, $why('page')) && pv_post($site, $draft)['slug'] === $slug && pv_post($site, $draft)['description'] !== 'Changed in ' . $name, ucfirst($name) . ' refuses the Slug "page", saying why, and saves nothing (' . $notice . ')');
+    }
+
+    // A post that has one already keeps it.
+    $has = pv_compose($site, $owner, ['stream_body' => 'An older post at its address.'], 'publish');
+    $prefix = bts_site($site)['prefix'];
+    bts_pdo()->prepare('UPDATE `' . $prefix . "posts` SET slug = 'page' WHERE id = ?")->execute([$has]);
+    foreach (['edit' => 'the full editor', 'quick-edit' => 'Quick Edit'] as $screen => $name) {
+        $notice = pv_save($site, $owner, $screen, $has, ['stream_robots' => $screen === 'edit' ? 'noindex,follow' : 'index,follow']);
+        bts_check(pv_post($site, $has)['slug'] === 'page' && ($screen === 'edit' ? 'noindex,follow' : 'index,follow') === (string)(pv_post($site, $has)['front']['robots'] ?? '') && !str_contains($notice, 'can\'t be used'), 'Saved in ' . $name . ', a post at /stream/page/ keeps its address and saves (' . $notice . ')');
+    }
+
+    // A draft that was never public follows its text, as ever.
+    $never = pv_compose($site, $owner, ['stream_body' => 'Page!']);
+    bts_pdo()->prepare('UPDATE `' . $prefix . "posts` SET slug = 'stream' WHERE id = ?")->execute([$made['Stream']]);
+    bts_pdo()->prepare('UPDATE `' . $prefix . "posts` SET slug = 'page' WHERE id = ?")->execute([$never]);
+    pv_save($site, $owner, 'edit', $never);
+    bts_check_same(pv_post($site, $never)['slug'], 'page', 'A draft at page keeps it in a save that changes nothing');
+    pv_save($site, $owner, 'edit', $never, ['body_markdown' => 'Now about gulls.']);
+    bts_check_same(pv_post($site, $never)['slug'], 'now-about-gulls', 'Its address once its text has changed');
+    $numbered = pv_compose($site, $owner, ['stream_body' => 'Numbered.', 'stream_title' => 'Stream']);
+    bts_check(str_starts_with(pv_post($site, $numbered)['slug'], 'stream-'), 'A draft named Stream gets a numbered address (' . pv_post($site, $numbered)['slug'] . ')');
+    pv_save($site, $owner, 'quick-edit', $numbered, ['stream_title' => 'Gannet colony']);
+    bts_check_same(pv_post($site, $numbered)['slug'], 'gannet-colony', 'Its address follows its new title, as the site numbered the old one');
+
+    // A revision restored as a draft, once no post holds the address.
+    $gone = pv_compose($site, $owner, ['stream_body' => 'Tern tides.'], 'publish');
+    bts_pdo()->prepare('UPDATE `' . $prefix . "posts` SET slug = 'page' WHERE id = ?")->execute([$has]);
+    pv_quick($site, $owner, $gone, 'Tern tides at noon.');
+    bts_pdo()->prepare('UPDATE `' . $prefix . "revisions` SET slug = 'stream' WHERE post_id = ?")->execute([$gone]);
+    bts_pdo()->exec('UPDATE `' . $prefix . "posts` SET slug = 'somewhere-else' WHERE id = {$made['Stream']}");
+    $revision = (int)bts_row($site, 'revisions', 'post_id = ?', [$gone])['id'];
+    bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => pv_form($site, $owner, 'edit', $gone)['csrf_token'], 'revision_id' => (string)$revision, 'restore_mode' => 'draft']);
+    $restored = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_check($restored !== $gone && preg_match('/^stream-revision-\d{8}-\d{6}$/D', pv_post($site, $restored)['slug']) === 1, 'A revision restored as a draft gets another address (' . pv_post($site, $restored)['slug'] . ')');
+
+    // The Remote API, given either.
+    $token = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        bms_set_setting('remote_posting_enabled', '1');
+        bms_set_setting('remote_posting_direct_publish_enabled', '1');
+        bms_set_setting('remote_posting_publish_confirmation_required', '0');
+        $made = bms_api_create_token('Addresses', ['stream:draft'], null, (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn());
+        bts_out($made['plain_token']);
+        PHP);
+    foreach (['page', 'stream'] as $slug) {
+        $none = [];
+        $answer = bts_request($site, '/api/v1/stream/posts', $none, null, ['body' => (string)json_encode(['content' => 'Sent with a slug.', 'slug' => $slug, 'status' => 'draft']), 'headers' => ['Authorization: Bearer ' . $token, 'Content-Type: application/json']]);
+        $post = pv_post($site, (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0));
+        bts_check($answer['status'] === 201 && preg_match('/^' . $slug . '-\d+$/D', $post['slug']) === 1, 'The Remote API given the slug "' . $slug . '" saves the post at a numbered one (' . $post['slug'] . ', HTTP ' . $answer['status'] . ')');
+    }
+
+    // Pages aren't touched.
+    bts_pdo()->prepare('INSERT INTO `' . $prefix . "posts` (title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, date_published, content_hash, created_at, updated_at, published_at) VALUES ('Page', 'page', 'published', 'page', '', 'A Page at page.', '{}', 'Page', 'page', 'content/pages/published/page.md', '2026-01-01', 'x', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute();
+    $page = bts_request($site, '/pages/page/', $visitor);
+    bts_check($page['status'] === 200 && str_contains($page['body'], 'A Page at page.'), '/pages/page/ opens its Page');
 });
 
 bts_finish('Post values follow the post test');

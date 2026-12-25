@@ -45,6 +45,8 @@ A Stream Post saved with its title, search title, description or slug blank gets
 
 The slug follows only while the post was never public. `bms_stream_post_was_public()` says so from what is stored: the time a post was published at, which it keeps in Drafts, a revision of it kept as published, which moving it to Drafts leaves, and what ActivityPub keeps of it. When that can't be read, the slug stays. A post an import brought without any of these counts as never public. A number at the end of a slug whose words are what the site makes from the text or the place counts as the site's, whether or not another post holds the ones before it. At the end of a slug made from the title it counts only while other posts hold, or held, them (`bms_stream_slugs_were_held()`). Restore Over Current makes such a slug again from the text it puts back. Everything else that writes a post, such as a new post, an import, the Remote API, Editor Recovery or Link Recovery, leaves these values as it is given them. `scripts/post-values-follow-runtime-test.php` checks each screen.
 
+No Stream Post gets the slug `page` or `stream`: `/stream/page/` and `/stream/stream/` show the Stream archive (`bms_stream_slug_is_reserved()`). A slug the site makes, or one an import or the Remote API brings, is numbered past them, as past another post's; one the owner types is refused (`bms_stream_typed_slug_problem()`); a post that has one keeps it. A Page's slug is not affected.
+
 ## Account model
 
 Bonumark Stream has two account types:

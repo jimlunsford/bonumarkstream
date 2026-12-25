@@ -399,7 +399,9 @@ function bms_import_markdown_slug_holder(array $page, string $section, string $f
  * still to come (bms_import_draft_dates()). A file that names no time is
  * published at the time of the import, as before. $report['times_approximate']
  * names each file whose time could not be stored exactly on this site,
- * $report['refused'] each file left out with the reason, and
+ * $report['refused'] each file left out with the reason, $report['renamed']
+ * each Stream Post file that got another address than its own, the one the
+ * Stream archive keeps (bms_stream_slug_is_reserved()), with that address, and
  * $report['converted'] each file converted to UTF-8; see
  * bms_list_import_markdown_files(). A Stream Post file whose slug a post has
  * in the other of published and scheduled is left out, naming that post
@@ -408,7 +410,7 @@ function bms_import_markdown_slug_holder(array $page, string $section, string $f
  */
 function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false, ?array &$report = null): int
 {
-    $report = ['times_approximate' => [], 'refused' => [], 'converted' => []];
+    $report = ['times_approximate' => [], 'refused' => [], 'converted' => [], 'renamed' => []];
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         return 0;
     }
@@ -441,12 +443,26 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     $cutover = $instants !== [] ? bms_portability_prepare_publication_cutover($instants) : '';
     $approximate = [];
     $held = [];
-    $count = bms_publication_import($federate, static function () use ($files, $cutover, &$approximate, &$held): int {
+    $renamed = [];
+    $count = bms_publication_import($federate, static function () use ($files, $cutover, &$approximate, &$held, &$renamed): int {
         $count = 0;
         foreach ($files as $file) {
             $page = $file['page'];
             $section = $file['section'];
             $filename = (string)($page['filename'] ?? ((string)($page['slug'] ?? 'content') . '.md'));
+            $given = bms_slugify((string)($page['slug'] ?? pathinfo($filename, PATHINFO_FILENAME)));
+            $status = bms_content_status_for_section($section);
+            if (!str_starts_with($section, 'pages/') && bms_stream_slug_is_reserved($given) && !bms_find_database_content_by_slug_status($given, $status, 'stream')) {
+                // The Stream archive's own address: the post gets another, as
+                // when another post has it.
+                // A file imported before refreshes the post it made then.
+                $slug = bms_import_numbered_slug_holding($given, (string)($page['body'] ?? ''), [$status]);
+                $slug = $slug !== '' ? $slug : bms_stream_unique_slug($given);
+                $page['slug'] = $slug;
+                $page['front_matter'] = array_replace(is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [], ['slug' => $slug]);
+                $renamed[$section . '/' . $filename] = $slug;
+                $filename = $slug . '.md';
+            }
             $holder = bms_import_markdown_slug_holder($page, $section, $filename);
             if ($holder !== null) {
                 $held[$section . '/' . $filename] = 'The ' . ((string)$holder['status'] === 'scheduled' ? 'scheduled' : 'published') . ' post “' . bms_post_name_for_message($holder) . '” already uses its slug. Change that post\'s slug or this file\'s slug first.';
@@ -472,6 +488,7 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     });
     $report['times_approximate'] = $approximate;
     $report['refused'] += $held;
+    $report['renamed'] = $renamed;
     bms_set_setting('database_first_import_complete', '1');
     bms_set_setting('content_storage_mode', 'database');
     return $count;

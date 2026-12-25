@@ -4128,7 +4128,10 @@
     if (titleInput) {
       titleInput.addEventListener('input', function () {
         if (!userEditedSlug) {
-          slugInput.value = slugifyValue(titleInput.value) || initialSlug || '';
+          const made = slugifyValue(titleInput.value);
+          // /stream/page/ and /stream/stream/ show the archive, so the site
+          // numbers such a title's address as it saves.
+          slugInput.value = made === 'page' || made === 'stream' ? initialSlug : (made || initialSlug || '');
         }
         updatePreview();
       });
