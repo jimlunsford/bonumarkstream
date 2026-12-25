@@ -15,8 +15,7 @@ bms_admin_header('Welcome to Bonumark Stream', [
 ]);
 ?>
 <section class="panel welcome-panel big-welcome-panel">
-  <p class="eyebrow">Welcome</p>
-  <h2>Post fast, own the stream, export cleanly.</h2>
+  <h2 class="heading-flush">Post fast, own the stream, export cleanly.</h2>
   <p class="meta">Bonumark Stream gives you a short-form publishing workflow with database-first content, Markdown export, XML sitemaps, RSS feeds, and optional static site export output.</p>
 </section>
 

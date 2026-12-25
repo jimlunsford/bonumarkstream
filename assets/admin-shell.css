@@ -463,18 +463,9 @@ body.bonumark-admin .admin-topbar-context {
   min-width: 0;
 }
 
-body.bonumark-admin .admin-topbar-context span {
-  color: var(--admin-subtle);
-  font-size: 0.67rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
 body.bonumark-admin .admin-topbar-context strong {
   color: var(--admin-text);
   font-size: 0.88rem;
-  margin-top: 2px;
 }
 
 body.bonumark-admin .admin-topbar-actions {
@@ -603,6 +594,13 @@ body.bonumark-admin h2 {
 body.bonumark-admin h3 {
   font-weight: 720;
   letter-spacing: -0.012em;
+}
+
+/* A heading that is the first thing in its panel or group starts at its top
+   edge. It overrides the margins the screens' own heading rules set. */
+body.bonumark-admin .heading-flush,
+body.bonumark-admin-login .heading-flush {
+  margin-top: 0 !important;
 }
 
 body.bonumark-admin .meta,

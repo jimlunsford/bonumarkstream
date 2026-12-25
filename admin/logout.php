@@ -13,7 +13,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 bms_admin_header('Logout', []);
 ?>
 <section class="panel page-intro-panel">
-  <p class="eyebrow">Session</p>
   <h2>Log out of Bonumark Stream?</h2>
   <p class="meta">Use the button below to end your current admin session. Closing this page keeps you signed in.</p>
 </section>

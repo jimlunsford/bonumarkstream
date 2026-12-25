@@ -52,8 +52,7 @@ bms_admin_header('Themes', [
 <?php if ($discoveryIssues): ?>
   <section class="panel appearance-attention-panel">
     <div>
-      <p class="eyebrow">Needs attention</p>
-      <h2>Some theme folders cannot load.</h2>
+      <h2 class="heading-flush">Some theme folders cannot load.</h2>
       <p class="meta">Bonumark found folders under <code>_bonumark_stream/themes/</code> that do not meet the theme package contract.</p>
     </div>
     <ul class="appearance-issue-list">
@@ -95,8 +94,7 @@ bms_admin_header('Themes', [
       <div class="appearance-theme-body">
         <div class="appearance-theme-title-row">
           <div>
-            <p class="eyebrow"><?= $isActive ? 'Current design' : 'Installed theme' ?></p>
-            <h2><?= htmlspecialchars((string)($theme['name'] ?? $slug), ENT_QUOTES, 'UTF-8') ?></h2>
+            <h2 class="heading-flush"><?= htmlspecialchars((string)($theme['name'] ?? $slug), ENT_QUOTES, 'UTF-8') ?></h2>
           </div>
           <code><?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?></code>
         </div>

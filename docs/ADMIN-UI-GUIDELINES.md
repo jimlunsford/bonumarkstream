@@ -89,12 +89,14 @@ Use existing panel and workflow structures before creating new containers.
 Common patterns include:
 
 - `panel` for a contained surface
-- an eyebrow, heading, and concise `.meta` explanation for section context
+- a heading and concise `.meta` explanation for section context
 - summary grids for current state
 - section panels for related controls
 - save bars for form completion
 - empty states when no records exist
 - danger zones for irreversible actions
+
+No label goes above a heading: the heading says it.
 
 Avoid stacking many visually identical panels without a clear hierarchy. Combine related information when separate cards do not help the user make a decision.
 

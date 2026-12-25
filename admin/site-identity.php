@@ -45,16 +45,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
     $siteName = trim((string)($_POST['site_name'] ?? 'Bonumark Stream'));
     $tagline = bms_sanitize_site_identity_html((string)($_POST['site_tagline'] ?? ''));
-    $eyebrow = trim((string)($_POST['homepage_eyebrow'] ?? ''));
     $footer = bms_sanitize_site_identity_html((string)($_POST['site_footer_text'] ?? ''));
     $powered = isset($_POST['show_powered_by']) ? '1' : '0';
     $faviconAction = (string)($_POST['favicon_action'] ?? 'keep');
     $shareImageAction = (string)($_POST['share_image_action'] ?? 'keep');
     if ($siteName === '') {
         $siteName = 'Bonumark Stream';
-    }
-    if ($eyebrow === '') {
-        $eyebrow = 'Own your short-form publishing';
     }
     try {
         // The share image and the favicon are checked first, so a refused
@@ -107,7 +103,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         bms_set_setting('site_name', $siteName);
         bms_set_setting('site_tagline', $tagline);
-        bms_set_setting('homepage_eyebrow', $eyebrow);
         bms_set_setting('site_footer_text', $footer);
         bms_set_setting('show_powered_by', $powered);
         if ($faviconMedia !== null) {
@@ -150,7 +145,6 @@ $shareImageReady = (string)($currentShareImage['url'] ?? '') !== '';
 
 $siteNameValue = (string)bms_setting_or_config('site_name');
 $siteTaglineValue = (string)bms_setting_or_config('site_tagline');
-$homepageEyebrowValue = bms_homepage_eyebrow();
 $siteFooterValue = bms_site_footer_text();
 $poweredByEnabled = bms_show_powered_by();
 $faviconReady = (string)($currentFavicon['url'] ?? '') !== '';
@@ -161,7 +155,7 @@ bms_admin_header('Site Identity', [
 ]);
 ?>
 <div class="appearance-detail">
-<p class="meta settings-detail-intro">Set the public site name, homepage label, footer, favicon and share image.</p>
+<p class="meta settings-detail-intro">Set the public site name, footer, favicon and share image.</p>
 
 <form method="post" enctype="multipart/form-data" class="appearance-identity-form">
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
@@ -169,7 +163,6 @@ bms_admin_header('Site Identity', [
     <section class="panel appearance-identity-copy-panel">
       <div class="appearance-section-heading">
         <div>
-          <p class="eyebrow">Public framing</p>
           <h2>Name and describe the site.</h2>
           <p class="meta">Keep these values broad enough to work in the homepage header, browser chrome, and footer.</p>
         </div>
@@ -187,11 +180,6 @@ bms_admin_header('Site Identity', [
           <p class="field-help">Optional public description. Plain text and safe links are allowed.</p>
         </div>
         <div class="appearance-field-card">
-          <label for="homepage_eyebrow">Homepage label</label>
-          <input type="text" id="homepage_eyebrow" name="homepage_eyebrow" value="<?= htmlspecialchars($homepageEyebrowValue, ENT_QUOTES, 'UTF-8') ?>" maxlength="120">
-          <p class="field-help">Short framing text shown above the main homepage heading.</p>
-        </div>
-        <div class="appearance-field-card">
           <label for="site_footer_text">Footer text</label>
           <input type="text" id="site_footer_text" name="site_footer_text" value="<?= htmlspecialchars($siteFooterValue, ENT_QUOTES, 'UTF-8') ?>" maxlength="500" placeholder="Optional footer line">
           <p class="field-help">Optional footer copy. Plain text and safe links are allowed.</p>
@@ -207,7 +195,6 @@ bms_admin_header('Site Identity', [
     <aside class="panel appearance-favicon-panel">
       <div class="appearance-section-heading">
         <div>
-          <p class="eyebrow">Site icon</p>
           <h2>Browser and app identity.</h2>
           <p class="meta">Use one clear square image for browser tabs, bookmarks, Apple touch icons, and installed app icons.</p>
         </div>
@@ -265,10 +252,7 @@ bms_admin_header('Site Identity', [
 
     <aside class="panel appearance-favicon-panel appearance-share-image-panel">
       <div class="appearance-section-heading">
-        <div>
-          <p class="eyebrow">Share image</p>
-          <h2>Link preview image.</h2>
-        </div>
+        <h2>Link preview image.</h2>
       </div>
 
       <div class="appearance-favicon-current appearance-share-image-current">

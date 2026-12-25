@@ -183,7 +183,7 @@ $post=static function(string $route,array $data) use($site,&$owner,$csrf):array{
 $fields=[
     'settings-writing'=>['default_editor_mode','media_upload_limit_mb','media_privacy_mode','autosave_enabled'],
     'settings-reading'=>['stream_posts_per_page','stream_index_policy','stream_show_dates','sitemap_enabled','sitemap_include_stream_posts','sitemap_include_pages','sitemap_include_profiles','pwa_enabled','pwa_share_target_enabled','remember_login_enabled','remember_login_days'],
-    'site-identity'=>['site_name','site_tagline','homepage_eyebrow','site_footer_text','show_powered_by','favicon_action','site_favicon_media_id','site_favicon_file','share_image_action','site_share_image_media_id'],
+    'site-identity'=>['site_name','site_tagline','site_footer_text','show_powered_by','favicon_action','site_favicon_media_id','site_favicon_file','share_image_action','site_share_image_media_id'],
     'theme'=>[], 'theme-settings'=>['active_public_theme','theme_settings[accent]','theme_settings[density]','theme_settings[content_width]','theme_settings[show_page_updated_date]','theme_settings[menu_label]'],
     'navigation'=>['nav_action','primary_navigation_enabled','public_navigation_account_links_enabled','custom_label','custom_url','custom_target'],
     'security'=>[], 'registration'=>['action','registration_mode','registration_require_email_verification','registration_require_admin_approval','registration_honeypot_enabled','label','max_uses','expires_at'],
@@ -353,12 +353,18 @@ bts_check(bms_settings_test_nodes($s,'.//table')===[],'Remote Posting shows no t
 $count=(int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_tokens`")->fetchColumn();
 $r=$post('remote-posting',['action'=>'create_token','token_name'=>'','scopes'=>[],'current_password'=>BTS_OWNER_PASSWORD]);bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_tokens`")->fetchColumn()===$count&&str_contains($r['body'],'Token name is required.')&&!str_contains($r['body'],'Please try again.'),'Invalid token creation says why, cannot report success or add a token');
 
+// Site Identity has no Homepage label field. A new site stores no
+// homepage_eyebrow, and a save makes none, even when one is sent.
+bts_check(!array_key_exists('homepage_eyebrow',$snapshot()),'A new site stores no homepage_eyebrow');
 $post('site-identity',['site_name'=>'New identity','site_tagline'=>'<a href="https://example.test">Safe</a><script>unsafe()</script>','homepage_eyebrow'=>'Hello','site_footer_text'=>'Footer','show_powered_by'=>1,'favicon_action'=>'keep']);
-bts_expect($setting('site_name')==='New identity'&&$setting('homepage_eyebrow')==='Hello'&&$setting('site_footer_text')==='Footer'&&$setting('show_powered_by')==='1'&&!str_contains($setting('site_tagline'),'<script'),'Site identity persists text, credit and sanitization');
+bts_expect($setting('site_name')==='New identity'&&$setting('site_footer_text')==='Footer'&&$setting('show_powered_by')==='1'&&!str_contains($setting('site_tagline'),'<script'),'Site identity persists text, credit and sanitization');
+bts_check(!array_key_exists('homepage_eyebrow',$snapshot()),'A Site Identity save stores no homepage_eyebrow');
+// A value an earlier version stored stays as it is through every save below.
+$pdo->prepare("INSERT INTO `{$prefix}settings` (setting_key, setting_value, updated_at) VALUES ('homepage_eyebrow', 'Stored by an earlier version', UTC_TIMESTAMP())")->execute();
 // A link's address in single quotes, or in none, is kept as one in double quotes is (Work 78).
-$post('site-identity',['site_name'=>'New identity','site_tagline'=>"Read <a href='https://example.test/a' title='Plain' target='_blank'>this</a> and <a href=/about/>that</a>",'homepage_eyebrow'=>'Hello','site_footer_text'=>"<a href=https://example.test/b>Elsewhere</a> <a href='javascript:alert(1)'>No</a>",'show_powered_by'=>1,'favicon_action'=>'keep']);
+$post('site-identity',['site_name'=>'New identity','site_tagline'=>"Read <a href='https://example.test/a' title='Plain' target='_blank'>this</a> and <a href=/about/>that</a>",'site_footer_text'=>"<a href=https://example.test/b>Elsewhere</a> <a href='javascript:alert(1)'>No</a>",'show_powered_by'=>1,'favicon_action'=>'keep']);
 bts_check_same([$setting('site_tagline'),$setting('site_footer_text')],['Read <a href="https://example.test/a" title="Plain" target="_blank" rel="noopener noreferrer">this</a> and <a href="/about/">that</a>','<a href="https://example.test/b">Elsewhere</a> No'],'Links with addresses in single quotes or none keep them, and only allowed addresses');
-$post('site-identity',['site_name'=>'New identity','site_tagline'=>'<a href="https://example.test">Safe</a>','homepage_eyebrow'=>'Hello','site_footer_text'=>'Footer','show_powered_by'=>1,'favicon_action'=>'keep']);
+$post('site-identity',['site_name'=>'New identity','site_tagline'=>'<a href="https://example.test">Safe</a>','homepage_eyebrow'=>'Sent but not read','site_footer_text'=>'Footer','show_powered_by'=>1,'favicon_action'=>'keep']);
 // Site Identity: public framing, the favicon and the share image (Work
 // 65H), then one save bar after them. The form as rendered saves the values
 // it shows.
@@ -367,13 +373,13 @@ $form=bms_settings_test_nodes($s,'./div['.bms_settings_test_class('appearance-de
 $parts=[];foreach(bms_settings_test_nodes($s,'./*',$form??$s['body']) as $node){$parts[]=$node->nodeName.' '.$node->getAttribute('class');}
 bts_check_same($parts,['input ','div appearance-identity-layout','div panel appearance-save-bar'],'Site Identity form holds its panels, then the save bar');
 $panels=[];foreach(bms_settings_test_nodes($s,'./div['.bms_settings_test_class('appearance-identity-layout').']/*',$form??$s['body']) as $panel){$panels[]=[$panel->nodeName,bms_settings_test_text(bms_settings_test_nodes($s,'.//h2',$panel)[0]??null),bms_settings_test_names($s,$panel)];}
-bts_check_same($panels,[['section','Name and describe the site.',['site_name','site_tagline','homepage_eyebrow','site_footer_text','show_powered_by']],['aside','Browser and app identity.',['favicon_action','site_favicon_media_id','site_favicon_file']],['aside','Link preview image.',['share_image_action','site_share_image_media_id']]],'Site Identity separates public framing, the favicon and the share image');
+bts_check_same($panels,[['section','Name and describe the site.',['site_name','site_tagline','site_footer_text','show_powered_by']],['aside','Browser and app identity.',['favicon_action','site_favicon_media_id','site_favicon_file']],['aside','Link preview image.',['share_image_action','site_share_image_media_id']]],'Site Identity separates public framing, the favicon and the share image');
 bts_check_same(bms_settings_test_texts($s,'.//div['.bms_settings_test_class('appearance-favicon-current').']/div/*'),['Current favicon','Default Bonumark mark','Current share image','None'],'Site Identity shows the current favicon and share image');
 bts_check_same(bms_settings_test_texts($s,'.//select[@name="favicon_action"]/option'),['Keep current favicon','Use a Media Library image','Upload a new image','Remove favicon'],'Site Identity favicon actions');
 bts_check_same(bms_settings_test_texts($s,'.//select[@name="share_image_action"]/option'),['Keep current share image','Use a Media Library image','Remove share image'],'Site Identity share image actions');
 bts_check_same([bms_settings_test_texts($s,'.//button | .//input[@type="submit"]'),bms_settings_test_texts($s,'./div['.bms_settings_test_class('appearance-save-bar').']//button',$form??$s['body'])],[['Save site identity'],['Save site identity']],'Site Identity has one save action, in the save bar');
 $r=bts_request($site,'/admin/site-identity.php',$owner,bms_settings_test_form($s,$form));
-bts_check($r['status']===302&&str_contains($get('site-identity')['body'],'Site identity saved.')&&$setting('site_footer_text')==='Footer'&&$setting('show_powered_by')==='1'&&$setting('homepage_eyebrow')==='Hello','Site Identity form as rendered saves its values unchanged');
+bts_check($r['status']===302&&str_contains($get('site-identity')['body'],'Site identity saved.')&&$setting('site_footer_text')==='Footer'&&$setting('show_powered_by')==='1'&&$setting('homepage_eyebrow')==='Stored by an earlier version','Site Identity form as rendered saves its values unchanged, and leaves a stored homepage_eyebrow as it was');
 // The public footer as a visitor sees it: the footer text and the credit,
 // in that order, and nothing between them: no separator by default.
 $footer=static function() use($site):array{
@@ -499,7 +505,7 @@ $details=static function(string $slug) use($site,&$owner):array{
     $layout=bms_settings_test_nodes($s,'./div['.bms_settings_test_class('appearance-theme-detail-layout').']')[0]??null;
     foreach($layout===null?[]:bms_settings_test_nodes($s,'.//dl['.bms_settings_test_class('appearance-detail-facts').']/div',$layout) as $row){$facts[bms_settings_test_text($row->getElementsByTagName('dt')->item(0))]=bms_settings_test_text($row->getElementsByTagName('dd')->item(0));}
     $actions=[];foreach($layout===null?[]:bms_settings_test_nodes($s,'.//div['.bms_settings_test_class('appearance-theme-actions').']//a | .//div['.bms_settings_test_class('appearance-theme-actions').']//button',$layout) as $action){$actions[]=bms_settings_test_text($action);}
-    $records=[];foreach(bms_settings_test_nodes($s,'./section[div/div/p[@class="eyebrow"]="Declarative layouts"]/div['.bms_settings_test_class('appearance-record-list').']/div') as $row){$records[]=bms_settings_test_text($row);}
+    $records=[];foreach(bms_settings_test_nodes($s,'./section[div/h2="Declarative layouts"]/div['.bms_settings_test_class('appearance-record-list').']/div') as $row){$records[]=bms_settings_test_text($row);}
     return [array_intersect_key($facts,array_flip(['Renderer','Layout schema','Layouts'])),$actions,$records];
 };
 bts_check_same($details('default'),[['Renderer'=>'Declarative Layouts','Layout schema'=>'1','Layouts'=>'4'],['Edit Settings'],['layouts/profile.json Profile Validated','layouts/stream-card.json Stream Card Validated','layouts/site-header.json Site Header Validated','layouts/home.json Home Validated']],'Theme Details for the bundled declarative theme');
@@ -572,7 +578,7 @@ bts_check_same($header()['declarative']??null,true,'The declarative site header 
 // Deleting a theme: blocked for the bundled theme; a typed confirmation
 // for another, which removes its package and public assets.
 $s=bms_settings_test_screen(bts_request($site,'/admin/theme-delete.php?slug=default',$owner)['body']);
-bts_check_same([bms_settings_test_texts($s,'.//div['.bms_settings_test_class('appearance-blocked-state').']/p | .//div['.bms_settings_test_class('appearance-blocked-state').']/h3'),count(bms_settings_test_nodes($s,'.//form'))],[['Deletion blocked','This theme cannot be deleted.'],0],'Deleting the bundled theme is blocked, with no form');
+bts_check_same([bms_settings_test_texts($s,'.//div['.bms_settings_test_class('appearance-blocked-state').']/p | .//div['.bms_settings_test_class('appearance-blocked-state').']/h3'),count(bms_settings_test_nodes($s,'.//form'))],[['This theme cannot be deleted.'],0],'Deleting the bundled theme is blocked, with no form');
 $deletion=static function() use($site,&$owner):array{$s=bms_settings_test_screen(bts_request($site,'/admin/theme-delete.php?slug=legacy-fixture',$owner)['body']);return [$s,bms_settings_test_nodes($s,'.//form['.bms_settings_test_class('appearance-delete-form').']')[0]??null];};
 [$s,$form]=$deletion();
 bts_check_same([bms_settings_test_names($s,$form),bms_settings_test_texts($s,'./label[@for="confirm_slug"] | .//button',$form??$s['body'])],[['csrf_token','slug','confirm_slug'],['Type legacy-fixture to confirm','Delete Theme']],'Deleting another theme asks for its slug');

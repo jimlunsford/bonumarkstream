@@ -231,7 +231,6 @@ function bms_render_sitemap_xsl(): string
       <body>
         <main class="bonumark-sitemap-shell">
           <header class="bonumark-sitemap-hero">
-            <p class="bonumark-sitemap-kicker">Bonumark Stream</p>
             <h1>XML Sitemap</h1>
             <p class="bonumark-sitemap-lede">A live index of public URLs available for search engines and human review.</p>
             <div class="bonumark-sitemap-stats" aria-label="Sitemap summary">

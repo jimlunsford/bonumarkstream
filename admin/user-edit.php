@@ -111,7 +111,6 @@ bms_admin_header('Edit Account', [
 ]);
 ?>
 <section class="panel page-intro-panel">
-  <p class="eyebrow">Account management</p>
   <h2><bdi><?= htmlspecialchars((string)($user['display_name'] ?? $user['username'] ?? 'Account'), ENT_QUOTES, 'UTF-8') ?></bdi></h2>
   <p class="meta">Edit account details, reset the password, and manage account deletion from one place.</p>
 </section>

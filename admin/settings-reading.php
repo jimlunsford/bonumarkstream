@@ -89,7 +89,7 @@ bms_admin_header('Reading Settings', [
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
 
   <section class="panel settings-section-panel">
-    <div class="settings-section-header"><div><p class="eyebrow">Stream display</p><h2>Timeline reading</h2><p class="meta">Keep the public stream fast to scan without changing the database-first publishing model.</p></div></div>
+    <div class="settings-section-header"><div><h2>Timeline reading</h2><p class="meta">Keep the public stream fast to scan without changing the database-first publishing model.</p></div></div>
     <div class="settings-field-grid">
       <div class="settings-field-card">
         <label for="stream_posts_per_page">Stream Posts per page</label>
@@ -112,7 +112,7 @@ bms_admin_header('Reading Settings', [
   </section>
 
   <section class="panel settings-section-panel">
-    <div class="settings-section-header"><div><p class="eyebrow">Discovery</p><h2>XML sitemap and robots</h2><p class="meta">The sitemap is published dynamically at <code class="settings-technical-value"><?= htmlspecialchars($sitemapUrl, ENT_QUOTES, 'UTF-8') ?></code> and referenced from <code class="settings-technical-value"><?= htmlspecialchars($robotsUrl, ENT_QUOTES, 'UTF-8') ?></code>.</p></div></div>
+    <div class="settings-section-header"><div><h2>XML sitemap and robots</h2><p class="meta">The sitemap is published dynamically at <code class="settings-technical-value"><?= htmlspecialchars($sitemapUrl, ENT_QUOTES, 'UTF-8') ?></code> and referenced from <code class="settings-technical-value"><?= htmlspecialchars($robotsUrl, ENT_QUOTES, 'UTF-8') ?></code>.</p></div></div>
     <div class="settings-option-list">
       <label class="settings-option-card"><input id="sitemap_enabled" type="checkbox" name="sitemap_enabled" value="1" <?= $sitemapEnabled ? 'checked' : '' ?>><span class="settings-option-copy"><strong>Enable XML sitemap and robots.txt reference</strong><small>Publish the sitemap and advertise it to search engines.</small></span></label>
       <label class="settings-option-card"><input id="sitemap_include_stream_posts" type="checkbox" name="sitemap_include_stream_posts" value="1" <?= $sitemapStreamPosts ? 'checked' : '' ?>><span class="settings-option-copy"><strong>Include indexable Stream Posts</strong><small>Only published Stream Posts allowed by the indexing policy are included.</small></span></label>
@@ -122,7 +122,7 @@ bms_admin_header('Reading Settings', [
   </section>
 
   <section class="panel settings-section-panel">
-    <div class="settings-section-header"><div><p class="eyebrow">Installed app</p><h2>App metadata and mobile sharing</h2><p class="meta">The service worker caches safe static assets only. Admin, account, API, draft, and private routes are not cached.</p></div></div>
+    <div class="settings-section-header"><div><h2>App metadata and mobile sharing</h2><p class="meta">The service worker caches safe static assets only. Admin, account, API, draft, and private routes are not cached.</p></div></div>
     <div class="settings-option-list">
       <label class="settings-option-card"><input id="pwa_enabled" type="checkbox" name="pwa_enabled" value="1" <?= $pwaEnabled ? 'checked' : '' ?>><span class="settings-option-copy"><strong>Enable installable app metadata</strong><small>Expose the manifest and conservative service-worker support.</small></span></label>
       <label class="settings-option-card"><input id="pwa_share_target_enabled" type="checkbox" name="pwa_share_target_enabled" value="1" <?= $pwaShareTarget ? 'checked' : '' ?>><span class="settings-option-copy"><strong>Enable the mobile share target</strong><small>Allow shared text and URLs to open the Stream composer.</small></span></label>
@@ -135,7 +135,7 @@ bms_admin_header('Reading Settings', [
   </section>
 
   <section class="panel settings-section-panel">
-    <div class="settings-section-header"><div><p class="eyebrow">Sign-in persistence</p><h2>Remembered devices</h2><p class="meta">Remembered login uses a separate device token, not a longer normal session. It is cleared on logout or password changes.</p></div></div>
+    <div class="settings-section-header"><div><h2>Remembered devices</h2><p class="meta">Remembered login uses a separate device token, not a longer normal session. It is cleared on logout or password changes.</p></div></div>
     <div class="settings-option-list">
       <label class="settings-option-card"><input id="remember_login_enabled" type="checkbox" name="remember_login_enabled" value="1" <?= $rememberLoginEnabled ? 'checked' : '' ?>><span class="settings-option-copy"><strong>Show Remember this device on login forms</strong><small>Useful when Bonumark Stream is installed like an app on a trusted device. Turning this off forgets every remembered device, of every account: each signs in with its password again.</small></span></label>
     </div>

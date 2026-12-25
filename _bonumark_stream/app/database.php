@@ -952,7 +952,6 @@ function bms_initial_settings(array $site, array $admin): array
         'mail_from_email' => $email,
         'default_editor_mode' => 'visual',
         'homepage_mode' => 'stream',
-        'homepage_eyebrow' => 'Own your short-form publishing',
         'site_footer_text' => '',
         'primary_navigation_enabled' => '0',
         'primary_navigation' => json_encode([

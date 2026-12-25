@@ -15,11 +15,6 @@ function bms_public_theme_class(string $context = ''): string
     return trim($classes);
 }
 
-function bms_homepage_eyebrow(): string
-{
-    return trim((string)bms_setting_or_config('homepage_eyebrow', 'Own your short-form publishing'));
-}
-
 function bms_site_footer_text(): string
 {
     return trim((string)bms_setting_or_config('site_footer_text', ''));

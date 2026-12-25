@@ -151,7 +151,6 @@ if ($type === 'published') {
 bms_admin_header('Quick Edit', $headerActions);
 ?>
 <section class="panel page-intro-panel">
-  <p class="eyebrow">Quick Edit</p>
   <h2><?= htmlspecialchars($page['title'], ENT_QUOTES, 'UTF-8') ?></h2>
   <p class="meta">Change stream post details without opening the full editor.</p>
 </section>

@@ -54,8 +54,7 @@ function bms_admin_error_page(string $title, string $message, int $status = 404,
     }
     bms_admin_header($title, $actions);
     echo '<section class="panel admin-error-panel">';
-    echo '<p class="eyebrow">Needs attention</p>';
-    echo '<h2>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h2>';
+    echo '<h2 class="heading-flush">' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h2>';
     echo '<p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p>';
     echo '</section>';
     bms_admin_footer();
@@ -164,7 +163,7 @@ function bms_admin_header(string $title, array $actions = [], string $navigation
     echo '</div></aside>';
 
     echo '<section class="admin-main">';
-    echo '<header class="admin-topbar"><div class="admin-topbar-context"><span>Bonumark Stream</span><strong>Administration</strong></div><div class="admin-topbar-actions"><a class="admin-topbar-site" href="' . htmlspecialchars($siteUrl, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener">View site <span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span></a><a class="admin-user" href="' . $safeAdminProfileUrl . '" aria-label="Account for ' . $safeProfileOwnerLabel . '">' . $adminAvatarMarkup . '<span class="admin-user-copy"><strong>' . $safeDisplayName . '</strong><small>' . $safeHandleLabel . '</small></span></a></div></header>';
+    echo '<header class="admin-topbar"><div class="admin-topbar-context"><strong>Administration</strong></div><div class="admin-topbar-actions"><a class="admin-topbar-site" href="' . htmlspecialchars($siteUrl, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener">View site <span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span></a><a class="admin-user" href="' . $safeAdminProfileUrl . '" aria-label="Account for ' . $safeProfileOwnerLabel . '">' . $adminAvatarMarkup . '<span class="admin-user-copy"><strong>' . $safeDisplayName . '</strong><small>' . $safeHandleLabel . '</small></span></a></div></header>';
     echo '<main class="admin-content" id="admin-main-content" tabindex="-1">';
 
     $flashes = bms_get_flash();

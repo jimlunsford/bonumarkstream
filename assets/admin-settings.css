@@ -862,7 +862,6 @@ body.bonumark-admin .settings-detail .settings-security-card {
   padding: 24px 0;
   max-width: 760px;
 }
-body.bonumark-admin .settings-detail .settings-security-card .eyebrow { display: none; }
 body.bonumark-admin :is(.settings-detail, .activitypub-admin) .settings-empty-state {
   border: 0;
   border-radius: 0;
@@ -931,4 +930,3 @@ body.bonumark-admin .activitypub-admin .settings-inline-actions button { width: 
 
 body.bonumark-admin :is(.settings-detail, .activitypub-admin) :is(.settings-option-card small, .settings-scope-card small) { font-weight: 400; }
 body.bonumark-admin .activitypub-admin :is(.settings-record-heading, .settings-section-header) > .static-pill { align-self: flex-start; }
-body.bonumark-admin .settings-detail .settings-section-header .eyebrow { display: none; }

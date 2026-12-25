@@ -45,15 +45,13 @@ bms_admin_header('Delete Place', [
 ]);
 ?>
 <section class="panel places-delete-hero">
-  <p class="eyebrow">Permanent directory change</p>
-  <h2>Delete <?= htmlspecialchars((string)$place['name'], ENT_QUOTES, 'UTF-8') ?>?</h2>
+  <h2 class="heading-flush">Delete <?= htmlspecialchars((string)$place['name'], ENT_QUOTES, 'UTF-8') ?>?</h2>
   <p class="meta">This removes the saved private place and prevents future nearby matching. Existing Stream Posts keep the public location snapshot already stored with the post.</p>
 </section>
 
 <div class="places-delete-layout">
   <section class="panel places-delete-summary">
-    <p class="eyebrow">Selected place</p>
-    <h2><?= htmlspecialchars((string)$place['name'], ENT_QUOTES, 'UTF-8') ?></h2>
+    <h2 class="heading-flush"><?= htmlspecialchars((string)$place['name'], ENT_QUOTES, 'UTF-8') ?></h2>
     <dl class="places-preview-facts">
       <div><dt>Category</dt><dd><?= htmlspecialchars($categoryLabel, ENT_QUOTES, 'UTF-8') ?></dd></div>
       <div><dt>Location</dt><dd><?= htmlspecialchars($locationLine !== '' ? $locationLine : 'Location labels not set', ENT_QUOTES, 'UTF-8') ?></dd></div>
@@ -62,8 +60,7 @@ bms_admin_header('Delete Place', [
   </section>
 
   <section class="panel places-delete-confirmation">
-    <p class="eyebrow">Confirm deletion</p>
-    <h2>Type the exact place name.</h2>
+    <h2 class="heading-flush">Type the exact place name.</h2>
     <p class="meta">This action cannot be undone from the Local Places directory.</p>
     <form method="post" class="places-delete-form">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">

@@ -42,24 +42,21 @@ bms_admin_header('Install Theme', [
 ?>
 <section class="panel appearance-hero-panel">
   <div class="appearance-hero-copy">
-    <p class="eyebrow">Theme installation</p>
-    <h2>Add a code-free presentation package.</h2>
+    <h2 class="heading-flush">Add a code-free presentation package.</h2>
     <p class="meta">Theme ZIPs can provide metadata, CSS, images, screenshots, fonts, documentation, settings declarations, and validated private JSON layout files. Core keeps control of application behavior.</p>
   </div>
   <span class="status-pill published">Code-free only</span>
 </section>
 <?php if (!$themeInstallAvailable): ?>
 <section class="panel">
-  <p class="eyebrow">Hosting capability</p>
-  <h2>Theme ZIP installation requires manual deployment here.</h2>
+  <h2 class="heading-flush">Theme ZIP installation requires manual deployment here.</h2>
   <p class="meta"><?= htmlspecialchars((string)($themeInstallCapability['message'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p>
 </section>
 <?php endif; ?>
 
 <div class="appearance-install-layout">
   <section class="panel appearance-upload-panel">
-    <p class="eyebrow">Theme ZIP</p>
-    <h2>Upload package</h2>
+    <h2 class="heading-flush">Upload a theme ZIP</h2>
     <p class="meta">Bonumark validates the archive before installing it. Executable code and server configuration files are rejected.</p>
     <form method="post" enctype="multipart/form-data" class="appearance-upload-form">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
@@ -77,8 +74,7 @@ bms_admin_header('Install Theme', [
   </section>
 
   <aside class="panel appearance-package-rules-panel">
-    <p class="eyebrow">Package contract</p>
-    <h2>Presentation, not application code.</h2>
+    <h2 class="heading-flush">Presentation, not application code.</h2>
     <ul class="appearance-rule-list">
       <li><strong>Required</strong><span><code>theme.json</code> with valid theme metadata.</span></li>
       <li><strong>Allowed</strong><span>CSS, PNG, JPEG, GIF, WebP, and ICO images, WOFF and WOFF2 fonts, screenshots, Markdown, text documentation, and declared private <code>layouts/*.json</code> files.</span></li>

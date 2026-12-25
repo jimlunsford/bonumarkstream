@@ -65,7 +65,6 @@ bms_admin_header('Theme Settings', [
     <section class="panel appearance-theme-fields-panel">
       <div class="appearance-section-heading">
         <div>
-          <p class="eyebrow">Theme values</p>
           <h2>Presentation settings</h2>
           <p class="meta">Changes apply immediately to dynamic public routes after saving.</p>
         </div>
@@ -131,8 +130,7 @@ bms_admin_header('Theme Settings', [
         <?php endif; ?>
       </div>
       <div class="appearance-active-theme-copy">
-        <p class="eyebrow">Current design</p>
-        <h2><?= htmlspecialchars((string)($activeTheme['name'] ?? 'Midnight Ledger'), ENT_QUOTES, 'UTF-8') ?></h2>
+        <h2 class="heading-flush">Active theme: <?= htmlspecialchars((string)($activeTheme['name'] ?? 'Midnight Ledger'), ENT_QUOTES, 'UTF-8') ?></h2>
         <p class="meta"><?= htmlspecialchars((string)($activeTheme['description'] ?? 'A Bonumark Stream public theme.'), ENT_QUOTES, 'UTF-8') ?></p>
       </div>
       <dl class="appearance-theme-facts appearance-active-theme-facts">

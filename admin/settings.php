@@ -81,8 +81,7 @@ bms_admin_header('General settings');
 <div class="settings-general">
   <?php if ($httpsState === 'ready'): ?>
   <section class="panel settings-attention-panel is-warning settings-site-https" aria-labelledby="site-https-heading">
-    <p class="eyebrow">Site address</p>
-    <h2 id="site-https-heading">The site's address still says http.</h2>
+    <h2 id="site-https-heading" class="heading-flush">The site's address still says http.</h2>
     <p>This page is open over HTTPS, and the site's address is <strong><?= htmlspecialchars($baseUrl, ENT_QUOTES, 'UTF-8') ?></strong>. Links the site emails, such as password resets, already say https. Its public addresses say http until you change the address to <strong><?= htmlspecialchars($httpsUrl, ENT_QUOTES, 'UTF-8') ?></strong>.</p>
     <p>When you do:</p>
     <ul>
@@ -105,8 +104,7 @@ bms_admin_header('General settings');
   </section>
   <?php elseif ($httpsState !== ''): ?>
   <section class="panel settings-attention-panel is-warning settings-site-https" aria-labelledby="site-https-heading">
-    <p class="eyebrow">Site address</p>
-    <h2 id="site-https-heading">The site's address still says http.</h2>
+    <h2 id="site-https-heading" class="heading-flush">The site's address still says http.</h2>
     <p><?= htmlspecialchars(bms_site_https_notice(), ENT_QUOTES, 'UTF-8') ?></p>
   </section>
   <?php endif; ?>

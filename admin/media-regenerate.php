@@ -43,7 +43,6 @@ bms_admin_header('Optimize Images', [
 ]);
 ?>
 <section class="panel page-intro-panel">
-  <p class="eyebrow">Media tools</p>
   <h2>Optimize existing images.</h2>
   <p class="meta">Create or refresh verified image variants for existing uploads in small batches. Originals are preserved, and public pages only use generated files that exist and pass verification.</p>
 </section>

@@ -128,8 +128,7 @@ bms_admin_header('Registration', [
 <?php if ($registrationEnabled && $verify && !$mailReady): ?>
 <section class="panel admin-warning-panel registration-attention-panel">
   <div>
-    <p class="eyebrow">Needs attention</p>
-    <h2>Mail is not ready for verification.</h2>
+    <h2 class="heading-flush">Mail is not ready for verification.</h2>
     <p>Registration requires email verification, but Mail is disabled or missing a From address. Configure Mail before opening registration.</p>
   </div>
   <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('mail.php'), ENT_QUOTES, 'UTF-8') ?>">Open Mail Settings</a>
@@ -139,8 +138,7 @@ bms_admin_header('Registration', [
 <?php if ((int)($pendingCounts['pending_approval'] ?? 0) > 0 || (int)($pendingCounts['pending_verification'] ?? 0) > 0): ?>
 <section class="panel registration-attention-panel">
   <div>
-    <p class="eyebrow">Account queue</p>
-    <h2>New commenter accounts need attention.</h2>
+    <h2 class="heading-flush">New commenter accounts need attention.</h2>
     <p><?= (int)($pendingCounts['pending_verification'] ?? 0) ?> waiting for email verification and <?= (int)($pendingCounts['pending_approval'] ?? 0) ?> waiting for admin approval.</p>
   </div>
   <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('users.php?status=pending'), ENT_QUOTES, 'UTF-8') ?>">Review Pending Accounts</a>
@@ -150,10 +148,7 @@ bms_admin_header('Registration', [
 <div class="registration-workflow-grid">
   <section class="panel registration-settings-panel">
     <div class="registration-section-heading">
-      <div>
-        <p class="eyebrow">Registration rules</p>
-        <h2>Choose who can create an account.</h2>
-      </div>
+      <h2>Choose who can create an account.</h2>
     </div>
 
     <form method="post" class="registration-settings-form">
@@ -211,8 +206,7 @@ bms_admin_header('Registration', [
   </section>
 
   <details class="registration-public-panel"><summary>Current public account access</summary>
-    <p class="eyebrow">Public account page</p>
-    <h2>What visitors can do now</h2>
+    <h2 class="heading-flush">What visitors can do on the account page</h2>
     <dl class="registration-public-summary">
       <div><dt>Account creation</dt><dd><?= htmlspecialchars($modeLabel, ENT_QUOTES, 'UTF-8') ?></dd></div>
       <div><dt>New account type</dt><dd>Commenter</dd></div>
@@ -226,7 +220,6 @@ bms_admin_header('Registration', [
 <section class="panel registration-invites-panel">
   <div class="registration-section-heading registration-invites-heading">
     <div>
-      <p class="eyebrow">Invite access</p>
       <h2>Create and manage invite codes.</h2>
       <p class="meta">Codes are displayed only when created. Bonumark stores a protected hash, a short hint, usage limits, and expiration data.</p>
     </div>
