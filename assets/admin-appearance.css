@@ -61,8 +61,7 @@ body.bonumark-admin .appearance-theme-status {
 body.bonumark-admin .appearance-summary-grid span,
 body.bonumark-admin .appearance-theme-facts dt,
 body.bonumark-admin .appearance-detail-facts dt,
-body.bonumark-admin .appearance-favicon-current span,
-body.bonumark-admin .appearance-navigation-item-copy > span {
+body.bonumark-admin .appearance-favicon-current .appearance-favicon-fallback {
   color: var(--admin-muted);
   font-size: .75rem;
   font-weight: 800;

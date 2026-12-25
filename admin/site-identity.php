@@ -207,8 +207,7 @@ bms_admin_header('Site Identity', [
           <span class="appearance-favicon-fallback" aria-hidden="true">B</span>
         <?php endif; ?>
         <div>
-          <span>Current favicon</span>
-          <strong><?= htmlspecialchars((string)($currentFaviconMedia['original_filename'] ?? $currentFaviconMedia['filename'] ?? ($faviconReady ? 'Selected image' : 'Default Bonumark mark')), ENT_QUOTES, 'UTF-8') ?></strong>
+          <strong>Current favicon: <?= htmlspecialchars((string)($currentFaviconMedia['original_filename'] ?? $currentFaviconMedia['filename'] ?? ($faviconReady ? 'Selected image' : 'Default Bonumark mark')), ENT_QUOTES, 'UTF-8') ?></strong>
           <?php if (!empty($currentFavicon['width']) && !empty($currentFavicon['height'])): ?>
             <small><?= (int)$currentFavicon['width'] ?> × <?= (int)$currentFavicon['height'] ?><?= !empty($currentFavicon['is_square']) ? ' · square' : ' · not square' ?></small>
           <?php endif; ?>
@@ -260,8 +259,7 @@ bms_admin_header('Site Identity', [
           <img src="<?= htmlspecialchars((string)$currentShareImage['url'], ENT_QUOTES, 'UTF-8') ?>" alt="Current share image preview" width="160" height="84">
         <?php endif; ?>
         <div>
-          <span>Current share image</span>
-          <strong><?= htmlspecialchars((string)($currentShareImageMedia['original_filename'] ?? $currentShareImageMedia['filename'] ?? ($shareImageReady ? 'Selected image' : 'None')), ENT_QUOTES, 'UTF-8') ?></strong>
+          <strong>Current share image: <?= htmlspecialchars((string)($currentShareImageMedia['original_filename'] ?? $currentShareImageMedia['filename'] ?? ($shareImageReady ? 'Selected image' : 'None')), ENT_QUOTES, 'UTF-8') ?></strong>
           <?php if (!empty($currentShareImage['width']) && !empty($currentShareImage['height'])): ?>
             <small><?= (int)$currentShareImage['width'] ?> × <?= (int)$currentShareImage['height'] ?></small>
           <?php endif; ?>

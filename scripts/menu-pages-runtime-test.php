@@ -139,9 +139,9 @@ function mp_listed(string $site, array &$owner): array
     $text = static fn(string $markup): string => trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($markup), ENT_QUOTES, 'UTF-8')));
     $items = [];
     foreach ($matches[1] as $copy) {
-        preg_match('#^\s*<span>(.*?)</span>\s*<h3>(.*?)</h3>#s', $copy, $names);
+        preg_match('#^\s*<h3>(.*?)</h3>\s*<span class="meta">(.*?)</span>#s', $copy, $names);
         $note = preg_match('#<p class="meta appearance-navigation-hidden">(.*?)</p>#s', $copy, $found) === 1 ? $text($found[1]) : '';
-        $items[] = [$text($names[2] ?? ''), $text($names[1] ?? ''), $note];
+        $items[] = [$text($names[1] ?? ''), $text($names[2] ?? ''), $note];
     }
     return $items;
 }
