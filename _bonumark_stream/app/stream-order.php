@@ -151,15 +151,17 @@ function bms_stream_search_fold_sql(string $expression, string $collation): stri
 }
 
 /**
- * The public search condition: the text, lowercased, appears in the title,
- * slug, description, and body joined by spaces, lowercased, as the search
- * over loaded posts matched before Work 52. Both sides are lowercased by
- * the database, so a post always matches text copied from it.
+ * The public search condition: the text, lowercased, appears in the slug,
+ * description, and body joined by spaces, lowercased. Those are what a
+ * page shows: the address, the description and the text. The Internal
+ * title, which no page shows, is left out, and Admin -> Content's search
+ * still looks in it. Both sides are lowercased by the database, so a post
+ * always matches text copied from it.
  */
 function bms_stream_search_sql(string $alias): string
 {
     $collation = bms_stream_search_collation();
-    $haystack = 'CONCAT(' . $alias . ".title, ' ', " . $alias . ".slug, ' ', COALESCE(" . $alias . ".description, ''), ' ', COALESCE(" . $alias . ".content_body, ''))";
+    $haystack = 'CONCAT(' . $alias . ".slug, ' ', COALESCE(" . $alias . ".description, ''), ' ', COALESCE(" . $alias . ".content_body, ''))";
     return bms_stream_search_fold_sql($haystack, $collation) . ' COLLATE utf8mb4_bin'
         . " LIKE CONCAT('%', " . bms_stream_search_fold_sql(':bms_search', $collation) . ", '%') COLLATE utf8mb4_bin ESCAPE '!'";
 }
