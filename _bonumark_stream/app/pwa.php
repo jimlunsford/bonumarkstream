@@ -150,6 +150,46 @@ function bms_pwa_can_render_site_icon(array $source = []): bool
     return $gdReady || class_exists('Imagick');
 }
 
+/** The memory a request that makes an app icon holds beside the favicon it opens. */
+const BMS_PWA_ICON_MEMORY = 8388608;
+
+/** The most megapixels a favicon can have to be made into an app icon, or null when PHP sets no limit. */
+function bms_pwa_icon_megapixel_limit(): ?float
+{
+    $limit = bms_php_ini_bytes((string)ini_get('memory_limit'));
+    if ($limit === null || $limit <= 0) {
+        return null;
+    }
+    return floor(max(0, $limit - BMS_PWA_ICON_MEMORY) / bms_media_image_decode_bytes(1000, 100)) / 10;
+}
+
+/**
+ * Whether the favicon is too large for this server to make into an app icon.
+ * The icon address answers by it, and so does Admin -> Site Identity, so the
+ * two agree. A server without an image library hands the favicon itself to
+ * the browser, so no favicon is too large for it.
+ */
+function bms_pwa_favicon_too_large(array $source): bool
+{
+    if (!bms_pwa_can_render_site_icon($source)) {
+        return false;
+    }
+    $limit = bms_php_ini_bytes((string)ini_get('memory_limit'));
+    return $limit !== null && $limit > 0
+        && bms_media_image_decode_bytes((int)($source['width'] ?? 0), (int)($source['height'] ?? 0)) > $limit - BMS_PWA_ICON_MEMORY;
+}
+
+/** What Admin says of a favicon that is too large for an app icon, or ''. */
+function bms_pwa_favicon_too_large_message(): string
+{
+    $source = bms_pwa_icon_source();
+    if (!$source || !bms_pwa_favicon_too_large($source)) {
+        return '';
+    }
+    return 'This favicon is too large to be made into an app icon: ' . $source['width'] . ' × ' . $source['height'] . ' pixels, where this server can use at most '
+        . number_format((float)bms_pwa_icon_megapixel_limit(), 1) . ' megapixels. The installed app shows the Bonumark icon. Choose a smaller image.';
+}
+
 function bms_pwa_site_icon_version(array $source): string
 {
     $path = (string)($source['path'] ?? '');
@@ -346,23 +386,49 @@ function bms_pwa_output_fallback_icon(int $size): void
     http_response_code(404);
 }
 
+/** The site's own icon at $size, as a PNG, or null when it can't be made. */
+function bms_pwa_site_icon_png(int $size): ?string
+{
+    $source = bms_pwa_icon_source();
+    if (!$source || !bms_pwa_can_render_site_icon($source) || bms_pwa_favicon_too_large($source)) {
+        return null;
+    }
+    foreach (['bms_pwa_render_site_icon_with_gd', 'bms_pwa_render_site_icon_with_imagick'] as $render) {
+        ob_start();
+        $made = false;
+        try {
+            $made = $render($source, $size);
+        } finally {
+            $png = (string)ob_get_clean();
+        }
+        if ($made && $png !== '') {
+            return $png;
+        }
+    }
+    return null;
+}
+
+/**
+ * Send the app icon at $size. Browsers keep the site's own icon for a year
+ * under its address. The Bonumark icon, in the place of one that can't be
+ * made now, as while the database can't be read, is not kept, so the site's
+ * own takes its address as soon as it can be made.
+ */
 function bms_pwa_output_icon(int $size): void
 {
     $size = in_array($size, [180, 192, 512], true) ? $size : 192;
+    // Which icon it is decides the headers, so it is made first.
+    $icon = bms_pwa_site_icon_png($size);
     header('Content-Type: image/png');
     header('X-Content-Type-Options: nosniff');
-    header('Cache-Control: public, max-age=31536000, immutable');
-
-    $source = bms_pwa_icon_source();
-    if ($source && bms_pwa_can_render_site_icon($source)) {
-        if (bms_pwa_render_site_icon_with_gd($source, $size)) {
-            return;
-        }
-        if (bms_pwa_render_site_icon_with_imagick($source, $size)) {
-            return;
-        }
+    if ($icon !== null) {
+        header('Cache-Control: public, max-age=31536000, immutable');
+        echo $icon;
+        return;
     }
-
+    header('Cache-Control: no-store');
+    // With its own Expires, Apache's mod_expires leaves the answer alone.
+    header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
     bms_pwa_output_fallback_icon($size);
 }
 

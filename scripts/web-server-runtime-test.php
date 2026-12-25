@@ -1107,6 +1107,11 @@ function ws_check_site(array $site): void
     bts_check($profile['status'] === 200 && ws_canonical($profile['body']) === $url . '/profile/owner', "{$label}: Profile canonical is {$url}/profile/owner");
 
     ws_check_addresses($site, $label);
+    // With no favicon the app icon is the Bonumark one, which no cache keeps,
+    // also with Apache's mod_expires.
+    $none = [];
+    $icon = bts_http(ws_path($site, 'pwa-icon.php?size=192'), $none, null, WS_HTTP);
+    bts_check($icon['status'] === 200 && bts_header($icon, 'Cache-Control') === 'no-store', "{$label}: The app icon standing in for a favicon is not kept (" . bts_header($icon, 'Cache-Control') . ')');
     ws_check_sessions($site, $label);
     ws_check_system_check($site, $label);
     if ($site['server'] !== 'builtin') {

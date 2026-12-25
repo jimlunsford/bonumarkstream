@@ -3,6 +3,7 @@ require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/renderer.php';
 require_once __DIR__ . '/../_bonumark_stream/app/appearance.php';
 require_once __DIR__ . '/../_bonumark_stream/app/media.php';
+require_once __DIR__ . '/../_bonumark_stream/app/pwa.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('manage_appearance');
@@ -119,6 +120,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_set_setting('site_favicon_media_id', '0');
             bms_set_setting('site_favicon_path', '');
         }
+        if ($faviconMedia !== null && ($tooLarge = bms_pwa_favicon_too_large_message()) !== '') {
+            bms_flash($tooLarge, 'warning');
+        }
         if ($shareImageMedia !== null) {
             bms_site_identity_store_image_media('share_image', $shareImageMedia);
         } elseif ($shareImageAction === 'remove') {
@@ -150,6 +154,7 @@ $homepageEyebrowValue = bms_homepage_eyebrow();
 $siteFooterValue = bms_site_footer_text();
 $poweredByEnabled = bms_show_powered_by();
 $faviconReady = (string)($currentFavicon['url'] ?? '') !== '';
+$faviconTooLarge = bms_pwa_favicon_too_large_message();
 
 bms_admin_header('Site Identity', [
     ['label' => 'Themes', 'href' => bms_admin_url('theme.php'), 'style' => 'secondary'],
@@ -222,6 +227,7 @@ bms_admin_header('Site Identity', [
           <?php endif; ?>
         </div>
       </div>
+      <?php if ($faviconTooLarge !== ''): ?><div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p><?= htmlspecialchars($faviconTooLarge, ENT_QUOTES, 'UTF-8') ?></p></div></div></div><?php endif; ?>
 
       <div class="appearance-field-list appearance-favicon-controls">
         <div class="appearance-field-card">

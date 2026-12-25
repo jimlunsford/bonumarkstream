@@ -53,6 +53,11 @@
  * under a hash of the client's address made with the site's salt, never
  * under the address, and hits past their five minutes are removed.
  *
+ * The app icon's cache (Work 78): only the site's own icon is kept for a
+ * year. The Bonumark icon in its place, with no favicon, while the database
+ * can't be read, or for a favicon too large for the server's memory, is not
+ * kept, and Site Identity says when the favicon is too large.
+ *
  * App icons without an image library (Work 62C): on a server that has
  * neither GD nor Imagick, the manifest's app icon and the page's Apple touch
  * icon are the Site Identity favicon itself, at a versioned address, with
@@ -563,6 +568,67 @@ bts_section('App icons without an image library', static function () use ($sourc
     $touchIcons = array_map(static fn(string $tag): string => (string)(bts_attributes($tag)['href'] ?? ''), $touch[0]);
     bts_check(count($touchIcons) === 1 && preg_match('#^/media/site/identity\.jpg\?v=[0-9a-f]{16}$#D', $touchIcons[0]) === 1 && $touchIcons[0] === $src,
         'The page\'s Apple touch icon is the favicon too, at the same address (' . implode(', ', $touchIcons) . ')');
+});
+
+bts_section('The app icon kept for a year, and a favicon too large for one', static function () use ($source): void {
+    // PHP has 64 MB, so a favicon of 9 megapixels is too large to open.
+    $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1'], 'php_ini' => ['memory_limit=64M']]);
+    $root = bts_site($site)['root'];
+    $visitor = [];
+    $bonumark = static fn(int $size): string => (string)file_get_contents($root . '/assets/icons/bonumark-icon-' . $size . '.png');
+    $icon = static function (int $size = 192) use ($site, &$visitor): array {
+        return bts_request($site, '/pwa-icon.php?size=' . $size, $visitor);
+    };
+    $kept = static fn(array $answer): bool => bts_header($answer, 'Cache-Control') === 'public, max-age=31536000, immutable';
+    $notKept = static fn(array $answer): bool => bts_header($answer, 'Cache-Control') === 'no-store';
+
+    $none = $icon();
+    bts_check($none['status'] === 200 && $none['body'] === $bonumark(192) && $notKept($none), 'With no favicon, the address gives the Bonumark icon, not kept (' . bts_header($none, 'Cache-Control') . ')');
+
+    $owner = bts_login($site);
+    $page = static function () use ($site, &$owner): array {
+        return bts_request($site, '/admin/site-identity.php', $owner);
+    };
+    $upload = bts_temp_dir('icon-upload') . '/favicon.png';
+    $image = imagecreatetruecolor(256, 256);
+    imagefilledellipse($image, 128, 128, 200, 200, imagecolorallocate($image, 220, 60, 60));
+    imagepng($image, $upload);
+    $fields = bts_form_fields($page()['body'], 'name="favicon_action"');
+    $fields['favicon_action'] = 'upload';
+    $jar = $owner;
+    $saved = bts_request($site, '/admin/site-identity.php', $jar, $fields, ['files' => ['site_favicon_file' => ['favicon.png', 'image/png', (string)file_get_contents($upload)]]]);
+    bts_expect($saved['status'] === 302, 'The favicon is uploaded');
+    $after = $page()['body'];
+    bts_check(!str_contains($after, 'too large to be made into an app icon'), 'A favicon the server can use gets no warning');
+    $own = $icon();
+    bts_check($own['status'] === 200 && str_starts_with($own['body'], "\x89PNG") && $own['body'] !== $bonumark(192) && $kept($own), 'The site\'s own icon is kept for a year (' . bts_header($own, 'Cache-Control') . ')');
+
+    // While the database can't be read, the Bonumark icon stands in, not kept.
+    $config = $root . '/_bonumark_stream/config.php';
+    $saveConfig = (string)file_get_contents($config);
+    file_put_contents($config, str_replace("'password' => '", "'password' => 'not-it-", $saveConfig));
+    $down = $icon();
+    file_put_contents($config, $saveConfig);
+    bts_check($down['status'] === 200 && $down['body'] === $bonumark(192) && $notKept($down), 'While the database can\'t be read, the Bonumark icon goes out, not kept (' . bts_header($down, 'Cache-Control') . ')');
+
+    // The picked favicon becomes too large for the server's memory.
+    $path = (string)bts_run($site, "bts_out((string)bms_setting('site_favicon_path'));");
+    $large = imagecreatetruecolor(3000, 3000);
+    imagepng($large, $root . '/' . $path);
+    unset($large);
+    foreach ([180, 192, 512] as $size) {
+        $answer = $icon($size);
+        bts_check($answer['status'] === 200 && $answer['body'] === $bonumark($size === 512 ? 512 : 192) && $notKept($answer), 'A favicon too large to open gives the Bonumark icon at ' . $size . ', not kept (HTTP ' . $answer['status'] . ', ' . bts_header($answer, 'Cache-Control') . ')');
+    }
+    $after = $page()['body'];
+    bts_check(str_contains($after, 'This favicon is too large to be made into an app icon: 3000 × 3000 pixels'), 'Site Identity says so while the favicon stays picked');
+    $fields = bts_form_fields($after, 'name="favicon_action"');
+    $fields['favicon_action'] = 'select';
+    $fields['site_favicon_media_id'] = (string)bts_run($site, "bts_out((string)bms_setting('site_favicon_media_id'));");
+    $jar = $owner;
+    $saved = bts_request($site, '/admin/site-identity.php', $jar, $fields);
+    $flash = $saved['status'] === 302 ? bts_request($site, '/admin/site-identity.php', $jar)['body'] : '';
+    bts_check(substr_count($flash, 'This favicon is too large to be made into an app icon') === 2, 'Site Identity says so when it is picked');
 });
 
 /** Publish a Stream post with the composer, as the owner. */
