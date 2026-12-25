@@ -471,7 +471,7 @@ function bms_handle_stream_route(): void
     require_once __DIR__ . '/renderer.php';
 
     $pageNumber = bms_stream_route_page_number();
-    $rawSlug = trim((string)($_GET['slug'] ?? ''));
+    $rawSlug = trim(bms_request_text($_GET, 'slug'));
     $slug = $rawSlug !== '' ? bms_slugify($rawSlug) : '';
 
     // Archive pagination must win over slug handling so /stream/page/2/
@@ -511,12 +511,12 @@ function bms_handle_comments_route(): void
         bms_redirect(bms_url_path('install.php'));
     }
     bms_run_public_scheduled_posts_check('comments');
-    $slug = bms_slugify((string)($_POST['slug'] ?? $_GET['slug'] ?? ''));
+    $slug = bms_slugify(bms_request_text($_POST, 'slug', bms_request_text($_GET, 'slug')));
     $notice = '';
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
             bms_verify_csrf();
-            $comment = bms_create_comment($slug, (string)($_POST['body'] ?? ''));
+            $comment = bms_create_comment($slug, bms_request_text($_POST, 'body'));
             $notice = ((string)($comment['status'] ?? 'approved') === 'approved') ? 'Comment posted.' : 'Comment saved for review.';
         } catch (BmsCommentRateLimitException $e) {
             http_response_code(429);
@@ -643,7 +643,7 @@ function bms_handle_search_route(): void
 
     require_once __DIR__ . '/renderer.php';
     require_once __DIR__ . '/pages.php';
-    $query = trim((string)($_GET['q'] ?? $_GET['s'] ?? ''));
+    $query = trim(bms_request_text($_GET, 'q', bms_request_text($_GET, 's')));
     $retryAfter = $query !== '' ? bms_search_rate_limit_retry_after() : 0;
     if ($retryAfter > 0) {
         http_response_code(429);
@@ -711,7 +711,7 @@ function bms_dispatch_public_route(string $route): bool
         return true;
     }
     if ($route === 'feed') {
-        bms_handle_feed_route((string)($_GET['feed_type'] ?? 'root'));
+        bms_handle_feed_route(bms_request_text($_GET, 'feed_type', 'root'));
         return true;
     }
     if ($route === 'sitemap') {

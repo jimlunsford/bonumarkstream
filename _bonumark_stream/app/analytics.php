@@ -308,7 +308,7 @@ function bms_analytics_record_page_view(array $payload, string $userAgent = ''):
         return false;
     }
 
-    $path = bms_analytics_normalize_public_path((string)($payload['path'] ?? ''));
+    $path = bms_analytics_normalize_public_path(bms_request_text($payload, 'path'));
     if (!bms_analytics_path_is_eligible($path)) {
         return false;
     }
@@ -323,10 +323,10 @@ function bms_analytics_record_page_view(array $payload, string $userAgent = ''):
         return false;
     }
 
-    $referrer = bms_analytics_referrer_domain((string)($payload['referrer'] ?? ''));
-    $source = bms_analytics_sanitize_utm((string)($payload['utm_source'] ?? ''));
-    $medium = bms_analytics_sanitize_utm((string)($payload['utm_medium'] ?? ''));
-    $campaign = bms_analytics_sanitize_utm((string)($payload['utm_campaign'] ?? ''));
+    $referrer = bms_analytics_referrer_domain(bms_request_text($payload, 'referrer'));
+    $source = bms_analytics_sanitize_utm(bms_request_text($payload, 'utm_source'));
+    $medium = bms_analytics_sanitize_utm(bms_request_text($payload, 'utm_medium'));
+    $campaign = bms_analytics_sanitize_utm(bms_request_text($payload, 'utm_campaign'));
 
     $sql = 'INSERT INTO ' . bms_table('analytics_daily')
         . ' (report_date, page_path, content_type, content_slug, referrer_domain, device_category, browser_family, utm_source, utm_medium, utm_campaign, page_views, updated_at)'

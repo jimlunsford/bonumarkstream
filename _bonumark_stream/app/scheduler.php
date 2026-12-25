@@ -217,7 +217,7 @@ function bms_scheduled_tasks_extract_web_cron_key(): string
     if (preg_match('/^Bearer\\s+(.+)$/i', $authorization, $matches) === 1) {
         return trim((string)$matches[1]);
     }
-    return trim((string)($_GET['key'] ?? $_POST['key'] ?? ''));
+    return trim(bms_request_text($_GET, 'key', bms_request_text($_POST, 'key')));
 }
 
 /**

@@ -63,7 +63,7 @@ function bms_analytics_admin_list_rows(array $rows, callable $labelCallback, str
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
-    $action = (string)($_POST['analytics_action'] ?? '');
+    $action = bms_request_text($_POST, 'analytics_action');
 
     if ($action === 'save_settings') {
         $enabled = !empty($_POST['analytics_enabled']) ? '1' : '0';
@@ -81,7 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'clear_data') {
-        if (trim((string)($_POST['clear_confirmation'] ?? '')) !== 'CLEAR ANALYTICS DATA') {
+        if (trim(bms_request_text($_POST, 'clear_confirmation')) !== 'CLEAR ANALYTICS DATA') {
             bms_flash('Analytics data was not cleared. Type CLEAR ANALYTICS DATA to confirm.', 'error');
             bms_redirect(bms_admin_url('analytics.php'));
         }
@@ -91,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'export_csv') {
-        $range = (string)($_POST['range'] ?? '30d');
+        $range = bms_request_text($_POST, 'range', '30d');
         $csv = bms_analytics_export_csv($range);
         $dates = bms_analytics_range_dates($range);
         header('Content-Type: text/csv; charset=UTF-8');
@@ -102,7 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$range = (string)($_GET['range'] ?? '30d');
+$range = bms_request_text($_GET, 'range', '30d');
 $summary = bms_analytics_summary($range);
 $range = (string)$summary['dates']['key'];
 $enabled = bms_analytics_enabled();

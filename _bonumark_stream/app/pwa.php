@@ -491,9 +491,9 @@ function bms_share_target_limits(): array
 function bms_share_target_payload_from_array(array $source): array
 {
     $limits = bms_share_target_limits();
-    $title = bms_share_target_clean_text((string)($source['title'] ?? ''), $limits['title']);
-    $text = bms_share_target_clean_text((string)($source['text'] ?? ''), $limits['text']);
-    $url = bms_share_target_clean_url((string)($source['url'] ?? ''));
+    $title = bms_share_target_clean_text(bms_request_text($source, 'title'), $limits['title']);
+    $text = bms_share_target_clean_text(bms_request_text($source, 'text'), $limits['text']);
+    $url = bms_share_target_clean_url(bms_request_text($source, 'url'));
     return [
         'title' => $title,
         'text' => $text,

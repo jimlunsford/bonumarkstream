@@ -1,6 +1,6 @@
 <?php
 /**
- * Request fields read as text: HTTP regression test (Work 75).
+ * Request fields read as text: HTTP regression test (Works 75 and 78).
  *
  * The sign-in, account, registration, password reset and Admin account
  * pages read each form and address field only as text. A field sent as a
@@ -15,6 +15,11 @@
  * answer isn't an error 500, and the site's Content-Security-Policy is
  * sent. A password sent as a list on either sign-in form gives the usual
  * sign-in failure.
+ *
+ * The fields of the public pages, the share target, the analytics
+ * collector, the likes and their cookie, the web cron key, Following and
+ * Admin → Analytics answer the same way (Work 78): with no PHP message,
+ * and as without the field.
  *
  * BMS_REQUEST_FIELDS_TEST_SOURCE optionally selects the application tree
  * to test, for example a checkout of an earlier commit.
@@ -119,6 +124,32 @@ function rft_check_answer(array $answer, string $log, int $logBytes, string $exp
     if ($expect !== '') {
         bts_check(str_contains($answer['body'], $expect), 'The page says: ' . $expect);
     }
+}
+
+/**
+ * One answer to a request with a field sent as a list, beside the answer to
+ * the same request without that field: no PHP message, the same status, and,
+ * with $same, the same text of the page.
+ */
+function rft_as_without(string $label, array $listed, array $without, string $log, int $logBytes, ?callable $same = null): void
+{
+    clearstatcache();
+    $logged = is_file($log) ? (string)file_get_contents($log, false, null, $logBytes) : '';
+    $shown = preg_match(RFT_PHP_MESSAGE, $listed['body'], $match) === 1;
+    bts_check(!$shown, $label . ': no PHP message on the answer' . ($shown ? ' (' . $match[0] . ')' : ''));
+    $loggedMessage = preg_match('/PHP (Warning|Notice|Deprecated|Fatal error)[^\n]*/', $logged, $line) === 1;
+    bts_check(!$loggedMessage, $label . ': PHP logged no message' . ($loggedMessage ? ' (' . substr($line[0], 0, 160) . ')' : ''));
+    bts_check($listed['status'] === $without['status'], $label . ': the answer has the status it has without the field (HTTP ' . $listed['status'] . ', without it ' . $without['status'] . ')');
+    if ($same !== null) {
+        bts_check((bool)$same($listed, $without), $label . ': the page answers as it does without the field');
+    }
+}
+
+/** A page's text without what differs between two requests for it: tokens and times. */
+function rft_page_text(string $body): string
+{
+    $body = (string)preg_replace('/(name="(?:csrf_token|composer_request_key)"\s+value=")[^"]*/', '$1', $body);
+    return (string)preg_replace('#<lastBuildDate>[^<]*</lastBuildDate>#', '', $body);
 }
 
 bts_section('Under PHP-FPM behind Nginx, with display_errors locked on and output_buffering 0, request fields sent as lists read as empty fields', static function () use ($source, $isRoot): void {
@@ -295,6 +326,158 @@ bts_section('Under PHP-FPM behind Nginx, with display_errors locked on and outpu
                 // The next case still runs.
                 bts_check(false, 'The steps ran without error (' . bts_describe($e) . ')');
             }
+        }
+
+        fwrite(STDOUT, "\n== Public pages' fields\n");
+        $settings = bts_pdo()->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+        foreach (['comments_enabled' => '1', 'pwa_enabled' => '1', 'pwa_share_target_enabled' => '1', 'analytics_enabled' => '1', 'scheduled_tasks_web_cron_enabled' => '1', 'scheduled_tasks_web_cron_key_hash' => 'hmac-sha256:' . str_repeat('0', 64)] as $key => $value) {
+            $settings->execute([$key, $value]);
+        }
+        $insert = bts_pdo()->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, date_published, content_hash, created_at, updated_at, published_at) VALUES (1, ?, ?, 'published', ?, '', ?, '{}', ?, ?, ?, '2026-03-01', 'x', '2026-03-01 09:00:00', '2026-03-01 09:00:00', '2026-03-01 09:00:00')");
+        $insert->execute(['Fields note', 'fields-note', 'stream', 'A note with fields.', 'Stream', 'stream', 'content/published/fields-note.md']);
+        $insert->execute(['Fields page', 'fields-page', 'page', 'A page with fields.', 'Page', 'page', 'content/pages/published/fields-page.md']);
+        $samePage = static fn(array $listed, array $without): bool => rft_page_text($listed['body']) === rft_page_text($without['body']);
+        $fresh = static function () use ($prefix): void {
+            bts_pdo()->exec('DELETE FROM `' . $prefix . 'throttle_hits`');
+        };
+        $logAt = static function () use ($log): int {
+            clearstatcache();
+            return is_file($log) ? (int)filesize($log) : 0;
+        };
+        // [the request with the field as a list, the same without it].
+        foreach ([
+            ['__bonumark_route on Home', '/?__bonumark_route[]=x', '/'],
+            ['__bonumark_route on index.php', '/index.php?__bonumark_route[]=x', '/index.php'],
+            ['the Stream\'s slug', '/index.php?__bonumark_route=stream&slug[]=x', '/index.php?__bonumark_route=stream'],
+            ['a Page\'s slug', '/index.php?__bonumark_route=page&slug[]=x', '/index.php?__bonumark_route=page'],
+            ['the comments\' slug', '/comments.php?slug[]=x', '/comments.php'],
+            ['search\'s q', '/search.php?q[]=x', '/search.php'],
+            ['search\'s s', '/search.php?s[]=x', '/search.php'],
+            ['the feed\'s feed_type', '/index.php?__bonumark_route=feed&feed_type[]=x', '/index.php?__bonumark_route=feed'],
+        ] as [$label, $listed, $without]) {
+            $fresh();
+            $visitor = [];
+            $logBytes = $logAt();
+            $answer = bts_request($site, $listed, $visitor);
+            rft_as_without($label, $answer, bts_request($site, $without, $visitor), $log, $logBytes, $samePage);
+            bts_check(str_contains(bts_header($answer, 'Content-Security-Policy'), "script-src 'self'") || str_starts_with(bts_header($answer, 'Content-Type'), 'application/rss+xml'), $label . ': the site\'s Content-Security-Policy is sent');
+        }
+
+        // A comment, by a commenter.
+        // The cases above changed the commenter's password.
+        bts_pdo()->prepare('UPDATE `' . $prefix . 'users` SET password_hash = ? WHERE username = ?')->execute([password_hash(BTS_OWNER_PASSWORD, PASSWORD_DEFAULT), 'reader']);
+        $browser = rft_browser($site, 'reader');
+        $form = bts_form_fields(bts_request($site, '/comments.php?slug=fields-note', $browser)['body'], 'name="body"');
+        foreach (['body', 'slug'] as $field) {
+            $fresh();
+            $logBytes = $logAt();
+            $listed = bts_request($site, '/comments.php?slug=fields-note', $browser, array_merge($form, ['body' => 'A comment.', $field => ['x']]));
+            // A list is an empty field: the address's slug doesn't stand in for it.
+            $empty = array_merge($form, ['body' => 'A comment.', $field => '']);
+            $fresh();
+            rft_as_without('a comment\'s ' . $field, $listed, bts_request($site, '/comments.php?slug=fields-note', $browser, $empty), $log, $logBytes);
+        }
+        bts_check((int)bts_pdo()->query('SELECT COUNT(*) FROM `' . $prefix . 'comments` WHERE body = \'Array\'')->fetchColumn() === 0, 'No comment holds the word Array');
+
+        // A share from a phone, signed out and signed in.
+        foreach (['visitor', 'owner'] as $who) {
+            foreach (['title', 'text', 'url'] as $field) {
+                $browser = rft_browser($site, $who);
+                $share = ['title' => 'A title', 'text' => 'Some text', 'url' => 'https://example.test/a'];
+                $share[$field] = ['x'];
+                $without = $share;
+                unset($without[$field]);
+                $logBytes = $logAt();
+                $listed = bts_request($site, '/admin/share-target.php', $browser, $share);
+                rft_as_without('a share\'s ' . $field . ', by ' . ($who === 'visitor' ? 'a visitor' : 'the owner'), $listed, bts_request($site, '/admin/share-target.php', $browser, $without), $log, $logBytes);
+                bts_check(str_contains(bts_header($listed, 'Content-Security-Policy'), "script-src 'self'"), 'a share\'s ' . $field . ': the site\'s Content-Security-Policy is sent');
+            }
+        }
+        bts_check((int)bts_pdo()->query('SELECT COUNT(*) FROM `' . $prefix . 'pending_shares` WHERE title = \'Array\' OR body_text = \'Array\' OR url = \'Array\'')->fetchColumn() === 0, 'No share holds the word Array');
+
+        // The analytics collector's payload.
+        $collect = static function (array $payload) use ($site, $logAt): array {
+            $none = [];
+            $logBytes = $logAt();
+            return [bts_request($site, '/analytics.php', $none, null, ['body' => (string)json_encode($payload), 'user_agent' => 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0 Safari/537.36', 'headers' => ['Content-Type: application/json']]), $logBytes];
+        };
+        foreach (['path', 'referrer', 'utm_source', 'utm_medium', 'utm_campaign'] as $field) {
+            $fresh();
+            bts_pdo()->exec('DELETE FROM `' . $prefix . 'analytics_daily`');
+            $payload = ['path' => '/stream/fields-note/', 'referrer' => 'https://elsewhere.example/', 'utm_source' => 'a', 'utm_medium' => 'b', 'utm_campaign' => 'c'];
+            $payload[$field] = ['x'];
+            [$answer, $logBytes] = $collect($payload);
+            $rows = (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . $prefix . 'analytics_daily`')->fetchColumn();
+            $stored = bts_pdo()->query('SELECT * FROM `' . $prefix . 'analytics_daily`')->fetch(PDO::FETCH_ASSOC) ?: [];
+            unset($payload[$field]);
+            bts_pdo()->exec('DELETE FROM `' . $prefix . 'analytics_daily`');
+            $fresh();
+            [$without] = $collect($payload);
+            $plain = bts_pdo()->query('SELECT * FROM `' . $prefix . 'analytics_daily`')->fetch(PDO::FETCH_ASSOC) ?: [];
+            unset($stored['id'], $stored['updated_at'], $plain['id'], $plain['updated_at']);
+            rft_as_without('the collector\'s ' . $field, $answer, $without, $log, $logBytes);
+            bts_check($rows === ($field === 'path' ? 0 : 1) && $stored === $plain, 'the collector\'s ' . $field . ': the view is counted as it is without the field');
+        }
+
+        // Likes and their cookie.
+        $jar = [];
+        foreach ([['stream-like.php\'s slugs', '/stream-like.php?slugs[]=x', '/stream-like.php'], ['stream-like.php\'s slug', '/stream-like.php?slug[]=x', '/stream-like.php']] as [$label, $listed, $without]) {
+            $logBytes = $logAt();
+            rft_as_without($label, bts_request($site, $listed, $jar), bts_request($site, $without, $jar), $log, $logBytes, static fn(array $a, array $b): bool => $a['body'] === $b['body']);
+        }
+        $same = ['Origin: ' . bts_site($site)['origin']];
+        $logBytes = $logAt();
+        rft_as_without('a like\'s slug', bts_request($site, '/stream-like.php', $jar, ['slug' => ['x']], ['headers' => $same]), bts_request($site, '/stream-like.php', $jar, ['other' => 'x'], ['headers' => $same]), $log, $logBytes, static fn(array $a, array $b): bool => $a['body'] === $b['body']);
+        foreach (['slugs=fields-note' => null, '' => ['slug' => 'fields-note']] as $query => $post) {
+            $fresh();
+            $listed = ['bms_stream_like_key[]' => 'x'];
+            $without = [];
+            $logBytes = $logAt();
+            $options = $post === null ? [] : ['headers' => $same];
+            rft_as_without('the like cookie, ' . ($post === null ? 'asking' : 'liking'), bts_request($site, '/stream-like.php' . ($query === '' ? '' : '?' . $query), $listed, $post, $options),
+                bts_request($site, '/stream-like.php' . ($query === '' ? '' : '?' . $query), $without, $post, $options), $log, $logBytes);
+        }
+
+        // The web cron key.
+        foreach (['GET' => null, 'POST' => ['key' => ['x']]] as $method => $post) {
+            $fresh();
+            $none = [];
+            $logBytes = $logAt();
+            $listed = bts_request($site, '/index.php?__bonumark_route=web_cron' . ($post === null ? '&key[]=x' : ''), $none, $post);
+            rft_as_without('the web cron key, by ' . $method, $listed, bts_request($site, '/index.php?__bonumark_route=web_cron', $none, $post === null ? null : ['other' => 'x']), $log, $logBytes, static fn(array $a, array $b): bool => $a['body'] === $b['body']);
+        }
+
+        // Following, with ActivityPub on, by the owner.
+        $settings->execute(['activitypub_enabled', '1']);
+        $browser = rft_browser($site, 'owner');
+        $token = bts_token(bts_request($site, '/admin/user.php', $browser)['body']);
+        foreach (['/following/', '/following/conversation/'] as $page) {
+            $logBytes = $logAt();
+            rft_as_without('Following\'s object, ' . $page, bts_request($site, $page . '?object[]=x', $browser), bts_request($site, $page, $browser), $log, $logBytes);
+        }
+        foreach (['following_action', 'object_uri'] as $field) {
+            $fields = ['csrf_token' => $token, 'following_action' => 'like', 'object_uri' => 'https://elsewhere.example/notes/1'];
+            $without = $fields;
+            unset($without[$field]);
+            $fields[$field] = ['x'];
+            $logBytes = $logAt();
+            rft_as_without('Following\'s ' . $field, bts_request($site, '/following/', $browser, $fields), bts_request($site, '/following/', $browser, $without), $log, $logBytes, static fn(array $a, array $b): bool => $a['location'] === $b['location']);
+        }
+        $settings->execute(['activitypub_enabled', '0']);
+
+        // Admin → Analytics.
+        $browser = rft_browser($site, 'owner');
+        $token = bts_token(bts_request($site, '/admin/user.php', $browser)['body']);
+        $logBytes = $logAt();
+        rft_as_without('Admin → Analytics\' range', bts_request($site, '/admin/analytics.php?range[]=x', $browser), bts_request($site, '/admin/analytics.php', $browser), $log, $logBytes);
+        foreach ([['analytics_action', ['analytics_action' => 'save_settings']], ['clear_confirmation', ['analytics_action' => 'clear_data']], ['range', ['analytics_action' => 'export_csv']]] as [$field, $fields]) {
+            $fields += ['csrf_token' => $token];
+            $without = $fields;
+            unset($without[$field]);
+            $fields[$field] = ['x'];
+            $logBytes = $logAt();
+            rft_as_without('Admin → Analytics\' ' . $field, bts_request($site, '/admin/analytics.php', $browser, $fields), bts_request($site, '/admin/analytics.php', $browser, $without), $log, $logBytes,
+                $field === 'range' ? static fn(array $a, array $b): bool => $a['body'] === $b['body'] : null);
         }
 
         fwrite(STDOUT, "\n== The sign-in failure a password sent as a list gives is the usual one\n");

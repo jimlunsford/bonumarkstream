@@ -186,7 +186,7 @@ function bms_handle_page_route(): void
         bms_redirect(bms_url_path('install.php'));
     }
     bms_maybe_publish_due_scheduled_posts_for_public_request('page');
-    $slug = bms_slugify((string)($_GET['slug'] ?? ''));
+    $slug = bms_slugify(bms_request_text($_GET, 'slug'));
     $page = bms_find_published_page_by_slug($slug);
     if (!$page) {
         http_response_code(404);
