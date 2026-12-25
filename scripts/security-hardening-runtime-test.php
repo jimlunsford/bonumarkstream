@@ -154,44 +154,6 @@ function bms_security_runtime_find(string $directory, string $name): array
     return $found;
 }
 
-/**
- * The Type the sitemap stylesheet shows for $loc: the xsl:choose of its Type
- * column, each xsl:when test evaluated in order with XPath against a sitemap
- * entry for $loc, as an XSLT processor does.
- */
-function bms_security_runtime_sitemap_type(string $stylesheet, string $loc): string
-{
-    if (trim($stylesheet) === '') {
-        return '';
-    }
-    $xsl = new DOMDocument();
-    $previous = libxml_use_internal_errors(true);
-    $loaded = $xsl->loadXML($stylesheet, LIBXML_NONET);
-    libxml_clear_errors();
-    libxml_use_internal_errors($previous);
-    if ($loaded !== true || !$xsl->documentElement instanceof DOMElement) {
-        return '';
-    }
-    $xslPath = new DOMXPath($xsl);
-    $xslPath->registerNamespace('xsl', 'http://www.w3.org/1999/XSL/Transform');
-    $choose = $xslPath->query('//*[@data-label="Type"]//xsl:choose')->item(0);
-    $namespace = (string)$xsl->documentElement->lookupNamespaceURI('sitemap');
-    if (!$choose instanceof DOMElement || $namespace === '') {
-        return '';
-    }
-    $entry = new DOMDocument();
-    $entry->loadXML('<urlset xmlns="' . htmlspecialchars($namespace, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '"><url><loc>' . htmlspecialchars($loc, ENT_XML1, 'UTF-8') . '</loc></url></urlset>');
-    $entryPath = new DOMXPath($entry);
-    $entryPath->registerNamespace('sitemap', $namespace);
-    $url = $entryPath->query('/sitemap:urlset/sitemap:url')->item(0);
-    foreach ($xslPath->query('./xsl:when | ./xsl:otherwise', $choose) ?: [] as $branch) {
-        if ($branch instanceof DOMElement && ($branch->localName === 'otherwise' || $entryPath->evaluate('boolean(' . $branch->getAttribute('test') . ')', $url) === true)) {
-            return trim($branch->textContent);
-        }
-    }
-    return '';
-}
-
 // Two fake Sendmail programs: the one config.php names, and one an Admin
 // form submission might try to select. Each records its arguments and the
 // message it reads from standard input.
@@ -486,8 +448,7 @@ foreach (['Stream post' => '/index.php?__bonumark_route=stream&slug=escaping-fix
 }
 
 // Profiles in public: the Profile lookups and the sitemap read no account
-// email, the sitemap dates a Profile by its own last change, and the
-// sitemap stylesheet shows clean and profile.php Profile URLs as Profiles.
+// email, and the sitemap dates a Profile by its own last change.
 bts_section('Profiles in the sitemap and the public Profile lookups', static function () use ($site, $base, $pdo, $prefix, $ownerId, $insertSetting): void {
     $email = 'r-owner-' . bin2hex(random_bytes(5)) . '@example.test';
     $pdo->prepare("UPDATE `{$prefix}users` SET email = ?, updated_at = '2025-01-02 03:04:05' WHERE id = ?")->execute([$email, $ownerId]);
@@ -524,12 +485,6 @@ bts_section('Profiles in the sitemap and the public Profile lookups', static fun
     fwrite(STDOUT, '  The sitemap dates ' . $base . '/profile/owner ' . ($lastmod !== '' ? $lastmod : 'not at all') . "\n");
     bts_check($lastmod !== '' && strtotime($lastmod) === gmmktime(5, 6, 7, 3, 4, 2026), 'The sitemap dates a Profile by its own last change, not the account\'s');
 
-    $stylesheet = bts_request($site, '/sitemap.xsl', $guest);
-    $types = [];
-    foreach ([$base . '/profile/owner', $base . '/profile.php?id=' . $ownerId, $base . '/stream/escaping-fixture/', $base . '/'] as $loc) {
-        $types[] = bms_security_runtime_sitemap_type($stylesheet['body'], $loc);
-    }
-    bts_check_same($types, ['Profile', 'Profile', 'Post', 'Home'], 'The sitemap stylesheet\'s Type for a clean Profile URL, a profile.php URL, a post and Home');
 });
 
 // A theme without layouts gets core's legacy templates. Home lists the

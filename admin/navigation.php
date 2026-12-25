@@ -221,8 +221,8 @@ bms_admin_header('Navigation', [
           <header class="appearance-navigation-item-header">
             <span class="appearance-navigation-index"><?= $index + 1 ?></span>
             <div class="appearance-navigation-item-copy">
-              <span><?= htmlspecialchars($source !== 'page' ? 'Custom link' : ($hiddenNotes !== null && $hiddenNote === '' ? 'Published page' : 'Page'), ENT_QUOTES, 'UTF-8') ?></span>
               <h3><?= htmlspecialchars($label !== '' ? $label : 'Menu item', ENT_QUOTES, 'UTF-8') ?></h3>
+              <span class="meta"><?= htmlspecialchars($source !== 'page' ? 'Custom link' : ($hiddenNotes !== null && $hiddenNote === '' ? 'Published page' : 'Page'), ENT_QUOTES, 'UTF-8') ?></span>
               <code><?= htmlspecialchars($url !== '' ? $url : 'No URL set', ENT_QUOTES, 'UTF-8') ?></code>
               <?php if ($hiddenNote !== ''): ?><p class="meta appearance-navigation-hidden"><span class="status-pill warning">Not shown</span> <span><?= htmlspecialchars($hiddenNote, ENT_QUOTES, 'UTF-8') ?></span></p><?php endif; ?>
             </div>

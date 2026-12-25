@@ -2,8 +2,7 @@
 /**
  * Feeds, sitemap, and robots.txt: HTTP regression test (Work 51).
  *
- * The RSS feeds, the sitemap and its stylesheet, and robots.txt are the same
- * for every visitor, but every request for one started a PHP session: it set
+ * The RSS feeds, the sitemap, and robots.txt are the same for every visitor, but every request for one started a PHP session: it set
  * a session cookie, wrote a session file, and sent PHP's no-cache headers,
  * so neither browsers nor shared caches could keep them.
  *
@@ -16,6 +15,10 @@
  * visitor stays signed in, and the remembered login keeps its token. Signing
  * in, which starts a session, still sets a session cookie, so the cookie
  * checks can fail. The server log must show no PHP warning.
+ *
+ * Work 80: sitemap.xml names no stylesheet, and /sitemap.xsl answers 404.
+ * When a server rule of an earlier version still sends it to index.php as
+ * the stylesheet's route, it answers 404 with the not-found page.
  *
  * BMS_PROTOCOL_RESPONSES_TEST_SOURCE optionally selects the application tree
  * to test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -63,7 +66,8 @@ function protocol_cache_problem(array $response): string
 }
 
 bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): void {
-    $site = bts_site_start(['source' => $source]);
+    // OPcache off, so the router is read again after a rule is added to it.
+    $site = bts_site_start(['source' => $source, 'php_ini' => ['opcache.enable=0']]);
     bts_run($site, <<<'PHP'
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
         $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Protocol post', 'protocol-post', 'published', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/published/protocol-post.md', NULL, '2026-03-10', NULL, 'x', '2026-03-10 15:00:00', '2026-03-10 15:00:00', '2026-03-10 15:00:00')")
@@ -83,7 +87,7 @@ bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): 
     $log = bts_site($site)['root'] . '/http.log';
     clearstatcache();
     $logOffset = (int)@filesize($log);
-    $paths = ['/feed.xml', '/stream/feed.xml', '/sitemap.xml', '/sitemap.xsl', '/robots.txt'];
+    $paths = ['/feed.xml', '/stream/feed.xml', '/sitemap.xml', '/robots.txt'];
     foreach ($paths as $path) {
         $responses = [];
         $cookies = [];
@@ -116,6 +120,19 @@ bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): 
         $same = $responses['signed-in visitor']['body'] === $visitorResponse['body'] && $responses['remembered visitor']['body'] === $visitorResponse['body'];
         bts_check($same, "{$path} is the same for every visitor");
     }
+    $none = [];
+    $sitemap = bts_request($site, '/sitemap.xml', $none);
+    bts_check($sitemap['status'] === 200 && !str_contains($sitemap['body'], '<?xml-stylesheet'), '/sitemap.xml names no stylesheet');
+    $answer = bts_request($site, '/sitemap.xsl', $none);
+    bts_check($answer['status'] === 404, "/sitemap.xsl answers 404 (HTTP {$answer['status']})");
+    // An owner's own server file may keep the rule of an earlier version,
+    // which sends the address to index.php. The test server's router takes
+    // its rules from .htaccess.
+    $root = bts_site($site)['root'];
+    file_put_contents($root . '/.htaccess', "\n<IfModule mod_rewrite.c>\n  RewriteRule ^sitemap\\.xsl$ index.php?__bonumark_route=sitemap_xsl [L,QSA]\n</IfModule>\n", FILE_APPEND);
+    file_put_contents(bts_site($site)['router'], bts_router_source($root));
+    $answer = bts_request($site, '/sitemap.xsl', $none);
+    bts_check($answer['status'] === 404 && str_contains($answer['body'], '<h1>Page not found.</h1>'), "Under a server rule kept from an earlier version, /sitemap.xsl answers 404 with the not-found page (HTTP {$answer['status']})");
     clearstatcache();
     $logged = (string)@file_get_contents($log, false, null, $logOffset);
     preg_match_all('/^.*\b(?:Warning|Notice|Deprecated|Fatal error)\b.*$/mi', $logged, $warnings);

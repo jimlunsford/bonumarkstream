@@ -108,7 +108,7 @@ function bms_analytics_path_is_eligible(string $path): bool
 
     $blockedPrefixes = [
         '/admin', '/account', '/api', '/install.php', '/manifest.php', '/pwa-icon.php',
-        '/analytics.php', '/feed.xml', '/sitemap.xml', '/sitemap.xsl', '/robots.txt',
+        '/analytics.php', '/feed.xml', '/sitemap.xml', '/robots.txt',
         '/search', '/comments.php', '/profile.php', '/page.php', '/stream-like.php',
         '/sw.js', '/assets', '/media', '/_bonumark_stream', '/scripts',
     ];

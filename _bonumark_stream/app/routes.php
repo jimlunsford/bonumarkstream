@@ -613,16 +613,6 @@ function bms_handle_sitemap_route(): void
     echo $document['text'];
 }
 
-function bms_handle_sitemap_xsl_route(): void
-{
-    if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
-    }
-    header('Content-Type: text/xsl; charset=UTF-8');
-    bms_send_public_cache_headers();
-    echo bms_render_sitemap_xsl();
-}
-
 function bms_handle_robots_route(): void
 {
     if (!bms_is_installed()) {
@@ -716,10 +706,6 @@ function bms_dispatch_public_route(string $route): bool
     }
     if ($route === 'sitemap') {
         bms_handle_sitemap_route();
-        return true;
-    }
-    if ($route === 'sitemap_xsl') {
-        bms_handle_sitemap_xsl_route();
         return true;
     }
     if ($route === 'robots') {

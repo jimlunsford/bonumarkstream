@@ -207,89 +207,10 @@ function bms_sitemap_url_entries(?array $streamPosts = null, ?array $pages = nul
     return array_values($urls);
 }
 
-function bms_render_sitemap_xsl(): string
-{
-    $stylesheetHref = bms_xml_escape(bms_asset_url('assets/sitemap.css'));
-    // The site's icon, as every page names it, in XML syntax. A brace in an
-    // attribute of the XSL would start an expression, so each is doubled.
-    $iconTags = strtr(rtrim(bms_site_favicon_tags(true)), ['{' => '{{', '}' => '}}']);
-    $iconTags = $iconTags !== '' ? "\n        " . trim(str_replace("\n  ", "\n        ", $iconTags)) : '';
-    return <<<XSL
-<?xml version="1.0" encoding="UTF-8"?>
-<xsl:stylesheet version="1.0"
-    xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
-    xmlns:sitemap="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <xsl:output method="html" encoding="UTF-8" indent="yes"/>
-  <xsl:template match="/">
-    <html lang="en">
-      <head>
-        <meta charset="UTF-8"/>
-        <meta name="viewport" content="width=device-width, initial-scale=1"/>
-        <title>Bonumark Stream Sitemap</title>{$iconTags}
-        <link rel="stylesheet" href="{$stylesheetHref}"/>
-      </head>
-      <body>
-        <main class="bonumark-sitemap-shell">
-          <header class="bonumark-sitemap-hero">
-            <h1>XML Sitemap</h1>
-            <p class="bonumark-sitemap-lede">A live index of public URLs available for search engines and human review.</p>
-            <div class="bonumark-sitemap-stats" aria-label="Sitemap summary">
-              <span><strong><xsl:value-of select="count(sitemap:urlset/sitemap:url)"/></strong> indexed URLs</span>
-              <span>Generated from published public content</span>
-            </div>
-          </header>
-          <section class="bonumark-sitemap-card" aria-label="Sitemap URL list">
-            <div class="bonumark-sitemap-table-wrap">
-              <table class="bonumark-sitemap-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Type</th>
-                    <th scope="col">URL</th>
-                    <th scope="col">Last Modified</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <xsl:for-each select="sitemap:urlset/sitemap:url">
-                    <tr>
-                      <td data-label="Type">
-                        <span class="bonumark-sitemap-type">
-                          <xsl:choose>
-                            <xsl:when test="substring(sitemap:loc, string-length(sitemap:loc) - 7) = '/stream/'">Stream</xsl:when>
-                            <xsl:when test="contains(sitemap:loc, '/stream/')">Post</xsl:when>
-                            <xsl:when test="contains(sitemap:loc, '/pages/')">Page</xsl:when>
-                            <xsl:when test="contains(sitemap:loc, '/profile/') or contains(sitemap:loc, '/profile.php')">Profile</xsl:when>
-                            <xsl:otherwise>Home</xsl:otherwise>
-                          </xsl:choose>
-                        </span>
-                      </td>
-                      <td data-label="URL">
-                        <a href="{sitemap:loc}"><xsl:value-of select="sitemap:loc"/></a>
-                      </td>
-                      <td data-label="Last Modified">
-                        <span class="bonumark-sitemap-date"><xsl:value-of select="sitemap:lastmod"/></span>
-                      </td>
-                    </tr>
-                  </xsl:for-each>
-                </tbody>
-              </table>
-            </div>
-          </section>
-          <footer class="bonumark-sitemap-footer">
-            Sitemap styling is for browser review only. Crawlers read the XML source.
-          </footer>
-        </main>
-      </body>
-    </html>
-  </xsl:template>
-</xsl:stylesheet>
-XSL;
-}
-
 function bms_render_xml_sitemap(?array $streamPosts = null, ?array $pages = null): string
 {
     $entries = bms_sitemap_url_entries($streamPosts, $pages);
     $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
-        . '<?xml-stylesheet type="text/xsl" href="' . bms_xml_escape(bms_url_path('sitemap.xsl')) . '"?>' . "\n"
         . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
     foreach ($entries as $entry) {
         $xml .= '  <url>' . "\n"
@@ -548,7 +469,6 @@ function bms_sitemap_kept_name(): string
         (string)bms_setting(BMS_SITEMAP_EDITION_SETTING, ''),
         bms_version(),
         bms_site_url(''),
-        bms_url_path('sitemap.xsl'),
         bms_site_timezone_name(),
         bms_stream_published_at_utc_cutover(),
         (string)bms_setting_or_config('stream_index_policy'),
@@ -705,7 +625,6 @@ function bms_send_xml_sitemap(array $plan): void
         return;
     }
     echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
-        . '<?xml-stylesheet type="text/xsl" href="' . bms_xml_escape(bms_url_path('sitemap.xsl')) . '"?>' . "\n"
         . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
     $from = (int)$plan['from'];
     $to = $plan['to'] === null ? PHP_INT_MAX : (int)$plan['to'];
