@@ -98,6 +98,16 @@ bts_section('Public header post count', static function () use ($source): void {
         // Midnight Ledger's header layout leaves the count out; themes that
         // use the fixed header or the stream-count component show it.
         bts_check($count === $expected, 'The header counts every published Stream Post and no Page (' . var_export($count, true) . ')');
+
+        // The owner's reply to someone else's post (Work 78).
+        $counts = bts_run($site, <<<'PHP'
+            require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
+            $post = (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'measured-post'")->fetchColumn();
+            $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_reply_targets` (post_id, remote_object_id, remote_actor_id, actor_uri, in_reply_to_uri, created_at, updated_at) VALUES (?, 1, 1, 'https://remote.example/users/a', 'https://remote.example/notes/1', UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute([$post]);
+            require_once __DIR__ . '/_bonumark_stream/app/database.php';
+            bts_out(['header' => bms_stream_published_count(), 'home' => bms_stream_query_paged(['statuses' => ['published'], 'main_stream' => true], 10, 1)['total']]);
+            PHP);
+        bts_check($counts === ['header' => $expected - 1, 'home' => $expected - 1], 'Every page counts what Home counts, without the owner\'s replies to other people\'s posts (' . json_encode($counts) . ')');
         bts_site_stop($site);
     } finally {
         @unlink($hook);

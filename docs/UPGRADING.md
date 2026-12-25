@@ -48,6 +48,7 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **Shared text arrives as it was shared.** Sharing from a phone decoded HTML entities in the text, so `&lt;b&gt;` arrived as `<b>`. Nothing is decoded now. A shared web address with letters outside ASCII, which was left out, is kept as a browser writes it, such as `https://example.com/caf%C3%A9`; its host is written in punycode where PHP has the intl extension.
 - **Links in the tagline and the footer line keep their addresses.** An address in single quotes, or in none, was dropped and only the words saved. It is read as one in double quotes is now. Which addresses a link can have is unchanged.
 - **A new version's service worker stores its own files.** The browser could answer its install from files it had kept for the old release. The install now fetches them past the browser's cache.
+- **Every page shows the same post count.** Home and the Stream left the owner's replies to other people's posts out of the header's count, and every other page counted them. Every page shows Home's number now. A Profile's own count is unchanged.
 
 ## v0.8.11 development build
 

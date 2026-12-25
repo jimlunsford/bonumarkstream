@@ -1013,9 +1013,10 @@ function bms_navigation_prepare_page_item(array $page, string $label = ''): ?arr
 }
 
 /**
- * The number of published Stream Posts the public header shows. The database
- * counts them: loading every published post to count it made each permalink,
- * Page, and Profile read the whole archive.
+ * The number of published Stream Posts the public header shows, the same on
+ * every page: those Home lists, without the owner's replies to other people's
+ * posts. The database counts them: loading every published post to count it
+ * made each permalink, Page, and Profile read the whole archive.
  */
 function bms_stream_published_count(?int $knownCount = null): int
 {
@@ -1023,17 +1024,9 @@ function bms_stream_published_count(?int $knownCount = null): int
         return max(0, $knownCount);
     }
 
-    if (bms_database_content_enabled() && bms_database_content_columns_ready()) {
-        try {
-            $stmt = bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts') . " WHERE status = 'published' AND post_type = 'stream'");
-            return max(0, (int)$stmt->fetchColumn());
-        } catch (Throwable $e) {
-            bms_log_lookup_failure('bms_stream_published_count', $e);
-            return 0;
-        }
-    }
-
-    return 0;
+    // As Home counts them (bms_render_stream_index_from_database()).
+    require_once __DIR__ . '/database.php';
+    return bms_stream_query_count(['statuses' => ['published'], 'main_stream' => true]);
 }
 
 function bms_stream_count_label(int $count): string
