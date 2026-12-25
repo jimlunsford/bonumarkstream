@@ -51,7 +51,9 @@ function bmsSafeStaticAsset(url) {
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(BMS_CACHE_NAME).then((cache) => cache.addAll(
-      BMS_STATIC_ASSETS.map((path) => new URL(path, self.registration.scope).toString())
+      // Past the browser's cache, which may keep a file at this address for a
+      // year: a new version stores its own files.
+      BMS_STATIC_ASSETS.map((path) => new Request(new URL(path, self.registration.scope).toString(), {cache: 'reload'}))
     )).then(() => self.skipWaiting())
   );
 });

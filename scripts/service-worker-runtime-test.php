@@ -315,6 +315,25 @@ bts_section('Service worker', static function () use ($source, $report, $profile
     bts_check(($after['other'] ?? false) === true, "A cache that is not Bonumark's is kept");
 });
 
+bts_section('A new version of the worker stores its own files (Work 78)', static function () use ($source, $report, $browser): void {
+    if (!$browser) {
+        return; // the failed check above says why
+    }
+    // The shipped server rules let the browser keep a file at an address
+    // without a version for a year.
+    $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1']]);
+    $profile = sys_get_temp_dir() . '/bms-service-worker-reload-' . bin2hex(random_bytes(4));
+    try {
+        $reload = bsw_browser('reload', $site, $report, $profile);
+        $stored = (array)($reload['page']['stored'] ?? []);
+        ksort($stored);
+        $expected = array_fill_keys(['assets/pwa.js', 'assets/shared.js', 'assets/stream.js', 'assets/style.css'], '/* version 2 */');
+        bts_check($stored === $expected, 'The new worker stores the new files, not those the browser kept for the old one (' . bts_show($stored) . ')');
+    } finally {
+        bts_remove_tree($profile);
+    }
+});
+
 bts_section('The install checks and when Chrome fetches the app icon', static function () use ($source, $report, $browser): void {
     if (!$browser) {
         return; // the failed check above says why
