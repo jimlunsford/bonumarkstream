@@ -463,6 +463,18 @@ bts_section('A post published for the first time, and changed at the same moment
         bts_check_same([bts_row($site, 'posts', 'id = ?', [$id])['status'], aw_sent($site, $id), aw_queue($site, $id), $withheld($id)], ['published', ['Create'], ['Create The second bell.'], 0], 'Published, moved to Trash and restored, recorded as ' . implode(', ', $order) . ': the post\'s status, what was recorded, what the server is sent, and whether the post is marked as never sent');
     }
 
+    // An edit recorded while the post is in Trash, before the Publish.
+    $id = aw_post($site, $browsers[0], 'The third bell.', 'draft');
+    $publish = aw_hold($site, $turns, $browsers[0], $id, 'publish');
+    $edit = aw_hold($site, $turns, $browsers[1], $id, 'edit', 'The third bell rings.');
+    $trash = aw_hold($site, $turns, $browsers[2], $id, 'trash');
+    aw_release($turns, $edit);
+    $restore = aw_hold($site, $turns, $browsers[1], $id, 'restore');
+    foreach ([$trash, $restore, $publish] as $held) {
+        aw_release($turns, $held);
+    }
+    bts_check_same([aw_sent($site, $id), aw_queue($site, $id), $withheld($id)], [['Create'], ['Create The third bell rings.'], 0], 'Edited too, and the edit recorded while the post was in Trash: what was recorded, what the server is sent, and whether the post is marked as never sent');
+
     // One that followers never got, as when it was public before ActivityPub
     // recorded anything, stays theirs to be sent only as a new post.
     $id = aw_post($site, $browsers[0], 'The old bell.', 'draft');

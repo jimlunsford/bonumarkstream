@@ -483,13 +483,13 @@ function bms_activitypub_record_publication_transition(array $transition): void
  *   0031); or
  * - it is edited, unpublished, or deleted without ever having federated:
  *   followers never received it, so there is nothing to update or delete.
- *   It stays withheld when it is published again.
  *
- * A post that is published by the time such a change is recorded is not
- * marked: its Publish, stored at the same moment, can have yet to be
- * recorded, and sends the post as it is by then. Without one, the editor
- * still says that followers never got it
- * (bms_activitypub_post_federation_status()).
+ * Such a post is marked once it is moved to Drafts or Trash, so it stays
+ * withheld when it is published again. An edit doesn't mark it, nor does a
+ * withdrawal when the post is published again by the time it is recorded: a
+ * Publish stored at the same moment can have yet to be recorded, and sends
+ * the post as it is by then. Without one, the editor still says that
+ * followers never got the post (bms_activitypub_post_federation_status()).
  *
  * A Stream Post that has never federated and is not withheld, such as a new
  * draft, an imported draft, or a scheduled post, sends Create when it is
@@ -514,7 +514,9 @@ function bms_activitypub_transition_is_withheld(array $transition): bool
     if ((string)($transition['event_type'] ?? '') === 'published' || bms_activitypub_post_has_publication_history($postId)) {
         return false;
     }
-    bms_set_post_federation_withheld($postId, true, true);
+    if ((string)($transition['event_type'] ?? '') !== 'updated') {
+        bms_set_post_federation_withheld($postId, true, true);
+    }
     return true;
 }
 
