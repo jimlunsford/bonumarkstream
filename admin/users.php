@@ -136,7 +136,7 @@ bms_admin_header('Commenter accounts', [
           <div class="account-record-identity">
             <span class="account-record-avatar"><?= $avatarMarkup ?></span>
             <div class="account-record-name">
-              <a id="account_name_<?= $userId ?>" href="<?= htmlspecialchars($manageUrl, ENT_QUOTES, 'UTF-8') ?>"><strong><?= htmlspecialchars($displayName, ENT_QUOTES, 'UTF-8') ?></strong></a>
+              <a id="account_name_<?= $userId ?>" href="<?= htmlspecialchars($manageUrl, ENT_QUOTES, 'UTF-8') ?>"><strong><bdi><?= htmlspecialchars($displayName, ENT_QUOTES, 'UTF-8') ?></bdi></strong></a>
               <?php if ($username !== ''): ?><span>@<?= htmlspecialchars($username, ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
             </div>
           </div>

@@ -42,6 +42,7 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **Search looks in what a page shows.** Search now finds a Stream Post by its address, its description and its text, and no longer by its Internal title, which no page or feed shows. Admin → Content's search still finds titles.
 - **Analytics rows go when their period ends, and keep no time of day.** Rows older than the retention period went only as a view was recorded, so a shorter period, or analytics turned off, left them. Saving the period now removes them at once, and Scheduled Tasks removes them once a day, with analytics on or off. Each row's `updated_at` holds its day and no time; the first daily cleanup sets it on the rows already there, so there is no migration.
 - **Admin → Analytics' report cards line up.** The first card of the report started higher than the card beside it.
+- **Display names are shown as they read.** A name can no longer hold characters that turn the direction text runs in, or characters with no shape; they are taken out as it is saved. A name with nothing to see, such as one of only spaces or joiners, is refused as an empty name is. Joiners, variation selectors and flag tags stay, so names in every script and emoji are saved as typed. Names stored before stay as they are, and each place that shows a name keeps it apart from the text beside it.
 
 ## v0.8.11 development build
 
