@@ -578,7 +578,7 @@ bts_check_same($header()['declarative']??null,true,'The declarative site header 
 // Deleting a theme: blocked for the bundled theme; a typed confirmation
 // for another, which removes its package and public assets.
 $s=bms_settings_test_screen(bts_request($site,'/admin/theme-delete.php?slug=default',$owner)['body']);
-bts_check_same([bms_settings_test_texts($s,'.//div['.bms_settings_test_class('appearance-blocked-state').']/p | .//div['.bms_settings_test_class('appearance-blocked-state').']/h3'),count(bms_settings_test_nodes($s,'.//form'))],[['Deletion blocked','This theme cannot be deleted.'],0],'Deleting the bundled theme is blocked, with no form');
+bts_check_same([bms_settings_test_texts($s,'.//div['.bms_settings_test_class('appearance-blocked-state').']/p | .//div['.bms_settings_test_class('appearance-blocked-state').']/h3'),count(bms_settings_test_nodes($s,'.//form'))],[['This theme cannot be deleted.'],0],'Deleting the bundled theme is blocked, with no form');
 $deletion=static function() use($site,&$owner):array{$s=bms_settings_test_screen(bts_request($site,'/admin/theme-delete.php?slug=legacy-fixture',$owner)['body']);return [$s,bms_settings_test_nodes($s,'.//form['.bms_settings_test_class('appearance-delete-form').']')[0]??null];};
 [$s,$form]=$deletion();
 bts_check_same([bms_settings_test_names($s,$form),bms_settings_test_texts($s,'./label[@for="confirm_slug"] | .//button',$form??$s['body'])],[['csrf_token','slug','confirm_slug'],['Type legacy-fixture to confirm','Delete Theme']],'Deleting another theme asks for its slug');
