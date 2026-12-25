@@ -20,6 +20,10 @@
  * mail, each of which must also open; and the URLs the Remote API returns.
  * The feeds, the sitemap and its stylesheet, and robots.txt must set no
  * cookie and carry one five-minute expiry, which the web server leaves alone.
+ * Each of Home's addresses, with index.php or a query, shows Home, and an
+ * address the site doesn't have answers 404 with the not-found page, at the
+ * domain root and in /blog, and, on Apache and Nginx, in a folder with a
+ * space and behind a proxy that takes a path away.
  * It also checks the Remote API media endpoints: POST /api/v1/media with a
  * valid token uploads (Apache used to answer 301), /api/v1/media.php still
  * uploads, and /api/v1/media/import still reaches the API. With navigation
@@ -195,10 +199,10 @@ function ws_record(array $site, string $name, string $body): void
  * Install one disposable site and return how to reach it. The built-in
  * server serves it at once; ws_serve() starts Apache or Nginx for it.
  */
-function ws_install(string $server, string $layout): array
+function ws_install(string $server, string $layout, array $config = [], string $name = ''): array
 {
     global $source;
-    $id = $server . ($layout === '' ? '-root' : '-folder');
+    $id = $server . ($layout === '' ? '-root' : '-folder') . $name;
     // The web server's own files: its configuration, logs and captured mail.
     $directory = bts_temp_dir('web-server-' . $id);
     mkdir($directory . '/mail', 0777, true);
@@ -213,7 +217,7 @@ function ws_install(string $server, string $layout): array
         'address' => $address,
         'serve' => $server === 'builtin',
         'accounts' => ['reader' => 'commenter'],
-        'config' => [
+        'config' => $config + [
             'site_name' => 'Web Server Fixture', 'public_path' => '', 'mail_transport' => 'sendmail', 'mail_sendmail_path' => $sendmail,
             // The folder install sits behind the loopback address as a listed
             // proxy, and the root install lists none, so X-Forwarded-Proto is
@@ -367,7 +371,9 @@ function ws_apache_config(string $binary, array $site, string $socket): string
         . "LogFormat \"%h \\\"%r\\\" %>s %b\" common\nCustomLog {$directory}/apache-access.log common\nDirectoryIndex index.html\n"
         . "<Directory />\n  Options FollowSymLinks\n  AllowOverride None\n  Require all denied\n</Directory>\n"
         . "DocumentRoot \"{$site['docroot']}\"\n<Directory \"{$site['docroot']}\">\n  Options FollowSymLinks\n  AllowOverride All\n  Require all granted\n</Directory>\n"
-        . "<FilesMatch \"\\.php\$\">\n  SetHandler \"proxy:unix:{$socket}|fcgi://localhost\"\n</FilesMatch>\n";
+        . "<FilesMatch \"\\.php\$\">\n  SetHandler \"proxy:unix:{$socket}|fcgi://localhost\"\n</FilesMatch>\n"
+        // Apache passes PHP-FPM the script's path with a space as %20.
+        . (str_contains($site['layout'], ' ') ? "ProxyFCGISetEnvIf \"true\" SCRIPT_FILENAME \"%{unescape:%{reqenv:SCRIPT_FILENAME}}\"\n" : '');
 }
 
 /**
@@ -388,8 +394,16 @@ function ws_nginx_config(array $site, string $socket): string
         ['listen 127.0.0.1:' . $site['port'] . ';', 'server_name 127.0.0.1;', 'root ' . $site['docroot'] . ';', 'fastcgi_pass unix:' . $socket . ';', 'client_max_body_size 2m;'], $server);
     $layout = $site['layout'];
     if ($layout !== '') {
+        $server = str_replace('try_files $uri $uri/ /index.php?$query_string;', 'try_files $uri $uri/ ' . $layout . '/index.php?$query_string;', $server);
         $server = str_replace(['rewrite ^/', 'rewrite "^/', ' /index.php?', 'location / {', 'location ^~ /_bonumark_stream/', 'location ^~ /scripts/', 'location ~* ^/media/', 'location ~* ^/assets/themes/', 'location ~ ^/assets/themes/', 'location ~ ^/media/', 'location = /admin/import.php', 'error_page 413 /admin/import.php', 'location ~ ^/admin/_'],
             ['rewrite ^' . $layout . '/', 'rewrite "^' . $layout . '/', ' ' . $layout . '/index.php?', 'location ' . $layout . '/ {', 'location ^~ ' . $layout . '/_bonumark_stream/', 'location ^~ ' . $layout . '/scripts/', 'location ~* ^' . $layout . '/media/', 'location ~* ^' . $layout . '/assets/themes/', 'location ~ ^' . $layout . '/assets/themes/', 'location ~ ^' . $layout . '/media/', 'location = ' . $layout . '/admin/import.php', 'error_page 413 ' . $layout . '/admin/import.php', 'location ~ ^' . $layout . '/admin/_'], $server);
+    }
+    if (str_contains($layout, ' ')) {
+        // Nginx needs a path with a space in quotes.
+        $server = (string)preg_replace('#^(\s*rewrite\s+)"?(\^' . preg_quote($layout, '#') . '/.*?)"? +(' . preg_quote($layout, '#') . '/index\.php\S*) +last;#m', '$1"$2" "$3" last;', $server);
+        $server = (string)preg_replace('#^(\s*location\s+(?:\^~|~\*|~|=)?\s*)(\^?' . preg_quote($layout, '#') . '/.*?) *\{#m', '$1"$2" {', $server);
+        $server = str_replace(['try_files $uri $uri/ ' . $layout . '/index.php?$query_string;', 'error_page 413 ' . $layout . '/admin/import.php?upload=too-large;'],
+            ['try_files $uri $uri/ "' . $layout . '/index.php?$query_string";', 'error_page 413 "' . $layout . '/admin/import.php?upload=too-large";'], $server);
     }
     $directory = $site['directory'];
     foreach (['fastcgi_params', 'mime.types'] as $include) {
@@ -590,6 +604,109 @@ function ws_check_sessions(array $site, string $label): void
     $listed = $site['layout'] !== '';
     $secure = preg_match('/;\s*secure(?:;|$)/', $cookie) === 1;
     bts_check($signIn['status'] === 302 && $cookie !== '' && $secure === $listed, "{$label}: X-Forwarded-Proto: https from " . ($listed ? 'a listed proxy is honored: the session cookie is Secure' : 'an address that is not listed is ignored: the session cookie is not Secure') . ' (' . trim($cookie, '; ') . ')');
+}
+
+/**
+ * Home's addresses show Home, and an address the site doesn't have answers
+ * 404. $base is the site's address as a visitor writes it: behind a proxy
+ * that takes a path away, it is the proxy's, with that path.
+ */
+function ws_check_addresses(array $site, string $label, string $base = ''): void
+{
+    $base = $base !== '' ? $base : $site['url'];
+    $none = [];
+    $get = static function (string $relative) use ($site, $base, &$none): array {
+        if ($base === $site['url']) {
+            return bts_http(ws_path($site, $relative), $none, null, WS_HTTP);
+        }
+        return bts_http($base . '/' . $relative, $none, null, WS_HTTP);
+    };
+    $missing = static fn(array $response): bool => str_contains($response['body'], 'Page not found');
+
+    $wrong = [];
+    foreach (['', 'index.php', 'index.php?utm_source=x', '?utm_source=x', '?bms-shared=1', '?__bonumark_route=nope', 'index.php?__bonumark_route=nope'] as $relative) {
+        $response = $get($relative);
+        if ($response['status'] !== 200 || $missing($response) || ws_canonical($response['body']) !== rawurldecode($base) . '/') {
+            $wrong[] = '/' . $relative . ' (HTTP ' . $response['status'] . ', canonical ' . ws_canonical($response['body']) . ')';
+        }
+    }
+    foreach (['?stream_page=1', '?stream_page=2', 'index.php?stream_page=2'] as $relative) {
+        $response = $get($relative);
+        if ($response['status'] !== 200 || $missing($response)) {
+            $wrong[] = '/' . $relative . ' (HTTP ' . $response['status'] . ')';
+        }
+    }
+    // Home without its last slash: the server redirects to it, or it is Home.
+    // In front of a proxy's own path, that is the proxy's to answer.
+    $folder = (string)parse_url($base, PHP_URL_PATH);
+    if ($folder !== '' && $base === $site['url']) {
+        $response = bts_http($base, $none, null, WS_HTTP);
+        $redirected = in_array($response['status'], [301, 302], true) && str_ends_with((string)$response['location'], $folder . '/');
+        if (!$redirected && !($response['status'] === 200 && ws_canonical($response['body']) === rawurldecode($base) . '/')) {
+            $wrong[] = $folder . ' (HTTP ' . $response['status'] . ')';
+        }
+    }
+    bts_check($wrong === [], "{$label}: Each of Home's addresses shows Home" . ($wrong === [] ? '' : ' (not: ' . implode('; ', $wrong) . ')'));
+
+    // Apache hands Bonumark only the addresses that name index.php; its own
+    // 404 answers the rest.
+    $reaching = ['index.php/nope', 'index.php/nope/', 'index.php/a/b?utm_source=x', 'index.php/nope?stream_page=2'];
+    $others = ['nope', 'nope/', 'a/b/c/', 'nope/?utm_source=x', 'nope/?stream_page=2', 'nope/?__bonumark_route=nope', 'stream/url-fixture/extra'];
+    // PHP's built-in server answers a missing file name itself.
+    if ($site['server'] === 'nginx') {
+        $others[] = 'index.html';
+    }
+    if ($site['server'] !== 'apache') {
+        $reaching = array_merge($reaching, $others);
+        $others = [];
+    }
+    $wrong = [];
+    foreach ($reaching as $relative) {
+        $response = $get($relative);
+        if ($response['status'] !== 404 || !$missing($response) || !str_contains($response['body'], '<meta name="robots" content="noindex,nofollow">')) {
+            $wrong[] = '/' . $relative . ' (HTTP ' . $response['status'] . ')';
+        }
+    }
+    foreach ($others as $relative) {
+        $response = $get($relative);
+        if ($response['status'] !== 404) {
+            $wrong[] = '/' . $relative . ' (HTTP ' . $response['status'] . ')';
+        }
+    }
+    bts_check($wrong === [], "{$label}: An address the site doesn't have answers 404 with the not-found page, not for search engines" . ($wrong === [] ? '' : ' (not: ' . implode('; ', $wrong) . ')'));
+}
+
+/** A reverse proxy in front of $site, which takes /front/ off the path. */
+function ws_front_proxy(array $site, string $address): void
+{
+    global $isRoot;
+    $directory = bts_temp_dir('web-server-proxy-' . $site['server']);
+    $binary = (string)$GLOBALS['servers'][$site['server']];
+    $backend = 'http://127.0.0.1:' . $site['port'] . '/';
+    if ($site['server'] === 'apache') {
+        file_put_contents($directory . '/apache.conf', "ServerRoot \"{$directory}\"\nServerName 127.0.0.1\nListen {$address}\nPidFile {$directory}/apache.pid\nDefaultRuntimeDir {$directory}\nMutex file:{$directory} default\n"
+            . "ErrorLog {$directory}/apache-error.log\nLogLevel warn\n" . ws_apache_load($binary, ['mpm_event', 'unixd', 'authz_core', 'mime', 'proxy', 'proxy_http']) . ws_apache_user_and_types()
+            . "ProxyPreserveHost On\nProxyPass \"/front/\" \"{$backend}\"\n");
+        $command = [$binary, '-f', $directory . '/apache.conf', '-DFOREGROUND'];
+        $started = $directory . '/apache.conf';
+    } else {
+        $temp = '';
+        foreach (['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi'] as $kind) {
+            @mkdir($directory . '/nginx-' . $kind, 0777, true);
+            $temp .= "{$kind}_temp_path {$directory}/nginx-{$kind};\n";
+        }
+        file_put_contents($directory . '/nginx.conf', ($isRoot ? "user www-data;\n" : '') . "worker_processes 1;\ndaemon off;\npid {$directory}/nginx.pid;\nerror_log {$directory}/nginx-error.log warn;\n"
+            . "events { worker_connections 64; }\nhttp {\naccess_log off;\n{$temp}server {\n listen {$address};\n location /front/ {\n  proxy_pass {$backend};\n  proxy_set_header Host \$http_host;\n }\n}\n}\n");
+        $command = [$binary, '-e', $directory . '/nginx-startup.log', '-c', $directory . '/nginx.conf', '-p', $directory];
+        $started = $directory . '/nginx.conf';
+    }
+    if ($isRoot) {
+        ws_open_tree($directory);
+    }
+    bts_start($command, $directory . '/proxy.out', $directory, null, $started);
+    if (!bts_wait_for_address($address, 10.0)) {
+        throw new RuntimeException('The proxy in front of ' . $site['id'] . ' did not start: ' . trim((string)@file_get_contents($directory . '/proxy.out')));
+    }
 }
 
 /** A signed-in owner's cookies. */
@@ -989,6 +1106,7 @@ function ws_check_site(array $site): void
     $profile = $fetch('profile.html', 'profile/owner');
     bts_check($profile['status'] === 200 && ws_canonical($profile['body']) === $url . '/profile/owner', "{$label}: Profile canonical is {$url}/profile/owner");
 
+    ws_check_addresses($site, $label);
     ws_check_sessions($site, $label);
     ws_check_system_check($site, $label);
     if ($site['server'] !== 'builtin') {
@@ -1251,6 +1369,42 @@ try {
             } catch (Throwable $e) {
                 bts_check(false, $label . ' ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
             }
+        }
+    }
+    // Home's address in a folder with a space, and behind a proxy that takes
+    // a path away from the front of every address.
+    foreach (array_keys($servers) as $server) {
+        if ($server === 'builtin') {
+            continue;
+        }
+        fwrite(STDOUT, "\n== {$server} /my blog\n");
+        try {
+            $site = ws_install($server, '/my blog', [], '-space');
+            ws_serve($site, $fpm, $socket);
+            ws_check_addresses($site, $server . ' /my blog');
+        } catch (Throwable $e) {
+            bts_check(false, $server . ' /my blog ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
+        }
+        fwrite(STDOUT, "\n== {$server} behind a proxy\n");
+        try {
+            $front = bts_free_address();
+            $site = ws_install($server, '', ['base_url' => 'http://' . $front . '/front', 'base_path' => '/front'], '-proxied');
+            ws_serve($site, $fpm, $socket);
+            ws_front_proxy($site, $front);
+            ws_check_addresses($site, $server . ' behind a proxy', 'http://' . $front . '/front');
+            // The path as the site has it configured is Home too, when the
+            // proxy passes it through. Apache answers that address itself.
+            if ($server === 'nginx') {
+                $none = [];
+                $kept = [];
+                foreach (['/front/', '/front'] as $path) {
+                    $response = bts_http($site['url'] . $path, $none, null, WS_HTTP);
+                    $kept[$path] = $response['status'] === 200 && ws_canonical($response['body']) === 'http://' . $front . '/front/' ? 'Home' : 'HTTP ' . $response['status'];
+                }
+                bts_check(array_unique(array_values($kept)) === ['Home'], "{$server} behind a proxy: The configured folder is Home when the path reaches the site unchanged (" . implode(', ', array_map(static fn(string $path, string $answer): string => $path . ' ' . $answer, array_keys($kept), $kept)) . ')');
+            }
+        } catch (Throwable $e) {
+            bts_check(false, $server . ' behind a proxy ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
         }
     }
     if (isset($servers['builtin'])) {

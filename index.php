@@ -35,7 +35,7 @@ if ($route === 'web_cron') {
     bms_handle_web_cron_request();
 }
 
-if ($route === '' && isset($_GET['stream_page'])) {
+if ($route === '' && isset($_GET['stream_page']) && bms_request_is_home_path()) {
     // Load More uses this explicit query key so shared-hosting installs do not
     // need a separate endpoint or a successful clean URL rewrite to page the stream.
     $route = 'stream';
@@ -60,6 +60,15 @@ bms_answer_public_route($route !== '' ? $route : 'home', static function () use 
     // it does on every other public page.
     require_once __DIR__ . '/_bonumark_stream/app/registration.php';
     require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+
+    // With no route, or one the site doesn't know, only Home's own address
+    // shows Home. Any other address is one the site doesn't have, and gets
+    // the page a missing Page gets.
+    if (!bms_request_is_home_path()) {
+        http_response_code(404);
+        echo bms_render_public_not_found('page', 'Page not found.', 'The requested page could not be found.');
+        return;
+    }
 
     if (bms_homepage_mode() === 'stream') {
         $includeComposer = bms_is_logged_in()
