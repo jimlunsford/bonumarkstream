@@ -49,6 +49,7 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **Links in the tagline and the footer line keep their addresses.** An address in single quotes, or in none, was dropped and only the words saved. It is read as one in double quotes is now. Which addresses a link can have is unchanged.
 - **A new version's service worker stores its own files.** The browser could answer its install from files it had kept for the old release. The install now fetches them past the browser's cache.
 - **Every page shows the same post count.** Home and the Stream left the owner's replies to other people's posts out of the header's count, and every other page counted them. Every page shows Home's number now. A Profile's own count is unchanged.
+- **No label sits above a heading.** The small labels above headings are gone from the Admin, the editor's dialogs, Search, the account page, password recovery and the installer, with "Bonumark Stream" above "Administration" in the Admin's top bar and above "XML Sitemap" on the sitemap's page. Where a label said something its page did not, the heading says it now, and the installer's browser tab names the step and "Bonumark Stream install". Site Identity no longer has a Homepage label, which no page showed. A value your site already has stays in its database. A custom theme's `.eyebrow` rules no longer match anything on Search or the account page.
 
 ## v0.8.11 development build
 
