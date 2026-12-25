@@ -271,6 +271,7 @@ $forms = static function (string $site, string $slug): array {
         'the page route by index.php' => '/index.php?__bonumark_route=page&slug=' . $slug,
         'the page route in a full address' => $base . '/?__bonumark_route=page&slug=' . $slug,
         'the page route over another address' => '/stream/' . $slug . '/?__bonumark_route=page',
+        'the page route in capitals, with a space after it' => '/?__bonumark_route=Page%20&slug=' . $slug,
     ];
 };
 /** The address a browser asks the server for when a visitor follows $href, or '' when it isn't on $site. */
