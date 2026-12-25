@@ -131,8 +131,12 @@ function import_steps_confirm(string $site, array &$cookies, array $options, int
     throw new RuntimeException('The import did not finish within ' . $limit . ' steps.');
 }
 
-/** Send a confirmation and stop its process part way through, as a host's time limit or a crash would; then restart the server. */
-function import_steps_kill_during(string $site, array $cookies, array $form, float $after): void
+/**
+ * Send a confirmation and stop its process part way through, once $items
+ * items are in, as a host's time limit or a crash would; then restart the
+ * server. Returns whether it was still running when it was stopped.
+ */
+function import_steps_kill_during(string $site, array $cookies, array $form, int $items): bool
 {
     $address = bts_site($site)['address'];
     $socket = stream_socket_client('tcp://' . $address, $error, $message, 5);
@@ -149,7 +153,13 @@ function import_steps_kill_during(string $site, array $cookies, array $form, flo
     for ($wait = 0; $wait < 200 && !is_file($pidFile); $wait++) {
         usleep(10000);
     }
-    usleep((int)($after * 1000000));
+    // The count is asked for every few milliseconds, so the process stops
+    // soon after, however fast the machine is.
+    do {
+        $enough = import_steps_count($site) >= $items;
+        [$read, $none] = [[$socket], null];
+        $answered = (int)stream_select($read, $none, $none, 0, $enough ? 0 : 5000) > 0;
+    } while (!$enough && !$answered);
     $pid = (int)@file_get_contents($pidFile);
     if ($pid > 1) {
         posix_kill($pid, 9);
@@ -158,6 +168,7 @@ function import_steps_kill_during(string $site, array $cookies, array $form, flo
     stream_get_contents($socket);
     fclose($socket);
     bts_site_restart($site);
+    return $enough && !$answered && $pid > 1;
 }
 
 /** Change the session behind $cookies with PHP code that sees $_SESSION and $arguments. */
@@ -357,14 +368,13 @@ bts_section('Requests stopped part way, and retries with Rename duplicate slugs'
     }
     import_steps_preview($site, $cookies, 'resumed.json', (string)json_encode($items));
     $kills = 0;
-    foreach ([0.4, 1.3, 2.2, 3.1] as $after) {
+    foreach ([150, 300, 450, 600] as $enough) {
         $page = bts_request($site, '/admin/import.php', $cookies);
         $fields = array_merge(bts_form_fields($page['body'], 'name="preview_token"'), ['target_status' => 'published', 'duplicate_policy' => 'rename', 'range_start' => '1', 'batch_size' => '0']);
-        import_steps_kill_during($site, $cookies, $fields, $after);
-        $kills++;
+        $kills += import_steps_kill_during($site, $cookies, $fields, $enough) ? 1 : 0;
     }
     $partial = import_steps_count($site);
-    bts_check($kills === 4 && $partial > 0 && $partial < $count, 'Four confirmations are stopped part way, each restarted from item 1 with Rename duplicate slugs; ' . $partial . ' items are in so far');
+    bts_check($kills === 4 && $partial >= 600 && $partial < $count, 'Four confirmations are stopped part way, each restarted from item 1 with Rename duplicate slugs; ' . $partial . ' items are in so far');
     $result = import_steps_confirm($site, $cookies, ['target_status' => 'published', 'duplicate_policy' => 'rename', 'range_start' => '1']);
     $total = import_steps_count($site);
     $distinct = (int)bts_pdo()->query('SELECT COUNT(DISTINCT title) FROM `' . $prefix . "posts`")->fetchColumn();

@@ -1409,11 +1409,19 @@ function renderer_editor_spaces(string $editor, array $inputs, array $images): a
             'mdRenderMarkdown, code, a link, and an image': (spaces) => md.mdRenderMarkdown('a `x' + spaces + 'y` [b](<c' + spaces + 'd>) ![e](/f' + spaces + 'g.jpg) h'),
             'mdRenderMarkdown, a table': (spaces) => md.mdRenderMarkdown('| a |\n' + spaces + 'x'),
         };
+        // Four times the spaces may take four times as long, and more for
+        // what else the run took, but not sixteen times, as before.
+        const within = (small, large) => small < 100 && large !== null && large < 8 * small + 25;
         const times = {};
         Object.keys(runs).forEach((name) => {
-            const small = time(() => runs[name](' '.repeat(40000)));
-            // A pattern that took too long here is not run on four times as much.
-            times[name] = [small, small < 100 ? time(() => runs[name](' '.repeat(160000))) : null];
+            // A machine busy with something else can slow one measurement, so
+            // one over the limit is taken again, up to three times in all.
+            for (let tries = 0; tries < 3 && !(times[name] || [])[2]; tries++) {
+                const small = time(() => runs[name](' '.repeat(40000)));
+                // A pattern that took too long here is not run on four times as much.
+                const large = small < 100 ? time(() => runs[name](' '.repeat(160000))) : null;
+                times[name] = [small, large, within(small, large)];
+            }
         });
         process.stdout.write(JSON.stringify({same, images, times}));
         JS;
@@ -1465,10 +1473,8 @@ foreach ($spaceRun['same'] ?? [] as $name => $differences) {
         . ($differences === [] ? '' : '; not for ' . implode(', ', array_map(static fn($value): string => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $differences))));
 }
 renderer_check((int)($spaceRun['images'] ?? 0) > 1500, 'The generated texts hold images: ' . (int)($spaceRun['images'] ?? 0));
-foreach ($spaceRun['times'] ?? [] as $name => [$small, $large]) {
-    // Four times the spaces may take four times as long, and more for
-    // what else the run took, but not sixteen times, as before.
-    renderer_check($small < 100 && $large !== null && $large < 8 * $small + 25, $name . ' reads 40,000 spaces in ' . number_format((float)$small, 2) . ' ms and 160,000 in ' . ($large === null ? 'too long to try' : number_format((float)$large, 2) . ' ms'));
+foreach ($spaceRun['times'] ?? [] as $name => [$small, $large, $within]) {
+    renderer_check($within === true, $name . ' reads 40,000 spaces in ' . number_format((float)$small, 2) . ' ms and 160,000 in ' . ($large === null ? 'too long to try' : number_format((float)$large, 2) . ' ms'));
 }
 
 /**
