@@ -461,23 +461,22 @@ function bms_stream_values_made_again(array $stored, array $fields, string $body
 }
 
 /**
- * What the site made the Stream Post $page's address from: 'text' for its
- * text, its media or its place, 'place' for its place shown another way,
- * 'title' for its title, or '' when the address is not one the site makes
- * from the post as it is stored.
+ * The addresses the site makes from the Stream Post $page as it is stored,
+ * each without the number it gets when others have it, with what it is made
+ * from: 'text' for the post's text, its media or its place, 'place' for its
+ * place shown another way, 'title' for its title.
+ *
+ * @return list<array{base:string,from:string}>
  */
-function bms_stream_slug_made_from(array $page): string
+function bms_stream_slugs_from_post(array $page): array
 {
-    $slug = bms_slugify((string)($page['slug'] ?? ''));
-    $postId = (int)($page['post_id'] ?? 0);
     $sources = bms_stream_made_sources($page, (string)($page['body'] ?? ''));
     $media = bms_stream_media_context_from_path($sources['media']);
+    $slugs = [];
     foreach ($sources['texts'] as $number => $text) {
         $make = static fn(): string => bms_slugify(bms_stream_slug_base($text, '', $media));
         foreach (array_unique([$make(), bms_stream_text_made_before_65d($make)]) as $base) {
-            if (bms_stream_slug_is_made_of($slug, $base)) {
-                return $number === 0 ? 'text' : 'place';
-            }
+            $slugs[] = ['base' => $base, 'from' => $number === 0 ? 'text' : 'place'];
         }
     }
     $title = trim((string)($page['title'] ?? ''));
@@ -485,12 +484,52 @@ function bms_stream_slug_made_from(array $page): string
         // The second is the editor's: it fills Slug in from the title as it
         // is typed while the post has no address of its own yet.
         foreach (array_unique([bms_slugify(bms_stream_slug_base($sources['texts'][0], '', $media, $title)), bms_slug_typed_from_title($title)]) as $base) {
-            if ($base !== '' && bms_stream_slug_is_made_of($slug, $base, $postId)) {
-                return 'title';
+            if ($base !== '') {
+                $slugs[] = ['base' => $base, 'from' => 'title'];
             }
         }
     }
+    return $slugs;
+}
+
+/**
+ * What the site made the Stream Post $page's address from
+ * (bms_stream_slugs_from_post()), or '' when the address is not one the site
+ * makes from the post as it is stored.
+ */
+function bms_stream_slug_made_from(array $page): string
+{
+    $slug = bms_slugify((string)($page['slug'] ?? ''));
+    $postId = (int)($page['post_id'] ?? 0);
+    foreach (bms_stream_slugs_from_post($page) as ['base' => $base, 'from' => $from]) {
+        if (bms_stream_slug_is_made_of($slug, $base, $from === 'title' ? $postId : null)) {
+            return $from;
+        }
+    }
     return '';
+}
+
+/**
+ * What to number when the slug $slug of the Page or Stream Post $page is
+ * taken: $slug itself, or, when it is one of the site's with a number
+ * already, as in hello-2, that slug without it. So another gets hello-3 and
+ * not hello-2-2, which nothing would know as the site's.
+ */
+function bms_slug_to_number(array $page, string $slug): string
+{
+    $page['slug'] = $slug;
+    $isPage = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page';
+    if (($isPage ? bms_page_slug_made_from($page) : bms_stream_slug_made_from($page)) === '') {
+        return $slug;
+    }
+    if (bms_slug_without_revision_mark($slug) !== $slug) {
+        return (string)preg_replace('/(-revision-\d{8}-\d{6})-\d+$/D', '$1', $slug);
+    }
+    $bases = $isPage ? array_values(bms_page_slugs_from_title((string)($page['title'] ?? ''))) : array_column(bms_stream_slugs_from_post($page), 'base');
+    if (in_array($slug, $bases, true) || preg_match('/^(.+)-[0-9]+$/D', $slug, $match) !== 1) {
+        return $slug;
+    }
+    return in_array($match[1], $bases, true) ? $match[1] : $slug;
 }
 
 /**

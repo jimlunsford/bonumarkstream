@@ -484,7 +484,10 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             return ['status' => 'skipped', 'post_id' => 0, 'message' => 'Skipped: a post with the slug ' . $slug . ' already exists.'];
         }
         if (!$reserved) {
-            $slug = $contentType === 'page' ? bms_page_unique_slug($slug) : bms_stream_unique_slug($slug);
+            // A draft's address follows its text or title, so the site has to
+            // know the number it gives here as its own.
+            $toNumber = $status === 'published' ? $slug : bms_slug_to_number(bms_import_item_page($item), $slug);
+            $slug = $contentType === 'page' ? bms_page_unique_slug($toNumber) : bms_stream_unique_slug($toNumber);
             if (strlen($slug) > 190) {
                 throw new RuntimeException('Renaming its duplicate slug would make the slug longer than the 190 characters Bonumark Stream stores.');
             }

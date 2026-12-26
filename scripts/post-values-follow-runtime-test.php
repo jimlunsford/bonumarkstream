@@ -31,7 +31,8 @@
  *   value does: one the owner made of it is the owner's. A draft made from a
  *   revision of such a post has them as a save makes them now.
  * - They follow the text that Recovery puts back too, and an imported draft
- *   follows as one written here.
+ *   follows as one written here: the number an import gives an address that
+ *   is taken is the site's.
  * - The composer, the full editor and Quick Edit say under the Internal title
  *   that the address is made from it while Slug is blank, and it is.
  * - No post gets /stream/page/ or /stream/stream/, the archive's addresses:
@@ -637,6 +638,33 @@ bts_section('An imported draft follows its text and its title too', static funct
     bts_expect($id > 0, 'A draft from a Markdown file of v0.8.5');
     pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of autumn.']);
     bts_check_same([pv_post($site, $id)['seo_title'], pv_post($site, $id)['description']], ['Thinking of autumn', 'Thinking of autumn.'], 'With another text, its search title and description');
+
+    // Two drafts with the same words, imported three times over: the number
+    // each new one gets is the site's.
+    $twins = [];
+    foreach (['' => 'one', '-2' => 'two'] as $number => $which) {
+        $twins['posts/drafts/quit-kowalskifirm' . $number . '.md'] = [['title' => 'Quit Kowalskifirm', 'slug' => 'quit-kowalskifirm' . $number, 'seo_title' => '', 'description' => ''], 'Quit Kowalskifirm.'];
+        $twins['pages/drafts/about-kowalskifirm' . $number . '.md'] = [['title' => 'About Kowalskifirm', 'slug' => 'about-kowalskifirm' . $number, 'description' => ''], 'A Page, number ' . $which . '.'];
+        $twins['pages/drafts/plan-2027' . $number . '.md'] = [['title' => 'Plan', 'slug' => 'plan-2027' . $number, 'description' => ''], 'A Page with a year, number ' . $which . '.'];
+    }
+    $zip = pv_export(2, $twins);
+    $made = [];
+    for ($time = 1; $time <= 3; $time++) {
+        $made[$time] = pv_import($site, $owner, 'full-export.zip', $zip, ['duplicate_policy' => 'rename']);
+    }
+    $slugs = array_map(static fn(array $ids): array => array_keys($ids), $made);
+    array_walk($slugs, static function (array &$list): void { sort($list); });
+    bts_check_same($slugs, [
+        1 => ['about-kowalskifirm', 'about-kowalskifirm-2', 'plan-2027', 'plan-2027-2', 'quit-kowalskifirm', 'quit-kowalskifirm-2'],
+        2 => ['about-kowalskifirm-3', 'about-kowalskifirm-4', 'plan-2027-2-2', 'plan-2027-3', 'quit-kowalskifirm-3', 'quit-kowalskifirm-4'],
+        3 => ['about-kowalskifirm-5', 'about-kowalskifirm-6', 'plan-2027-2-3', 'plan-2027-4', 'quit-kowalskifirm-5', 'quit-kowalskifirm-6'],
+    ], 'Two drafts, imported three times, get the next number each time');
+    foreach (['about-kowalskifirm-6' => ['page-edit', 'page_title', 'name="page_title"'], 'quit-kowalskifirm-6' => ['edit', 'stream_title', 'name="stream_title"']] as $slug => [$screen, $field, $marker]) {
+        $id = (int)($made[3][$slug] ?? 0);
+        $form = bts_form_fields(bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner)['body'], $marker);
+        bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner, array_merge($form, ['body_markdown' => 'New words for ' . $screen . '.', $field => 'New words for ' . $screen]));
+        bts_check_same(pv_post($site, $id)['slug'], 'new-words-for-' . $screen, 'The address of /' . $slug . '/, once its title and text have changed,');
+    }
 });
 
 bts_section('Under the Internal title, the help says what a blank Slug does', static function () use ($site, &$owner): void {
