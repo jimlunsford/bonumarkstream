@@ -644,6 +644,35 @@ bts_section('A notice waits for a page that can be shown', static function () us
     $id = (int)bts_row($site, 'posts', "slug = 'harbor-3'")['id'];
     bts_request($site, '/admin/pin.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/content.php', $owner)['body']), 'post_id' => (string)$id, 'action' => 'pin', 'return_to' => '/stream/harbor-3/']);
     $waits('because the likes can\'t be read', '/stream/harbor-3/', 'inned', static fn(callable $open) => pu_without($site, 'stream_likes', $open));
+    // So does text shared from a phone, which the composer takes while Home
+    // is still being made.
+    bts_run($site, "bms_set_setting('pwa_enabled', '1');\nbms_set_setting('pwa_share_target_enabled', '1');\nbts_out(true);");
+    $share = static function (bool $signedOut, string $words) use ($site, &$owner): void {
+        $form = ['title' => '', 'text' => $words, 'url' => ''];
+        if (!$signedOut) {
+            bts_request($site, '/admin/share-target.php', $owner, $form);
+            return;
+        }
+        $phone = [];
+        $login = bts_request($site, '/admin/share-target.php', $phone, $form)['location'];
+        parse_str((string)parse_url($login, PHP_URL_QUERY), $query);
+        $signedIn = bts_sign_in($site, 'owner', BTS_OWNER_PASSWORD, ['path' => '/admin/login.php?return_to=' . rawurlencode((string)($query['return_to'] ?? ''))]);
+        $owner = $signedIn['cookies'];
+        bts_request($site, $signedIn['response']['location'], $owner);
+    };
+    $waits('at its end, after a share', '/?bms-shared=1', 'Kowalski shared words one', static function (callable $open) use ($site, $share): void {
+        $share(false, 'Kowalski shared words one');
+        pu_with_view_code($site, 'footer', 'throw new LogicException("detail for the log");', $open);
+    });
+    $waits('by an error that stops PHP, after a share', '/?bms-shared=1', 'Kowalski shared words two', static function (callable $open) use ($site, $share): void {
+        $share(false, 'Kowalski shared words two');
+        pu_with_view_code($site, 'footer', 'eval("function bms_version() {}");', $open);
+    });
+    $waits('after a share sent while signed out', '/?bms-shared=1', 'This text came from a share sent while signed out.', static function (callable $open) use ($site, $share): void {
+        $share(true, 'Kowalski shared words three');
+        pu_with_view_code($site, 'footer', 'throw new LogicException("detail for the log");', $open);
+    });
+    bts_run($site, "bms_set_setting('pwa_share_target_enabled', '0');\nbms_set_setting('pwa_enabled', '0');\nbts_out(true);");
     // The sections below compare the site's pages with what they were.
     $prefix = bts_site($site)['prefix'];
     bts_pdo()->exec("UPDATE `{$prefix}posts` SET is_pinned = 0, pinned_at = NULL WHERE id = {$id}");

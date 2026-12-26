@@ -676,10 +676,13 @@ function bms_share_target_front_composer_url(): string
     return bms_url_path('?bms-shared=1');
 }
 
+/** The share for this page, which is then forgotten, unless the page doesn't go out (bms_put_back_notices()). */
 function bms_share_target_take_pending_payload(): array
 {
     $payload = bms_share_target_pending_payload();
     if (!bms_share_target_payload_is_empty($payload)) {
+        // The whole entry: it goes back with its time and its signed-out mark.
+        $GLOBALS['bms_taken_notices']['bms_share_target_pending'] = $_SESSION['bms_share_target_pending'];
         bms_share_target_clear_pending();
     }
     return $payload;
