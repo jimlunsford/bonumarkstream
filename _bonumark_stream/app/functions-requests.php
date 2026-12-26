@@ -28,12 +28,13 @@ function bms_flash(string $message, string $type = 'info'): void
 function bms_get_flash(): array
 {
     $messages = $_SESSION['flash'] ?? [];
-    $GLOBALS['bms_taken_notices']['flash'] = $messages;
+    // A page can ask more than once, as Home and its composer do.
+    $GLOBALS['bms_taken_notices']['flash'] = array_merge($GLOBALS['bms_taken_notices']['flash'] ?? [], $messages);
     unset($_SESSION['flash']);
     return $messages;
 }
 
-/** Keep for the next page what an Admin screen took for one that a failure's answer took the place of. */
+/** Keep for the next page what a page took that a failure's answer takes the place of. */
 function bms_put_back_notices(): void
 {
     foreach (session_status() === PHP_SESSION_ACTIVE ? ($GLOBALS['bms_taken_notices'] ?? []) : [] as $key => $taken) {
@@ -41,6 +42,7 @@ function bms_put_back_notices(): void
             $_SESSION[$key] = array_merge((array)$taken, (array)($_SESSION[$key] ?? []));
         }
     }
+    $GLOBALS['bms_taken_notices'] = [];
 }
 
 /**

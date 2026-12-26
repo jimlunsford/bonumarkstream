@@ -58,7 +58,8 @@ try {
 
     $hasMedia = trim((string)($page['featured_media'] ?? '')) !== ''
         || count(bms_normalize_media_gallery($page['media_gallery'] ?? [], (string)($page['featured_media'] ?? ''))) > 0;
-    $hasLinkPreview = trim((string)($page['link_preview_url'] ?? '')) !== '';
+    // A card that goes with its link in this save doesn't count.
+    $hasLinkPreview = trim((string)($page['link_preview_url'] ?? '')) !== '' && bms_link_preview_stays($page, $body);
     $hasLocation = trim((string)($page['location_name'] ?? '')) !== '';
     if ($body === '' && !$hasMedia && !$hasLinkPreview && !$hasLocation) {
         bms_stream_quick_edit_json(['ok' => false, 'message' => 'A Stream Post cannot be completely empty.'], 422);
@@ -80,6 +81,7 @@ try {
         'message' => 'Post updated.',
         'body' => (string)($page['body'] ?? $body),
         'body_html' => trim((string)($page['body'] ?? $body)) !== '' ? (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page['body'] ?? $body))) : '',
+        'link_preview' => trim((string)($page['link_preview_url'] ?? '')) !== '',
         'content_hash' => $newHash,
     ]);
 } catch (Throwable $e) {

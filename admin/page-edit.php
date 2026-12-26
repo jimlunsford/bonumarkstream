@@ -35,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $currentStatus = $section === 'pages/published' ? 'published' : 'draft';
     $targetStatus = $currentStatus === 'draft' && $submitAction === 'publish' ? 'published' : $currentStatus;
     $targetSection = bms_page_status_section($targetStatus);
-    $raw = bms_build_page_markdown_from_request($targetStatus, (string)($page['slug'] ?? ''));
+    $raw = bms_build_page_markdown_from_request($targetStatus, $page);
     $raw = str_replace(["\r\n", "\r"], "\n", $raw);
     if (trim((string)($_POST['page_title'] ?? '')) === '') {
         bms_flash('Page title is required.', 'error');
@@ -60,8 +60,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         // The Page as it stood is kept as a revision, as a Stream Post's save keeps one.
         bms_update_existing_page($page, $updatedPage, $targetSection, $newFilename, true);
-        bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
-        bms_clear_submitted_autosave($file);
+        bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
+        bms_clear_submitted_autosave($file, $postId);
         $folderFile = bms_markdown_folder_file_after_save($page, 'Page');
         if ($targetStatus === 'published') {
             $message = $currentStatus === 'published'
@@ -92,11 +92,13 @@ bms_admin_header('Edit Page', [
 ]);
 ?>
 <section class="editor-panel editor-composer-panel">
-  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>" data-editor-post-created="<?= htmlspecialchars((string)($page['created_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="content_kind" value="page">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="post_id" value="<?= $postId ?>">
+    <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key($postId), ENT_QUOTES, 'UTF-8') ?>">
+    <?= bms_page_as_made_inputs($page) ?>
     <div class="editor-workspace">
       <div class="editor-primary-column">
         <?php bms_page_title_fields($page); ?>

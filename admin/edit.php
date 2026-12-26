@@ -85,6 +85,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $updatedPage = bms_parse_markdown_string($raw);
         $updatedPage['post_id'] = (int)($page['post_id'] ?? $page['id'] ?? 0);
         $updatedPage['id'] = $updatedPage['post_id'];
+        // The link card this save takes off can be all that is left of the post.
+        if (bms_link_preview_from_page($page)['url'] !== '' && bms_link_preview_from_page($updatedPage)['url'] === '' && trim(bms_request_text($_POST, 'body_markdown')) === ''
+            && bms_normalize_media_gallery($updatedPage['media_gallery'] ?? [], (string)($updatedPage['featured_media'] ?? '')) === [] && bms_place_from_page($updatedPage) === null) {
+            bms_flash('Stream post cannot be empty.', 'error');
+            bms_redirect($editUrl);
+        }
         $newFilename = $updatedPage['slug'] . '.md';
         $oldSlug = bms_slugify((string)($page['slug'] ?? pathinfo($file, PATHINFO_FILENAME)));
         $newSlug = bms_slugify((string)($updatedPage['slug'] ?? $newFilename));
@@ -181,6 +187,7 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
         <?php bms_stream_url_fields($page, $section); ?>
         <?php bms_stream_settings_fields($page, $section); ?>
         <?php bms_stream_location_fields($page); ?>
+        <?php bms_stream_link_card_fields($page); ?>
         <?php bms_stream_media_fields($page); ?>
         <?php bms_stream_revision_fields($page); ?>
       </aside>

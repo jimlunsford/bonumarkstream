@@ -70,7 +70,7 @@ try {
 
 
     if (preg_match('//u', $body) !== 1) { throw new InvalidArgumentException('Post text must be valid UTF-8.'); }
-    $locationFields = bms_place_request_fields('');
+    $locationFields = bms_place_request_fields();
     $uploadField = $_FILES['stream_media'] ?? ($_FILES['stream_image'] ?? null);
     $files = bms_media_upload_files($uploadField);
     if (count($files) > 4) {

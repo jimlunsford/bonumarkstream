@@ -134,6 +134,8 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
     bts_check($has('post-saved', $otherPostKey), 'Saving one Stream Post keeps the copy of another (' . copies_show($copies('post-saved')) . ')');
     bts_check($has('post-refused', $earlierPostKey) && !$has('post-saved', $earlierPostKey), 'A copy an earlier version kept under the post\'s file goes with its own');
     bts_check($has('page-copy', $pageKey), 'A failed autosave keeps a browser copy of the Page (' . copies_show($copies('page-copy')) . ')');
+    $earlierPageKey = (string)($result['earlierPageKey'] ?? '');
+    bts_check(preg_match('/:post:\d+$/D', $pageKey) === 1 && $has('page-copy', $earlierPageKey) && !$has('page-saved', $earlierPageKey), 'It is kept under the Page\'s id, and one an earlier version kept under its file goes with it');
     bts_check(!$has('page-saved', $pageKey), 'Once the Page editor\'s Save saves the Page, its copy is deleted (' . copies_show($copies('page-saved')) . ')');
     bts_check($has('page-saved', $otherPageKey), 'Saving one Page keeps the copy of another (' . copies_show($copies('page-saved')) . ')');
     $moved = $points['draft-moved'] ?? [];

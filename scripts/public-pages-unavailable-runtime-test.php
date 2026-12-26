@@ -20,7 +20,8 @@
  * its comments or likes without saying so.
  *
  * Any other failure answers HTTP 500 with the same notice and one line in
- * the log. The owner's sign-in outlasts a page that failed. A site whose
+ * the log. The owner's sign-in outlasts a page that failed, and so does a
+ * notice it had to show, such as that a post was saved. A site whose
  * files are ahead of its migrations shows its pages as before, the account
  * page and Edit Profile of someone signed in included.
  *
@@ -613,6 +614,40 @@ bts_section('The owner stays signed in', static function () use ($site): void {
     }
     bts_check(bts_request($site, '/admin/', $owner)['status'] === 200, 'Afterwards the owner\'s browser is still signed in');
     bts_check(bts_request($site, '/admin/', $remembered)['status'] === 200, 'So is a browser that stays signed in');
+});
+
+bts_section('A notice waits for a page that can be shown', static function () use ($site): void {
+    $owner = bts_login($site);
+    $waits = static function (string $failure, string $path, string $message, callable $fail) use ($site, &$owner): void {
+        $status = 0;
+        $fail(static function () use ($site, $path, &$owner, &$status): void {
+            foreach ([1, 2] as $try) {
+                $status = bts_request($site, $path, $owner)['status'];
+            }
+        });
+        $next = bts_request($site, $path, $owner);
+        $later = bts_request($site, $path, $owner);
+        bts_check($status >= 500 && $next['status'] === 200 && substr_count($next['body'], $message) === 1, 'When ' . $path . ' fails twice, ' . $failure . ', the next page has the notice, once (HTTP ' . $status . ', then ' . substr_count($next['body'], $message) . ' times)');
+        bts_check(!str_contains($later['body'], $message), 'And the page after it does not');
+    };
+    $post = static function (int $number) use ($site, &$owner): void {
+        $form = bts_request($site, '/admin/stream-composer.php', $owner)['body'];
+        $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $form, $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+        bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'Post ' . $number . ' of the harbor.', 'csrf_token' => bts_token($form), 'composer_request_key' => $key, 'stream_submit_action' => 'publish', 'location_control_present' => '1', 'return_to' => '/']);
+    };
+    $post(1);
+    $waits('because the likes can\'t be read', '/', 'Posted to the stream.', static fn(callable $open) => pu_without($site, 'stream_likes', $open));
+    $post(2);
+    $waits('at its end', '/', 'Posted to the stream.', static fn(callable $open) => pu_with_view_code($site, 'footer', 'throw new LogicException("detail for the log");', $open));
+    $post(3);
+    $waits('by an error that stops PHP', '/', 'Posted to the stream.', static fn(callable $open) => pu_with_view_code($site, 'footer', 'eval("function bms_version() {}");', $open));
+    $id = (int)bts_row($site, 'posts', "slug = 'harbor-3'")['id'];
+    bts_request($site, '/admin/pin.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/content.php', $owner)['body']), 'post_id' => (string)$id, 'action' => 'pin', 'return_to' => '/stream/harbor-3/']);
+    $waits('because the likes can\'t be read', '/stream/harbor-3/', 'inned', static fn(callable $open) => pu_without($site, 'stream_likes', $open));
+    // The sections below compare the site's pages with what they were.
+    $prefix = bts_site($site)['prefix'];
+    bts_pdo()->exec("UPDATE `{$prefix}posts` SET is_pinned = 0, pinned_at = NULL WHERE id = {$id}");
+    bts_pdo()->exec("DELETE FROM `{$prefix}posts` WHERE content_body LIKE '%Post _ of the harbor.%'");
 });
 
 bts_section('The account page and the Profile export, with each table away in turn', static function () use ($site, $errorLog): void {

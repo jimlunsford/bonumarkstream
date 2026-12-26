@@ -117,14 +117,19 @@ final class BmsStreamPostChanged extends RuntimeException
  * The Stream's Quick edit: $body in place of the text of the published
  * Stream Post $held, in one write. Its title, search title and description
  * follow the text while they are still what the site made
- * (bms_stream_values_made_again()). Everything else stays: its own title,
- * its address, its status and dates, its media, its place, its link
- * preview, its author, its pin, its likes and comments. Returns the post as
- * it is stored now, or $held when nothing changes.
+ * (bms_stream_values_made_again()), and its link card goes with its link
+ * (bms_link_preview_stays()). Everything else stays: its own title, its
+ * address, its status and dates, its media, its place, its author, its pin,
+ * its likes and comments. Returns the post as it is stored now, or $held
+ * when nothing changes.
  */
 function bms_stream_quick_edit_post(array $held, string $body): array
 {
+    require_once __DIR__ . '/link-preview.php';
     $values = bms_stream_values_made_again($held, $held, $body);
+    if (!bms_link_preview_stays($held, $body)) {
+        $values += array_fill_keys(BMS_LINK_PREVIEW_FIELDS, '');
+    }
     if ($values === [] && $body === trim((string)$held['body'])) {
         return $held;
     }
@@ -138,8 +143,9 @@ function bms_stream_quick_edit_post(array $held, string $body): array
  *
  * $options: 'source' names the change for publication handlers ('quick_edit'
  * by default). 'values' holds a new title, seo_title or description to store
- * with the body, as the Stream's Quick edit gives those the site made; every
- * other field stays untouched. 'exact' => true stores $body byte for byte,
+ * with the body, as the Stream's Quick edit gives those the site made, and
+ * the fields of the link card where that one goes; every other field stays
+ * untouched. 'exact' => true stores $body byte for byte,
  * without the line-ending and whitespace clean-up Quick edit's text gets, as
  * Link recovery does so a restore changes only an address. 'unchanged' is the
  * posts row $body was planned from: the body is then written only while the
@@ -191,7 +197,7 @@ function bms_update_post_body(array $page, string $body, array $options = []): a
     $frontMatter = is_array($updated['front_matter'] ?? null) ? $updated['front_matter'] : [];
     // The title and the description are in columns of their own, and the
     // front matter keeps a copy of each, where a save wrote one.
-    $values = array_intersect_key((array)($options['values'] ?? []), ['title' => true, 'seo_title' => true, 'description' => true]);
+    $values = array_intersect_key((array)($options['values'] ?? []), ['title' => true, 'seo_title' => true, 'description' => true] + array_fill_keys(BMS_LINK_PREVIEW_FIELDS, true));
     foreach ($values as $field => $value) {
         $updated[$field] = (string)$value;
         if ($field === 'seo_title' || array_key_exists($field, $frontMatter)) {

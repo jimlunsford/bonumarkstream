@@ -841,6 +841,16 @@ function bms_stream_seo_title_is_plain(array $page): bool
     ));
 }
 
+/**
+ * What names the Stream Post $page to visitors: the title its own page has,
+ * without the site's name. Its Internal title is the owner's alone.
+ */
+function bms_stream_public_title(array $page): string
+{
+    $title = trim(bms_seo_strip_site_title(bms_stream_seo_title($page), (string)bms_setting_or_config('site_name'), bms_stream_seo_title_is_plain($page)));
+    return $title !== '' ? $title : 'Stream Post';
+}
+
 function bms_stream_seo_description(array $page, int $limit = 160): string
 {
     $description = trim((string)($page['description'] ?? ''));

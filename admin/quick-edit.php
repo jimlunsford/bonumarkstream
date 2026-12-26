@@ -86,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException($slugProblem);
             }
             $updated = bms_stored_content_page_with($page, $changes, 'stream',
-                static fn(array $fields): array => bms_stream_prepare_saved_post_fields($fields, (string)($page['body'] ?? ''), $page, bms_stream_as_made_from_request()));
+                static fn(array $fields): array => bms_stream_prepare_saved_post_fields($fields, (string)($page['body'] ?? ''), $page, bms_as_made_from_request('stream_as_made')));
             $updated['post_id'] = (int)($page['post_id'] ?? $page['id'] ?? 0);
             $updated['id'] = $updated['post_id'];
             $newFilename = $updated['slug'] . '.md';

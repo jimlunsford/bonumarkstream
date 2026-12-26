@@ -86,9 +86,10 @@ function bms_update_user_role_status(int $id, string $role, string $status): voi
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
+        $listed = bms_sitemap_listed_profile($id);
         $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET role = :role, status = :status' . $emailVerifiedSql . ', updated_at = NOW() WHERE id = :id');
         $stmt->execute(['role' => $role, 'status' => $status, 'id' => $id]);
-        bms_sitemap_profile_changed();
+        bms_sitemap_profile_changed($id, $listed);
         bms_end_user_sessions_on_status_change($id, (string)($existing['status'] ?? ''), $status);
         if ($startedTransaction) {
             $pdo->commit();
@@ -226,11 +227,12 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
     $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET username = :username, display_name = :display_name, email = :email' . $claimSql . ', role = :role, status = :status, profile_visibility = :profile_visibility, email_verified_at = :email_verified_at, verification_token_hash = NULL, verification_token_expires_at = NULL, updated_at = NOW() WHERE id = :id' . $versionSql);
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
+        $listed = bms_sitemap_listed_profile($id);
         $stmt->execute($params);
         if ($versionSql !== '' && $stmt->rowCount() < 1) {
             throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
         }
-        bms_sitemap_profile_changed();
+        bms_sitemap_profile_changed($id, $listed);
         bms_end_user_sessions_on_status_change($id, (string)($existing['status'] ?? ''), $status);
         if ($emailChanged) {
             // A reset link sent to the earlier address stops working.
@@ -535,9 +537,10 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
             // Profile identity table is optional on pre-migration installs.
         }
 
+        $listed = bms_sitemap_listed_profile($id);
         $stmt = $pdo->prepare('DELETE FROM ' . bms_table('users') . ' WHERE id = :id LIMIT 1');
         $stmt->execute(['id' => $id]);
-        bms_sitemap_profile_changed();
+        bms_sitemap_profile_changed($id, $listed);
 
         // The account's remembered devices go with it. The account row goes
         // first, so a sign-in that would remember a device waits for this

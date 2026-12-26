@@ -57,7 +57,9 @@ function bts_fpm_missing(string $label, string $require): string
  * requests, so a test can change the site's files. With $opcache, for a
  * test that sends thousands of requests, a file does while it stays as it
  * was: opcache compares its time at each request, and leaves out one that
- * changed in the last two seconds.
+ * changed in the last two seconds. Of two requests at once right after a
+ * change, one can still run the file as it was: a test opens one address
+ * alone first. bts_site() says that it's on, as 'opcache'.
  */
 function bts_fpm_serve(string $site, array $pool, callable $check, bool $opcache = false): void
 {
@@ -96,6 +98,7 @@ function bts_fpm_serve(string $site, array $pool, callable $check, bool $opcache
     $types = is_file('/etc/nginx/mime.types') ? "include /etc/nginx/mime.types;\n" : "types { text/html html; text/css css; text/javascript js; }\n";
     file_put_contents($directory . '/nginx.conf', ($isRoot ? "user root;\n" : '') . "worker_processes 1;\ndaemon off;\npid {$directory}/nginx.pid;\nerror_log {$directory}/nginx-error.log warn;\n"
         . "events { worker_connections 256; }\nhttp {\n{$types}default_type application/octet-stream;\naccess_log {$directory}/nginx-access.log;\n{$temp}{$server}\n}\n");
+    $GLOBALS['bts_sites'][$site]['opcache'] = $opcache;
     $processes = [];
     try {
         $processes[] = bts_start(array_merge([$fpm], $opcache ? ['-d', 'opcache.enable=1', '-d', 'opcache.revalidate_freq=0', '-d', 'opcache.file_update_protection=2'] : ['-d', 'opcache.enable=0'], ['-y', $directory . '/php-fpm.conf', '-F'], $isRoot ? ['-R'] : []), $directory . '/php-fpm.out', $directory, null, $directory . '/php-fpm.conf');

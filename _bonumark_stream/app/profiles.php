@@ -400,6 +400,7 @@ function bms_update_current_user_identity(
 
     try {
         $existingIdentity = bms_profile_identity_to_use($current, 'nothing was changed');
+        $listed = bms_sitemap_listed_profile($currentId);
         $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET display_name = :display_name, bio = :bio, website = :website, profile_visibility = :profile_visibility, updated_at = NOW() WHERE id = :id');
         $stmt->execute([
             'display_name' => $displayName,
@@ -408,7 +409,7 @@ function bms_update_current_user_identity(
             'profile_visibility' => $profileVisibility,
             'id' => $currentId,
         ]);
-        bms_sitemap_profile_changed();
+        bms_sitemap_profile_changed($currentId, $listed);
 
         bms_profile_identity_save($currentId, array_replace($existingIdentity, [
             'headline' => $headline,

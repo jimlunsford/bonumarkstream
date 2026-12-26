@@ -531,6 +531,7 @@ if ($isRepositoryTree) {
         'Run editor round-trip browser regression' => ['browser', 'the editor (round trip'],
         'Run editor Markdown corpus browser regression' => ['browser', 'the Markdown corpus'],
         'Run editor browser copies regression' => ['browser', 'browser copies'],
+        'Run Page values follow the Page HTTP regression test' => ['browser', "a Page's address following its title"],
         'Run editor server autosave browser regression' => ['browser', 'server autosave'],
         'Run editor recovery differential browser test' => ['browser', 'Editor Recovery against earlier editors'],
         'Run editor fidelity browser regression' => ['browser', 'fidelity'],

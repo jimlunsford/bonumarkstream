@@ -29,6 +29,53 @@ function bms_link_preview_clean_url(string $url): string
     return $clean;
 }
 
+/**
+ * Every http and https address in the Markdown $text, each cleaned as a
+ * card's own is (bms_link_preview_clean_url()): those the page links, a
+ * Markdown link's included, and those written out, as the composer finds the
+ * one it makes a card of, also with entities, or with punctuation or
+ * Markdown marks after them.
+ *
+ * @return array<string,true>
+ */
+function bms_link_preview_addresses(string $text): array
+{
+    if (stripos($text, 'http') === false && !str_contains($text, '&')) {
+        return [];
+    }
+    $decode = static fn(string $value): string => html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $found = preg_match_all('~\bhref="([^"]*)"~i', bms_markdown_to_html($text, false), $links) > 0 ? array_map($decode, $links[1]) : [];
+    foreach ([$text, $decode($text)] as $written) {
+        if (preg_match_all('~(?<![a-z0-9])https?://[^\s<>()\[\]{}"\']+~iu', $written, $matches) > 0) {
+            foreach ($matches[0] as $url) {
+                array_push($found, $url, rtrim($url, '.,;:!?'), rtrim($url, '.,;:!?*_~|'));
+            }
+        }
+    }
+    $addresses = [];
+    foreach ($found as $url) {
+        $url = bms_link_preview_clean_url($url);
+        if ($url !== '') {
+            $addresses[$url] = true;
+        }
+    }
+    return $addresses;
+}
+
+/**
+ * Whether the Stream Post $page, as it is stored, keeps its link card when
+ * its text becomes $body. The card goes with its link: when the stored text
+ * has the card's address and $body doesn't. One whose address was never in
+ * the text stays, as the composer, an import or the Remote API can store it.
+ */
+function bms_link_preview_stays(array $page, string $body): bool
+{
+    $url = bms_link_preview_from_page($page)['url'];
+    $before = (string)($page['body'] ?? '');
+    return $url === '' || trim($before) === trim($body)
+        || isset(bms_link_preview_addresses($body)[$url]) || !isset(bms_link_preview_addresses($before)[$url]);
+}
+
 function bms_link_preview_trim_text(string $value, int $limit = 180): string
 {
     $value = html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($value)), ENT_QUOTES | ENT_HTML5, 'UTF-8');

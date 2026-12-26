@@ -284,6 +284,21 @@ function pf_site(string $source, array $options = []): string
     return $site;
 }
 
+/**
+ * After a file of the site has changed, open one address that loads it
+ * alone, where the site is served with PHP's opcode cache on. When two
+ * requests come at once right after a change, the first marks the cache's
+ * old copy as gone while the second can already have it in hand, and still
+ * run it. What this one leaves in the error log is not a check's: count the
+ * entries from after it.
+ */
+function pf_settle(string $site): void
+{
+    if (!empty(bts_site($site)['opcache'])) {
+        pf_open($site, ['/robots.txt']);
+    }
+}
+
 /** Run $check with config.php, and with $part in a file beside it when it is given, as $text. */
 function pf_with_config(string $site, string $text, ?string $part, callable $check): void
 {
@@ -295,10 +310,12 @@ function pf_with_config(string $site, string $text, ?string $part, callable $che
         file_put_contents($loaded, $part);
     }
     try {
+        pf_settle($site);
         $check();
     } finally {
         file_put_contents($config, $stored);
         @unlink($loaded);
+        pf_settle($site);
     }
 }
 
@@ -460,7 +477,7 @@ function pf_check_database(string $site, string $log, array $addresses): void
     bts_check_same($after, ['a visitor' => 302, 'a commenter' => 403, 'the owner' => 200], 'Once it answers again, the Dashboard answers each of them as before');
 }
 
-/** Run $check with $code put into the Admin file $file, where $marker is. */
+/** Run $check with $code put into the Admin file $file, where $marker is. $check opens one address at a time (pf_settle()). */
 function pf_with_admin_code(string $site, string $file, string $marker, string $code, callable $check): void
 {
     $path = bts_site($site)['root'] . '/admin/' . $file;
@@ -490,7 +507,7 @@ function pf_check_screens(string $site, string $log): void
         $code = sprintf($typed, $code);
         $before = pf_size($log);
         pf_with_admin_code($site, 'help.php', "bms_admin_header(", $code . ' ', static function () use ($site, $owner, $label, $says, $status): void {
-            $answers = pf_open($site, [['/admin/help.php', $owner], ['/admin/help.php', $owner, ['csrf_token' => 'none']]]);
+            $answers = [pf_open($site, [['/admin/help.php', $owner]])[0], pf_open($site, [['/admin/help.php', $owner, ['csrf_token' => 'none']]])[0]];
             $why = pf_wrong($site, $answers[0], 'admin', $status, $says);
             bts_check($why === '', 'After ' . $label . ' before its page begins, an Admin screen answers HTTP ' . $status . ' in its place' . ($why === '' ? '' : ' (' . $why . ')'));
             $why = pf_wrong($site, $answers[1], 'admin', $status, $says . PF_AFTER_FORM);
@@ -587,15 +604,16 @@ function pf_check_own_answers(string $site, string $log, bool $compressed): void
     $loads = "require __DIR__ . '/private-part.php'; ";
     foreach (['a redirect' => $redirect, 'an answer of its own' => $close] as $name => $code) {
         foreach (['a line above the first' => ["Tr0ubKowalski77\n" . $with($code), null], 'text in a file it loads' => [$with($loads . $code), $part]] + ($name === 'a redirect' ? ['that in a buffer it opens' => [$with('ob_start(); ' . $loads . $code), $part]] : []) as $slip => [$text, $file]) {
-            $before = pf_size($log);
-            pf_with_config($site, $text, $file, static function () use ($site, $paths, $wrong, $name, $slip): void {
+            $lines = [];
+            pf_with_config($site, $text, $file, static function () use ($site, $log, $paths, $wrong, $name, $slip, &$lines): void {
+                $before = pf_size($log);
                 $right = $name === 'a redirect' ? [301, ''] : [503, '<p>Closed for an hour.</p>'];
                 pf_report($wrong(pf_open($site, $paths), static fn(array $answer): bool => [$answer['status'], $answer['body']] === $right), 'With ' . $name . ' and ' . $slip . ', each gives that answer alone');
+                $lines = pf_entries(pf_log($log, $before));
             });
             if ($slip === 'that in a buffer it opens') {
                 continue;
             }
-            $lines = pf_entries(pf_log($log, $before));
             bts_check(count($lines) === count($paths) && count(preg_grep('/: Text outside PHP code was left out in \S+\/config\.php$/', $lines)) === count($lines), 'The error log says so once for each request (' . count($lines) . ' of ' . count($paths) . (count($lines) === count($paths) ? '' : ': ' . substr(implode(' / ', $lines), 0, 300)) . ')');
         }
     }

@@ -711,6 +711,13 @@
       ]
     },
     {
+      "name": "Run post card and place HTTP regression test",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 6, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 9},
+      "run": [
+        "php scripts/post-card-place-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Trash address HTTP regression test",
       "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 9},
       "run": [
@@ -758,6 +765,15 @@
       "run": [
         "php scripts/page-lifecycle-runtime-test.php",
         "php scripts/page-restore-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run Page values follow the Page HTTP regression test",
+      "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 9, "php84-mariadb": 10, "php85-mysql": 12},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/page-values-follow-browser-test.cjs",
+        "php scripts/page-values-follow-runtime-test.php"
       ]
     },
     {
@@ -1005,6 +1021,13 @@
       "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [
         "php scripts/comments-stream-posts-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run member post names HTTP regression test",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 9},
+      "run": [
+        "php scripts/member-post-names-runtime-test.php"
       ]
     },
     {

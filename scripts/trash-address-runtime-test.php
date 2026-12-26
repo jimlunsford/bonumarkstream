@@ -15,9 +15,9 @@
  * one. A post that an earlier version moved to Trash still holds its own in
  * its row, with no migration to change it, and gives it up when another one
  * needs it. Trash and its search, the revisions screen, the Database export,
- * an account's list of comments, a media item's list of the posts that use
- * it, and ActivityPub's record of the change go on showing the real address,
- * and the site gives no new post the slug of a post in Trash.
+ * a media item's list of the posts that use it, and ActivityPub's record of
+ * the change go on showing the real address, a member's list of comments
+ * shows none, and the site gives no new post the slug of a post in Trash.
  *
  * BMS_TRASH_ADDRESS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -186,7 +186,7 @@ bts_section('The other screens show the real address of a post in Trash', static
     bts_check($bySlug['status'] === 302 && str_ends_with($bySlug['location'], 'post_id=' . $post), 'The revisions screen\'s address by slug still finds it (' . $bySlug['location'] . ')');
     $jar = bts_login($site, 'reader', BTS_OWNER_PASSWORD, ['path' => '/account.php']);
     $account = bts_request($site, '/account.php?section=comments', $jar)['body'] . bts_request($site, '/account.php', $jar)['body'];
-    bts_check(str_contains($account, '/stream/lighthouse/#comments') && !str_contains($account, 'trash'), 'The reader\'s own list of comments links the real address');
+    bts_check(str_contains($account, 'A bright one.') && !str_contains($account, 'lighthouse') && !str_contains($account, 'trash'), 'The reader\'s own list of comments has the comment, and no address of its post');
 
     // What the site itself chooses avoids a slug that Restore would need.
     $made = (array)bts_run($site, <<<'PHP'

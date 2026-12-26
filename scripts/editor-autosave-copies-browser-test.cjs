@@ -117,7 +117,7 @@ result.preserved = preserved;
     // As an earlier version kept it.
     result.earlierPostKey = 'bonumark-autosave:' + editorPath + ':file:copy-post.md';
     result.otherPostKey = 'bonumark-autosave:' + editorPath + ':file:another-post.md';
-    result.pageKey = 'bonumark-autosave:' + pageEditorPath + ':file:copy-page.md';
+    result.earlierPageKey = 'bonumark-autosave:' + pageEditorPath + ':file:copy-page.md';
     result.otherPageKey = 'bonumark-autosave:' + pageEditorPath + ':file:another-page.md';
 
     // A Stream Post: autosave fails, the server refuses one save, then saves.
@@ -137,7 +137,8 @@ result.preserved = preserved;
 
     // A Page: autosave fails, then the Page editor's Save saves it.
     await open('/admin/page-edit.php?type=published&file=copy-page.md');
-    await seed([result.otherPageKey]);
+    result.pageKey = await page.locator('input[name="autosave_key"]').inputValue();
+    await seed([result.otherPageKey, result.earlierPageKey]);
     await typeInVisual(' Saved for real.');
     await failAutosave(result.pageKey);
     await point('page-copy');

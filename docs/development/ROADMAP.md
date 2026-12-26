@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-25.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-26.
 
 ## How To Use This File
 
@@ -22,20 +22,20 @@ Other records:
 
 ## Current State
 
-As of 2026-12-25:
+As of 2026-12-26:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.11 (`7e065e4`), a development build, delivered 2026-12-20. Not a public release. It packages Works 71 to 75.
 - **`main`:** `VERSION` reads 0.8.11.
 - **Next build number:** 0.8.12.
-- **Active Work:** none. The first area, Accounts and Sessions, is done. The second area, Public Pages, Feeds and Search, is reviewed, and Works 76, 77A, 77B, 77C, 78 and 81A made its fixes so far. Work 79 took out the labels above headings, and Work 80 the sitemap's styled page. The area was checked again on 2026-12-25, and its last fixes are Works 81A and 81B. Next: Work 81B, then a fresh review checks the area again, until it comes back clean. When to build 0.8.12, and a public release, are the owner's call.
+- **Active Work:** none. The first area, Accounts and Sessions, is done. The second area, Public Pages, Feeds and Search, is reviewed, and Works 76, 77A, 77B, 77C, 78, 81A and 81B made its fixes. Work 79 took out the labels above headings, and Work 80 the sitemap's styled page. The area was checked again on 2026-12-25, and Works 81A and 81B are what that asked for. Next: a fresh review checks the area again, until it comes back clean. When to build 0.8.12, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
 **Version:** 0.8.12, not built yet. When to build it is the owner's call. v0.8.11 was delivered as a development build on 2026-12-20 (see [`BUILDS.json`](../../BUILDS.json)); whether a build becomes a public release is the owner's decision.
 
-**Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80 and 81A, merged since v0.8.11 (see Done Since v0.8.11), and the Works that follow them.
+**Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80, 81A and 81B, merged since v0.8.11 (see Done Since v0.8.11), and the Works that follow them.
 
 ### Done Since v0.8.11
 
@@ -51,6 +51,7 @@ These ship in v0.8.12.
 | 79 | [#137](https://github.com/jimlunsford/bonumarkstream/pull/137) | No labels above headings: the small label above a heading is gone from the Admin, the editor's dialogs, Search, the account page, password recovery and the installer, with "Bonumark Stream" in the Admin's top bar and on the sitemap's page; eight headings say what their label said, and the installer's browser tab names "Bonumark Stream install"; Site Identity no longer has a Homepage label, which no page showed, and a value a site already has stays in its database; the Admin guidelines ask for no label above a heading |
 | 80 | [#138](https://github.com/jimlunsford/bonumarkstream/pull/138) | The sitemap's styled page is gone, with `/sitemap.xsl`, since browsers are dropping XSLT: the sitemap names no stylesheet and is otherwise unchanged, `/sitemap.xsl` answers 404, and a static export has no `sitemap.xsl`; Navigation reads what a menu item is below its name, and Site Identity reads the current favicon and share image on one line each |
 | 81A | [#139](https://github.com/jimlunsford/bonumarkstream/pull/139) | A failure is said plainly at every address: Admin says when the database can't be reached, on a small page of its own, and to check whether a change was saved after a form; the manifest, the app icon, likes, the Remote API, web cron and ActivityPub answer HTTP 503 with `Retry-After` in their own way, where some said that they were turned off; the Admin's sign-in answers a step the database refused as the account page does; a `config.php` that can't be read is said to be that, by Admin, the installer and the command-line scripts, where Admin led to the installer; a value in `config.php` is never repeated on a page or in the log; a stack trace no longer holds what a function was given; PHP's messages stay off the pages where the host keeps `display_errors` on; and the sitemap is whole on a full disk |
+| 81B | [#140](https://github.com/jimlunsford/bonumarkstream/pull/140) | What the owner takes back stays back: My comments names and links a post only while it is published; a Page's Meta Description is made again from its text, and the address of a Page that was never public from its title, while they are still what the site made, and the Page editor shows the address as it follows; a post keeps its own link card and place while another post has its address; a link card goes with its link, and the full editor shows a post's card with a way to remove it; My comments, Featured work and Edit Profile name a post by the title its page has; the kept sitemap ends only when a Profile leaves it, not at each save; a notice waits for a page that can be shown; one of CI's checks no longer fails by chance |
 
 ### Done Since v0.8.10
 
@@ -149,7 +150,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 6. **The build, 0.8.9.** Done: delivered on 2026-12-17 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 7. **The backlog decided for 0.8.10.** Done, in Works 69 and 70.
 8. **The build, 0.8.10.** Done: delivered on 2026-12-18 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
-9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, Works 74 and 75 after its first and second rechecks, and its third recheck came back clean, so its reviews are done. Public Pages, Feeds and Search second: reviewed, and its fixes made in Works 76, 77A, 77B, 77C and 78; Work 79 took out the labels above headings, and Work 80 the sitemap's styled page. Its recheck asked for more: Work 81A made the first part, Work 81B makes the rest, and another recheck comes after it.
+9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, Works 74 and 75 after its first and second rechecks, and its third recheck came back clean, so its reviews are done. Public Pages, Feeds and Search second: reviewed, and its fixes made in Works 76, 77A, 77B, 77C and 78; Work 79 took out the labels above headings, and Work 80 the sitemap's styled page. Its recheck asked for more, which Works 81A and 81B made, and another recheck comes next.
 10. **The build, 0.8.11.** Done: delivered on 2026-12-20 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.

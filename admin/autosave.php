@@ -17,10 +17,10 @@ function bms_autosave_require_existing_file_access(string $section, string $file
     bms_require_content_file_access($section, $filename, 'edit_content', $page);
 }
 
-/** The Stream Post $key names by its id (bms_editor_autosave_key()), or null. */
+/** The Stream Post or Page $key names by its id (bms_editor_autosave_key()), or null. */
 function bms_autosave_post(string $key): ?array
 {
-    return preg_match('/:post:([1-9][0-9]*)$/D', $key, $match) === 1 ? bms_find_database_content_by_id((int)$match[1], ['drafts', 'published', 'scheduled']) : null;
+    return preg_match('/:post:([1-9][0-9]*)$/D', $key, $match) === 1 ? bms_find_database_content_by_id((int)$match[1], ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published']) : null;
 }
 
 try {

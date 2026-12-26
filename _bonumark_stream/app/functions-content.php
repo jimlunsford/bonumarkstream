@@ -60,7 +60,84 @@ function bms_page_prepare_metadata_fields(array $fields, string $body, string $c
     return $fields;
 }
 
-function bms_build_page_markdown_from_request(string $forcedStatus = 'draft', string $currentSlug = ''): string
+/**
+ * bms_page_prepare_metadata_fields() for a save of the Page $stored, the Page
+ * as it is stored just before the save: $fields and $body are what is being
+ * saved. Its Meta Description is made again from the text while it is still
+ * what the site made (bms_page_description_is_made()), and its Slug from the
+ * title while it is (bms_page_slug_made_from()) and the Page was never public
+ * (bms_post_was_public()). Any other is the owner's, and stays as it is
+ * written. A blank one is made, as for a new Page.
+ *
+ * $asMade holds what the form showed for those the site had made as it
+ * opened (bms_page_as_made_inputs()). A field sent as it was shown is one
+ * the owner left alone, also when the Page was saved elsewhere since. So is
+ * a Slug the editor made from the title as it was typed. Once the owner types
+ * in Slug, the editor no longer sends it as the site's, and it stays as typed.
+ */
+function bms_page_prepare_saved_fields(array $fields, string $body, array $stored, array $asMade = []): array
+{
+    require_once __DIR__ . '/database.php';
+    $leftAlone = static fn(string $field): bool => trim($asMade[$field] ?? '') !== '' && trim((string)($fields[$field] ?? '')) === trim($asMade[$field]);
+
+    $description = trim((string)($stored['description'] ?? ''));
+    if ($leftAlone('description')) {
+        $fields['description'] = $description;
+    }
+    $text = static fn(string $body): string => trim(str_replace(["\r\n", "\r"], "\n", $body));
+    if (trim((string)($fields['description'] ?? '')) === $description && $text($body) !== $text((string)($stored['body'] ?? '')) && bms_page_description_is_made($stored)) {
+        $fields['description'] = '';
+    }
+
+    $storedSlug = bms_slugify((string)($stored['slug'] ?? ''));
+    $typed = trim((string)($fields['slug'] ?? ''));
+    $changed = $typed === '' || bms_slugify($typed) !== $storedSlug;
+    $before = bms_page_slugs_from_title((string)($stored['title'] ?? ''));
+    $now = bms_page_slugs_from_title(trim((string)($fields['title'] ?? '')));
+    $filledIn = $changed && isset($asMade['slug']) && $now !== $before
+        && ($typed !== '' ? in_array(bms_page_slug_base($typed), $now, true) : bms_page_slug_typed_from_title((string)($fields['title'] ?? '')) === '');
+    if ($changed && !$filledIn && !$leftAlone('slug')) {
+        return bms_page_prepare_metadata_fields($fields, $body, $storedSlug);
+    }
+    $fields['slug'] = $storedSlug;
+    $public = bms_post_was_public($stored);
+    $maker = $public || !isset($asMade['slug']) ? '' : bms_page_slug_made_from($stored);
+    if ($maker !== '' && $now[$maker] !== $before[$maker]) {
+        $fields['slug'] = $filledIn ? $typed : $now[$maker];
+    }
+    $prepared = bms_page_prepare_metadata_fields($fields, $body, $storedSlug);
+    if ($public) {
+        $prepared['slug'] = $storedSlug;
+    }
+    return $prepared;
+}
+
+/**
+ * The form fields that say which of the Page $page's Meta Description and
+ * Slug are still what the site made, as its editor opens
+ * (bms_page_prepare_saved_fields()). The editor's Slug then follows the title
+ * as it is typed (assets/editor.js).
+ */
+function bms_page_as_made_inputs(array $page): string
+{
+    require_once __DIR__ . '/database.php';
+    $made = array_keys(array_filter(['description' => bms_page_description_is_made($page), 'slug' => bms_page_slug_follows_title($page)]));
+    return bms_as_made_inputs('page_as_made', $page, $made);
+}
+
+/** Whether the Slug of the Page $page, as it is stored, follows its title: the site made it, and the Page was never public. */
+function bms_page_slug_follows_title(array $page): bool
+{
+    require_once __DIR__ . '/database.php';
+    return bms_page_slug_made_from($page) !== '' && !bms_post_was_public($page);
+}
+
+/**
+ * The document of the Page the editor's form holds. $stored is the Page it
+ * edits, as it is stored: what the site made for it follows what the form
+ * holds (bms_page_prepare_saved_fields()).
+ */
+function bms_build_page_markdown_from_request(string $forcedStatus = 'draft', ?array $stored = null): string
 {
     $body = (string)($_POST['body_markdown'] ?? '');
     $fields = [
@@ -75,7 +152,9 @@ function bms_build_page_markdown_from_request(string $forcedStatus = 'draft', st
         'seo_title' => (string)($_POST['page_seo_title'] ?? ''),
         'robots' => (string)($_POST['page_robots'] ?? ''),
     ];
-    $fields = bms_page_prepare_metadata_fields($fields, $body, $currentSlug);
+    $fields = $stored !== null
+        ? bms_page_prepare_saved_fields($fields, $body, $stored, bms_as_made_from_request('page_as_made'))
+        : bms_page_prepare_metadata_fields($fields, $body);
     return bms_build_markdown_document($fields, $body);
 }
 
@@ -203,7 +282,7 @@ function bms_stream_prepare_saved_post_fields(array $fields, string $body, array
     if ($title !== '' && strtolower($title) !== 'untitled' && !bms_stream_title_made_before_v050($title, $body)) {
         $prepared['title'] = $title;
     }
-    if ($slugKept && $prepared['slug'] !== $storedSlug && bms_stream_post_was_public($stored)) {
+    if ($slugKept && $prepared['slug'] !== $storedSlug && bms_post_was_public($stored)) {
         // A slug such as stream-post-20260704, which earlier versions gave a
         // post without text, is made again while the post is a draft, but
         // an address that was public changes only when the owner changes it.
@@ -221,46 +300,38 @@ function bms_stream_as_made_inputs(array $page): string
 {
     require_once __DIR__ . '/database.php';
     $made = array_keys(bms_stream_values_made($page));
-    if (bms_stream_slug_made_from($page) !== '' && !bms_stream_post_was_public($page)) {
+    if (bms_stream_slug_made_from($page) !== '' && !bms_post_was_public($page)) {
         $made[] = 'slug';
     }
+    return bms_as_made_inputs('stream_as_made', $page, $made);
+}
+
+/** A hidden field of the form's $name for each of the $made fields of $page, with its value. */
+function bms_as_made_inputs(string $name, array $page, array $made): string
+{
     $inputs = '';
     foreach ($made as $field) {
-        $inputs .= '<input type="hidden" name="stream_as_made[' . $field . ']" value="' . htmlspecialchars((string)($page[$field] ?? ''), ENT_QUOTES, 'UTF-8') . '">' . "\n";
+        $inputs .= '<input type="hidden" name="' . $name . '[' . $field . ']" value="' . htmlspecialchars((string)($page[$field] ?? ''), ENT_QUOTES, 'UTF-8') . '">' . "\n";
     }
     return $inputs;
 }
 
-/** What bms_stream_as_made_inputs() sent with the form being saved. */
-function bms_stream_as_made_from_request(): array
+/** What bms_as_made_inputs() sent as $name with the form being saved. */
+function bms_as_made_from_request(string $name): array
 {
-    $asMade = $_POST['stream_as_made'] ?? [];
+    $asMade = $_POST[$name] ?? [];
     return is_array($asMade) ? array_filter($asMade, 'is_string') : [];
 }
 
-function bms_existing_stream_front_matter_for_slug(string $slug): array
+/**
+ * The link card of the Stream Post the form being sent holds. $stored is the
+ * post it edits, as it is stored, whose card stays while its link does
+ * (bms_link_preview_stays()) and Remove this link card isn't ticked. A new
+ * post has none.
+ */
+function bms_stream_link_preview_request_fields(?array $stored = null): array
 {
-    $slug = bms_slugify($slug);
-    if (!function_exists('bms_find_database_content_by_slug_status')) {
-        return [];
-    }
-    foreach (['published', 'scheduled', 'draft'] as $status) {
-        try {
-            $page = bms_find_database_content_by_slug_status($slug, $status, 'stream');
-            if ($page && is_array($page['front_matter'] ?? null)) {
-                return $page['front_matter'];
-            }
-        } catch (Throwable $e) {
-            bms_log_lookup_failure('bms_existing_stream_front_matter_for_slug', $e);
-            return [];
-        }
-    }
-    return [];
-}
-
-function bms_stream_link_preview_request_fields(string $currentSlug = ''): array
-{
-    $keys = ['link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name'];
+    $keys = BMS_LINK_PREVIEW_FIELDS;
     if (array_key_exists('link_preview_enabled', $_POST)) {
         if ((string)($_POST['link_preview_enabled'] ?? '0') !== '1') {
             return [];
@@ -272,7 +343,11 @@ function bms_stream_link_preview_request_fields(string $currentSlug = ''): array
         return trim((string)$fields['link_preview_url']) !== '' ? $fields : [];
     }
 
-    $existing = bms_existing_stream_front_matter_for_slug($currentSlug);
+    require_once __DIR__ . '/link-preview.php';
+    if ($stored === null || bms_request_text($_POST, 'link_preview_remove') === '1' || !bms_link_preview_stays($stored, (string)($_POST['body_markdown'] ?? ''))) {
+        return [];
+    }
+    $existing = is_array($stored['front_matter'] ?? null) ? $stored['front_matter'] : [];
     $fields = [];
     foreach ($keys as $key) {
         $fields[$key] = trim((string)($existing[$key] ?? ''));
@@ -306,12 +381,12 @@ function bms_build_markdown_from_request(string $forcedStatus = 'draft', string 
         'seo_title' => (string)($_POST['stream_seo_title'] ?? ''),
         'robots' => (string)($_POST['stream_robots'] ?? ''),
     ];
-    $fields = array_merge($fields, bms_stream_link_preview_request_fields($currentSlug));
+    $fields = array_merge($fields, bms_stream_link_preview_request_fields($stored));
     if (function_exists('bms_place_request_fields')) {
-        $fields = array_merge($fields, bms_place_request_fields($currentSlug));
+        $fields = array_merge($fields, bms_place_request_fields($stored));
     }
     $fields = $stored !== null
-        ? bms_stream_prepare_saved_post_fields($fields, $body, $stored, bms_stream_as_made_from_request())
+        ? bms_stream_prepare_saved_post_fields($fields, $body, $stored, bms_as_made_from_request('stream_as_made'))
         : bms_stream_prepare_metadata_fields($fields, $body, $currentSlug);
 
     return bms_build_markdown_document($fields, $body);
