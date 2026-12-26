@@ -522,6 +522,26 @@ bts_section('What an earlier version made is the site\'s too', static function (
         $made = pv_post($site, $draft);
         bts_check_same([$made['title'], $made['seo_title'], $made['description']], array_merge(['My notes, ' . $when], $old === [] ? array_values($spelled) : ['Thinking of July', 'Thinking of July.']), 'With another text, its title, search title and description');
     }
+    // The helpers of those versions read a "_" in code as a space, left out
+    // what follows a "<" and kept the rest of a link's address with
+    // parentheses, and each save added backslashes. Each found by saving such
+    // a draft there.
+    $tenth = 'He said "Kowalskifirm" ten times';
+    for ($save = 1; $save <= 10; $save++) {
+        $tenth = str_replace(['\\', '"'], ['\\\\', '\\"'], $tenth);
+    }
+    foreach ([
+        'code' => ['He said "no" at Kowalskifirm because of `foo_bar` today.', 'He said \\"no\\" at Kowalskifirm because of foo bar today'],
+        'a "<"' => ['He said "no" at Kowalskifirm <3 always.', 'He said \\"no\\" at Kowalskifirm'],
+        'a link with parentheses' => ['He said "no" at [Kowalskifirm](https://example.com/Foo_(bar)) today.', 'He said \\"no\\" at Kowalskifirm) today'],
+        'ten saves' => ['He said "Kowalskifirm" ten times.', $tenth],
+    ] as $what => [$text, $stored]) {
+        $id = pv_compose($site, $owner, ['stream_body' => $text, 'stream_title' => 'My notes on ' . $what]);
+        $store($id, ['seo_title' => $stored, 'description' => $stored . ($what === 'a "<"' ? '' : '.')]);
+        bts_pdo()->exec("UPDATE `{$prefix}posts` SET created_at = '2026-07-01 09:00:00' WHERE id = {$id}");
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of October.']);
+        bts_check_same(array_slice($values($id), 1, 2), ['Thinking of October', 'Thinking of October.'], 'A quoted draft of v0.8.3 with ' . $what . ', with another text, its search title and description');
+    }
     // One that v0.8.11 made a draft of, or that an earlier version brought
     // back from Trash: its row is new, and its document says when it was made.
     $id = pv_compose($site, $owner, ['stream_body' => $quoted, 'stream_title' => 'My oldest notes']);
@@ -603,7 +623,7 @@ function pv_export(int $format, array $drafts): string
 }
 
 /** Import $bytes as the owner does, with $options. Returns the new posts' ids by their slugs. */
-function pv_import(string $site, array &$owner, string $name, string $bytes, array $options): array
+function pv_import(string $site, array &$owner, string $name, string $bytes, array $options = []): array
 {
     $posts = '`' . bts_site($site)['prefix'] . 'posts`';
     $last = (int)bts_pdo()->query('SELECT MAX(id) FROM ' . $posts)->fetchColumn();
@@ -632,6 +652,16 @@ bts_section('An imported draft follows its text and its title too', static funct
         pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of August.']);
         $post = pv_post($site, $id);
         bts_check_same([$post['title'], $post['seo_title'], $post['description']], $follows ? ['My notes', 'Thinking of August', 'Thinking of August.'] : ['My notes', 'He said \\"leave Kowalskifirm\\" thrice', 'He said \\"leave Kowalskifirm\\" thrice.'], 'With another text, its search title and description ' . ($follows ? 'follow it' : 'are the owner\'s') . ':');
+    }
+    // What the helpers of v0.8.7 and earlier made of a text, without a quote.
+    foreach (['2026-01-05 10:00:00' => ['Thinking of winter', 'Thinking of winter.'], $soon => ['Because of foo bar at Kowalskifirm', 'Because of foo bar at Kowalskifirm.']] as $made => $then) {
+        $slug = 'my-code-' . substr(md5($made), 0, 6);
+        $draft = [['title' => 'My code', 'slug' => $slug, 'stream_created_at' => $made, 'seo_title' => 'Because of foo bar at Kowalskifirm', 'description' => 'Because of foo bar at Kowalskifirm.'], 'Because of `foo_bar` at Kowalskifirm.'];
+        $page = [['title' => 'My code page', 'slug' => $slug . '-page', 'stream_created_at' => $made, 'description' => 'Because of foo bar at Kowalskifirm.'], $draft[1]];
+        $ids = pv_import($site, $owner, 'full-export.zip', pv_export(2, ['posts/drafts/' . $slug . '.md' => $draft, 'pages/drafts/' . $slug . '-page.md' => $page]));
+        pv_save($site, $owner, 'edit', (int)$ids[$slug], ['body_markdown' => 'Thinking of winter.']);
+        bts_check_same([pv_post($site, (int)$ids[$slug])['seo_title'], pv_post($site, (int)$ids[$slug])['description']], $then, 'An imported draft made ' . ($made === $soon ? 'since' : 'by v0.8.3') . ', whose text has code, with another text, its search title and description');
+        bts_check_same(pv_post($site, (int)$ids[$slug . '-page'])['description'], $made === $soon ? $then[1] : 'Because of foo_bar at Kowalskifirm.', 'Such a Page\'s description as it is imported');
     }
     $file = "---\ntitle: \"My file\"\nslug: \"my-file\"\nstatus: \"draft\"\nstream_created_at: \"2026-01-05 10:00:00\"\ndescription: \"He said \\\\\\\"leave Kowalskifirm\\\\\\\" thrice.\"\n---\n\n" . $quoted . "\n";
     $id = (int)(pv_import($site, $owner, 'my-file.md', $file, ['preserve_dates' => '0'])['my-file'] ?? 0);

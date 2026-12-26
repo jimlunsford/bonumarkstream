@@ -307,12 +307,10 @@ function bms_stream_values_made(array $page): array
                     $made[$field] = ['text' => $number, 'date' => $date];
                     continue 3;
                 }
-                for ($save = 1, $stored = $make(); $save <= 8; $save++) {
-                    $stored = bms_stream_value_through_v085($stored);
-                    if ($stored === $value) {
-                        $earlier[$field] = ['text' => $number, 'date' => $date];
-                        continue 4;
-                    }
+                $old = static fn(): array => bms_stream_values_made_through_v087($field, $text, $date, $sources['media']);
+                if (bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], $old)) {
+                    $earlier[$field] = ['text' => $number, 'date' => $date];
+                    continue 3;
                 }
             }
         }
@@ -410,6 +408,60 @@ function bms_left_v085_at(): string
 function bms_stream_value_through_v085(string $value): string
 {
     return trim(trim(bms_front_matter_quote($value), '"\''));
+}
+
+/**
+ * Whether $value is what a version through v0.8.5 stored, at some save, of
+ * one of $made, or of what $old gives: the texts as the helpers of v0.8.7 and
+ * earlier made them, which left out what looked like a tag, and read an
+ * underscore in code as a space. One of those counts only where that spelling
+ * changed it: as it is, migration 0036 made it again, or the owner wrote it.
+ *
+ * @param list<string> $made
+ * @param callable():list<string> $old
+ */
+function bms_text_is_spelled_through_v085(string $value, array $made, callable $old): bool
+{
+    $spelled = static function (string $stored) use ($value): bool {
+        // Each save adds backslashes, so a longer one than $value ends it.
+        do {
+            $before = $stored;
+            $stored = bms_stream_value_through_v085($before);
+            if ($stored === $value) {
+                return true;
+            }
+        } while ($stored !== $before && strlen($stored) <= strlen($value));
+        return false;
+    };
+    foreach ($made as $text) {
+        if ($spelled($text)) {
+            return true;
+        }
+    }
+    foreach ($old() as $text) {
+        if ($text !== $value && $spelled($text)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * What the helpers of v0.8.7 and earlier made for a blank $field ('title',
+ * 'seo_title' or 'description') of a Stream Post from $text
+ * (generated-text-migration.php).
+ *
+ * @return list<string>
+ */
+function bms_stream_values_made_through_v087(string $field, string $text, string $createdAt, string $featuredMedia): array
+{
+    require_once __DIR__ . '/generated-text-migration.php';
+    $media = bms_stream_media_context_from_path($featuredMedia);
+    return match ($field) {
+        'title' => [bms_generated_text_old_post_title($text, $createdAt, $featuredMedia, $media, 70)],
+        'seo_title' => [bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, false), bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, true)],
+        'description' => [bms_generated_text_old_description($text, $createdAt, $featuredMedia)],
+    };
 }
 
 /**
@@ -847,15 +899,10 @@ function bms_page_description_is_made(array $page): bool
     if (bms_stream_text_is_generated($value, $make)) {
         return true;
     }
-    foreach ([$make(), bms_stream_text_made_before_65d($make)] as $stored) {
-        for ($save = 1; $save <= 8; $save++) {
-            $stored = bms_stream_value_through_v085($stored);
-            if ($stored === $value) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], static function () use ($page): array {
+        require_once __DIR__ . '/generated-text-migration.php';
+        return [bms_generated_text_old_excerpt((string)($page['body'] ?? ''), 160)];
+    });
 }
 
 /**

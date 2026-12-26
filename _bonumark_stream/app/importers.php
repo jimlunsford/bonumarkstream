@@ -396,6 +396,32 @@ function bms_import_item_made_at(BMS_ImportItem $item): string
 }
 
 /**
+ * Those of the title, search title and description in $fields, the document
+ * of the draft $item becomes, that an earlier version made of its text and
+ * that a save now stores otherwise, as it stores them: migration 0036's rule
+ * (bms_generated_text_changes()), as for a restored revision, and the spelling
+ * of v0.8.5 and earlier (bms_stream_page_with_made_values()). A draft made
+ * since this site left that version keeps every value.
+ *
+ * @return array<string,string>
+ */
+function bms_import_item_made_values(BMS_ImportItem $item, array $fields): array
+{
+    $madeAt = bms_import_item_made_at($item);
+    $page = array_replace(bms_import_item_page($item), $fields);
+    $values = [];
+    if ($madeAt <= bms_left_v085_at()) {
+        require_once __DIR__ . '/generated-text-migration.php';
+        $values = bms_generated_text_changes(['post_type' => $page['post_type'], 'title' => $page['title'], 'description' => $page['description'], 'content_body' => $page['body'], 'content_front_matter' => json_encode($page, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
+    }
+    if ($page['post_type'] === 'stream') {
+        $made = bms_stream_page_with_made_values(array_replace($page, $values), $madeAt);
+        $values = array_intersect_key($made, ['title' => true, 'seo_title' => true, 'description' => true]);
+    }
+    return array_map('strval', $values);
+}
+
+/**
  * Write one prepared item. Stream Posts this import publishes reach
  * ActivityPub followers only when the context's federate choice is true:
  * see bms_publication_import(). Without it, no Create, Update, or Delete is
@@ -631,11 +657,9 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $fields['description'] = $item->description;
         $fields['seo_title'] = $carried['seo_title'];
     }
-    if ($contentType === 'stream' && $status !== 'published') {
-        // A draft of v0.8.5 or earlier: what that version made follows the
-        // text here too.
-        $made = bms_stream_page_with_made_values(array_replace(bms_import_item_page($item), $fields), bms_import_item_made_at($item));
-        $fields = array_replace($fields, array_intersect_key($made, ['title' => true, 'seo_title' => true, 'description' => true]));
+    if ($status !== 'published') {
+        // What an earlier version made of a draft's text follows it here too.
+        $fields = array_replace($fields, bms_import_item_made_values($item, $fields));
     }
 
     $raw = bms_build_markdown_document($fields, $body);

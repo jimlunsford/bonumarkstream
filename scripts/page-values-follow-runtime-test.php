@@ -158,6 +158,8 @@ bts_section('A draft\'s first title and text are in nothing public once they hav
         'v0.8.11, with a number' => ['Leaving Kowalskifirm soon', 'leaving-kowalskifirm-soon-2', $quoted, $quoted],
         'v0.8.3' => ['Kowalskifirm "news"', 'kowalskifirm-news', $quoted, 'He said \\"Kowalskifirm\\" and \\"no\\".'],
         'v0.8.3, saved twice' => ['Kowalskifirm "plans"', 'kowalskifirm-plans', $quoted, 'He said \\\\\\"Kowalskifirm\\\\\\" and \\\\\\"no\\\\\\".'],
+        'v0.8.3, with quotes and code' => ['Kowalskifirm and code', 'kowalskifirm-and-code', 'He said "no" at Kowalskifirm because of `foo_bar`.', 'He said \\"no\\" at Kowalskifirm because of foo bar.'],
+        'v0.8.3, with quotes and a "<"' => ['Kowalskifirm forever', 'kowalskifirm-forever', 'He said "no" at Kowalskifirm <3 always.', 'He said \\"no\\" at Kowalskifirm'],
         'v0.8.3, with a link' => ['Kowalskifirm & more', 'kowalskifirm-and-more', '[Kowalskifirm](https://example.com/Foo_(bar)) is great.', 'Kowalskifirm) is great.'],
         'v0.8.3, with an İ the editor read as an i' => ['İşten ayrılma Kowalskifirm', 'i-ten-ayr-lma-kowalskifirm', 'Kowalskifirm: bitti.', 'Kowalskifirm: bitti.'],
         'v0.8.3, without Latin letters' => ['О фирме', 'page-page', 'Kowalskifirm: о фирме.', 'Kowalskifirm: о фирме.'],
