@@ -756,6 +756,13 @@ function bms_page_slug_made_again(array $stored, string $title): string
     return bms_page_unique_slug($now, (string)($stored['slug'] ?? ''));
 }
 
+/** What a save makes for a Page's blank Meta Description from its text $body, as the Page then stores it. */
+function bms_page_made_description(string $body): string
+{
+    require_once __DIR__ . '/renderer.php';
+    return trim(bms_parse_front_matter_value(bms_front_matter_quote(bms_plain_excerpt($body, 160))));
+}
+
 /**
  * Whether the Page $page's Meta Description is still what the site made from
  * its text: what a save makes of it now or made before Work 65D
@@ -769,8 +776,7 @@ function bms_page_description_is_made(array $page): bool
     if ($value === '') {
         return false;
     }
-    require_once __DIR__ . '/renderer.php';
-    $make = static fn(): string => trim(bms_parse_front_matter_value(bms_front_matter_quote(bms_plain_excerpt((string)($page['body'] ?? ''), 160))));
+    $make = static fn(): string => bms_page_made_description((string)($page['body'] ?? ''));
     if (bms_stream_text_is_generated($value, $make)) {
         return true;
     }
@@ -783,4 +789,25 @@ function bms_page_description_is_made(array $page): bool
         }
     }
     return false;
+}
+
+/**
+ * What follows the text of the Stream Post or Page $page when $body takes its
+ * place and nothing else changes, as after a restore in Recovery: field =>
+ * value for each of a Stream Post's title, search title, description and slug,
+ * or a Page's description, that is still what the site made and that $body
+ * makes otherwise (bms_stream_values_made_again(),
+ * bms_stream_slug_made_again(), bms_page_description_is_made()).
+ *
+ * @return array<string,string>
+ */
+function bms_values_made_from_body(array $page, string $body): array
+{
+    if ((string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page') {
+        $made = bms_page_description_is_made($page) ? bms_page_made_description($body) : '';
+        return $made !== '' && $made !== trim((string)$page['description']) ? ['description' => $made] : [];
+    }
+    $values = bms_stream_values_made_again($page, $page, $body);
+    $slug = bms_stream_slug_made_again($page, array_replace($page, $values), $body);
+    return $values + ($slug !== '' ? ['slug' => $slug] : []);
 }

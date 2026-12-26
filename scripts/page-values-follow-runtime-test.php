@@ -437,6 +437,17 @@ bts_section('An old draft\'s Meta Description follows its text after a restore o
     bts_check_same(pg_page($site, $id)['description'], 'He said \\"yes\\".', 'A description with backslashes of the owner\'s own stays:');
 });
 
+bts_section('A Meta Description follows the text that Recovery puts back', static function () use ($site, &$owner): void {
+    // As an old editor left a numbered list, and the revision it was before.
+    $id = pg_new($site, $owner, ['page_title' => 'Steps', 'body_markdown' => '1. Kowalskifirm is over.']);
+    bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'page', 'steps', 'Steps', 'draft', 'steps.md', 'x', ?, '{}', 'database', 'x', 1, NOW())")
+        ->execute([$id, "\n7. Kowalskifirm is over.\n"]);
+    bts_request($site, '/admin/editor-recovery.php', $owner, bts_form_fields(bts_request($site, '/admin/editor-recovery.php', $owner)['body'], 'name="post_id" value="' . $id . '"'));
+    bts_check_same(pg_made($site, $id), ['steps', '7. Kowalskifirm is over.'], 'Restored, its address and description');
+    pg_save($site, $owner, $id, ['body_markdown' => 'Who we are.']);
+    bts_check_same(pg_made($site, $id), ['steps', 'Who we are.'], 'With another text');
+});
+
 bts_section('An import stores what it was given', static function () use ($site, &$owner): void {
     $imported = bts_run($site, <<<'PHP'
         require_once __DIR__ . '/_bonumark_stream/app/pages.php';

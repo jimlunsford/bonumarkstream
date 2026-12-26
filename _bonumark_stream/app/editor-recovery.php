@@ -1324,7 +1324,8 @@ function bms_editor_recovery_apply(string $body, array $blocks): string
  * matches, nothing is written. The write itself succeeds only while the
  * post is still exactly as it was read here, so an edit saved in the
  * meantime is never written over: then nothing is written either. The body
- * keeps every other byte. The version before is kept as a revision, as a
+ * keeps every other byte, and what the site made of the text follows it
+ * (bms_values_made_from_body()). The version before is kept as a revision, as a
  * save keeps it, and followers get an Update as for any edit.
  *
  * @param list<int> $ordinals
@@ -1361,11 +1362,12 @@ function bms_editor_recovery_restore(int $postId, array $ordinals, string $conte
         $authorId = (int)$page['author_id'];
     }
     try {
-        bms_update_post_body($page, $body, ['source' => 'editor_recovery', 'exact' => true, 'unchanged' => $row]);
+        bms_update_post_body($page, $body, ['source' => 'editor_recovery', 'exact' => true, 'unchanged' => $row, 'values' => bms_values_made_from_body($page, $body)]);
     } catch (BmsStreamPostChanged $e) {
         throw new BmsEditorRecoveryRefused('“' . $title . '” changed after this page loaded, so nothing was restored. Review its blocks again.');
     }
     // Kept once the restore is written, so a refused one leaves no revision.
     bms_record_revision_from_page($page, $page['status'] === 'published' ? 'published' : 'draft', $filename, $authorId);
+    bms_keep_earlier_autosave($page);
     return ['title' => $title, 'restored' => count($plan)];
 }

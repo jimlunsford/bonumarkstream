@@ -30,6 +30,7 @@
  *   photo that went out on another day than it was saved. Only the exact
  *   value does: one the owner made of it is the owner's. A draft made from a
  *   revision of such a post has them as a save makes them now.
+ * - They follow the text that Recovery puts back too.
  * - The composer, the full editor and Quick Edit say under the Internal title
  *   that the address is made from it while Slug is blank, and it is.
  * - No post gets /stream/page/ or /stream/stream/, the archive's addresses:
@@ -547,6 +548,30 @@ bts_section('What an earlier version made is the site\'s too', static function (
     pv_save($site, $owner, 'edit', $id, ['stream_description' => 'Media post from Lake Tahoe on July 4, 2026.']);
     pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Fireworks.']);
     bts_check_same($values($id)[2], 'Media post from Lake Tahoe on July 4, 2026.', 'With a caption, a photo\'s description the owner wrote over the site\'s');
+});
+
+bts_section('What Recovery puts back, the post follows', static function () use ($site, &$owner): void {
+    $prefix = bts_site($site)['prefix'];
+    // As an old editor left a numbered list, and the revision it was before.
+    foreach (['a draft' => 'draft', 'a post that is out' => 'publish'] as $what => $action) {
+        $id = pv_compose($site, $owner, ['stream_body' => '1. Kowalskifirm is over, for ' . $what . '.'], $action);
+        $slug = pv_post($site, $id)['slug'];
+        bts_pdo()->prepare("INSERT INTO `{$prefix}revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'stream', ?, 'x', ?, 'x.md', 'x', ?, '{}', 'database', 'x', 1, NOW())")
+            ->execute([$id, $slug, $action === 'publish' ? 'published' : 'draft', "\n7. Kowalskifirm is over, for " . $what . ".\n"]);
+        $form = '';
+        foreach (preg_split('#(?=<form)#', bts_request($site, '/admin/editor-recovery.php', $owner)['body']) ?: [] as $part) {
+            $form = $form === '' && str_contains($part, 'name="post_id" value="' . $id . '"') ? $part : $form;
+        }
+        bts_expect($form !== '', 'Recovery lists ' . $what . ' whose list was renumbered');
+        bts_request($site, '/admin/editor-recovery.php', $owner, bts_form_fields($form, 'name="post_id"'));
+        $post = pv_post($site, $id);
+        $sentence = '7. Kowalskifirm is over, for ' . $what;
+        bts_check_same([$post['body'], $post['title'], $post['seo_title'], $post['description'], $post['slug'], $post['front']['slug'] ?? ''], [$sentence . '.', $sentence, $sentence, $sentence . '.', $then = $action === 'publish' ? $slug : '7-kowalskifirm-is-over-for-a-draft', $then], 'Restored, its text, title, search title, description and address');
+        bts_check_same((string)bts_row($site, 'posts', 'id = ?', [$id])['markdown_path'], 'content/' . ($action === 'publish' ? 'published' : 'drafts') . '/' . $then . '.md', 'Its record is named after its address');
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Nothing to add, for ' . $what . '.']);
+        $post = pv_post($site, $id);
+        bts_check_same([$post['title'], $post['description'], $post['slug']], ['Nothing to add, for ' . $what, 'Nothing to add, for ' . $what . '.', $action === 'publish' ? $slug : 'nothing-to-add-for-a-draft'], 'With another text, its title, description and address');
+    }
 });
 
 bts_section('Under the Internal title, the help says what a blank Slug does', static function () use ($site, &$owner): void {
