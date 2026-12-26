@@ -1550,7 +1550,7 @@
       "env": {
         "BMS_PLAIN_FAILURES_TEST_REQUIRE": "1"
       },
-      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the test fails instead of being skipped. Only PHP 8.1 keeps the database's password in a stack trace, so its setups have to run this one.",
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the test fails instead of being skipped. It runs in every setup: what PHP writes in a stack trace differs between its versions.",
       "run": [
         "php scripts/plain-failures-runtime-test.php"
       ]

@@ -499,7 +499,7 @@ function bms_public_failure_page(bool $bare, string $answer = ''): string
  */
 function bms_answer_failures(): void
 {
-    if (ini_get('display_errors') !== '0') {
+    if (bms_php_shows_errors()) {
         error_reporting(error_reporting() & ~BMS_ERRORS_THAT_STOP_PHP);
         set_error_handler('bms_log_php_message');
     }
