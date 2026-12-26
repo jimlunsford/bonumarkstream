@@ -453,17 +453,12 @@ function bms_restore_revision_as_draft(int $id): array
     return $restored + ['filename' => $filename];
 }
 
-/**
- * When what $revision holds was made, in UTC: as its post was, or as the
- * revision itself, when that is older, as beside a post an import wrote with
- * its revisions, and when the post is gone.
- */
+/** When the post $revision was kept of was made, in UTC, or, when that is gone or newer, the revision itself. */
 function bms_revision_made_at(array $revision): string
 {
     $post = bms_db()->prepare('SELECT created_at FROM ' . bms_table('posts') . ' WHERE id = ?');
     $post->execute([(int)($revision['post_id'] ?? 0)]);
-    $times = array_filter([(string)$post->fetchColumn(), (string)($revision['created_at'] ?? '')]);
-    return $times !== [] ? min($times) : '';
+    return min(array_filter([(string)$post->fetchColumn(), (string)($revision['created_at'] ?? '')]) ?: ['']);
 }
 
 function bms_revision_original_author_id(array $revision): ?int

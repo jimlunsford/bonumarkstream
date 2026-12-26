@@ -364,6 +364,37 @@ function bms_import_item_media_changes(array $context, string $body, array $gall
     return ['map' => $map, 'removed' => $removed];
 }
 
+/** $item as a document of the post it becomes, as its source holds it. */
+function bms_import_item_page(BMS_ImportItem $item): array
+{
+    $place = [];
+    foreach (bms_portability_location_keys() as $key) {
+        $place[$key] = $item->metaValue($key);
+    }
+    return $place + [
+        'post_type' => bms_import_normalize_content_type($item->contentType),
+        'title' => $item->title,
+        'body' => $item->body,
+        'description' => $item->description,
+        'seo_title' => $item->metaValue('seo_title'),
+        'featured_media' => $item->featuredMedia,
+        'media_gallery' => $item->mediaGallery,
+        'stream_created_at' => $item->createdAt,
+        'date' => $item->date,
+    ];
+}
+
+/**
+ * When the post of $item was made, in UTC, as far as its source says: the
+ * time its document keeps, or now when it keeps none. For one of an export
+ * that v0.8.5 or earlier made, a time before this site left that version,
+ * whenever it did.
+ */
+function bms_import_item_made_at(BMS_ImportItem $item): string
+{
+    return $item->metaValue('from_v085') === '1' ? '1970-01-01 00:00:00' : (bms_import_utc_instant($item->createdAt) ?: gmdate('Y-m-d H:i:s'));
+}
+
 /**
  * Write one prepared item. Stream Posts this import publishes reach
  * ActivityPub followers only when the context's federate choice is true:
@@ -596,6 +627,12 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         }
         $fields['description'] = $item->description;
         $fields['seo_title'] = $carried['seo_title'];
+    }
+    if ($contentType === 'stream' && $status !== 'published') {
+        // A draft of v0.8.5 or earlier: what that version made follows the
+        // text here too.
+        $made = bms_stream_page_with_made_values(array_replace(bms_import_item_page($item), $fields), bms_import_item_made_at($item));
+        $fields = array_replace($fields, array_intersect_key($made, ['title' => true, 'seo_title' => true, 'description' => true]));
     }
 
     $raw = bms_build_markdown_document($fields, $body);

@@ -203,6 +203,8 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
 
         $meta = [
             'exact' => '1',
+            // v0.8.6 and later name the layout version.
+            'from_v085' => $formatVersion < 2 ? '1' : '',
             'seo_title' => (string)($parsed['seo_title'] ?? ''),
             'robots' => (string)($parsed['robots'] ?? ''),
             'scheduled_at' => bms_portability_utc_from_value((string)($frontMatter['scheduled_at'] ?? '')),

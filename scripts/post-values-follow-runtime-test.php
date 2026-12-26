@@ -30,7 +30,8 @@
  *   photo that went out on another day than it was saved. Only the exact
  *   value does: one the owner made of it is the owner's. A draft made from a
  *   revision of such a post has them as a save makes them now.
- * - They follow the text that Recovery puts back too.
+ * - They follow the text that Recovery puts back too, and an imported draft
+ *   follows as one written here.
  * - The composer, the full editor and Quick Edit say under the Internal title
  *   that the address is made from it while Slug is blank, and it is.
  * - No post gets /stream/page/ or /stream/stream/, the archive's addresses:
@@ -520,6 +521,13 @@ bts_section('What an earlier version made is the site\'s too', static function (
         $made = pv_post($site, $draft);
         bts_check_same([$made['title'], $made['seo_title'], $made['description']], array_merge(['My notes, ' . $when], $old === [] ? array_values($spelled) : ['Thinking of July', 'Thinking of July.']), 'With another text, its title, search title and description');
     }
+    // One that v0.8.11 made a draft of, or that an earlier version brought
+    // back from Trash: its row is new, and its document says when it was made.
+    $id = pv_compose($site, $owner, ['stream_body' => $quoted, 'stream_title' => 'My oldest notes']);
+    $store($id, $spelled);
+    bts_pdo()->exec("UPDATE `{$prefix}posts` SET content_front_matter = JSON_SET(content_front_matter, '$.stream_created_at', '2026-07-01 09:00:00') WHERE id = {$id}");
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of September.']);
+    bts_check_same(array_slice($values($id), 0, 3), ['My oldest notes', 'Thinking of September', 'Thinking of September.'], 'One written again by an earlier version, with another text, its title, search title and description');
     // A photo that went out by its schedule, two days after it was saved.
     $id = pv_compose($site, $owner, ['stream_body' => 'A caption.']);
     $front = pv_post($site, $id)['front'];
@@ -572,6 +580,63 @@ bts_section('What Recovery puts back, the post follows', static function () use 
         $post = pv_post($site, $id);
         bts_check_same([$post['title'], $post['description'], $post['slug']], ['Nothing to add, for ' . $what, 'Nothing to add, for ' . $what . '.', $action === 'publish' ? $slug : 'nothing-to-add-for-a-draft'], 'With another text, its title, description and address');
     }
+});
+
+/** The zip a Full export of $format is, with $drafts: entry => [front matter values, text]. */
+function pv_export(int $format, array $drafts): string
+{
+    $file = bts_temp_file('export', '.zip');
+    $zip = new ZipArchive();
+    $zip->open($file, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('EXPORT.txt', "Bonumark Stream export\nType: full\n");
+    $zip->addFromString('markdown/manifest.json', json_encode(['version' => 'x'] + ($format > 1 ? ['format_version' => $format] : []) + ['items' => []]));
+    foreach ($drafts as $entry => [$values, $text]) {
+        $front = '';
+        foreach ($values + ['status' => 'draft', 'content_type' => str_contains($entry, 'pages/') ? 'page' : 'stream', 'date' => '2026-01-05'] as $key => $value) {
+            $front .= $key . ': "' . str_replace(['\\', '"'], ['\\\\', '\\"'], $value) . "\"\n";
+        }
+        $zip->addFromString('markdown/' . $entry, "---\n" . $front . "---\n\n" . $text . "\n");
+    }
+    $zip->close();
+    return (string)file_get_contents($file);
+}
+
+/** Import $bytes as the owner does, with $options. Returns the new posts' ids by their slugs. */
+function pv_import(string $site, array &$owner, string $name, string $bytes, array $options): array
+{
+    $posts = '`' . bts_site($site)['prefix'] . 'posts`';
+    $last = (int)bts_pdo()->query('SELECT MAX(id) FROM ' . $posts)->fetchColumn();
+    $token = bts_token(bts_request($site, '/admin/import.php', $owner)['body']);
+    bts_request($site, '/admin/import.php', $owner, ['csrf_token' => $token, 'import_action' => 'preview', 'import_source' => 'upload'], ['files' => ['import_file' => [$name, 'application/octet-stream', $bytes]]]);
+    $page = bts_request($site, '/admin/import.php', $owner)['body'];
+    bts_request($site, '/admin/import.php', $owner, array_merge(bts_form_fields($page, 'name="preview_token"'), ['target_status' => 'draft', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0'], $options));
+    return bts_pdo()->query('SELECT slug, id FROM ' . $posts . ' WHERE id > ' . $last . ' ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
+bts_section('An imported draft follows its text and its title too', static function () use ($site, &$owner): void {
+    // As v0.8.5 and earlier stored one with an Internal title of the owner's.
+    $quoted = 'He said "leave Kowalskifirm" thrice.';
+    $draft = static fn(string $title, string $slug, string $made): array => [['title' => $title, 'slug' => $slug, 'stream_created_at' => $made, 'seo_title' => 'He said \\"leave Kowalskifirm\\" thrice', 'description' => 'He said \\"leave Kowalskifirm\\" thrice.'], $quoted];
+    $soon = date('Y-m-d H:i:s');
+    foreach ([
+        'an export of v0.8.5, made after this site left that version' => [1, $soon, true],
+        'a later export, of a draft made before' => [2, '2026-01-05 10:00:00', true],
+        'the same, without its dates' => [2, '2026-01-05 10:00:00', true, ['preserve_dates' => '0']],
+        'a later export, of a draft made since' => [2, $soon, false],
+    ] as $what => $case) {
+        [$format, $made, $follows] = $case;
+        $slug = 'my-notes-' . substr(md5($what), 0, 6);
+        $id = (int)(pv_import($site, $owner, 'full-export.zip', pv_export($format, ['posts/drafts/' . $slug . '.md' => $draft('My notes', $slug, $made)]), $case[3] ?? [])[$slug] ?? 0);
+        bts_expect($id > 0 && pv_post($site, $id)['title'] === 'My notes', 'A draft from ' . $what);
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of August.']);
+        $post = pv_post($site, $id);
+        bts_check_same([$post['title'], $post['seo_title'], $post['description']], $follows ? ['My notes', 'Thinking of August', 'Thinking of August.'] : ['My notes', 'He said \\"leave Kowalskifirm\\" thrice', 'He said \\"leave Kowalskifirm\\" thrice.'], 'With another text, its search title and description ' . ($follows ? 'follow it' : 'are the owner\'s') . ':');
+    }
+    $file = "---\ntitle: \"My file\"\nslug: \"my-file\"\nstatus: \"draft\"\nstream_created_at: \"2026-01-05 10:00:00\"\ndescription: \"He said \\\\\\\"leave Kowalskifirm\\\\\\\" thrice.\"\n---\n\n" . $quoted . "\n";
+    $id = (int)(pv_import($site, $owner, 'my-file.md', $file, ['preserve_dates' => '0'])['my-file'] ?? 0);
+    bts_expect($id > 0, 'A draft from a Markdown file of v0.8.5');
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of autumn.']);
+    bts_check_same([pv_post($site, $id)['seo_title'], pv_post($site, $id)['description']], ['Thinking of autumn', 'Thinking of autumn.'], 'With another text, its search title and description');
 });
 
 bts_section('Under the Internal title, the help says what a blank Slug does', static function () use ($site, &$owner): void {

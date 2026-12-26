@@ -323,19 +323,18 @@ function bms_stream_values_made(array $page): array
     // Only a post made while the site ran v0.8.5 or earlier has such a value
     // of the site's, or one an export of such a site brought, whose three
     // values are all alike. Beside others, it is the owner's.
-    if (count($earlier) === 3 || ($earlier !== [] && (string)($page['created_at'] ?? '') <= bms_left_v085_at())) {
+    if (count($earlier) === 3 || ($earlier !== [] && bms_stream_post_made_at($page) <= bms_left_v085_at())) {
         $made += $earlier;
     }
     return $made;
 }
 
 /**
- * The Stream Post document $page with each of its title, search title and
- * description that is still what the site made (bms_stream_values_made()) in
- * the form a save stores now. $madeAt is when the post it comes from was made,
- * in UTC. What makes a new post of an earlier one, such as Restore as Draft,
- * stores it so: the new post is dated now, and a value as v0.8.5 and earlier
- * spelled it would no longer be known as the site's there.
+ * The Stream Post document $page with each value the site made
+ * (bms_stream_values_made()) that v0.8.5 or earlier spelled otherwise as a
+ * save stores it now. $madeAt is when the post it comes from was made, in UTC.
+ * Restore as Draft and an import store it so, as they know when that was: the
+ * post they write is dated now, and its own document may not say.
  */
 function bms_stream_page_with_made_values(array $page, string $madeAt): array
 {
@@ -346,12 +345,38 @@ function bms_stream_page_with_made_values(array $page, string $madeAt): array
         if ($from['text'] < 0) {
             continue;
         }
-        $page[$field] = bms_stream_made_value($field, $sources['texts'][$from['text']], $from['date'], $sources['media']);
+        $make = static fn(): string => bms_stream_made_value($field, $sources['texts'][$from['text']], $from['date'], $sources['media']);
+        if (bms_stream_text_is_generated(trim((string)$page[$field]), $make)) {
+            continue;
+        }
+        $page[$field] = $make();
         if (array_key_exists($field, (array)($page['front_matter'] ?? []))) {
             $page['front_matter'][$field] = $page[$field];
         }
     }
     return $page;
+}
+
+/**
+ * When the Stream Post $page was made, in UTC: when its row was, or, when that
+ * is earlier, at the time its document keeps, which is on the site's clock
+ * unless it names an offset. A post that Restore as Draft, an import or, in
+ * versions before v0.8.0, Trash wrote again has a new row, and the document
+ * it had.
+ */
+function bms_stream_post_made_at(array $page): string
+{
+    $stored = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
+    $document = $stored['stream_created_at'] ?? $page['stream_created_at'] ?? '';
+    $times = [(string)($page['created_at'] ?? '')];
+    if (is_string($document) && preg_match('/^\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/', $document) === 1) {
+        try {
+            $times[] = (new DateTimeImmutable(trim($document), bms_site_timezone()))->setTimezone(bms_utc_timezone())->format('Y-m-d H:i:s');
+        } catch (Throwable $e) {
+            // Not a time: the row's own counts.
+        }
+    }
+    return min(array_filter($times) ?: ['']);
 }
 
 /**
