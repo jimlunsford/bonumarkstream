@@ -1192,6 +1192,14 @@
           }
           currentHash = hashInput ? hashInput.value : currentHash;
           card.classList.toggle('has-no-text', content.innerHTML.trim() === '');
+          // The post's link card goes with its link.
+          if (json.link_preview === false) {
+            card.querySelectorAll('.stream-link-preview').forEach(function (preview) {
+              if (!insideUserContent(preview)) {
+                preview.remove();
+              }
+            });
+          }
           // Saved: this browser keeps the text no longer.
           forgetQuickEditCopy(form);
           keepingCopy = false;

@@ -7,6 +7,9 @@
 
 require_once __DIR__ . '/functions.php';
 
+/** The front matter fields of a Stream Post's link card. */
+const BMS_LINK_PREVIEW_FIELDS = ['link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name'];
+
 function bms_parse_markdown_file(string $file): array
 {
     $raw = file_get_contents($file);

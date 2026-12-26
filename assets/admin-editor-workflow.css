@@ -327,6 +327,19 @@ body.bonumark-admin .editor-mobile-action-bar {
 }
 
 
+/* The Stream editor's Link Card card. */
+body.bonumark-admin .editor-link-card-title {
+  font-weight: 700;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+
+body.bonumark-admin .editor-link-card-address {
+  color: var(--admin-muted);
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+
 /* Page editor workflow, v0.5.57. */
 body.bonumark-admin .page-editor-title-card .editor-title-input {
   font-weight: 760;

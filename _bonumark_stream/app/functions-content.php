@@ -322,11 +322,13 @@ function bms_as_made_from_request(string $name): array
 
 /**
  * The link card of the Stream Post the form being sent holds. $stored is the
- * post it edits, as it is stored, whose card stays; a new post has none.
+ * post it edits, as it is stored, whose card stays while its link does
+ * (bms_link_preview_stays()) and Remove this link card isn't ticked. A new
+ * post has none.
  */
 function bms_stream_link_preview_request_fields(?array $stored = null): array
 {
-    $keys = ['link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name'];
+    $keys = BMS_LINK_PREVIEW_FIELDS;
     if (array_key_exists('link_preview_enabled', $_POST)) {
         if ((string)($_POST['link_preview_enabled'] ?? '0') !== '1') {
             return [];
@@ -338,6 +340,10 @@ function bms_stream_link_preview_request_fields(?array $stored = null): array
         return trim((string)$fields['link_preview_url']) !== '' ? $fields : [];
     }
 
+    require_once __DIR__ . '/link-preview.php';
+    if ($stored === null || bms_request_text($_POST, 'link_preview_remove') === '1' || !bms_link_preview_stays($stored, (string)($_POST['body_markdown'] ?? ''))) {
+        return [];
+    }
     $existing = is_array($stored['front_matter'] ?? null) ? $stored['front_matter'] : [];
     $fields = [];
     foreach ($keys as $key) {

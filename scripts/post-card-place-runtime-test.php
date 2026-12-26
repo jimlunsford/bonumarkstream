@@ -6,6 +6,13 @@
  * - A save in the full editor, and its preview, keep the card and the place
  *   of the post being edited, also while another post, published or
  *   scheduled, has its address, as after a draft is restored from Trash.
+ * - The card goes with its link: when a save takes the card's address out of
+ *   the text, in the full editor, its preview or the Stream's Quick edit,
+ *   the post has the card no longer. It stays when the link only moved, in
+ *   whatever way it is written, and when its address was never in the text.
+ *   A revision has it as it was, and Link Recovery leaves it alone.
+ * - The full editor shows the card, with a way to remove it. A post the card
+ *   was all of isn't left empty.
  *
  * BMS_POST_CARD_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -118,6 +125,107 @@ bts_section('A post keeps its own card and place while another has its address',
     pc_act($site, $owner, 'restore.php', ['trash_id' => (string)(bts_row($site, 'trash', 'post_id = ?', [$id])['id'] ?? 0)]);
     pc_save($site, $owner, $id, ['stream_slug' => 'harbor-none-again']);
     bts_check_same([pc_post($site, $id)['slug'], pc_post($site, $id)['card']], ['harbor-none-again', ''], 'A draft without a card, saved the same way, has none:');
+});
+
+/** Save the published post with the Stream's Quick edit. Returns the answer. */
+function pc_quick(string $site, array &$owner, int $id, string $body): array
+{
+    $card = bts_form_fields(bts_request($site, '/stream/' . pc_post($site, $id)['slug'] . '/', $owner)['body'], 'data-stream-quick-edit-hash');
+    $response = bts_request($site, '/admin/stream-quick-edit.php', $owner, ['body' => $body] + $card, ['headers' => ['Accept: application/json']]);
+    return ['status' => $response['status']] + (array)json_decode($response['body'], true);
+}
+
+const PC_URL = 'https://kowalskifirm.example/offer_letter/?a=1&b=2';
+
+bts_section('The card goes with its link', static function () use ($site, &$owner): void {
+    $card = pc_card(PC_URL, 'Kowalskifirm offer');
+    $with = 'Reading this: ' . PC_URL . '.';
+    $id = pc_compose($site, $owner, ['stream_body' => $with] + $card);
+    bts_expect(pc_post($site, $id)['card'] === PC_URL, 'A draft has its link\'s card');
+    pc_save($site, $owner, $id, ['body_markdown' => 'Reading more: ' . PC_URL]);
+    bts_check_same(pc_post($site, $id)['card'], PC_URL, 'It stays while the link is in the text:');
+    bts_check(!str_contains(pc_preview($site, $owner, $id, ['body_markdown' => 'Reading.']), 'Kowalskifirm offer') && str_contains(pc_preview($site, $owner, $id), 'Kowalskifirm offer'), 'With the link taken out, the preview has no card');
+    pc_save($site, $owner, $id, ['body_markdown' => 'Reading.', 'stream_submit_action' => 'publish']);
+    $page = pc_visit($site, $id);
+    bts_check(pc_post($site, $id)['card'] === '' && pc_post($site, $id)['card title'] === '' && str_contains($page, 'Reading.') && stripos($page, 'kowalskifirm') === false, 'Saved without it and published, the post has none');
+    $id = pc_compose($site, $owner, ['stream_body' => $with] + $card, 'publish');
+    $revisions = (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'revisions` WHERE post_id = ' . $id)->fetchColumn();
+    $answer = pc_quick($site, $owner, $id, 'Reading still: ' . PC_URL);
+    bts_check_same([$answer['status'], $answer['link_preview'] ?? null, pc_post($site, $id)['card']], [200, true, PC_URL], 'The Stream\'s Quick edit keeps the card while the link is in the text:');
+    $answer = pc_quick($site, $owner, $id, 'Reading.');
+    bts_check_same([$answer['status'], $answer['link_preview'] ?? null, pc_post($site, $id)['card'], pc_post($site, $id)['body']], [200, false, '', 'Reading.'], 'And takes it off with the link, and says so to the open page:');
+    bts_check(!str_contains(pc_visit($site, $id), 'Kowalskifirm offer') && !str_contains(pc_visit($site, $id), 'https://kowalskifirm.example'), 'The post\'s page has no card');
+    $kept = bts_row($site, 'revisions', 'post_id = ?', [$id]);
+    bts_check((int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'revisions` WHERE post_id = ' . $id)->fetchColumn() === $revisions + 2, 'Each of the two saves kept one revision');
+    bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/revisions.php?post_id=' . $id, $owner)['body']), 'revision_id' => (string)$kept['id'], 'restore_mode' => 'current']);
+    bts_check_same([pc_post($site, $id)['card'], pc_post($site, $id)['card title']], [PC_URL, 'Kowalskifirm offer'], 'Restoring the revision from before brings it back:');
+});
+
+bts_section('The card stays when its link only moved, or was never in the text', static function () use ($site, &$owner): void {
+    $card = pc_card(PC_URL, 'Kowalskifirm offer');
+    $written = [
+        'as it is, at the end' => 'Read it. ' . PC_URL,
+        'as a Markdown link' => 'Read [their offer](' . PC_URL . ' "A title").',
+        'as a link with entities' => 'Read [it](' . str_replace('&', '&amp;', PC_URL) . ').',
+        'written out with entities' => 'Read ' . str_replace('&', '&#38;', PC_URL) . ' now.',
+        'in angle brackets' => 'Read <' . PC_URL . '>.',
+        'in bold' => 'Read **' . PC_URL . '** now.',
+        'in italics' => 'Read _' . PC_URL . '_, now.',
+        'in a quote and a list' => "> - " . PC_URL . "\n",
+    ];
+    foreach ($written as $way => $text) {
+        $id = pc_compose($site, $owner, ['stream_body' => 'First ' . PC_URL . ' then.'] + $card, 'publish');
+        pc_save($site, $owner, $id, ['body_markdown' => $text]);
+        $kept = pc_post($site, $id)['card'];
+        pc_quick($site, $owner, $id, 'Again: ' . PC_URL);
+        bts_check_same([$kept, pc_post($site, $id)['card']], [PC_URL, PC_URL], 'With the link ' . $way . ', and then moved back,');
+        pc_save($site, $owner, $id, ['body_markdown' => $text]);
+        pc_quick($site, $owner, $id, 'Nothing.');
+        bts_check_same(pc_post($site, $id)['card'], '', 'Taken out of a text that has it ' . $way . ', the card goes:');
+    }
+    $id = pc_compose($site, $owner, ['stream_body' => 'See ' . PC_URL . ' here.'] + $card);
+    pc_save($site, $owner, $id, ['body_markdown' => 'See ' . PC_URL . '3 here.']);
+    bts_check_same(pc_post($site, $id)['card'], '', 'A longer address is another one:');
+    $id = pc_compose($site, $owner, ['stream_body' => 'A thought.'] + $card);
+    pc_save($site, $owner, $id, ['body_markdown' => 'Another thought.', 'stream_submit_action' => 'publish']);
+    pc_quick($site, $owner, $id, 'A third thought.');
+    bts_check_same(pc_post($site, $id)['card'], PC_URL, 'A card whose address was never in the text stays:');
+    $id = pc_compose($site, $owner, ['stream_body' => 'See ' . PC_URL] + $card, 'publish');
+    bts_run($site, <<<'PHP'
+        $page = bms_find_database_content_by_id((int)$arguments['id'], ['published']);
+        bms_update_stream_post_body($page, 'See https://elsewhere.example/', ['exact' => true, 'source' => 'link_recovery']);
+        bts_out(true);
+        PHP, ['id' => $id]);
+    bts_check_same([pc_post($site, $id)['body'], pc_post($site, $id)['card']], ['See https://elsewhere.example/', PC_URL], 'A write of the exact text, as Link Recovery makes it, leaves the card:');
+});
+
+bts_section('The full editor shows the card, and can remove it', static function () use ($site, &$owner): void {
+    $card = pc_card(PC_URL, 'Kowalskifirm <offer>');
+    $shown = static function (int $id) use ($site, &$owner): string {
+        $html = bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'];
+        return preg_match('#<section[^>]*data-editor-card="link-card".*?</section>#s', $html, $match) === 1 ? $match[0] : '';
+    };
+    $id = pc_compose($site, $owner, ['stream_body' => 'A thought.'] + $card);
+    $html = $shown($id);
+    $text = trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES, 'UTF-8')));
+    bts_check(str_starts_with($text, 'Link Card ' . pc_post($site, $id)['card title'] . ' ' . PC_URL . ' Remove this link card') && str_contains($html, 'name="link_preview_remove"'), 'It shows the card\'s title and address, and Remove this link card (' . $text . ')');
+    pc_save($site, $owner, $id);
+    bts_check_same(pc_post($site, $id)['card'], PC_URL, 'Left alone, the card stays:');
+    bts_check(!str_contains(pc_preview($site, $owner, $id, ['link_preview_remove' => '1']), 'https://kowalskifirm.example'), 'The preview leaves it out once that is ticked');
+    pc_save($site, $owner, $id, ['link_preview_remove' => '1']);
+    bts_check_same([pc_post($site, $id)['card'], pc_post($site, $id)['body'], $shown($id)], ['', 'A thought.', ''], 'Saved, the post has no card, and the editor shows none:');
+    // A post the card was all of.
+    $id = pc_compose($site, $owner, ['stream_body' => PC_URL] + $card, 'publish');
+    foreach (['its link taken out' => ['body_markdown' => ''], 'Remove this link card ticked' => ['body_markdown' => '', 'link_preview_remove' => '1']] as $way => $changes) {
+        $notice = pc_save($site, $owner, $id, $changes);
+        bts_check(str_contains($notice, 'Stream post cannot be empty.') && pc_post($site, $id)['body'] === PC_URL && pc_post($site, $id)['card'] === PC_URL, 'With ' . $way . ' and nothing else left, the save is refused, and the post is as it was (' . $notice . ')');
+    }
+    $answer = pc_quick($site, $owner, $id, '');
+    bts_check_same([$answer['status'], $answer['message'] ?? '', pc_post($site, $id)['card']], [422, 'A Stream Post cannot be completely empty.', PC_URL], 'The Stream\'s Quick edit refuses it as well:');
+    // One the card was all of from the start keeps it with no text.
+    $id = pc_compose($site, $owner, ['stream_body' => 'A thought.'] + $card, 'publish');
+    $answer = pc_quick($site, $owner, $id, '');
+    bts_check_same([$answer['status'], pc_post($site, $id)['body'], pc_post($site, $id)['card']], [200, '', PC_URL], 'With a card whose address was never in the text, the text can go:');
 });
 
 bts_finish('Post card and place HTTP regression test');

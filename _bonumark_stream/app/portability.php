@@ -34,7 +34,7 @@ function bms_portability_location_keys(): array
 /** @return list<string> */
 function bms_portability_link_preview_keys(): array
 {
-    return ['link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name'];
+    return BMS_LINK_PREVIEW_FIELDS;
 }
 
 /* -------------------------------------------------------------------------

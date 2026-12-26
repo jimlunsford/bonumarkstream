@@ -365,6 +365,29 @@ function bms_stream_editor_gallery_items(array $page): array
     return $items;
 }
 
+/**
+ * The editor's Link Card card, for a Stream Post that has one: what it links
+ * to, and a way to take it off. It stays open: a card can hold a link that
+ * is no longer in the text.
+ */
+function bms_stream_link_card_fields(array $page): void
+{
+    require_once __DIR__ . '/link-preview.php';
+    $card = bms_link_preview_from_page($page);
+    if ($card['url'] === '') {
+        return;
+    }
+    ?>
+    <section class="side-card editor-secondary-card editor-link-card" data-editor-card="link-card" data-editor-card-note aria-label="Link card">
+      <h3>Link Card</h3>
+      <?php if ($card['title'] !== ''): ?><p class="editor-link-card-title"><?= htmlspecialchars($card['title'], ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
+      <p class="editor-link-card-address"><?= htmlspecialchars($card['url'], ENT_QUOTES, 'UTF-8') ?></p>
+      <label class="checkbox-line"><input type="checkbox" name="link_preview_remove" value="1" aria-describedby="link-preview-remove-help"> Remove this link card</label>
+      <p class="field-help" id="link-preview-remove-help">Saving takes it off the post. It also goes when you take its link out of the text.</p>
+    </section>
+    <?php
+}
+
 function bms_stream_media_fields(array $page = []): void
 {
     $galleryItems = bms_stream_editor_gallery_items($page);
