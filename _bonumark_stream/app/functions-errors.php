@@ -410,6 +410,11 @@ function bms_finish_public_route(): bool
     $last = error_get_last();
     $stopped = $failure === null && is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0;
     if ($failure === null && !$stopped) {
+        // A HEAD shows no page, so what this one took, shared text and
+        // notices, waits for a page that is shown.
+        if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD') {
+            bms_put_back_notices();
+        }
         while (ob_get_level() > $route['level'] && @ob_end_flush()) {
             // Until one that can't be ended, which PHP sends as it ends.
         }

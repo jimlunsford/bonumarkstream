@@ -40,7 +40,8 @@
  *   composer that does not hold it; and that a reply's composer takes none;
  * - that the composer asked for its form token (renew=1) takes neither a
  *   waiting share nor a notice, and gives a token and a request key that a
- *   Post accepts, while a composer a page loads takes and shows both;
+ *   Post accepts, while a composer a page loads takes and shows both, and
+ *   that a HEAD of Home takes neither;
  * - that a share no website started, sent with Origin: null and
  *   Sec-Fetch-Site: none, is taken as any other, signed in or out (Work 76);
  *   that Origin: null with any other Sec-Fetch-Site, or without one, and
@@ -486,6 +487,14 @@ bts_section('A request that shows no one the composer takes nothing', static fun
     $loaded = $shows('/admin/stream-composer.php?return_to=%2F', ['headers' => ['X-Requested-With: XMLHttpRequest']]);
     $next = $shows('/');
     bts_check($loaded === $once && $next === $gone, 'A composer a page loads into place takes both and shows them (' . bts_show([$loaded, $next]) . ')');
+
+    foreach (['/', '/?bms-shared=1'] as $path) {
+        $wait();
+        $head = bts_request($site, $path, $owner, null, ['method' => 'HEAD']);
+        $first = $shows('/');
+        $second = $shows('/');
+        bts_check($head['status'] === 200 && $first === $once && $second === $gone, 'A HEAD of ' . $path . ' takes nothing: the next Home shows both, once (HTTP ' . $head['status'] . ', ' . bts_show([$first, $second]) . ')');
+    }
 
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Written before the sign-in.%'");
 });
