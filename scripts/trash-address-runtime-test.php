@@ -15,9 +15,9 @@
  * one. A post that an earlier version moved to Trash still holds its own in
  * its row, with no migration to change it, and gives it up when another one
  * needs it. Trash and its search, the revisions screen, the Database export,
- * an account's list of comments, a media item's list of the posts that use
- * it, and ActivityPub's record of the change go on showing the real address,
- * and the site gives no new post the slug of a post in Trash.
+ * a media item's list of the posts that use it, and ActivityPub's record of
+ * the change go on showing the real address, a member's list of comments
+ * shows none, and the site gives no new post the slug of a post in Trash.
  *
  * BMS_TRASH_ADDRESS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,

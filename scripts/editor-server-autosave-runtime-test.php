@@ -63,7 +63,6 @@ bts_section('Editor server autosave', static function () use ($source, $report):
     $base = bts_site($site)['base'];
     $path = rtrim((string)bts_site($site)['path'], '/');
     $keys = [
-        'page' => 'bonumark-autosave:' . $path . '/admin/page-edit.php:file:server-page.md',
         'new-page' => 'bonumark-autosave:' . $path . '/admin/page-new.php:new-stream-post',
         // As an earlier version kept them.
         'other' => 'bonumark-autosave:' . $path . '/admin/edit.php:file:server-other-post.md',
@@ -95,11 +94,12 @@ bts_section('Editor server autosave', static function () use ($source, $report):
         // One a post that had the draft's file before it left there.
         $autosave->execute([$owner, substr(hash('sha256', (string)$arguments['left']), 0, 64), 'Harbor notes', 'harbor-notes', 'harbor-notes.md', 'Text of another post.']);
         $pdo->exec('UPDATE `' . $prefix . "autosaves` SET updated_at = '2026-01-04 09:00:00' WHERE filename = 'harbor-notes.md'");
-        bts_out($pdo->query('SELECT slug, id FROM `' . $prefix . "posts` WHERE post_type = 'stream'")->fetchAll(PDO::FETCH_KEY_PAIR));
+        bts_out($pdo->query('SELECT slug, id FROM `' . $prefix . "posts`")->fetchAll(PDO::FETCH_KEY_PAIR));
         PHP, ['other' => $keys['other'], 'earlier' => $keys['post-earlier'], 'left' => 'bonumark-autosave:' . $path . '/admin/edit.php:file:harbor-notes.md', 'kept' => 'bonumark-autosave:' . $path . '/admin/edit.php:file:boat-notes.md']);
     foreach (['post' => 'server-post', 'draft' => 'server-draft', 'moving' => 'harbor-notes'] as $kind => $slug) {
         $keys[$kind] = 'bonumark-autosave:' . $path . '/admin/edit.php:post:' . (int)$ids[$slug];
     }
+    $keys['page'] = 'bonumark-autosave:' . $path . '/admin/page-edit.php:post:' . (int)$ids['server-page'];
     // And an older one of each under its post's id.
     foreach (['server-post', 'boat-notes'] as $slug) {
         bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . "autosaves` (user_id, draft_key, title, slug, section, filename, markdown, fields_json, created_at, updated_at) SELECT author_id, ?, title, slug, 'published', CONCAT(slug, '.md'), 'An older copy.', '{}', '2026-02-01 09:00:00', '2026-02-01 09:00:00' FROM `" . bts_site($site)['prefix'] . 'posts` WHERE slug = ?')
