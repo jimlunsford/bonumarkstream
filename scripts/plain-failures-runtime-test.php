@@ -163,11 +163,11 @@ function pf_open(string $site, array $requests): array
     return $answers;
 }
 
-/** The error log's text since it held $before bytes, and its entries: PHP 8.5 adds a stack trace to PHP's own. */
+/** The error log's text since it held $before bytes, 8 MB at most, and its entries: PHP 8.5 adds a stack trace to PHP's own. */
 function pf_log(string $log, int $before): string
 {
     clearstatcache();
-    return is_file($log) ? substr((string)file_get_contents($log), $before) : '';
+    return is_file($log) ? (string)file_get_contents($log, false, null, $before, 8000000) : '';
 }
 
 function pf_entries(string $text): array
@@ -514,6 +514,22 @@ function pf_check_screens(string $site, string $log): void
         $warned = $label === 'a warning and then an error';
         bts_check(count(array_filter($entries, static fn(string $entry): bool => str_contains($entry, $line))) === 4 && count($entries) >= 4 && (!$warned || count($entries) === 8), 'The error log names each of the four once' . ($warned ? ', and has PHP\'s warnings' : '') . ' (' . count($entries) . ' entries' . (count($entries) === 4 ? '' : ': ' . substr(implode(' / ', $entries), 0, 500)) . ')');
         bts_check(pf_holds($logged, [PF_TYPED]) === [], 'It doesn\'t hold what a function was given');
+    }
+    // What the last screen left for the next page is on the next that goes
+    // out: not on one that fails in its header, or, where the host holds
+    // the whole page back, after it.
+    $left = 'bms_flash("Kept for the next page."); $_SESSION["bms_saved_editor_copies"] = ["bonumark-autosave:/admin/edit.php:post:1"]; ';
+    $fail = 'throw new LogicException("detail for the log");';
+    foreach (['in its header' => ['_layout.php', '    echo \'<div class="admin-page-title">', '', $fail], 'after it' => ['help.php', '<?php bms_admin_footer(); ?>', 'ob_start(); ', '<?php ' . $fail . ' ?>']] as $where => [$file, $marker, $hold, $code]) {
+        pf_with_admin_code($site, 'help.php', 'bms_admin_header(', $hold . $left, static function () use ($site, $owner, $where, $file, $marker, $code): void {
+            pf_with_admin_code($site, $file, $marker, $code, static function () use ($site, $owner, $where): void {
+                $why = pf_wrong($site, pf_open($site, [['/admin/help.php', $owner]])[0], 'admin', 500, PF_NOTICE);
+                bts_check($why === '', 'After an error ' . $where . ', a screen that has not gone out answers HTTP 500 in its place' . ($why === '' ? '' : ' (' . $why . ')'));
+            });
+        });
+        [$next, $later] = array_map(static fn(): string => pf_open($site, [['/admin/help.php', $owner]])[0]['body'], [1, 2]);
+        bts_check(str_contains($next, 'Kept for the next page.') && str_contains($next, 'data-saved-editor-copies'), 'The next page has the notice, and names the editor\'s saved copy');
+        bts_check(!str_contains($later, 'Kept for the next page.') && !str_contains($later, 'data-saved-editor-copies'), 'And the page after it has neither');
     }
 }
 

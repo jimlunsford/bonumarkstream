@@ -608,13 +608,14 @@ function bms_answer_failure(Throwable $e, bool $logged = false): void
     if (headers_sent()) {
         if ($shape === 'admin' && preg_grep('~^Content-Type:\s*text/html~i', headers_list()) !== []) {
             // Out of a tag the page was writing, by a comment that ends its
-            // quotes, of a field, whose text the notice would be, and of any
-            // part of the page that may be closed.
-            echo '<!--"\'--></textarea></select></table></main><div class="admin-content"><div class="notice-stack"><div class="flash notice error" role="alert"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>The rest of this page could not be shown.</strong><p>'
+            // quotes, of a field or a link, whose text the notice would be,
+            // and of any part of the page that may be closed.
+            echo '<!--"\'--></textarea></select></a></table></main><div class="admin-content"><div class="notice-stack"><div class="flash notice error" role="alert"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>The rest of this page could not be shown.</strong><p>'
                 . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p></div></div></div></div>';
         }
         return;
     }
+    bms_put_back_notices();
     [$type, $body] = match ($shape) {
         'admin' => ['text/html; charset=UTF-8', bms_admin_failure_page($text)],
         'page' => ['text/html; charset=UTF-8', bms_public_failure_page(true)],
