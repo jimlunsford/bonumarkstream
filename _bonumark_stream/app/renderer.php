@@ -201,9 +201,13 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         // Nothing is shared into a reply.
     } elseif (isset($recovery['stream_body'])) {
         if (!bms_share_target_payload_is_empty(bms_share_target_pending_payload())) {
+            // A save that could not be confirmed can't be sent again from here.
+            $unconfirmed = ($_SESSION['bms_composer_requests'][(string)($recovery['composer_request_key'] ?? '')]['state'] ?? '') === 'working';
             $flashes[] = [
                 'type' => 'warning',
-                'message' => 'This text was not posted yet. Post it, and what you just shared comes next.',
+                'message' => $unconfirmed
+                    ? 'This text may not have been posted. Check your Stream and Drafts. What you just shared is still waiting.'
+                    : 'This text was not posted yet. Post it, and what you just shared comes next.',
                 'class' => 'is-warning',
             ];
         }
@@ -221,7 +225,13 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     }
 
     $requestKey = (string)($recovery['composer_request_key'] ?? '');
-    if (!isset($_SESSION['bms_composer_requests'][$requestKey])) { $requestKey = bms_composer_request_key(); }
+    if (!isset($_SESSION['bms_composer_requests'][$requestKey])) {
+        $requestKey = bms_composer_request_key();
+        // The kept text goes by the new key, so that posting it clears it.
+        if ($recovery !== []) {
+            $_SESSION['bms_composer_recovery']['composer_request_key'] = $requestKey;
+        }
+    }
     // A share sent while signed out says so above the text it fills in.
     $sharedNotice = $sharedSignedOut && $prefillBody !== ''
         ? 'This text came from a share sent while signed out. Check it before you post.'

@@ -68,6 +68,8 @@ $site = bts_site_start([
     'source' => rtrim((string)getenv('BMS_SHARE_TARGET_TEST_SOURCE') ?: dirname(__DIR__), '/'),
     'config' => ['site_name' => 'Pending Share Fixture', 'site_tagline' => 'Shares', 'pwa_enabled' => '1', 'pwa_share_target_enabled' => '1'],
     'accounts' => ['reader' => 'commenter'],
+    // A case changes a file the site runs.
+    'php_ini' => ['opcache.enable=0'],
 ]);
 $prefix = bts_site($site)['prefix'];
 $table = $prefix . 'pending_shares';
@@ -417,6 +419,32 @@ bts_section('A share waits while the composer holds a text that was not posted',
     $send('Kowalski fourth share');
     $empty = $open();
     bts_check($empty['body'] === '' && !$empty['ready'] && $empty['waits'], 'An empty text that was not posted keeps its place too (' . bts_show($empty['body']) . ')');
+    // A text kept from a form the session no longer knows is cleared once
+    // it is posted, and the share comes then.
+    $owner = bts_login($site);
+    $post($open()['html']);
+    bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'Kowalski old form', 'stream_submit_action' => 'publish', 'composer_request_key' => str_repeat('a', 32)] + bts_form_fields($open()['html'], 'name="stream_body"'));
+    $send('Kowalski fifth share');
+    $post($open()['html']);
+    $next = $open();
+    bts_check($next['body'] === 'Kowalski fifth share' && !$next['waits'], 'Text kept from an expired form is posted once, and the share comes next (' . bts_show($next['body']) . ')');
+
+    // A save that was never confirmed can't be sent again from there.
+    $file = bts_site($site)['root'] . '/admin/quick-post.php';
+    $code = (string)file_get_contents($file);
+    $fields = bts_form_fields($next['html'], 'name="stream_body"');
+    file_put_contents($file, str_replace('$requestStarted = true;', '$requestStarted = true; exit;', $code));
+    try {
+        bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'Kowalski unconfirmed', 'stream_submit_action' => 'publish'] + $fields);
+    } finally {
+        file_put_contents($file, $code);
+    }
+    bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'Kowalski unconfirmed', 'stream_submit_action' => 'publish', 'return_to' => '/?bms-shared=1'] + $fields);
+    $send('Kowalski sixth share');
+    $unconfirmed = $open();
+    bts_check($unconfirmed['body'] === 'Kowalski unconfirmed' && !$unconfirmed['waits'] && str_contains($unconfirmed['html'], 'This text may not have been posted. Check your Stream and Drafts. What you just shared is still waiting.'),
+        'After a save that was not confirmed, the composer does not say to post it (' . bts_show($unconfirmed['body']) . ')');
+    bts_check($open('/')['body'] === 'Kowalski sixth share', 'Home at its own address has the share');
     // The file ends by checking that no share was published.
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });

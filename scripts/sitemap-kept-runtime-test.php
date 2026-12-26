@@ -347,7 +347,7 @@ bts_section('A change ends it at once', static function () use ($site, $owner): 
     bts_request($site, '/account.php?section=profile', $reader, array_merge($form, ['profile_visibility' => 'private']));
     $check('a reader makes their Profile private', '/profile/reader', false);
     $account('walker', ['username' => 'stroller']);
-    $check('an account is renamed', '/profile/rower', false);
+    $check('an account is renamed', '/profile/walker', false);
     $account('stroller', ['status' => 'inactive']);
     $check('an account is made inactive', '/profile/stroller', false);
 });
