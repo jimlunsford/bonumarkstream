@@ -362,6 +362,8 @@ bts_section('A restored Page\'s address follows its title while the Page was nev
         pg_restore($site, $owner, $id, $title, 'current');
         $page = pg_page($site, $id);
         bts_check($page['title'] === $title && strlen($page['slug']) <= 190 && str_starts_with($page['slug'], 'harborside-harborside-') && ($holder === 0 || $page['slug'] !== pg_page($site, $holder)['slug']), 'A title of ' . strlen($title) . ' letters is put back, and the address names its beginning, in ' . strlen($page['slug']) . ' letters');
+        pg_save($site, $owner, $id, ['page_title' => 'Brief']);
+        bts_check_same(pg_page($site, $id)['slug'], 'brief', 'It is still the site\'s at the next save:');
         bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'posts` WHERE id = ' . $id);
     }
     // Any other address stays.

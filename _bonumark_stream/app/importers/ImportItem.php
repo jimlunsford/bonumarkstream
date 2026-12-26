@@ -75,7 +75,7 @@ class BMS_ImportItem
     public static function metaKeys(): array
     {
         return [
-            'exact', 'from_v085', 'seo_title', 'robots', 'scheduled_at', 'published_at', 'published_at_source', 'is_pinned', 'pinned_at', 'password_protected', 'source_not_public', 'source_private',
+            'exact', 'from_v085', 'from_v087', 'seo_title', 'robots', 'scheduled_at', 'published_at', 'published_at_source', 'is_pinned', 'pinned_at', 'password_protected', 'source_not_public', 'source_private',
             'link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name',
             'location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode',
             'remote_api',

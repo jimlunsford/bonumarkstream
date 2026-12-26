@@ -398,10 +398,11 @@ function bms_import_item_made_at(BMS_ImportItem $item): string
 /**
  * Those of the title, search title and description in $fields, the document
  * of the draft $item becomes, that an earlier version made of its text and
- * that a save now stores otherwise, as it stores them: migration 0036's rule
- * (bms_generated_text_changes()), as for a restored revision, and the spelling
- * of v0.8.5 and earlier (bms_stream_page_with_made_values()). A draft made
- * since this site left that version keeps every value.
+ * that a save now stores otherwise, as it stores them: the spelling of v0.8.5
+ * and earlier (bms_stream_page_with_made_values()), and, for one of an export
+ * v0.8.7 or earlier made, migration 0036's rule (bms_generated_text_changes()),
+ * which such a site's upgrade applies. A later site's drafts have had it, and
+ * a file by itself names no version: what reads so there is the owner's.
  *
  * @return array<string,string>
  */
@@ -410,7 +411,7 @@ function bms_import_item_made_values(BMS_ImportItem $item, array $fields): array
     $madeAt = bms_import_item_made_at($item);
     $page = array_replace(bms_import_item_page($item), $fields);
     $values = [];
-    if ($madeAt <= bms_left_v085_at()) {
+    if ($item->metaValue('from_v087') === '1') {
         require_once __DIR__ . '/generated-text-migration.php';
         $values = bms_generated_text_changes(['post_type' => $page['post_type'], 'title' => $page['title'], 'description' => $page['description'], 'content_body' => $page['body'], 'content_front_matter' => json_encode($page, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
     }

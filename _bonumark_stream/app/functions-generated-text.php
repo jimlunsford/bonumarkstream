@@ -845,8 +845,10 @@ function bms_page_slug_made_from(array $page): string
 {
     $slug = bms_slug_without_revision_mark(bms_slugify((string)($page['slug'] ?? '')));
     foreach (bms_page_slugs_from_title((string)($page['title'] ?? '')) as $maker => $base) {
-        if (bms_stream_slug_is_made_of($slug, $base) && ($slug === $base || preg_match('/-\d{4,}$/D', $slug) !== 1)) {
-            return $maker;
+        foreach (array_unique([$base, bms_page_slug_beginning($base)]) as $made) {
+            if (bms_stream_slug_is_made_of($slug, $made) && ($slug === $made || preg_match('/-\d{4,}$/D', $slug) !== 1)) {
+                return $maker;
+            }
         }
     }
     return '';
@@ -872,7 +874,13 @@ function bms_page_slug_made_again(array $stored, string $title): string
     $slug = bms_page_unique_slug($now, (string)($stored['slug'] ?? ''));
     // The posts table keeps 190 letters of an address: a very long title gives
     // its beginning, with room for a number.
-    return strlen($slug) > 190 ? bms_page_unique_slug(rtrim(substr($now, 0, 180), '-'), (string)($stored['slug'] ?? '')) : $slug;
+    return strlen($slug) > 190 ? bms_page_unique_slug(bms_page_slug_beginning($now), (string)($stored['slug'] ?? '')) : $slug;
+}
+
+/** What an address has of $base, a slug the site makes from a Page's title, when the whole one is too long to keep. */
+function bms_page_slug_beginning(string $base): string
+{
+    return rtrim(substr($base, 0, 180), '-');
 }
 
 /** What a save makes for a Page's blank Meta Description from its text $body, as the Page then stores it. */

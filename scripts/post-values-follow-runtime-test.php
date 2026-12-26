@@ -603,13 +603,13 @@ bts_section('What Recovery puts back, the post follows', static function () use 
     }
 });
 
-/** The zip a Full export of $format is, with $drafts: entry => [front matter values, text]. */
-function pv_export(int $format, array $drafts): string
+/** The zip a Full export of $format, made by $version, is, with $drafts: entry => [front matter values, text]. */
+function pv_export(int $format, array $drafts, string $version = '0.8.11'): string
 {
     $file = bts_temp_file('export', '.zip');
     $zip = new ZipArchive();
     $zip->open($file, ZipArchive::CREATE | ZipArchive::OVERWRITE);
-    $zip->addFromString('EXPORT.txt', "Bonumark Stream export\nType: full\n");
+    $zip->addFromString('EXPORT.txt', "Bonumark Stream export\nType: full\nVersion: {$version}\n");
     $zip->addFromString('markdown/manifest.json', json_encode(['version' => 'x'] + ($format > 1 ? ['format_version' => $format] : []) + ['items' => []]));
     foreach ($drafts as $entry => [$values, $text]) {
         $front = '';
@@ -653,15 +653,26 @@ bts_section('An imported draft follows its text and its title too', static funct
         $post = pv_post($site, $id);
         bts_check_same([$post['title'], $post['seo_title'], $post['description']], $follows ? ['My notes', 'Thinking of August', 'Thinking of August.'] : ['My notes', 'He said \\"leave Kowalskifirm\\" thrice', 'He said \\"leave Kowalskifirm\\" thrice.'], 'With another text, its search title and description ' . ($follows ? 'follow it' : 'are the owner\'s') . ':');
     }
-    // What the helpers of v0.8.7 and earlier made of a text, without a quote.
-    foreach (['2026-01-05 10:00:00' => ['Thinking of winter', 'Thinking of winter.'], $soon => ['Because of foo bar at Kowalskifirm', 'Because of foo bar at Kowalskifirm.']] as $made => $then) {
-        $slug = 'my-code-' . substr(md5($made), 0, 6);
-        $draft = [['title' => 'My code', 'slug' => $slug, 'stream_created_at' => $made, 'seo_title' => 'Because of foo bar at Kowalskifirm', 'description' => 'Because of foo bar at Kowalskifirm.'], 'Because of `foo_bar` at Kowalskifirm.'];
-        $page = [['title' => 'My code page', 'slug' => $slug . '-page', 'stream_created_at' => $made, 'description' => 'Because of foo bar at Kowalskifirm.'], $draft[1]];
-        $ids = pv_import($site, $owner, 'full-export.zip', pv_export(2, ['posts/drafts/' . $slug . '.md' => $draft, 'pages/drafts/' . $slug . '-page.md' => $page]));
+    // What the helpers of v0.8.7 and earlier made of a text, without a quote:
+    // in an export of a later version, and in a file by itself, it's the owner's.
+    $code = ['Because of `foo_bar` at Kowalskifirm.', 'Because of foo bar at Kowalskifirm'];
+    foreach (['0.8.3' => 1, '0.8.7' => 2, '0.8.11' => 2] as $version => $format) {
+        $slug = 'my-code-' . str_replace('.', '', (string)$version);
+        $front = ['slug' => $slug, 'stream_created_at' => '2026-01-05 10:00:00', 'description' => $code[1] . '.'];
+        $ids = pv_import($site, $owner, 'full-export.zip', pv_export($format, [
+            'posts/drafts/' . $slug . '.md' => [$front + ['title' => 'My code', 'seo_title' => $code[1]], $code[0]],
+            'posts/drafts/' . $slug . '-own.md' => [['slug' => $slug . '-own', 'title' => 'Paris', 'seo_title' => 'Paris', 'description' => 'Paris'] + $front, 'Paris <3 always'],
+            'pages/drafts/' . $slug . '-page.md' => [['slug' => $slug . '-page', 'title' => 'My code page'] + $front, $code[0]],
+        ], (string)$version));
+        $follows = $version !== '0.8.11';
         pv_save($site, $owner, 'edit', (int)$ids[$slug], ['body_markdown' => 'Thinking of winter.']);
-        bts_check_same([pv_post($site, (int)$ids[$slug])['seo_title'], pv_post($site, (int)$ids[$slug])['description']], $then, 'An imported draft made ' . ($made === $soon ? 'since' : 'by v0.8.3') . ', whose text has code, with another text, its search title and description');
-        bts_check_same(pv_post($site, (int)$ids[$slug . '-page'])['description'], $made === $soon ? $then[1] : 'Because of foo_bar at Kowalskifirm.', 'Such a Page\'s description as it is imported');
+        $post = pv_post($site, (int)$ids[$slug]);
+        bts_check_same([$post['seo_title'], $post['description']], $follows ? ['Thinking of winter', 'Thinking of winter.'] : [$code[1], $code[1] . '.'], 'A draft from an export of v' . $version . ', whose text has code, with another text, its search title and description');
+        bts_check_same(pv_post($site, (int)$ids[$slug . '-page'])['description'], $follows ? 'Because of foo_bar at Kowalskifirm.' : $code[1] . '.', 'Such a Page\'s description as it is imported');
+        if (!$follows) {
+            $post = pv_post($site, (int)$ids[$slug . '-own']);
+            bts_check_same([$post['title'], $post['seo_title'], $post['description']], ['Paris', 'Paris', 'Paris'], 'A title, search title and description the owner typed as the text begins, before a "<"');
+        }
     }
     $file = "---\ntitle: \"My file\"\nslug: \"my-file\"\nstatus: \"draft\"\nstream_created_at: \"2026-01-05 10:00:00\"\ndescription: \"He said \\\\\\\"leave Kowalskifirm\\\\\\\" thrice.\"\n---\n\n" . $quoted . "\n";
     $id = (int)(pv_import($site, $owner, 'my-file.md', $file, ['preserve_dates' => '0'])['my-file'] ?? 0);
