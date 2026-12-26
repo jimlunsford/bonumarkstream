@@ -665,13 +665,20 @@ function bms_page_unique_slug(string $baseSlug, string $currentSlug = ''): strin
 
 /**
  * The slugs the site makes from a Page's $title: a save's, and the editor's,
- * which reads "&" as "and" when it fills Slug in as the title is typed.
+ * which reads "&" as "and" when it fills Slug in as the title is typed, and
+ * makes small letters of every script, so an "İ" leaves an "i".
  *
  * @return array{save:string,editor:string}
  */
 function bms_page_slugs_from_title(string $title): array
 {
-    return ['save' => bms_page_slug_base($title), 'editor' => bms_page_slug_base(str_replace('&', ' and ', $title))];
+    return ['save' => bms_page_slug_base($title), 'editor' => bms_page_slug_base(bms_page_slug_typed_from_title($title))];
+}
+
+/** What the editor's script fills Slug in with for $title (slugifyValue() in assets/editor.js), or ''. */
+function bms_page_slug_typed_from_title(string $title): string
+{
+    return bms_slug_text(str_replace('&', ' and ', function_exists('mb_strtolower') ? mb_strtolower($title, 'UTF-8') : $title));
 }
 
 /**

@@ -4172,7 +4172,8 @@
     const isPublished = slugInput && slugInput.getAttribute('data-is-published') === '1';
     // The Slug of a draft that was never public follows its title while it is
     // still what the site made of it (bms_page_as_made_inputs()).
-    const followsTitle = !!document.querySelector('input[name="page_as_made[slug]"]');
+    const madeSlugField = document.querySelector('input[name="page_as_made[slug]"]');
+    const followsTitle = !!madeSlugField;
     const initialTitleSlug = titleInput ? slugifyValue(titleInput.value) : '';
     let userEditedSlug = slugInput ? !followsTitle && !pageSlugNeedsGeneration(initialSlug) : false;
 
@@ -4208,6 +4209,8 @@
     if (slugInput) {
       slugInput.addEventListener('input', function () {
         userEditedSlug = true;
+        // What the owner types is theirs, also when it is what the site made.
+        if (madeSlugField) { madeSlugField.disabled = true; }
         updateSlugPreview();
       });
     }

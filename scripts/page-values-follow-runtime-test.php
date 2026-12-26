@@ -144,6 +144,7 @@ bts_section('A draft\'s first title and text are in nothing public once they hav
         'v0.8.3' => ['Kowalskifirm "news"', 'kowalskifirm-news', $quoted, 'He said \\"Kowalskifirm\\" and \\"no\\".'],
         'v0.8.3, saved twice' => ['Kowalskifirm "plans"', 'kowalskifirm-plans', $quoted, 'He said \\\\\\"Kowalskifirm\\\\\\" and \\\\\\"no\\\\\\".'],
         'v0.8.3, with a link' => ['Kowalskifirm & more', 'kowalskifirm-and-more', '[Kowalskifirm](https://example.com/Foo_(bar)) is great.', 'Kowalskifirm) is great.'],
+        'v0.8.3, with an İ the editor read as an i' => ['İşten ayrılma Kowalskifirm', 'i-ten-ayr-lma-kowalskifirm', 'Kowalskifirm: bitti.', 'Kowalskifirm: bitti.'],
         'v0.8.3, without Latin letters' => ['О фирме', 'page-page', 'Kowalskifirm: о фирме.', 'Kowalskifirm: о фирме.'],
     ];
     foreach ($earlier as $version => [$title, $slug, $text, $description]) {
@@ -208,6 +209,16 @@ bts_section('Two tabs on one Page', static function () use ($site, &$owner): voi
     pg_move($site, $owner, $id, 'page-unpublish');
     pg_save($site, $owner, $id, ['page_title' => 'Salt & Pepper', 'page_slug' => 'salt-and-pepper'], $open);
     bts_check_same(pg_page($site, $id)['slug'], 'salt', 'The Page was out meanwhile: what the editor filled in doesn\'t change its address:');
+    // For a title without Latin letters it leaves Slug empty.
+    foreach (['О фирме' => '', 'İstanbul' => 'i-stanbul'] as $title => $filled) {
+        $id = pg_new($site, $owner, ['page_title' => 'Tide ' . strlen($title), 'body_markdown' => 'Text.']);
+        $slug = pg_page($site, $id)['slug'];
+        $open = pg_form($site, $owner, $id);
+        pg_move($site, $owner, $id, 'page-publish');
+        pg_move($site, $owner, $id, 'page-unpublish');
+        pg_save($site, $owner, $id, ['page_title' => $title, 'page_slug' => $filled], $open);
+        bts_check_same(pg_page($site, $id)['slug'], $slug, 'Nor does what it makes of ' . $title . ':');
+    }
     $id = pg_new($site, $owner, ['page_title' => 'Oil', 'body_markdown' => 'Text.']);
     pg_save($site, $owner, $id, ['page_title' => 'Oil & Vinegar', 'page_slug' => 'oil-and-vinegar']);
     pg_save($site, $owner, $id, ['page_title' => 'Oil & Lemon']);
@@ -322,6 +333,7 @@ bts_section('The editor in Chrome', static function () use ($site, &$owner): voi
         'draft' => pg_new($site, $owner, ['page_title' => 'Sailing']),
         'own' => pg_new($site, $owner, ['page_title' => 'Rowing', 'page_slug' => 'my-boat']),
         'public' => pg_new($site, $owner, ['page_title' => 'Diving'], 'publish'),
+        'retyped' => pg_new($site, $owner, ['page_title' => 'Fishing']),
     ];
     $result = bts_capture(['node', __DIR__ . '/page-values-follow-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, json_encode($pages)], null, 120);
     $seen = json_decode(trim($result['stdout']), true);
@@ -331,6 +343,7 @@ bts_section('The editor in Chrome', static function () use ($site, &$owner): voi
     bts_check_same($seen['back'], ['sailing-2', '/pages/sailing-2/', true], 'With the first title typed again');
     bts_check_same($seen['own'], ['my-boat', '/pages/my-boat/', true], 'A Slug of the owner\'s stays');
     bts_check_same($seen['public'], ['diving', '/pages/diving/', true], 'So does the address of a Page that is out');
+    bts_check_same([$seen['retyped'], pg_page($site, $pages['retyped'])['slug'], pg_page($site, $pages['retyped'])['title']], [['fishing', '/pages/fishing/', true], 'fishing', 'Fishing at dawn'], 'The first address typed back beside another title is the owner\'s, and is saved:');
     bts_check_same($seen['errors'], [], 'Errors in the browser');
     bts_check_same(pg_page($site, $pages['draft'])['slug'], 'sailing-and-rowing', 'Saved, the draft has the address the editor showed:');
 });

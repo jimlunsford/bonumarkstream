@@ -72,7 +72,8 @@ function bms_page_prepare_metadata_fields(array $fields, string $body, string $c
  * $asMade holds what the form showed for those the site had made as it
  * opened (bms_page_as_made_inputs()). A field sent as it was shown is one
  * the owner left alone, also when the Page was saved elsewhere since. So is
- * a Slug the editor made from the title as it was typed.
+ * a Slug the editor made from the title as it was typed. Once the owner types
+ * in Slug, the editor no longer sends it as the site's, and it stays as typed.
  */
 function bms_page_prepare_saved_fields(array $fields, string $body, array $stored, array $asMade = []): array
 {
@@ -93,13 +94,14 @@ function bms_page_prepare_saved_fields(array $fields, string $body, array $store
     $changed = $typed === '' || bms_slugify($typed) !== $storedSlug;
     $before = bms_page_slugs_from_title((string)($stored['title'] ?? ''));
     $now = bms_page_slugs_from_title(trim((string)($fields['title'] ?? '')));
-    $filledIn = $changed && isset($asMade['slug']) && $typed !== '' && $now !== $before && in_array(bms_page_slug_base($typed), $now, true);
+    $filledIn = $changed && isset($asMade['slug']) && $now !== $before
+        && ($typed !== '' ? in_array(bms_page_slug_base($typed), $now, true) : bms_page_slug_typed_from_title((string)($fields['title'] ?? '')) === '');
     if ($changed && !$filledIn && !$leftAlone('slug')) {
         return bms_page_prepare_metadata_fields($fields, $body, $storedSlug);
     }
     $fields['slug'] = $storedSlug;
     $public = bms_post_was_public($stored);
-    $maker = $public ? '' : bms_page_slug_made_from($stored);
+    $maker = $public || !isset($asMade['slug']) ? '' : bms_page_slug_made_from($stored);
     if ($maker !== '' && $now[$maker] !== $before[$maker]) {
         $fields['slug'] = $filledIn ? $typed : $now[$maker];
     }
