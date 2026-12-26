@@ -20,7 +20,8 @@
  *   address changed is named, and text the editor keeps for a draft stays
  *   with it.
  * - Restore Over Current gives such a draft the address the title it puts
- *   back makes.
+ *   back makes, and the mark Restore as Draft adds to an address doesn't make
+ *   it the owner's.
  * - An import and Publish in the Pages list store what they were given.
  * - In Chrome, the Slug and the address the editor shows follow the title.
  *
@@ -365,6 +366,37 @@ bts_section('A restored Page\'s address follows its title while the Page was nev
     pg_move($site, $owner, $id, 'page-unpublish');
     pg_restore($site, $owner, $id, 'Seen', 'current');
     bts_check_same([pg_page($site, $id)['title'], pg_page($site, $id)['slug'], pg_page($site, $id)['status']], ['Seen', 'seen-again', 'draft'], 'So does that of one that was out and is back in Drafts:');
+});
+
+bts_section('The mark Restore as Draft adds to an address says nothing of whose it is', static function () use ($site, &$owner): void {
+    $mark = '-revision-\d{8}-\d{6}(?:-\d+)?';
+    // The Page still has the address, so the new draft's gets the mark.
+    $id = pg_new($site, $owner, ['page_title' => PG_TITLE . ' at last']);
+    pg_save($site, $owner, $id, ['body_markdown' => 'More of the same.']);
+    $once = pg_restore($site, $owner, $id, PG_TITLE . ' at last', 'draft');
+    bts_expect(preg_match('/^leaving-kowalskifirm-at-last' . $mark . '$/D', pg_page($site, $once)['slug']) === 1, 'A revision restored as a draft gets a marked address (' . pg_page($site, $once)['slug'] . ')');
+    // A revision of that draft, restored as another: two marks.
+    pg_save($site, $owner, $once, ['body_markdown' => 'More still.']);
+    $twice = pg_restore($site, $owner, $once, PG_TITLE . ' at last', 'draft');
+    bts_expect(preg_match('/^leaving-kowalskifirm-at-last' . $mark . $mark . '$/D', pg_page($site, $twice)['slug']) === 1, 'One of its own revisions restored so gets two (' . pg_page($site, $twice)['slug'] . ')');
+    foreach (['once' => $once, 'twice' => $twice] as $times => $draft) {
+        pg_save($site, $owner, $draft, ['page_title' => 'About ' . $times, 'body_markdown' => 'Who we are.', 'stream_submit_action' => 'publish']);
+        $shown = pg_shown($site, $draft, 'kowalskifirm');
+        bts_check($shown === [] && pg_page($site, $draft)['slug'] === 'about-' . $times, 'Restored ' . $times . ', changed and published, its first words show nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and it is at /pages/' . pg_page($site, $draft)['slug'] . '/');
+    }
+    // A numbered address counts as without the mark, one that ends in a year too.
+    foreach (['numbered by the site' => ['', '/^ferry-times-2' . $mark . '$/D', 'tide-times'], 'that ends in a year' => ['ferry-times-2027', '/^ferry-times-2027' . $mark . '$/D', null], 'the owner typed' => ['harbor-desk', '/^harbor-desk' . $mark . '$/D', null]] as $what => [$typed, $marked, $then]) {
+        if ($typed === '') {
+            pg_new($site, $owner, ['page_title' => 'Ferry times']);
+        }
+        $id = pg_new($site, $owner, ['page_title' => 'Ferry times', 'page_slug' => $typed]);
+        pg_save($site, $owner, $id, ['body_markdown' => 'New times.']);
+        $draft = pg_restore($site, $owner, $id, 'Ferry times', 'draft');
+        $slug = pg_page($site, $draft)['slug'];
+        bts_expect(preg_match($marked, $slug) === 1, 'An address ' . $what . ', restored as a draft: ' . $slug);
+        pg_save($site, $owner, $draft, ['page_title' => 'Tide times']);
+        bts_check_same(pg_page($site, $draft)['slug'], $then ?? $slug, 'With another title, one ' . $what . ($then === null ? ' stays:' : ' follows:'));
+    }
 });
 
 bts_section('An import stores what it was given', static function () use ($site, &$owner): void {

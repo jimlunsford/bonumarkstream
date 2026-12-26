@@ -387,8 +387,15 @@ bts_section('An address the site numbered, and a form opened before another save
     $restore($id, 'Kowalskifirm', 'draft');
     $draft = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
     bts_expect(str_contains(pv_post($site, $draft)['slug'], 'kowalskifirm-in-march-revision-'), 'A revision restored as a draft gets an address marked as one');
+    // A revision of that draft, restored as another, has two marks.
+    pv_save($site, $owner, 'edit', $draft, ['stream_robots' => 'noindex,follow']);
+    $restore($draft, 'Kowalskifirm', 'draft');
+    $twice = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_expect($twice > $draft && preg_match('/kowalskifirm-in-march-revision-\d{8}-\d{6}-revision-\d{8}-\d{6}$/D', pv_post($site, $twice)['slug']) === 1, 'One of its own revisions restored so gets two marks (' . pv_post($site, $twice)['slug'] . ')');
+    pv_save($site, $owner, 'edit', $twice, ['body_markdown' => 'A text restored twice.']);
+    bts_check_same(pv_post($site, $twice)['slug'], 'a-text-restored-twice', 'Its address, once its text has changed,');
     pv_save($site, $owner, 'edit', $draft, ['body_markdown' => 'A restored text.']);
-    bts_check_same(pv_post($site, $draft)['slug'], 'a-restored-text', 'Its address, once its text has changed,');
+    bts_check_same(pv_post($site, $draft)['slug'], 'a-restored-text', 'And the first one\'s');
 });
 
 bts_section('An address the site numbered, once no post has it without the number', static function () use ($site, &$owner): void {

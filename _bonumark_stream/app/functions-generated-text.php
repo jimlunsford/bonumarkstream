@@ -444,6 +444,16 @@ function bms_stream_slug_made_from(array $page): string
 }
 
 /**
+ * $slug without the mark Restore as Draft puts after one that is taken,
+ * -revision-<date>-<time>, with the number a second one gets. A draft made
+ * from the revision of such a draft has two of them.
+ */
+function bms_slug_without_revision_mark(string $slug): string
+{
+    return (string)preg_replace('/(?:-revision-\d{8}-\d{6}(?:-\d+)?)+$/D', '', $slug);
+}
+
+/**
  * Whether $slug is $base as the site gives it: $base itself, or with the
  * number it gets when other posts have the ones before it, as in $base-2
  * (bms_first_free_slug()), or as Restore as Draft marks it,
@@ -459,7 +469,7 @@ function bms_stream_slug_made_from(array $page): string
  */
 function bms_stream_slug_is_made_of(string $slug, string $base, ?int $titledPostId = null): bool
 {
-    $slug = (string)preg_replace('/-revision-\d{8}-\d{6}(?:-\d+)?$/D', '', $slug);
+    $slug = bms_slug_without_revision_mark($slug);
     if ($slug === $base) {
         return true;
     }
@@ -687,11 +697,12 @@ function bms_slug_typed_from_title(string $title): string
  * title as it is stored: then it's the owner's. The number a slug gets when
  * others have the ones before it, as in about-2, counts as the site's up to
  * 999, whether or not anything has them still. A longer one, such as a year,
- * is the owner's.
+ * is the owner's. The mark Restore as Draft adds is the site's, and says
+ * nothing of the address before it.
  */
 function bms_page_slug_made_from(array $page): string
 {
-    $slug = bms_slugify((string)($page['slug'] ?? ''));
+    $slug = bms_slug_without_revision_mark(bms_slugify((string)($page['slug'] ?? '')));
     foreach (bms_page_slugs_from_title((string)($page['title'] ?? '')) as $maker => $base) {
         if (bms_stream_slug_is_made_of($slug, $base) && ($slug === $base || preg_match('/-\d{4,}$/D', $slug) !== 1)) {
             return $maker;
