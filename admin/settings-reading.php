@@ -32,6 +32,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_set_setting('sitemap_enabled', $sitemapEnabled);
         bms_set_setting('sitemap_include_stream_posts', $sitemapStreamPosts);
         bms_set_setting('sitemap_include_pages', $sitemapPages);
+        // A kept sitemap can list a Profile made private while Profiles were
+        // left out. The new one starts before the setting is stored, so no
+        // request finds an earlier sitemap under the new setting.
+        if ($sitemapProfiles !== ((string)bms_setting_or_config('sitemap_include_profiles') === '1' ? '1' : '0')) {
+            bms_sitemap_changed();
+        }
         bms_set_setting('sitemap_include_profiles', $sitemapProfiles);
         bms_set_setting('pwa_enabled', $pwaEnabled);
         bms_set_setting('pwa_share_target_enabled', $pwaShareTarget);
