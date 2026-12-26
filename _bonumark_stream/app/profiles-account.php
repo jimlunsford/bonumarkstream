@@ -67,6 +67,7 @@ function bms_account_recent_comments(int $userId, int $limit = 10): array
         return [];
     }
     $limit = max(1, min(250, $limit));
+    require_once __DIR__ . '/renderer.php';
     try {
         $stmt = bms_db()->prepare('SELECT c.id, c.body, c.status, c.created_at, c.updated_at, p.id AS published_id FROM ' . bms_table('comments') . ' c LEFT JOIN ' . bms_table('posts') . " p ON p.id = c.post_id AND p.status = 'published' AND p.post_type = 'stream'" . ' WHERE c.user_id = :user_id AND c.status IN (\'approved\', \'pending\') ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $limit);
         $stmt->execute(['user_id' => $userId]);
@@ -85,8 +86,8 @@ function bms_account_recent_comments(int $userId, int $limit = 10): array
                 'post_url' => $post ? bms_stream_url_for_post($post) . '#comments' : '',
                 'body' => $body,
                 'excerpt' => bms_account_activity_excerpt($body, 160),
-                'status' => function_exists('bms_comment_normalize_status') ? bms_comment_normalize_status((string)($row['status'] ?? 'pending')) : ((string)($row['status'] ?? 'pending') === 'approved' ? 'approved' : 'pending'),
-                'status_label' => function_exists('bms_comment_status_label') ? bms_comment_status_label((string)($row['status'] ?? 'pending')) : ucfirst((string)($row['status'] ?? 'pending')),
+                'status' => bms_comment_normalize_status((string)($row['status'] ?? 'pending')),
+                'status_label' => bms_comment_status_label((string)($row['status'] ?? 'pending')),
                 'created_at' => (string)($row['created_at'] ?? ''),
                 'updated_at' => (string)($row['updated_at'] ?? ''),
             ];

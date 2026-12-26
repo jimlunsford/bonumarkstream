@@ -126,6 +126,7 @@ function bms_page_as_made_inputs(array $page): string
 /** Whether the Slug of the Page $page, as it is stored, follows its title: the site made it, and the Page was never public. */
 function bms_page_slug_follows_title(array $page): bool
 {
+    require_once __DIR__ . '/database.php';
     return bms_page_slug_made_from($page) !== '' && !bms_post_was_public($page);
 }
 

@@ -213,6 +213,7 @@ function bms_profile_featured_content_options(int $limit = 250): array
         return $options;
     }
     $limit = max(1, min(500, $limit));
+    require_once __DIR__ . '/renderer.php';
     try {
         $stmt = bms_db()->query("SELECT title, slug, post_type, published_at, created_at, scheduled_at, status, content_front_matter, LEFT(content_body, 4000) AS content_body FROM " . bms_table('posts') . " WHERE status = 'published' AND post_type IN ('stream', 'page') ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT " . $limit);
         foreach (($stmt->fetchAll() ?: []) as $row) {
@@ -234,6 +235,7 @@ function bms_profile_featured_content_options(int $limit = 250): array
 
 function bms_profile_resolved_featured_items(array $items): array
 {
+    require_once __DIR__ . '/renderer.php';
     $resolved = [];
     foreach ($items as $item) {
         if (!is_array($item) || count($resolved) >= 4) {
