@@ -541,6 +541,8 @@ function bms_log_php_message(int $type, string $message, string $file, int $line
 /** As PHP ends a request: answer for an error that stopped it, unless a public page does. */
 function bms_answer_stopped_request(): void
 {
+    // Before anything else here: what follows needs a little memory.
+    $GLOBALS['bms_failure_room'] = '';
     if (array_key_exists('bms_public_route', $GLOBALS)) {
         return;
     }
@@ -583,13 +585,15 @@ function bms_answer_failure(Throwable $e, bool $logged = false): void
         bms_log_sanitized_exception(strtr($address, '/', '-'), $e, 'request failed', !$unreadable);
     }
 
-    // What hasn't gone out yet doesn't. A buffer PHP opened itself stays.
+    // What hasn't gone out yet doesn't. A buffer PHP opened itself stays, and
+    // so does what is in it once a part of the page has gone out: without
+    // it, the page would end in the middle of a tag.
     while (ob_get_level() > (int)($GLOBALS['bms_failure_level'] ?? 0)) {
         if (!@ob_end_clean()) {
             break;
         }
     }
-    if (ob_get_level() > 0) {
+    if (ob_get_level() > 0 && !headers_sent()) {
         @ob_clean();
     }
     $text = match (true) {
@@ -603,9 +607,11 @@ function bms_answer_failure(Throwable $e, bool $logged = false): void
     $shape = bms_failure_shape($address);
     if (headers_sent()) {
         if ($shape === 'admin' && preg_grep('~^Content-Type:\s*text/html~i', headers_list()) !== []) {
-            // In a field the page was writing, the notice would be its text.
-            echo '</textarea></select><div class="notice-stack"><div class="flash notice error" role="alert"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>The rest of this page could not be shown.</strong><p>'
-                . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p></div></div></div>';
+            // Out of a tag the page was writing, by a comment that ends its
+            // quotes, of a field, whose text the notice would be, and of any
+            // part of the page that may be closed.
+            echo '<!--"\'--></textarea></select></table></main><div class="admin-content"><div class="notice-stack"><div class="flash notice error" role="alert"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>The rest of this page could not be shown.</strong><p>'
+                . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p></div></div></div></div>';
         }
         return;
     }

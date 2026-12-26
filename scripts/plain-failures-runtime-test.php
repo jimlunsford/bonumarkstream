@@ -491,12 +491,19 @@ function pf_check_screens(string $site, string $log): void
             $answer = pf_open($site, [['/admin/help.php', $owner]])[0];
             $text = trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($answer['body']), ENT_QUOTES, 'UTF-8')));
             $words = pf_php_words($site, $answer['body']);
-            bts_check(str_contains($answer['body'], '<h1>') && str_ends_with($text, $says) && $words === [], 'After ' . $label . ' once a part of the page has gone out, it ends with the notice' . ($words === [] ? '' : ', holding ' . implode(', ', $words)) . ' (HTTP ' . $answer['status'] . ', "' . substr($text, -110) . '")');
+            // The last screen it links to is there, so nothing it wrote is lost.
+            $whole = str_contains($answer['body'], bts_site($site)['path'] . '/admin/export.php');
+            bts_check($whole && str_contains($answer['body'], '<h1>') && str_ends_with($text, $says) && $words === [], 'After ' . $label . ' once a part of the page has gone out, it ends with the notice' . ($words === [] ? '' : ', holding ' . implode(', ', $words)) . ' (HTTP ' . $answer['status'] . ', "' . substr($text, -110) . '")');
+        });
+        // The header and the menu go out in one piece, so nothing of them has.
+        pf_with_admin_code($site, '_layout.php', '    echo \'<nav class="admin-sidebar-nav"', $code . "\n", static function () use ($site, $owner, $label, $says, $status): void {
+            $why = pf_wrong($site, pf_open($site, [['/admin/help.php', $owner]])[0], 'admin', $status, $says);
+            bts_check($why === '', 'After ' . $label . ' while the menu is written, it answers HTTP ' . $status . ' in the page\'s place too' . ($why === '' ? '' : ' (' . $why . ')'));
         });
         $logged = pf_log($log, $before);
         $entries = pf_entries($logged);
         $warned = $label === 'a warning and then an error';
-        bts_check(count(array_filter($entries, static fn(string $entry): bool => str_contains($entry, $line))) === 3 && count($entries) >= 3 && (!$warned || count($entries) === 6), 'The error log names each of the three once' . ($warned ? ', and has PHP\'s warnings' : '') . ' (' . count($entries) . ' entries' . (count($entries) === 3 ? '' : ': ' . substr(implode(' / ', $entries), 0, 500)) . ')');
+        bts_check(count(array_filter($entries, static fn(string $entry): bool => str_contains($entry, $line))) === 4 && count($entries) >= 4 && (!$warned || count($entries) === 8), 'The error log names each of the four once' . ($warned ? ', and has PHP\'s warnings' : '') . ' (' . count($entries) . ' entries' . (count($entries) === 4 ? '' : ': ' . substr(implode(' / ', $entries), 0, 500)) . ')');
         bts_check(pf_holds($logged, [PF_TYPED]) === [], 'It doesn\'t hold what a function was given');
     }
 }

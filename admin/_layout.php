@@ -65,9 +65,13 @@ function bms_admin_error_page(string $title, string $message, int $status = 404,
  * Opens an Admin screen. $navigationFile names the screen the area's
  * context links mark as current, when it is not the screen itself: a
  * Page's revision screens sit under Pages, not Stream posts.
+ *
+ * It goes out in one piece: one that fails on the way, as while the menu is
+ * written, is answered with a page of its own (bms_answer_failure()).
  */
 function bms_admin_header(string $title, array $actions = [], string $navigationFile = ''): void
 {
+    ob_start();
     bms_send_security_headers();
     if (bms_current_user_can('publish_content')) {
         bms_maybe_publish_due_scheduled_posts();
@@ -233,6 +237,7 @@ function bms_admin_header(string $title, array $actions = [], string $navigation
         }
         echo '</nav>';
     }
+    ob_end_flush();
 }
 
 function bms_admin_footer(): void
