@@ -55,6 +55,12 @@ function bms_account_comment_counts(int $userId): array
     return $counts;
 }
 
+/**
+ * The member's own recent comments, for My comments. Each names its post, by
+ * the title the post's page has, and links to it, only while the post is
+ * published. Otherwise it says "Stream Post", and holds no address: what the
+ * post reads now is the owner's.
+ */
 function bms_account_recent_comments(int $userId, int $limit = 10): array
 {
     if ($userId < 1 || !bms_is_installed()) {
@@ -62,27 +68,27 @@ function bms_account_recent_comments(int $userId, int $limit = 10): array
     }
     $limit = max(1, min(250, $limit));
     try {
-        $stmt = bms_db()->prepare('SELECT c.id, c.post_slug, c.post_id, c.body, c.status, c.created_at, c.updated_at, p.title AS post_title, p.slug AS resolved_post_slug FROM ' . bms_table('comments') . ' c LEFT JOIN ' . bms_table('posts') . ' p ON p.id = c.post_id WHERE c.user_id = :user_id AND c.status IN (\'approved\', \'pending\') ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $limit);
+        $stmt = bms_db()->prepare('SELECT c.id, c.body, c.status, c.created_at, c.updated_at, p.id AS published_id FROM ' . bms_table('comments') . ' c LEFT JOIN ' . bms_table('posts') . " p ON p.id = c.post_id AND p.status = 'published' AND p.post_type = 'stream'" . ' WHERE c.user_id = :user_id AND c.status IN (\'approved\', \'pending\') ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $limit);
         $stmt->execute(['user_id' => $userId]);
         $items = [];
+        $posts = [];
         foreach (($stmt->fetchAll() ?: []) as $row) {
             if (!is_array($row)) {
                 continue;
             }
-            $slug = bms_slugify(bms_slug_before_trash((string)($row['resolved_post_slug'] ?? $row['post_slug'] ?? '')));
+            $postId = (int)($row['published_id'] ?? 0);
+            $post = $postId > 0 ? $posts[$postId] ??= bms_find_database_content_by_id($postId, ['published']) : null;
             $body = trim((string)($row['body'] ?? ''));
             $items[] = [
                 'id' => (int)($row['id'] ?? 0),
-                'post_slug' => $slug,
-                'post_title' => trim((string)($row['post_title'] ?? '')) ?: 'Stream Post',
-                'post_url' => bms_stream_url($slug) . '#comments',
+                'post_title' => $post ? bms_stream_public_title($post) : 'Stream Post',
+                'post_url' => $post ? bms_stream_url_for_post($post) . '#comments' : '',
                 'body' => $body,
                 'excerpt' => bms_account_activity_excerpt($body, 160),
                 'status' => function_exists('bms_comment_normalize_status') ? bms_comment_normalize_status((string)($row['status'] ?? 'pending')) : ((string)($row['status'] ?? 'pending') === 'approved' ? 'approved' : 'pending'),
                 'status_label' => function_exists('bms_comment_status_label') ? bms_comment_status_label((string)($row['status'] ?? 'pending')) : ucfirst((string)($row['status'] ?? 'pending')),
                 'created_at' => (string)($row['created_at'] ?? ''),
                 'updated_at' => (string)($row['updated_at'] ?? ''),
-                'raw' => $row,
             ];
         }
         return $items;

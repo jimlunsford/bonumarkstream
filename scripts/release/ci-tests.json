@@ -1024,6 +1024,13 @@
       ]
     },
     {
+      "name": "Run member post names HTTP regression test",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 9},
+      "run": [
+        "php scripts/member-post-names-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Comments and accounts HTTP regression test",
       "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 8, "php85-mysql": 8},
       "run": [

@@ -487,7 +487,11 @@ $formatDate = static function ($value): string {
                   <?php foreach ($recentComments as $comment): ?>
                     <article class="account-activity-item">
                       <div>
-                        <a href="<?= $h((string)($comment['post_url'] ?? '#')) ?>"><?= $h((string)($comment['post_title'] ?? 'Stream Post')) ?></a>
+                        <?php if ((string)($comment['post_url'] ?? '') !== ''): ?>
+                          <a href="<?= $h((string)$comment['post_url']) ?>"><?= $h((string)($comment['post_title'] ?? 'Stream Post')) ?></a>
+                        <?php else: ?>
+                          <strong>Stream Post</strong>
+                        <?php endif; ?>
                         <p><?= $h((string)($comment['excerpt'] ?? '')) ?></p>
                       </div>
                       <span class="account-status-pill"><?= $h((string)($comment['status_label'] ?? 'Pending')) ?></span>
