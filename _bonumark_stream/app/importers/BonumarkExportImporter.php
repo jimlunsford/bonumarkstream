@@ -94,6 +94,8 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             }
 
             $formatVersion = $this->formatVersion($zip, $root);
+            $fromV087 = $formatVersion < 2
+                || (preg_match('/^Version: (\d+\.\d+\.\d+)\s*$/m', $this->readZipEntry($zip, $root . 'EXPORT.txt', 32768), $made) === 1 && version_compare($made[1], '0.8.7', '<='));
             $foundContent = false;
             $contentCount = 0;
             $referenced = [];
@@ -111,7 +113,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                     if (trim($raw) === '') {
                         continue;
                     }
-                    if ($this->addContentItem($result, $raw, substr($entry, strlen($root)), $entryInfo, $formatVersion, $referenced)) {
+                    if ($this->addContentItem($result, $raw, substr($entry, strlen($root)), $entryInfo, $formatVersion, $fromV087, $referenced)) {
                         $contentCount++;
                     }
                 }
@@ -162,9 +164,10 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
      * to UTF-8 is named, each with a warning.
      *
      * @param array{content_type:string,status:string} $entryInfo
+     * @param bool $fromV087 whether v0.8.7 or earlier made the export
      * @param array<string,string> $referenced media path => alt text, filled here
      */
-    private function addContentItem(BMS_ImportResult $result, string $raw, string $entry, array $entryInfo, int $formatVersion, array &$referenced): bool
+    private function addContentItem(BMS_ImportResult $result, string $raw, string $entry, array $entryInfo, int $formatVersion, bool $fromV087, array &$referenced): bool
     {
         $parsed = bms_parse_markdown_string($raw);
         if ($parsed['encoding_problem'] !== '') {
@@ -203,6 +206,9 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
 
         $meta = [
             'exact' => '1',
+            // v0.8.6 and later name the layout version.
+            'from_v085' => $formatVersion < 2 ? '1' : '',
+            'from_v087' => $fromV087 ? '1' : '',
             'seo_title' => (string)($parsed['seo_title'] ?? ''),
             'robots' => (string)($parsed['robots'] ?? ''),
             'scheduled_at' => bms_portability_utc_from_value((string)($frontMatter['scheduled_at'] ?? '')),

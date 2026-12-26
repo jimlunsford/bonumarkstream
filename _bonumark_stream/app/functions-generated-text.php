@@ -307,12 +307,10 @@ function bms_stream_values_made(array $page): array
                     $made[$field] = ['text' => $number, 'date' => $date];
                     continue 3;
                 }
-                for ($save = 1, $stored = $make(); $save <= 8; $save++) {
-                    $stored = bms_stream_value_through_v085($stored);
-                    if ($stored === $value) {
-                        $earlier[$field] = ['text' => $number, 'date' => $date];
-                        continue 4;
-                    }
+                $old = static fn(): array => bms_stream_values_made_through_v087($field, $text, $date, $sources['media']);
+                if (bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], $old)) {
+                    $earlier[$field] = ['text' => $number, 'date' => $date];
+                    continue 3;
                 }
             }
         }
@@ -323,10 +321,60 @@ function bms_stream_values_made(array $page): array
     // Only a post made while the site ran v0.8.5 or earlier has such a value
     // of the site's, or one an export of such a site brought, whose three
     // values are all alike. Beside others, it is the owner's.
-    if (count($earlier) === 3 || ($earlier !== [] && (string)($page['created_at'] ?? '') <= bms_left_v085_at())) {
+    if (count($earlier) === 3 || ($earlier !== [] && bms_stream_post_made_at($page) <= bms_left_v085_at())) {
         $made += $earlier;
     }
     return $made;
+}
+
+/**
+ * The Stream Post document $page with each value the site made
+ * (bms_stream_values_made()) that v0.8.5 or earlier spelled otherwise as a
+ * save stores it now. $madeAt is when the post it comes from was made, in UTC.
+ * Restore as Draft and an import store it so, as they know when that was: the
+ * post they write is dated now, and its own document may not say.
+ */
+function bms_stream_page_with_made_values(array $page, string $madeAt): array
+{
+    $dated = array_replace($page, ['created_at' => $madeAt]);
+    $sources = bms_stream_made_sources($dated, (string)($page['body'] ?? ''));
+    foreach (bms_stream_values_made($dated) as $field => $from) {
+        // A title of versions before v0.5.0 is known by its beginning, in any post.
+        if ($from['text'] < 0) {
+            continue;
+        }
+        $make = static fn(): string => bms_stream_made_value($field, $sources['texts'][$from['text']], $from['date'], $sources['media']);
+        if (bms_stream_text_is_generated(trim((string)$page[$field]), $make)) {
+            continue;
+        }
+        $page[$field] = $make();
+        if (array_key_exists($field, (array)($page['front_matter'] ?? []))) {
+            $page['front_matter'][$field] = $page[$field];
+        }
+    }
+    return $page;
+}
+
+/**
+ * When the Stream Post $page was made, in UTC: when its row was, or, when that
+ * is earlier, at the time its document keeps, which is on the site's clock
+ * unless it names an offset. A post that Restore as Draft, an import or, in
+ * versions before v0.8.0, Trash wrote again has a new row, and the document
+ * it had.
+ */
+function bms_stream_post_made_at(array $page): string
+{
+    $stored = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
+    $document = $stored['stream_created_at'] ?? $page['stream_created_at'] ?? '';
+    $times = [(string)($page['created_at'] ?? '')];
+    if (is_string($document) && preg_match('/^\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/', $document) === 1) {
+        try {
+            $times[] = (new DateTimeImmutable(trim($document), bms_site_timezone()))->setTimezone(bms_utc_timezone())->format('Y-m-d H:i:s');
+        } catch (Throwable $e) {
+            // Not a time: the row's own counts.
+        }
+    }
+    return min(array_filter($times) ?: ['']);
 }
 
 /**
@@ -360,6 +408,60 @@ function bms_left_v085_at(): string
 function bms_stream_value_through_v085(string $value): string
 {
     return trim(trim(bms_front_matter_quote($value), '"\''));
+}
+
+/**
+ * Whether $value is what a version through v0.8.5 stored, at some save, of
+ * one of $made, or of what $old gives: the texts as the helpers of v0.8.7 and
+ * earlier made them, which left out what looked like a tag, and read an
+ * underscore in code as a space. One of those counts only where that spelling
+ * changed it: as it is, migration 0036 made it again, or the owner wrote it.
+ *
+ * @param list<string> $made
+ * @param callable():list<string> $old
+ */
+function bms_text_is_spelled_through_v085(string $value, array $made, callable $old): bool
+{
+    $spelled = static function (string $stored) use ($value): bool {
+        // Each save adds backslashes, so a longer one than $value ends it.
+        do {
+            $before = $stored;
+            $stored = bms_stream_value_through_v085($before);
+            if ($stored === $value) {
+                return true;
+            }
+        } while ($stored !== $before && strlen($stored) <= strlen($value));
+        return false;
+    };
+    foreach ($made as $text) {
+        if ($spelled($text)) {
+            return true;
+        }
+    }
+    foreach ($old() as $text) {
+        if ($text !== $value && $spelled($text)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * What the helpers of v0.8.7 and earlier made for a blank $field ('title',
+ * 'seo_title' or 'description') of a Stream Post from $text
+ * (generated-text-migration.php).
+ *
+ * @return list<string>
+ */
+function bms_stream_values_made_through_v087(string $field, string $text, string $createdAt, string $featuredMedia): array
+{
+    require_once __DIR__ . '/generated-text-migration.php';
+    $media = bms_stream_media_context_from_path($featuredMedia);
+    return match ($field) {
+        'title' => [bms_generated_text_old_post_title($text, $createdAt, $featuredMedia, $media, 70)],
+        'seo_title' => [bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, false), bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, true)],
+        'description' => [bms_generated_text_old_description($text, $createdAt, $featuredMedia)],
+    };
 }
 
 /**
@@ -411,23 +513,22 @@ function bms_stream_values_made_again(array $stored, array $fields, string $body
 }
 
 /**
- * What the site made the Stream Post $page's address from: 'text' for its
- * text, its media or its place, 'place' for its place shown another way,
- * 'title' for its title, or '' when the address is not one the site makes
- * from the post as it is stored.
+ * The addresses the site makes from the Stream Post $page as it is stored,
+ * each without the number it gets when others have it, with what it is made
+ * from: 'text' for the post's text, its media or its place, 'place' for its
+ * place shown another way, 'title' for its title.
+ *
+ * @return list<array{base:string,from:string}>
  */
-function bms_stream_slug_made_from(array $page): string
+function bms_stream_slugs_from_post(array $page): array
 {
-    $slug = bms_slugify((string)($page['slug'] ?? ''));
-    $postId = (int)($page['post_id'] ?? 0);
     $sources = bms_stream_made_sources($page, (string)($page['body'] ?? ''));
     $media = bms_stream_media_context_from_path($sources['media']);
+    $slugs = [];
     foreach ($sources['texts'] as $number => $text) {
         $make = static fn(): string => bms_slugify(bms_stream_slug_base($text, '', $media));
         foreach (array_unique([$make(), bms_stream_text_made_before_65d($make)]) as $base) {
-            if (bms_stream_slug_is_made_of($slug, $base)) {
-                return $number === 0 ? 'text' : 'place';
-            }
+            $slugs[] = ['base' => $base, 'from' => $number === 0 ? 'text' : 'place'];
         }
     }
     $title = trim((string)($page['title'] ?? ''));
@@ -435,12 +536,62 @@ function bms_stream_slug_made_from(array $page): string
         // The second is the editor's: it fills Slug in from the title as it
         // is typed while the post has no address of its own yet.
         foreach (array_unique([bms_slugify(bms_stream_slug_base($sources['texts'][0], '', $media, $title)), bms_slug_typed_from_title($title)]) as $base) {
-            if ($base !== '' && bms_stream_slug_is_made_of($slug, $base, $postId)) {
-                return 'title';
+            if ($base !== '') {
+                $slugs[] = ['base' => $base, 'from' => 'title'];
             }
         }
     }
+    return $slugs;
+}
+
+/**
+ * What the site made the Stream Post $page's address from
+ * (bms_stream_slugs_from_post()), or '' when the address is not one the site
+ * makes from the post as it is stored.
+ */
+function bms_stream_slug_made_from(array $page): string
+{
+    $slug = bms_slugify((string)($page['slug'] ?? ''));
+    $postId = (int)($page['post_id'] ?? 0);
+    foreach (bms_stream_slugs_from_post($page) as ['base' => $base, 'from' => $from]) {
+        if (bms_stream_slug_is_made_of($slug, $base, $from === 'title' ? $postId : null)) {
+            return $from;
+        }
+    }
     return '';
+}
+
+/**
+ * What to number when the slug $slug of the Page or Stream Post $page is
+ * taken: $slug itself, or, when it is one of the site's with a number
+ * already, as in hello-2, that slug without it. So another gets hello-3 and
+ * not hello-2-2, which nothing would know as the site's.
+ */
+function bms_slug_to_number(array $page, string $slug): string
+{
+    $page['slug'] = $slug;
+    $isPage = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page';
+    if (($isPage ? bms_page_slug_made_from($page) : bms_stream_slug_made_from($page)) === '') {
+        return $slug;
+    }
+    if (bms_slug_without_revision_mark($slug) !== $slug) {
+        return (string)preg_replace('/(-revision-\d{8}-\d{6})-\d+$/D', '$1', $slug);
+    }
+    $bases = $isPage ? array_values(bms_page_slugs_from_title((string)($page['title'] ?? ''))) : array_column(bms_stream_slugs_from_post($page), 'base');
+    if (in_array($slug, $bases, true) || preg_match('/^(.+)-[0-9]+$/D', $slug, $match) !== 1) {
+        return $slug;
+    }
+    return in_array($match[1], $bases, true) ? $match[1] : $slug;
+}
+
+/**
+ * $slug without the mark Restore as Draft puts after one that is taken,
+ * -revision-<date>-<time>, with the number a second one gets. A draft made
+ * from the revision of such a draft has two of them.
+ */
+function bms_slug_without_revision_mark(string $slug): string
+{
+    return (string)preg_replace('/(?:-revision-\d{8}-\d{6}(?:-\d+)?)+$/D', '', $slug);
 }
 
 /**
@@ -459,7 +610,7 @@ function bms_stream_slug_made_from(array $page): string
  */
 function bms_stream_slug_is_made_of(string $slug, string $base, ?int $titledPostId = null): bool
 {
-    $slug = (string)preg_replace('/-revision-\d{8}-\d{6}(?:-\d+)?$/D', '', $slug);
+    $slug = bms_slug_without_revision_mark($slug);
     if ($slug === $base) {
         return true;
     }
@@ -687,24 +838,64 @@ function bms_slug_typed_from_title(string $title): string
  * title as it is stored: then it's the owner's. The number a slug gets when
  * others have the ones before it, as in about-2, counts as the site's up to
  * 999, whether or not anything has them still. A longer one, such as a year,
- * is the owner's.
+ * is the owner's. The mark Restore as Draft adds is the site's, and says
+ * nothing of the address before it.
  */
 function bms_page_slug_made_from(array $page): string
 {
-    $slug = bms_slugify((string)($page['slug'] ?? ''));
+    $slug = bms_slug_without_revision_mark(bms_slugify((string)($page['slug'] ?? '')));
     foreach (bms_page_slugs_from_title((string)($page['title'] ?? '')) as $maker => $base) {
-        if (bms_stream_slug_is_made_of($slug, $base) && ($slug === $base || preg_match('/-\d{4,}$/D', $slug) !== 1)) {
-            return $maker;
+        foreach (array_unique([$base, bms_page_slug_beginning($base)]) as $made) {
+            if (bms_stream_slug_is_made_of($slug, $made) && ($slug === $made || preg_match('/-\d{4,}$/D', $slug) !== 1)) {
+                return $maker;
+            }
         }
     }
     return '';
 }
 
 /**
+ * The address of the Page $stored once its title is $title, or '' when it
+ * stays: when it is not one the site made (bms_page_slug_made_from()), when
+ * the title makes the same one, and when the Page was ever public
+ * (bms_post_was_public()).
+ */
+function bms_page_slug_made_again(array $stored, string $title): string
+{
+    $maker = bms_page_slug_made_from($stored);
+    if ($maker === '') {
+        return '';
+    }
+    require_once __DIR__ . '/database.php';
+    $now = bms_page_slugs_from_title($title)[$maker];
+    if ($now === bms_page_slugs_from_title((string)($stored['title'] ?? ''))[$maker] || bms_post_was_public($stored)) {
+        return '';
+    }
+    $slug = bms_page_unique_slug($now, (string)($stored['slug'] ?? ''));
+    // The posts table keeps 190 letters of an address: a very long title gives
+    // its beginning, with room for a number.
+    return strlen($slug) > 190 ? bms_page_unique_slug(bms_page_slug_beginning($now), (string)($stored['slug'] ?? '')) : $slug;
+}
+
+/** What an address has of $base, a slug the site makes from a Page's title, when the whole one is too long to keep. */
+function bms_page_slug_beginning(string $base): string
+{
+    return rtrim(substr($base, 0, 180), '-');
+}
+
+/** What a save makes for a Page's blank Meta Description from its text $body, as the Page then stores it. */
+function bms_page_made_description(string $body): string
+{
+    require_once __DIR__ . '/renderer.php';
+    return trim(bms_parse_front_matter_value(bms_front_matter_quote(bms_plain_excerpt($body, 160))));
+}
+
+/**
  * Whether the Page $page's Meta Description is still what the site made from
  * its text: what a save makes of it now or made before Work 65D
- * (bms_stream_text_is_generated()), or, for a Page as old as that, what a
- * version through v0.8.5 stored of it (bms_stream_value_through_v085()).
+ * (bms_stream_text_is_generated()), or what a version through v0.8.5 stored
+ * of it (bms_stream_value_through_v085()), whenever the Page is dated: one
+ * that Trash or Restore as Draft brought back is dated then.
  */
 function bms_page_description_is_made(array $page): bool
 {
@@ -712,18 +903,33 @@ function bms_page_description_is_made(array $page): bool
     if ($value === '') {
         return false;
     }
-    require_once __DIR__ . '/renderer.php';
-    $make = static fn(): string => trim(bms_parse_front_matter_value(bms_front_matter_quote(bms_plain_excerpt((string)($page['body'] ?? ''), 160))));
+    $make = static fn(): string => bms_page_made_description((string)($page['body'] ?? ''));
     if (bms_stream_text_is_generated($value, $make)) {
         return true;
     }
-    foreach ([$make(), bms_stream_text_made_before_65d($make)] as $stored) {
-        for ($save = 1; $save <= 8; $save++) {
-            $stored = bms_stream_value_through_v085($stored);
-            if ($stored === $value) {
-                return (string)($page['created_at'] ?? '') <= bms_left_v085_at();
-            }
-        }
+    return bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], static function () use ($page): array {
+        require_once __DIR__ . '/generated-text-migration.php';
+        return [bms_generated_text_old_excerpt((string)($page['body'] ?? ''), 160)];
+    });
+}
+
+/**
+ * What follows the text of the Stream Post or Page $page when $body takes its
+ * place and nothing else changes, as after a restore in Recovery: field =>
+ * value for each of a Stream Post's title, search title, description and slug,
+ * or a Page's description, that is still what the site made and that $body
+ * makes otherwise (bms_stream_values_made_again(),
+ * bms_stream_slug_made_again(), bms_page_description_is_made()).
+ *
+ * @return array<string,string>
+ */
+function bms_values_made_from_body(array $page, string $body): array
+{
+    if ((string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page') {
+        $made = bms_page_made_description($body);
+        return bms_page_description_is_made($page) && $made !== trim((string)$page['description']) ? ['description' => $made] : [];
     }
-    return false;
+    $values = bms_stream_values_made_again($page, $page, $body);
+    $slug = bms_stream_slug_made_again($page, array_replace($page, $values), $body);
+    return $values + ($slug !== '' ? ['slug' => $slug] : []);
 }

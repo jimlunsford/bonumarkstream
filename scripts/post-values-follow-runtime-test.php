@@ -28,7 +28,11 @@
  * - A title or a description an earlier version stored with a backslash
  *   before each quote counts as the site's, and so does the description of a
  *   photo that went out on another day than it was saved. Only the exact
- *   value does: one the owner made of it is the owner's.
+ *   value does: one the owner made of it is the owner's. A draft made from a
+ *   revision of such a post has them as a save makes them now.
+ * - They follow the text that Recovery puts back too, and an imported draft
+ *   follows as one written here: the number an import gives an address that
+ *   is taken is the site's.
  * - The composer, the full editor and Quick Edit say under the Internal title
  *   that the address is made from it while Slug is blank, and it is.
  * - No post gets /stream/page/ or /stream/stream/, the archive's addresses:
@@ -387,8 +391,15 @@ bts_section('An address the site numbered, and a form opened before another save
     $restore($id, 'Kowalskifirm', 'draft');
     $draft = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
     bts_expect(str_contains(pv_post($site, $draft)['slug'], 'kowalskifirm-in-march-revision-'), 'A revision restored as a draft gets an address marked as one');
+    // A revision of that draft, restored as another, has two marks.
+    pv_save($site, $owner, 'edit', $draft, ['stream_robots' => 'noindex,follow']);
+    $restore($draft, 'Kowalskifirm', 'draft');
+    $twice = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_expect($twice > $draft && preg_match('/kowalskifirm-in-march-revision-\d{8}-\d{6}-revision-\d{8}-\d{6}$/D', pv_post($site, $twice)['slug']) === 1, 'One of its own revisions restored so gets two marks (' . pv_post($site, $twice)['slug'] . ')');
+    pv_save($site, $owner, 'edit', $twice, ['body_markdown' => 'A text restored twice.']);
+    bts_check_same(pv_post($site, $twice)['slug'], 'a-text-restored-twice', 'Its address, once its text has changed,');
     pv_save($site, $owner, 'edit', $draft, ['body_markdown' => 'A restored text.']);
-    bts_check_same(pv_post($site, $draft)['slug'], 'a-restored-text', 'Its address, once its text has changed,');
+    bts_check_same(pv_post($site, $draft)['slug'], 'a-restored-text', 'And the first one\'s');
 });
 
 bts_section('An address the site numbered, once no post has it without the number', static function () use ($site, &$owner): void {
@@ -485,6 +496,59 @@ bts_section('What an earlier version made is the site\'s too', static function (
         pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of June.']);
         bts_check_same(array_slice($values($id), 0, 3), $then, 'With its title put right, a draft ' . ($made !== '' ? 'made before the site left v0.8.3' : 'made since') . ', with another text');
     }
+    // Such a draft, with a title of the owner's, brought back from a revision
+    // as a new draft, which is dated now: by its post's age, or, once the
+    // post is gone, by the revision's own.
+    $quoted = 'He said "leave Kowalskifirm" twice.';
+    $spelled = ['seo_title' => 'He said \\"leave Kowalskifirm\\" twice', 'description' => 'He said \\"leave Kowalskifirm\\" twice.'];
+    $prefix = bts_site($site)['prefix'];
+    foreach (['its post is there' => ['posts'], 'its post is gone' => ['revisions'], 'it was made since' => []] as $when => $old) {
+        $id = pv_compose($site, $owner, ['stream_body' => $quoted, 'stream_title' => 'My notes, ' . $when]);
+        $store($id, $spelled);
+        pv_save($site, $owner, 'edit', $id, ['stream_title' => 'My later notes, ' . $when]);
+        $revision = (int)bts_row($site, 'revisions', 'post_id = ?', [$id])['id'];
+        if ($old === ['posts']) {
+            bts_pdo()->exec("UPDATE `{$prefix}posts` SET created_at = '2026-07-01 09:00:00' WHERE id = {$id}");
+        } elseif ($old === ['revisions']) {
+            bts_pdo()->exec("UPDATE `{$prefix}revisions` SET created_at = '2026-07-01 09:00:00' WHERE id = {$revision}");
+            bts_pdo()->exec("DELETE FROM `{$prefix}posts` WHERE id = {$id}");
+        }
+        bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/content.php', $owner)['body']), 'revision_id' => (string)$revision, 'restore_mode' => 'draft']);
+        $draft = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+        bts_expect($draft !== $id && pv_post($site, $draft)['title'] === 'My notes, ' . $when, 'A revision restored as a draft, when ' . $when);
+        $front = pv_post($site, $draft)['front'];
+        bts_check_same([pv_post($site, $draft)['seo_title'], pv_post($site, $draft)['description'], $front['description'] ?? ''], $old === [] ? [$spelled['seo_title'], $spelled['description'], $spelled['description']] : ['He said "leave Kowalskifirm" twice', $quoted, $quoted], $old === [] ? 'Its search title and description are the owner\'s, letter for letter' : 'Its search title and description are stored as a save makes them now');
+        pv_save($site, $owner, 'edit', $draft, ['body_markdown' => 'Thinking of July.']);
+        $made = pv_post($site, $draft);
+        bts_check_same([$made['title'], $made['seo_title'], $made['description']], array_merge(['My notes, ' . $when], $old === [] ? array_values($spelled) : ['Thinking of July', 'Thinking of July.']), 'With another text, its title, search title and description');
+    }
+    // The helpers of those versions read a "_" in code as a space, left out
+    // what follows a "<" and kept the rest of a link's address with
+    // parentheses, and each save added backslashes. Each found by saving such
+    // a draft there.
+    $tenth = 'He said "Kowalskifirm" ten times';
+    for ($save = 1; $save <= 10; $save++) {
+        $tenth = str_replace(['\\', '"'], ['\\\\', '\\"'], $tenth);
+    }
+    foreach ([
+        'code' => ['He said "no" at Kowalskifirm because of `foo_bar` today.', 'He said \\"no\\" at Kowalskifirm because of foo bar today'],
+        'a "<"' => ['He said "no" at Kowalskifirm <3 always.', 'He said \\"no\\" at Kowalskifirm'],
+        'a link with parentheses' => ['He said "no" at [Kowalskifirm](https://example.com/Foo_(bar)) today.', 'He said \\"no\\" at Kowalskifirm) today'],
+        'ten saves' => ['He said "Kowalskifirm" ten times.', $tenth],
+    ] as $what => [$text, $stored]) {
+        $id = pv_compose($site, $owner, ['stream_body' => $text, 'stream_title' => 'My notes on ' . $what]);
+        $store($id, ['seo_title' => $stored, 'description' => $stored . ($what === 'a "<"' ? '' : '.')]);
+        bts_pdo()->exec("UPDATE `{$prefix}posts` SET created_at = '2026-07-01 09:00:00' WHERE id = {$id}");
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of October.']);
+        bts_check_same(array_slice($values($id), 1, 2), ['Thinking of October', 'Thinking of October.'], 'A quoted draft of v0.8.3 with ' . $what . ', with another text, its search title and description');
+    }
+    // One that v0.8.11 made a draft of, or that an earlier version brought
+    // back from Trash: its row is new, and its document says when it was made.
+    $id = pv_compose($site, $owner, ['stream_body' => $quoted, 'stream_title' => 'My oldest notes']);
+    $store($id, $spelled);
+    bts_pdo()->exec("UPDATE `{$prefix}posts` SET content_front_matter = JSON_SET(content_front_matter, '$.stream_created_at', '2026-07-01 09:00:00') WHERE id = {$id}");
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of September.']);
+    bts_check_same(array_slice($values($id), 0, 3), ['My oldest notes', 'Thinking of September', 'Thinking of September.'], 'One written again by an earlier version, with another text, its title, search title and description');
     // A photo that went out by its schedule, two days after it was saved.
     $id = pv_compose($site, $owner, ['stream_body' => 'A caption.']);
     $front = pv_post($site, $id)['front'];
@@ -513,6 +577,135 @@ bts_section('What an earlier version made is the site\'s too', static function (
     pv_save($site, $owner, 'edit', $id, ['stream_description' => 'Media post from Lake Tahoe on July 4, 2026.']);
     pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Fireworks.']);
     bts_check_same($values($id)[2], 'Media post from Lake Tahoe on July 4, 2026.', 'With a caption, a photo\'s description the owner wrote over the site\'s');
+});
+
+bts_section('What Recovery puts back, the post follows', static function () use ($site, &$owner): void {
+    $prefix = bts_site($site)['prefix'];
+    // As an old editor left a numbered list, and the revision it was before.
+    foreach (['a draft' => 'draft', 'a post that is out' => 'publish'] as $what => $action) {
+        $id = pv_compose($site, $owner, ['stream_body' => '1. Kowalskifirm is over, for ' . $what . '.'], $action);
+        $slug = pv_post($site, $id)['slug'];
+        bts_pdo()->prepare("INSERT INTO `{$prefix}revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'stream', ?, 'x', ?, 'x.md', 'x', ?, '{}', 'database', 'x', 1, NOW())")
+            ->execute([$id, $slug, $action === 'publish' ? 'published' : 'draft', "\n7. Kowalskifirm is over, for " . $what . ".\n"]);
+        $form = '';
+        foreach (preg_split('#(?=<form)#', bts_request($site, '/admin/editor-recovery.php', $owner)['body']) ?: [] as $part) {
+            $form = $form === '' && str_contains($part, 'name="post_id" value="' . $id . '"') ? $part : $form;
+        }
+        bts_expect($form !== '', 'Recovery lists ' . $what . ' whose list was renumbered');
+        bts_request($site, '/admin/editor-recovery.php', $owner, bts_form_fields($form, 'name="post_id"'));
+        $post = pv_post($site, $id);
+        $sentence = '7. Kowalskifirm is over, for ' . $what;
+        bts_check_same([$post['body'], $post['title'], $post['seo_title'], $post['description'], $post['slug'], $post['front']['slug'] ?? ''], [$sentence . '.', $sentence, $sentence, $sentence . '.', $then = $action === 'publish' ? $slug : '7-kowalskifirm-is-over-for-a-draft', $then], 'Restored, its text, title, search title, description and address');
+        bts_check_same((string)bts_row($site, 'posts', 'id = ?', [$id])['markdown_path'], 'content/' . ($action === 'publish' ? 'published' : 'drafts') . '/' . $then . '.md', 'Its record is named after its address');
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Nothing to add, for ' . $what . '.']);
+        $post = pv_post($site, $id);
+        bts_check_same([$post['title'], $post['description'], $post['slug']], ['Nothing to add, for ' . $what, 'Nothing to add, for ' . $what . '.', $action === 'publish' ? $slug : 'nothing-to-add-for-a-draft'], 'With another text, its title, description and address');
+    }
+});
+
+/** The zip a Full export of $format, made by $version, is, with $drafts: entry => [front matter values, text]. */
+function pv_export(int $format, array $drafts, string $version = '0.8.11'): string
+{
+    $file = bts_temp_file('export', '.zip');
+    $zip = new ZipArchive();
+    $zip->open($file, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('EXPORT.txt', "Bonumark Stream export\nType: full\nVersion: {$version}\n");
+    $zip->addFromString('markdown/manifest.json', json_encode(['version' => 'x'] + ($format > 1 ? ['format_version' => $format] : []) + ['items' => []]));
+    foreach ($drafts as $entry => [$values, $text]) {
+        $front = '';
+        foreach ($values + ['status' => 'draft', 'content_type' => str_contains($entry, 'pages/') ? 'page' : 'stream', 'date' => '2026-01-05'] as $key => $value) {
+            $front .= $key . ': "' . str_replace(['\\', '"'], ['\\\\', '\\"'], $value) . "\"\n";
+        }
+        $zip->addFromString('markdown/' . $entry, "---\n" . $front . "---\n\n" . $text . "\n");
+    }
+    $zip->close();
+    return (string)file_get_contents($file);
+}
+
+/** Import $bytes as the owner does, with $options. Returns the new posts' ids by their slugs. */
+function pv_import(string $site, array &$owner, string $name, string $bytes, array $options = []): array
+{
+    $posts = '`' . bts_site($site)['prefix'] . 'posts`';
+    $last = (int)bts_pdo()->query('SELECT MAX(id) FROM ' . $posts)->fetchColumn();
+    $token = bts_token(bts_request($site, '/admin/import.php', $owner)['body']);
+    bts_request($site, '/admin/import.php', $owner, ['csrf_token' => $token, 'import_action' => 'preview', 'import_source' => 'upload'], ['files' => ['import_file' => [$name, 'application/octet-stream', $bytes]]]);
+    $page = bts_request($site, '/admin/import.php', $owner)['body'];
+    bts_request($site, '/admin/import.php', $owner, array_merge(bts_form_fields($page, 'name="preview_token"'), ['target_status' => 'draft', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0'], $options));
+    return bts_pdo()->query('SELECT slug, id FROM ' . $posts . ' WHERE id > ' . $last . ' ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
+bts_section('An imported draft follows its text and its title too', static function () use ($site, &$owner): void {
+    // As v0.8.5 and earlier stored one with an Internal title of the owner's.
+    $quoted = 'He said "leave Kowalskifirm" thrice.';
+    $draft = static fn(string $title, string $slug, string $made): array => [['title' => $title, 'slug' => $slug, 'stream_created_at' => $made, 'seo_title' => 'He said \\"leave Kowalskifirm\\" thrice', 'description' => 'He said \\"leave Kowalskifirm\\" thrice.'], $quoted];
+    $soon = date('Y-m-d H:i:s');
+    foreach ([
+        'an export of v0.8.5, made after this site left that version' => [1, $soon, true],
+        'a later export, of a draft made before' => [2, '2026-01-05 10:00:00', true],
+        'the same, without its dates' => [2, '2026-01-05 10:00:00', true, ['preserve_dates' => '0']],
+        'a later export, of a draft made since' => [2, $soon, false],
+    ] as $what => $case) {
+        [$format, $made, $follows] = $case;
+        $slug = 'my-notes-' . substr(md5($what), 0, 6);
+        $id = (int)(pv_import($site, $owner, 'full-export.zip', pv_export($format, ['posts/drafts/' . $slug . '.md' => $draft('My notes', $slug, $made)]), $case[3] ?? [])[$slug] ?? 0);
+        bts_expect($id > 0 && pv_post($site, $id)['title'] === 'My notes', 'A draft from ' . $what);
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of August.']);
+        $post = pv_post($site, $id);
+        bts_check_same([$post['title'], $post['seo_title'], $post['description']], $follows ? ['My notes', 'Thinking of August', 'Thinking of August.'] : ['My notes', 'He said \\"leave Kowalskifirm\\" thrice', 'He said \\"leave Kowalskifirm\\" thrice.'], 'With another text, its search title and description ' . ($follows ? 'follow it' : 'are the owner\'s') . ':');
+    }
+    // What the helpers of v0.8.7 and earlier made of a text, without a quote:
+    // in an export of a later version, and in a file by itself, it's the owner's.
+    $code = ['Because of `foo_bar` at Kowalskifirm.', 'Because of foo bar at Kowalskifirm'];
+    foreach (['0.8.3' => 1, '0.8.7' => 2, '0.8.11' => 2] as $version => $format) {
+        $slug = 'my-code-' . str_replace('.', '', (string)$version);
+        $front = ['slug' => $slug, 'stream_created_at' => '2026-01-05 10:00:00', 'description' => $code[1] . '.'];
+        $ids = pv_import($site, $owner, 'full-export.zip', pv_export($format, [
+            'posts/drafts/' . $slug . '.md' => [$front + ['title' => 'My code', 'seo_title' => $code[1]], $code[0]],
+            'posts/drafts/' . $slug . '-own.md' => [['slug' => $slug . '-own', 'title' => 'Paris', 'seo_title' => 'Paris', 'description' => 'Paris'] + $front, 'Paris <3 always'],
+            'pages/drafts/' . $slug . '-page.md' => [['slug' => $slug . '-page', 'title' => 'My code page'] + $front, $code[0]],
+        ], (string)$version));
+        $follows = $version !== '0.8.11';
+        pv_save($site, $owner, 'edit', (int)$ids[$slug], ['body_markdown' => 'Thinking of winter.']);
+        $post = pv_post($site, (int)$ids[$slug]);
+        bts_check_same([$post['seo_title'], $post['description']], $follows ? ['Thinking of winter', 'Thinking of winter.'] : [$code[1], $code[1] . '.'], 'A draft from an export of v' . $version . ', whose text has code, with another text, its search title and description');
+        bts_check_same(pv_post($site, (int)$ids[$slug . '-page'])['description'], $follows ? 'Because of foo_bar at Kowalskifirm.' : $code[1] . '.', 'Such a Page\'s description as it is imported');
+        if (!$follows) {
+            $post = pv_post($site, (int)$ids[$slug . '-own']);
+            bts_check_same([$post['title'], $post['seo_title'], $post['description']], ['Paris', 'Paris', 'Paris'], 'A title, search title and description the owner typed as the text begins, before a "<"');
+        }
+    }
+    $file = "---\ntitle: \"My file\"\nslug: \"my-file\"\nstatus: \"draft\"\nstream_created_at: \"2026-01-05 10:00:00\"\ndescription: \"He said \\\\\\\"leave Kowalskifirm\\\\\\\" thrice.\"\n---\n\n" . $quoted . "\n";
+    $id = (int)(pv_import($site, $owner, 'my-file.md', $file, ['preserve_dates' => '0'])['my-file'] ?? 0);
+    bts_expect($id > 0, 'A draft from a Markdown file of v0.8.5');
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of autumn.']);
+    bts_check_same([pv_post($site, $id)['seo_title'], pv_post($site, $id)['description']], ['Thinking of autumn', 'Thinking of autumn.'], 'With another text, its search title and description');
+
+    // Two drafts with the same words, imported three times over: the number
+    // each new one gets is the site's.
+    $twins = [];
+    foreach (['' => 'one', '-2' => 'two'] as $number => $which) {
+        $twins['posts/drafts/quit-kowalskifirm' . $number . '.md'] = [['title' => 'Quit Kowalskifirm', 'slug' => 'quit-kowalskifirm' . $number, 'seo_title' => '', 'description' => ''], 'Quit Kowalskifirm.'];
+        $twins['pages/drafts/about-kowalskifirm' . $number . '.md'] = [['title' => 'About Kowalskifirm', 'slug' => 'about-kowalskifirm' . $number, 'description' => ''], 'A Page, number ' . $which . '.'];
+        $twins['pages/drafts/plan-2027' . $number . '.md'] = [['title' => 'Plan', 'slug' => 'plan-2027' . $number, 'description' => ''], 'A Page with a year, number ' . $which . '.'];
+    }
+    $zip = pv_export(2, $twins);
+    $made = [];
+    for ($time = 1; $time <= 3; $time++) {
+        $made[$time] = pv_import($site, $owner, 'full-export.zip', $zip, ['duplicate_policy' => 'rename']);
+    }
+    $slugs = array_map(static fn(array $ids): array => array_keys($ids), $made);
+    array_walk($slugs, static function (array &$list): void { sort($list); });
+    bts_check_same($slugs, [
+        1 => ['about-kowalskifirm', 'about-kowalskifirm-2', 'plan-2027', 'plan-2027-2', 'quit-kowalskifirm', 'quit-kowalskifirm-2'],
+        2 => ['about-kowalskifirm-3', 'about-kowalskifirm-4', 'plan-2027-2-2', 'plan-2027-3', 'quit-kowalskifirm-3', 'quit-kowalskifirm-4'],
+        3 => ['about-kowalskifirm-5', 'about-kowalskifirm-6', 'plan-2027-2-3', 'plan-2027-4', 'quit-kowalskifirm-5', 'quit-kowalskifirm-6'],
+    ], 'Two drafts, imported three times, get the next number each time');
+    foreach (['about-kowalskifirm-6' => ['page-edit', 'page_title', 'name="page_title"'], 'quit-kowalskifirm-6' => ['edit', 'stream_title', 'name="stream_title"']] as $slug => [$screen, $field, $marker]) {
+        $id = (int)($made[3][$slug] ?? 0);
+        $form = bts_form_fields(bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner)['body'], $marker);
+        bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner, array_merge($form, ['body_markdown' => 'New words for ' . $screen . '.', $field => 'New words for ' . $screen]));
+        bts_check_same(pv_post($site, $id)['slug'], 'new-words-for-' . $screen, 'The address of /' . $slug . '/, once its title and text have changed,');
+    }
 });
 
 bts_section('Under the Internal title, the help says what a blank Slug does', static function () use ($site, &$owner): void {
