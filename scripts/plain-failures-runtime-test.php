@@ -8,12 +8,12 @@
  * installer, the manifest, the app icon, the analytics collector, likes,
  * the Remote API, web cron and the ActivityPub addresses.
  *
- * - With each of a number of slips in config.php, or in a file it loads: a
- *   value from it is on no page and in no log, no address leads to the
- *   installer, and the error log names the file and the line, once a
- *   request. Where the file still gives its settings, the site goes on.
- *   Otherwise each address says that it can't be read, or the public
- *   notice.
+ * - With each of a number of slips in config.php, or in a file it loads,
+ *   text outside PHP code included: a value from it is on no page and in no
+ *   log, no address leads to the installer, and the error log names the file
+ *   and the line, once a request. Where the file still gives its settings,
+ *   the site goes on. Otherwise each address says that it can't be read, or
+ *   the public notice.
  * - With the database away, and refusing the login, as a visitor, a
  *   commenter and the owner: HTTP 503 with Retry-After, and one line in the
  *   error log. Neither the database's password nor a typed one is on a page
@@ -303,9 +303,10 @@ function pf_with_config(string $site, string $text, ?string $part, callable $che
 }
 
 /**
- * The slips: a name => [config.php, the file it loads or null, whether the
- * file still gives its settings, and, where the slip is on a line PHP names
- * exactly, that line].
+ * The slips: a name => [config.php, the file it loads or null, what the site
+ * does: 'goes on', 'away', where the database refuses the password that is
+ * left, or 'stops'; and the line the error log names: a number, 0 for any,
+ * and null where there is none].
  */
 function pf_slips(string $site): array
 {
@@ -324,15 +325,23 @@ function pf_slips(string $site): array
     foreach (['password' => 'the password', 'security_salt' => 'the salt'] as $key => $name) {
         foreach ($goesOn as $label => $value) {
             $text = $put($stored, $key, '\'' . $key . '\' => ' . $value);
-            $slips[$label . ' in ' . $name] = [$text, null, true, $lineOf($text)];
+            $slips[$label . ' in ' . $name] = [$text, null, $key === 'password' ? 'away' : 'goes on', $lineOf($text)];
         }
         foreach ($stops as $label => $value) {
-            $slips[$label . ' in ' . $name] = [$put($stored, $key, '\'' . $key . '\' => ' . $value), null, false, 0];
+            $slips[$label . ' in ' . $name] = [$put($stored, $key, '\'' . $key . '\' => ' . $value), null, 'stops', 0];
         }
-        $slips['no arrow before ' . $name] = [$put($stored, $key, '\'' . $key . '\' \'Tr0ubKowalski77\''), null, false, 0];
+        $slips['no arrow before ' . $name] = [$put($stored, $key, '\'' . $key . '\' \'Tr0ubKowalski77\''), null, 'stops', 0];
     }
-    $slips['a comma too many'] = [$put($stored, 'password', '\'password\' => \'Tr0ubKowalski77\','), null, false, 0];
-    $slips['no text at all'] = ['', null, false, 0];
+    $slips['a comma too many'] = [$put($stored, 'password', '\'password\' => \'Tr0ubKowalski77\','), null, 'stops', 0];
+    $slips['no text at all'] = ['', null, 'stops', 0];
+    // Text outside PHP code, which PHP prints: the whole file without its
+    // first line, or from a closing tag on, and an old line above the first.
+    $plain = substr($put($stored, 'security_salt', '\'security_salt\' => \'Tr0ubKowalski77\''), strlen("<?php\n"));
+    $slips['no <?php'] = [$plain, null, 'stops', 0];
+    $slips['a ?> in a comment'] = ["<?php\n// ?> " . $plain, null, 'stops', 0];
+    $slips['another editor\'s character set'] = [(string)mb_convert_encoding("<?php\n" . $plain, 'UTF-16', 'UTF-8'), null, 'stops', 0];
+    $slips['a line above <?php'] = ["Tr0ubKowalski77\n" . $stored, null, 'goes on', null];
+    $slips['an exit'] = ["<?php\nexit;\n" . $plain, null, 'stops', null];
     // The same in a file config.php loads: the whole database part.
     $start = (int)strpos($stored, "'database' =>");
     $open = (int)strpos($stored, 'array (', $start);
@@ -347,14 +356,15 @@ function pf_slips(string $site): array
     $part = "<?php\nreturn " . substr($stored, $open, $end + 1 - $open) . ";\n";
     foreach ($goesOn as $label => $value) {
         $text = $put($part, 'password', '\'password\' => ' . $value);
-        $slips[$label . ' in a file it loads'] = [$loads, $text, true, $lineOf($text)];
+        $slips[$label . ' in a file it loads'] = [$loads, $text, 'away', $lineOf($text)];
     }
     foreach ($stops as $label => $value) {
-        $slips[$label . ' in a file it loads'] = [$loads, $put($part, 'password', '\'password\' => ' . $value), false, 0];
+        $slips[$label . ' in a file it loads'] = [$loads, $put($part, 'password', '\'password\' => ' . $value), 'stops', 0];
     }
-    $slips['no arrow in a file it loads'] = [$loads, $put($part, 'password', '\'password\' \'Tr0ubKowalski77\''), false, 0];
-    $slips['a comma too many in a file it loads'] = [$loads, $put($part, 'password', '\'password\' => \'Tr0ubKowalski77\','), false, 0];
-    $slips['no text at all in a file it loads'] = [$loads, '', false, 0];
+    $slips['no arrow in a file it loads'] = [$loads, $put($part, 'password', '\'password\' \'Tr0ubKowalski77\''), 'stops', 0];
+    $slips['a comma too many in a file it loads'] = [$loads, $put($part, 'password', '\'password\' => \'Tr0ubKowalski77\','), 'stops', 0];
+    $slips['no text at all in a file it loads'] = [$loads, '', 'stops', 0];
+    $slips['no <?php in a file it loads'] = [$loads, substr($put($part, 'password', '\'password\' => \'Tr0ubKowalski77\''), strlen("<?php\n")), 'stops', 0];
     return $slips;
 }
 
@@ -362,17 +372,15 @@ function pf_slips(string $site): array
 function pf_check_slips(string $site, string $log, array $addresses): void
 {
     $paths = array_combine(array_keys($addresses), array_keys($addresses));
-    foreach (pf_slips($site) as $slip => [$text, $part, $goesOn, $line]) {
-        pf_with_config($site, $text, $part, static function () use ($site, $log, $addresses, $paths, $slip, $part, $goesOn, $line): void {
+    foreach (pf_slips($site) as $slip => [$text, $part, $does, $line]) {
+        pf_with_config($site, $text, $part, static function () use ($site, $log, $addresses, $paths, $slip, $part, $does, $line): void {
             $before = pf_size($log);
             $answers = pf_open($site, $paths);
             $logged = pf_log($log, $before);
-            // The salt is another one, and the site goes on with it. A wrong
-            // password is refused.
-            $away = $goesOn && !str_contains($slip, 'salt');
+            $away = $does === 'away';
             $wrong = [];
             foreach ($answers as $path => $answer) {
-                if ($goesOn && !$away) {
+                if ($does === 'goes on') {
                     $why = array_merge(pf_php_words($site, $answer['body']), pf_holds(implode("\n", $answer['headers']) . $answer['body'], PF_VALUE), preg_match('#/install\.php#', $answer['location']) === 1 ? ['the installer\'s address'] : [], $answer['status'] >= 500 ? ['HTTP ' . $answer['status']] : []);
                     // Without its salt, ActivityPub's key can't be read, and it says so.
                     $why = $addresses[$path] === 'activitypub' && $why === ['HTTP 503'] ? '' : implode(', ', $why);
@@ -383,12 +391,13 @@ function pf_check_slips(string $site, string $log, array $addresses): void
                     $wrong[$path] = $why;
                 }
             }
-            pf_report($wrong, 'With ' . $slip . ', each of ' . count($answers) . ' addresses ' . ($goesOn ? ($away ? 'says that the database can\'t be read' : 'goes on') : 'says that the file can\'t be read'));
+            pf_report($wrong, 'With ' . $slip . ', each of ' . count($answers) . ' addresses ' . ['goes on' => 'goes on', 'away' => 'says that the database can\'t be read', 'stops' => 'says that the file can\'t be read'][$does]);
             bts_check(pf_holds($logged, PF_VALUE) === [], 'The error log holds no part of the value' . (pf_holds($logged, PF_VALUE) === [] ? '' : ' (' . substr($logged, (int)strpos($logged, 'Tr0ub'), 200) . ')'));
-            $file = $part !== null && $slip !== 'no text at all in a file it loads' ? 'private-part' : 'config';
-            $lines = preg_grep('/ in \S*\/_bonumark_stream\/' . $file . '\.php on line ' . ($line > 0 ? $line : '\d+') . '$/', pf_entries($logged));
+            // A file that gives nothing is missed where config.php uses it.
+            $file = $part !== null && !str_starts_with($slip, 'no text') && !str_starts_with($slip, 'no <?php') ? 'private-part' : 'config';
+            $lines = preg_grep('/ in \S*\/_bonumark_stream\/' . $file . '\.php' . ($line === null ? '' : ' on line ' . ($line > 0 ? $line : '\d+')) . '$/', pf_entries($logged));
             $others = count(pf_entries($logged)) - count($lines);
-            bts_check(count($lines) === count($answers) && ($goesOn || $others === 0), 'It names ' . $file . '.php and the line once for each request (' . count($lines) . ' of ' . count($answers) . ', and ' . $others . ' other entries' . (count($lines) === count($answers) ? '' : ': ' . substr(implode(' / ', array_slice(pf_entries($logged), 0, 3)), 0, 700)) . ')');
+            bts_check(count($lines) === count($answers) && ($does !== 'stops' || $others === 0), 'It names ' . $file . '.php' . ($line === null ? '' : ' and the line') . ' once for each request (' . count($lines) . ' of ' . count($answers) . ', and ' . $others . ' other entries' . (count($lines) === count($answers) ? '' : ': ' . substr(implode(' / ', array_slice(pf_entries($logged), 0, 3)), 0, 700)) . ')');
         });
     }
 }
@@ -663,7 +672,7 @@ bts_section('The installer, on a site whose config.php can\'t be read', static f
         $guest = [];
         return bts_request($site, '/install.php', $guest);
     };
-    foreach (['no arrow before the password', 'a comma too many', 'no text at all'] as $slip) {
+    foreach (['no arrow before the password', 'a comma too many', 'no text at all', 'no <?php', 'an exit'] as $slip) {
         pf_with_config($site, $slips[$slip][0], null, static function () use ($site, $slip, $open, $private): void {
             $answer = $open();
             $why = pf_wrong($site, $answer, 'admin', 500, PF_CONFIG);
@@ -706,14 +715,14 @@ bts_section('The command-line scripts, on a site whose config.php can\'t be read
     $zip = bts_temp_file('release', '.zip');
     file_put_contents($zip, 'not a release');
     $commands = ['run-scheduled-tasks.php' => [], 'run-migrations.php' => ['--check'], 'deployment-check.php' => [], 'deploy-update.php' => ['--check', '--allow-root', $zip]];
-    foreach (['no arrow before the password', 'a comma too many', 'a $x[ in the salt', 'no text at all'] as $slip) {
+    foreach (['no arrow before the password', 'a comma too many', 'a $x[ in the salt', 'no text at all', 'no <?php', 'an exit'] as $slip) {
         pf_with_config($site, pf_slips($site)[$slip][0], null, static function () use ($root, $commands, $slip): void {
             foreach ($commands as $script => $arguments) {
                 $log = bts_temp_file('command', '.log');
                 $result = bts_capture(array_merge([PHP_BINARY, '-d', 'display_errors=1', '-d', 'log_errors=1', '-d', 'error_log=' . $log, '-d', 'zend.exception_ignore_args=0', $root . '/scripts/' . $script], $arguments), null, 60, null, $root);
                 $said = $result['stdout'] . $result['stderr'];
                 $logged = (string)@file_get_contents($log);
-                $right = $result['status'] !== 0 && str_contains($said, '_bonumark_stream/config.php can\'t be read') && preg_match('/config\.php on line \d+$/m', $logged) === 1
+                $right = $result['status'] !== 0 && str_contains($said, '_bonumark_stream/config.php can\'t be read') && preg_match('/config\.php(?: on line \d+)?$/m', $logged) === 1
                     && pf_holds($said . $logged, array_merge(PF_VALUE, ['Stack trace', 'Fatal error'])) === [];
                 bts_check($right, 'With ' . $slip . ', ' . $script . ' says so and exits with a failure (' . $result['status'] . ($right ? '' : ': ' . substr(trim($said . ' LOG ' . $logged), 0, 500)) . ')');
             }

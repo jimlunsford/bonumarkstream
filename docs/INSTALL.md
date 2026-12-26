@@ -65,12 +65,12 @@ The installer saves the host and name in `_bonumark_stream/config.php` exactly a
 
 ## Editing `config.php`
 
-`_bonumark_stream/config.php` is a PHP file. The installer writes each value in single quotes: keep them when you change one, and write a single quote inside a value as `\'`.
+`_bonumark_stream/config.php` is a PHP file. Its first line is `<?php`: keep it, and put nothing above it. The installer writes each value in single quotes: keep them when you change one, and write a single quote inside a value as `\'`. Save the file as UTF-8 text.
 
-- **When PHP can't read the file,** as after a missing quote or comma, or when it names no database, every address says that it can't be shown. Admin and the installer name the file: `_bonumark_stream/config.php can't be read`. So do the command-line scripts, which exit with a failure. Nothing is changed, and the site is back once the file is right.
-- **When PHP only warns,** the site goes on with what the file gives.
+- **When PHP can't read the file,** as after a missing quote or comma, or without its first line, or when it names no database, every address says that it can't be shown. Admin and the installer name the file: `_bonumark_stream/config.php can't be read`. So do the command-line scripts, which exit with a failure. Nothing is changed, and the site is back once the file is right.
+- **When PHP only warns,** or there is text outside the PHP code, the site goes on with what the file gives, and leaves that text out.
 
-Either way the PHP error log names the kind of error, the file and the line, and never repeats a value from it. A file that `config.php` loads is treated the same.
+Either way the PHP error log names the file and what is wrong with it, with the line where PHP gives one, and never repeats a value from it. A file that `config.php` loads is treated the same.
 
 ## Setup key
 

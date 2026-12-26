@@ -186,9 +186,10 @@ function bms_config_exists(): bool
 /**
  * config.php can't be read: PHP can't run it, or a file it loads, may not
  * open it, or gets no settings from it, or no database's, on an installed
- * site. $reason says which, and the exception's file and line are the
- * place. PHP's own message is not kept: a value in config.php is never
- * repeated on a page or in the log. bms_config() has logged the failure.
+ * site, or the file ends the request. $reason says which, and the
+ * exception's file and line are the place. PHP's own message is not kept: a
+ * value in config.php is never repeated on a page or in the log.
+ * bms_config() has logged the failure.
  */
 final class BmsConfigUnreadable extends RuntimeException
 {
@@ -272,7 +273,8 @@ function bms_config(bool $reload = false): array
  * PHP's own words about the file, or about a file it loads, never reach a
  * page or the error log, so no value in it is repeated there. A warning, a
  * notice or a deprecation is logged by its kind and its place, and loading
- * goes on.
+ * goes on. Neither does what the file prints, which is all of it when its
+ * first line, <?php, is missing.
  */
 function bms_load_config_file(): array
 {
@@ -284,7 +286,7 @@ function bms_load_config_file(): array
         register_shutdown_function(static function (): void {
             $stopped = bms_config_stopped_request();
             if ($stopped !== null && PHP_SAPI === 'cli') {
-                fwrite(STDERR, '_bonumark_stream/config.php can\'t be read: ' . $stopped->detail() . ".\n");
+                bms_end_command_without_config($stopped);
             }
         });
     }
@@ -307,6 +309,9 @@ function bms_load_config_file(): array
     });
     error_reporting($quiet);
     error_clear_last();
+    $level = ob_get_level();
+    $printed = '';
+    ob_start(static fn(string $text): string => '');
     $state['loading'] = true;
     try {
         if (!is_readable($path)) {
@@ -322,6 +327,12 @@ function bms_load_config_file(): array
         throw new BmsConfigUnreadable('PHP stopped at an error (' . get_class($e) . ')', $inside ? $e->getFile() : $path, $inside ? $e->getLine() : 0);
     } finally {
         $state['loading'] = false;
+        while (ob_get_level() > $level) {
+            $printed = ob_get_contents() . $printed;
+            if (!ob_end_clean()) {
+                break;
+            }
+        }
         restore_error_handler();
         if (error_reporting() === $quiet) {
             error_reporting($reporting);
@@ -335,22 +346,29 @@ function bms_load_config_file(): array
     if (is_file(bms_installed_lock_path()) && (!is_array($database) || empty($database['host']) || empty($database['name']) || empty($database['user']))) {
         throw new BmsConfigUnreadable(is_array($loaded) ? 'The file names no database' : 'The file gave no settings', $path, 1);
     }
+    // A blank line, or the mark some editors begin a file with, is no text.
+    if (trim($printed, "\xEF\xBB\xBF \t\r\n") !== '') {
+        bms_log_config_note('Text outside PHP code was left out', $path, 0);
+    }
     return is_array($loaded) ? $loaded : [];
 }
 
 /**
- * The failure of a config.php that ended the request, as at a comma too
- * many, which PHP stops at and nothing can catch; or null. What answers for
- * the request as it ends asks this first: from then on bms_config() throws
- * the failure, and the file is not loaded again.
+ * The failure of a config.php that ended the request, or null: at an error
+ * PHP stops at and nothing can catch, such as a comma too many, or at an
+ * exit in the file. What answers for the request as it ends asks this first:
+ * from then on bms_config() throws the failure, and the file is not loaded
+ * again.
  */
 function bms_config_stopped_request(): ?BmsConfigUnreadable
 {
     $state = &bms_config_state();
-    $last = error_get_last();
-    if ($state['loading'] && is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0) {
+    if ($state['loading']) {
+        $last = error_get_last();
         $state['loading'] = false;
-        $state['stopped'] = $state['failure'] = new BmsConfigUnreadable('PHP stopped at an error (' . bms_php_error_name($last['type']) . ')', $last['file'], $last['line']);
+        $state['stopped'] = $state['failure'] = is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0
+            ? new BmsConfigUnreadable('PHP stopped at an error (' . bms_php_error_name($last['type']) . ')', $last['file'], $last['line'])
+            : new BmsConfigUnreadable('The file ended the request', bms_config_path(), 0);
         bms_log_sanitized_exception('config.php', $state['stopped'], 'configuration can\'t be read');
     }
     return $state['stopped'];
@@ -360,10 +378,11 @@ function bms_config_stopped_request(): ?BmsConfigUnreadable
 function bms_log_config_note(string $note, string $file, int $line): void
 {
     $state = &bms_config_state();
-    if (isset($state['noted'][$file . ':' . $line])) {
+    $place = $file . ':' . ($line > 0 ? $line : $note);
+    if (isset($state['noted'][$place])) {
         return;
     }
-    $state['noted'][$file . ':' . $line] = true;
+    $state['noted'][$place] = true;
     error_log('Bonumark Stream configuration [config.php]: ' . $note . ' in ' . $file . ($line > 0 ? ' on line ' . $line : ''));
 }
 
