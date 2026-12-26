@@ -19,8 +19,10 @@
  * - The preview shows what the save would store. A menu link to a Page whose
  *   address changed is named, and text the editor keeps for a draft stays
  *   with it.
- * - An import, a restored revision and Publish in the Pages list store what
- *   they were given.
+ * - Restore Over Current gives such a draft the address the title it puts
+ *   back makes, and the mark Restore as Draft adds to an address doesn't make
+ *   it the owner's.
+ * - An import and Publish in the Pages list store what they were given.
  * - In Chrome, the Slug and the address the editor shows follow the title.
  *
  * BMS_PAGE_VALUES_TEST_SOURCE optionally selects the application tree to
@@ -90,6 +92,19 @@ function pg_move(string $site, array &$owner, int $id, string $script): void
     bts_request($site, '/admin/' . $script . '.php', $owner, ['csrf_token' => pg_form($site, $owner, $id)['csrf_token'], 'post_id' => (string)$id]);
 }
 
+/** Restore the Page's first revision whose title is $title, over the Page ('current') or as a new draft ('draft'). Returns the id of the Page it is on. */
+function pg_restore(string $site, array &$owner, int $id, string $title, string $mode): int
+{
+    $revision = (int)(bts_row($site, 'revisions', 'post_id = ? AND title = ?', [$id, $title], 'id ASC')['id'] ?? 0);
+    $last = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => pg_form($site, $owner, $id)['csrf_token'], 'revision_id' => (string)$revision, 'restore_mode' => $mode]);
+    $made = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    if ($revision < 1 || ($mode === 'draft') !== ($made > $last)) {
+        throw new RuntimeException('The revision “' . $title . '” was not restored.');
+    }
+    return $mode === 'draft' ? $made : $id;
+}
+
 /** Where $word shows, among everything a visitor or a search engine gets of the published Page. */
 function pg_shown(string $site, int $id, string $word): array
 {
@@ -143,6 +158,8 @@ bts_section('A draft\'s first title and text are in nothing public once they hav
         'v0.8.11, with a number' => ['Leaving Kowalskifirm soon', 'leaving-kowalskifirm-soon-2', $quoted, $quoted],
         'v0.8.3' => ['Kowalskifirm "news"', 'kowalskifirm-news', $quoted, 'He said \\"Kowalskifirm\\" and \\"no\\".'],
         'v0.8.3, saved twice' => ['Kowalskifirm "plans"', 'kowalskifirm-plans', $quoted, 'He said \\\\\\"Kowalskifirm\\\\\\" and \\\\\\"no\\\\\\".'],
+        'v0.8.3, with quotes and code' => ['Kowalskifirm and code', 'kowalskifirm-and-code', 'He said "no" at Kowalskifirm because of `foo_bar`.', 'He said \\"no\\" at Kowalskifirm because of foo bar.'],
+        'v0.8.3, with quotes and a "<"' => ['Kowalskifirm forever', 'kowalskifirm-forever', 'He said "no" at Kowalskifirm <3 always.', 'He said \\"no\\" at Kowalskifirm'],
         'v0.8.3, with a link' => ['Kowalskifirm & more', 'kowalskifirm-and-more', '[Kowalskifirm](https://example.com/Foo_(bar)) is great.', 'Kowalskifirm) is great.'],
         'v0.8.3, with an İ the editor read as an i' => ['İşten ayrılma Kowalskifirm', 'i-ten-ayr-lma-kowalskifirm', 'Kowalskifirm: bitti.', 'Kowalskifirm: bitti.'],
         'v0.8.3, without Latin letters' => ['О фирме', 'page-page', 'Kowalskifirm: о фирме.', 'Kowalskifirm: о фирме.'],
@@ -308,13 +325,149 @@ bts_section('The preview, the menu and text the editor keeps', static function (
     bts_check(array_key_exists('autosave', (array)$kept) && $kept['autosave'] === null, 'Once the Page is saved, it is gone');
 });
 
-bts_section('A restored revision and an import store what they were given', static function () use ($site, &$owner): void {
-    $id = pg_new($site, $owner, ['page_title' => 'Revised']);
-    pg_save($site, $owner, $id, ['page_title' => 'Revised since', 'body_markdown' => 'Later text.']);
-    $revision = (int)bts_row($site, 'revisions', 'post_id = ?', [$id], 'id ASC')['id'];
-    bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/revisions.php?post_id=' . $id, $owner)['body']), 'revision_id' => (string)$revision, 'restore_mode' => 'current']);
+bts_section('A restored Page\'s address follows its title while the Page was never public', static function () use ($site, &$owner): void {
+    // The first title and text put back over a draft that was renamed since.
+    $id = pg_new($site, $owner, ['page_title' => 'Revised', 'body_markdown' => 'First text.']);
+    pg_save($site, $owner, $id, ['page_title' => PG_TITLE . ' for good', 'body_markdown' => PG_TEXT]);
+    bts_expect(pg_page($site, $id)['slug'] === 'leaving-kowalskifirm-for-good', 'A draft\'s address follows its title');
+    bts_run($site, "bms_set_setting('primary_navigation_enabled', '1'); bts_out(true);");
+    $menu = bts_request($site, '/admin/navigation.php', $owner)['body'];
+    bts_request($site, '/admin/navigation.php', $owner, ['csrf_token' => bts_token($menu), 'nav_action' => 'add_custom', 'primary_navigation_enabled' => '1', 'custom_label' => 'Revised', 'custom_url' => '/pages/leaving-kowalskifirm-for-good/', 'custom_target' => '_self']);
+    // Text v0.8.11's editor kept on the server, under the Page's file.
+    bts_request($site, '/admin/autosave.php', $owner, ['csrf_token' => bts_token($menu), 'action' => 'save', 'key' => 'bonumark-autosave:/admin/page-edit.php:file:leaving-kowalskifirm-for-good.md', 'section' => 'drafts', 'markdown' => 'Kept by v0.8.11.']);
+    pg_restore($site, $owner, $id, 'Revised', 'current');
     $page = pg_page($site, $id);
-    bts_check_same([$page['title'], $page['slug'], $page['description']], ['Revised', 'revised-since', 'I am leaving Kowalskifirm in March.'], 'Restore Over Current gives the revision\'s title and Meta Description back, and keeps the address:');
+    $editor = bts_request($site, '/admin/page-edit.php?id=' . $id, $owner)['body'];
+    bts_check_same([$page['title'], $page['slug'], $page['description'], $page['front']['slug'] ?? ''], ['Revised', 'revised', 'First text.', 'revised'], 'Restore Over Current gives the revision\'s title and Meta Description back, and the address that title makes:');
+    bts_check(str_contains($editor, 'The menu still has') && str_contains($editor, '/pages/leaving-kowalskifirm-for-good/'), 'Admin says that the menu still has the old address');
+    $kept = json_decode(bts_request($site, '/admin/autosave.php?key=' . rawurlencode('bonumark-autosave:/admin/page-edit.php:post:' . $id), $owner)['body'], true);
+    bts_check_same($kept['autosave']['markdown'] ?? null, 'Kept by v0.8.11.', 'The editor goes on offering the text an earlier version kept of the Page:');
+    pg_move($site, $owner, $id, 'page-publish');
+    bts_check(pg_shown($site, $id, 'leaving-kowalskifirm') === [], 'Published, the title it had in between shows nowhere (' . (implode(', ', pg_shown($site, $id, 'leaving-kowalskifirm')) ?: 'nowhere') . ')');
+    // Its address is taken by now: the restored one gets a number.
+    $second = pg_new($site, $owner, ['page_title' => 'Revised']);
+    pg_save($site, $owner, $second, ['page_title' => 'Revised since']);
+    pg_restore($site, $owner, $second, 'Revised', 'current');
+    bts_check_same(pg_page($site, $second)['slug'], 'revised-2', 'While another Page has that address, it gets a number:');
+    pg_save($site, $owner, $second, ['page_title' => 'Renamed']);
+    bts_check_same(pg_page($site, $second)['slug'], 'renamed', 'It is still the site\'s at the next save:');
+    // The posts table keeps 190 letters of an address.
+    $long = trim(str_repeat('harborside ', 18));
+    foreach ([substr($long, 0, 189), trim(substr($long . ' ' . $long, 0, 250))] as $title) {
+        $id = pg_new($site, $owner, ['page_title' => 'Short', 'page_slug' => 'short-' . strlen($title)]);
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET slug = ?, markdown_path = ?, content_front_matter = JSON_SET(content_front_matter, "$.slug", ?) WHERE id = ?')->execute(['short', 'content/pages/drafts/short.md', 'short', $id]);
+        $holder = strlen($title) < 190 ? pg_new($site, $owner, ['page_title' => $title]) : 0;
+        pg_save($site, $owner, $id, ['body_markdown' => 'Next.']);
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'revisions` SET title = ?, content_front_matter = JSON_SET(content_front_matter, "$.title", ?) WHERE post_id = ?')->execute([$title, $title, $id]);
+        pg_restore($site, $owner, $id, $title, 'current');
+        $page = pg_page($site, $id);
+        bts_check($page['title'] === $title && strlen($page['slug']) <= 190 && str_starts_with($page['slug'], 'harborside-harborside-') && ($holder === 0 || $page['slug'] !== pg_page($site, $holder)['slug']), 'A title of ' . strlen($title) . ' letters is put back, and the address names its beginning, in ' . strlen($page['slug']) . ' letters');
+        pg_save($site, $owner, $id, ['page_title' => 'Brief']);
+        bts_check_same(pg_page($site, $id)['slug'], 'brief', 'It is still the site\'s at the next save:');
+        bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'posts` WHERE id = ' . $id);
+    }
+    // Any other address stays.
+    foreach (['typed by the owner' => ['page_slug' => 'my-choice'], 'that ends in a year' => ['page_slug' => 'report-2027']] as $what => $own) {
+        $id = pg_new($site, $owner, ['page_title' => 'Budget']);
+        pg_save($site, $owner, $id, ['page_title' => 'Report'] + $own);
+        pg_restore($site, $owner, $id, 'Budget', 'current');
+        bts_check_same([pg_page($site, $id)['title'], pg_page($site, $id)['slug']], ['Budget', $own['page_slug']], 'An address ' . $what . ' stays:');
+    }
+    $id = pg_new($site, $owner, ['page_title' => 'Seen'], 'publish');
+    pg_save($site, $owner, $id, ['page_title' => 'Seen since']);
+    pg_restore($site, $owner, $id, 'Seen', 'current');
+    pg_save($site, $owner, $id, ['page_title' => 'Seen again', 'page_slug' => 'seen-again', 'confirm_slug_change' => '1']);
+    pg_restore($site, $owner, $id, 'Seen', 'current');
+    bts_check_same([pg_page($site, $id)['title'], pg_page($site, $id)['slug']], ['Seen', 'seen-again'], 'The address of a Page that is out stays:');
+    pg_save($site, $owner, $id, ['page_title' => 'Seen again']);
+    pg_move($site, $owner, $id, 'page-unpublish');
+    pg_restore($site, $owner, $id, 'Seen', 'current');
+    bts_check_same([pg_page($site, $id)['title'], pg_page($site, $id)['slug'], pg_page($site, $id)['status']], ['Seen', 'seen-again', 'draft'], 'So does that of one that was out and is back in Drafts:');
+});
+
+bts_section('The mark Restore as Draft adds to an address says nothing of whose it is', static function () use ($site, &$owner): void {
+    $mark = '-revision-\d{8}-\d{6}(?:-\d+)?';
+    // The Page still has the address, so the new draft's gets the mark.
+    $id = pg_new($site, $owner, ['page_title' => PG_TITLE . ' at last']);
+    pg_save($site, $owner, $id, ['body_markdown' => 'More of the same.']);
+    $once = pg_restore($site, $owner, $id, PG_TITLE . ' at last', 'draft');
+    bts_expect(preg_match('/^leaving-kowalskifirm-at-last' . $mark . '$/D', pg_page($site, $once)['slug']) === 1, 'A revision restored as a draft gets a marked address (' . pg_page($site, $once)['slug'] . ')');
+    // A revision of that draft, restored as another: two marks.
+    pg_save($site, $owner, $once, ['body_markdown' => 'More still.']);
+    $twice = pg_restore($site, $owner, $once, PG_TITLE . ' at last', 'draft');
+    bts_expect(preg_match('/^leaving-kowalskifirm-at-last' . $mark . $mark . '$/D', pg_page($site, $twice)['slug']) === 1, 'One of its own revisions restored so gets two (' . pg_page($site, $twice)['slug'] . ')');
+    foreach (['once' => $once, 'twice' => $twice] as $times => $draft) {
+        pg_save($site, $owner, $draft, ['page_title' => 'About ' . $times, 'body_markdown' => 'Who we are.', 'stream_submit_action' => 'publish']);
+        $shown = pg_shown($site, $draft, 'kowalskifirm');
+        bts_check($shown === [] && pg_page($site, $draft)['slug'] === 'about-' . $times, 'Restored ' . $times . ', changed and published, its first words show nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and it is at /pages/' . pg_page($site, $draft)['slug'] . '/');
+    }
+    // A numbered address counts as without the mark, one that ends in a year too.
+    foreach (['numbered by the site' => ['', '/^ferry-times-2' . $mark . '$/D', 'tide-times'], 'that ends in a year' => ['ferry-times-2027', '/^ferry-times-2027' . $mark . '$/D', null], 'the owner typed' => ['harbor-desk', '/^harbor-desk' . $mark . '$/D', null]] as $what => [$typed, $marked, $then]) {
+        if ($typed === '') {
+            pg_new($site, $owner, ['page_title' => 'Ferry times']);
+        }
+        $id = pg_new($site, $owner, ['page_title' => 'Ferry times', 'page_slug' => $typed]);
+        pg_save($site, $owner, $id, ['body_markdown' => 'New times.']);
+        $draft = pg_restore($site, $owner, $id, 'Ferry times', 'draft');
+        $slug = pg_page($site, $draft)['slug'];
+        bts_expect(preg_match($marked, $slug) === 1, 'An address ' . $what . ', restored as a draft: ' . $slug);
+        pg_save($site, $owner, $draft, ['page_title' => 'Tide times']);
+        bts_check_same(pg_page($site, $draft)['slug'], $then ?? $slug, 'With another title, one ' . $what . ($then === null ? ' stays:' : ' follows:'));
+    }
+});
+
+bts_section('An old draft\'s Meta Description follows its text after a restore or Trash too', static function () use ($site, $posts, &$owner): void {
+    // As v0.8.3 stored it: a backslash before each quote.
+    $old = static function (string $title) use ($site, $posts, &$owner): int {
+        $id = pg_new($site, $owner, ['page_title' => $title, 'body_markdown' => 'He said "Kowalskifirm" and "no".']);
+        $front = ['description' => 'He said \\"Kowalskifirm\\" and \\"no\\".'] + pg_page($site, $id)['front'];
+        bts_pdo()->prepare("UPDATE {$posts} SET description = ?, content_front_matter = ?, created_at = '2026-01-05 10:00:00' WHERE id = ?")
+            ->execute([$front['description'], json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+        return $id;
+    };
+    $trash = static function (int $id) use ($site, &$owner): int {
+        $slug = pg_page($site, $id)['slug'];
+        bts_request($site, '/admin/page-delete.php', $owner, ['csrf_token' => pg_form($site, $owner, $id)['csrf_token'], 'post_id' => (string)$id, 'type' => 'draft']);
+        $item = (int)(bts_row($site, 'trash', 'slug = ?', [$slug])['id'] ?? 0);
+        bts_request($site, '/admin/page-restore.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/pages.php?status=trash', $owner)['body']), 'trash_id' => (string)$item]);
+        return (int)(bts_row($site, 'posts', 'slug = ?', [$slug], 'id DESC')['id'] ?? 0);
+    };
+    $draft = static function (int $id, string $title) use ($site, &$owner): int {
+        pg_save($site, $owner, $id, ['page_title' => $title . ' since']);
+        return pg_restore($site, $owner, $id, $title, 'draft');
+    };
+    $ways = [
+        'Trash' => static fn(int $id): int => $trash($id),
+        'Restore as Draft' => static fn(int $id): int => $draft($id, 'After Restore as Draft'),
+        'both' => static fn(int $id): int => $trash($draft($id, 'After both')),
+    ];
+    foreach ($ways as $way => $go) {
+        $id = $go($old('After ' . $way));
+        bts_expect(pg_page($site, $id)['description'] === 'He said \\"Kowalskifirm\\" and \\"no\\".' && (string)bts_row($site, 'posts', 'id = ?', [$id])['created_at'] > '2026-02', 'After ' . $way . ', a draft of v0.8.3 has its description as it was, and a new date');
+        pg_save($site, $owner, $id, ['page_title' => 'Then ' . $way, 'body_markdown' => 'Who we are.', 'stream_submit_action' => 'publish']);
+        $shown = pg_shown($site, $id, 'kowalskifirm');
+        bts_check($shown === [] && pg_page($site, $id)['description'] === 'Who we are.', 'Changed and published, its first text shows nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and its description is “' . pg_page($site, $id)['description'] . '”');
+    }
+    // One that is not what the site makes of the text is the owner's.
+    $id = pg_new($site, $owner, ['page_title' => 'Own quotes', 'body_markdown' => 'He said "no".', 'page_description' => 'He said \\"yes\\".']);
+    pg_save($site, $owner, $id, ['body_markdown' => 'Another text.']);
+    bts_check_same(pg_page($site, $id)['description'], 'He said \\"yes\\".', 'A description with backslashes of the owner\'s own stays:');
+});
+
+bts_section('A Meta Description follows the text that Recovery puts back', static function () use ($site, &$owner): void {
+    // As an old editor left a numbered list, and the revision it was before.
+    $id = pg_new($site, $owner, ['page_title' => 'Steps', 'body_markdown' => '1. Kowalskifirm is over.']);
+    bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'page', 'steps', 'Steps', 'draft', 'steps.md', 'x', ?, '{}', 'database', 'x', 1, NOW())")
+        ->execute([$id, "\n7. Kowalskifirm is over.\n"]);
+    bts_request($site, '/admin/editor-recovery.php', $owner, bts_form_fields(bts_request($site, '/admin/editor-recovery.php', $owner)['body'], 'name="post_id" value="' . $id . '"'));
+    bts_check_same(pg_made($site, $id), ['steps', '7. Kowalskifirm is over.'], 'Restored, its address and description');
+    pg_save($site, $owner, $id, ['body_markdown' => 'Who we are.']);
+    bts_check_same(pg_made($site, $id), ['steps', 'Who we are.'], 'With another text');
+    $made = bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/pages.php'; bts_out(bms_values_made_from_body(['post_type' => 'page', 'body' => 'First text.', 'description' => 'First text.'], '![](/media/2026/01/photo.jpg)'));");
+    bts_check_same($made, ['description' => ''], 'A text of a photo alone leaves no description of the one before:');
+});
+
+bts_section('An import stores what it was given', static function () use ($site, &$owner): void {
     $imported = bts_run($site, <<<'PHP'
         require_once __DIR__ . '/_bonumark_stream/app/pages.php';
         $fields = bms_page_prepare_metadata_fields(['title' => 'Imported', 'slug' => 'from-elsewhere', 'description' => 'As it came.'], 'Text.');

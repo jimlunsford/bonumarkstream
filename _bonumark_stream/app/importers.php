@@ -364,6 +364,64 @@ function bms_import_item_media_changes(array $context, string $body, array $gall
     return ['map' => $map, 'removed' => $removed];
 }
 
+/** $item as a document of the post it becomes, as its source holds it. */
+function bms_import_item_page(BMS_ImportItem $item): array
+{
+    $place = [];
+    foreach (bms_portability_location_keys() as $key) {
+        $place[$key] = $item->metaValue($key);
+    }
+    return $place + [
+        'post_type' => bms_import_normalize_content_type($item->contentType),
+        'title' => $item->title,
+        'body' => $item->body,
+        'description' => $item->description,
+        'seo_title' => $item->metaValue('seo_title'),
+        'featured_media' => $item->featuredMedia,
+        'media_gallery' => $item->mediaGallery,
+        'stream_created_at' => $item->createdAt,
+        'date' => $item->date,
+    ];
+}
+
+/**
+ * When the post of $item was made, in UTC, as far as its source says: the
+ * time its document keeps, or now when it keeps none. For one of an export
+ * that v0.8.5 or earlier made, a time before this site left that version,
+ * whenever it did.
+ */
+function bms_import_item_made_at(BMS_ImportItem $item): string
+{
+    return $item->metaValue('from_v085') === '1' ? '1970-01-01 00:00:00' : (bms_import_utc_instant($item->createdAt) ?: gmdate('Y-m-d H:i:s'));
+}
+
+/**
+ * Those of the title, search title and description in $fields, the document
+ * of the draft $item becomes, that an earlier version made of its text and
+ * that a save now stores otherwise, as it stores them: the spelling of v0.8.5
+ * and earlier (bms_stream_page_with_made_values()), and, for one of an export
+ * v0.8.7 or earlier made, migration 0036's rule (bms_generated_text_changes()),
+ * which such a site's upgrade applies. A later site's drafts have had it, and
+ * a file by itself names no version: what reads so there is the owner's.
+ *
+ * @return array<string,string>
+ */
+function bms_import_item_made_values(BMS_ImportItem $item, array $fields): array
+{
+    $madeAt = bms_import_item_made_at($item);
+    $page = array_replace(bms_import_item_page($item), $fields);
+    $values = [];
+    if ($item->metaValue('from_v087') === '1') {
+        require_once __DIR__ . '/generated-text-migration.php';
+        $values = bms_generated_text_changes(['post_type' => $page['post_type'], 'title' => $page['title'], 'description' => $page['description'], 'content_body' => $page['body'], 'content_front_matter' => json_encode($page, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
+    }
+    if ($page['post_type'] === 'stream') {
+        $made = bms_stream_page_with_made_values(array_replace($page, $values), $madeAt);
+        $values = array_intersect_key($made, ['title' => true, 'seo_title' => true, 'description' => true]);
+    }
+    return array_map('strval', $values);
+}
+
 /**
  * Write one prepared item. Stream Posts this import publishes reach
  * ActivityPub followers only when the context's federate choice is true:
@@ -453,7 +511,10 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             return ['status' => 'skipped', 'post_id' => 0, 'message' => 'Skipped: a post with the slug ' . $slug . ' already exists.'];
         }
         if (!$reserved) {
-            $slug = $contentType === 'page' ? bms_page_unique_slug($slug) : bms_stream_unique_slug($slug);
+            // A draft's address follows its text or title, so the site has to
+            // know the number it gives here as its own.
+            $toNumber = $status === 'published' ? $slug : bms_slug_to_number(bms_import_item_page($item), $slug);
+            $slug = $contentType === 'page' ? bms_page_unique_slug($toNumber) : bms_stream_unique_slug($toNumber);
             if (strlen($slug) > 190) {
                 throw new RuntimeException('Renaming its duplicate slug would make the slug longer than the 190 characters Bonumark Stream stores.');
             }
@@ -596,6 +657,10 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         }
         $fields['description'] = $item->description;
         $fields['seo_title'] = $carried['seo_title'];
+    }
+    if ($status !== 'published') {
+        // What an earlier version made of a draft's text follows it here too.
+        $fields = array_replace($fields, bms_import_item_made_values($item, $fields));
     }
 
     $raw = bms_build_markdown_document($fields, $body);

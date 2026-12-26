@@ -143,9 +143,10 @@ function bms_stream_quick_edit_post(array $held, string $body): array
  *
  * $options: 'source' names the change for publication handlers ('quick_edit'
  * by default). 'values' holds a new title, seo_title or description to store
- * with the body, as the Stream's Quick edit gives those the site made, and
- * the fields of the link card where that one goes; every other field stays
- * untouched. 'exact' => true stores $body byte for byte,
+ * with the body, as the Stream's Quick edit gives those the site made, the
+ * fields of the link card where that one goes, and, for a post that was never
+ * public, a new slug, as Recovery gives (bms_values_made_from_body()); every
+ * other field stays untouched. 'exact' => true stores $body byte for byte,
  * without the line-ending and whitespace clean-up Quick edit's text gets, as
  * Link recovery does so a restore changes only an address. 'unchanged' is the
  * posts row $body was planned from: the body is then written only while the
@@ -195,9 +196,9 @@ function bms_update_post_body(array $page, string $body, array $options = []): a
     $updated = $page;
     $updated['body'] = $body;
     $frontMatter = is_array($updated['front_matter'] ?? null) ? $updated['front_matter'] : [];
-    // The title and the description are in columns of their own, and the
-    // front matter keeps a copy of each, where a save wrote one.
-    $values = array_intersect_key((array)($options['values'] ?? []), ['title' => true, 'seo_title' => true, 'description' => true] + array_fill_keys(BMS_LINK_PREVIEW_FIELDS, true));
+    // The title, the description and the slug are in columns of their own,
+    // and the front matter keeps a copy of each, where a save wrote one.
+    $values = array_intersect_key((array)($options['values'] ?? []), ['title' => true, 'seo_title' => true, 'description' => true, 'slug' => true] + array_fill_keys(BMS_LINK_PREVIEW_FIELDS, true));
     foreach ($values as $field => $value) {
         $updated[$field] = (string)$value;
         if ($field === 'seo_title' || array_key_exists($field, $frontMatter)) {
@@ -212,7 +213,7 @@ function bms_update_post_body(array $page, string $body, array $options = []): a
     }
     $contentHash = hash('sha256', $body . "\n" . (is_string($encodedFrontMatter) ? $encodedFrontMatter : ''));
 
-    $sql = 'UPDATE ' . bms_table('posts') . ' SET content_body = :content_body, content_hash = :content_hash, ' . ($values !== [] ? 'title = :title, description = :description, content_front_matter = :content_front_matter, ' : '') . 'updated_at = NOW() WHERE id = :id AND post_type = :post_type';
+    $sql = 'UPDATE ' . bms_table('posts') . ' SET content_body = :content_body, content_hash = :content_hash, ' . ($values !== [] ? 'title = :title, description = :description, content_front_matter = :content_front_matter, ' : '') . (isset($values['slug']) ? 'slug = :slug, markdown_path = :markdown_path, ' : '') . 'updated_at = NOW() WHERE id = :id AND post_type = :post_type';
     $parameters = [
         'content_body' => $body,
         'content_hash' => $contentHash,
@@ -221,6 +222,10 @@ function bms_update_post_body(array $page, string $body, array $options = []): a
     ];
     if ($values !== []) {
         $parameters += ['title' => (string)$updated['title'], 'description' => (string)$updated['description'], 'content_front_matter' => $encodedFrontMatter];
+    }
+    if (isset($values['slug'])) {
+        $updated['filename'] = bms_database_content_filename_for_page($updated);
+        $parameters += ['slug' => $updated['slug'], 'markdown_path' => 'content/' . (string)$page['section'] . '/' . $updated['filename']];
     }
     if ($unchanged !== null) {
         foreach (BMS_POST_CONTENT_COLUMNS as $index => $column) {
