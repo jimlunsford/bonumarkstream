@@ -49,7 +49,7 @@ See [`COMPATIBILITY.md`](COMPATIBILITY.md) for the maintained PHP/database matri
 
 The installer creates an empty site. It does not publish sample posts or pages.
 
-The installer never runs over an installed site. When the database already has a settings or users table with the table prefix you enter, such as `bms_settings` or `bms_users`, it stops at the database step and changes nothing. To update an installed site, keep its `_bonumark_stream/config.php` and follow [Upgrading](UPGRADING.md). To bring back a site whose files were lost, restore `_bonumark_stream/config.php` and `_bonumark_stream/installed.lock` from your backup; [Manual deployment](server/MANUAL-DEPLOYMENT.md) lists the files a site keeps. To install a separate site in the same database, choose another table prefix. If an earlier install stopped before it finished, delete its tables first.
+The installer never runs over an installed site. When the database already has a settings or users table with the table prefix you enter, such as `bms_settings` or `bms_users`, it stops at the database step and changes nothing. To update an installed site, keep its `_bonumark_stream/config.php` and follow [Upgrading](UPGRADING.md). To bring back a site whose files were lost, restore `_bonumark_stream/config.php` and `_bonumark_stream/installed.lock` from your backup; [Manual deployment](server/MANUAL-DEPLOYMENT.md) lists the files a site keeps. To install a separate site in the same database, choose another table prefix. If an earlier install stopped before it finished, delete its tables first. While `_bonumark_stream/installed.lock` is there and `config.php` [can't be read](#editing-configphp), the installer says so, offers no setup and writes no setup key.
 
 ## Database connection details
 
@@ -62,6 +62,15 @@ Enter the database host the way your host gives it to you:
 Add a port after a colon only if your host gives you one, for example `127.0.0.1:3307` or `[::1]:3307`. On shared hosting the host is usually `localhost` with no port. The database name can contain letters, numbers, underscores, hyphens, and dollar signs. The installer refuses anything else, including a semicolon, with a message that says what to change, and does not connect.
 
 The installer saves the host and name in `_bonumark_stream/config.php` exactly as entered. If you edit them there later, keep the same forms. Bonumark Stream does not connect with a host or database name that contains a semicolon. It stops with an error that names the setting, which the PHP error log and `php scripts/deployment-check.php` show.
+
+## Editing `config.php`
+
+`_bonumark_stream/config.php` is a PHP file. The installer writes each value in single quotes: keep them when you change one, and write a single quote inside a value as `\'`.
+
+- **When PHP can't read the file,** as after a missing quote or comma, or when it names no database, every address says that it can't be shown. Admin and the installer name the file: `_bonumark_stream/config.php can't be read`. So do the command-line scripts, which exit with a failure. Nothing is changed, and the site is back once the file is right.
+- **When PHP only warns,** the site goes on with what the file gives.
+
+Either way the PHP error log names the kind of error, the file and the line, and never repeats a value from it. A file that `config.php` loads is treated the same.
 
 ## Setup key
 
@@ -231,7 +240,7 @@ Keep PHP's upload progress, `session.upload_progress.enabled`, off too, as PHP's
 
 Bonumark Stream resumes only a session it made itself, whatever PHP's `session.use_strict_mode` is and whether the session store checks the IDs it is given. A cookie that names any other session is treated as one that names none: nothing of that session carries over, and a session another application keeps is left as it was. The exception is a session another Bonumark Stream site made, where the two sites share PHP's session folder: the site takes any such session as its own, whatever cookie name and path the other site uses, but without that site's sign-in. A sign-in kept from before the upgrade gets a new session ID, as signing in does, the first time its cookie comes back: the browser that sent it stays signed in, and after that the earlier cookie no longer signs in. Where PHP can't change the ID then, as once a page has begun its output, the sign-in keeps the ID it had. Sign out all other devices, used after the upgrade, ends every other sign-in.
 
-Signing in, a remembered device's return, a password change and Sign out all other devices each give the session a new ID, so a copy of the browser's earlier session cookie signs nobody in. Where PHP can't give a session a new ID, as once a page has begun its output, which a PHP warning shown on the page does where the host keeps `display_errors` on, each of them keeps nothing under the ID the browser had: the session ends, and the browser signs in again, or its remembered device signs it back in on its next request. A password change or Sign out all other devices still applies.
+Signing in, a remembered device's return, a password change and Sign out all other devices each give the session a new ID, so a copy of the browser's earlier session cookie signs nobody in. Where PHP can't give a session a new ID, as once a page has begun its output, each of them keeps nothing under the ID the browser had: the session ends, and the browser signs in again, or its remembered device signs it back in on its next request. A password change or Sign out all other devices still applies.
 
 Bonumark Stream sends its session cookie itself, with its own name and path, Secure on HTTPS, HttpOnly and SameSite=Lax, whatever PHP's `session.name`, `session.use_cookies`, `session.cookie_lifetime`, `session.cookie_path`, `session.cookie_secure`, `session.cookie_httponly` and `session.cookie_samesite` say, in `php.ini`, with `php_value`, or locked by the host with `php_admin_value` or `php_admin_flag`. The cookie's domain follows PHP's `session.cookie_domain`, which is empty unless the host sets it, so the cookie goes to the site's own address alone. Signing out removes the cookie by its name and path. A cookie of the site's name that an earlier version left to PHP, at the path `session.cookie_path` names when that is another, as in a site in a folder, is removed there when the site sends its own cookie in its place, and when it names no session. **Admin → System Check** shows under **PHP sessions** which of these settings the host locks, and that the site sends its own cookie anyway.
 
