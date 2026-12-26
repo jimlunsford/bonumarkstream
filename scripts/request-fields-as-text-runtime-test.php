@@ -149,6 +149,8 @@ function rft_as_without(string $label, array $listed, array $without, string $lo
 function rft_page_text(string $body): string
 {
     $body = (string)preg_replace('/(name="(?:csrf_token|composer_request_key)"\s+value=")[^"]*/', '$1', $body);
+    // The name of a post without one holds the second it was made in.
+    $body = (string)preg_replace('/untitled-\d{8}-\d{6}/', 'untitled-', $body);
     return (string)preg_replace('#<lastBuildDate>[^<]*</lastBuildDate>#', '', $body);
 }
 

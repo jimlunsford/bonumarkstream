@@ -12,29 +12,37 @@ require_once __DIR__ . '/functions.php';
  * Log an exception without secrets. Admin screens show the owner a short
  * reason, so the detail that explains a failure (a server path, a database
  * error, a transport error) is kept here: each earlier exception it was
- * thrown from is logged after it, with its class. Of an error in config.php,
- * in a file it loads, or in code PHP can't read, only its kind and its place
- * are logged: PHP repeats the text it stopped at, which there can be a
- * password.
+ * thrown from is logged after it, with its class. Of code PHP can't read,
+ * only the kind of error and its place are logged: PHP repeats the text it
+ * stopped at. A config.php that can't be read (BmsConfigUnreadable) is
+ * logged once, whatever else it stops.
  */
 function bms_log_sanitized_exception(string $context, Throwable $e, string $kind = 'admin error', bool $withPlace = false): void
 {
+    if ($e instanceof BmsConfigUnreadable) {
+        if ($e->logged) {
+            return;
+        }
+        $e->logged = true;
+    }
     $context = preg_replace('/[^a-z0-9._-]+/i', '-', trim($context)) ?: 'application';
     $parts = [];
     for ($current = $e, $depth = 0; $current !== null && $depth < 5; $current = $current->getPrevious(), $depth++) {
         $message = str_replace(["\r", "\n"], ' ', trim($current->getMessage()));
-        $files = array_map('basename', array_merge([$current->getFile()], array_column($current->getTrace(), 'file')));
-        $repeats = $current instanceof ParseError || in_array('config.php', $files, true);
+        $repeats = $current instanceof ParseError;
         if ($repeats) {
             $message = 'PHP stopped at an error (' . get_class($current) . ')';
+        } elseif ($current instanceof BmsConfigUnreadable) {
+            $message = $current->reason;
         }
         $message = preg_replace('/\b(password|pass|token|secret|api[_ -]?key|cron[_ -]?key|authorization|cookie|session(?:[_ -]?id)?)\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1=[redacted]', $message) ?? $message;
-        $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b/i', '[redacted]', $message) ?? $message;
+        // The name of a function, which a bracket follows, stays.
+        $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b(?!\()/i', '[redacted]', $message) ?? $message;
         if (strlen($message) > 900) {
             $message = substr($message, 0, 900) . '…';
         }
-        if ($withPlace || $repeats) {
-            $message .= ' in ' . $current->getFile() . ' on line ' . $current->getLine();
+        if ($withPlace || $repeats || $current instanceof BmsConfigUnreadable) {
+            $message .= ' in ' . $current->getFile() . ($current->getLine() > 0 ? ' on line ' . $current->getLine() : '');
         }
         $parts[] = $depth === 0 ? $message : 'Caused by ' . get_class($current) . ': ' . $message;
     }
@@ -62,6 +70,9 @@ function bms_log_admin_exception(string $context, Throwable $e): void
 function bms_log_lookup_failure(string $lookup, Throwable $e, bool $pageStands = false): void
 {
     static $logged = [];
+    if (!$pageStands && bms_database_error_in($e) !== null) {
+        $GLOBALS['bms_lookup_unread'] = true;
+    }
     if (isset($logged[$lookup]) || (!$pageStands && bms_public_route_keeps_failure($e)) || !empty($GLOBALS['bms_public_notice_rendering'])) {
         return;
     }
@@ -192,7 +203,7 @@ const BMS_ERRORS_THAT_STOP_PHP = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ER
  *   (bms_log_lookup_failure()). The page is held back until it is finished,
  *   so nothing of it has been sent by then.
  * - HTTP 500 for anything else: an uncaught error, one that stops PHP, or a
- *   config.php that PHP can't run, as after a typing error in it. The error
+ *   config.php that can't be read, as after a typing error in it. The error
  *   log names the file and the line.
  *
  * The notice never holds the error's text, whatever PHP's display_errors is
@@ -231,12 +242,6 @@ function bms_answer_public_route(string $kind, callable $route): void
         'room' => str_repeat("\0", 262144),
     ];
     ob_start();
-    if (PHP_SAPI !== 'cli' && ini_get('display_errors') !== '0') {
-        // The host keeps display_errors on (functions.php turns it off).
-        // PHP prints an error that stops it in place of the page held back
-        // when memory runs out, so it leaves those to bms_finish_public_route().
-        error_reporting(error_reporting() & ~BMS_ERRORS_THAT_STOP_PHP);
-    }
     register_shutdown_function('bms_finish_public_route');
     try {
         // This runs config.php, where an error can stop PHP as well.
@@ -246,8 +251,8 @@ function bms_answer_public_route(string $kind, callable $route): void
         }
         $held = $installed && $kind !== 'account';
         if (!$held) {
-            while (ob_get_level() > $level) {
-                ob_end_flush();
+            while (ob_get_level() > $level && @ob_end_flush()) {
+                // Until one that can't be ended.
             }
         }
         // Only a page asked for on its own stands or falls with each lookup.
@@ -401,24 +406,25 @@ function bms_finish_public_route(): bool
     }
     $GLOBALS['bms_public_route'] = null;
     $route['room'] = '';
-    $failure = $route['failure'];
+    $failure = $route['failure'] ?? bms_config_stopped_request();
     $last = error_get_last();
     $stopped = $failure === null && is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0;
     if ($failure === null && !$stopped) {
-        while (ob_get_level() > $route['level']) {
-            ob_end_flush();
+        while (ob_get_level() > $route['level'] && @ob_end_flush()) {
+            // Until one that can't be ended, which PHP sends as it ends.
         }
         return true;
     }
-    while (ob_get_level() > $route['level']) {
-        ob_end_clean();
+    while (ob_get_level() > $route['level'] && @ob_end_clean()) {
+        // Until one that can't be ended.
     }
     if ($stopped && (error_reporting() & $last['type']) === 0) {
         $failure = new ErrorException($last['message'], 0, $last['type'], $last['file'], $last['line']);
     }
     if ($failure !== null) {
-        // PHP has logged any other error that stopped it itself. An error in
-        // the code, or in config.php, is found by its file and line.
+        // PHP has logged any other error that stopped it itself, and
+        // bms_config() a config.php that can't be read. An error in the code
+        // is found by its file and line.
         bms_log_sanitized_exception('public-route-' . $route['kind'], $failure, 'public page failed', !$route['unreadable']);
     }
     $plain = in_array($route['kind'], ['feed', 'sitemap', 'robots'], true);
@@ -436,7 +442,7 @@ function bms_finish_public_route(): bool
         bms_send_session_no_cache_headers();
         bms_send_security_headers();
     }
-    echo $plain ? BMS_PUBLIC_FAILURE_NOTICE . "\n" : bms_public_failure_page($stopped, $route['answer']);
+    echo $plain ? BMS_PUBLIC_FAILURE_NOTICE . "\n" : bms_public_failure_page($stopped || $failure instanceof BmsConfigUnreadable, $route['answer']);
     return false;
 }
 
@@ -444,7 +450,8 @@ function bms_finish_public_route(): bool
  * The page that holds the general notice: inside the theme's layout, with
  * the site's header and footer, while the settings can be read; without
  * them otherwise, since the name, the theme and the menu are not known then,
- * and after an error that stopped PHP ($bare), which leaves little room.
+ * and after an error that stopped PHP, which leaves little room, or a
+ * config.php that can't be read ($bare).
  * $answer is what the page would have said of a form or a mailed link
  * (bms_public_route_answers()).
  */
@@ -471,9 +478,263 @@ function bms_public_failure_page(bool $bare, string $answer = ''): string
     }
     $css = '';
     foreach (['assets/style.css', 'assets/themes/default/assets/css/theme.css'] as $path) {
-        $css .= '<link rel="stylesheet" href="' . htmlspecialchars(bms_asset_url($path), ENT_QUOTES, 'UTF-8') . '">';
+        $css .= '<link rel="stylesheet" href="' . htmlspecialchars(bms_notice_asset_url($path), ENT_QUOTES, 'UTF-8') . '">';
     }
     return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . rtrim($title, '.') . '</title>' . $css
         . '</head><body class="bonumark-public public-theme-default context-unavailable ledger-accent-copper ledger-density-comfortable ledger-width-standard"><div class="site-wrapper stream-site-wrapper"><div class="site-shell stream-site-shell"><main class="site-main stream-shell timeline ledger-layout-shell" id="site-main">'
         . '<section class="stream-empty stream-state-card ledger-panel ledger-empty-panel"><h1>' . $title . '</h1><p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p></section></main></div></div></body></html>';
+}
+
+/**
+ * Answer every failure nothing catches, at every address. functions.php
+ * calls this once, as each web request starts. A public page answers for
+ * itself (bms_answer_public_route()), and so does each catch of an Admin
+ * screen, the Remote API, likes and ActivityPub: this is what is left.
+ *
+ * Where the host keeps display_errors on, PHP's words never reach the page
+ * from here on: its warnings go to the error log alone
+ * (bms_log_php_message()), and it leaves an error that stops it to what
+ * answers for the request. Without that, PHP prints such an error in place
+ * of the page when memory runs out.
+ */
+function bms_answer_failures(): void
+{
+    if (bms_php_shows_errors()) {
+        error_reporting(error_reporting() & ~BMS_ERRORS_THAT_STOP_PHP);
+        set_error_handler('bms_log_php_message');
+    }
+    if (ini_get('zend.exception_ignore_args') !== '1') {
+        // The host keeps it off (functions.php turns it on). From PHP 8.5 on,
+        // an error that stops PHP is logged with a stack trace too: without
+        // one there, then.
+        ini_set('fatal_error_backtraces', '0');
+    }
+    // Given back for the answer, when the page used up PHP's memory.
+    $GLOBALS['bms_failure_room'] = str_repeat("\0", 131072);
+    $GLOBALS['bms_failure_level'] = ob_get_level();
+    set_exception_handler('bms_answer_failure');
+    register_shutdown_function('bms_answer_stopped_request');
+}
+
+/**
+ * Write a warning, a notice or a deprecation of PHP's to its error log as
+ * PHP does, where the host keeps display_errors on and PHP would print it on
+ * the page as well. One that is silenced, and an error that stops PHP, stay
+ * PHP's.
+ */
+function bms_log_php_message(int $type, string $message, string $file, int $line): bool
+{
+    if ((error_reporting() & $type) === 0) {
+        return false;
+    }
+    if (filter_var(ini_get('log_errors'), FILTER_VALIDATE_BOOLEAN)) {
+        $name = match ($type) {
+            E_WARNING, E_USER_WARNING => 'Warning',
+            E_DEPRECATED, E_USER_DEPRECATED => 'Deprecated',
+            default => 'Notice',
+        };
+        error_log('PHP ' . $name . ':  ' . $message . ' in ' . $file . ' on line ' . $line);
+    }
+    return true;
+}
+
+/** As PHP ends a request: answer for an error that stopped it, unless a public page does. */
+function bms_answer_stopped_request(): void
+{
+    // Before anything else here: what follows needs a little memory.
+    $GLOBALS['bms_failure_room'] = '';
+    if (array_key_exists('bms_public_route', $GLOBALS)) {
+        return;
+    }
+    $failure = bms_config_stopped_request();
+    $last = error_get_last();
+    if ($failure !== null) {
+        bms_answer_failure($failure);
+    } elseif (is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0) {
+        // PHP has logged it itself, but where the site told it not to.
+        $logged = (error_reporting() & $last['type']) !== 0;
+        bms_answer_failure(new ErrorException($last['message'], 0, $last['type'], $last['file'], $last['line']), $logged);
+    }
+}
+
+/**
+ * The answer to a failure nothing caught, in place of the page:
+ *
+ * - HTTP 503, with Retry-After, when the database can't be read.
+ * - HTTP 500 for anything else, a config.php that can't be read included.
+ *
+ * It is sent once, with headers that keep every cache from storing it and
+ * the security headers, in the shape the address has for its other failures
+ * (bms_failure_shape()). It needs no database, no session, no theme and no
+ * config.php. PHP's words are never in it; the error log gets one line,
+ * unless PHP has $logged the error itself. A page that has begun to go out
+ * ends with the notice.
+ */
+function bms_answer_failure(Throwable $e, bool $logged = false): void
+{
+    static $answered = false;
+    if ($answered) {
+        return;
+    }
+    $answered = true;
+    $GLOBALS['bms_failure_room'] = '';
+    $config = $e instanceof BmsConfigUnreadable;
+    $unreadable = !$config && (!empty($GLOBALS['bms_database_unreadable']) || bms_database_is_unreadable($e));
+    $address = bms_failure_address();
+    if (!$logged) {
+        bms_log_sanitized_exception(strtr($address, '/', '-'), $e, 'request failed', !$unreadable);
+    }
+
+    // What hasn't gone out yet doesn't. A buffer PHP opened itself stays, and
+    // so does what is in it once a part of the page has gone out: without
+    // it, the page would end in the middle of a tag.
+    while (ob_get_level() > (int)($GLOBALS['bms_failure_level'] ?? 0)) {
+        if (!@ob_end_clean()) {
+            break;
+        }
+    }
+    if (ob_get_level() > 0 && !headers_sent()) {
+        @ob_clean();
+    }
+    $text = match (true) {
+        $config => '_bonumark_stream/config.php can\'t be read. The server\'s error log has the detail.',
+        $unreadable => 'The site\'s database can\'t be read. The server\'s error log has the detail.',
+        default => BMS_PUBLIC_FAILURE_NOTICE,
+    };
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+        $text .= ' Check whether your change was saved before you send it again.';
+    }
+    $shape = bms_failure_shape($address);
+    if (headers_sent()) {
+        if ($shape === 'admin' && preg_grep('~^Content-Type:\s*text/html~i', headers_list()) !== []) {
+            // Out of a tag the page was writing, by a comment that ends its
+            // quotes, of a field or a link, whose text the notice would be,
+            // and of any part of the page that may be closed.
+            echo '<!--"\'--></textarea></select></a></table></main><div class="admin-content"><div class="notice-stack"><div class="flash notice error" role="alert"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>The rest of this page could not be shown.</strong><p>'
+                . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p></div></div></div></div>';
+        }
+        return;
+    }
+    bms_put_back_notices();
+    [$type, $body] = match ($shape) {
+        'admin' => ['text/html; charset=UTF-8', bms_admin_failure_page($text)],
+        'page' => ['text/html; charset=UTF-8', bms_public_failure_page(true)],
+        'text' => ['text/plain; charset=UTF-8', BMS_PUBLIC_FAILURE_NOTICE . "\n"],
+        'nothing' => ['application/json; charset=UTF-8', ''],
+        'api' => ['application/json; charset=utf-8', ['ok' => false, 'error' => ['code' => 'server_error', 'message' => 'The API request could not be completed.']]],
+        'activitypub' => ['application/json; charset=UTF-8', ['error' => 'The ActivityPub response is temporarily unavailable.']],
+        'step' => ['application/json; charset=utf-8', ['state' => 'stopped', 'message' => $text, 'can_continue' => true]],
+        'admin-error' => ['application/json; charset=utf-8', ['ok' => false, 'error' => $text]],
+        'admin-message' => ['application/json; charset=utf-8', ['ok' => false, 'message' => $text]],
+        'message' => ['application/json; charset=utf-8', ['ok' => false, 'message' => BMS_PUBLIC_FAILURE_NOTICE]],
+        default => ['application/json; charset=utf-8', ['ok' => false, 'error' => BMS_PUBLIC_FAILURE_NOTICE]],
+    };
+    // What the page said of itself goes with it. A cookie it set stays, and
+    // so does what PHP says itself, as of its compression.
+    foreach (headers_list() as $header) {
+        $name = (string)strtok($header, ':');
+        if (!in_array(strtolower($name), ['set-cookie', 'x-powered-by', 'content-encoding', 'vary'], true)) {
+            header_remove($name);
+        }
+    }
+    // PHP names HTTP 500 in a status line of its own when an error stops it,
+    // and only another status line takes that one's place.
+    $status = $shape === 'nothing' ? '204 No Content' : ($unreadable ? '503 Service Unavailable' : '500 Internal Server Error');
+    header('HTTP/1.1 ' . $status, true, (int)$status);
+    if ($unreadable && $shape !== 'nothing') {
+        header('Retry-After: ' . BMS_PUBLIC_RETRY_SECONDS);
+    }
+    header('Content-Type: ' . $type);
+    bms_send_session_no_cache_headers();
+    bms_send_security_headers();
+    echo is_array($body) ? json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | ($shape === 'api' ? JSON_PRETTY_PRINT : 0)) . "\n" : $body;
+}
+
+/**
+ * Whether $e says that the database can't be read: any error of the
+ * database's, but for one about a value it didn't take, such as text that is
+ * too long or a name that is in use (SQLSTATE classes 22 and 23).
+ */
+function bms_database_is_unreadable(Throwable $e): bool
+{
+    $error = bms_database_error_in($e);
+    return $error !== null && !in_array(substr((string)($error->errorInfo[0] ?? $error->getCode()), 0, 2), ['22', '23'], true);
+}
+
+/**
+ * The address this request is for, as the error log and
+ * bms_failure_shape() name it: its script from the site's folder without
+ * .php, such as admin/media, or, for the clean address of a route, the
+ * route, such as api_status.
+ */
+function bms_failure_address(): string
+{
+    $root = (string)realpath(dirname(__DIR__, 2));
+    $script = (string)realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? ''));
+    $address = str_starts_with($script, $root . DIRECTORY_SEPARATOR) ? substr(str_replace('\\', '/', $script), strlen($root) + 1) : basename($script);
+    $address = (string)preg_replace('/\.php$/Di', '', $address);
+    $route = bms_request_text($_GET, '__bonumark_route');
+    return $address === 'index' && preg_match('/^[a-z_]{1,30}$/D', $route) === 1 ? $route : ($address !== '' ? $address : 'request');
+}
+
+/**
+ * The shape in which $address (bms_failure_address()) answers a failure:
+ * the one its other failures have. 'admin' is Admin's small page, which the
+ * installer shows as well. An Admin address that answers JSON to a script
+ * and a page to a form does the same here.
+ */
+function bms_failure_shape(string $address): string
+{
+    $accept = strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? ''));
+    $json = str_contains($accept, 'application/json')
+        || ($address === 'admin/stream-trash' && strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest');
+    return match (true) {
+        in_array($address, ['api_status', 'api_stream_posts', 'api_media', 'api_media_import', 'api/v1/status', 'api/v1/stream/posts', 'api/v1/media', 'api/v1/media/import'], true) => 'api',
+        str_starts_with($address, 'activitypub_') => 'activitypub',
+        in_array($address, ['web_cron', 'api/v1/cron', 'manifest'], true) => 'error',
+        // The collector answers every request alike.
+        $address === 'analytics' => 'nothing',
+        in_array($address, ['stream-like', 'admin/stream-like'], true) => 'message',
+        in_array($address, ['admin/autosave', 'admin/scheduled-runner'], true) => 'admin-error',
+        in_array($address, ['admin/link-preview', 'admin/media-picker', 'admin/places-nearby', 'admin/places-save', 'admin/stream-quick-edit'], true),
+        $json && in_array($address, ['admin/quick-post', 'admin/stream-trash'], true) => 'admin-message',
+        $json && in_array($address, ['admin/export', 'admin/import'], true) => 'step',
+        // An image, and a part of a page that is left out when it isn't given.
+        in_array($address, ['pwa-icon', 'admin/stream-composer'], true) => 'text',
+        $address === 'install' || str_starts_with($address, 'admin/') => 'admin',
+        default => 'page',
+    };
+}
+
+/** Admin's small page for a failure, with the look of its sign-in page. $text is what it says. */
+function bms_admin_failure_page(string $text): string
+{
+    $css = '';
+    foreach (['assets/style.css', 'assets/admin.css', 'assets/admin-shell.css'] as $path) {
+        $css .= '<link rel="stylesheet" href="' . htmlspecialchars(bms_notice_asset_url($path), ENT_QUOTES, 'UTF-8') . '">';
+    }
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>This page could not be shown | Bonumark Stream Admin</title>' . $css
+        . '</head><body class="bonumark-admin-login"><main class="admin-wrap narrow"><h1 class="heading-flush">This page could not be shown.</h1>'
+        . '<section class="panel admin-error-panel"><p>' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p></section></main></body></html>';
+}
+
+/**
+ * bms_asset_url() for a notice, which has to be right when neither the
+ * database nor config.php can be read: the site's folder is the one
+ * config.php names, or else the one the web server runs the request from,
+ * and the file is this release's own.
+ */
+function bms_notice_asset_url(string $path): string
+{
+    try {
+        $folder = bms_is_installed() ? bms_config()['base_path'] : bms_request_base_path();
+        $folder = is_string($folder) ? $folder : '';
+    } catch (Throwable $e) {
+        // config.php can't be read, which is logged.
+        $folder = bms_request_base_path();
+    }
+    $folder = trim($folder, '/');
+    $version = trim((string)@file_get_contents(bms_root_path('VERSION')));
+    return ($folder !== '' ? '/' . $folder : '') . '/' . $path . '?v=' . rawurlencode($version)
+        . '&h=' . substr((string)@hash_file('sha256', dirname(__DIR__, 2) . '/' . $path), 0, 16);
 }

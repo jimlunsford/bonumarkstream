@@ -197,6 +197,9 @@ function bms_db(): PDO
     $pass = (string)($db['password'] ?? '');
 
     $dsn = bms_db_dsn($db);
+    // PHP also warns of some failures, such as a host it can't find. The
+    // exception says the same.
+    $reporting = error_reporting(error_reporting() & ~E_WARNING);
     try {
         $pdo = new PDO($dsn, $user, $pass, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -210,6 +213,8 @@ function bms_db(): PDO
             $refused = $e;
         }
         throw $e;
+    } finally {
+        error_reporting($reporting);
     }
 
     // All persisted system timestamps are canonical UTC. This removes any
@@ -992,6 +997,32 @@ function bms_current_user_id(): ?int
     return is_numeric($id) ? (int)$id : null;
 }
 
+/**
+ * End this web request when the installed site's database can't be read,
+ * before it goes on with the defaults of settings it can't read: Admin's
+ * sign-in would show a form nobody can use, and ActivityPub would say that
+ * there is no account. What is thrown is answered as the address answers a
+ * failure (bms_answer_failure()).
+ */
+function bms_require_readable_database(): void
+{
+    if (!bms_is_installed()) {
+        return;
+    }
+    try {
+        bms_db()->query('SELECT 1 FROM ' . bms_table('settings') . ' LIMIT 1')->fetchAll();
+    } catch (Throwable $e) {
+        // A connection that config.php doesn't describe can't be read either.
+        $GLOBALS['bms_database_unreadable'] = true;
+        throw $e;
+    }
+}
+
+// Every address but a public page, which asks for itself first
+// (bms_check_public_route_database()), reads the database here first.
+if (PHP_SAPI !== 'cli' && !array_key_exists('bms_public_route', $GLOBALS)) {
+    bms_require_readable_database();
+}
 
 // Config is only a bootstrap fallback after installation. The persisted General
 // Settings timezone is the runtime source of truth for every normal request.

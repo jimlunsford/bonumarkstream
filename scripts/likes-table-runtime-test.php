@@ -167,7 +167,7 @@ bts_section('A like uses the table and never creates it', static function () use
         $other = [];
         $refused = bts_request($site, '/stream-like.php', $other, ['slug' => 'likes-fixture']);
         $json = json_decode($refused['body'], true);
-        bts_check($refused['status'] === 422 && empty($json['ok']) && ($json['message'] ?? '') === 'Could not process like request.', 'Without the table, a like is refused (HTTP ' . $refused['status'] . ', ' . (string)($json['message'] ?? '') . ')');
+        bts_check($refused['status'] === 503 && empty($json['ok']) && ($json['message'] ?? '') === 'Could not process like request.', 'Without the table, a like is refused (HTTP ' . $refused['status'] . ', ' . (string)($json['message'] ?? '') . ')');
         bts_check(!$tableExists($prefix . 'stream_likes'), 'The like request did not create the table');
         $log = (string)@file_get_contents(bts_site($site)['root'] . '/http.log');
         bts_check(preg_match('/\[like-endpoint\]: Like could not be saved\. \| Caused by PDOException: /', $log) === 1, 'The log gives the database\'s reason with the failure');

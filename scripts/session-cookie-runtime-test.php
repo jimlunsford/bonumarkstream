@@ -39,7 +39,8 @@
  *   too, so a cookie an earlier build left there never comes first;
  * - a request for a session PHP can't read sends no session cookie, and
  *   the session is signed in again once PHP can read it, under PHP-FPM
- *   with PHP's warnings shown on the page and no output buffer too;
+ *   with display_errors and no output buffer locked too, where the answer
+ *   shows no PHP warning (Work 81A);
  * - there, the site's session and remembered-device cookies sent in shapes
  *   PHP reads as a list, alone, together and beside a sign-in, show no PHP
  *   warning on any page, which keeps the site's headers, and System
@@ -201,11 +202,10 @@ function sct_forget_cookie(string $sessions, string $id): void
  * Dashboard once while PHP can't read the session, as when a session store
  * fails or times out: it isn't signed in and sends no session cookie, so
  * the browser keeps the site's, and once PHP can read the session again the
- * Dashboard answers the signed-in owner. With $warningShown, the host shows
- * PHP's warnings on the page, and the answer shows PHP's after the site's
- * headers.
+ * Dashboard answers the signed-in owner. The answer shows no PHP warning,
+ * also where the host keeps PHP's warnings on the page.
  */
-function sct_check_unreadable_session(string $site, string $path, bool $warningShown): void
+function sct_check_unreadable_session(string $site, string $path): void
 {
     $where = $path !== '' ? ' in the folder ' . $path : ' at the root';
     $name = sct_name($path);
@@ -221,9 +221,7 @@ function sct_check_unreadable_session(string $site, string $path, bool $warningS
         @rename($file . '.kept', $file);
     }
     bts_check($failed['status'] === 302, 'The Dashboard asked for then isn\'t signed in (' . $failed['status'] . ')');
-    if ($warningShown) {
-        bts_check(str_contains($failed['body'], 'session_start()'), 'The answer shows PHP\'s warning');
-    }
+    bts_check(!str_contains($failed['body'], 'session_start()'), 'The answer shows no PHP warning');
     sct_check_none($failed, $name, 'It sends no session cookie, so the browser keeps the site\'s');
     $dashboard = bts_request($site, '/admin/', $jar, null, SCT_HTTPS);
     bts_check($dashboard['status'] === 200, 'Once PHP can read the session again, the Dashboard answers the signed-in owner (' . $dashboard['status'] . ')');
@@ -530,7 +528,7 @@ bts_section('Under PHP-FPM behind Nginx, with PHP\'s session cookie settings loc
             if ($site['lock'] === 'display errors') {
                 fwrite(STDOUT, "\n== Under PHP-FPM, with PHP's warnings shown on the page and no output buffer, both locked, at the root, over HTTPS\n");
                 try {
-                    sct_check_unreadable_session($site['id'], $site['path'], true);
+                    sct_check_unreadable_session($site['id'], $site['path']);
                     sct_check_cookie_shapes($site['id'], $site['path']);
                 } catch (Throwable $e) {
                     bts_check(false, 'The steps ran without error (' . bts_describe($e) . ')');
@@ -669,7 +667,7 @@ bts_section('A session PHP can\'t read gets no session cookie, and the browser k
     foreach (['', '/blog'] as $path) {
         $site = bts_site_start(['source' => $source, 'path' => $path, 'config' => ['trusted_proxies' => ['127.0.0.1']], 'php_ini' => ['display_errors=0', 'log_errors=1']]);
         try {
-            sct_check_unreadable_session($site, $path, false);
+            sct_check_unreadable_session($site, $path);
         } finally {
             bts_site_stop($site);
         }

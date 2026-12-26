@@ -264,7 +264,7 @@ bts_section('A request that PHP stops part way', static function () use ($server
         if ($response['status'] === 201) {
             bts_skip('Stopped request', 'the server stored the 4000 by 4000 image within its one-second time limit, so the request was not stopped');
         } else {
-            bts_check($response['status'] === 500 && $code($response) === '', 'The time limit stopped the request before it answered (HTTP ' . $response['status'] . ')');
+            bts_check($response['status'] === 500 && $code($response) === 'server_error', 'The time limit stopped the request, which answers the general error (HTTP ' . $response['status'] . ', ' . $code($response) . ')');
             $clean('Request stopped by the time limit');
         }
     } finally {

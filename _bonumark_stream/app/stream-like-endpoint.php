@@ -72,5 +72,6 @@ try {
     bms_stream_like_json(['ok' => false, 'message' => BmsLikeRateLimitException::MESSAGE], 429, ['Retry-After' => (string)$e->retryAfterSeconds()]);
 } catch (Throwable $e) {
     bms_log_sanitized_exception('like-endpoint', $e);
-    bms_stream_like_json(['ok' => false, 'message' => 'Could not process like request.'], 422);
+    $unreadable = bms_database_is_unreadable($e);
+    bms_stream_like_json(['ok' => false, 'message' => 'Could not process like request.'], $unreadable ? 503 : 422, $unreadable ? ['Retry-After' => (string)BMS_PUBLIC_RETRY_SECONDS] : []);
 }

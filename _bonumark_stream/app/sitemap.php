@@ -558,7 +558,7 @@ function bms_sitemap_keep(string $name, int $page, array $plan, int $begun): mix
     $kept = false;
     try {
         $first = json_encode(['begun' => $begun, 'files' => $plan['files']]) . "\n";
-        $written = @chmod($new, 0600) && fwrite($file, $first) === strlen($first);
+        $written = @chmod($new, 0600) && @fwrite($file, $first) === strlen($first);
         ob_start(static function (string $text) use ($file, &$written): string {
             $written = $written && ($text === '' || fwrite($file, $text) === strlen($text));
             return '';

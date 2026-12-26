@@ -24,11 +24,23 @@ function bms_flash(string $message, string $type = 'info'): void
     $_SESSION['flash'][] = ['message' => $message, 'type' => $type];
 }
 
+/** The notices for this page, which are then forgotten, unless the page doesn't go out (bms_put_back_notices()). */
 function bms_get_flash(): array
 {
     $messages = $_SESSION['flash'] ?? [];
+    $GLOBALS['bms_taken_notices']['flash'] = $messages;
     unset($_SESSION['flash']);
     return $messages;
+}
+
+/** Keep for the next page what an Admin screen took for one that a failure's answer took the place of. */
+function bms_put_back_notices(): void
+{
+    foreach (session_status() === PHP_SESSION_ACTIVE ? ($GLOBALS['bms_taken_notices'] ?? []) : [] as $key => $taken) {
+        if ($taken !== []) {
+            $_SESSION[$key] = array_merge((array)$taken, (array)($_SESSION[$key] ?? []));
+        }
+    }
 }
 
 /**
@@ -68,10 +80,11 @@ function bms_autosave_key_by_file(string $key, string $file): string
     return $file !== '' && preg_match('/^(bonumark-autosave:.+):post:[0-9]+$/D', $key, $match) === 1 ? $match[1] . ':file:' . basename($file) : $key;
 }
 
-/** The editor copies noted since the last Admin page, which are then forgotten. */
+/** The editor copies noted since the last Admin page, which are then forgotten, unless the page doesn't go out. */
 function bms_take_saved_editor_copies(): array
 {
     $keys = is_array($_SESSION['bms_saved_editor_copies'] ?? null) ? $_SESSION['bms_saved_editor_copies'] : [];
+    $GLOBALS['bms_taken_notices']['bms_saved_editor_copies'] = $keys;
     unset($_SESSION['bms_saved_editor_copies']);
     return array_values(array_filter($keys, 'is_string'));
 }

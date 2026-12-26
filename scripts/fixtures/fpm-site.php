@@ -54,9 +54,12 @@ function bts_fpm_missing(string $label, string $require): string
  * PHP-FPM behind Nginx at the site's own address. $pool holds lines of the
  * pool's configuration, such as php_admin_flag[display_errors] = on. $check
  * gets the path of the pool's PHP error log. Nothing stays compiled between
- * requests, so a test can change the site's files.
+ * requests, so a test can change the site's files. With $opcache, for a
+ * test that sends thousands of requests, a file does while it stays as it
+ * was: opcache compares its time at each request, and leaves out one that
+ * changed in the last two seconds.
  */
-function bts_fpm_serve(string $site, array $pool, callable $check): void
+function bts_fpm_serve(string $site, array $pool, callable $check, bool $opcache = false): void
 {
     $isRoot = function_exists('posix_geteuid') && posix_geteuid() === 0;
     $fpm = bts_fpm_php();
@@ -95,7 +98,7 @@ function bts_fpm_serve(string $site, array $pool, callable $check): void
         . "events { worker_connections 256; }\nhttp {\n{$types}default_type application/octet-stream;\naccess_log {$directory}/nginx-access.log;\n{$temp}{$server}\n}\n");
     $processes = [];
     try {
-        $processes[] = bts_start(array_merge([$fpm, '-d', 'opcache.enable=0', '-y', $directory . '/php-fpm.conf', '-F'], $isRoot ? ['-R'] : []), $directory . '/php-fpm.out', $directory, null, $directory . '/php-fpm.conf');
+        $processes[] = bts_start(array_merge([$fpm], $opcache ? ['-d', 'opcache.enable=1', '-d', 'opcache.revalidate_freq=0', '-d', 'opcache.file_update_protection=2'] : ['-d', 'opcache.enable=0'], ['-y', $directory . '/php-fpm.conf', '-F'], $isRoot ? ['-R'] : []), $directory . '/php-fpm.out', $directory, null, $directory . '/php-fpm.conf');
         $processes[] = bts_start([bts_fpm_binary(['nginx']), '-e', $directory . '/nginx-startup.log', '-c', $directory . '/nginx.conf', '-p', $directory], $directory . '/nginx.out', $directory, null, $directory . '/nginx.conf');
         for ($attempt = 0; $attempt < 100 && !file_exists($socket); $attempt++) {
             usleep(100000);

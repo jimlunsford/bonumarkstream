@@ -608,6 +608,7 @@ Error codes, by HTTP status:
 | `500` | `media_temp_failed` | A base64 image upload could not be written to a temporary file. |
 | `500` | `server_error` | An error on the site stopped the request. |
 | `503` | `not_installed` | Bonumark Stream is not installed. |
+| `503` | `server_error` | The site's database can't be read. Nothing was done: send the request again after the seconds in `Retry-After`. |
 
 A `422` error's message is Bonumark's own reason, such as "The uploaded file does not appear to be a valid image." Any other failure, such as a database error, answers HTTP `500` with the code `server_error` and the message "The API request could not be completed."; the site's PHP error log keeps the detail. The other `500` codes, `idempotency_failed`, `idempotency_response_invalid`, and `media_temp_failed`, name the step that failed, and the error log records them too.
 

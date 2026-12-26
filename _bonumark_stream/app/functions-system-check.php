@@ -194,10 +194,11 @@ function bms_session_upload_progress_notice(): string
 }
 
 /**
- * Whether PHP shows its warnings and errors on the page in this request: its
- * display_errors, which the site turns off as each web request starts
- * (functions.php), so on only where the host keeps it on, as php_admin_flag
- * or php_admin_value do. PHP reads on, yes, true, stdout, stderr and any
+ * Whether PHP's display_errors is on in this request. The site turns it off
+ * as each web request starts (functions.php), so it is on only where the
+ * host keeps it on, as php_admin_flag or php_admin_value do. PHP's messages
+ * then stay off the pages all the same (bms_answer_failures()), but for one
+ * PHP gives before the site's code runs. PHP reads on, yes, true, stdout, stderr and any
  * number but 0 as on, and a web request prints even stderr's on the page.
  */
 function bms_php_shows_errors(): bool
@@ -250,7 +251,7 @@ function bms_security_status(): array
         'label' => 'PHP error messages',
         'status' => $showsErrors ? 'warn' : 'pass',
         'message' => $showsErrors
-            ? 'display_errors is on: the host keeps it on, where Bonumark Stream turns it off as each request starts, as php_admin_flag or php_admin_value do. A page that meets a PHP warning or error then shows PHP\'s message, which can name the site\'s files and folders, to whoever opens it. Turn display_errors off in PHP\'s settings.'
+            ? 'display_errors is on: the host keeps it on, where Bonumark Stream turns it off as each request starts, as php_admin_flag or php_admin_value do. Bonumark Stream keeps PHP\'s messages off its pages from its first line on, and in the error log. One that PHP gives before that, as for a file it can\'t run, still shows, and can name the site\'s files and folders, to whoever opens the page. Turn display_errors off in PHP\'s settings.'
             : 'display_errors is off: PHP\'s warnings and errors are not shown on the site\'s pages. PHP\'s error log keeps them where the host turns log_errors on.',
     ];
     $webServer = bms_web_server_capability();

@@ -244,11 +244,13 @@ function hold_stop_at_first_record(string $site, array $cookies, array $form, bo
     fwrite($socket, "POST /admin/import.php HTTP/1.1\r\nHost: {$info['address']}\r\nCookie: {$cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
 
     // Wait until the request's first media record is waiting for the lock.
+    // The process list has a statement's text while it is only prepared, too:
+    // a request stopped then has not sent its record.
     $insert = '/^\s*INSERT\s+INTO\s+`?' . preg_quote($info['prefix'] . 'media', '/') . '`?\s*\(/i';
     $thread = 0;
     for ($deadline = microtime(true) + 120; $thread === 0 && microtime(true) < $deadline;) {
         foreach ($lock->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            if (preg_match($insert, (string)($row['Info'] ?? '')) === 1) {
+            if ($row['Command'] === 'Execute' && preg_match($insert, (string)($row['Info'] ?? '')) === 1) {
                 $thread = (int)$row['Id'];
             }
         }

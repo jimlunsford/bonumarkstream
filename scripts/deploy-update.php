@@ -93,6 +93,10 @@ if (!is_file($root . '/_bonumark_stream/config.php') || !is_file($root . '/_bonu
 require_once $root . '/_bonumark_stream/app/database.php';
 require_once $toolRoot . '/_bonumark_stream/app/upgrader.php';
 
+// A config.php that can't be read is said before anything else, and ends the
+// command (bms_end_command_without_config()).
+bms_config();
+
 $zipPath = realpath($zipArgument);
 if ($zipPath === false || !is_file($zipPath) || !is_readable($zipPath)) {
     fwrite(STDERR, "Release ZIP is missing or not readable: {$zipArgument}\n");
