@@ -14,6 +14,9 @@
 if (PHP_SAPI !== 'cli') {
     ini_set('display_errors', '0');
 }
+// A stack trace names the functions that were called, and never what they
+// were given, on the command line too.
+ini_set('zend.exception_ignore_args', '1');
 
 // The site's pages, its text and its database are UTF-8, whatever character
 // set the host gives PHP. PHP counts and cuts text as UTF-8 from here on. Its
