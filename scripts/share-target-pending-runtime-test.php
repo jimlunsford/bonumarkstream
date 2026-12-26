@@ -35,6 +35,9 @@
  *   another site is refused as before;
  * - that a signed-in owner's share reaches the composer as before, with no
  *   record kept, and that no share is published or saved as a post;
+ * - that a share waits while the composer holds a text that was not posted,
+ *   an empty one included, and comes once that text is posted, or in a
+ *   composer that does not hold it; and that a reply's composer takes none;
  * - that a share no website started, sent with Origin: null and
  *   Sec-Fetch-Site: none, is taken as any other, signed in or out (Work 76);
  *   that Origin: null with any other Sec-Fetch-Site, or without one, and
@@ -344,6 +347,78 @@ bts_section('What a share keeps', static function () use ($context): void {
     bts_check($tokenOf($fromAddress) !== '' && ($held['title'] ?? null) === '' && ($held['body_text'] ?? null) === '' && ($held['url'] ?? '') === 'https://example.com/only', 'Only the POST body is read, never the address');
     $signedIn = $signIn($tokenOf($fromAddress));
     bts_request($site, $signedIn['response']['location'], $signedIn['cookies']);
+});
+
+bts_section('A share waits while the composer holds a text that was not posted', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $waits = 'This text was not posted yet. Post it, and what you just shared comes next.';
+    $owner = bts_login($site);
+    $send = static function (string $words) use ($share, &$owner): void {
+        $share($owner, ['title' => '', 'text' => $words, 'url' => '']);
+    };
+    $open = static function (string $path = '/?bms-shared=1') use ($site, &$owner, $composer, $waits): array {
+        $html = bts_request($site, $path, $owner)['body'];
+        return $composer($html) + ['waits' => str_contains($html, $waits), 'html' => $html];
+    };
+    /** Post $html's composer with $text while the posts can't be written, so it keeps the text. */
+    $fail = static function (string $html, string $text) use ($site, &$owner, $pdo, $prefix): void {
+        $fields = bts_form_fields($html, 'name="stream_body"');
+        $pdo->exec("RENAME TABLE `{$prefix}posts` TO `{$prefix}posts_away`");
+        try {
+            bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => $text, 'stream_submit_action' => 'publish'] + $fields);
+        } finally {
+            $pdo->exec("RENAME TABLE `{$prefix}posts_away` TO `{$prefix}posts`");
+        }
+    };
+    $post = static function (string $html) use ($site, &$owner): void {
+        bts_request($site, '/admin/quick-post.php', $owner, ['stream_submit_action' => 'publish'] + bts_form_fields($html, 'name="stream_body"'));
+    };
+
+    $send('Kowalski first share');
+    $fail($open()['html'], 'Kowalski first share, edited');
+    $send('Kowalski second share');
+    $kept = $open();
+    bts_check($kept['body'] === 'Kowalski first share, edited' && !$kept['ready'] && $kept['waits'],
+        'The composer shows the text that was not posted, says what was shared comes after it, and not that it is ready (' . bts_show($kept['body']) . ')');
+    bts_check($open()['waits'], 'The share is still waiting when the page is opened again');
+
+    // A reply's composer takes nothing.
+    bts_run($site, "bms_set_setting('activitypub_enabled', '1');\nbts_out(true);");
+    $note = (string)bts_run($site, <<<'PHP'
+        $uri = 'https://alpha.fixture.test/users/ann';
+        $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_remote_actors` (actor_uri, actor_type, preferred_username, display_name, inbox_url, shared_inbox_url, public_key_id, public_key_pem, key_owner_uri, document_json, fetched_at, expires_at, created_at, updated_at) VALUES (?, 'Person', 'ann', 'Ann Remote', ?, ?, ?, 'fixture', ?, '{}', UTC_TIMESTAMP(), '2099-01-01 00:00:00', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$uri, $uri . '/inbox', 'https://alpha.fixture.test/inbox', $uri . '#main-key', $uri]);
+        $actor = (int)$pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_following` (remote_actor_id, actor_uri, follow_activity_uri, state, state_changed_at, created_at, updated_at) VALUES (?, ?, ?, 'accepted', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$actor, $uri, $uri . '#follow-back']);
+        $note = $uri . '/statuses/1';
+        $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_remote_objects` (remote_actor_id, actor_uri, object_uri, object_type, content_html, content_text, content_hash, metadata_json, lifecycle_state, remote_published_at, fetched_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'Note', '<p>A note from a followed account.</p>', 'A note from a followed account.', ?, '{}', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP(), '2099-01-01 00:00:00', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$actor, $uri, $note, hash('sha256', 'A note from a followed account.')]);
+        bts_out($note);
+        PHP);
+    $reply = $open('/following/conversation/?object=' . rawurlencode($note));
+    bts_check($reply['body'] === '' && !$reply['ready'] && !$reply['waits'], 'A reply\'s composer takes nothing that was shared (' . bts_show($reply['body']) . ')');
+    bts_run($site, "bms_set_setting('activitypub_enabled', '0');\nbts_out(true);");
+
+    $home = $open('/');
+    bts_check($home['body'] === 'Kowalski second share' && $home['ready'], 'A composer without that text, as Home at its own address, has the share (' . bts_show($home['body']) . ')');
+    $still = $open();
+    bts_check($still['body'] === 'Kowalski first share, edited' && !$still['waits'], 'Once taken, nothing is said to wait, and the older text stays');
+
+    $send('Kowalski third share');
+    $post($open()['html']);
+    bts_check(trim((string)(bts_row($site, 'posts', '1=1', [], 'id DESC')['content_body'] ?? '')) === 'Kowalski first share, edited', 'The older text is posted');
+    $next = $open();
+    bts_check($next['body'] === 'Kowalski third share' && $next['ready'] && !$next['waits'], 'Then the composer has the share (' . bts_show($next['body']) . ')');
+
+    // An empty text that was not posted keeps its place too.
+    bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($next['html'], 'name="stream_body"'));
+    $send('Kowalski fourth share');
+    $empty = $open();
+    bts_check($empty['body'] === '' && !$empty['ready'] && $empty['waits'], 'An empty text that was not posted keeps its place too (' . bts_show($empty['body']) . ')');
+    // The file ends by checking that no share was published.
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 
 bts_section('A signed-out sender who is refused sees why', static function () use ($context): void {
