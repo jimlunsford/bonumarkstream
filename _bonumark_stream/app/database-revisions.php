@@ -411,6 +411,11 @@ function bms_get_revision(int $id): ?array
     return is_array($row) ? $row : null;
 }
 
+/**
+ * Make a new draft of the revision $id, under its slug, or a marked one while
+ * another post has it. What the site made of a Stream Post's text is stored as
+ * a save makes it now (bms_stream_page_with_made_values()).
+ */
 function bms_restore_revision_as_draft(int $id): array
 {
     $revision = bms_get_revision($id);
@@ -431,6 +436,9 @@ function bms_restore_revision_as_draft(int $id): array
         $i++;
     }
 
+    if ($postType === 'stream') {
+        $page = bms_stream_page_with_made_values($page, bms_revision_made_at($revision));
+    }
     $page['slug'] = $slug;
     $restored = bms_database_content_page_for_status($page, 'draft', $postType);
     $filename = bms_database_content_filename_for_page($restored);
@@ -443,6 +451,19 @@ function bms_restore_revision_as_draft(int $id): array
         bms_sync_stream_metadata($restored, 'drafts', $filename, bms_revision_original_author_id($revision));
     }
     return $restored + ['filename' => $filename];
+}
+
+/**
+ * When what $revision holds was made, in UTC: as its post was, or as the
+ * revision itself, when that is older, as beside a post an import wrote with
+ * its revisions, and when the post is gone.
+ */
+function bms_revision_made_at(array $revision): string
+{
+    $post = bms_db()->prepare('SELECT created_at FROM ' . bms_table('posts') . ' WHERE id = ?');
+    $post->execute([(int)($revision['post_id'] ?? 0)]);
+    $times = array_filter([(string)$post->fetchColumn(), (string)($revision['created_at'] ?? '')]);
+    return $times !== [] ? min($times) : '';
 }
 
 function bms_revision_original_author_id(array $revision): ?int

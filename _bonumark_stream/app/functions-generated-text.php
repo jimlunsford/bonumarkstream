@@ -330,6 +330,31 @@ function bms_stream_values_made(array $page): array
 }
 
 /**
+ * The Stream Post document $page with each of its title, search title and
+ * description that is still what the site made (bms_stream_values_made()) in
+ * the form a save stores now. $madeAt is when the post it comes from was made,
+ * in UTC. What makes a new post of an earlier one, such as Restore as Draft,
+ * stores it so: the new post is dated now, and a value as v0.8.5 and earlier
+ * spelled it would no longer be known as the site's there.
+ */
+function bms_stream_page_with_made_values(array $page, string $madeAt): array
+{
+    $dated = array_replace($page, ['created_at' => $madeAt]);
+    $sources = bms_stream_made_sources($dated, (string)($page['body'] ?? ''));
+    foreach (bms_stream_values_made($dated) as $field => $from) {
+        // A title of versions before v0.5.0 is known by its beginning, in any post.
+        if ($from['text'] < 0) {
+            continue;
+        }
+        $page[$field] = bms_stream_made_value($field, $sources['texts'][$from['text']], $from['date'], $sources['media']);
+        if (array_key_exists($field, (array)($page['front_matter'] ?? []))) {
+            $page['front_matter'][$field] = $page[$field];
+        }
+    }
+    return $page;
+}
+
+/**
  * When this site left v0.8.5, or an earlier version: when migration 0029,
  * the first since, ran. A site installed later ran it as it was installed.
  * '' when that can't be read.

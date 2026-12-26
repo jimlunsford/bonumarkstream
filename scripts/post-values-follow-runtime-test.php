@@ -28,7 +28,8 @@
  * - A title or a description an earlier version stored with a backslash
  *   before each quote counts as the site's, and so does the description of a
  *   photo that went out on another day than it was saved. Only the exact
- *   value does: one the owner made of it is the owner's.
+ *   value does: one the owner made of it is the owner's. A draft made from a
+ *   revision of such a post has them as a save makes them now.
  * - The composer, the full editor and Quick Edit say under the Internal title
  *   that the address is made from it while Slug is blank, and it is.
  * - No post gets /stream/page/ or /stream/stream/, the archive's addresses:
@@ -491,6 +492,32 @@ bts_section('What an earlier version made is the site\'s too', static function (
         }
         pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Thinking of June.']);
         bts_check_same(array_slice($values($id), 0, 3), $then, 'With its title put right, a draft ' . ($made !== '' ? 'made before the site left v0.8.3' : 'made since') . ', with another text');
+    }
+    // Such a draft, with a title of the owner's, brought back from a revision
+    // as a new draft, which is dated now: by its post's age, or, once the
+    // post is gone, by the revision's own.
+    $quoted = 'He said "leave Kowalskifirm" twice.';
+    $spelled = ['seo_title' => 'He said \\"leave Kowalskifirm\\" twice', 'description' => 'He said \\"leave Kowalskifirm\\" twice.'];
+    $prefix = bts_site($site)['prefix'];
+    foreach (['its post is there' => ['posts'], 'its post is gone' => ['revisions'], 'it was made since' => []] as $when => $old) {
+        $id = pv_compose($site, $owner, ['stream_body' => $quoted, 'stream_title' => 'My notes, ' . $when]);
+        $store($id, $spelled);
+        pv_save($site, $owner, 'edit', $id, ['stream_title' => 'My later notes, ' . $when]);
+        $revision = (int)bts_row($site, 'revisions', 'post_id = ?', [$id])['id'];
+        if ($old === ['posts']) {
+            bts_pdo()->exec("UPDATE `{$prefix}posts` SET created_at = '2026-07-01 09:00:00' WHERE id = {$id}");
+        } elseif ($old === ['revisions']) {
+            bts_pdo()->exec("UPDATE `{$prefix}revisions` SET created_at = '2026-07-01 09:00:00' WHERE id = {$revision}");
+            bts_pdo()->exec("DELETE FROM `{$prefix}posts` WHERE id = {$id}");
+        }
+        bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/content.php', $owner)['body']), 'revision_id' => (string)$revision, 'restore_mode' => 'draft']);
+        $draft = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+        bts_expect($draft !== $id && pv_post($site, $draft)['title'] === 'My notes, ' . $when, 'A revision restored as a draft, when ' . $when);
+        $front = pv_post($site, $draft)['front'];
+        bts_check_same([pv_post($site, $draft)['seo_title'], pv_post($site, $draft)['description'], $front['description'] ?? ''], $old === [] ? [$spelled['seo_title'], $spelled['description'], $spelled['description']] : ['He said "leave Kowalskifirm" twice', $quoted, $quoted], $old === [] ? 'Its search title and description are the owner\'s, letter for letter' : 'Its search title and description are stored as a save makes them now');
+        pv_save($site, $owner, 'edit', $draft, ['body_markdown' => 'Thinking of July.']);
+        $made = pv_post($site, $draft);
+        bts_check_same([$made['title'], $made['seo_title'], $made['description']], array_merge(['My notes, ' . $when], $old === [] ? array_values($spelled) : ['Thinking of July', 'Thinking of July.']), 'With another text, its title, search title and description');
     }
     // A photo that went out by its schedule, two days after it was saved.
     $id = pv_compose($site, $owner, ['stream_body' => 'A caption.']);
