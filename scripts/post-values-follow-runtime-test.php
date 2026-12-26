@@ -304,6 +304,15 @@ bts_section('What the owner wrote stays letter for letter', static function () u
     bts_expect(pv_post($site, $id)['slug'] === 'zebulon-biopsy-call', 'With Slug blank, a new post\'s address is made from its Internal title');
     pv_save($site, $owner, 'quick-edit', $id, ['stream_title' => 'Phone call']);
     bts_check_same(pv_post($site, $id)['slug'], 'phone-call', 'The address made from the Internal title, once the owner changes that title,');
+    // One the editor filled in from the title, on a draft with no address of
+    // its own yet. Its script makes small letters of every script, so an "İ"
+    // leaves an "i".
+    $id = pv_compose($site, $owner, ['stream_body' => 'A visit today.']);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET slug = ? WHERE id = ?')->execute(['untitled-20260101-101010', $id]);
+    pv_save($site, $owner, 'edit', $id, ['stream_title' => 'İzmir Kowalskifirm', 'stream_slug' => 'i-zmir-kowalskifirm']);
+    bts_expect(pv_post($site, $id)['slug'] === 'i-zmir-kowalskifirm', 'The editor fills Slug in from a title that begins with an İ');
+    pv_save($site, $owner, 'edit', $id, ['stream_title' => 'Boats']);
+    bts_check_same(pv_post($site, $id)['slug'], 'boats', 'That address, once the owner changes the title,');
 });
 
 bts_section('An address that is public, or was, never changes by itself', static function () use ($site, &$owner): void {

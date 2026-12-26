@@ -17,6 +17,8 @@
  * - Any other save of a Profile leaves the kept one: another text, name or
  *   picture, an account's details, and a Profile made public. It's in the
  *   next sitemap, five minutes later at most (Work 81B).
+ * - Profiles listed again after they were left out start a new document, so
+ *   one made private meanwhile is not in it.
  * - A document made with a failed read is not kept.
  * - The kept files are private. Where none can be kept, each request has its
  *   document made, at most 30 in a minute for one network.
@@ -436,6 +438,33 @@ bts_section('A Profile\'s save ends it only when it takes the Profile out', stat
     });
     bts_check($made['status'] === 200, 'A Profile is made private while a request makes the sitemap (HTTP ' . $made['status'] . ')');
     $gone('that', '/profile/rower');
+});
+
+bts_section('Profiles taken back into the sitemap start a new one', static function () use ($site, $owner): void {
+    $edition = static fn(): string => (string)(bts_row($site, 'settings', "setting_key = 'sitemap_edition'", [], 'setting_key')['setting_value'] ?? '');
+    $reading = static function (bool $profiles) use ($site, $owner): void {
+        $jar = $owner;
+        $form = bts_form_fields(bts_request($site, '/admin/settings-reading.php', $jar)['body'], 'name="sitemap_include_profiles"');
+        unset($form['sitemap_include_profiles']);
+        bts_request($site, '/admin/settings-reading.php', $jar, $form + ($profiles ? ['sitemap_include_profiles' => '1'] : []));
+    };
+    $visibility = static function (string $value) use ($site): void {
+        $jar = bts_login($site, 'rower', BTS_OWNER_PASSWORD, ['path' => '/account.php']);
+        $form = bts_form_fields(bts_request($site, '/account.php?section=profile', $jar)['body'], 'value="profile"');
+        bts_request($site, '/account.php?section=profile', $jar, array_merge($form, ['profile_visibility' => $value]));
+    };
+    $visibility('public');
+    sk_start_over($site);
+    bts_expect(sk_lists(sk_open($site), $site, '/profile/rower'), 'A sitemap is kept that lists a public Profile');
+    $before = $edition();
+    $reading(true);
+    bts_check($edition() === $before, 'Saving Reading Settings without changing whether Profiles are listed makes no new sitemap');
+    $reading(false);
+    $visibility('private');
+    $reading(true);
+    $answer = sk_open($site);
+    bts_check($answer['status'] === 200 && !sk_lists($answer, $site, '/profile/rower'),
+        'A Profile made private while Profiles were left out is not listed when they are listed again (HTTP ' . $answer['status'] . ')');
 });
 
 bts_section('A change made while the sitemap is being made is in the next one', static function () use ($site): void {
