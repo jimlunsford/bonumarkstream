@@ -215,12 +215,13 @@ function bms_update_current_user_account(string $username, string $email = '', s
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
+        $listed = bms_sitemap_listed_profile($currentId);
         $update = $pdo->prepare($sql . ', updated_at = NOW()' . $where);
         $update->execute($params);
         if ($emailChange === 'removed' && $update->rowCount() < 1) {
             throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
         }
-        bms_sitemap_profile_changed();
+        bms_sitemap_profile_changed($currentId, $listed);
         if ($emailChange !== 'none') {
             // A reset link sent to the current address stops working once a
             // change of address is asked for or the address is removed.

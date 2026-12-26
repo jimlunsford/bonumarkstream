@@ -7,6 +7,8 @@
  * a new edition, so a sitemap kept before the change is never given out
  * after it: a post that was withdrawn is gone at the next request. A change
  * and its edition are stored in one transaction where the change has one.
+ * Of a Profile, only what takes its address out does: one that comes in, or
+ * has a new date, waits for the next sitemap.
  */
 
 require_once __DIR__ . '/database.php';
@@ -42,10 +44,36 @@ function bms_sitemap_changed(): void
     }
 }
 
-/** Note a change to an account the sitemap can list the Profile of. */
-function bms_sitemap_profile_changed(): void
+/**
+ * What the sitemap lists the Profile of the account $userId by, its username
+ * or, without one, its id, or '' when it doesn't: while the sitemap leaves
+ * out Profiles, and for a private Profile or an account that isn't active.
+ * The account's row is held until the transaction ends, so a change starts
+ * by asking this, and then says what it was (bms_sitemap_profile_changed()).
+ */
+function bms_sitemap_listed_profile(int $userId): string
 {
-    if ((string)bms_setting_or_config('sitemap_include_profiles') === '1') {
+    if ((string)bms_setting_or_config('sitemap_include_profiles') !== '1') {
+        return '';
+    }
+    $statement = bms_db()->prepare('SELECT username, status, profile_visibility FROM ' . bms_table('users') . ' WHERE id = ? FOR UPDATE');
+    $statement->execute([$userId]);
+    $user = $statement->fetch();
+    if (!is_array($user) || (string)$user['status'] !== 'active' || (string)$user['profile_visibility'] === 'private') {
+        return '';
+    }
+    return (string)$user['username'] !== '' ? (string)$user['username'] : '#' . $userId;
+}
+
+/**
+ * Note a change to the account $userId, in the transaction that made it.
+ * $before is what bms_sitemap_listed_profile() gave as it began. Only one
+ * that takes that address out of the sitemap ends the kept one, so a member
+ * who saves their Profile again and again doesn't have it made each time.
+ */
+function bms_sitemap_profile_changed(int $userId, string $before): void
+{
+    if ($before !== '' && bms_sitemap_listed_profile($userId) !== $before) {
         bms_sitemap_changed();
     }
 }
