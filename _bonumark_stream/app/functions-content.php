@@ -95,7 +95,7 @@ function bms_page_prepare_saved_fields(array $fields, string $body, array $store
     $before = bms_page_slugs_from_title((string)($stored['title'] ?? ''));
     $now = bms_page_slugs_from_title(trim((string)($fields['title'] ?? '')));
     $filledIn = $changed && isset($asMade['slug']) && $now !== $before
-        && ($typed !== '' ? in_array(bms_page_slug_base($typed), $now, true) : bms_page_slug_typed_from_title((string)($fields['title'] ?? '')) === '');
+        && ($typed !== '' ? in_array(bms_page_slug_base($typed), $now, true) : bms_slug_typed_from_title((string)($fields['title'] ?? '')) === '');
     if ($changed && !$filledIn && !$leftAlone('slug')) {
         return bms_page_prepare_metadata_fields($fields, $body, $storedSlug);
     }
