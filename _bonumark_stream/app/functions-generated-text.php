@@ -701,6 +701,26 @@ function bms_page_slug_made_from(array $page): string
 }
 
 /**
+ * The address of the Page $stored once its title is $title, or '' when it
+ * stays: when it is not one the site made (bms_page_slug_made_from()), when
+ * the title makes the same one, and when the Page was ever public
+ * (bms_post_was_public()).
+ */
+function bms_page_slug_made_again(array $stored, string $title): string
+{
+    $maker = bms_page_slug_made_from($stored);
+    if ($maker === '') {
+        return '';
+    }
+    require_once __DIR__ . '/database.php';
+    $now = bms_page_slugs_from_title($title)[$maker];
+    if ($now === bms_page_slugs_from_title((string)($stored['title'] ?? ''))[$maker] || bms_post_was_public($stored)) {
+        return '';
+    }
+    return bms_page_unique_slug($now, (string)($stored['slug'] ?? ''));
+}
+
+/**
  * Whether the Page $page's Meta Description is still what the site made from
  * its text: what a save makes of it now or made before Work 65D
  * (bms_stream_text_is_generated()), or, for a Page as old as that, what a

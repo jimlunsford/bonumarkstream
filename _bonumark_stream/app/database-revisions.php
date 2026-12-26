@@ -517,15 +517,16 @@ function bms_delete_autosave(string $draftKey): void
 
 /**
  * Keeps the server copy an earlier version's editor kept of the Stream Post
- * $page, under its file, with the post when an Admin action has changed its
- * address, and the file named after it: the copy goes on under the post's id
- * (bms_editor_autosave_key()), in place of an older one there. $page is the
- * post as it was before. A copy older than the post is of another post, which
- * had that file's name before.
+ * or Page $page, under its file, with the post when an Admin action has
+ * changed its address, and the file named after it: the copy goes on under
+ * the post's id (bms_editor_autosave_key()), in place of an older one there.
+ * $page is the post as it was before. A copy older than the post is of
+ * another post, which had that file's name before.
  */
 function bms_keep_earlier_autosave(array $page): void
 {
-    $editor = 'bonumark-autosave:' . dirname((string)parse_url((string)($_SERVER['SCRIPT_NAME'] ?? ''), PHP_URL_PATH)) . '/edit.php';
+    $screen = (string)($page['post_type'] ?? 'stream') === 'page' ? '/page-edit.php' : '/edit.php';
+    $editor = 'bonumark-autosave:' . dirname((string)parse_url((string)($_SERVER['SCRIPT_NAME'] ?? ''), PHP_URL_PATH)) . $screen;
     $byId = $editor . ':post:' . (int)$page['post_id'];
     $byFile = $editor . ':file:' . basename((string)$page['filename']);
     try {
@@ -649,20 +650,28 @@ function bms_restore_revision_over_current(int $id): array
 /**
  * bms_restore_revision_over_current() for a Page's revision: the Page it
  * belongs to gets the revision's title, date, descriptions, robots setting,
- * and body, and keeps its slug and address, its status, and its other
- * values. bms_update_existing_page() keeps the Page as it stood as a
- * revision first, in the same transaction, and writes nothing when the Page
- * changed after it was read.
+ * and body, and keeps its status and its other values. It keeps its slug and
+ * address too, but for a Page that was never public whose address the site
+ * made: that one is made again from the title put back
+ * (bms_page_slug_made_again()), so it names no title the restore takes away.
+ * This is decided on the Page's held row. bms_update_existing_page() keeps
+ * the Page as it stood as a revision first, in the same transaction, and
+ * writes nothing when the Page changed after it was read.
  */
 function bms_restore_page_revision_over_current(array $revision, array $revisionPage): array
 {
     require_once __DIR__ . '/pages.php';
     $currentPage = bms_revision_post_for_restore($revision);
-    $status = (string)$currentPage['status'] === 'published' ? 'published' : 'draft';
-    $section = (string)$currentPage['section'];
-    $restored = bms_database_content_page_for_status(array_replace($revisionPage, ['slug' => (string)$currentPage['slug']]), $status, 'page');
-    $restoredFilename = bms_database_content_filename_for_page($restored);
-    bms_require_content_file_access($section, (string)$currentPage['filename'], 'edit_content', $currentPage);
-    bms_update_existing_page($currentPage, $restored, $section, $restoredFilename, true);
-    return $restored + ['filename' => $restoredFilename, 'restored_status' => $status];
+    bms_require_content_file_access((string)$currentPage['section'], (string)$currentPage['filename'], 'edit_content', $currentPage);
+    $restored = bms_content_transaction(static function () use ($currentPage, $revisionPage): array {
+        $held = bms_database_row_to_content_page(bms_hold_post($currentPage));
+        $status = (string)$currentPage['status'] === 'published' ? 'published' : 'draft';
+        $slug = bms_page_slug_made_again($held, (string)($revisionPage['title'] ?? '')) ?: (string)$currentPage['slug'];
+        $restored = bms_database_content_page_for_status(array_replace($revisionPage, ['slug' => $slug]), $status, 'page');
+        $filename = bms_database_content_filename_for_page($restored);
+        bms_update_existing_page($currentPage, $restored, (string)$currentPage['section'], $filename, true);
+        return $restored + ['filename' => $filename, 'restored_status' => $status, 'slug_before' => (string)$currentPage['slug']];
+    }, 'Check the Page before you try again.');
+    bms_keep_earlier_autosave($currentPage);
+    return $restored;
 }

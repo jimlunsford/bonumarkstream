@@ -19,8 +19,9 @@
  * - The preview shows what the save would store. A menu link to a Page whose
  *   address changed is named, and text the editor keeps for a draft stays
  *   with it.
- * - An import, a restored revision and Publish in the Pages list store what
- *   they were given.
+ * - Restore Over Current gives such a draft the address the title it puts
+ *   back makes.
+ * - An import and Publish in the Pages list store what they were given.
  * - In Chrome, the Slug and the address the editor shows follow the title.
  *
  * BMS_PAGE_VALUES_TEST_SOURCE optionally selects the application tree to
@@ -88,6 +89,19 @@ function pg_save(string $site, array &$owner, int $id, array $changes = [], ?arr
 function pg_move(string $site, array &$owner, int $id, string $script): void
 {
     bts_request($site, '/admin/' . $script . '.php', $owner, ['csrf_token' => pg_form($site, $owner, $id)['csrf_token'], 'post_id' => (string)$id]);
+}
+
+/** Restore the Page's first revision whose title is $title, over the Page ('current') or as a new draft ('draft'). Returns the id of the Page it is on. */
+function pg_restore(string $site, array &$owner, int $id, string $title, string $mode): int
+{
+    $revision = (int)(bts_row($site, 'revisions', 'post_id = ? AND title = ?', [$id, $title], 'id ASC')['id'] ?? 0);
+    $last = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => pg_form($site, $owner, $id)['csrf_token'], 'revision_id' => (string)$revision, 'restore_mode' => $mode]);
+    $made = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    if ($revision < 1 || ($mode === 'draft') !== ($made > $last)) {
+        throw new RuntimeException('The revision “' . $title . '” was not restored.');
+    }
+    return $mode === 'draft' ? $made : $id;
 }
 
 /** Where $word shows, among everything a visitor or a search engine gets of the published Page. */
@@ -308,13 +322,52 @@ bts_section('The preview, the menu and text the editor keeps', static function (
     bts_check(array_key_exists('autosave', (array)$kept) && $kept['autosave'] === null, 'Once the Page is saved, it is gone');
 });
 
-bts_section('A restored revision and an import store what they were given', static function () use ($site, &$owner): void {
-    $id = pg_new($site, $owner, ['page_title' => 'Revised']);
-    pg_save($site, $owner, $id, ['page_title' => 'Revised since', 'body_markdown' => 'Later text.']);
-    $revision = (int)bts_row($site, 'revisions', 'post_id = ?', [$id], 'id ASC')['id'];
-    bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/revisions.php?post_id=' . $id, $owner)['body']), 'revision_id' => (string)$revision, 'restore_mode' => 'current']);
+bts_section('A restored Page\'s address follows its title while the Page was never public', static function () use ($site, &$owner): void {
+    // The first title and text put back over a draft that was renamed since.
+    $id = pg_new($site, $owner, ['page_title' => 'Revised', 'body_markdown' => 'First text.']);
+    pg_save($site, $owner, $id, ['page_title' => PG_TITLE . ' for good', 'body_markdown' => PG_TEXT]);
+    bts_expect(pg_page($site, $id)['slug'] === 'leaving-kowalskifirm-for-good', 'A draft\'s address follows its title');
+    bts_run($site, "bms_set_setting('primary_navigation_enabled', '1'); bts_out(true);");
+    $menu = bts_request($site, '/admin/navigation.php', $owner)['body'];
+    bts_request($site, '/admin/navigation.php', $owner, ['csrf_token' => bts_token($menu), 'nav_action' => 'add_custom', 'primary_navigation_enabled' => '1', 'custom_label' => 'Revised', 'custom_url' => '/pages/leaving-kowalskifirm-for-good/', 'custom_target' => '_self']);
+    // Text v0.8.11's editor kept on the server, under the Page's file.
+    bts_request($site, '/admin/autosave.php', $owner, ['csrf_token' => bts_token($menu), 'action' => 'save', 'key' => 'bonumark-autosave:/admin/page-edit.php:file:leaving-kowalskifirm-for-good.md', 'section' => 'drafts', 'markdown' => 'Kept by v0.8.11.']);
+    pg_restore($site, $owner, $id, 'Revised', 'current');
     $page = pg_page($site, $id);
-    bts_check_same([$page['title'], $page['slug'], $page['description']], ['Revised', 'revised-since', 'I am leaving Kowalskifirm in March.'], 'Restore Over Current gives the revision\'s title and Meta Description back, and keeps the address:');
+    $editor = bts_request($site, '/admin/page-edit.php?id=' . $id, $owner)['body'];
+    bts_check_same([$page['title'], $page['slug'], $page['description'], $page['front']['slug'] ?? ''], ['Revised', 'revised', 'First text.', 'revised'], 'Restore Over Current gives the revision\'s title and Meta Description back, and the address that title makes:');
+    bts_check(str_contains($editor, 'The menu still has') && str_contains($editor, '/pages/leaving-kowalskifirm-for-good/'), 'Admin says that the menu still has the old address');
+    $kept = json_decode(bts_request($site, '/admin/autosave.php?key=' . rawurlencode('bonumark-autosave:/admin/page-edit.php:post:' . $id), $owner)['body'], true);
+    bts_check_same($kept['autosave']['markdown'] ?? null, 'Kept by v0.8.11.', 'The editor goes on offering the text an earlier version kept of the Page:');
+    pg_move($site, $owner, $id, 'page-publish');
+    bts_check(pg_shown($site, $id, 'leaving-kowalskifirm') === [], 'Published, the title it had in between shows nowhere (' . (implode(', ', pg_shown($site, $id, 'leaving-kowalskifirm')) ?: 'nowhere') . ')');
+    // Its address is taken by now: the restored one gets a number.
+    $second = pg_new($site, $owner, ['page_title' => 'Revised']);
+    pg_save($site, $owner, $second, ['page_title' => 'Revised since']);
+    pg_restore($site, $owner, $second, 'Revised', 'current');
+    bts_check_same(pg_page($site, $second)['slug'], 'revised-2', 'While another Page has that address, it gets a number:');
+    pg_save($site, $owner, $second, ['page_title' => 'Renamed']);
+    bts_check_same(pg_page($site, $second)['slug'], 'renamed', 'It is still the site\'s at the next save:');
+    // Any other address stays.
+    foreach (['typed by the owner' => ['page_slug' => 'my-choice'], 'that ends in a year' => ['page_slug' => 'report-2027']] as $what => $own) {
+        $id = pg_new($site, $owner, ['page_title' => 'Budget']);
+        pg_save($site, $owner, $id, ['page_title' => 'Report'] + $own);
+        pg_restore($site, $owner, $id, 'Budget', 'current');
+        bts_check_same([pg_page($site, $id)['title'], pg_page($site, $id)['slug']], ['Budget', $own['page_slug']], 'An address ' . $what . ' stays:');
+    }
+    $id = pg_new($site, $owner, ['page_title' => 'Seen'], 'publish');
+    pg_save($site, $owner, $id, ['page_title' => 'Seen since']);
+    pg_restore($site, $owner, $id, 'Seen', 'current');
+    pg_save($site, $owner, $id, ['page_title' => 'Seen again', 'page_slug' => 'seen-again', 'confirm_slug_change' => '1']);
+    pg_restore($site, $owner, $id, 'Seen', 'current');
+    bts_check_same([pg_page($site, $id)['title'], pg_page($site, $id)['slug']], ['Seen', 'seen-again'], 'The address of a Page that is out stays:');
+    pg_save($site, $owner, $id, ['page_title' => 'Seen again']);
+    pg_move($site, $owner, $id, 'page-unpublish');
+    pg_restore($site, $owner, $id, 'Seen', 'current');
+    bts_check_same([pg_page($site, $id)['title'], pg_page($site, $id)['slug'], pg_page($site, $id)['status']], ['Seen', 'seen-again', 'draft'], 'So does that of one that was out and is back in Drafts:');
+});
+
+bts_section('An import stores what it was given', static function () use ($site, &$owner): void {
     $imported = bts_run($site, <<<'PHP'
         require_once __DIR__ . '/_bonumark_stream/app/pages.php';
         $fields = bms_page_prepare_metadata_fields(['title' => 'Imported', 'slug' => 'from-elsewhere', 'description' => 'As it came.'], 'Text.');

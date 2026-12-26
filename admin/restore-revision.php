@@ -40,6 +40,12 @@ try {
         $type = in_array($restoredStatus, ['published', 'scheduled'], true) ? $restoredStatus : 'draft';
         $what = $isPage ? ($type === 'published' ? 'published page' : 'draft page') : ($type === 'published' ? 'published stream post' : ($type === 'scheduled' ? 'scheduled stream post' : 'draft'));
         bms_flash('Revision restored over the current ' . $what . ': “' . $page['title'] . '”.', 'success');
+        // A Page that was never public can have another address now, as after a save.
+        $slugBefore = (string)($page['slug_before'] ?? $page['slug']);
+        $menuNote = $isPage && $slugBefore !== (string)$page['slug'] ? bms_navigation_page_change_note($slugBefore, $type, (string)$page['slug']) : '';
+        if ($menuNote !== '') {
+            bms_flash($menuNote, 'warning');
+        }
         bms_redirect(bms_restored_revision_editor_url($page, $type, $isPage));
     }
 
