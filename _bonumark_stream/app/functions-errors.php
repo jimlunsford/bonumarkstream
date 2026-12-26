@@ -429,6 +429,7 @@ function bms_finish_public_route(): bool
     }
     $plain = in_array($route['kind'], ['feed', 'sitemap', 'robots'], true);
     if (!headers_sent()) {
+        bms_put_back_notices();
         header_remove('Location');
         header_remove('Content-Length');
         // PHP names HTTP 500 in a status line of its own when an error stops
