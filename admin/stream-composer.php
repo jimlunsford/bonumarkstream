@@ -21,4 +21,11 @@ if (!$canEdit) {
 }
 
 $returnTo = bms_stream_safe_return_url((string)($_GET['return_to'] ?? bms_url_path()));
-echo bms_render_stream_composer($returnTo);
+$composer = bms_render_stream_composer($returnTo);
+// A composer asked for with renew=1 is read for its form token and request
+// key alone and shown to no one, so what it took waits for one that is shown
+// (renewComposer(), assets/stream-owner.js).
+if (bms_request_text($_GET, 'renew') === '1') {
+    bms_put_back_notices();
+}
+echo $composer;
