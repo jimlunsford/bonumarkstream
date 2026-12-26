@@ -349,6 +349,19 @@ bts_section('A restored Page\'s address follows its title while the Page was nev
     bts_check_same(pg_page($site, $second)['slug'], 'revised-2', 'While another Page has that address, it gets a number:');
     pg_save($site, $owner, $second, ['page_title' => 'Renamed']);
     bts_check_same(pg_page($site, $second)['slug'], 'renamed', 'It is still the site\'s at the next save:');
+    // The posts table keeps 190 letters of an address.
+    $long = trim(str_repeat('harborside ', 18));
+    foreach ([substr($long, 0, 189), trim(substr($long . ' ' . $long, 0, 250))] as $title) {
+        $id = pg_new($site, $owner, ['page_title' => 'Short', 'page_slug' => 'short-' . strlen($title)]);
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET slug = ?, markdown_path = ?, content_front_matter = JSON_SET(content_front_matter, "$.slug", ?) WHERE id = ?')->execute(['short', 'content/pages/drafts/short.md', 'short', $id]);
+        $holder = strlen($title) < 190 ? pg_new($site, $owner, ['page_title' => $title]) : 0;
+        pg_save($site, $owner, $id, ['body_markdown' => 'Next.']);
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'revisions` SET title = ?, content_front_matter = JSON_SET(content_front_matter, "$.title", ?) WHERE post_id = ?')->execute([$title, $title, $id]);
+        pg_restore($site, $owner, $id, $title, 'current');
+        $page = pg_page($site, $id);
+        bts_check($page['title'] === $title && strlen($page['slug']) <= 190 && str_starts_with($page['slug'], 'harborside-harborside-') && ($holder === 0 || $page['slug'] !== pg_page($site, $holder)['slug']), 'A title of ' . strlen($title) . ' letters is put back, and the address names its beginning, in ' . strlen($page['slug']) . ' letters');
+        bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'posts` WHERE id = ' . $id);
+    }
     // Any other address stays.
     foreach (['typed by the owner' => ['page_slug' => 'my-choice'], 'that ends in a year' => ['page_slug' => 'report-2027']] as $what => $own) {
         $id = pg_new($site, $owner, ['page_title' => 'Budget']);
@@ -446,6 +459,8 @@ bts_section('A Meta Description follows the text that Recovery puts back', stati
     bts_check_same(pg_made($site, $id), ['steps', '7. Kowalskifirm is over.'], 'Restored, its address and description');
     pg_save($site, $owner, $id, ['body_markdown' => 'Who we are.']);
     bts_check_same(pg_made($site, $id), ['steps', 'Who we are.'], 'With another text');
+    $made = bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/pages.php'; bts_out(bms_values_made_from_body(['post_type' => 'page', 'body' => 'First text.', 'description' => 'First text.'], '![](/media/2026/01/photo.jpg)'));");
+    bts_check_same($made, ['description' => ''], 'A text of a photo alone leaves no description of the one before:');
 });
 
 bts_section('An import stores what it was given', static function () use ($site, &$owner): void {

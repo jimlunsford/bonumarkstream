@@ -817,7 +817,10 @@ function bms_page_slug_made_again(array $stored, string $title): string
     if ($now === bms_page_slugs_from_title((string)($stored['title'] ?? ''))[$maker] || bms_post_was_public($stored)) {
         return '';
     }
-    return bms_page_unique_slug($now, (string)($stored['slug'] ?? ''));
+    $slug = bms_page_unique_slug($now, (string)($stored['slug'] ?? ''));
+    // The posts table keeps 190 letters of an address: a very long title gives
+    // its beginning, with room for a number.
+    return strlen($slug) > 190 ? bms_page_unique_slug(rtrim(substr($now, 0, 180), '-'), (string)($stored['slug'] ?? '')) : $slug;
 }
 
 /** What a save makes for a Page's blank Meta Description from its text $body, as the Page then stores it. */
@@ -868,8 +871,8 @@ function bms_page_description_is_made(array $page): bool
 function bms_values_made_from_body(array $page, string $body): array
 {
     if ((string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page') {
-        $made = bms_page_description_is_made($page) ? bms_page_made_description($body) : '';
-        return $made !== '' && $made !== trim((string)$page['description']) ? ['description' => $made] : [];
+        $made = bms_page_made_description($body);
+        return bms_page_description_is_made($page) && $made !== trim((string)$page['description']) ? ['description' => $made] : [];
     }
     $values = bms_stream_values_made_again($page, $page, $body);
     $slug = bms_stream_slug_made_again($page, array_replace($page, $values), $body);
