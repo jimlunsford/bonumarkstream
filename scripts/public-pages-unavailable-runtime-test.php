@@ -644,6 +644,10 @@ bts_section('A notice waits for a page that can be shown', static function () us
     $id = (int)bts_row($site, 'posts', "slug = 'harbor-3'")['id'];
     bts_request($site, '/admin/pin.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/content.php', $owner)['body']), 'post_id' => (string)$id, 'action' => 'pin', 'return_to' => '/stream/harbor-3/']);
     $waits('because the likes can\'t be read', '/stream/harbor-3/', 'inned', static fn(callable $open) => pu_without($site, 'stream_likes', $open));
+    // The sections below compare the site's pages with what they were.
+    $prefix = bts_site($site)['prefix'];
+    bts_pdo()->exec("UPDATE `{$prefix}posts` SET is_pinned = 0, pinned_at = NULL WHERE id = {$id}");
+    bts_pdo()->exec("DELETE FROM `{$prefix}posts` WHERE content_body LIKE '%Post _ of the harbor.%'");
 });
 
 bts_section('The account page and the Profile export, with each table away in turn', static function () use ($site, $errorLog): void {
