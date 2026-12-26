@@ -8,6 +8,9 @@
  *   Drafts or Trash, scheduled or deleted since, it says "Stream Post", and
  *   nothing of the post is in the page: not its title, old or new, its text
  *   or its address. The comment stays.
+ * - Featured work on a Profile, and the list of posts the Profile form
+ *   offers, name a post by the title its own page has, never its Internal
+ *   title. A Page keeps its title, and an item the title the member typed.
  *
  * BMS_MEMBER_NAMES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -118,6 +121,46 @@ bts_section('My comments names only published posts', static function () use ($s
     mn_act($site, $owner, 'publish.php', ['post_id' => (string)$id, 'type' => 'draft']);
     $entry = mn_mine($site, $reader)[count($ways) - 1] ?? ['', ''];
     bts_check(str_starts_with($entry[0], 'I was fired by Kowalskifirm today A comment, number 1.') && $entry[1] !== '', 'Published again, the post is named and linked as it reads now (' . implode(', ', $entry) . ')');
+});
+
+bts_section('Featured work never shows an Internal title', static function () use ($site, &$owner, &$reader): void {
+    $posts = [
+        'its text gives' => ['spring-notes', 'Notes on spring', mn_compose($site, $owner, ['stream_body' => 'Notes on spring.', 'stream_title' => 'For Kowalskifirm only', 'stream_slug' => 'spring-notes'])],
+        'the owner typed for search' => ['summer-notes', 'Summer, "typed" & kept', mn_compose($site, $owner, ['stream_body' => 'Notes on summer.', 'stream_title' => 'Also Kowalskifirm', 'stream_seo_title' => 'Summer, "typed" & kept', 'stream_slug' => 'summer-notes'])],
+        'an earlier version left blank' => ['autumn-notes', 'Notes on autumn', mn_compose($site, $owner, ['stream_body' => 'Notes on autumn.', 'stream_title' => 'Kowalskifirm again', 'stream_slug' => 'autumn-notes'])],
+    ];
+    $front = (array)json_decode((string)bts_row($site, 'posts', 'id = ?', [$posts['an earlier version left blank'][2]])['content_front_matter'], true);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET content_front_matter = ? WHERE id = ?')->execute([json_encode(['seo_title' => ''] + $front), $posts['an earlier version left blank'][2]]);
+    $form = bts_form_fields(bts_request($site, '/admin/page-new.php', $owner)['body'], 'name="page_title"');
+    bts_request($site, '/admin/page-new.php', $owner, array_merge($form, ['page_title' => 'About the harbor', 'body_markdown' => 'It has a lighthouse.', 'stream_submit_action' => 'publish']));
+
+    $edit = bts_request($site, '/account/?section=profile', $reader)['body'];
+    preg_match_all('/<option value="([^"]*)" label="([^"]*)"/', $edit, $listed);
+    $listed = array_combine(array_map('html_entity_decode', $listed[1]), array_map(static fn(string $label): string => html_entity_decode($label, ENT_QUOTES, 'UTF-8'), $listed[2]));
+    foreach ($posts as $where => [$slug, $title]) {
+        bts_check_same($listed[$slug] ?? null, $title, 'The Profile form names a post by the title ' . $where . ':');
+    }
+    bts_check_same($listed['about-the-harbor'] ?? null, 'About the harbor', 'And a Page by its title:');
+    bts_check(!str_contains($edit, 'For Kowalskifirm') && !str_contains($edit, 'Also Kowalskifirm') && !str_contains($edit, 'Kowalskifirm again'), 'No Internal title is in the form');
+
+    $fields = bts_form_fields($edit, 'name="featured_items[type][]"');
+    $fields = array_filter($fields, static fn(string $name): bool => !str_starts_with($name, 'featured_items'), ARRAY_FILTER_USE_KEY);
+    $featured = ['type' => ['stream', 'stream', 'stream', 'page'], 'target' => ['spring-notes', 'summer-notes', 'autumn-notes', 'about-the-harbor'], 'title' => ['', '', '', ''], 'description' => ['', '', '', '']];
+    $visitor = [];
+    $shown = static function () use ($site, &$visitor): string {
+        return html_entity_decode(bts_request($site, '/profile/reader/', $visitor)['body'], ENT_QUOTES, 'UTF-8');
+    };
+    bts_request($site, '/account.php?section=profile', $reader, $fields + ['featured_items' => $featured]);
+    $stored = json_decode((string)(bts_row($site, 'user_profiles', 'user_id = (SELECT id FROM `' . bts_site($site)['prefix'] . "users` WHERE username = 'reader')", [], 'user_id ASC')['featured_items_json'] ?? ''), true);
+    bts_check_same(array_column((array)$stored, 'title'), ['', '', '', ''], 'The form stores no title from its list:');
+    $profile = $shown();
+    foreach ($posts as $where => [$slug, $title]) {
+        bts_check(str_contains($profile, $title) && str_contains($profile, '/stream/' . $slug . '/'), 'The public Profile names a featured post by the title ' . $where);
+    }
+    bts_check(str_contains($profile, 'About the harbor') && stripos($profile, 'kowalskifirm') === false, 'It names a Page by its title, and holds no Internal title');
+    $featured['title'][0] = 'My favorite';
+    bts_request($site, '/account.php?section=profile', $reader, $fields + ['featured_items' => $featured]);
+    bts_check(str_contains($shown(), 'My favorite') && !str_contains($shown(), 'Notes on spring'), 'A title the member typed is shown as typed');
 });
 
 bts_finish('Member post names HTTP regression test');

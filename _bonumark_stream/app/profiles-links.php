@@ -201,6 +201,11 @@ function bms_profile_featured_form_rows(array $identity, int $rowCount = 4): arr
     return $rows;
 }
 
+/**
+ * The published posts and Pages the Profile form offers for Featured work,
+ * each by its address, with the title its own page has. The form stores the
+ * address alone: an item's title is what the member types.
+ */
 function bms_profile_featured_content_options(int $limit = 250): array
 {
     $options = ['stream' => [], 'page' => []];
@@ -209,15 +214,16 @@ function bms_profile_featured_content_options(int $limit = 250): array
     }
     $limit = max(1, min(500, $limit));
     try {
-        $stmt = bms_db()->query("SELECT title, slug, post_type FROM " . bms_table('posts') . " WHERE status = 'published' AND post_type IN ('stream', 'page') ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT " . $limit);
+        $stmt = bms_db()->query("SELECT title, slug, post_type, published_at, created_at, scheduled_at, status, content_front_matter, LEFT(content_body, 4000) AS content_body FROM " . bms_table('posts') . " WHERE status = 'published' AND post_type IN ('stream', 'page') ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT " . $limit);
         foreach (($stmt->fetchAll() ?: []) as $row) {
             if (!is_array($row)) {
                 continue;
             }
             $type = (string)($row['post_type'] ?? '') === 'page' ? 'page' : 'stream';
             $slug = bms_slugify((string)($row['slug'] ?? ''));
-            $title = trim((string)($row['title'] ?? ''));
-            $options[$type][] = ['slug' => $slug, 'title' => $title !== '' ? $title : ($type === 'page' ? 'Untitled Page' : 'Stream Post')];
+            // The start of a post's text is all its title can come from.
+            $title = $type === 'page' ? trim((string)($row['title'] ?? '')) : bms_stream_public_title(bms_database_row_to_content_page($row));
+            $options[$type][] = ['slug' => $slug, 'title' => $title !== '' ? $title : 'Untitled Page'];
         }
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_profile_featured_content_options', $e);
@@ -256,10 +262,7 @@ function bms_profile_resolved_featured_items(array $items): array
                 continue;
             }
             if ($title === '') {
-                $title = trim((string)($content['title'] ?? ''));
-            }
-            if ($title === '') {
-                $title = $type === 'page' ? 'Page' : 'Stream Post';
+                $title = $type === 'page' ? trim((string)($content['title'] ?? '')) ?: 'Page' : bms_stream_public_title($content);
             }
             $url = $type === 'page'
                 ? bms_page_url_for_page($content)
