@@ -403,25 +403,14 @@ function bms_place_from_page(array $page): ?array
     ];
 }
 
-function bms_place_existing_front_matter_for_slug(string $slug): array
+/**
+ * The place of the Stream Post the form being sent holds. $stored is the post
+ * it edits, as it is stored: a place that is no longer in Local Places stays
+ * on the post that has it. A new post has none.
+ */
+function bms_place_request_fields(?array $stored = null): array
 {
-    $slug = bms_slugify($slug);
-    foreach (['published', 'scheduled', 'draft'] as $status) {
-        try {
-            $page = bms_find_database_content_by_slug_status($slug, $status, 'stream');
-            if ($page && is_array($page['front_matter'] ?? null)) {
-                return $page['front_matter'];
-            }
-        } catch (Throwable $e) {
-            bms_log_lookup_failure('bms_place_existing_front_matter_for_slug', $e);
-            return [];
-        }
-    }
-    return [];
-}
-
-function bms_place_request_fields(string $currentSlug = ''): array
-{
+    $existing = is_array($stored['front_matter'] ?? null) ? $stored['front_matter'] : [];
     $keys = ['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'];
     if (array_key_exists('location_control_present', $_POST)) {
         $placeId = max(0, (int)($_POST['location_place_id'] ?? 0));
@@ -432,7 +421,6 @@ function bms_place_request_fields(string $currentSlug = ''): array
         if ($place !== null) {
             return bms_place_snapshot_fields($place, (string)($_POST['location_display_mode'] ?? ''));
         }
-        $existing = bms_place_existing_front_matter_for_slug($currentSlug);
         if ((int)($existing['location_place_id'] ?? 0) === $placeId) {
             $fields = [];
             foreach ($keys as $key) {
@@ -447,7 +435,6 @@ function bms_place_request_fields(string $currentSlug = ''): array
         return [];
     }
 
-    $existing = bms_place_existing_front_matter_for_slug($currentSlug);
     $fields = [];
     foreach ($keys as $key) {
         $value = trim((string)($existing[$key] ?? ''));

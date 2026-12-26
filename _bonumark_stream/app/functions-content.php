@@ -320,27 +320,11 @@ function bms_as_made_from_request(string $name): array
     return is_array($asMade) ? array_filter($asMade, 'is_string') : [];
 }
 
-function bms_existing_stream_front_matter_for_slug(string $slug): array
-{
-    $slug = bms_slugify($slug);
-    if (!function_exists('bms_find_database_content_by_slug_status')) {
-        return [];
-    }
-    foreach (['published', 'scheduled', 'draft'] as $status) {
-        try {
-            $page = bms_find_database_content_by_slug_status($slug, $status, 'stream');
-            if ($page && is_array($page['front_matter'] ?? null)) {
-                return $page['front_matter'];
-            }
-        } catch (Throwable $e) {
-            bms_log_lookup_failure('bms_existing_stream_front_matter_for_slug', $e);
-            return [];
-        }
-    }
-    return [];
-}
-
-function bms_stream_link_preview_request_fields(string $currentSlug = ''): array
+/**
+ * The link card of the Stream Post the form being sent holds. $stored is the
+ * post it edits, as it is stored, whose card stays; a new post has none.
+ */
+function bms_stream_link_preview_request_fields(?array $stored = null): array
 {
     $keys = ['link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name'];
     if (array_key_exists('link_preview_enabled', $_POST)) {
@@ -354,7 +338,7 @@ function bms_stream_link_preview_request_fields(string $currentSlug = ''): array
         return trim((string)$fields['link_preview_url']) !== '' ? $fields : [];
     }
 
-    $existing = bms_existing_stream_front_matter_for_slug($currentSlug);
+    $existing = is_array($stored['front_matter'] ?? null) ? $stored['front_matter'] : [];
     $fields = [];
     foreach ($keys as $key) {
         $fields[$key] = trim((string)($existing[$key] ?? ''));
@@ -388,9 +372,9 @@ function bms_build_markdown_from_request(string $forcedStatus = 'draft', string 
         'seo_title' => (string)($_POST['stream_seo_title'] ?? ''),
         'robots' => (string)($_POST['stream_robots'] ?? ''),
     ];
-    $fields = array_merge($fields, bms_stream_link_preview_request_fields($currentSlug));
+    $fields = array_merge($fields, bms_stream_link_preview_request_fields($stored));
     if (function_exists('bms_place_request_fields')) {
-        $fields = array_merge($fields, bms_place_request_fields($currentSlug));
+        $fields = array_merge($fields, bms_place_request_fields($stored));
     }
     $fields = $stored !== null
         ? bms_stream_prepare_saved_post_fields($fields, $body, $stored, bms_as_made_from_request('stream_as_made'))
