@@ -70,7 +70,7 @@ The installer saves the host and name in `_bonumark_stream/config.php` exactly a
 - **When PHP can't read the file,** as after a missing quote or comma, or without its first line, or when it names no database, every address says that it can't be shown. Admin and the installer name the file: `_bonumark_stream/config.php can't be read`. So do the command-line scripts, which exit with a failure. Nothing is changed, and the site is back once the file is right.
 - **When PHP only warns,** or there is text outside the PHP code, the site goes on with what the file gives, and leaves that text out.
 
-Either way the PHP error log names the file and what is wrong with it, with the line where PHP gives one, and never repeats a value from it. A file that `config.php` loads is treated the same.
+Either way the PHP error log names the file and what is wrong with it, with the line where PHP gives one, and never repeats a value from it. A file that `config.php` loads is treated the same; for text in it outside PHP code, the log names `config.php`.
 
 ## Setup key
 

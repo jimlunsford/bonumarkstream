@@ -533,6 +533,81 @@ function pf_check_screens(string $site, string $log): void
     }
 }
 
+/**
+ * A config.php that does more than give its settings, and means to: it
+ * answers the request itself, or opens an output buffer. The site leaves it
+ * to that.
+ */
+function pf_check_own_answers(string $site, string $log, bool $compressed): void
+{
+    $stored = (string)file_get_contents(bts_site($site)['root'] . '/_bonumark_stream/config.php');
+    $with = static fn(string $code): string => "<?php\n" . $code . "\n" . substr($stored, strlen("<?php\n"));
+    $paths = ['/', '/feed.xml', '/admin/login.php', '/install.php', '/manifest.php', '/api/v1/status', '/analytics.php'];
+    $paths = array_combine($paths, $paths);
+    $wrong = static fn(array $answers, callable $right): array => array_map(static fn(array $answer): string => 'HTTP ' . $answer['status'] . ' ' . substr($answer['body'], 0, 80), array_filter($answers, static fn(array $answer): bool => !$right($answer)));
+    $redirect = "header('Location: https://stream.example' . \$_SERVER['REQUEST_URI'], true, 301); exit;";
+    $close = "http_response_code(503); echo '<p>Closed '; exit('for an hour.</p>');";
+    $before = pf_size($log);
+    pf_with_config($site, $with($redirect), null, static function () use ($site, $paths, $wrong): void {
+        pf_report($wrong(pf_open($site, $paths), static fn(array $answer): bool => $answer['status'] === 301 && str_starts_with($answer['location'], 'https://stream.example/') && $answer['body'] === ''), 'With a redirect to HTTPS in config.php, each of ' . count($paths) . ' addresses leads there');
+    });
+    pf_with_config($site, $with($close), null, static function () use ($site, $paths, $wrong): void {
+        pf_report($wrong(pf_open($site, $paths), static fn(array $answer): bool => $answer['status'] === 503 && $answer['body'] === '<p>Closed for an hour.</p>'), 'With an answer of its own in config.php, each gives it');
+    });
+    unset($paths['/analytics.php']);
+    $normal = pf_open($site, $paths);
+    if (!$compressed) {
+        pf_with_config($site, $with("ob_start('ob_gzhandler');"), null, static function () use ($site, $paths, $normal): void {
+            $answers = pf_open($site, array_map(static fn(string $path): array => [$path, [], null, ['Accept-Encoding: gzip']], $paths));
+            $wrong = [];
+            foreach ($answers as $path => $answer) {
+                $body = strtolower(bts_header($answer, 'Content-Encoding')) === 'gzip' ? (string)@gzdecode($answer['body']) : 'not compressed';
+                if ($answer['status'] !== $normal[$path]['status'] || strlen($body) !== strlen($normal[$path]['body'])) {
+                    $wrong[$path] = 'HTTP ' . $answer['status'] . ' ' . substr($body, 0, 80);
+                }
+            }
+            pf_report($wrong, 'With a buffer that compresses in config.php, each of ' . count($paths) . ' addresses answers as before, compressed');
+        });
+    }
+    pf_with_config($site, $with('ob_start(null, 0, 0);'), null, static function () use ($site, $paths, $normal): void {
+        $wrong = [];
+        foreach (pf_open($site, $paths) as $path => $answer) {
+            if ($answer['status'] !== $normal[$path]['status'] || strlen($answer['body']) !== strlen($normal[$path]['body'])) {
+                $wrong[$path] = 'HTTP ' . $answer['status'] . ' ' . substr($answer['body'], 0, 80);
+            }
+        }
+        pf_report($wrong, 'With a buffer there that can\'t be ended, each answers as before');
+    });
+    $logged = pf_log($log, $before);
+    bts_check($logged === '', 'Nothing is logged' . ($logged === '' ? '' : ' (' . strlen($logged) . ' bytes: ' . substr($logged, 0, 300) . ')'));
+
+    // Text outside PHP code is left out of each of these too: above the
+    // first line, and in a file that is loaded first.
+    $part = "return ['Tr0ubKowalski77'];\n";
+    $loads = "require __DIR__ . '/private-part.php'; ";
+    foreach (['a redirect' => $redirect, 'an answer of its own' => $close] as $name => $code) {
+        foreach (['a line above the first' => ["Tr0ubKowalski77\n" . $with($code), null], 'text in a file it loads' => [$with($loads . $code), $part]] + ($name === 'a redirect' ? ['that in a buffer it opens' => [$with('ob_start(); ' . $loads . $code), $part]] : []) as $slip => [$text, $file]) {
+            $before = pf_size($log);
+            pf_with_config($site, $text, $file, static function () use ($site, $paths, $wrong, $name, $slip): void {
+                $right = $name === 'a redirect' ? [301, ''] : [503, '<p>Closed for an hour.</p>'];
+                pf_report($wrong(pf_open($site, $paths), static fn(array $answer): bool => [$answer['status'], $answer['body']] === $right), 'With ' . $name . ' and ' . $slip . ', each gives that answer alone');
+            });
+            if ($slip === 'that in a buffer it opens') {
+                continue;
+            }
+            $lines = pf_entries(pf_log($log, $before));
+            bts_check(count($lines) === count($paths) && count(preg_grep('/: Text outside PHP code was left out in \S+\/config\.php$/', $lines)) === count($lines), 'The error log says so once for each request (' . count($lines) . ' of ' . count($paths) . (count($lines) === count($paths) ? '' : ': ' . substr(implode(' / ', $lines), 0, 300)) . ')');
+        }
+    }
+    // In a buffer the file opens, or in one of two.
+    foreach (['one buffer' => "ob_start(); echo 'Tr0ubKowalski77';", 'the lower of two buffers' => "ob_start(); echo 'Tr0ubKowalski77'; ob_start();"] as $name => $code) {
+        pf_with_config($site, $with($code), null, static function () use ($site, $paths, $normal, $name): void {
+            $answers = pf_open($site, $paths);
+            pf_report(array_filter(array_map(static fn(string $path): string => $answers[$path]['status'] === $normal[$path]['status'] && strlen($answers[$path]['body']) === strlen($normal[$path]['body']) ? '' : substr($answers[$path]['body'], 0, 80), $paths)), 'With text in ' . $name . ' it opens, each answers as before');
+        });
+    }
+}
+
 /** Where PHP compresses its answers itself, a failure's says that it is compressed. */
 function pf_check_compressed(string $site): void
 {
@@ -626,6 +701,7 @@ foreach ($modes as $mode => $pool) {
                 pf_check_slips($site, $log, $addresses);
                 pf_check_database($site, $log, $addresses);
                 pf_check_screens($site, $log);
+                pf_check_own_answers($site, $log, in_array('php_admin_flag[zlib.output_compression] = on', $pool, true));
                 pf_check_activitypub_tables($site, $addresses);
                 pf_check_full_disk($site, $log);
                 if (in_array('php_admin_flag[zlib.output_compression] = on', $pool, true)) {
@@ -731,8 +807,11 @@ bts_section('The command-line scripts, on a site whose config.php can\'t be read
     $zip = bts_temp_file('release', '.zip');
     file_put_contents($zip, 'not a release');
     $commands = ['run-scheduled-tasks.php' => [], 'run-migrations.php' => ['--check'], 'deployment-check.php' => [], 'deploy-update.php' => ['--check', '--allow-root', $zip]];
-    foreach (['no arrow before the password', 'a comma too many', 'a $x[ in the salt', 'no text at all', 'no <?php', 'an exit'] as $slip) {
-        pf_with_config($site, pf_slips($site)[$slip][0], null, static function () use ($root, $commands, $slip): void {
+    $slips = pf_slips($site);
+    // There is no answer to give on the command line.
+    $slips['a redirect'] = ["Tr0ubKowalski77\n<?php\nheader('Location: https://stream.example/', true, 301); echo 'Kowalski77'; exit;\n", null];
+    foreach (['no arrow before the password', 'a comma too many', 'a $x[ in the salt', 'no text at all', 'no <?php', 'an exit', 'a redirect'] as $slip) {
+        pf_with_config($site, $slips[$slip][0], null, static function () use ($root, $commands, $slip): void {
             foreach ($commands as $script => $arguments) {
                 $log = bts_temp_file('command', '.log');
                 $result = bts_capture(array_merge([PHP_BINARY, '-d', 'display_errors=1', '-d', 'log_errors=1', '-d', 'error_log=' . $log, '-d', 'zend.exception_ignore_args=0', $root . '/scripts/' . $script], $arguments), null, 60, null, $root);

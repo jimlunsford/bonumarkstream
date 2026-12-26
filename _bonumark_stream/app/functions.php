@@ -212,12 +212,14 @@ final class BmsConfigUnreadable extends RuntimeException
 /**
  * What this request knows of config.php: 'config', once it has loaded;
  * 'failure', when it can't be read; 'loading', while PHP runs it; 'stopped',
- * the failure that ended the request there; and 'noted', the places in it
- * whose warnings are logged.
+ * the failure that ended the request there; 'status' and 'level', the
+ * answer's HTTP status and the output buffers before it; 'printed', whether the file printed something that was
+ * left out; 'answer', what it printed as an answer of its own; and 'noted',
+ * the places in it whose warnings are logged.
  */
 function &bms_config_state(): array
 {
-    static $state = ['config' => null, 'failure' => null, 'loading' => false, 'stopped' => null, 'noted' => []];
+    static $state = ['config' => null, 'failure' => null, 'loading' => false, 'stopped' => null, 'status' => null, 'level' => 0, 'printed' => false, 'answer' => '', 'noted' => []];
     return $state;
 }
 
@@ -274,7 +276,9 @@ function bms_config(bool $reload = false): array
  * page or the error log, so no value in it is repeated there. A warning, a
  * notice or a deprecation is logged by its kind and its place, and loading
  * goes on. Neither does what the file prints, which is all of it when its
- * first line, <?php, is missing.
+ * first line, <?php, is missing (bms_hold_config_output()). An output buffer
+ * the file opens stays, such as one that compresses the page, unless there
+ * is something in it.
  */
 function bms_load_config_file(): array
 {
@@ -309,10 +313,12 @@ function bms_load_config_file(): array
     });
     error_reporting($quiet);
     error_clear_last();
-    $level = ob_get_level();
-    $printed = '';
-    ob_start(static fn(string $text): string => '');
+    $state['level'] = $level = ob_get_level();
+    $state['status'] = http_response_code();
+    $state['printed'] = false;
+    $state['answer'] = '';
     $state['loading'] = true;
+    ob_start('bms_hold_config_output', 1);
     try {
         if (!is_readable($path)) {
             throw new BmsConfigUnreadable('PHP may not open the file', $path, 0);
@@ -327,10 +333,17 @@ function bms_load_config_file(): array
         throw new BmsConfigUnreadable('PHP stopped at an error (' . get_class($e) . ')', $inside ? $e->getFile() : $path, $inside ? $e->getLine() : 0);
     } finally {
         $state['loading'] = false;
-        while (ob_get_level() > $level) {
-            $printed = ob_get_contents() . $printed;
-            if (!ob_end_clean()) {
-                break;
+        // The file didn't end the request, so none of it was an answer.
+        $state['printed'] = $state['printed'] || bms_is_text($state['answer']);
+        $state['answer'] = '';
+        $open = array_slice(ob_get_status(true), $level);
+        $held = array_sum(array_column($open, 'buffer_used')) > 0;
+        if ($held || ($open !== [] && end($open)['name'] === 'bms_hold_config_output')) {
+            while (ob_get_level() > $level) {
+                $state['printed'] = $state['printed'] || bms_is_text((string)ob_get_contents());
+                if (!@ob_end_clean()) {
+                    break;
+                }
             }
         }
         restore_error_handler();
@@ -346,11 +359,45 @@ function bms_load_config_file(): array
     if (is_file(bms_installed_lock_path()) && (!is_array($database) || empty($database['host']) || empty($database['name']) || empty($database['user']))) {
         throw new BmsConfigUnreadable(is_array($loaded) ? 'The file names no database' : 'The file gave no settings', $path, 1);
     }
-    // A blank line, or the mark some editors begin a file with, is no text.
-    if (trim($printed, "\xEF\xBB\xBF \t\r\n") !== '') {
+    if ($state['printed']) {
         bms_log_config_note('Text outside PHP code was left out', $path, 0);
     }
     return is_array($loaded) ? $loaded : [];
+}
+
+/**
+ * The output buffer config.php runs in. What the file prints is dropped as
+ * it comes, but for what follows an HTTP status the file has set: that goes
+ * out if the file then ends the request (bms_config_stopped_request()).
+ * Below a buffer the file opened, this one stays, and passes on what comes
+ * later.
+ */
+function bms_hold_config_output(string $text): string
+{
+    $state = &bms_config_state();
+    if (!$state['loading']) {
+        $text = $state['answer'] . $text;
+        $state['answer'] = '';
+        return $text;
+    }
+    if (bms_config_answers()) {
+        $state['answer'] .= $text;
+    } elseif (bms_is_text($text)) {
+        $state['printed'] = true;
+    }
+    return '';
+}
+
+/** Whether config.php, as it loads, has set the answer's HTTP status, as a redirect to HTTPS does. There is none on the command line. */
+function bms_config_answers(): bool
+{
+    return PHP_SAPI !== 'cli' && http_response_code() !== bms_config_state()['status'];
+}
+
+/** Whether $printed is more than a blank line, or the mark some editors begin a file with. It makes no copy of what may be a whole file. */
+function bms_is_text(string $printed): bool
+{
+    return strspn($printed, "\xEF\xBB\xBF \t\r\n") < strlen($printed);
 }
 
 /**
@@ -358,15 +405,28 @@ function bms_load_config_file(): array
  * PHP stops at and nothing can catch, such as a comma too many, or at an
  * exit in the file. What answers for the request as it ends asks this first:
  * from then on bms_config() throws the failure, and the file is not loaded
- * again.
+ * again. A file that set the answer's HTTP status before its exit has
+ * answered itself, as with a redirect to HTTPS: that is no failure.
  */
 function bms_config_stopped_request(): ?BmsConfigUnreadable
 {
     $state = &bms_config_state();
     if ($state['loading']) {
         $last = error_get_last();
+        $error = is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0;
         $state['loading'] = false;
-        $state['stopped'] = $state['failure'] = is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0
+        if (!$error && bms_config_answers()) {
+            // A redirect needs no text.
+            while (preg_grep('/^Location:/i', headers_list()) !== [] && ob_get_level() > $state['level'] && @ob_end_clean()) {
+                $state['answer'] = '';
+            }
+            if ($state['printed']) {
+                bms_log_config_note('Text outside PHP code was left out', bms_config_path(), 0);
+            }
+            return null;
+        }
+        $state['answer'] = '';
+        $state['stopped'] = $state['failure'] = $error
             ? new BmsConfigUnreadable('PHP stopped at an error (' . bms_php_error_name($last['type']) . ')', $last['file'], $last['line'])
             : new BmsConfigUnreadable('The file ended the request', bms_config_path(), 0);
         bms_log_sanitized_exception('config.php', $state['stopped'], 'configuration can\'t be read');

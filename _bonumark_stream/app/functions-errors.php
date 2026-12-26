@@ -251,8 +251,8 @@ function bms_answer_public_route(string $kind, callable $route): void
         }
         $held = $installed && $kind !== 'account';
         if (!$held) {
-            while (ob_get_level() > $level) {
-                ob_end_flush();
+            while (ob_get_level() > $level && @ob_end_flush()) {
+                // Until one that can't be ended.
             }
         }
         // Only a page asked for on its own stands or falls with each lookup.
@@ -410,13 +410,13 @@ function bms_finish_public_route(): bool
     $last = error_get_last();
     $stopped = $failure === null && is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0;
     if ($failure === null && !$stopped) {
-        while (ob_get_level() > $route['level']) {
-            ob_end_flush();
+        while (ob_get_level() > $route['level'] && @ob_end_flush()) {
+            // Until one that can't be ended, which PHP sends as it ends.
         }
         return true;
     }
-    while (ob_get_level() > $route['level']) {
-        ob_end_clean();
+    while (ob_get_level() > $route['level'] && @ob_end_clean()) {
+        // Until one that can't be ended.
     }
     if ($stopped && (error_reporting() & $last['type']) === 0) {
         $failure = new ErrorException($last['message'], 0, $last['type'], $last['file'], $last['line']);
