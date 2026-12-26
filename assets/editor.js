@@ -4170,7 +4170,11 @@
     const initialSlug = slugInput ? String(slugInput.value || '').trim() : '';
     const originalSlug = slugInput ? slugifyValue(slugInput.getAttribute('data-original-slug') || initialSlug) : '';
     const isPublished = slugInput && slugInput.getAttribute('data-is-published') === '1';
-    let userEditedSlug = slugInput ? !pageSlugNeedsGeneration(initialSlug) : false;
+    // The Slug of a draft that was never public follows its title while it is
+    // still what the site made of it (bms_page_as_made_inputs()).
+    const followsTitle = !!document.querySelector('input[name="page_as_made[slug]"]');
+    const initialTitleSlug = titleInput ? slugifyValue(titleInput.value) : '';
+    let userEditedSlug = slugInput ? !followsTitle && !pageSlugNeedsGeneration(initialSlug) : false;
 
     function currentCleanSlug() {
       if (!slugInput) { return ''; }
@@ -4211,7 +4215,8 @@
     if (titleInput) {
       titleInput.addEventListener('input', function () {
         if (slugInput && !userEditedSlug) {
-          slugInput.value = slugifyValue(titleInput.value);
+          const made = slugifyValue(titleInput.value);
+          slugInput.value = followsTitle && made === initialTitleSlug ? initialSlug : made;
         }
         updateSlugPreview();
         updateSeoPreview();

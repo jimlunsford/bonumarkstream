@@ -220,7 +220,7 @@ function bms_stream_url_fields(array $page, string $section = 'drafts'): void
     // An address that is public, or was, stays when its post stops showing
     // the place it names. The card with that note opens with the editor,
     // whatever this browser remembers of it (assets/editor.js).
-    $hiddenPlace = $hasSavedSlug && bms_stream_post_was_public($page) ? bms_place_hidden_in_address($page) : '';
+    $hiddenPlace = $hasSavedSlug && bms_post_was_public($page) ? bms_place_hidden_in_address($page) : '';
     ?>
     <section class="side-card permalink-card editor-secondary-card" data-editor-card="post-url" data-editor-default-collapsed="1"<?= $hiddenPlace !== '' ? ' data-editor-card-note' : '' ?> aria-label="Post URL">
       <h3>Post URL</h3>
@@ -838,7 +838,7 @@ function bms_page_url_fields(array $page, string $section = 'pages/drafts'): voi
       </div>
       <label for="page_slug">Slug</label>
       <input type="text" id="page_slug" name="page_slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" maxlength="190" placeholder="about" data-page-slug-input data-original-slug="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" data-is-published="<?= $published ? '1' : '0' ?>">
-      <p class="field-help">Leave blank to generate the slug from the page title.</p>
+      <p class="field-help">Leave blank to generate the slug from the page title.<?= $hasSavedSlug && bms_page_slug_follows_title($page) ? ' This one follows the title until the Page is published. Type your own to keep it.' : '' ?></p>
       <label for="page_final_url"><?= htmlspecialchars($urlLabel, ENT_QUOTES, 'UTF-8') ?></label>
       <div class="permalink-copy-row">
         <input class="readonly-field permalink-final-url" type="text" id="page_final_url" readonly value="<?= htmlspecialchars($absoluteUrl, ENT_QUOTES, 'UTF-8') ?>" data-page-final-url-input data-page-final-url-base="<?= htmlspecialchars($absoluteBase, ENT_QUOTES, 'UTF-8') ?>">

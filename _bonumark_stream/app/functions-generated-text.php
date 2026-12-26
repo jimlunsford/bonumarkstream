@@ -485,7 +485,7 @@ function bms_stream_slug_is_made_of(string $slug, string $base, ?int $titledPost
  * The address of the Stream Post $stored made again from $fields and $body,
  * what is being saved, or '' when it stays: when it is not one the site
  * made, when what it was made from has not changed, and when the post was
- * ever public (bms_stream_post_was_public()). An address made from the text
+ * ever public (bms_post_was_public()). An address made from the text
  * follows the text, and one made from the title follows the title.
  */
 function bms_stream_slug_made_again(array $stored, array $fields, string $body): string
@@ -505,7 +505,7 @@ function bms_stream_slug_made_again(array $stored, array $fields, string $body):
     $same = $from === 'title'
         ? $base($now, $title) === $base($before, trim((string)($stored['title'] ?? '')))
         : $from === 'text' && $base($now, '') === $base($before, '');
-    if ($same || bms_stream_post_was_public($stored)) {
+    if ($same || bms_post_was_public($stored)) {
         return '';
     }
     $titleMade = $from !== 'title' || $title === bms_stream_made_value('title', $now['texts'][0], $now['dates'][0], $now['media']);
@@ -645,18 +645,78 @@ function bms_page_generated_seo_title(string $title): string
     return bms_stream_limit_text(bms_seo_strip_site_title($pageTitle), 70, '…');
 }
 
-function bms_page_unique_slug(string $baseSlug, string $currentSlug = ''): string
+/** The slug a Page gets from $text, its title or a Slug the owner typed, while nothing else has it. */
+function bms_page_slug_base(string $text): string
 {
-    $baseSlug = bms_slug_text($baseSlug);
+    $baseSlug = bms_slug_text($text);
     if ($baseSlug === '') {
         $baseSlug = 'page';
     }
 
     $reserved = ['admin', 'assets', 'install', 'stream', 'media', 'feed', 'account', 'profile', 'author', 'comments', 'search', 'page'];
-    if (in_array($baseSlug, $reserved, true)) {
-        $baseSlug = 'page-' . $baseSlug;
-    }
+    return in_array($baseSlug, $reserved, true) ? 'page-' . $baseSlug : $baseSlug;
+}
 
+function bms_page_unique_slug(string $baseSlug, string $currentSlug = ''): string
+{
     // A Page slug must also differ from every Stream Post slug.
-    return bms_first_free_slug($baseSlug, bms_slug_held_by(['page', 'stream'], bms_slugify($currentSlug)));
+    return bms_first_free_slug(bms_page_slug_base($baseSlug), bms_slug_held_by(['page', 'stream'], bms_slugify($currentSlug)));
+}
+
+/**
+ * The slugs the site makes from a Page's $title: a save's, and the editor's,
+ * which reads "&" as "and" when it fills Slug in as the title is typed.
+ *
+ * @return array{save:string,editor:string}
+ */
+function bms_page_slugs_from_title(string $title): array
+{
+    return ['save' => bms_page_slug_base($title), 'editor' => bms_page_slug_base(str_replace('&', ' and ', $title))];
+}
+
+/**
+ * Which of bms_page_slugs_from_title() the address of the Page $page is made
+ * from, 'save' or 'editor', or '' when it is not one the site makes from its
+ * title as it is stored: then it's the owner's. The number a slug gets when
+ * others have the ones before it, as in about-2, counts as the site's up to
+ * 999, whether or not anything has them still. A longer one, such as a year,
+ * is the owner's.
+ */
+function bms_page_slug_made_from(array $page): string
+{
+    $slug = bms_slugify((string)($page['slug'] ?? ''));
+    foreach (bms_page_slugs_from_title((string)($page['title'] ?? '')) as $maker => $base) {
+        if (bms_stream_slug_is_made_of($slug, $base) && ($slug === $base || preg_match('/-\d{4,}$/D', $slug) !== 1)) {
+            return $maker;
+        }
+    }
+    return '';
+}
+
+/**
+ * Whether the Page $page's Meta Description is still what the site made from
+ * its text: what a save makes of it now or made before Work 65D
+ * (bms_stream_text_is_generated()), or, for a Page as old as that, what a
+ * version through v0.8.5 stored of it (bms_stream_value_through_v085()).
+ */
+function bms_page_description_is_made(array $page): bool
+{
+    $value = trim((string)($page['description'] ?? ''));
+    if ($value === '') {
+        return false;
+    }
+    require_once __DIR__ . '/renderer.php';
+    $make = static fn(): string => trim(bms_parse_front_matter_value(bms_front_matter_quote(bms_plain_excerpt((string)($page['body'] ?? ''), 160))));
+    if (bms_stream_text_is_generated($value, $make)) {
+        return true;
+    }
+    foreach ([$make(), bms_stream_text_made_before_65d($make)] as $stored) {
+        for ($save = 1; $save <= 8; $save++) {
+            $stored = bms_stream_value_through_v085($stored);
+            if ($stored === $value) {
+                return (string)($page['created_at'] ?? '') <= bms_left_v085_at();
+            }
+        }
+    }
+    return false;
 }

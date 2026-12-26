@@ -340,8 +340,8 @@ function bms_stream_slugs_were_held(array $slugs, int $postId): bool
 }
 
 /**
- * Whether the Stream Post $page, as it is stored, was ever public, so its
- * address may be known. A post that is out is. So is one that keeps a time
+ * Whether the Stream Post or Page $page, as it is stored, was ever public, so
+ * its address may be known. A post that is out is. So is one that keeps a time
  * it was published at, that ActivityPub has sent, or was told to leave out
  * once it was published (federation_withheld), or that a revision shows
  * published: scheduling a post clears its time, and moving one to Drafts
@@ -350,7 +350,7 @@ function bms_stream_slugs_were_held(array $slugs, int $postId): bool
  * counts by its address. When this can't be read, the answer is yes: the
  * address then stays.
  */
-function bms_stream_post_was_public(array $page): bool
+function bms_post_was_public(array $page): bool
 {
     $publishedAt = trim((string)($page['published_at'] ?? ''));
     if ((string)($page['status'] ?? '') === 'published' || ($publishedAt !== '' && !str_starts_with($publishedAt, '0000-00-00'))) {
@@ -362,7 +362,8 @@ function bms_stream_post_was_public(array $page): bool
             return true;
         }
         $pdo = bms_db();
-        $typed = bms_revisions_post_type_ready() ? " AND r.post_type = 'stream'" : '';
+        $isPage = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page';
+        $typed = bms_revisions_post_type_ready() ? " AND r.post_type = '" . ($isPage ? 'page' : 'stream') . "'" : '';
         foreach ([
             ['SELECT 1 FROM ' . bms_table('activitypub_local_objects') . ' WHERE post_id = ? LIMIT 1', $postId],
             ['SELECT 1 FROM ' . bms_table('revisions') . " r WHERE r.post_id = ? AND r.status = 'published'" . $typed . ' LIMIT 1', $postId],
@@ -375,7 +376,7 @@ function bms_stream_post_was_public(array $page): bool
             }
         }
     } catch (Throwable $e) {
-        bms_log_lookup_failure('bms_stream_post_was_public', $e);
+        bms_log_lookup_failure('bms_post_was_public', $e);
         return true;
     }
     return false;

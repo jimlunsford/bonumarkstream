@@ -60,10 +60,10 @@ function bms_preview_current_page_from_request(): array
             bms_require_content_file_access('scheduled', (string)$stored['filename'], 'edit_content', $stored);
         }
     }
-    // The preview gives a saved post the title and the description its save
-    // would (bms_stream_prepare_saved_post_fields()).
+    // The preview gives a saved post, or a Page, what its save would store
+    // (bms_stream_prepare_saved_post_fields(), bms_page_prepare_saved_fields()).
     $raw = $contentKind === 'page'
-        ? bms_build_page_markdown_from_request($status, $currentSlug)
+        ? bms_build_page_markdown_from_request($status, $stored)
         : bms_build_markdown_from_request($status, $currentSlug, $stored);
     $page = bms_parse_markdown_string($raw);
     // A post the Remote API created keeps its mark here, as every save keeps
