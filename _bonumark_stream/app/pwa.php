@@ -411,8 +411,9 @@ function bms_pwa_site_icon_png(int $size): ?string
 /**
  * Send the app icon at $size. Browsers keep the site's own icon for a year
  * under its address. The Bonumark icon, in the place of one that can't be
- * made now, as while the database can't be read, is not kept, so the site's
- * own takes its address as soon as it can be made.
+ * made now, is not kept, so the site's own takes its address as soon as it
+ * can be made. While the database can't be read, no icon is sent
+ * (bms_answer_failure()).
  */
 function bms_pwa_output_icon(int $size): void
 {

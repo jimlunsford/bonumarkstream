@@ -54,9 +54,10 @@
  * under the address, and hits past their five minutes are removed.
  *
  * The app icon's cache (Work 78): only the site's own icon is kept for a
- * year. The Bonumark icon in its place, with no favicon, while the database
- * can't be read, or for a favicon too large for the server's memory, is not
- * kept, and Site Identity says when the favicon is too large.
+ * year. The Bonumark icon in its place, with no favicon or for a favicon too
+ * large for the server's memory, is not kept, and neither is the answer
+ * while the database can't be read, which holds no icon. Site Identity says
+ * when the favicon is too large.
  *
  * App icons without an image library (Work 62C): on a server that has
  * neither GD nor Imagick, the manifest's app icon and the page's Apple touch
@@ -634,8 +635,8 @@ bts_section('The app icon kept for a year, and a favicon too large for one', sta
     $own = $icon();
     bts_check($own['status'] === 200 && str_starts_with($own['body'], "\x89PNG") && $own['body'] !== $bonumark(192) && $kept($own), 'The site\'s own icon is kept for a year (' . bts_header($own, 'Cache-Control') . ')');
 
-    // While the database can't be read, the Bonumark icon stands in, not kept.
-    // The settings can't be read, so the site doesn't know its favicon.
+    // While the settings can't be read, the site doesn't know its favicon: no
+    // icon goes out in its place.
     $prefix = bts_site($site)['prefix'];
     bts_pdo()->exec("RENAME TABLE `{$prefix}settings` TO `{$prefix}settings_away`");
     try {
@@ -643,7 +644,7 @@ bts_section('The app icon kept for a year, and a favicon too large for one', sta
     } finally {
         bts_pdo()->exec("RENAME TABLE `{$prefix}settings_away` TO `{$prefix}settings`");
     }
-    bts_check($down['status'] === 200 && $down['body'] === $bonumark(192) && $notKept($down), 'While the database can\'t be read, the Bonumark icon goes out, not kept (' . bts_header($down, 'Cache-Control') . ')');
+    bts_check($down['status'] === 503 && bts_header($down, 'Retry-After') !== '' && !str_contains($down['body'], 'PNG') && str_contains(bts_header($down, 'Cache-Control'), 'no-store'), 'While the database can\'t be read, no icon goes out, and nothing is kept (HTTP ' . $down['status'] . ', ' . bts_header($down, 'Cache-Control') . ')');
 
     // The picked favicon becomes too large for the server's memory.
     $path = (string)bts_run($site, "bts_out((string)bms_setting('site_favicon_path'));");

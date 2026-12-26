@@ -144,6 +144,12 @@ function bms_activitypub_webfinger_resource_matches(string $resource, array $own
 
 function bms_activitypub_emit_json(array $payload, int $status, string $contentType, array $extraHeaders = []): void
 {
+    // Another server takes a 404 or a 410 for the end of what it asked for,
+    // so neither is said when a read on the way to it failed.
+    if (in_array($status, [404, 410], true) && !empty($GLOBALS['bms_lookup_unread'])) {
+        [$payload, $status, $contentType] = [['error' => 'The ActivityPub response is temporarily unavailable.'], 503, 'application/json; charset=UTF-8'];
+        $extraHeaders[] = 'Retry-After: ' . BMS_PUBLIC_RETRY_SECONDS;
+    }
     $json = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     if (!is_string($json)) {
         $status = 500;
@@ -251,7 +257,7 @@ function bms_dispatch_activitypub_route(string $route): bool
             bms_activitypub_emit_error($e->httpStatus(), 'The inbox request was rejected.', ['Cache-Control: no-store, private']);
         } catch (Throwable $e) {
             error_log('Bonumark Stream ActivityPub inbox failed: ' . $e->getMessage());
-            bms_activitypub_emit_error(503, 'The inbox is temporarily unavailable.', ['Cache-Control: no-store, private']);
+            bms_activitypub_emit_error(503, 'The inbox is temporarily unavailable.', ['Cache-Control: no-store, private', 'Retry-After: ' . BMS_PUBLIC_RETRY_SECONDS]);
         }
     }
     if (!in_array($method, ['GET', 'HEAD'], true)) {
@@ -406,7 +412,7 @@ function bms_dispatch_activitypub_route(string $route): bool
         }
     } catch (Throwable $e) {
         error_log('Bonumark Stream ActivityPub read-only route failed: ' . $e->getMessage());
-        bms_activitypub_emit_error(503, 'The ActivityPub response is temporarily unavailable.');
+        bms_activitypub_emit_error(503, 'The ActivityPub response is temporarily unavailable.', ['Retry-After: ' . BMS_PUBLIC_RETRY_SECONDS]);
     }
 
     return true;

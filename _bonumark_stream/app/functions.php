@@ -43,6 +43,11 @@ require_once __DIR__ . '/functions-errors.php';
 require_once __DIR__ . '/functions-security.php';
 require_once __DIR__ . '/functions-system-check.php';
 
+// From here on, a failure nothing catches is answered, not printed.
+if (PHP_SAPI !== 'cli') {
+    bms_answer_failures();
+}
+
 // A session PHP started on its own before this code ran, as with
 // session.auto_start, ends here, before anything uses a session, and the
 // site starts its own only when a request needs one.

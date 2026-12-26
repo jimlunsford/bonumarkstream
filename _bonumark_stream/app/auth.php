@@ -869,29 +869,36 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
             bms_login_throttle_finish($throttle['id'], true);
             return false;
         }
-        if ($signOutOthers) {
-            try {
-                $version = bms_sign_out_others_at_sign_in($user, $hash);
-            } catch (BmsAccountChangedMeanwhile $e) {
-                // Another change to the account landed after its password
-                // was read: nothing is changed, and the browser signs in
-                // again.
-                bms_end_session_under_its_id();
-                bms_sign_in_could_not_finish(true);
-                bms_login_throttle_finish($throttle['id'], true);
-                return false;
+        try {
+            if ($signOutOthers) {
+                try {
+                    $version = bms_sign_out_others_at_sign_in($user, $hash);
+                } catch (BmsAccountChangedMeanwhile $e) {
+                    // Another change to the account landed after its password
+                    // was read: nothing is changed, and the browser signs in
+                    // again.
+                    bms_end_session_under_its_id();
+                    bms_sign_in_could_not_finish(true);
+                    bms_login_throttle_finish($throttle['id'], true);
+                    return false;
+                }
+                if ($version !== null) {
+                    $user['session_version'] = $version;
+                }
             }
-            if ($version !== null) {
-                $user['session_version'] = $version;
+            bms_bind_login_session($user);
+            if ($remember) {
+                // Stored only while the account is still on the generation of
+                // the row whose password was just checked.
+                bms_create_remember_token($user);
+            } else {
+                bms_revoke_current_remember_token();
             }
-        }
-        bms_bind_login_session($user);
-        if ($remember) {
-            // Stored only while the account is still on the generation of
-            // the row whose password was just checked.
-            bms_create_remember_token($user);
-        } else {
-            bms_revoke_current_remember_token();
+        } catch (Throwable $e) {
+            // The database refused a step: the form says that the sign-in
+            // failed, so nobody is left signed in.
+            bms_end_session_under_its_id();
+            throw $e;
         }
         bms_login_throttle_finish($throttle['id'], true);
         return true;
