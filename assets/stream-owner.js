@@ -182,14 +182,15 @@
   // browser has been signed in again since this page opened, by a
   // remembered device or in another tab, with the new sign-in's form token
   // given to every form on the page and the form's request key replaced; and
-  // to '' otherwise.
+  // to '' otherwise. Only the token and the key are read, so it asks with
+  // renew=1: shared text and notices stay for a composer that is shown.
   function renewComposer(form) {
     var endpoint = coreEndpoint(form.getAttribute('data-stream-composer-endpoint'), ['admin/stream-composer.php']);
     var returnTo = form.querySelector('input[name="return_to"]');
     if (!endpoint || !window.fetch || !window.DOMParser) {
       return Promise.resolve('');
     }
-    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
+    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
     return fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
       if (response.status === 204 || shared.isSignInPage(response)) {
         return 'signed-out';

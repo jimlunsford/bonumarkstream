@@ -38,6 +38,9 @@
  * - that a share waits while the composer holds a text that was not posted,
  *   an empty one included, and comes once that text is posted, or in a
  *   composer that does not hold it; and that a reply's composer takes none;
+ * - that the composer asked for its form token (renew=1) takes neither a
+ *   waiting share nor a notice, and gives a token and a request key that a
+ *   Post accepts, while a composer a page loads takes and shows both;
  * - that a share no website started, sent with Origin: null and
  *   Sec-Fetch-Site: none, is taken as any other, signed in or out (Work 76);
  *   that Origin: null with any other Sec-Fetch-Site, or without one, and
@@ -447,6 +450,44 @@ bts_section('A share waits while the composer holds a text that was not posted',
     bts_check($open('/')['body'] === 'Kowalski sixth share', 'Home at its own address has the share');
     // The file ends by checking that no share was published.
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+bts_section('A request that shows no one the composer takes nothing', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $owner = bts_login($site);
+    $words = 'Harbour lights at dusk.';
+    $settings = bts_form_fields(bts_request($site, '/admin/settings-reading.php', $owner)['body'], 'name="sitemap_include_profiles"');
+    /** Leave a share and a notice waiting for the next page. */
+    $wait = static function () use ($site, &$owner, $share, $settings, $words): void {
+        $share($owner, ['title' => '', 'text' => $words, 'url' => '']);
+        bts_request($site, '/admin/settings-reading.php', $owner, $settings);
+    };
+    /** Whether the composer at $path holds the share, and how often the page says the notice. */
+    $shows = static function (string $path, array $options = []) use ($site, &$owner, $composer, $words): array {
+        $html = bts_request($site, $path, $owner, null, $options)['body'];
+        return [$composer($html)['body'] === $words, substr_count($html, 'Reading settings saved')];
+    };
+    $once = [true, 1];
+    $gone = [false, 0];
+
+    // As assets/stream-owner.js asks after a Post is refused.
+    $wait();
+    $renewed = bts_request($site, '/admin/stream-composer.php?renew=1&return_to=%2F', $owner, null, ['headers' => ['X-Requested-With: XMLHttpRequest']]);
+    $fields = bts_form_fields($renewed['body'], 'name="stream_body"');
+    $posted = bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'Written before the sign-in.', 'stream_submit_action' => 'publish'] + $fields, ['headers' => ['Accept: application/json', 'X-Requested-With: XMLHttpRequest']]);
+    bts_check($renewed['status'] === 200 && ($fields['csrf_token'] ?? '') !== '' && ($fields['composer_request_key'] ?? '') !== '' && (json_decode($posted['body'], true)['ok'] ?? null) === true,
+        'The composer asked for its form token gives a token and a request key that a Post accepts (HTTP ' . $renewed['status'] . ', ' . $posted['status'] . ')');
+    $first = $shows('/');
+    $second = $shows('/');
+    bts_check($first === $once && $second === $gone, 'It takes nothing: the next Home shows what was shared and the notice, once (' . bts_show([$first, $second]) . ')');
+
+    $wait();
+    $loaded = $shows('/admin/stream-composer.php?return_to=%2F', ['headers' => ['X-Requested-With: XMLHttpRequest']]);
+    $next = $shows('/');
+    bts_check($loaded === $once && $next === $gone, 'A composer a page loads into place takes both and shows them (' . bts_show([$loaded, $next]) . ')');
+
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Written before the sign-in.%'");
 });
 
 bts_section('A signed-out sender who is refused sees why', static function () use ($context): void {

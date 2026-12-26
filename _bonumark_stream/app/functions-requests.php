@@ -34,7 +34,7 @@ function bms_get_flash(): array
     return $messages;
 }
 
-/** Keep for the next page what a page took that a failure's answer takes the place of. */
+/** Keep for the next page what a page took and doesn't show, as when a failure's answer takes its place. */
 function bms_put_back_notices(): void
 {
     foreach (session_status() === PHP_SESSION_ACTIVE ? ($GLOBALS['bms_taken_notices'] ?? []) : [] as $key => $taken) {

@@ -286,6 +286,19 @@ function counts(likes, comments) {
   assert.equal(window.location.href, '/?saved=1');
   // A browser resolves that redirect to an absolute page URL.
   window.location.href = 'https://example.test/?saved=1';
+  // A Post the server doesn't answer as the composer's makes it ask for a new
+  // form token, with renew=1: that answer is shown to no one.
+  window.fetch = context.fetch;
+  window.DOMParser = class {};
+  composer.setAttribute('data-stream-composer-endpoint', '/admin/stream-composer.php');
+  const refusedPost = api.submitComposer(composer, publishButton, 'Post');
+  requests.shift().resolve({ok: false, status: 403, json: () => Promise.reject(new SyntaxError('not JSON'))});
+  await tick();
+  const renewal = requests.shift();
+  assert.equal(renewal.url, 'https://example.test/admin/stream-composer.php?renew=1&return_to=%2F');
+  renewal.resolve({ok: true, status: 204}); await refusedPost;
+  assert.match(composer.querySelector('[data-composer-error]').textContent, /signed out/);
+  delete window.DOMParser; delete window.fetch;
   const failedMount = new CommentMount({'data-comments-endpoint':'/comments.php','data-comments-slug':'failed'});
   api.setupComments({querySelectorAll:()=>[failedMount]});
   respond(requests.shift(), '', false); await tick();
