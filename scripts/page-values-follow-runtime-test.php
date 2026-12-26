@@ -337,7 +337,12 @@ bts_section('The editor in Chrome', static function () use ($site, &$owner): voi
         'back' => pg_new($site, $owner, ['page_title' => 'Diving bell']),
         'typed' => pg_new($site, $owner, ['page_title' => 'Lagoon']),
         'follows' => pg_new($site, $owner, ['page_title' => 'Reef']),
+        'numbered' => pg_new($site, $owner, ['page_title' => 'Paddles']),
+        'kayak' => pg_new($site, $owner, ['page_title' => 'Kayak']),
+        'unnumbered' => pg_new($site, $owner, ['page_title' => 'Kayak']),
     ];
+    bts_expect(pg_page($site, $pages['unnumbered'])['slug'] === 'kayak-2', 'A second Page named Kayak gets a number');
+    pg_save($site, $owner, $pages['kayak'], ['page_slug' => 'our-kayak']);
     $result = bts_capture(['node', __DIR__ . '/page-values-follow-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, json_encode($pages)], null, 120);
     $seen = json_decode(trim($result['stdout']), true);
     bts_expect(is_array($seen), 'The browser opened the editor' . (is_array($seen) ? '' : ' (' . substr($result['stdout'] . $result['stderr'], 0, 800) . ')'));
@@ -350,6 +355,8 @@ bts_section('The editor in Chrome', static function () use ($site, &$owner): voi
     bts_check_same([$seen['returned'], pg_page($site, $pages['back'])['slug']], [['Diving bell at dawn', 'diving-bell', '/pages/diving-bell/', true], 'diving-bell'], 'So is one typed back before the owner left the editor and came Back:');
     bts_check_same($seen['typedBefore'], ['my-lagoon', '/pages/my-lagoon/', true], 'A Slug typed before that stays beside a title typed after it:');
     bts_check_same($seen['stillFollows'], ['reef-at-dusk', 'reef-at-dawn', '/pages/reef-at-dawn/', true], 'One nobody typed follows the title still:');
+    bts_check_same([$seen['numbered'], pg_page($site, $pages['numbered'])['slug']], [['canoes', '/pages/canoes/', true], 'canoes'], 'So does one a save gave a number, after Back to the form that save was sent from:');
+    bts_check_same(pg_page($site, $pages['unnumbered'])['slug'], 'kayak', 'A number the owner took off before leaving and coming Back stays off:');
     bts_check_same($seen['errors'], [], 'Errors in the browser');
     bts_check_same(pg_page($site, $pages['draft'])['slug'], 'sailing-and-rowing', 'Saved, the draft has the address the editor showed:');
 });

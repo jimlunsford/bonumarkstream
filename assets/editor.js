@@ -4241,8 +4241,11 @@
       seoInput.addEventListener('input', updateSeoPreview);
     }
 
+    // A Slug the browser put back is the owner's, unless the title makes it:
+    // also without the number the save then gave it, as in about-2.
     function readRestoredFields() {
-      if (followsTitle && !userEditedSlug && String(slugInput.value || '').trim() !== followingSlug()) {
+      const slug = followsTitle ? String(slugInput.value || '').trim() : '';
+      if (followsTitle && !userEditedSlug && slug !== followingSlug() && slug !== slugifyValue(titleInput.value)) {
         keepTypedSlug();
       }
       updateSlugPreview();

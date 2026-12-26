@@ -64,6 +64,22 @@ const pages = JSON.parse(ids);
     const restored = await read();
     await page.fill('#page_title', 'Reef at dawn');
     result.stillFollows = [restored[0], ...await read()];
+    // A save that numbered the address, then Back to the form it was sent from.
+    await open(pages.numbered);
+    await page.fill('#page_title', 'Sailing');
+    await Promise.all([page.waitForNavigation(), page.click('.publish-main-button')]);
+    await page.goBack();
+    await page.waitForFunction(() => document.readyState === 'complete');
+    await page.waitForTimeout(300);
+    await page.fill('#page_title', 'Canoes');
+    result.numbered = await read();
+    await Promise.all([page.waitForNavigation(), page.click('.publish-main-button')]);
+    // The number taken off by the owner, before leaving and coming back.
+    await open(pages.unnumbered);
+    await show();
+    await page.fill('#page_slug', 'kayak');
+    await leaveAndGoBack();
+    await Promise.all([page.waitForNavigation(), page.click('.publish-main-button')]);
     await open(pages.draft);
     result.opened = await read();
     await page.fill('#page_title', 'Sailing & Rowing');
