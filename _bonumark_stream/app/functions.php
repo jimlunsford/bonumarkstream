@@ -175,23 +175,221 @@ function bms_config_exists(): bool
     return is_file(bms_config_path());
 }
 
+/**
+ * config.php can't be read: PHP can't run it, or a file it loads, may not
+ * open it, or gets no settings from it, or no database's, on an installed
+ * site. $reason says which, and the exception's file and line are the
+ * place. PHP's own message is not kept: a value in config.php is never
+ * repeated on a page or in the log. bms_config() has logged the failure.
+ */
+final class BmsConfigUnreadable extends RuntimeException
+{
+    public bool $logged = false;
+
+    public function __construct(public readonly string $reason, string $file, int $line)
+    {
+        parent::__construct('_bonumark_stream/config.php can\'t be read. The server\'s error log has the detail.');
+        $this->file = $file;
+        $this->line = $line;
+    }
+
+    /** The reason and the place, for the error log and the command line. */
+    public function detail(): string
+    {
+        return $this->reason . ' in ' . $this->file . ($this->line > 0 ? ' on line ' . $this->line : '');
+    }
+}
+
+/**
+ * What this request knows of config.php: 'config', once it has loaded;
+ * 'failure', when it can't be read; 'loading', while PHP runs it; 'stopped',
+ * the failure that ended the request there; and 'noted', the places in it
+ * whose warnings are logged.
+ */
+function &bms_config_state(): array
+{
+    static $state = ['config' => null, 'failure' => null, 'loading' => false, 'stopped' => null, 'noted' => []];
+    return $state;
+}
+
+/**
+ * The site's configuration: config.php over its defaults.
+ *
+ * On an installed site, a config.php that can't be read is a failure, never
+ * a site that was not set up: BmsConfigUnreadable is thrown, here and to
+ * every later caller in the request, and the file is not loaded again. The
+ * error log names the kind of error, the file and the line, once. A site
+ * without installed.lock goes on with the defaults, and so to the installer.
+ */
 function bms_config(bool $reload = false): array
 {
-    static $config = null;
+    $state = &bms_config_state();
     if ($reload) {
-        $config = null;
+        $state['config'] = $state['failure'] = null;
     }
-    if ($config === null) {
-        $config = bms_default_config();
-        if (bms_config_exists()) {
-            $loaded = require bms_config_path();
-            if (is_array($loaded)) {
-                $config = array_replace_recursive($config, $loaded);
+    if ($state['failure'] !== null) {
+        throw $state['failure'];
+    }
+    if ($state['config'] !== null) {
+        return $state['config'];
+    }
+    $config = bms_default_config();
+    if ($state['loading']) {
+        // config.php calls one of the site's own functions.
+        return $config;
+    }
+    if (bms_config_exists()) {
+        try {
+            $config = array_replace_recursive($config, bms_load_config_file());
+        } catch (BmsConfigUnreadable $e) {
+            bms_log_sanitized_exception('config.php', $e, 'configuration can\'t be read');
+            if (is_file(bms_installed_lock_path())) {
+                if (PHP_SAPI === 'cli') {
+                    set_exception_handler('bms_end_command_without_config');
+                }
+                throw $state['failure'] = $e;
             }
         }
-        date_default_timezone_set($config['timezone'] ?? 'UTC');
     }
-    return $config;
+    $timezone = $config['timezone'] ?? 'UTC';
+    if (!is_string($timezone) || !@date_default_timezone_set($timezone)) {
+        bms_log_config_note('PHP doesn\'t know the timezone', bms_config_path(), 0);
+    }
+    return $state['config'] = $config;
+}
+
+/**
+ * Run config.php and return the settings it gives.
+ *
+ * PHP's own words about the file, or about a file it loads, never reach a
+ * page or the error log, so no value in it is repeated there. A warning, a
+ * notice or a deprecation is logged by its kind and its place, and loading
+ * goes on.
+ */
+function bms_load_config_file(): array
+{
+    static $watched = false;
+    $state = &bms_config_state();
+    $path = bms_config_path();
+    if (!$watched) {
+        $watched = true;
+        register_shutdown_function(static function (): void {
+            $stopped = bms_config_stopped_request();
+            if ($stopped !== null && PHP_SAPI === 'cli') {
+                fwrite(STDERR, '_bonumark_stream/config.php can\'t be read: ' . $stopped->detail() . ".\n");
+            }
+        });
+    }
+    // PHP gives a handler no error that stops it, and no warning about the
+    // code as it reads the file. It is told to say nothing about those.
+    $reporting = error_reporting();
+    $quiet = $reporting & ~(BMS_ERRORS_THAT_STOP_PHP | E_COMPILE_WARNING);
+    set_error_handler(static function (int $type, string $message, string $file, int $line): bool {
+        if (!bms_config_state()['loading']) {
+            return false;
+        }
+        if (($type & BMS_ERRORS_THAT_STOP_PHP) !== 0) {
+            // One that the file raises itself, with trigger_error().
+            throw new ErrorException('', 0, $type, $file, $line);
+        }
+        if ((error_reporting() & $type) !== 0) {
+            bms_log_config_note('PHP raised ' . bms_php_error_name($type), $file, $line);
+        }
+        return true;
+    });
+    error_reporting($quiet);
+    error_clear_last();
+    $state['loading'] = true;
+    try {
+        if (!is_readable($path)) {
+            throw new BmsConfigUnreadable('PHP may not open the file', $path, 0);
+        }
+        $loaded = require $path;
+    } catch (BmsConfigUnreadable $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        // An error at the file's first step is raised here, not in it.
+        $inside = $e->getFile() !== __FILE__;
+        // The error itself goes no further, with its message and its trace.
+        throw new BmsConfigUnreadable('PHP stopped at an error (' . get_class($e) . ')', $inside ? $e->getFile() : $path, $inside ? $e->getLine() : 0);
+    } finally {
+        $state['loading'] = false;
+        restore_error_handler();
+        if (error_reporting() === $quiet) {
+            error_reporting($reporting);
+        }
+    }
+    $last = error_get_last();
+    if (is_array($last) && $last['type'] === E_COMPILE_WARNING) {
+        bms_log_config_note('PHP raised E_COMPILE_WARNING', $last['file'], $last['line']);
+    }
+    $database = is_array($loaded) ? ($loaded['database'] ?? null) : null;
+    if (is_file(bms_installed_lock_path()) && (!is_array($database) || empty($database['host']) || empty($database['name']) || empty($database['user']))) {
+        throw new BmsConfigUnreadable(is_array($loaded) ? 'The file names no database' : 'The file gave no settings', $path, 1);
+    }
+    return is_array($loaded) ? $loaded : [];
+}
+
+/**
+ * The failure of a config.php that ended the request, as at a comma too
+ * many, which PHP stops at and nothing can catch; or null. What answers for
+ * the request as it ends asks this first: from then on bms_config() throws
+ * the failure, and the file is not loaded again.
+ */
+function bms_config_stopped_request(): ?BmsConfigUnreadable
+{
+    $state = &bms_config_state();
+    $last = error_get_last();
+    if ($state['loading'] && is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0) {
+        $state['loading'] = false;
+        $state['stopped'] = $state['failure'] = new BmsConfigUnreadable('PHP stopped at an error (' . bms_php_error_name($last['type']) . ')', $last['file'], $last['line']);
+        bms_log_sanitized_exception('config.php', $state['stopped'], 'configuration can\'t be read');
+    }
+    return $state['stopped'];
+}
+
+/** Log $note about a place in config.php, or in a file it loads, once in a request. */
+function bms_log_config_note(string $note, string $file, int $line): void
+{
+    $state = &bms_config_state();
+    if (isset($state['noted'][$file . ':' . $line])) {
+        return;
+    }
+    $state['noted'][$file . ':' . $line] = true;
+    error_log('Bonumark Stream configuration [config.php]: ' . $note . ' in ' . $file . ($line > 0 ? ' on line ' . $line : ''));
+}
+
+/** The name of PHP's error type $type, such as E_WARNING. */
+function bms_php_error_name(int $type): string
+{
+    return match ($type) {
+        E_ERROR => 'E_ERROR',
+        E_WARNING => 'E_WARNING',
+        E_PARSE => 'E_PARSE',
+        E_NOTICE => 'E_NOTICE',
+        E_CORE_ERROR => 'E_CORE_ERROR',
+        E_COMPILE_ERROR => 'E_COMPILE_ERROR',
+        E_USER_ERROR => 'E_USER_ERROR',
+        E_USER_WARNING => 'E_USER_WARNING',
+        E_USER_NOTICE => 'E_USER_NOTICE',
+        E_RECOVERABLE_ERROR => 'E_RECOVERABLE_ERROR',
+        E_DEPRECATED => 'E_DEPRECATED',
+        E_USER_DEPRECATED => 'E_USER_DEPRECATED',
+        default => 'an error of type ' . $type,
+    };
+}
+
+/**
+ * What a command-line script says, and its exit status, when nothing in it
+ * catches a config.php that can't be read.
+ */
+function bms_end_command_without_config(Throwable $e): void
+{
+    if (!$e instanceof BmsConfigUnreadable) {
+        throw $e;
+    }
+    fwrite(STDERR, '_bonumark_stream/config.php can\'t be read: ' . $e->detail() . ".\n");
+    exit(1);
 }
 
 function bms_is_installed(): bool

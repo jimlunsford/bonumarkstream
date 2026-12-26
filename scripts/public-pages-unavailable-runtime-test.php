@@ -366,6 +366,9 @@ function pu_check_site(string $site, string $log): void
         'a comma too many' => ['/,\n/', ",,\n"],
         'the password\'s arrow missing' => ['/\'password\'\s*=>\s*\'[^\']*\'/', '\'password\' \'HarborGate7\''],
         'no quotes around the password' => ['/\'password\'\s*=>\s*\'[^\']*\'/', '\'password\' => HarborGate7(1)'],
+        'a quote inside the password' => ['/\'password\'\s*=>\s*\'[^\']*\'/', '\'password\' => \'my\'HarborGate7\''],
+        'no text at all' => ['/^.*$/Ds', ''],
+        'nothing returned' => ['/\breturn\b/', '$settings ='],
         'the password\'s arrow missing in a file it loads' => ['', $loads, '<?php return [\'password\' \'HarborGate7\'];'],
         'no quotes around the password in a file it loads' => ['', $loads, '<?php return [\'password\' => HarborGate7];'],
     ] as $label => $slip) {

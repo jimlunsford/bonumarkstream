@@ -12,29 +12,36 @@ require_once __DIR__ . '/functions.php';
  * Log an exception without secrets. Admin screens show the owner a short
  * reason, so the detail that explains a failure (a server path, a database
  * error, a transport error) is kept here: each earlier exception it was
- * thrown from is logged after it, with its class. Of an error in config.php,
- * in a file it loads, or in code PHP can't read, only its kind and its place
- * are logged: PHP repeats the text it stopped at, which there can be a
- * password.
+ * thrown from is logged after it, with its class. Of code PHP can't read,
+ * only the kind of error and its place are logged: PHP repeats the text it
+ * stopped at. A config.php that can't be read (BmsConfigUnreadable) is
+ * logged once, whatever else it stops.
  */
 function bms_log_sanitized_exception(string $context, Throwable $e, string $kind = 'admin error', bool $withPlace = false): void
 {
+    if ($e instanceof BmsConfigUnreadable) {
+        if ($e->logged) {
+            return;
+        }
+        $e->logged = true;
+    }
     $context = preg_replace('/[^a-z0-9._-]+/i', '-', trim($context)) ?: 'application';
     $parts = [];
     for ($current = $e, $depth = 0; $current !== null && $depth < 5; $current = $current->getPrevious(), $depth++) {
         $message = str_replace(["\r", "\n"], ' ', trim($current->getMessage()));
-        $files = array_map('basename', array_merge([$current->getFile()], array_column($current->getTrace(), 'file')));
-        $repeats = $current instanceof ParseError || in_array('config.php', $files, true);
+        $repeats = $current instanceof ParseError;
         if ($repeats) {
             $message = 'PHP stopped at an error (' . get_class($current) . ')';
+        } elseif ($current instanceof BmsConfigUnreadable) {
+            $message = $current->reason;
         }
         $message = preg_replace('/\b(password|pass|token|secret|api[_ -]?key|cron[_ -]?key|authorization|cookie|session(?:[_ -]?id)?)\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1=[redacted]', $message) ?? $message;
         $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b/i', '[redacted]', $message) ?? $message;
         if (strlen($message) > 900) {
             $message = substr($message, 0, 900) . '…';
         }
-        if ($withPlace || $repeats) {
-            $message .= ' in ' . $current->getFile() . ' on line ' . $current->getLine();
+        if ($withPlace || $repeats || $current instanceof BmsConfigUnreadable) {
+            $message .= ' in ' . $current->getFile() . ($current->getLine() > 0 ? ' on line ' . $current->getLine() : '');
         }
         $parts[] = $depth === 0 ? $message : 'Caused by ' . get_class($current) . ': ' . $message;
     }
@@ -192,7 +199,7 @@ const BMS_ERRORS_THAT_STOP_PHP = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ER
  *   (bms_log_lookup_failure()). The page is held back until it is finished,
  *   so nothing of it has been sent by then.
  * - HTTP 500 for anything else: an uncaught error, one that stops PHP, or a
- *   config.php that PHP can't run, as after a typing error in it. The error
+ *   config.php that can't be read, as after a typing error in it. The error
  *   log names the file and the line.
  *
  * The notice never holds the error's text, whatever PHP's display_errors is
@@ -401,7 +408,7 @@ function bms_finish_public_route(): bool
     }
     $GLOBALS['bms_public_route'] = null;
     $route['room'] = '';
-    $failure = $route['failure'];
+    $failure = $route['failure'] ?? bms_config_stopped_request();
     $last = error_get_last();
     $stopped = $failure === null && is_array($last) && ($last['type'] & BMS_ERRORS_THAT_STOP_PHP) !== 0;
     if ($failure === null && !$stopped) {
@@ -417,8 +424,9 @@ function bms_finish_public_route(): bool
         $failure = new ErrorException($last['message'], 0, $last['type'], $last['file'], $last['line']);
     }
     if ($failure !== null) {
-        // PHP has logged any other error that stopped it itself. An error in
-        // the code, or in config.php, is found by its file and line.
+        // PHP has logged any other error that stopped it itself, and
+        // bms_config() a config.php that can't be read. An error in the code
+        // is found by its file and line.
         bms_log_sanitized_exception('public-route-' . $route['kind'], $failure, 'public page failed', !$route['unreadable']);
     }
     $plain = in_array($route['kind'], ['feed', 'sitemap', 'robots'], true);
@@ -436,7 +444,7 @@ function bms_finish_public_route(): bool
         bms_send_session_no_cache_headers();
         bms_send_security_headers();
     }
-    echo $plain ? BMS_PUBLIC_FAILURE_NOTICE . "\n" : bms_public_failure_page($stopped, $route['answer']);
+    echo $plain ? BMS_PUBLIC_FAILURE_NOTICE . "\n" : bms_public_failure_page($stopped || $failure instanceof BmsConfigUnreadable, $route['answer']);
     return false;
 }
 
@@ -444,7 +452,8 @@ function bms_finish_public_route(): bool
  * The page that holds the general notice: inside the theme's layout, with
  * the site's header and footer, while the settings can be read; without
  * them otherwise, since the name, the theme and the menu are not known then,
- * and after an error that stopped PHP ($bare), which leaves little room.
+ * and after an error that stopped PHP, which leaves little room, or a
+ * config.php that can't be read ($bare).
  * $answer is what the page would have said of a form or a mailed link
  * (bms_public_route_answers()).
  */
@@ -471,9 +480,29 @@ function bms_public_failure_page(bool $bare, string $answer = ''): string
     }
     $css = '';
     foreach (['assets/style.css', 'assets/themes/default/assets/css/theme.css'] as $path) {
-        $css .= '<link rel="stylesheet" href="' . htmlspecialchars(bms_asset_url($path), ENT_QUOTES, 'UTF-8') . '">';
+        $css .= '<link rel="stylesheet" href="' . htmlspecialchars(bms_notice_asset_url($path), ENT_QUOTES, 'UTF-8') . '">';
     }
     return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . rtrim($title, '.') . '</title>' . $css
         . '</head><body class="bonumark-public public-theme-default context-unavailable ledger-accent-copper ledger-density-comfortable ledger-width-standard"><div class="site-wrapper stream-site-wrapper"><div class="site-shell stream-site-shell"><main class="site-main stream-shell timeline ledger-layout-shell" id="site-main">'
         . '<section class="stream-empty stream-state-card ledger-panel ledger-empty-panel"><h1>' . $title . '</h1><p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p></section></main></div></div></body></html>';
+}
+
+/**
+ * bms_asset_url() for a notice, which has to be right when neither the
+ * database nor config.php can be read: the site's folder is the one
+ * config.php names, or else the one the web server runs the request from,
+ * and the file is this release's own.
+ */
+function bms_notice_asset_url(string $path): string
+{
+    try {
+        $folder = bms_is_installed() ? (string)bms_config()['base_path'] : bms_request_base_path();
+    } catch (Throwable $e) {
+        // config.php can't be read, which is logged.
+        $folder = bms_request_base_path();
+    }
+    $folder = trim($folder, '/');
+    $version = trim((string)@file_get_contents(bms_root_path('VERSION')));
+    return ($folder !== '' ? '/' . $folder : '') . '/' . $path . '?v=' . rawurlencode($version)
+        . '&h=' . substr((string)@hash_file('sha256', dirname(__DIR__, 2) . '/' . $path), 0, 16);
 }
