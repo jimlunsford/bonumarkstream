@@ -15,6 +15,17 @@ How Bonumark Stream creates a Page, restores one from Trash, keeps its revisions
 
 The term helpers are shared with `bms_upsert_database_content()`, `bms_sync_stream_metadata()`, and `bms_sync_page_metadata()`. They start no transaction of their own.
 
+## Saving a Page
+
+The Page editor, and its preview, build the Page to store with `bms_page_prepare_saved_fields()` (`_bonumark_stream/app/functions-content.php`), from the form and the Page as it is stored.
+
+- A new Page's blank Meta Description is made from its text, and its blank Slug from its title. Each save makes them again while they are still what the site made from the Page as it is stored just before the save: the Meta Description when the text changed (`bms_page_description_is_made()`), and the Slug when what the title makes changed (`bms_page_slug_made_from()`). Any other value is the owner's and is never changed. A field left blank is made.
+- What earlier versions made counts too: a Meta Description with the backslashes v0.8.5 and earlier stored before each quote, in a Page as old as that; a Slug with the number it got when others had the ones before it, up to `-999`; one Restore as Draft marked; and one the editor made of a title with an `&`.
+- The Slug follows only while the Page was never public (`bms_post_was_public()`): it isn't out, it keeps no time it was published at, and no published revision is its own, or that of a Page that is gone and had its address. When that can't be read, the address stays.
+- The form sends what the site had made as it opened (`page_as_made`), so a tab left open doesn't turn the site's words into the owner's. In the editor, Slug and the address follow the title as it is typed. A menu link to a Page whose address changes is named after the save.
+- The editor's autosave copies are kept under the Page's id, so they stay with a draft whose address changes.
+- New Page, an import, a restored revision and Publish in the Pages list store the values they are given.
+
 ## Restoring a Page from Trash
 
 `bms_restore_page_trash_item()` restores one Page from **Trash** in Admin → Content → Pages.
@@ -69,11 +80,12 @@ With a disposable database, set `BMS_DB_HOST`, `BMS_DB_NAME`, `BMS_DB_USER`, `BM
 php scripts/page-creation-runtime-test.php
 php scripts/page-restore-runtime-test.php
 php scripts/page-lifecycle-runtime-test.php
+php scripts/page-values-follow-runtime-test.php
 php scripts/posts-changed-together-runtime-test.php
 php scripts/menu-pages-runtime-test.php
 php scripts/admin-content-runtime-test.php
 ```
 
-`scripts/admin-content-runtime-test.php` covers a Page's revisions on the Revisions screens (Pages keep revisions), and `scripts/page-lifecycle-runtime-test.php` the revision each save keeps. `scripts/revisions-follow-post-runtime-test.php` covers revisions after a Page's slug changes and Restore Over Current of a Page in Trash, and `scripts/revisions-restore-needs-text-runtime-test.php` a revision with no text. `scripts/posts-changed-together-runtime-test.php` covers a Page restored and deleted for good at the same moment, and `scripts/menu-pages-runtime-test.php` a Page in the public menu.
+`scripts/admin-content-runtime-test.php` covers a Page's revisions on the Revisions screens (Pages keep revisions), and `scripts/page-lifecycle-runtime-test.php` the revision each save keeps. `scripts/page-values-follow-runtime-test.php` covers a Page's Meta Description and Slug, with a check in Chrome when `NODE_PATH` finds `playwright-core`. `scripts/revisions-follow-post-runtime-test.php` covers revisions after a Page's slug changes and Restore Over Current of a Page in Trash, and `scripts/revisions-restore-needs-text-runtime-test.php` a revision with no text. `scripts/posts-changed-together-runtime-test.php` covers a Page restored and deleted for good at the same moment, and `scripts/menu-pages-runtime-test.php` a Page in the public menu.
 
 `scripts/page-creation-runtime-test.php` also runs its Chrome check of a failed creation, its retry with the same slug, and success when `BMS_CREATION_BROWSER_REPORT` names a folder for its report and `NODE_PATH` finds `playwright-core`. The tests inject their faults only into their own disposable copies of the application, never into application code.

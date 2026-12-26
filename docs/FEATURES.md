@@ -11,7 +11,7 @@ Every feature of Bonumark Stream, by area. The [README](../README.md#what-it-doe
 - Inline Markdown Quick edit for published Stream Posts
 - Stale-content conflict protection
 - One-to-four-photo galleries with preview, ordering, responsive layouts, and full-size viewing
-- Link previews
+- Link previews, which go with their link and can be removed in the full editor
 - Local Places check-ins
 - Search and indexing controls
 
@@ -44,7 +44,7 @@ Details: the [account model](ARCHITECTURE.md#account-model), [Remember this devi
 
 ## Site and Discovery
 
-- Pages
+- Pages, whose address and description follow a draft's title and text until you write your own
 - RSS/feed support
 - Sitemap and robots.txt handling
 - Site Identity and navigation controls
