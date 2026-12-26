@@ -399,6 +399,44 @@ bts_section('The mark Restore as Draft adds to an address says nothing of whose 
     }
 });
 
+bts_section('An old draft\'s Meta Description follows its text after a restore or Trash too', static function () use ($site, $posts, &$owner): void {
+    // As v0.8.3 stored it: a backslash before each quote.
+    $old = static function (string $title) use ($site, $posts, &$owner): int {
+        $id = pg_new($site, $owner, ['page_title' => $title, 'body_markdown' => 'He said "Kowalskifirm" and "no".']);
+        $front = ['description' => 'He said \\"Kowalskifirm\\" and \\"no\\".'] + pg_page($site, $id)['front'];
+        bts_pdo()->prepare("UPDATE {$posts} SET description = ?, content_front_matter = ?, created_at = '2026-01-05 10:00:00' WHERE id = ?")
+            ->execute([$front['description'], json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+        return $id;
+    };
+    $trash = static function (int $id) use ($site, &$owner): int {
+        $slug = pg_page($site, $id)['slug'];
+        bts_request($site, '/admin/page-delete.php', $owner, ['csrf_token' => pg_form($site, $owner, $id)['csrf_token'], 'post_id' => (string)$id, 'type' => 'draft']);
+        $item = (int)(bts_row($site, 'trash', 'slug = ?', [$slug])['id'] ?? 0);
+        bts_request($site, '/admin/page-restore.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/pages.php?status=trash', $owner)['body']), 'trash_id' => (string)$item]);
+        return (int)(bts_row($site, 'posts', 'slug = ?', [$slug], 'id DESC')['id'] ?? 0);
+    };
+    $draft = static function (int $id, string $title) use ($site, &$owner): int {
+        pg_save($site, $owner, $id, ['page_title' => $title . ' since']);
+        return pg_restore($site, $owner, $id, $title, 'draft');
+    };
+    $ways = [
+        'Trash' => static fn(int $id): int => $trash($id),
+        'Restore as Draft' => static fn(int $id): int => $draft($id, 'After Restore as Draft'),
+        'both' => static fn(int $id): int => $trash($draft($id, 'After both')),
+    ];
+    foreach ($ways as $way => $go) {
+        $id = $go($old('After ' . $way));
+        bts_expect(pg_page($site, $id)['description'] === 'He said \\"Kowalskifirm\\" and \\"no\\".' && (string)bts_row($site, 'posts', 'id = ?', [$id])['created_at'] > '2026-02', 'After ' . $way . ', a draft of v0.8.3 has its description as it was, and a new date');
+        pg_save($site, $owner, $id, ['page_title' => 'Then ' . $way, 'body_markdown' => 'Who we are.', 'stream_submit_action' => 'publish']);
+        $shown = pg_shown($site, $id, 'kowalskifirm');
+        bts_check($shown === [] && pg_page($site, $id)['description'] === 'Who we are.', 'Changed and published, its first text shows nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and its description is “' . pg_page($site, $id)['description'] . '”');
+    }
+    // One that is not what the site makes of the text is the owner's.
+    $id = pg_new($site, $owner, ['page_title' => 'Own quotes', 'body_markdown' => 'He said "no".', 'page_description' => 'He said \\"yes\\".']);
+    pg_save($site, $owner, $id, ['body_markdown' => 'Another text.']);
+    bts_check_same(pg_page($site, $id)['description'], 'He said \\"yes\\".', 'A description with backslashes of the owner\'s own stays:');
+});
+
 bts_section('An import stores what it was given', static function () use ($site, &$owner): void {
     $imported = bts_run($site, <<<'PHP'
         require_once __DIR__ . '/_bonumark_stream/app/pages.php';

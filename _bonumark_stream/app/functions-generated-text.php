@@ -734,8 +734,9 @@ function bms_page_slug_made_again(array $stored, string $title): string
 /**
  * Whether the Page $page's Meta Description is still what the site made from
  * its text: what a save makes of it now or made before Work 65D
- * (bms_stream_text_is_generated()), or, for a Page as old as that, what a
- * version through v0.8.5 stored of it (bms_stream_value_through_v085()).
+ * (bms_stream_text_is_generated()), or what a version through v0.8.5 stored
+ * of it (bms_stream_value_through_v085()), whenever the Page is dated: one
+ * that Trash or Restore as Draft brought back is dated then.
  */
 function bms_page_description_is_made(array $page): bool
 {
@@ -752,7 +753,7 @@ function bms_page_description_is_made(array $page): bool
         for ($save = 1; $save <= 8; $save++) {
             $stored = bms_stream_value_through_v085($stored);
             if ($stored === $value) {
-                return (string)($page['created_at'] ?? '') <= bms_left_v085_at();
+                return true;
             }
         }
     }
