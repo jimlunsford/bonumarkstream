@@ -35,6 +35,35 @@ const pages = JSON.parse(ids);
     await page.fill('#page_slug', 'fishing');
     result.retyped = await read();
     await Promise.all([page.waitForNavigation(), page.click('.publish-main-button')]);
+    // Left and come back to with the browser's Back, which puts the fields
+    // back as they were.
+    page.on('dialog', (dialog) => dialog.accept());
+    const leaveAndGoBack = async () => {
+      await page.goto(base + '/admin/pages.php');
+      await page.goBack();
+      await page.waitForFunction(() => document.readyState === 'complete');
+      await page.waitForTimeout(300);
+    };
+    const show = () => page.evaluate(() => document.querySelector('[data-editor-card="page-url"]').classList.remove('is-collapsed'));
+    await open(pages.back);
+    await page.fill('#page_title', 'Diving bell at dawn');
+    await show();
+    await page.fill('#page_slug', 'diving-bell');
+    await leaveAndGoBack();
+    result.returned = [await page.inputValue('#page_title'), ...await read()];
+    await Promise.all([page.waitForNavigation(), page.click('.publish-main-button')]);
+    await open(pages.typed);
+    await show();
+    await page.fill('#page_slug', 'my-lagoon');
+    await leaveAndGoBack();
+    await page.fill('#page_title', 'Lagoon at dawn');
+    result.typedBefore = await read();
+    await open(pages.follows);
+    await page.fill('#page_title', 'Reef at dusk');
+    await leaveAndGoBack();
+    const restored = await read();
+    await page.fill('#page_title', 'Reef at dawn');
+    result.stillFollows = [restored[0], ...await read()];
     await open(pages.draft);
     result.opened = await read();
     await page.fill('#page_title', 'Sailing & Rowing');

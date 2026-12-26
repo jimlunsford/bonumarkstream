@@ -4167,15 +4167,29 @@
       return;
     }
 
-    const initialSlug = slugInput ? String(slugInput.value || '').trim() : '';
-    const originalSlug = slugInput ? slugifyValue(slugInput.getAttribute('data-original-slug') || initialSlug) : '';
-    const isPublished = slugInput && slugInput.getAttribute('data-is-published') === '1';
     // The Slug of a draft that was never public follows its title while it is
     // still what the site made of it (bms_page_as_made_inputs()).
     const madeSlugField = document.querySelector('input[name="page_as_made[slug]"]');
-    const followsTitle = !!madeSlugField;
-    const initialTitleSlug = titleInput ? slugifyValue(titleInput.value) : '';
+    const followsTitle = !!(madeSlugField && slugInput && titleInput);
+    // As the page came: going back to it, the browser can have put back what
+    // was typed before.
+    const initialSlug = slugInput ? String((followsTitle ? slugInput.defaultValue : slugInput.value) || '').trim() : '';
+    const initialTitleSlug = followsTitle ? slugifyValue(titleInput.defaultValue) : '';
+    const originalSlug = slugInput ? slugifyValue(slugInput.getAttribute('data-original-slug') || initialSlug) : '';
+    const isPublished = slugInput && slugInput.getAttribute('data-is-published') === '1';
     let userEditedSlug = slugInput ? !followsTitle && !pageSlugNeedsGeneration(initialSlug) : false;
+
+    // What Slug shows for the title as it reads now while it follows it.
+    function followingSlug() {
+      const made = slugifyValue(titleInput.value);
+      return followsTitle && made === initialTitleSlug ? initialSlug : made;
+    }
+
+    // What the owner types is theirs, also when it is what the site made.
+    function keepTypedSlug() {
+      userEditedSlug = true;
+      if (madeSlugField) { madeSlugField.disabled = true; }
+    }
 
     function currentCleanSlug() {
       if (!slugInput) { return ''; }
@@ -4208,9 +4222,7 @@
 
     if (slugInput) {
       slugInput.addEventListener('input', function () {
-        userEditedSlug = true;
-        // What the owner types is theirs, also when it is what the site made.
-        if (madeSlugField) { madeSlugField.disabled = true; }
+        keepTypedSlug();
         updateSlugPreview();
       });
     }
@@ -4218,8 +4230,7 @@
     if (titleInput) {
       titleInput.addEventListener('input', function () {
         if (slugInput && !userEditedSlug) {
-          const made = slugifyValue(titleInput.value);
-          slugInput.value = followsTitle && made === initialTitleSlug ? initialSlug : made;
+          slugInput.value = followingSlug();
         }
         updateSlugPreview();
         updateSeoPreview();
@@ -4230,8 +4241,16 @@
       seoInput.addEventListener('input', updateSeoPreview);
     }
 
-    updateSlugPreview();
-    updateSeoPreview();
+    function readRestoredFields() {
+      if (followsTitle && !userEditedSlug && String(slugInput.value || '').trim() !== followingSlug()) {
+        keepTypedSlug();
+      }
+      updateSlugPreview();
+      updateSeoPreview();
+    }
+
+    readRestoredFields();
+    window.addEventListener('pageshow', readRestoredFields);
   }
 
 

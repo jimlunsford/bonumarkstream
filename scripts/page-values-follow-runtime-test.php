@@ -334,6 +334,9 @@ bts_section('The editor in Chrome', static function () use ($site, &$owner): voi
         'own' => pg_new($site, $owner, ['page_title' => 'Rowing', 'page_slug' => 'my-boat']),
         'public' => pg_new($site, $owner, ['page_title' => 'Diving'], 'publish'),
         'retyped' => pg_new($site, $owner, ['page_title' => 'Fishing']),
+        'back' => pg_new($site, $owner, ['page_title' => 'Diving bell']),
+        'typed' => pg_new($site, $owner, ['page_title' => 'Lagoon']),
+        'follows' => pg_new($site, $owner, ['page_title' => 'Reef']),
     ];
     $result = bts_capture(['node', __DIR__ . '/page-values-follow-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, json_encode($pages)], null, 120);
     $seen = json_decode(trim($result['stdout']), true);
@@ -344,6 +347,9 @@ bts_section('The editor in Chrome', static function () use ($site, &$owner): voi
     bts_check_same($seen['own'], ['my-boat', '/pages/my-boat/', true], 'A Slug of the owner\'s stays');
     bts_check_same($seen['public'], ['diving', '/pages/diving/', true], 'So does the address of a Page that is out');
     bts_check_same([$seen['retyped'], pg_page($site, $pages['retyped'])['slug'], pg_page($site, $pages['retyped'])['title']], [['fishing', '/pages/fishing/', true], 'fishing', 'Fishing at dawn'], 'The first address typed back beside another title is the owner\'s, and is saved:');
+    bts_check_same([$seen['returned'], pg_page($site, $pages['back'])['slug']], [['Diving bell at dawn', 'diving-bell', '/pages/diving-bell/', true], 'diving-bell'], 'So is one typed back before the owner left the editor and came Back:');
+    bts_check_same($seen['typedBefore'], ['my-lagoon', '/pages/my-lagoon/', true], 'A Slug typed before that stays beside a title typed after it:');
+    bts_check_same($seen['stillFollows'], ['reef-at-dusk', 'reef-at-dawn', '/pages/reef-at-dawn/', true], 'One nobody typed follows the title still:');
     bts_check_same($seen['errors'], [], 'Errors in the browser');
     bts_check_same(pg_page($site, $pages['draft'])['slug'], 'sailing-and-rowing', 'Saved, the draft has the address the editor showed:');
 });
