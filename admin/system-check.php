@@ -7,7 +7,7 @@ bms_require_login();
 bms_require_capability('view_system');
 
 require_once __DIR__ . '/_system-ui.php';
-$checks = bms_system_read_checks();
+$checks = bms_system_read_checks(true);
 $summary = bms_system_check_summary($checks);
 $counts = $summary['counts'];
 

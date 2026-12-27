@@ -403,7 +403,7 @@ foreach ($stored as [$file, $fragment, $label]) {
     $expect(substr_count((string)file_get_contents($root . '/' . $file), $fragment) === 1, $label . ' keeps only a message that meets the rule (' . $file . ')');
 }
 $functionsSource = (string)file_get_contents($root . '/_bonumark_stream/app/functions-system-check.php');
-$statusStart = strpos($functionsSource, 'function bms_security_status(): array');
+$statusStart = strpos($functionsSource, 'function bms_security_status(bool $packageFiles = false): array');
 $statusEnd = $statusStart === false ? false : strpos($functionsSource, "\nfunction ", $statusStart + 1);
 $statusSource = $statusStart === false ? '' : substr($functionsSource, $statusStart, $statusEnd === false ? null : $statusEnd - $statusStart);
 $expect(substr_count($statusSource, '. bms_database_error_summary($e)') === 4 && !str_contains($statusSource, 'getMessage('), 'System Check names each database failure by its code and a plain reason');

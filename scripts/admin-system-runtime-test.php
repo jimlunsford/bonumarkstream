@@ -167,7 +167,7 @@ $migrationCount = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")
 // the files that define them, and functions.php gets stand-ins that answer
 // from data/system-test.json.
 foreach ([
-    'functions-system-check.php' => ['function bms_security_status(): array', 'function bms_system_test_real_security_status(): array'],
+    'functions-system-check.php' => ['function bms_security_status(bool $packageFiles = false): array', 'function bms_system_test_real_security_status(bool $packageFiles = false): array'],
     'functions-capabilities.php' => ['function bms_automatic_upgrade_capability(?array $relativePaths = null): array', 'function bms_system_test_real_upgrade_capability(?array $relativePaths = null): array'],
 ] as $definer => [$from, $to]) {
     $definer = $root . '/_bonumark_stream/app/' . $definer;
@@ -177,13 +177,13 @@ $functionFile = $root . '/_bonumark_stream/app/functions.php';
 $functions = (string)file_get_contents($functionFile);
 $functions .= <<<'FIXTURE'
 
-function bms_security_status(): array {
+function bms_security_status(bool $packageFiles = false): array {
     $state = json_decode((string)file_get_contents(__DIR__ . '/../data/system-test.json'), true) ?: [];
     if (array_key_exists('checks', $state)) {
         if ($state['checks'] === null) { throw new RuntimeException('Synthetic diagnostic outage'); }
         return $state['checks'];
     }
-    return bms_system_test_real_security_status();
+    return bms_system_test_real_security_status($packageFiles);
 }
 function bms_automatic_upgrade_capability(?array $relativePaths = null): array {
     $state = json_decode((string)file_get_contents(__DIR__ . '/../data/system-test.json'), true) ?: [];

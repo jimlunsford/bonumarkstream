@@ -176,6 +176,46 @@ function bms_release_retired_files(): array
 }
 
 /**
+ * Compare the site's files with the installed release's manifest. Reads
+ * only.
+ *
+ * media/.htaccess and assets/themes/.htaccess have System Check rows of
+ * their own and are left out, and so are the custom themes, which upgrades
+ * keep. The site's main .htaccess counts as in place while it holds this
+ * release's rules whole, with lines of the owner's or the host's above or
+ * below them (bms_server_rules_root_status()).
+ *
+ * @return array{checked:int, missing:list<string>, different:list<string>, earlier:list<string>, other:list<string>}
+ *   earlier: files only an earlier release shipped; other: files no release
+ *   shipped. checked is 0 when the manifest is missing or lists nothing.
+ */
+function bms_release_files_report(): array
+{
+    require_once __DIR__ . '/server-rules.php';
+    $root = rtrim(str_replace('\\', '/', bms_public_path()), '/');
+    $report = ['checked' => 0, 'missing' => [], 'different' => [], 'earlier' => [], 'other' => []];
+    $files = bms_release_manifest_files(bms_root_path('RELEASE-MANIFEST.json'));
+    if ($files === []) {
+        return $report;
+    }
+    foreach ($files as $relative => $sha256) {
+        if (!bms_release_software_path($relative) || in_array($relative, bms_server_rules_folder_files(), true)) {
+            continue;
+        }
+        $report['checked']++;
+        $path = $root . '/' . $relative;
+        clearstatcache(true, $path);
+        if (!is_file($path)) {
+            $report['missing'][] = $relative;
+        } elseif (!hash_equals($sha256, (string)@hash_file('sha256', $path))
+            && ($relative !== '.htaccess' || bms_server_rules_root_status((string)@file_get_contents($path)) !== 'own_lines')) {
+            $report['different'][] = $relative;
+        }
+    }
+    return array_merge($report, bms_release_other_files($root, $files));
+}
+
+/**
  * The files in a release's software folders that $files, its manifest's
  * list, does not name, apart from custom themes: those an earlier release
  * shipped, and the others, such as the owner's own. A symbolic link is

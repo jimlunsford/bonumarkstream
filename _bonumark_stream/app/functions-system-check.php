@@ -211,7 +211,11 @@ function bms_php_shows_errors(): bool
     return ((int)$value & 0xFF) !== 0;
 }
 
-function bms_security_status(): array
+/**
+ * System Check's rows. $packageFiles adds the one that reads every file of
+ * the release (bms_package_integrity_check_item()).
+ */
+function bms_security_status(bool $packageFiles = false): array
 {
     $items = [];
     $items[] = [
@@ -410,6 +414,9 @@ function bms_security_status(): array
     }
     $items[] = bms_markdown_folders_check_item();
 
+    if ($packageFiles) {
+        $items[] = bms_package_integrity_check_item();
+    }
     $automaticUpgrade = bms_automatic_upgrade_capability();
     if (($automaticUpgrade['status'] ?? '') === 'available') {
         $upgradeMessage = 'Package-managed application files are writable by the web/PHP process. Admin ZIP software upgrades are available.';
@@ -510,6 +517,51 @@ function bms_security_status(): array
         }
     }
     return $items;
+}
+
+/**
+ * System Check row for the files of the installed release, each compared with
+ * the release manifest (bms_release_files_report()). It reads every one of
+ * them, so only the System Check screen shows it. Reports only.
+ */
+function bms_package_integrity_check_item(): array
+{
+    require_once __DIR__ . '/release-files.php';
+    $label = 'Package integrity';
+    if (function_exists('bms_upgrade_recovery_state') && (bms_upgrade_recovery_state()['phase'] ?? '') === 'software_copy') {
+        return ['label' => $label, 'status' => 'fail', 'message' => 'An upgrade stopped before all of its files were in place, so files of both versions may be here. Run the same package again in Admin → Upgrade, then look at this row.'];
+    }
+    $report = bms_release_files_report();
+    if ($report['checked'] === 0) {
+        return ['label' => $label, 'status' => 'fail', 'message' => '_bonumark_stream/RELEASE-MANIFEST.json is missing or can\'t be read, so the software\'s files could not be checked. Copy it, and the rest of the release, from its ZIP.'];
+    }
+    $status = 'pass';
+    $said = [];
+    foreach (['different' => 'not as this release ships them', 'missing' => 'missing'] as $kind => $words) {
+        $count = count($report[$kind]);
+        if ($count > 0) {
+            $status = 'fail';
+            $said[] = $count . ' of the release\'s ' . $report['checked'] . ' files ' . ($count === 1 ? 'is ' : 'are ') . ($count === 1 && $kind === 'different' ? 'not as this release ships it' : $words) . ': ' . bms_release_file_list($report[$kind]) . '.';
+        }
+    }
+    if ($said === []) {
+        $said[] = 'All ' . $report['checked'] . ' files of this release are in place and as it ships them.';
+    } else {
+        $said[] = 'Copy ' . (count($report['different']) + count($report['missing']) === 1 ? 'it' : 'them') . ' from this release\'s ZIP, bonumark-stream-v' . bms_version() . '.zip, over the site\'s, with FTP or your host\'s file manager.'
+            . (in_array('.htaccess', $report['different'], true) ? ' In .htaccess, keep lines of your own, above or below Bonumark Stream\'s rules.' : '');
+    }
+    if ($report['earlier'] !== []) {
+        $status = $status === 'pass' ? 'warn' : $status;
+        $said[] = 'Left over from an earlier release, to delete: ' . bms_release_file_list($report['earlier']) . '.';
+    }
+    if ($report['other'] !== []) {
+        // A file that can run is worth a look: only the owner knows whether
+        // it is theirs.
+        $scripts = array_values(array_filter($report['other'], 'bms_path_has_script_extension'));
+        $status = $status === 'pass' && $scripts !== [] ? 'warn' : $status;
+        $said[] = 'In its folders are files no release shipped, which upgrades keep as yours: ' . bms_release_file_list(array_merge($scripts, array_diff($report['other'], $scripts))) . '. Delete any you did not put there.';
+    }
+    return ['label' => $label, 'status' => $status, 'message' => implode(' ', $said)];
 }
 
 /**

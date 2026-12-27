@@ -14,7 +14,7 @@
  *
  * After an upgrade that stopped before all of its files were in place, --run
  * and --finish refuse: run the same package again with the workflow that ran
- * it.
+ * it. --run goes on once a manual deployment has put every file in place.
  *
  * --finish finishes an upgrade whose SQL migrations have run: it runs the
  * PHP steps of this release's migrations that are pending
@@ -77,7 +77,17 @@ try {
 }
 
 // An upgrade that stopped among the files may have left some of the old
-// release's: no migration runs from such a mix.
+// release's, and no migration runs from such a mix. Once every file is one
+// release's again, as after a manual deployment, its record is of no use.
+if (($recovery['phase'] ?? '') === 'software_copy' && !$check) {
+    require_once $root . '/_bonumark_stream/app/release-files.php';
+    $files = bms_release_files_report();
+    if ($run && $files['checked'] > 0 && $files['missing'] === [] && array_diff($files['different'], ['.htaccess']) === []) {
+        $fromVersion = $fromVersion !== '' ? $fromVersion : (string)$recovery['from_version'];
+        bms_clear_upgrade_recovery_state();
+        $recovery = [];
+    }
+}
 if (($recovery['phase'] ?? '') === 'software_copy' && !$check) {
     fwrite(STDERR, 'An upgrade to v' . ($recovery['to_version'] !== '' ? $recovery['to_version'] : 'unknown') . " stopped before all of its files were in place. Run the same package again, in Admin > Upgrade or with scripts/deploy-update.php: it goes on from there and runs the migrations.\n");
     exit(1);
