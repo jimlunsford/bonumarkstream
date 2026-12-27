@@ -1610,6 +1610,13 @@
       ]
     },
     {
+      "name": "Run disposable site regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 5},
+      "run": [
+        "php scripts/disposable-site-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Markdown import HTTP regression test",
       "seconds": {"php81-mysql": 10, "php81-mariadb": 6, "php83-mysql": 10, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
       "run": [
