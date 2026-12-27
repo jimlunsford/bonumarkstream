@@ -96,16 +96,60 @@ If the HTTP probe is inconclusive because the host blocks loopback requests, red
 
 ## Fresh install on a locked-down application tree
 
-A locked-down application tree is supported, but installation itself must be able to create the site config and installed-state marker once. Use this capability-based sequence rather than copying a specific Unix username or group:
+On a server of your own, the account PHP runs as doesn't have to own the software, and is safer without the right to change it: one account owns the application files and runs the upgrades, and the web server's account runs the site. Both need some of the same files:
 
-1. Deploy the Bonumark application files as the application owner.
-2. Configure the web server so `_bonumark_stream/` and `scripts/` are blocked before visiting `install.php`.
-3. Give the PHP/web identity the minimum temporary write access needed to create `_bonumark_stream/setup-key.php`, `_bonumark_stream/config.php`, `_bonumark_stream/installed.lock`, and the runtime directories reported by the installer. Do not make the whole application tree permanently writable.
-4. Run `install.php`, enter the setup key from `_bonumark_stream/setup-key.php`, and complete database/site setup.
-5. Ensure the runtime paths remain writable to PHP, including `_bonumark_stream/data/`, `_bonumark_stream/tmp/`, import/version/upgrade storage, and public `media/`.
-6. Remove the temporary PHP write access to application/config creation paths so package-managed code returns to the locked-down owner-controlled model.
-7. From the site root, run `php scripts/deployment-check.php`.
-8. Open **Admin → System Check** and resolve core failures. A warning for web-based software upgrades can be intentional on a locked-down installation because future software updates can run as the application owner through `php scripts/deploy-update.php /path/to/release.zip`. Theme ZIP installation may still require the manual theme workflow.
+| What | The account that owns the files | The account PHP runs as |
+| --- | --- | --- |
+| The software: everything the package holds | Writes | Only reads |
+| `_bonumark_stream/config.php`, which the installer writes readable by its owner and group only | Reads: every script needs the database | Writes it once, in the installer, and reads |
+| `_bonumark_stream/data/`, `_bonumark_stream/tmp/` and the folders in it, `_bonumark_stream/backups/upgrades/` | Writes: an upgrade unpacks, backs up and keeps its lock there | Writes |
+| `media/`, `_bonumark_stream/import-staging/` | Writes, for `media/.htaccess` | Writes |
+
+A group that both accounts are in gives them that. The example below was run as it is written. The files' owner is `deploy`, PHP runs as `www-data`, the group is `bonumark`, and the site is in `/var/www/example.com`: put your own names in their place.
+
+1. As root, make the group, and restart PHP, which reads its groups when it starts:
+
+   ```sh
+   groupadd bonumark
+   usermod -aG bonumark deploy
+   usermod -aG bonumark www-data
+   systemctl restart php8.3-fpm
+   ```
+
+2. Unpack the package in the site's folder. Then, as root, give the files to `deploy`, and the runtime folders to both. The `2` at the front of a folder's mode gives what is made in it the folder's group, whoever makes it:
+
+   ```sh
+   cd /var/www/example.com
+   mkdir -p media _bonumark_stream/data _bonumark_stream/tmp/exports _bonumark_stream/tmp/upgrades _bonumark_stream/backups/upgrades _bonumark_stream/import-staging
+   chown -R deploy:bonumark .
+   find . -type d -exec chmod 2755 {} +
+   find . -type f -exec chmod 0644 {} +
+   find media _bonumark_stream/data _bonumark_stream/tmp _bonumark_stream/backups _bonumark_stream/import-staging -type d -exec chmod 2775 {} +
+   ```
+
+3. Configure the web server so `_bonumark_stream/` and `scripts/` are blocked before visiting `install.php`.
+4. For the installer only, let PHP write in `_bonumark_stream/`, where it makes `setup-key.php`, `config.php` and `installed.lock`:
+
+   ```sh
+   chmod 2775 _bonumark_stream
+   ```
+
+5. Run `install.php`, enter the setup key from `_bonumark_stream/setup-key.php`, and complete database/site setup.
+6. Take that right back:
+
+   ```sh
+   chmod 2755 _bonumark_stream
+   ```
+
+7. As `deploy`, from the site's folder, check the installation:
+
+   ```sh
+   php scripts/deployment-check.php
+   ```
+
+8. Open **Admin → System Check** and resolve core failures. A warning for web-based software upgrades is intentional on such a server: upgrades run as the files' owner, with `php scripts/deploy-update.php /path/to/release.zip`. See [Owner-run CLI upgrade](UPGRADING.md#owner-run-cli-upgrade). Theme ZIP installation may still require the manual theme workflow.
+
+Other ways to give both accounts these rights work too. `php scripts/deploy-update.php --check /path/to/release.zip`, run as the files' owner, tries every folder, file and lock an upgrade needs, and names each one that is in the way.
 
 The web/PHP identity never needs sudo, a privileged helper, or permanent ownership of the application code.
 

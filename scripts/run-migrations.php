@@ -278,6 +278,9 @@ function bms_manual_migration_protect_secrets(string $root): void
 function bms_manual_migration_finish_site_files(string $root, string $upgradeBackup = ''): void
 {
     require_once $root . '/_bonumark_stream/app/upgrader.php';
+    foreach (bms_upgrade_make_runtime_folders() as $missing) {
+        echo 'WARNING: The runtime folder ' . $missing . " is missing and could not be created.\n";
+    }
     $siteFiles = bms_upgrade_finish_site_files($upgradeBackup !== '' ? $upgradeBackup : (string)(bms_upgrade_waiting_finish()['backup'] ?? ''));
     bms_upgrade_clear_waiting_finish();
     echo 'media/.htaccess: ' . (string)($siteFiles['media_rules']['status'] ?? 'unknown') . "\n";

@@ -2217,6 +2217,35 @@ function bms_upgrade_return_own_files(string $backupRoot): array
     return $result;
 }
 
+/**
+ * Create the runtime folders a later release than the site's came to need,
+ * for an upgrade from the command line; Admin → Upgrade creates them itself.
+ * Each gets the rights of _bonumark_stream/data/, which the site's PHP writes
+ * to, whichever account runs the upgrade.
+ *
+ * @return list<string> the folders that are still missing
+ */
+function bms_upgrade_make_runtime_folders(): array
+{
+    $missing = [];
+    $rights = bms_upgrade_rights(bms_root_path('data'));
+    foreach (bms_runtime_directory_definitions() as $folder) {
+        if (is_dir($folder['path'])) {
+            continue;
+        }
+        try {
+            bms_upgrade_make_folder($folder['path']);
+            if ($rights !== null) {
+                bms_upgrade_give_rights($folder['path'], $rights);
+            }
+        } catch (Throwable $e) {
+            bms_log_admin_exception('upgrade-runtime-folders', $e);
+            $missing[] = $folder['relative_path'];
+        }
+    }
+    return $missing;
+}
+
 /** How many upgrade backups are kept in backups/upgrades/. */
 function bms_upgrade_backups_kept(): int
 {
