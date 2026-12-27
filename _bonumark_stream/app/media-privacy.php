@@ -155,9 +155,11 @@ function bms_media_apply_gd_orientation(GdImage $image, int $orientation): GdIma
 
 /**
  * The ICC colour profile of the JPEG at $file, or ''. It says which colours
- * the pixels' numbers mean, as the Display P3 of many phones does, and holds
- * nothing of the photo or its maker. Only one for RGB is returned: GD and
- * Imagick write a cleaned file's pixels as RGB.
+ * the pixels' numbers mean, as the Display P3 of many phones does, and names
+ * itself and who made it, but holds nothing of the photo. Only one for RGB is
+ * returned: GD and Imagick write a cleaned file's pixels as RGB. So is only
+ * one that fits a single segment. Those of cameras, phones and photo apps
+ * take 1 to 60 KB, and every size of the picture carries it.
  */
 function bms_media_jpeg_colour_profile(string $file): string
 {
@@ -185,7 +187,7 @@ function bms_media_jpeg_colour_profile(string $file): string
     fclose($handle);
     ksort($parts);
     $profile = implode('', $parts);
-    if ($parts === [] || count($parts) !== $count || strlen($profile) < 128 || strlen($profile) > 1048576 || substr($profile, 36, 4) !== 'acsp' || substr($profile, 16, 4) !== 'RGB ') {
+    if ($parts === [] || count($parts) !== $count || strlen($profile) < 128 || strlen($profile) > 65519 || substr($profile, 36, 4) !== 'acsp' || substr($profile, 16, 4) !== 'RGB ') {
         return '';
     }
     $size = unpack('N', $profile)[1];
@@ -206,12 +208,8 @@ function bms_media_keep_colour_profile(string $source, string $destination): voi
     if (str_starts_with($image, "\xFF\xD8")) {
         // After the JFIF header, which comes first when there is one.
         $at = substr($image, 2, 2) === "\xFF\xE0" ? 4 + unpack('n', $image, 4)[1] : 2;
-        $parts = str_split($profile, 65519);
-        $segments = '';
-        foreach ($parts as $index => $part) {
-            $segments .= "\xFF\xE2" . pack('n', strlen($part) + 16) . "ICC_PROFILE\0" . chr($index + 1) . chr(count($parts)) . $part;
-        }
-        $with = bms_media_jpeg_colour_profile($destination) === '' ? substr($image, 0, $at) . $segments . substr($image, $at) : '';
+        $segment = "\xFF\xE2" . pack('n', strlen($profile) + 16) . "ICC_PROFILE\0\x01\x01" . $profile;
+        $with = bms_media_jpeg_colour_profile($destination) === '' ? substr($image, 0, $at) . $segment . substr($image, $at) : '';
     } elseif (str_starts_with($image, 'RIFF') && substr($image, 8, 4) === 'WEBP' && in_array($kind = substr($image, 12, 4), ['VP8 ', 'VP8X'], true)) {
         // The profile is a part of its own, which the extended form names.
         $size = @getimagesize($destination) ?: [0, 0];

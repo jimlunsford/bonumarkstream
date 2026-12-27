@@ -345,8 +345,14 @@ bts_section('The colour profile of a photo', static function () use ($site, $roo
     bts_check_same([$holds($picture), $holds($cover), $holds($library)], [['jpg ='], ['jpg =', 'webp ='], ['jpg =']], 'What the files of each hold: the colour profile whole, and no position');
     bts_check_same([(int)$media['file_size'], (string)$media['file_hash']], [filesize($root . '/' . $media['public_path']), hash_file('sha256', $root . '/' . $media['public_path'])], 'The library records the file as it is stored');
 
-    // One for another colour space, one cut short, and none.
-    foreach (['a CMYK profile' => $put(pip_jpeg(600, 500), $profile('CMYK')), 'half a profile' => $put(pip_jpeg(600, 500), substr($icc, 0, 150)), 'no profile' => pip_jpeg(600, 500)] as $what => $jpeg) {
+    // One for another colour space, one cut short, one larger than any size of
+    // a picture should carry, which comes in two parts, and none.
+    $large = pack('N', 128 + 90000) . substr($icc, 4, 124) . str_repeat("\0", 90000);
+    $two = pip_jpeg(600, 500);
+    foreach (array_reverse(str_split($large, 65519), true) as $part => $bytes) {
+        $two = substr($two, 0, 2) . "\xFF\xE2" . pack('n', strlen($bytes) + 16) . "ICC_PROFILE\0" . chr($part + 1) . "\x02" . $bytes . substr($two, 2);
+    }
+    foreach (['a profile of 90 KB' => $two, 'a CMYK profile' => $put(pip_jpeg(600, 500), $profile('CMYK')), 'half a profile' => $put(pip_jpeg(600, 500), substr($icc, 0, 150)), 'no profile' => pip_jpeg(600, 500)] as $what => $jpeg) {
         bts_request($site, '/admin/media-upload.php', $owner, $fields, ['files' => ['media_file' => ['p.jpg', 'image/jpeg', $jpeg]]]);
         bts_check_same($holds($under((string)bts_row($site, 'media', '1 = 1', [], 'id DESC')['public_path'])), ['jpg -'], ucfirst($what) . ': what the stored file and its size hold');
     }
