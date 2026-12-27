@@ -35,7 +35,7 @@ function bms_update_existing_page(array $original, array $updated, string $secti
         }
         foreach (['slug', 'status', 'markdown_path', 'content_hash'] as $field) {
             if ((string)$current[$field] !== (string)($original[$field] ?? '')) {
-                throw new RuntimeException('The Page changed before it could be saved. Reload it and try again.');
+                throw new BmsStreamPostChanged('The Page changed before it could be saved. Reload it and try again.');
             }
         }
 

@@ -36,7 +36,7 @@ const expect = (ok,label) => { if(!ok) throw Error(label); result.assertions.pus
    await page.goto(base+'/admin/page-new.php'); await fill();
    fs.writeFileSync(root+'/_bonumark_stream/app/creation-fault','terms-after');
    await submit();
-   expect(page.url().endsWith('/admin/page-new.php') && await page.getByText('Page creation failed. Please try again.',{exact:true}).isVisible(),status+': visible failure feedback after keyboard submission');
+   expect(/\/admin\/page-new\.php\?typed=[0-9a-f]+$/.test(page.url()) && await page.locator('[name=page_title]').inputValue()==='Browser '+status && await page.getByText('Page creation failed. Please try again.',{exact:true}).isVisible(),status+': visible failure feedback after keyboard submission');
    expect(!fs.existsSync(root+'/_bonumark_stream/app/creation-fault'),status+': controlled failure reached');
    const failed = status+'-failure.png'; await page.screenshot({path:path.join(out,failed),fullPage:true});result.screenshots.push(failed);
    await fill(); await submit();
