@@ -569,6 +569,53 @@ bts_section('Several shares wait their turn', static function () use ($context):
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 
+bts_section('Texts that were not posted are kept until they are', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix] = $context;
+    $owner = bts_login($site);
+    $home = static function () use ($site, &$owner): string {
+        return bts_request($site, '/', $owner)['body'];
+    };
+    $held = static fn(string $html): string => preg_match('#<textarea[^>]*\bname="stream_body"[^>]*>(.*?)</textarea>#s', $html, $match) === 1 ? trim(html_entity_decode($match[1], ENT_QUOTES, 'UTF-8')) : '';
+    $send = static function (string $html, string $text, array $with = []) use ($site, &$owner): array {
+        $answer = bts_request($site, '/admin/quick-post.php', $owner, array_merge(bts_form_fields($html, 'name="stream_body"'), ['stream_submit_action' => 'publish', 'stream_body' => $text], $with), ['headers' => ['Accept: application/json']]);
+        return (array)json_decode($answer['body'], true);
+    };
+    $posted = static fn(string $text): int => count(array_keys(array_map('trim', $pdo->query('SELECT content_body FROM `' . $prefix . 'posts`')->fetchAll(PDO::FETCH_COLUMN)), $text, true));
+    // Refused by an address no post may have.
+    $bad = ['stream_slug' => str_repeat('x', 200)];
+
+    $one = $home();
+    $two = $home();
+    $send($one, 'Kowalski refused first', $bad);
+    $send($two, 'Kowalski refused second', $bad);
+    $shown = [];
+    for ($turn = 0; $turn < 3; $turn++) {
+        $page = $home();
+        $shown[] = $held($page);
+        if ($held($page) !== '') {
+            $send($page, $held($page), ['stream_slug' => '']);
+        }
+    }
+    bts_check_same($shown, ['Kowalski refused first', 'Kowalski refused second', ''], 'Two refused texts are both kept, and each comes once the one before is posted');
+
+    // While a text is kept, each composer of the address has its key.
+    $send($home(), 'Kowalski refused once', $bad);
+    $one = $home();
+    $two = $home();
+    $send($one, 'Kowalski told in one tab', ['stream_slug' => '']);
+    $answer = $send($two, 'Kowalski told in another tab', ['stream_slug' => '']);
+    bts_check(($answer['ok'] ?? null) === false && str_contains((string)($answer['message'] ?? ''), 'Another text was already saved from this form, and this one was not.') && $posted('Kowalski told in another tab') === 0,
+        'Another text under a key that has saved is not called saved (' . bts_show($answer['message'] ?? '') . ')');
+    bts_check_same($held($home()), 'Kowalski told in another tab', 'It stays in the composer');
+    $send($two, 'Kowalski told in another tab', ['stream_slug' => '']);
+    bts_check_same($posted('Kowalski told in another tab'), 1, 'Sent again, it is saved, once');
+    $page = $home();
+    $send($page, 'Kowalski pressed twice');
+    $again = $send($page, 'Kowalski pressed twice', ['link_preview_title' => 'Filled in by the page']);
+    bts_check(($again['ok'] ?? null) === true && $posted('Kowalski pressed twice') === 1, 'One form sent twice is still one post');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
 bts_section('A request that shows no one the composer takes nothing', static function () use ($context): void {
     ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer] = $context;
     $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");

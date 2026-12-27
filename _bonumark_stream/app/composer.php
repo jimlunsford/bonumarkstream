@@ -16,19 +16,44 @@ function bms_composer_request_key(): string
     return $key;
 }
 
-function bms_composer_begin_request(string $key): ?string
+/**
+ * What the owner wrote and attached in a composer, so that a form sent twice
+ * is told from another text under the same key. What the page fills in by
+ * itself, such as a link card, is no part of it.
+ */
+function bms_composer_sent(array $input, array $files): string
+{
+    $written = [];
+    foreach (['stream_body', 'stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'location_place_id', 'activitypub_reply_object_uri'] as $field) {
+        $written[] = is_string($input[$field] ?? null) ? trim(str_replace(["\r\n", "\r"], "\n", $input[$field])) : '';
+    }
+    $attached = array_map(static fn(array $file): array => [$file['name'] ?? '', $file['size'] ?? 0], array_filter($files, 'is_array'));
+    return hash('sha256', (string)json_encode([$written, $attached], JSON_INVALID_UTF8_SUBSTITUTE));
+}
+
+/**
+ * Where the save $key names led when it is done already, or null to save now.
+ * A completed key answers only for what it saved ($sent, bms_composer_sent()):
+ * another text under it is kept, and saved when it is sent again.
+ */
+function bms_composer_begin_request(string $key, string $sent = ''): ?string
 {
     $entry = $_SESSION['bms_composer_requests'][$key] ?? null;
     if (!is_array($entry) || ($entry['user_id'] ?? null) !== bms_current_user_id()) {
         throw new InvalidArgumentException('This composer has expired. Copy your text, reload the page, and try again.');
     }
     if (($entry['state'] ?? '') === 'complete') {
-        return (string)$entry['return_to'];
+        if ($sent === '' || !isset($entry['sent']) || $entry['sent'] === $sent) {
+            return (string)$entry['return_to'];
+        }
+        $_SESSION['bms_composer_requests'][$key] = ['state' => 'ready', 'user_id' => bms_current_user_id(), 'created' => time()];
+        throw new InvalidArgumentException('Another text was already saved from this form, and this one was not. It is still here. Send it again to save it too.');
     }
     if (($entry['state'] ?? '') !== 'ready') {
         throw new InvalidArgumentException('The previous save could not be confirmed. Check your Stream and Drafts before starting another post. Your text is still here.');
     }
     $_SESSION['bms_composer_requests'][$key]['state'] = 'working';
+    $_SESSION['bms_composer_requests'][$key]['sent'] = $sent;
     // Persist the guard before a database write. A worker failure must not enable a blind retry.
     if (session_status() === PHP_SESSION_ACTIVE) {
         if (!session_write_close()) {

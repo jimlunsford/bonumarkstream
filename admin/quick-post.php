@@ -39,7 +39,7 @@ $transactionStarted = false;
 $commitAttempted = false;
 
 try {
-    $previousResult = bms_composer_begin_request($requestKey);
+    $previousResult = bms_composer_begin_request($requestKey, bms_composer_sent($_POST, $_FILES));
     if ($previousResult !== null) {
         bms_composer_response(true, $previousResult, 'This submission was already saved.');
     }
