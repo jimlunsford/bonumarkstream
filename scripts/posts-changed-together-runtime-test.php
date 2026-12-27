@@ -186,7 +186,12 @@ function pt_answer(string $site, $socket, array &$jar): array
     if (is_array($json)) {
         return ['status' => (int)($status[1] ?? 0), 'message' => (string)($json['message'] ?? ''), 'ok' => ($json['ok'] ?? false) === true];
     }
-    $page = bts_request($site, '/admin/content.php', $jar)['body'];
+    // The full editor comes back where the post changed since it was opened (Work 85A).
+    $back = preg_match('#^Location:\s*\S*?(/admin/[a-z-]+\.php\?id=\d+&typed=[0-9a-f]+)#mi', $head, $refused) === 1 ? $refused[1] : '/admin/content.php';
+    $page = bts_request($site, $back, $jar)['body'];
+    if (preg_match('/ data-editor-changed>.*?<strong>(.*?)<\/strong>/s', $page, $changed) === 1) {
+        return ['status' => (int)($status[1] ?? 0), 'message' => html_entity_decode($changed[1], ENT_QUOTES, 'UTF-8'), 'ok' => false];
+    }
     preg_match('/<div class="flash notice (\w+)".*?<p>(.*?)<\/p>/s', $page, $flash);
     return ['status' => (int)($status[1] ?? 0), 'message' => html_entity_decode($flash[2] ?? '', ENT_QUOTES, 'UTF-8'), 'ok' => ($flash[1] ?? '') === 'success'];
 }
@@ -212,6 +217,12 @@ function pt_meet(string $site, array &$browsers, int $postId, string $first, str
     }
     if ($ready !== null) {
         $ready();
+        // The time $ready moves up passes for the editor that is open too.
+        foreach ([$first, $second] as $index => $kind) {
+            if (str_starts_with($kind, 'editor')) {
+                $forms[$index][1]['content_hash'] = (string)bts_run($site, 'bts_out(hash(\'sha256\', (string)bms_find_database_content_by_id((int)$arguments[\'id\'], [\'drafts\', \'published\', \'scheduled\'])[\'raw\']));', ['id' => $postId]);
+            }
+        }
     }
     $pdo = bts_pdo();
     $pdo->beginTransaction();
@@ -289,8 +300,8 @@ bts_section('Admin\'s Quick Edit and the full editor', static function () use ($
             pt_state($site, $post), ['status' => 'draft', 'text' => $kind === 'editor' ? PT_NEW : PT_OLD, 'public' => false]);
     }
     $post = pt_post($site, 'published');
-    pt_check('The Stream\'s quick edit first, then the full editor\'s save', pt_meet($site, $browsers, $post, 'quick', 'editor'), [[true, 'Post updated.'], [true, 'Updated']],
-        pt_state($site, $post), ['status' => 'published', 'text' => PT_NEW, 'revisions' => [PT_OLD, PT_NEW]]);
+    pt_check('The Stream\'s quick edit first, then the full editor\'s save', pt_meet($site, $browsers, $post, 'quick', 'editor'), [[true, 'Post updated.'], [false, 'This post changed elsewhere since you opened the editor.']],
+        pt_state($site, $post), ['status' => 'published', 'text' => PT_NEW, 'revisions' => [PT_OLD]]);
 });
 
 bts_section('A scheduled post moved to a later day as it goes out', static function () use ($site, &$browsers): void {
@@ -318,7 +329,8 @@ bts_section('A scheduled post moved to a later day as it goes out', static funct
         $post = pt_post($site, 'scheduled');
         $answers = pt_meet($site, $browsers, $post, 'due', $kind, $due($post));
         $state = pt_state($site, $post);
-        bts_check(!$answers[1]['ok'] && $answers[1]['message'] === PT_CHANGED, 'The post goes out first: ' . lcfirst($label) . ' says "' . $answers[1]['message'] . '"');
+        $told = $kind === 'editor-later' ? 'This post was published since you opened the editor, as it was scheduled.' : PT_CHANGED;
+        bts_check(!$answers[1]['ok'] && $answers[1]['message'] === $told, 'The post goes out first: ' . lcfirst($label) . ' says "' . $answers[1]['message'] . '"');
         bts_check_same([$state['status'], $state['text'], $state['public']], ['published', PT_OLD, true], 'The post goes out first, then ' . lcfirst($label) . ': the post\'s status, its text and whether visitors can open it');
     }
     $setting('scheduled_tasks_public_traffic_enabled', '0');

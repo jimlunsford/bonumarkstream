@@ -1,0 +1,274 @@
+<?php
+/**
+ * What the owner types is saved, or comes back (Work 85A): the full editor
+ * of Stream Posts and Pages, New Page, the composer and the Stream's Quick
+ * edit, on a disposable install.
+ *
+ * Over HTTP:
+ *
+ * - A save over a version newer than the one the editor was opened on, in its
+ *   content or its status, writes nothing and brings the editor back with
+ *   everything that was typed; a second one saves over it, with the other
+ *   version in Revisions. The held row is checked too. A form that sends no
+ *   hash, as one opened before an upgrade, saves as before.
+ * - Each save that is refused keeps what was typed, in the post, the Page and
+ *   New Page.
+ * - Schedule without a time is refused, in the editor, Admin Quick Edit and
+ *   the composer.
+ * - An emptied post is refused when it is, or is to be, published or
+ *   scheduled, and not when it has a link card, media or a place.
+ * - The editor says when the text was last saved, in UTC: publishing and
+ *   pinning do not count.
+ * - The composer counts a line break as one character, and answers a request
+ *   larger than PHP takes.
+ * - bms_link_preview_first_url() reads an address whole.
+ *
+ * In Chrome, scripts/editor-writing-browser-test.cjs does the rest with key
+ * presses, clicks and the clipboard: code boxes, pastes and undo, Bullets and
+ * Numbers, media and rules, a button whose save was stopped, one post in two
+ * editors, New Page after Back, the kept copy, Quick edit and the composer.
+ *
+ * BMS_EDITOR_WRITING_TEST_SOURCE optionally selects the application tree to
+ * test. Requires Chrome and playwright-core (NODE_PATH), and BMS_DB_* with
+ * BMS_DB_DANGER_RESET=1. BMS_EDITOR_WRITING_REPORT optionally names a folder
+ * for the browser log.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = (string)getenv('BMS_EDITOR_WRITING_TEST_SOURCE') ?: dirname(__DIR__);
+$site = bts_site_start(['source' => $source, 'config' => ['timezone' => 'America/Indianapolis'], 'php_ini' => ['post_max_size=1M', 'upload_max_filesize=1M']]);
+$owner = bts_login($site);
+$ids = bts_run($site, <<<'PHP'
+    require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+    require_once __DIR__ . '/_bonumark_stream/app/pages.php';
+    require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+    $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+    $make = static function (string $slug, string $status, string $body = 'Some text.', string $type = 'stream', array $more = []) use ($owner): int {
+        $at = $status === 'scheduled' ? gmdate('Y-m-d H:i:00', time() + 3 * 86400) : '';
+        $page = bms_parse_markdown_string(bms_build_markdown_document($more + ['title' => ucfirst($slug), 'slug' => $slug, 'status' => $status, 'content_type' => $type, 'date' => date('Y-m-d'), 'stream_created_at' => date('Y-m-d H:i:s'), 'scheduled_at' => $at], $body));
+        return match (true) {
+            $type === 'page' => bms_insert_new_page($page, 'pages/drafts', $slug . '.md', $owner),
+            $status === 'scheduled' => bms_schedule_post_page($page, 'scheduled', $slug . '.md', $owner, $at),
+            default => bms_upsert_database_content($page, $status === 'published' ? 'published' : 'drafts', $slug . '.md', $owner),
+        };
+    };
+    $ids = [];
+    foreach (['code' => 'draft', 'paste' => 'draft', 'intent' => 'draft', 'intentScheduled' => 'scheduled', 'twopost' => 'draft', 'quick' => 'published', 'stale' => 'draft', 'other' => 'draft', 'out' => 'scheduled', 'refused' => 'draft', 'emptied' => 'published', 'time' => 'scheduled', 'copies' => 'published'] as $name => $status) {
+        $ids[$name] = $make('writing-' . strtolower($name), $status);
+    }
+    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage'] as $name) {
+        $ids[$name] = $make('writing-' . strtolower($name), 'draft', 'Some text.', 'page');
+    }
+    $ids['card'] = $make('writing-card', 'published', 'See https://example.com/a', 'stream', ['link_preview_url' => 'https://example.com/b', 'link_preview_title' => 'A card']);
+    $pdo->exec("UPDATE `{$prefix}posts` SET created_at = created_at - INTERVAL 3 DAY, updated_at = updated_at - INTERVAL 3 DAY");
+    bts_out($ids);
+    PHP);
+
+/** The texts of the revisions of the post with the id $id. */
+$revisions = static function (int $id) use ($site): array {
+    $statement = bts_pdo()->prepare('SELECT content_body FROM `' . bts_site($site)['prefix'] . 'revisions` WHERE post_id = ?');
+    $statement->execute([$id]);
+    return array_map('trim', $statement->fetchAll(PDO::FETCH_COLUMN));
+};
+/** The posts row with the id $id. */
+$row = static fn(int $id): array => bts_row($site, 'posts', 'id = ?', [$id]);
+$body = static fn(int $id): string => trim((string)$row($id)['content_body']);
+$url = static fn(int $id): string => '/admin/' . ((string)$row($id)['post_type'] === 'page' ? 'page-edit' : 'edit') . '.php?id=' . $id;
+/** The editor's form at $address, as it opens. */
+$form = static function (string $address) use ($site, &$owner): array {
+    return bts_form_fields(bts_request($site, $address, $owner)['body'], 'name="body_markdown"');
+};
+/** Sends $fields to $address; returns the page it leads to: its address, path and query, its HTML, and its form. */
+$send = static function (string $address, array $fields) use ($site, &$owner): array {
+    $answer = bts_request($site, $address, $owner, $fields);
+    $to = (string)$answer['location'];
+    $next = $to === '' ? $answer : bts_request($site, (string)parse_url($to, PHP_URL_PATH) . '?' . (string)parse_url($to, PHP_URL_QUERY), $owner);
+    return ['to' => (string)parse_url($to, PHP_URL_PATH) . '?' . (string)parse_url($to, PHP_URL_QUERY), 'html' => (string)$next['body'],
+        'form' => str_contains((string)$next['body'], 'name="body_markdown"') ? bts_form_fields((string)$next['body'], 'name="body_markdown"') : []];
+};
+$holds = static fn(array $form, array $typed): bool => array_intersect_key($form, $typed) == $typed;
+
+bts_section('A save over a newer version stops', static function () use ($ids, $row, $body, $revisions, $url, $form, $send, $holds): void {
+    foreach (['stale' => 'post', 'stalePage' => 'Page'] as $name => $noun) {
+        $id = $ids[$name];
+        $prefix = $noun === 'Page' ? 'page' : 'stream';
+        $typed = ['body_markdown' => 'The older editor.', $prefix . '_title' => 'Older', $prefix . '_description' => 'Typed here.', $prefix . '_date' => '2026-01-05', $prefix . '_robots' => 'noindex,follow'];
+        $older = $form($url($id));
+        $send($url($id), ['body_markdown' => 'The newer editor.'] + $form($url($id)));
+        $kept = $revisions($id);
+        $refused = $send($url($id), $typed + $older);
+        bts_check($body($id) === 'The newer editor.' && $revisions($id) === $kept, $noun . ': nothing is written, and no revision is kept');
+        bts_check($holds($refused['form'], $typed) && str_contains($refused['html'], 'This ' . $noun . ' changed elsewhere since you opened the editor.') && str_contains($refused['html'], 'preview.php?id=' . $id), $noun . ': the editor comes back with what was typed, says why, and links the stored version');
+        $saved = $send($refused['to'], $refused['form']);
+        bts_check($body($id) === 'The older editor.' && (string)$row($id)['title'] === 'Older' && (string)$row($id)['date_published'] === '2026-01-05' && !str_contains($saved['to'], 'typed='), $noun . ': a second save goes over it');
+        bts_check(in_array('The newer editor.', $revisions($id), true), $noun . ': and the other version is in Revisions');
+        $before = $form($url($id));
+        unset($before['content_hash']);
+        $send($url($id), ['body_markdown' => 'Again.'] + $form($url($id)));
+        $send($url($id), ['body_markdown' => 'Opened before an upgrade.'] + $before);
+        bts_check($body($id) === 'Opened before an upgrade.', $noun . ': a form that sends no hash saves as before');
+    }
+});
+
+bts_section('A scheduled post goes out while its editor is open', static function () use ($site, $ids, $row, $body, $url, $form, $send): void {
+    $id = $ids['out'];
+    $open = $form($url($id));
+    bts_run($site, '$pdo->exec("UPDATE `{$prefix}posts` SET scheduled_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id = ' . $id . '"); require_once __DIR__ . "/_bonumark_stream/app/renderer.php"; require_once __DIR__ . "/_bonumark_stream/app/scheduler.php"; bms_run_due_scheduled_posts();');
+    bts_expect((string)$row($id)['status'] === 'published', 'The post is out');
+    $refused = $send($url($id), ['body_markdown' => 'With one more line.'] + $open);
+    bts_check($body($id) === 'Some text.' && str_contains($refused['html'], 'This post was published since you opened the editor, as it was scheduled.') && ($refused['form']['body_markdown'] ?? '') === 'With one more line.', 'Save says that it went out, and has what was typed');
+    $send($refused['to'], $refused['form']);
+    bts_check((string)$row($id)['status'] === 'published' && $body($id) === 'With one more line.', 'A second save updates the published post');
+});
+
+bts_section('The held row is checked', static function () use ($site, $ids): void {
+    $seen = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        require_once __DIR__ . '/_bonumark_stream/app/editor.php';
+        $page = bms_find_database_content_by_id((int)$arguments[0], ['drafts', 'published', 'scheduled']);
+        $_POST = ['content_hash' => bms_editor_content_hash($page)];
+        $pdo->prepare("UPDATE `{$prefix}posts` SET content_body = 'Changed at the same moment.' WHERE id = ?")->execute([$page['post_id']]);
+        $ran = false;
+        try {
+            bms_editor_save_held_post($page, 'draft', static function () use (&$ran): void { $ran = true; }, 'bms_editor_form_is_current');
+            $error = '';
+        } catch (Throwable $e) {
+            $error = get_class($e);
+        }
+        bts_out([$ran, $error]);
+        PHP, [$ids['other']]);
+    bts_check_same($seen, [false, 'BmsStreamPostChanged'], 'A post changed between the read and the write is not written over:');
+});
+
+bts_section('A refused save keeps what was typed', static function () use ($site, &$owner, $ids, $row, $body, $url, $form, $send, $holds): void {
+    $id = $ids['refused'];
+    $typed = ['body_markdown' => "Rewritten.\n\n- a list", 'stream_title' => 'A new title', 'stream_slug' => 'writing-paste', 'stream_date' => '2026-01-05', 'stream_description' => 'Typed.', 'stream_seo_title' => 'Typed too', 'stream_robots' => 'noindex,follow', 'media_gallery[]' => '/media/a.jpg', 'featured_media' => '/media/a.jpg'];
+    $sent = $typed + $form($url($id));
+    unset($sent['media_gallery[]']);
+    $refused = $send($url($id), $sent + ['media_gallery' => ['/media/a.jpg', '/media/b.jpg']]);
+    bts_check($holds($refused['form'], array_diff_key($typed, ['media_gallery[]' => 1])) && str_contains($refused['html'], 'Another draft already uses this slug.') && $body($id) === 'Some text.', 'A taken Slug: every field comes back, and nothing is written');
+    bts_check(substr_count($refused['html'], 'name="media_gallery[]"') === 2 && str_contains($refused['html'], 'data-original-slug="writing-refused"'), 'The gallery comes back too, and the address stays the stored one');
+    $again = bts_request($site, $refused['to'], $owner)['body'];
+    bts_check(str_contains($again, 'Rewritten.') && str_contains($again, 'data-editor-unsaved') && $body($id) === 'Some text.', 'A reload shows it again and sends nothing');
+    $saved = $send($refused['to'], ['stream_slug' => 'writing-free', 'media_gallery' => ['/media/a.jpg', '/media/b.jpg']] + $refused['form']);
+    bts_check($body($id) === "Rewritten.\n\n- a list" && (string)$row($id)['slug'] === 'writing-free' && !str_contains(bts_request($site, $refused['to'], $owner)['body'], 'data-editor-unsaved'), 'With another Slug it is saved, and the refused form is forgotten');
+    bts_check(!str_contains(bts_request($site, str_replace('id=' . $id, 'id=' . $ids['other'], $refused['to']), $owner)['body'], 'data-editor-unsaved'), 'Another post\'s editor never shows it');
+
+    $id = $ids['refusedPage'];
+    $typed = ['page_title' => '', 'page_slug' => 'typed-slug', 'page_description' => 'Typed.', 'page_seo_title' => 'Typed too', 'page_date' => '2026-01-05', 'page_robots' => 'noindex,follow', 'body_markdown' => 'Rewritten.'];
+    $refused = $send($url($id), $typed + $form($url($id)));
+    bts_check($holds($refused['form'], $typed) && str_contains($refused['html'], 'Page title is required.'), 'A Page without a title comes back with every field');
+    $new = $send('/admin/page-new.php', $typed + $form('/admin/page-new.php'));
+    bts_check($holds($new['form'], $typed) && str_starts_with($new['to'], '/admin/page-new.php?typed='), 'So does New Page');
+    $new = $send('/admin/page-new.php', ['page_title' => 'Taken', 'page_slug' => 'writing-stalepage', 'body_markdown' => ''] + $new['form']);
+    bts_check($holds($new['form'], ['page_title' => 'Taken', 'page_slug' => 'writing-stalepage', 'page_description' => 'Typed.']) && str_contains($new['html'], 'Page body cannot be empty.'), 'And without a text');
+});
+
+bts_section('Schedule needs a time', static function () use ($site, &$owner, $ids, $row, $url, $form, $send): void {
+    $words = 'Choose a future scheduled publish time.';
+    $refused = $send($url($ids['refused']), ['stream_submit_action' => 'schedule', 'stream_scheduled_at' => '', 'body_markdown' => 'To go out.'] + $form($url($ids['refused'])));
+    bts_check(str_contains($refused['html'], $words) && (string)$row($ids['refused'])['status'] === 'draft' && $refused['form']['body_markdown'] === 'To go out.', 'Schedule with no time is refused, and the text stays');
+    $was = (string)$row($ids['time'])['scheduled_at'];
+    $refused = $send($url($ids['time']), ['stream_scheduled_at' => ''] + $form($url($ids['time'])));
+    bts_check(str_contains($refused['html'], $words) && (string)$row($ids['time'])['scheduled_at'] === $was, 'Reschedule with the time cleared is refused, and the post keeps its time');
+    $home = bts_request($site, '/', $owner)['body'];
+    $composer = bts_form_fields($home, 'name="stream_body"');
+    $answer = bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'From the composer.', 'stream_submit_action' => 'schedule', 'stream_scheduled_at' => ''] + $composer, ['headers' => ['Accept: application/json']]);
+    bts_check(str_contains((string)$answer['body'], $words) && bts_row($site, 'posts', "content_body LIKE '%From the composer.%'") === [], 'From the composer too: ' . substr((string)$answer['body'], 0, 120));
+});
+
+bts_section('An emptied post', static function () use ($ids, $row, $body, $url, $form, $send): void {
+    $empty = 'Stream post cannot be empty.';
+    $refused = $send($url($ids['emptied']), ['body_markdown' => ''] + $form($url($ids['emptied'])));
+    bts_check(str_contains($refused['html'], $empty) && $body($ids['emptied']) === 'Some text.', 'A published post is not emptied');
+    foreach (['publish' => [], 'schedule' => ['stream_scheduled_at' => date('Y-m-d\TH:i', time() + 9 * 86400)]] as $action => $more) {
+        $refused = $send($url($ids['stale']), ['body_markdown' => " \n", 'stream_submit_action' => $action] + $more + $form($url($ids['stale'])));
+        bts_check(str_contains($refused['html'], $empty) && (string)$row($ids['stale'])['status'] === 'draft', 'A draft emptied is not sent out: ' . $action);
+    }
+    $send($url($ids['stale']), ['body_markdown' => ''] + $form($url($ids['stale'])));
+    bts_check(str_contains($body($ids['stale']), 'Start writing here.'), 'An emptied draft is saved as before');
+    $send($url($ids['card']), ['body_markdown' => ''] + $form($url($ids['card'])));
+    bts_check($body($ids['card']) === '' && str_contains((string)$row($ids['card'])['content_front_matter'], 'https://example.com/b'), 'A published post with a link card can be without text, and stays so');
+});
+
+bts_section('When the text was last saved', static function () use ($site, &$owner, $ids, $row, $url, $form, $send): void {
+    $id = $ids['copies'];
+    $saved = static fn(): int => (int)strtotime((string)($form($url($id))['autosave_saved_at'] ?? ''));
+    $made = strtotime((string)$row($id)['created_at'] . ' UTC');
+    bts_check_same($saved(), $made, 'A post saved once was saved when it was made:');
+    bts_run($site, '$pdo->exec("UPDATE `{$prefix}posts` SET updated_at = NOW(), is_pinned = 1, pinned_at = NOW() WHERE id = ' . $id . '");');
+    bts_check_same($saved(), $made, 'A pin does not count:');
+    $now = time();
+    $send($url($id), ['body_markdown' => 'Saved again.'] + $form($url($id)));
+    bts_check(abs($saved() - $now) < 60, 'A save of another text does, in UTC');
+    $page = $form($url($ids['twoPage']))['autosave_saved_at'] ?? '';
+    bts_check(preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', (string)$page) === 1, 'The Page editor says it too: ' . $page);
+});
+
+bts_section('The composer', static function () use ($site, &$owner): void {
+    $post = static function (array $fields) use ($site, &$owner): array {
+        $form = bts_form_fields(bts_request($site, '/', $owner)['body'], 'name="stream_body"');
+        $answer = bts_request($site, '/admin/quick-post.php', $owner, $fields + $form, ['headers' => ['Accept: application/json']]);
+        return [(int)$answer['status'], (array)json_decode((string)$answer['body'], true)];
+    };
+    $lines = implode("\r\n", array_map(static fn(int $i): string => sprintf('%02d', $i) . str_repeat('x', 97), range(0, 49)));
+    [, $answer] = $post(['stream_body' => $lines, 'stream_description' => implode("\r\n", array_fill(0, 3, str_repeat('d', 99))), 'stream_submit_action' => 'draft']);
+    bts_check(($answer['ok'] ?? false) === true, 'A text of 4,999 characters with 49 line breaks is taken, and a description of 299 with two (' . ($answer['message'] ?? '') . ')');
+    [, $answer] = $post(['stream_body' => str_repeat('x', 5001), 'stream_submit_action' => 'draft']);
+    bts_check(str_contains((string)($answer['message'] ?? ''), 'too long'), 'One of 5,001 characters is not');
+    [$status, $answer] = $post(['stream_body' => 'Large.', 'padding' => str_repeat('x', 1200000)]);
+    bts_check($status === 413 && ($answer['ok'] ?? null) === false && str_contains((string)($answer['message'] ?? ''), 'too large together. This site takes 1 MB in one post. Nothing was posted.'), 'A request larger than PHP takes is told so (' . $status . ': ' . ($answer['message'] ?? '') . ')');
+});
+
+bts_section('The first address in a text', static function () use ($site): void {
+    $expected = [
+        'Read https://en.wikipedia.org/wiki/Bit_(horse) today' => 'https://en.wikipedia.org/wiki/Bit_(horse)',
+        "See 'https://example.com/it's-here', ok" => "https://example.com/it's-here",
+        '(https://example.com/a).' => 'https://example.com/a',
+        '[text](https://example.com/a_(b) "Title")' => 'https://example.com/a_(b)',
+        '[https://example.com/a](https://example.com/b)' => 'https://example.com/a',
+        'https://example.com/a(b' => 'https://example.com/a',
+        'https://example.com/?q=[1]&r={2}!' => 'https://example.com/?q=[1]&r={2}',
+        'none' => '',
+    ];
+    $seen = bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/link-preview.php"; bts_out(array_map("bms_link_preview_first_url", $arguments[0]));', [array_keys($expected)]);
+    bts_check_same($seen, array_values($expected), 'It is read whole, and nothing after it:');
+});
+
+bts_section('In Chrome', static function () use ($site, $ids): void {
+    $report = (string)getenv('BMS_EDITOR_WRITING_REPORT') ?: sys_get_temp_dir() . '/bms-editor-writing-' . bin2hex(random_bytes(4));
+    @mkdir($report, 0700, true);
+    $photos = [];
+    foreach ([1, 2] as $number) {
+        // Noise keeps each near 600 KB, so that two pass 1 MB.
+        $image = imagecreatetruecolor(700, 500);
+        mt_srand($number);
+        for ($x = 0; $x < 700; $x++) {
+            for ($y = 0; $y < 500; $y++) {
+                imagesetpixel($image, $x, $y, mt_rand(0, 0xFFFFFF));
+            }
+        }
+        $photos[] = $report . '/photo-' . $number . '.jpg';
+        imagejpeg($image, $photos[$number - 1], 96);
+    }
+    bts_run($site, '$pdo->exec("DELETE FROM `{$prefix}throttle_hits`");');
+    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'ids' => $ids, 'photos' => $photos]);
+    $status = bts_command(['node', __DIR__ . '/editor-writing-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log', 240)['status'];
+    $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
+    foreach ((array)($result['checks'] ?? []) as [$passed, $label, $seen]) {
+        bts_check($passed, $label . ($passed ? '' : ' (' . $seen . ')'));
+    }
+    if (!bts_check($status === 0 && ($result['errors'] ?? null) === [] && count($result['checks'] ?? []) > 40, 'Every step ran, without a page error: ' . json_encode($result['errors'] ?? null))) {
+        fwrite(STDOUT, (string)@file_get_contents($report . '/browser.log'));
+    }
+});
+
+bts_finish('Editor writing test');

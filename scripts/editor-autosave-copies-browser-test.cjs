@@ -131,7 +131,8 @@ result.preserved = preserved;
     await save();
     await page.locator('[data-bonumark-editor]').waitFor({state: 'attached'});
     await point('post-refused', {notice: await page.locator('.admin-content').first().innerText().then((text) => text.slice(0, 400))});
-    await typeInVisual(' Saved for real.');
+    // The editor comes back with what was typed (Work 85A), the slug too.
+    await page.locator('#stream_slug').evaluate((field) => { field.value = 'copy-post'; });
     await save();
     await point('post-saved');
 

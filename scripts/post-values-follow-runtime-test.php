@@ -94,11 +94,24 @@ function pv_form(string $site, array &$owner, string $screen, int $id): array
     return bts_form_fields(bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner)['body'], 'name="stream_title"');
 }
 
-/** Save the post in the full editor or Admin's Quick Edit ($screen) with $changes; $form is one that was opened before. Returns the notice. */
+/**
+ * Save the post in the full editor or Admin's Quick Edit ($screen) with
+ * $changes; $form is one that was opened before. Where the post changed
+ * since, the full editor comes back with what was sent (Work 85A), and is
+ * saved again. Returns the notice.
+ */
 function pv_save(string $site, array &$owner, string $screen, int $id, array $changes = [], ?array $form = null): string
 {
     $form ??= pv_form($site, $owner, $screen, $id);
-    bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner, array_merge($form, $changes));
+    $answer = bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner, array_merge($form, $changes));
+    if (preg_match('/[?&]typed=[0-9a-f]+/', (string)$answer['location'], $typed) === 1) {
+        $address = '/admin/' . $screen . '.php?id=' . $id . '&' . substr($typed[0], 1);
+        $refused = bts_request($site, $address, $owner)['body'];
+        if (!str_contains($refused, 'data-editor-changed')) {
+            return pv_notices($refused);
+        }
+        bts_request($site, $address, $owner, bts_form_fields($refused, 'name="stream_title"'));
+    }
     return pv_notices(bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner)['body']);
 }
 

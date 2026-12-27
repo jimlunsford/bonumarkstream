@@ -80,6 +80,7 @@ echo 'Hello';
 - Inside a quote, every rule on this page applies: paragraphs, headings, lists, code, tables, and quotes inside quotes. A level-1 heading at the start of a quote is kept.
 - A `>` with nothing after it separates two paragraphs of the same quote.
 - A line without `>` ends the quote. A blank line ends it too, so two quotes with a blank line between them stay two quotes.
+- Quotes nest up to 32 levels. A `>` past the 32nd is text.
 - A `>` with spaces before it is shown as text.
 
 ### Lists
@@ -122,6 +123,7 @@ echo 'Hello';
 - A table starts with a header line that holds a `|`, directly followed by a separator line: groups of three or more `-`, with a `|` between groups. The separator line needs at least two groups, but the header line alone sets the columns: `| Notes |` above `| --- | --- |` makes a table of one column. The `|` at the start and end of each line is optional.
 - Rows follow, one per line, up to a blank line or a line without a `|`.
 - Each row gets as many cells as the header has: missing cells are left empty, and extra cells are dropped.
+- The tables of one text are given up to 5,000 of those empty cells. A table that would bring the text past them is shown as its text.
 - Cells hold emphasis, code, links, and images. A `|` always separates cells, even inside backticks.
 - Colons in the separator line (`:---`, `:---:`, `---:`) are allowed, but they do not change the alignment.
 - A table can start directly under a paragraph line.

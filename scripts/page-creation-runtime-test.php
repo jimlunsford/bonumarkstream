@@ -95,7 +95,10 @@ foreach (['draft', 'published'] as $status) {
         } else {
             file_put_contents($root . '/_bonumark_stream/app/creation-fault', 'terms-after');
             $response = bts_request($site, '/admin/page-new.php', $owner, $fields($slug, $status));
-            bts_expect($response['status'] === 200 && str_contains($response['body'], 'Page creation failed.') && $response['location'] === '', 'Real New Page handler reports failure without success');
+            // The form comes back with what was sent (Work 85A).
+            $back = (string)parse_url($response['location'], PHP_URL_PATH) . '?' . (string)parse_url($response['location'], PHP_URL_QUERY);
+            $returned = $negative ? $response : bts_request($site, $back, $owner);
+            bts_expect($returned['status'] === 200 && str_contains($returned['body'], 'Page creation failed.') && ($negative ? $response['location'] === '' : $response['status'] === 302 && str_contains($back, '/admin/page-new.php?typed=') && str_contains($returned['body'], 'Synthetic **body**.')), 'Real New Page handler reports failure without success');
             bts_expect(!is_file($root . '/_bonumark_stream/app/creation-fault'), 'HTTP fault consumed in disposable PDO');
         }
         $after = $snapshot();
@@ -211,7 +214,8 @@ if (!$negative) {
     } finally {
         $pdo->exec("ALTER TABLE `{$prefix}post_terms` RENAME COLUMN creation_test_unavailable_column TO is_primary");
     }
-    bts_expect($response['status'] === 200 && str_contains($response['body'], 'Page creation failed.') && $snapshot() === $before, 'Native database association failure reaches HTTP error feedback and rolls back all writes');
+    $returned = bts_request($site, (string)parse_url($response['location'], PHP_URL_PATH) . '?' . (string)parse_url($response['location'], PHP_URL_QUERY), $owner);
+    bts_expect($response['status'] === 302 && str_contains($returned['body'], 'Page creation failed.') && $snapshot() === $before, 'Native database association failure reaches HTTP error feedback and rolls back all writes');
     $retry = bts_request($site, '/admin/page-new.php', $owner, $fields('native-association-failure','published'));
     $created = $activeRow('native-association-failure', 'published');
     bts_expect($retry['status'] === 302 && $created !== null && str_ends_with($retry['location'], '/admin/page-edit.php?id=' . (int)$created['id']), 'Native database failure retries successfully with original slug');
