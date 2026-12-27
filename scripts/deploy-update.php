@@ -87,6 +87,16 @@ if (!is_file($root . '/_bonumark_stream/installed.lock')) {
     exit(1);
 }
 
+// The site's own code, loaded below, may be an older release's that takes a
+// missing config.php for a new site, so a config.php that is gone is said
+// here, before anything is changed.
+if (!is_file($root . '/_bonumark_stream/config.php')) {
+    error_log('Bonumark Stream: configuration can\'t be read, the file is not there: ' . $root . '/_bonumark_stream/config.php');
+    fwrite(STDERR, "_bonumark_stream/config.php can't be read: the file is not there.\n");
+    fwrite(STDERR, "Nothing was changed. Put it back, then run this command again.\n");
+    exit(1);
+}
+
 // Load the target installation's runtime/database functions first. When this
 // helper is being run from an extracted newer release, the shared upgrade
 // engine then operates on the target site's config, paths, database, and data.
