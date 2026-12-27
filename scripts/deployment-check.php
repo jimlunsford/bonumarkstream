@@ -108,8 +108,8 @@ if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         echo "Package-managed file integrity: PASS\n";
     }
 
-    // A file no release shipped, in a folder an owner may well use, is the
-    // owner's: upgrades keep it, and this check names it.
+    // A file no release shipped is the owner's: upgrades keep it, and this
+    // check names it.
     $obsoleteFiles = bms_deployment_obsolete_package_files($root, $manifestFileSet);
     $ownFiles = array_values(array_filter($obsoleteFiles, static fn(string $relative): bool => bms_deployment_own_file($root, $relative)));
     $obsoleteFiles = array_values(array_diff($obsoleteFiles, $ownFiles));
@@ -198,8 +198,9 @@ echo "Next: open Admin > System Check for PHP runtime writability, private HTTP 
 exit(0);
 
 /**
- * Whether a file the release does not hold is the owner's: in one of the
- * public software folders, and shipped by no release. The code of an earlier
+ * Whether a file the release does not hold is the owner's: one in the
+ * software's folders that no release shipped. A retired bundled theme's files
+ * are not. The code of an earlier
  * version, which this check runs with where PHP cannot start a process, may
  * not have release-files.php loaded.
  */
@@ -208,7 +209,9 @@ function bms_deployment_own_file(string $root, string $relative): bool
     if (!function_exists('bms_release_retired_files')) {
         require_once $root . '/_bonumark_stream/app/release-files.php';
     }
-    return preg_match('#^(?:admin|api|assets|docs|scripts)/#', $relative) === 1 && !in_array($relative, bms_release_retired_files(), true);
+    $theme = preg_match('#^(?:_bonumark_stream|assets)/themes/([^/]+)/#', $relative, $match) === 1 ? $match[1] : '';
+    return bms_release_software_path($relative) && str_contains($relative, '/') && !in_array($relative, bms_release_retired_files(), true)
+        && (!in_array($theme, ['microblog-stream', 'profile-editorial', 'profile-split'], true) || !bms_deployment_retired_bundled_theme($root, $theme));
 }
 
 /** What the main .htaccess holds (bms_server_rules_root_status()), or '' where this process's code can't tell. */

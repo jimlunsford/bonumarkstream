@@ -6,11 +6,13 @@
  * one's then. It uses nothing but PHP and the upgrader's marker
  * (upgrader.php), and says to functions.php that this page does not wait.
  *
- * While the upgrade puts its files in place, the page waits until it is done
- * and is then opened again, on the new files. Where the upgrade was stopped
- * at that, the rest of the copies it had made ready, each beside the file it
- * replaces and checked already, are put in place here: Admin then runs one
- * release's code, and the owner can upload the same package again to finish.
+ * While the upgrade puts its files in place, or puts the old ones back, the
+ * page waits until it is done and is then opened again. Where the upgrade was
+ * stopped while it put its files in place, the rest of the copies it had made
+ * are put in place here: Admin then runs one release's code, and the owner can
+ * upload the same package again to finish. The marker names that set of copies
+ * by its token, and only once every one of them was made and checked, so no
+ * other copy is ever put in place here.
  */
 
 declare(strict_types=1);
@@ -21,35 +23,38 @@ if (!defined('BMS_UPGRADE_UNDER_WAY_LOADED')) {
     (static function (): void {
         $private = dirname(__DIR__);
         $marker = $private . '/data/upgrade-recovery.json';
-        // Whether files are being put in place: what the marker says, or null.
-        $placing = static function () use ($marker): ?array {
+        // What the marker says while files are being replaced, or null.
+        $replacing = static function () use ($marker): ?array {
             clearstatcache(true, $marker);
             $state = is_file($marker) ? json_decode((string)@file_get_contents($marker), true) : null;
-            return is_array($state) && ($state['step'] ?? '') === 'placing' ? $state : null;
+            return is_array($state) && in_array($state['step'] ?? '', ['placing', 'putting_back'], true) ? $state : null;
         };
-        if (PHP_SAPI === 'cli' || $placing() === null) {
+        if (PHP_SAPI === 'cli' || $replacing() === null) {
             return;
         }
 
-        // The upgrade holds the migration lock while it runs.
+        // The upgrade holds the migration lock while it runs. Once the marker
+        // says that the files are done, the lock is left alone: the database
+        // migrations take it next.
         $lock = @fopen($private . '/tmp/migration.lock', 'r');
-        for ($waited = 0; $lock !== false && !flock($lock, LOCK_EX | LOCK_NB); $waited++) {
+        for ($waited = 0; ($state = $replacing()) !== null && $lock !== false && !flock($lock, LOCK_EX | LOCK_NB); $waited++) {
             if ($waited === 200) {
                 return;
             }
             usleep(100000);
         }
-        $state = $placing();
-        if ($state !== null && $lock !== false) {
-            // It was stopped. The copies are named .bms-upgrade-, a token, a
+        $token = (string)($state['token'] ?? '');
+        if ($state !== null && $lock !== false && $state['step'] === 'placing' && preg_match('/^[a-f0-9]{16}$/', $token) === 1) {
+            // It was stopped. The copies are named .bms-upgrade-, the token, a
             // hyphen and the file's own name.
             $root = dirname($private);
+            $prefix = '.bms-upgrade-' . $token . '-';
             $copies = [];
-            $look = static function (string $folder, bool $below) use (&$look, &$copies): void {
+            $look = static function (string $folder, bool $below) use (&$look, &$copies, $prefix): void {
                 foreach (@scandir($folder) ?: [] as $name) {
                     $path = $folder . '/' . $name;
-                    if (preg_match('/^\.bms-upgrade-[a-f0-9]{16}-(.+)$/', $name, $match) === 1 && is_file($path) && !is_link($path)) {
-                        $copies[$path] = $folder . '/' . $match[1];
+                    if (str_starts_with($name, $prefix) && is_file($path) && !is_link($path)) {
+                        $copies[$path] = $folder . '/' . substr($name, strlen($prefix));
                     } elseif ($below && $name !== '.' && $name !== '..' && is_dir($path) && !is_link($path)) {
                         $look($path, true);
                     }
@@ -60,17 +65,23 @@ if (!defined('BMS_UPGRADE_UNDER_WAY_LOADED')) {
             }
             $look($private, false);
             $look($root, false);
+            $left = 0;
             foreach ($copies as $copy => $file) {
-                if (@rename($copy, $file) && function_exists('opcache_invalidate')) {
+                if (!@rename($copy, $file)) {
+                    $left++;
+                } elseif (function_exists('opcache_invalidate')) {
                     @opcache_invalidate($file, true);
                 }
             }
-            // The other pages need not wait any longer.
-            unset($state['step']);
-            $state['status'] = 'recovery_required';
-            $temporary = $marker . '.' . bin2hex(random_bytes(8));
-            if (@file_put_contents($temporary, json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") === false || !@rename($temporary, $marker)) {
-                @unlink($temporary);
+            // The other pages need not wait any longer, unless this account
+            // may not replace the site's files: they are still a mix then.
+            if ($left === 0) {
+                unset($state['step'], $state['token']);
+                $state['status'] = 'recovery_required';
+                $temporary = $marker . '.' . bin2hex(random_bytes(8));
+                if (@file_put_contents($temporary, json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") === false || !@rename($temporary, $marker)) {
+                    @unlink($temporary);
+                }
             }
         }
         if ($lock !== false) {

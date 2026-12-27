@@ -29,10 +29,12 @@ require_once __DIR__ . '/zip-entries.php';
  *
  * The marker, _bonumark_stream/data/upgrade-recovery.json, is written before
  * the first copy and says which package it is, by its SHA-256, and how far the
- * upgrade came: "copy_in_progress" with the step "staging" or "placing", then
- * "migration_in_progress", and "recovery_required" once one failed. It goes
- * when the upgrade is complete, or when everything is back as it was. While
- * it's there, the same package can be run again, and goes on from there.
+ * upgrade came: "copy_in_progress" with the step "staging" while the copies
+ * are made, "placing" once every one is made and checked, which its token then
+ * names, or "putting_back"; then "migration_in_progress"; and
+ * "recovery_required" once one failed. It goes when the upgrade is complete,
+ * or when everything is back as it was. While it's there, the same package can
+ * be run again, and goes on from there.
  *
  * The owner-run helper can load this file from the new release next to an
  * older site's functions. So it calls only functions that v0.6.0 has too, or
@@ -339,14 +341,14 @@ function bms_upgrade_obsolete_files(string $publicRoot, array $package, array $i
     return $obsolete;
 }
 
-/** The files below a folder, by their paths in it. Symbolic links are neither followed nor listed. */
+/** The files below a folder, by their paths in it. Symbolic links are neither followed nor listed, and a folder this account can't read is passed over. */
 function bms_upgrade_files_below(string $folder): array
 {
     if (!is_dir($folder) || is_link($folder)) {
         return [];
     }
     $files = [];
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($folder, FilesystemIterator::SKIP_DOTS)) as $item) {
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($folder, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD) as $item) {
         if ($item->isFile() && !$item->isLink()) {
             $files[] = str_replace('\\', '/', substr($item->getPathname(), strlen($folder) + 1));
         }
@@ -391,7 +393,7 @@ function bms_upgrade_marker_path(): string
  * is recorded. The marker is read here, since an earlier database.php knows
  * neither an upgrade that stopped among the files nor the package's digest.
  *
- * @return array{status:string,phase:string,step:string,from_version:string,to_version:string,backup_path:string,started_at:string,updated_at:string,package_sha256:string}|array{}
+ * @return array{status:string,phase:string,step:string,token:string,from_version:string,to_version:string,backup_path:string,started_at:string,updated_at:string,package_sha256:string}|array{}
  */
 function bms_upgrade_recovery_state_current(): array
 {
@@ -401,7 +403,7 @@ function bms_upgrade_recovery_state_current(): array
         return [];
     }
     $state = [];
-    foreach (['status', 'phase', 'step', 'from_version', 'to_version', 'backup_path', 'started_at', 'updated_at', 'package_sha256'] as $field) {
+    foreach (['status', 'phase', 'step', 'token', 'from_version', 'to_version', 'backup_path', 'started_at', 'updated_at', 'package_sha256'] as $field) {
         $state[$field] = is_scalar($marker[$field] ?? null) ? trim((string)$marker[$field]) : '';
     }
     $state['phase'] = $state['phase'] !== '' ? $state['phase'] : 'database_migration';
@@ -413,8 +415,10 @@ function bms_upgrade_recovery_state_current(): array
 function bms_upgrade_write_recovery_marker(array $state): void
 {
     $marker = ['status' => (string)($state['status'] ?? ''), 'phase' => (string)($state['phase'] ?? 'database_migration')];
-    if (($state['step'] ?? '') !== '') {
-        $marker['step'] = (string)$state['step'];
+    foreach (['step', 'token'] as $field) {
+        if (($state[$field] ?? '') !== '') {
+            $marker[$field] = (string)$state[$field];
+        }
     }
     foreach (['from_version', 'to_version', 'backup_path'] as $field) {
         $marker[$field] = trim((string)($state[$field] ?? ''));
@@ -923,9 +927,18 @@ function bms_upgrade_write_file(string $path, string $contents, ?array $rights =
     clearstatcache(true, $path);
 }
 
-/** Copy a file, or a folder and what is in it, into the private backup. */
-function bms_upgrade_copy_recursive(string $source, string $destination): void
+/**
+ * Copy a file, or a folder and what is in it, into the private backup, but
+ * for the files $leaveOut has as keys, by their whole paths. A folder is made
+ * for the files in it.
+ *
+ * @param array<string,true> $leaveOut
+ */
+function bms_upgrade_copy_recursive(string $source, string $destination, array $leaveOut = []): void
 {
+    if (isset($leaveOut[$source])) {
+        return;
+    }
     if (is_file($source)) {
         bms_upgrade_make_folder(dirname($destination));
         if (!@copy($source, $destination)) {
@@ -936,17 +949,33 @@ function bms_upgrade_copy_recursive(string $source, string $destination): void
     if (!is_dir($source)) {
         return;
     }
-    bms_upgrade_make_folder($destination);
-    foreach (array_diff(scandir($source) ?: [], ['.', '..']) as $item) {
+    foreach (array_diff(@scandir($source) ?: [], ['.', '..']) as $item) {
         // What an upgrade that was stopped left beside the files is no software.
-        if (!str_starts_with((string)$item, BMS_UPGRADE_STAGED_PREFIX)) {
-            bms_upgrade_copy_recursive($source . '/' . $item, $destination . '/' . $item);
+        if (preg_match('/^' . preg_quote(BMS_UPGRADE_STAGED_PREFIX, '/') . '[a-f0-9]{16}-/', (string)$item) !== 1) {
+            bms_upgrade_copy_recursive($source . '/' . $item, $destination . '/' . $item, $leaveOut);
         }
     }
 }
 
-function bms_upgrade_backup_existing(array $items, string $backupRoot, string $publicRoot): void
+/**
+ * The files in the software folders that no release shipped, and that the new
+ * package, whose files are $package, doesn't bring either: an upgrade doesn't
+ * touch them, so its backup leaves them out. None when the installed release's
+ * manifest, whose files are $installed, can't be read.
+ *
+ * @param array<string,mixed> $installed
+ * @param array<string,mixed> $package
+ * @return list<string>
+ */
+function bms_upgrade_own_files(string $publicRoot, array $installed, array $package = []): array
 {
+    return $installed === [] ? [] : bms_release_other_files($publicRoot, $installed + $package)['other'];
+}
+
+/** Back up the software in $items, without the files in $leaveOut, and config.php. */
+function bms_upgrade_backup_existing(array $items, string $backupRoot, string $publicRoot, array $leaveOut = []): void
+{
+    $leaveOut = array_fill_keys(array_map(static fn(string $relative): string => $publicRoot . '/' . $relative, $leaveOut), true);
     // Public media and upload directories are owner data preserved in place.
     // The release package contains media/.gitkeep, but that must not cause a
     // full media library copy inside every private upgrade backup.
@@ -960,7 +989,7 @@ function bms_upgrade_backup_existing(array $items, string $backupRoot, string $p
         if (!file_exists($source)) {
             continue;
         }
-        bms_upgrade_copy_recursive($source, $backupRoot . '/' . $item);
+        bms_upgrade_copy_recursive($source, $backupRoot . '/' . $item, $leaveOut);
     }
 
     $config = $publicRoot . '/_bonumark_stream/config.php';
@@ -1054,11 +1083,15 @@ function bms_upgrade_put_back(array $files, array $removed, string $backupRoot, 
 }
 
 /**
- * Remove the copies an attempt staged beside the site's files and never put
- * in place. No other process runs an upgrade: the caller holds the lock.
+ * The copies an attempt made beside the site's files and has not put in place,
+ * as the copy's path => the path of the file it is for: those of $token, or
+ * of every attempt. A file whose name only begins like one's is not one.
+ *
+ * @return array<string,string>
  */
-function bms_upgrade_remove_staged(string $publicRoot): void
+function bms_upgrade_waiting_copies(string $publicRoot, string $token = ''): array
 {
+    $pattern = '/^' . preg_quote(BMS_UPGRADE_STAGED_PREFIX, '/') . ($token !== '' ? preg_quote($token, '/') : '[a-f0-9]{16}') . '-(.+)$/';
     $folders = [$publicRoot, $publicRoot . '/_bonumark_stream'];
     foreach (bms_release_software_folders() as $folder) {
         $path = $publicRoot . '/' . rtrim($folder, '/');
@@ -1066,22 +1099,33 @@ function bms_upgrade_remove_staged(string $publicRoot): void
             continue;
         }
         $folders[] = $path;
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD) as $item) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD) as $item) {
             if ($item->isDir() && !$item->isLink()) {
                 $folders[] = $item->getPathname();
             }
         }
     }
+    $copies = [];
     foreach ($folders as $folder) {
-        $staged = false;
         foreach (@scandir($folder) ?: [] as $name) {
-            if (str_starts_with($name, BMS_UPGRADE_STAGED_PREFIX)) {
-                $staged = @unlink($folder . '/' . $name) || $staged;
+            if (preg_match($pattern, $name, $match) === 1 && is_file($folder . '/' . $name) && !is_link($folder . '/' . $name)) {
+                $copies[$folder . '/' . $name] = $folder . '/' . $match[1];
             }
         }
-        if ($staged) {
+    }
+    return $copies;
+}
+
+/**
+ * Remove every copy that waits beside the site's files. No other process runs
+ * an upgrade: the caller holds the lock.
+ */
+function bms_upgrade_remove_staged(string $publicRoot): void
+{
+    foreach (bms_upgrade_waiting_copies($publicRoot) as $copy => $path) {
+        if (@unlink($copy)) {
             // A folder the attempt added holds nothing else.
-            bms_upgrade_remove_empty_folders($publicRoot, bms_upgrade_label($folder . '/x'));
+            bms_upgrade_remove_empty_folders($publicRoot, bms_upgrade_label($path));
         }
     }
 }
@@ -1109,11 +1153,12 @@ function bms_upgrade_space_needed(ZipArchive $zip, bool $withBackup): int
 {
     $bytes = 2 * 1024 * 1024 + bms_zip_extracted_bytes($zip);
     if ($withBackup) {
-        $publicRoot = bms_public_path();
+        $publicRoot = rtrim(bms_public_path(), '/\\');
+        $own = array_fill_keys(bms_upgrade_own_files($publicRoot, bms_release_manifest_files(bms_root_path('RELEASE-MANIFEST.json'))), true);
         foreach (array_merge(bms_release_software_folders(), ['', '_bonumark_stream/']) as $folder) {
             $path = rtrim($publicRoot . '/' . $folder, '/');
             foreach (in_array($folder, ['', '_bonumark_stream/'], true) ? array_filter(@scandir($path) ?: [], static fn(string $name): bool => is_file($path . '/' . $name)) : bms_upgrade_files_below($path) as $file) {
-                $bytes += (int)(ceil((int)@filesize($path . '/' . $file) / 4096) * 4096);
+                $bytes += isset($own[$folder . $file]) ? 0 : (int)(ceil((int)@filesize($path . '/' . $file) / 4096) * 4096);
             }
         }
     }
@@ -1526,6 +1571,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
             : '';
         $historyFromVersion = $recoveryResume && $recovery['from_version'] !== '' ? $recovery['from_version'] : $currentVersion;
 
+        $software = bms_upgrade_package_software($packageRoot);
         $backupRoot = $keptBackup;
         if ($backupRoot === '') {
             // A folder of its own, never one an earlier backup made in the
@@ -1536,25 +1582,31 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
             }
             $ownBackup = true;
             $softwareItems = bms_upgrade_software_items($packageRoot);
-            bms_upgrade_make_backup($softwareItems, $backupRoot, $publicRoot, $historyFromVersion, $packageVersion);
+            bms_upgrade_make_backup($softwareItems, $software, $backupRoot, $publicRoot, $historyFromVersion, $packageVersion);
         }
 
         // Which files the installed release shipped is in the backup's
         // manifest: the site's may be the new one's already.
-        $software = bms_upgrade_package_software($packageRoot);
         $installed = bms_release_manifest_files($backupRoot . '/_bonumark_stream/RELEASE-MANIFEST.json');
         $obsolete = bms_upgrade_obsolete_files($publicRoot, $software, $installed);
         foreach ($obsolete as $relative) {
             bms_upgrade_copy_recursive($publicRoot . '/' . $relative, $backupRoot . '/_removed-software/' . $relative);
         }
 
-        // Where the site is a mix of both versions already, its pages wait
-        // from here on; otherwise only while the files are put in place.
+        // Where the first attempt stopped while it put its files in place, the
+        // rest of its copies go there now: the site is one version again while
+        // new copies are made.
         $amongFiles = bms_upgrade_recovery_is_among_files($recovery);
+        if ($amongFiles && $recovery['step'] === 'placing' && $recovery['token'] !== '') {
+            foreach (bms_upgrade_waiting_copies($publicRoot, $recovery['token']) as $copy => $path) {
+                bms_upgrade_put_in_place($copy, $path);
+            }
+        }
         $marker = [
             'status' => 'copy_in_progress',
             'phase' => 'software_copy',
-            'step' => $amongFiles ? 'placing' : 'staging',
+            // A stop while files were put back left a mix: the pages wait on.
+            'step' => $amongFiles && $recovery['step'] === 'putting_back' ? 'putting_back' : 'staging',
             'from_version' => $historyFromVersion,
             'to_version' => $packageVersion,
             'backup_path' => $backupRoot,
@@ -1581,7 +1633,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
             bms_upgrade_remove_backup_folder($backupRoot);
         }
         if ($marked) {
-            $recovery ? bms_upgrade_write_recovery_marker(['status' => 'recovery_required', 'step' => ''] + $recovery) : bms_upgrade_clear_recovery_marker();
+            $recovery ? bms_upgrade_write_recovery_marker(['status' => 'recovery_required', 'step' => '', 'token' => ''] + $recovery) : bms_upgrade_clear_recovery_marker();
         }
         if ($backupRoot !== '') {
             bms_log_admin_exception('upgrade-install', $e);
@@ -1596,7 +1648,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
     $removed = [];
     try {
         if (!$databaseMayHaveChanged) {
-            bms_upgrade_write_recovery_marker(['step' => 'placing'] + $marker);
+            bms_upgrade_write_recovery_marker(['step' => 'placing', 'token' => $token] + $marker);
             // Requests that began before the marker finish on the old files.
             usleep(300000);
         }
@@ -1629,10 +1681,19 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
         // continues safely; subsequent requests compile the upgraded files.
         bms_upgrade_reset_php_runtime_cache();
     } catch (Throwable $e) {
-        // The unpacked package goes first: putting files back needs room.
-        bms_upgrade_remove_staged($publicRoot);
+        // The unpacked package goes first: putting files back needs room. The
+        // marker comes before the copies go: from then on they are no longer
+        // the whole set.
         bms_upgrade_remove_temp($tmpRoot);
         bms_log_admin_exception('upgrade-install', $e);
+        if (!$databaseMayHaveChanged) {
+            try {
+                bms_upgrade_write_recovery_marker(['step' => 'putting_back'] + $marker);
+            } catch (Throwable $markerError) {
+                bms_log_admin_exception('upgrade-recovery-marker', $markerError);
+            }
+        }
+        bms_upgrade_remove_staged($publicRoot);
         if ($databaseMayHaveChanged) {
             throw new RuntimeException('The upgrade stopped while it put its files in place. The files it replaced are the new release\'s, which the database may need already. Upload the same package again and run it: it goes on from there.');
         }
@@ -1676,7 +1737,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
         // The SQL migrations only: this process loaded the code of the
         // version it replaces. The first request or process that runs the
         // new code finishes the PHP steps (bms_finish_migration_steps()).
-        $ran = bms_run_migrations($historyFromVersion, false);
+        $ran = bms_upgrade_run_migrations($historyFromVersion);
         bms_upgrade_record_history($historyFromVersion, $packageVersion, $ran, $removed, $historyNote);
         $result = [
             'from' => $historyFromVersion,
@@ -1700,6 +1761,27 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
     }
 }
 
+/**
+ * bms_run_migrations() for the SQL migrations. Its runner gives up at once
+ * when it can't have the lock, and a page that looks whether an upgrade runs
+ * holds it for a moment, so one refusal is tried again, for two seconds.
+ */
+function bms_upgrade_run_migrations(string $fromVersion): array
+{
+    for ($try = 0;; $try++) {
+        try {
+            return bms_run_migrations($fromVersion, false);
+        } catch (RuntimeException $e) {
+            // An older site's runner throws a plain RuntimeException.
+            $locked = get_class($e) === 'BmsMigrationLockedException' || str_starts_with(bms_upgrade_message_of($e, ''), 'Another migration or upgrade appears to be running.');
+            if (!$locked || $try === 40) {
+                throw $e;
+            }
+        }
+        usleep(50000);
+    }
+}
+
 /** The files put in place after all others, in this order: what says which version the site runs comes last. */
 function bms_upgrade_files_placed_last(): array
 {
@@ -1716,15 +1798,16 @@ function bms_upgrade_message_of(Throwable $e, string $fallback): string
  * Back up the software into $backupRoot. UPGRADE.txt is written last: a
  * backup that has it is whole.
  */
-function bms_upgrade_make_backup(array $softwareItems, string $backupRoot, string $publicRoot, string $fromVersion, string $toVersion): void
+function bms_upgrade_make_backup(array $softwareItems, array $software, string $backupRoot, string $publicRoot, string $fromVersion, string $toVersion): void
 {
-    bms_upgrade_backup_existing($softwareItems, $backupRoot, $publicRoot);
+    $ownFiles = bms_upgrade_own_files($publicRoot, bms_release_manifest_files($publicRoot . '/_bonumark_stream/RELEASE-MANIFEST.json'), $software);
+    bms_upgrade_backup_existing($softwareItems, $backupRoot, $publicRoot, $ownFiles);
     bms_upgrade_write_file($backupRoot . '/UPGRADE.txt', "Bonumark Stream upgrade\n" .
         "From: {$fromVersion}\n" .
         "To: {$toVersion}\n" .
         "Date: " . gmdate('c') . "\n" .
         "This folder holds the software as it was before that upgrade. Files the upgrade removed are in _removed-software/ too.\n" .
-        "Not in it, since upgrades leave them in place: _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/ and uploads/.\n");
+        "Not in it, since upgrades leave them in place: _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, and files in the software's folders that no release shipped.\n");
 }
 
 /** The upgrade backup at $path when it is one, and whole, or ''. */
@@ -1812,6 +1895,23 @@ function bms_upgrade_waiting_finish(): array
     $path = bms_upgrade_waiting_finish_path();
     $result = is_file($path) ? json_decode((string)@file_get_contents($path), true) : null;
     return is_array($result) && is_string($result['to'] ?? null) ? $result : [];
+}
+
+/**
+ * Count a try of the step before it runs. The record stays until the step is
+ * done, so that one that is stopped runs again, but for its third try: a step
+ * that fails each time must not keep the owner out of Admin.
+ */
+function bms_upgrade_try_waiting_finish(): void
+{
+    $result = bms_upgrade_waiting_finish();
+    if ($result === []) {
+        return;
+    }
+    $result['tries'] = (int)($result['tries'] ?? 0) + 1;
+    if ($result['tries'] >= 3 || !bms_upgrade_write_waiting_finish($result)) {
+        bms_upgrade_clear_waiting_finish();
+    }
 }
 
 function bms_upgrade_clear_waiting_finish(): void
@@ -2133,7 +2233,7 @@ function bms_upgrade_finish_root_rules(string $backupRoot): array
     $rules = (string)@file_get_contents(bms_root_path('app/server-rules/root.htaccess'));
     // Next to an older site's functions the new release's own process, which
     // follows, does it.
-    if ($backup === '' || $rules === '' || !is_file($path) || is_link($path) || !function_exists('bms_probe_public_url_mode')) {
+    if ($backup === '' || $rules === '' || !is_file($path) || is_link($path) || !function_exists('bms_readonly_http_probe')) {
         return $result;
     }
     $result['backup'] = basename($backup);
@@ -2170,10 +2270,10 @@ function bms_upgrade_finish_root_rules(string $backupRoot): array
     }
 
     try {
-        $answered = bms_probe_public_url_mode()['status'] !== 'fail';
+        $answered = bms_upgrade_site_answers();
         foreach ([$status => $wanted, 'release_only' => $rules, 'as_it_was' => $now] as $status => $bytes) {
             bms_upgrade_write_file($path, $bytes);
-            if (!$answered || $bytes === $now || bms_probe_public_url_mode()['status'] !== 'fail') {
+            if (!$answered || $bytes === $now || bms_upgrade_site_answers()) {
                 break;
             }
         }
@@ -2185,16 +2285,30 @@ function bms_upgrade_finish_root_rules(string $backupRoot): array
 }
 
 /**
+ * Whether the site's own address answers. Any answer but a server error is
+ * one: lines in .htaccess may well ask for a password, keep this server's own
+ * address out, or send the request elsewhere.
+ */
+function bms_upgrade_site_answers(): bool
+{
+    $response = bms_readonly_http_probe(rtrim((string)bms_setting_or_config('base_url'), '/') . '/api/v1/status');
+    $status = (int)($response['status'] ?? 0);
+    return $status > 0 && $status < 500;
+}
+
+/**
  * Put back the owner's own files that an earlier version's upgrader took out
  * of the public software folders, from the backup it kept them in: those that
  * neither the release it replaced nor an earlier one had shipped. Later
- * upgraders leave them in place (bms_upgrade_obsolete_files()).
+ * upgraders leave them in place (bms_upgrade_obsolete_files()). Such a file
+ * from the private folders, where nothing of the owner's is expected, is
+ * named and stays in the backup.
  *
- * @return array{restored:list<string>, failed:list<string>}
+ * @return array{restored:list<string>, failed:list<string>, left_out:list<string>}
  */
 function bms_upgrade_return_own_files(string $backupRoot): array
 {
-    $result = ['restored' => [], 'failed' => []];
+    $result = ['restored' => [], 'failed' => [], 'left_out' => []];
     $backup = bms_upgrade_finish_backup_root($backupRoot, false);
     $replaced = $backup !== '' ? bms_release_manifest_files($backup . '/_bonumark_stream/RELEASE-MANIFEST.json') : [];
     if ($replaced === []) {
@@ -2203,7 +2317,12 @@ function bms_upgrade_return_own_files(string $backupRoot): array
     $shipped = $replaced + bms_release_manifest_files(bms_root_path('RELEASE-MANIFEST.json')) + array_fill_keys(bms_release_retired_files(), '');
     foreach (bms_upgrade_files_below($backup . '/_removed-software') as $relative) {
         $path = bms_public_path($relative);
-        if (preg_match('#^(?:admin|api|assets|docs|scripts)/(?!themes/)#', $relative) !== 1 || isset($shipped[$relative]) || file_exists($path) || is_link($path)) {
+        $theme = preg_match('#^(?:_bonumark_stream|assets)/themes/([^/]+)/#', $relative, $match) === 1 ? $match[1] : '';
+        if (isset($shipped[$relative]) || isset(bms_upgrade_retired_bundled_theme_slugs()[$theme]) || !str_contains($relative, '/') || file_exists($path) || is_link($path)) {
+            continue;
+        }
+        if (str_starts_with($relative, '_bonumark_stream/')) {
+            $result['left_out'][] = $relative;
             continue;
         }
         try {
@@ -2363,13 +2482,13 @@ function bms_upgrade_prune_backups(array $keep = []): array
  * earlier upgrader removed, remove repository files that release packages no
  * longer include, and keep only the newest upgrade backups.
  *
- * @return array{media_rules:array{status:string,backup:string}, theme_rules:array{status:string,backup:string}, root_rules:array<string,mixed>, own_files:array{restored:list<string>,failed:list<string>,kept:list<string>}, server_rules:array{installed:list<string>,failed:array<string,string>}, root_files:array{installed:list<string>,failed:array<string,string>}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
+ * @return array{media_rules:array{status:string,backup:string}, theme_rules:array{status:string,backup:string}, root_rules:array<string,mixed>, own_files:array{restored:list<string>,failed:list<string>,left_out:list<string>,kept:list<string>}, server_rules:array{installed:list<string>,failed:array<string,string>}, root_files:array{installed:list<string>,failed:array<string,string>}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
  */
 function bms_upgrade_finish_site_files(string $backupRoot = ''): array
 {
     $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'theme_rules' => ['status' => 'unavailable', 'backup' => ''], 'server_rules' => ['installed' => [], 'failed' => []], 'root_files' => ['installed' => [], 'failed' => []], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => ''], 'backups' => ['removed' => [], 'failed' => []]];
     $result['root_rules'] = ['status' => 'skipped'];
-    $result['own_files'] = ['restored' => [], 'failed' => [], 'kept' => []];
+    $result['own_files'] = ['restored' => [], 'failed' => [], 'left_out' => [], 'kept' => []];
     $upgradeBackup = $backupRoot;
     foreach (['media_rules' => 'media/.htaccess', 'theme_rules' => 'assets/themes/.htaccess'] as $key => $relative) {
         try {
@@ -2468,6 +2587,10 @@ function bms_upgrade_finish_site_files_notices(array $result): array
     }
     if ($failed !== []) {
         $notices[] = ['type' => 'warning', 'message' => 'The upgrade took out files of yours and could not put them back: ' . bms_release_file_list($failed, 10) . '. They are in _removed-software in the newest folder of _bonumark_stream/backups/upgrades/.'];
+    }
+    $leftOut = array_values((array)($result['own_files']['left_out'] ?? []));
+    if ($leftOut !== []) {
+        $notices[] = ['type' => 'info', 'message' => 'The upgrade took files that no release shipped out of the software\'s private folders: ' . bms_release_file_list($leftOut, 10) . '. They are in _removed-software in its backup, in _bonumark_stream/backups/upgrades/.'];
     }
     $installedRules = array_values((array)($result['server_rules']['installed'] ?? []));
     $failedRules = array_keys((array)($result['server_rules']['failed'] ?? []));

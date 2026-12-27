@@ -8,8 +8,8 @@
  * anything else runs, as when they were all in this file.
  */
 
-// While an upgrade puts its files in place, which takes a moment, some are the
-// old release's and some the new one's. Every page waits then, before anything
+// While an upgrade puts its files in place, or the old ones back, which takes a
+// moment, some are the old release's and some the new one's. Every page waits then, before anything
 // else is loaded: this answer needs no other file. The upgrader's marker says
 // so (upgrader.php). Admin → Upgrade never waits here (upgrade-under-way.php),
 // and nothing does for a marker older than ten minutes: a stopped upgrade must
@@ -17,7 +17,7 @@
 if (PHP_SAPI !== 'cli' && !defined('BMS_UPGRADE_UNDER_WAY_LOADED')
     && is_file(dirname(__DIR__) . '/data/upgrade-recovery.json')
     && abs(time() - (int)@filemtime(dirname(__DIR__) . '/data/upgrade-recovery.json')) < 600
-    && preg_match('/"step":\s*"placing"/', (string)@file_get_contents(dirname(__DIR__) . '/data/upgrade-recovery.json')) === 1) {
+    && preg_match('/"step":\s*"(?:placing|putting_back)"/', (string)@file_get_contents(dirname(__DIR__) . '/data/upgrade-recovery.json')) === 1) {
     http_response_code(503);
     header('Retry-After: 30');
     header('Cache-Control: no-store');

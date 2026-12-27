@@ -738,16 +738,17 @@ function bms_require_login(): void
 function bms_upgrade_finish_is_waiting(): bool
 {
     $path = bms_root_path('data/upgrade-finish.json');
+    // A damaged record says nothing, and waits for nothing.
+    $recorded = is_file($path) && is_string(json_decode((string)@file_get_contents($path), true)['to'] ?? null);
     if (!empty($_SESSION['completed_upgrade'])) {
-        if (empty($_SESSION['completed_upgrade']['recorded']) || is_file($path)) {
+        if ($recorded || empty($_SESSION['completed_upgrade']['recorded'])) {
             return true;
         }
         // It ran since, from another browser or a terminal.
         unset($_SESSION['completed_upgrade']);
     }
-    // A file this browser's session has finished, and could not remove, waits
-    // for nothing.
-    return is_file($path) && ($_SESSION['finished_upgrade'] ?? '') !== (string)@md5_file($path);
+    // Nor does one this browser has finished, and could not remove.
+    return $recorded && ($_SESSION['finished_upgrade'] ?? '') !== (string)@md5_file($path);
 }
 
 /**

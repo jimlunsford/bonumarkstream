@@ -535,8 +535,8 @@ try {
     $lines = explode("\n", $failing['output']);
     bts_check($failing['code'] === 1 && in_array('FAIL: Package-managed file hash mismatch: README.md', $lines, true) && in_array('FAIL: Package-managed file is missing: LICENSE', $lines, true) && !in_array('Package-managed file integrity: PASS', $lines, true),
         'The deployment check fails with exit code 1 and names the changed and the missing package file');
-    bts_check(in_array('FAIL: Obsolete package-managed files remain from an older release: _bonumark_stream/migrations/9999_upgrade_finish_probe.php, docs/HISTORY.md', $lines, true)
-        && preg_grep('/^NOTE: Files in the release\'s folders that no release shipped, kept by upgrades as yours: admin\/upgrade-finish-own\.php\b.*\. Delete any you did not put there\.$/', $lines) !== []
+    bts_check(in_array('FAIL: Obsolete package-managed files remain from an older release: docs/HISTORY.md', $lines, true)
+        && preg_grep('/^NOTE: Files in the release\'s folders that no release shipped, kept by upgrades as yours: _bonumark_stream\/migrations\/9999_upgrade_finish_probe\.php, admin\/upgrade-finish-own\.php\b.*\. Delete any you did not put there\.$/', $lines) !== []
         && !str_contains($failing['output'], 'owner-notes') && !str_contains($failing['output'], 'owner-theme') && !str_contains($failing['output'], 'microblog-stream') && !str_contains($failing['output'], 'uploads/'),
         "The deployment check names the obsolete package files, in order, says which file is the owner's, and names no other owner file, owner theme, or upload");
     bts_check(in_array('FAIL: Required runtime directory is missing: _bonumark_stream/import-staging', $lines, true) && !in_array('Runtime directory presence: PASS', $lines, true), 'The deployment check names the missing runtime folder');

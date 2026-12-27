@@ -159,6 +159,7 @@ $later = static function (string $number, string $migration = "return ['DO 0'];"
         '_bonumark_stream/app/interrupted/added.php' => "<?php\n// Added by {$number}.\n",
         '_bonumark_stream/migrations/99' . substr(str_replace('.', '', $number), -2) . '_interrupted.php' => "<?php\n{$migration}\n",
         'docs/THEMING.md' => null,
+        'docs/interrupted.txt' => 'The release brings one.',
         'admin/help.php' => file_get_contents($same['root'] . '/admin/help.php') . "<!-- {$number} -->\n",
     ]);
 };
@@ -173,6 +174,7 @@ $owner = bts_sign_in($site)['cookies'];
 file_put_contents($root . '/.htaccess', BUI_ABOVE . $rules . BUI_BELOW);
 file_put_contents($root . '/assets/my-logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>');
 file_put_contents($root . '/admin/my-notes.php', "<?php\n// The owner's.\n");
+file_put_contents($root . '/docs/interrupted.txt', 'The owner had one of this name.');
 $backups = static fn(): array => array_map('basename', glob($root . '/_bonumark_stream/backups/upgrades/[0-9]*') ?: []);
 /** Whether the site is whole at $package: every file, .htaccess with the owner's lines, and nothing left over. */
 $whole = static function (array $package) use ($root): array {
@@ -204,10 +206,23 @@ bts_section('Stopped while it copies the new files beside the old ones', static 
     bts_check(str_starts_with(bui_check_row($check, 'Database migration state'), 'FAIL Database migration state An upgrade to v99.0.1 stopped before all of its files were in place') && str_starts_with(bui_check_row($check, 'Package integrity'), 'FAIL Package integrity An upgrade stopped before all of its files were in place'), 'System Check says so too');
     bts_check(preg_grep('/^Needs attention: A previous upgrade requires recovery for v99\.0\.1\. Retry that exact release package/', bui_notices(bui_upload($site, $owner, $other['zip'])['body'])) !== [], 'A package of another version is refused');
     $first = $backups();
+    $again = bui_stop_helper($root, $package['zip'], static function () use ($root): bool {
+        // The copies the first attempt left go before this one makes its own.
+        static $gone = false;
+        $copies = glob($root . '/_bonumark_stream/app/.bms-upgrade-*') ?: [];
+        $gone = $gone || $copies === [];
+        return $gone && $copies !== [];
+    });
+    $page = bts_request($site, '/admin/upgrade.php', $owner);
+    bts_check($again && $page['status'] === 200 && str_contains($page['body'], '<h2>An upgrade was stopped and must be run again.</h2>') && bui_waiting($root) !== [] && trim((string)file_get_contents($root . '/VERSION')) === $version && !file_exists($root . '/_bonumark_stream/app/interrupted/added.php') && bui_pages($site) === [200, 200, 200, 200, 200],
+        'Stopped at the same step a second time, the site is still as it was, also once Admin → Upgrade was opened: copies that are not all made are never put in place');
     $told = bui_upgrade($site, $owner, $package['zip']);
     bts_check(preg_grep('/^Done: Upgrade complete\. Bonumark Stream moved from v' . preg_quote($version, '/') . ' to v99\.0\.1\. Software backup created and 1 migration\(s\) ran\./', $told) !== [], 'The same package, uploaded again, finishes the upgrade');
     bts_check($whole($package) === [], 'Every file is the new release\'s, with the owner\'s lines around the new rules in .htaccess and the owner\'s files in place' . (($wrong = $whole($package)) === [] ? '' : ' (' . implode(', ', array_slice($wrong, 0, 8)) . ')'));
     bts_check(count($first) === 1 && $backups() === $first, 'It kept the backup the stopped upgrade had made, and made no other');
+    $kept = $root . '/_bonumark_stream/backups/upgrades/' . $first[0];
+    bts_check(!file_exists($kept . '/assets/my-logo.svg') && !file_exists($kept . '/admin/my-notes.php') && (string)@file_get_contents($kept . '/docs/interrupted.txt') === 'The owner had one of this name.' && (string)file_get_contents($root . '/docs/interrupted.txt') === 'The release brings one.',
+        'The owner\'s files, which it does not touch, are not in the backup; one whose name the new release uses is');
     bts_check(in_array('Done: Kept the lines you or your host added to the main .htaccess: 4 above and 5 below Bonumark Stream\'s own rules, which are this release\'s.', $told, true)
         && in_array('Note: Files in the release\'s folders that no release shipped were kept as yours: admin/my-notes.php and assets/my-logo.svg. System Check goes on naming them.', $told, true), 'The owner is told that the lines and the files were kept');
     $history = $pdo->query("SELECT from_version, to_version, status FROM `{$prefix}upgrade_history` ORDER BY id")->fetchAll(PDO::FETCH_NUM);
@@ -232,12 +247,21 @@ bts_section('Stopped while it puts the new files in place', static function () u
     touch($root . '/_bonumark_stream/data/upgrade-recovery.json');
     bts_check(bts_request($site, '/admin/login.php?return_to=%2Fadmin%2Fupgrade.php', $guest)['status'] === 200, 'Signing in to reach Admin → Upgrade works meanwhile');
     file_put_contents($root . '/_bonumark_stream/app/.bms-upgrade-notes.php', 'Not a copy the upgrade made.');
+    // As a stop while old files are put back would leave one.
+    file_put_contents($root . '/_bonumark_stream/app/.bms-upgrade-0123456789abcdef-auth.php', '');
     $page = bts_request($site, '/admin/upgrade.php', $owner);
     bts_check($page['status'] === 200 && str_contains($page['body'], '<h2>An upgrade was stopped and must be run again.</h2>'), 'Admin → Upgrade opens, and says that the upgrade was stopped');
     $waiting = bui_waiting($root);
-    bts_check($waiting === [$root . '/_bonumark_stream/app/.bms-upgrade-notes.php'] && is_file($root . '/_bonumark_stream/app/interrupted/added.php') && ($added !== [])
-        && (string)file_get_contents($root . '/_bonumark_stream/PACKAGE.json') === (string)file_get_contents($package['root'] . '/_bonumark_stream/PACKAGE.json'), 'Opening it has put the waiting copies in place, so Admin runs one release\'s code, and no other file was touched');
+    sort($waiting);
+    bts_check($waiting === [$root . '/_bonumark_stream/app/.bms-upgrade-0123456789abcdef-auth.php', $root . '/_bonumark_stream/app/.bms-upgrade-notes.php'] && is_file($root . '/_bonumark_stream/app/interrupted/added.php') && ($added !== [])
+        && (string)file_get_contents($root . '/_bonumark_stream/PACKAGE.json') === (string)file_get_contents($package['root'] . '/_bonumark_stream/PACKAGE.json'), 'Opening it has put the waiting copies in place, so Admin runs one release\'s code, and no copy of another attempt');
     bts_check((bui_marker($root)['status'] ?? '') === 'recovery_required' && array_unique(bui_pages($site)) === [200], 'The other pages open again');
+    // The marker of an upgrade that was stopped while it put files back.
+    $marker = (string)file_get_contents($root . '/_bonumark_stream/data/upgrade-recovery.json');
+    file_put_contents($root . '/_bonumark_stream/data/upgrade-recovery.json', json_encode(['status' => 'copy_in_progress', 'step' => 'putting_back', 'token' => '0123456789abcdef'] + bui_marker($root)));
+    $page = bts_request($site, '/admin/upgrade.php', $owner);
+    bts_check($page['status'] === 200 && array_unique(bui_pages($site)) === [503] && filesize($root . '/_bonumark_stream/app/auth.php') > 0, 'After a stop while files were put back, Admin → Upgrade opens and puts nothing in place, and the other pages wait');
+    file_put_contents($root . '/_bonumark_stream/data/upgrade-recovery.json', $marker);
     unlink($root . '/_bonumark_stream/app/.bms-upgrade-notes.php');
     $told = bui_upgrade($site, $owner, $package['zip']);
     bts_check(preg_grep('/^Done: Upgrade complete\. Bonumark Stream moved from v99\.0\.1 to v99\.0\.3\. .* 1 migration\(s\) ran\./', $told) !== [] && $whole($package) === [], 'The same package finishes it, though the version numbers are equal, and every file is as it should be' . (($wrong = $whole($package)) === [] ? '' : ' (' . implode(', ', array_slice($wrong, 0, 8)) . ')'));
@@ -310,6 +334,12 @@ bts_section('Run Upgrade sent twice, and a browser that is gone', static functio
     $told = bui_notices($second['body']);
     bts_check(preg_grep('/^Done: Upgrade complete\. Bonumark Stream moved from v99\.0\.41 to v99\.0\.50\./', $told) !== [] && preg_grep('/expired/', $told) === [], 'Sent twice, the second answer leads to the finished upgrade, and says nothing of an expired one');
     bts_check(!file_exists($root . '/CLAUDE.md') && $whole($package) === [] && !file_exists($root . '/_bonumark_stream/data/upgrade-finish.json'), 'The finishing step has run, once');
+    $record = $root . '/_bonumark_stream/data/upgrade-finish.json';
+    file_put_contents($record, '{"to": "99.0');
+    bts_check(bts_request($site, '/admin/', $owner)['status'] === 200, 'A damaged record of a waiting step keeps no one out of Admin');
+    file_put_contents($record, json_encode(['from' => '99.0.41', 'to' => '99.0.50', 'backup' => '']));
+    $tries = bts_run($site, "require_once bms_root_path('app/upgrader.php'); \$tries = []; for (\$i = 0; \$i < 3; \$i++) { bms_upgrade_try_waiting_finish(); \$tries[] = bms_upgrade_waiting_finish()['tries'] ?? null; } bts_out(\$tries);");
+    bts_check($tries === [1, 2, null], 'A step that is stopped waits for the next visit, but for its third try, so one that always fails keeps no one out either');
     $again = bts_request($site, '/admin/upgrade.php', $owner, $form);
     bts_check($again['status'] === 302 && in_array('Note: Bonumark Stream v99.0.50 is installed already. Nothing was changed.', bui_notices(bts_request($site, '/admin/upgrade.php', $owner)['body']), true), 'Sent once more after that, it says that the version is installed already');
     $unknown = bts_request($site, '/admin/upgrade.php', $owner, ['package_version' => '99.9.9'] + $form);
@@ -387,6 +417,15 @@ bts_section('A strict umask, and what is in an upgrade\'s way', static function 
     } else {
         bts_skip('A lock file this account may only read does not stop an upgrade', 'root may write any file.');
     }
+    file_put_contents($root . '/_bonumark_stream/app/mine.php', "<?php\n");
+    $check = bts_capture([PHP_BINARY, $root . '/scripts/deployment-check.php'], null, 300, null, $root);
+    bts_check($check['status'] === 0 && str_contains($check['stdout'], 'kept by upgrades as yours: _bonumark_stream/app/mine.php, admin/my-notes.php, assets/my-logo.svg.'), 'The deployment check passes with files of the owner\'s in place, and names each');
+    unlink($root . '/_bonumark_stream/app/mine.php');
+    // A page that looks at the lock can hold it as the upgrade hands over to the migrations.
+    $holder = proc_open([PHP_BINARY, '-r', '$lock = fopen($argv[1], "r"); flock($lock, LOCK_EX); echo "held\n"; usleep(600000);', $root . '/_bonumark_stream/tmp/migration.lock'], [1 => ['pipe', 'w']], $pipes);
+    fgets($pipes[1]);
+    bts_check(bts_run($site, "require_once bms_root_path('app/upgrader.php'); bts_out(bms_upgrade_run_migrations('99.0.70'));") === [], 'A lock that is held for a moment does not stop the migrations');
+    proc_close($holder);
     $space = bts_run($site, "require_once bms_root_path('app/upgrader.php'); try { bms_upgrade_require_space(PHP_INT_MAX); bts_out(''); } catch (RuntimeException \$e) { bts_out(\$e->getMessage()); }");
     bts_check(preg_match('/^There is too little free disk space for this upgrade\. It needs about \d+ MB, and the server has \d+ MB\. Free some space, then try again\. Nothing was changed\.$/', (string)$space) === 1, 'An upgrade that needs more disk space than there is names both');
 });
@@ -395,7 +434,7 @@ bts_site_stop($site);
 bts_section('Finishing an upgrade an earlier version\'s upgrader ran', static function () use ($same, $serverIni, $rules): void {
     $hook = bts_temp_file('hook', '.php');
     // Stands in for a server that can't work with what .htaccess holds.
-    file_put_contents($hook, '<?php $bui = (string)@file_get_contents($_SERVER["DOCUMENT_ROOT"] . "/.htaccess"); if (str_contains($bui, "BreaksTheSite") || (is_file($_SERVER["DOCUMENT_ROOT"] . "/new-rules-fail") && !str_contains($bui, "sitemap_xsl"))) { http_response_code(500); exit("Internal Server Error"); }');
+    file_put_contents($hook, '<?php $bui = (string)@file_get_contents($_SERVER["DOCUMENT_ROOT"] . "/.htaccess"); if (str_contains($bui, "NeedsAPassword")) { http_response_code(401); exit("Unauthorized"); } if (str_contains($bui, "BreaksTheSite") || (is_file($_SERVER["DOCUMENT_ROOT"] . "/new-rules-fail") && !str_contains($bui, "sitemap_xsl"))) { http_response_code(500); exit("Internal Server Error"); }');
     $site = bts_site_start(['source' => $same['root'], 'php_ini' => $serverIni, 'request_hook' => $hook]);
     $root = bts_site($site)['root'];
     $upgrades = $root . '/_bonumark_stream/backups/upgrades';
@@ -440,6 +479,8 @@ bts_section('Finishing an upgrade an earlier version\'s upgrader ran', static fu
     $strange = $finish("RewriteEngine On\nRewriteRule ^ something-else.php\n");
     bts_check($strange['file'] === $rules && str_starts_with($strange['notices'][0] ?? '', 'The main .htaccess was changed so much that your lines could not be told from'), 'A file that holds no release\'s rules is replaced, and the owner is told');
 
+    $closed = $finish("NeedsAPassword\n" . $old);
+    bts_check($closed['file'] === "NeedsAPassword\n" . $rules && preg_grep('/^Kept the line you or your host added/', $closed['notices']) !== [], 'Lines that ask for a password come back: a site that answers 401 answers');
     $breaks = $finish("BreaksTheSite\n" . $old);
     $guest = [];
     bts_check($breaks['file'] === $rules && str_starts_with($breaks['notices'][0] ?? '', 'With the lines you or your host had added to the main .htaccess, the site stopped answering, so this release\'s file is in place without them.') && bts_request($site, '/', $guest)['status'] === 200,
@@ -455,8 +496,11 @@ bts_section('Finishing an upgrade an earlier version\'s upgrader ran', static fu
     bts_check($status === 'as_it_was' && (string)file_get_contents($root . '/.htaccess') === BUI_ABOVE . $old, 'Where it stops answering with this release\'s rules too, the file as it was comes back');
     unlink($root . '/new-rules-fail');
 
-    $files = $finish($rules, ['assets/my-logo.svg', 'admin/tools/notes.php', 'scripts/an-old-tool.php', 'docs/HISTORY.md', '_bonumark_stream/app/not-public.php', 'assets/themes/profile-split/theme.css']);
-    bts_check($files['result']['own_files']['restored'] === ['admin/tools/notes.php', 'assets/my-logo.svg'] || $files['result']['own_files']['restored'] === ['assets/my-logo.svg', 'admin/tools/notes.php'], 'The owner\'s own files that upgrader took out come back');
+    $files = $finish($rules, ['assets/my-logo.svg', 'admin/tools/notes.php', 'scripts/an-old-tool.php', 'docs/HISTORY.md', '_bonumark_stream/app/not-public.php', 'assets/themes/profile-split/theme.css', 'assets/themes/default/mine.css', 'docs/themes/mine.txt']);
+    $restored = $files['result']['own_files']['restored'];
+    sort($restored);
+    bts_check($restored === ['admin/tools/notes.php', 'assets/my-logo.svg', 'assets/themes/default/mine.css', 'docs/themes/mine.txt'], 'The owner\'s own files that upgrader took out come back, from the bundled theme\'s folder too');
+    bts_check(preg_grep('/^The upgrade took files that no release shipped out of the software\'s private folders: _bonumark_stream\/app\/not-public\.php\. /', $files['notices']) !== [], 'One from the private folders is named, and stays in the backup');
     bts_check((string)@file_get_contents($root . '/assets/my-logo.svg') === 'was assets/my-logo.svg' && !file_exists($root . '/scripts/an-old-tool.php') && !file_exists($root . '/docs/HISTORY.md') && !file_exists($root . '/_bonumark_stream/app/not-public.php') && !file_exists($root . '/assets/themes/profile-split'),
         'What the replaced release or an earlier one had shipped stays out');
 
@@ -504,7 +548,7 @@ bts_section('The owner-run helper beside an older site', static function () use 
     preg_match_all('/\bfunction\s+&?(bms_\w+)\s*\(/', $code, $defined);
     preg_match_all('/(?<!function )(?<!&)\b(bms_\w+)\s*\(/', $code, $called);
     preg_match_all("/function_exists\('(bms_\w+)'\)/", $code, $asked);
-    $known = ['bms_db', 'bms_has_database_config', 'bms_log_admin_exception', 'bms_public_path', 'bms_root_path', 'bms_run_migrations', 'bms_table', 'bms_table_prefix', 'bms_version'];
+    $known = ['bms_db', 'bms_has_database_config', 'bms_log_admin_exception', 'bms_public_path', 'bms_root_path', 'bms_run_migrations', 'bms_setting_or_config', 'bms_table', 'bms_table_prefix', 'bms_version'];
     // Admin's own pages alone call these.
     $adminOnly = ['bms_stream_query_count', 'bms_php_ini_bytes', 'bms_runtime_directory_definitions'];
     $missing = array_values(array_diff(array_unique($called[1]), $defined[1], $asked[1], $known, $adminOnly));
