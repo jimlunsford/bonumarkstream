@@ -118,7 +118,7 @@ if (bms_owner_upgrade_marker($root, 'step') === 'placing') {
         exit(1);
     }
     if (bms_owner_upgrade_marker($root, 'status') !== 'recovery_required') {
-        fwrite(STDERR, "Another upgrade was running, and has put its files in place. Wait until it has finished, look at Admin > Upgrade, and run this command again if it is still needed.\n");
+        fwrite(STDERR, "Another upgrade was running and changing the site's files. Wait until it has finished, look at Admin > Upgrade, and run this command again if it is still needed.\n");
         exit(1);
     }
     echo "An upgrade was stopped while it put its files in place. The rest of them are in place now.\n";

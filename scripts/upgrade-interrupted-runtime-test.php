@@ -414,7 +414,7 @@ bts_section('The owner-run script after a stop among the files', static function
     $run = $helper($package['zip'], '--yes', '--confirm-db-backup');
     proc_close($holder);
     rename($marker . '-away', $marker);
-    bts_check($run['status'] === 1 && $run['stdout'] === '' && str_starts_with($run['stderr'], 'Another upgrade was running, and has put its files in place.') && count(bui_waiting($root)) === count($waiting) - 1, 'Run while another upgrade puts its files in place, it waits, says so, and changes nothing');
+    bts_check($run['status'] === 1 && $run['stdout'] === '' && str_starts_with($run['stderr'], 'Another upgrade was running and changing the site\'s files.') && count(bui_waiting($root)) === count($waiting) - 1, 'Run while another upgrade puts its files in place, it waits, says so, and changes nothing');
     chmod($marker, 0664);
     $run = bts_capture(array_merge(['sh', '-c', 'umask 077; exec "$0" "$@"', PHP_BINARY, $root . '/scripts/deploy-update.php', '--yes', '--confirm-db-backup'], $allowRoot, [$package['zip']]), null, 300, null, $root);
     clearstatcache();

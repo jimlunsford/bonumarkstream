@@ -45,6 +45,9 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && $c
     if (!$counted) {
         $_SESSION['finished_upgrade'] = $record;
     }
+    // Kept now, so that a step the server ends each time stops being tried.
+    session_write_close();
+    bms_start_secure_session();
 
     // The upgrader ran the SQL migrations. This request runs the upgraded
     // code, and bms_require_login() has finished the PHP steps the upgrader
