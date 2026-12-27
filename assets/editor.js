@@ -3051,8 +3051,7 @@
             if (index <= 0) { return; }
             const moved = items.splice(index, 1)[0];
             items.splice(index - 1, 0, moved);
-            managed = true;
-            render(true);
+            changed();
           });
           actions.appendChild(left);
           const right = document.createElement('button');
@@ -3064,8 +3063,7 @@
             if (index >= items.length - 1) { return; }
             const moved = items.splice(index, 1)[0];
             items.splice(index + 1, 0, moved);
-            managed = true;
-            render(true);
+            changed();
           });
           actions.appendChild(right);
           const remove = document.createElement('button');
@@ -3074,8 +3072,7 @@
           remove.setAttribute('aria-label', 'Remove photo ' + (index + 1));
           remove.addEventListener('click', function () {
             items.splice(index, 1);
-            managed = true;
-            render(true);
+            changed();
           });
           actions.appendChild(remove);
           card.appendChild(actions);
@@ -3099,6 +3096,13 @@
       }
     }
 
+    // The form's editor counts a change to the gallery as unsaved.
+    function changed() {
+      managed = true;
+      render(true);
+      form.dispatchEvent(new Event('bonumark:gallery-changed'));
+    }
+
     const controller = {
       add: function (data) {
         const mime = String(data && data.mime || '').toLowerCase();
@@ -3117,8 +3121,7 @@
           return false;
         }
         items.push({ path: path, url: url, alt: String(data.alt || 'Stream post photo'), mime: mime });
-        managed = true;
-        render(true);
+        changed();
         return true;
       },
       count: function () { return items.length; }
@@ -3953,8 +3956,8 @@
     if (form) {
       let dirty = false;
       const autosaveEnabled = root.getAttribute('data-autosave-enabled') === '1';
-      const titleField = form.querySelector('#stream_title');
-      const slugField = form.querySelector('#stream_slug');
+      const titleField = form.querySelector('#stream_title, #page_title');
+      const slugField = form.querySelector('#stream_slug, #page_slug');
       const saveState = root.querySelector('[data-editor-save-state]');
       const banner = root.querySelector('[data-autosave-banner]');
       const restoreButton = root.querySelector('[data-autosave-restore]');
@@ -4023,9 +4026,11 @@
       // has left it alone. A copy restored later then leaves the post's own,
       // which may have followed its text since.
       function ownValue(name, field) {
-        const made = form.querySelector('input[name="stream_as_made[' + name + ']"]');
+        const made = form.querySelector('input[name="stream_as_made[' + name + ']"], input[name="page_as_made[' + name + ']"]');
         const value = field ? field.value : '';
-        return made && made.value === value ? '' : value;
+        if (made && !made.disabled && made.value === value) { return ''; }
+        // A Page's Slug that follows its title is not the owner's either.
+        return name === 'slug' && field && field.getAttribute('data-follows-title') === '1' ? '' : value;
       }
       function snapshot() {
         return {
@@ -4054,7 +4059,7 @@
       }
       function applySnapshot(saved, label) {
         if (autosaveDismissed || !saved || !saved.markdown) { return; }
-        if (titleField && saved.title) { titleField.value = saved.title; }
+        if (titleField && saved.title) { titleField.value = saved.title; titleField.dispatchEvent(new Event('input', { bubbles: true })); }
         if (slugField && saved.slug) { slugField.value = saved.slug; slugField.dispatchEvent(new Event('input', { bubbles: true })); }
         textarea.value = saved.markdown;
         renderVisualPane(root, saved.markdown);
@@ -4326,6 +4331,7 @@
       }
       textarea.addEventListener('input', markDirty);
       visual.addEventListener('input', markDirty);
+      form.addEventListener('bonumark:gallery-changed', markDirty);
       form.querySelectorAll('input, textarea, select').forEach(function (field) {
         field.addEventListener('input', markDirty);
         field.addEventListener('change', markDirty);
@@ -4546,13 +4552,18 @@
     }
 
     // The Slug of a draft that was never public follows its title while it is
-    // still what the site made of it (bms_page_as_made_inputs()).
+    // still what the site made of it (bms_page_as_made_inputs()). A new Page
+    // has none until it is saved, and shows one made from its title.
     const madeSlugField = document.querySelector('input[name="page_as_made[slug]"]');
-    const followsTitle = !!(madeSlugField && slugInput && titleInput);
+    const isNewPage = !!(slugInput && titleInput && slugInput.form && !slugInput.form.querySelector('input[name="post_id"]'));
+    const followsTitle = !!(madeSlugField && slugInput && titleInput) || isNewPage;
     // As the page came: going back to it, the browser can have put back what
     // was typed before.
-    const initialSlug = slugInput ? String((followsTitle ? slugInput.defaultValue : slugInput.value) || '').trim() : '';
-    const initialTitleSlug = followsTitle ? slugifyValue(titleInput.defaultValue) : '';
+    const initialSlug = slugInput ? String((madeSlugField && !isNewPage ? madeSlugField.value : (followsTitle ? '' : slugInput.value)) || '').trim() : '';
+    // An editor that comes back after a refused save shows the title typed
+    // there, not the one its Slug was made from.
+    const asStored = followsTitle && !isNewPage && !slugInput.form.hasAttribute('data-editor-unsaved');
+    const initialTitleSlug = asStored ? slugifyValue(titleInput.defaultValue) : null;
     const originalSlug = slugInput ? slugifyValue(slugInput.getAttribute('data-original-slug') || initialSlug) : '';
     const isPublished = slugInput && slugInput.getAttribute('data-is-published') === '1';
     let userEditedSlug = slugInput ? !followsTitle && !pageSlugNeedsGeneration(initialSlug) : false;
@@ -4560,14 +4571,17 @@
     // What Slug shows for the title as it reads now while it follows it.
     function followingSlug() {
       const made = slugifyValue(titleInput.value);
-      return followsTitle && made === initialTitleSlug ? initialSlug : made;
+      return made === initialTitleSlug ? initialSlug : made;
     }
 
     // What the owner types is theirs, also when it is what the site made.
     function keepTypedSlug() {
       userEditedSlug = true;
+      slugInput.removeAttribute('data-follows-title');
       if (madeSlugField) { madeSlugField.disabled = true; }
     }
+
+    if (followsTitle) { slugInput.setAttribute('data-follows-title', '1'); }
 
     function currentCleanSlug() {
       if (!slugInput) { return ''; }
@@ -4619,11 +4633,12 @@
       seoInput.addEventListener('input', updateSeoPreview);
     }
 
-    // A Slug the browser put back is the owner's, unless the title makes it:
-    // also without the number the save then gave it, as in about-2.
+    // A Slug the browser put back, or a refused save, is the owner's, unless
+    // the title makes it: also without the number the save then gave it, as
+    // in about-2.
     function readRestoredFields() {
       const slug = followsTitle ? String(slugInput.value || '').trim() : '';
-      if (followsTitle && !userEditedSlug && slug !== followingSlug() && slug !== slugifyValue(titleInput.value)) {
+      if (followsTitle && !userEditedSlug && (slug !== '' || !isNewPage) && slug !== followingSlug() && slug !== slugifyValue(titleInput.value)) {
         keepTypedSlug();
       }
       updateSlugPreview();
