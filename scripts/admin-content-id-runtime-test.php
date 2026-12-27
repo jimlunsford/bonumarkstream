@@ -525,9 +525,12 @@ bts_section('Admin -> Content\'s bulk actions select posts by id', static functi
     };
     $status = static fn(string $slug): string => (string)(cid_row($site, $ids[$slug])['status'] ?? 'gone');
 
-    $answer = $bulk('publish', ['draft|' . $ids['bulk-draft'], 'scheduled|' . $ids['bulk-scheduled']], $owner);
-    bts_check($status('bulk-draft') === 'published' && $status('bulk-scheduled') === 'published' && str_contains($answer['notice'] ?? '', '2 posts published'),
-        'Bulk Publish publishes the posts selected by id (' . ($answer['notice'] ?? '') . ')');
+    $answer = $bulk('publish', ['draft|' . $ids['bulk-draft']], $owner);
+    bts_check($status('bulk-draft') === 'published' && str_contains($answer['notice'] ?? '', '1 post published'),
+        'Bulk Publish publishes the draft selected by id (' . ($answer['notice'] ?? '') . ')');
+    $answer = $bulk('publish_now', ['scheduled|' . $ids['bulk-scheduled']], $owner);
+    bts_check($status('bulk-scheduled') === 'published' && str_contains($answer['notice'] ?? '', '1 post published'),
+        'Publish selected now publishes the scheduled post selected by id (' . ($answer['notice'] ?? '') . ')');
     $answer = $bulk('publish', ['draft|bulk-by-file.md'], $owner);
     bts_check($status('bulk-by-file') === 'published', 'Bulk Publish still accepts a post selected by its file in a list opened before (' . ($answer['notice'] ?? '') . ')');
     $answer = $bulk('unpublish', ['published|' . $ids['bulk-published']], $owner);
