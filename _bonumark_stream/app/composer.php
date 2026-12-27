@@ -120,14 +120,19 @@ function bms_composer_rekey_recovery(string $old, string $new): void
     bms_composer_store_recoveries(array_map(static fn(array $kept): array => ($kept['composer_request_key'] ?? '') === $old ? ['composer_request_key' => $new] + $kept : $kept, bms_composer_recoveries()));
 }
 
-/** The oldest text of this composer's that was not posted, or, when each was blank, what the oldest held beside it. */
+/**
+ * The oldest text of this composer's that was not posted, or, when each was
+ * blank, what the oldest held beside it. One whose save was never confirmed
+ * can't be sent again, so it comes after those that can.
+ */
 function bms_composer_recovery(string $returnTo, string $replyUri): array
 {
     $here = array_values(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => ($kept['user_id'] ?? null) === bms_current_user_id()
         && ($kept['return_to'] ?? '') === $returnTo
         && ($kept['activitypub_reply_object_uri'] ?? '') === $replyUri));
     $written = array_values(array_filter($here, static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''));
-    return $written[0] ?? $here[0] ?? [];
+    $sendable = array_values(array_filter($written, static fn(array $kept): bool => ($_SESSION['bms_composer_requests'][(string)($kept['composer_request_key'] ?? '')]['state'] ?? '') !== 'working'));
+    return $sendable[0] ?? $written[0] ?? $here[0] ?? [];
 }
 
 function bms_composer_response(bool $ok, string $returnTo, string $message = '', int $status = 422): never

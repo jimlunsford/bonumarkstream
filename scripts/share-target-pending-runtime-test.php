@@ -630,6 +630,19 @@ bts_section('Texts that were not posted are kept until they are', static functio
     bts_check(($again['ok'] ?? null) === true && $posted('Kowalski pressed twice') === 1, 'One form sent twice is still one post');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 
+    // A save that was never confirmed doesn't hide a text refused after it.
+    $owner = bts_login($site);
+    $one = $home();
+    $two = $home();
+    $send($one, 'Kowalski never confirmed', $bad);
+    $key = (string)(bts_form_fields($one, 'name="stream_body"')['composer_request_key'] ?? '');
+    share_session_edit($site, $owner, static fn(string $data): string => (string)preg_replace('/(s:32:"' . $key . '";a:\d+:\{s:5:"state";)s:5:"ready";/', '$1s:7:"working";', $data));
+    $send($two, 'Kowalski refused after it', $bad);
+    $page = $home();
+    bts_check_same($held($page), 'Kowalski refused after it', 'The text refused after it is shown');
+    $send($page, $held($page), ['stream_slug' => '']);
+    bts_check_same([$posted('Kowalski refused after it'), $held($home())], [1, 'Kowalski never confirmed'], 'It can be posted, and the unconfirmed one is still kept');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 
 bts_section('A request that shows no one the composer takes nothing', static function () use ($context): void {
