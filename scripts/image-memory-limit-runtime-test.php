@@ -289,20 +289,25 @@ bts_section('Frames', static function () use ($site): void {
         } catch (RuntimeException $e) {
             $failed = $e->getMessage();
         }
-        bts_out(['size' => $size, 'took' => $took, 'lower' => $inside !== $before && (float)$inside[0] <= (float)$before[0] && $inside[2] === '0' && $inside[3] === $before[3], 'after' => $limits() === $before, 'failed' => $failed,
+        bts_out(['size' => $size, 'took' => $took, 'lower' => $inside !== $before && max(array_map('floatval', array_slice($inside, 0, 3))) < 100000000.0 && $inside[3] === $before[3], 'after' => $limits() === $before, 'failed' => $failed,
             'moving' => bms_media_with_imagick($arguments['moving.webp'], static fn(Imagick $image): int => $image->getNumberImages()), 'large' => bms_media_with_imagick($arguments['large.webp'], static fn(Imagick $image): int => $image->getNumberImages())]);
         PHP, $files);
     fwrite(STDOUT, '  The GIF of 1,500 frames took ' . $opened['took'] . " MB\n");
     bts_check_same([$opened['size'], $opened['took'] < 100], [[1, 192], true], 'A GIF of 1,500 frames: the frames opened and the width it is resized to, and whether that took under 100 MB');
     bts_check_same([$opened['lower'], $opened['after'], $opened['failed']], [true, true, 'stopped'], 'Imagick\'s limits are lower while it works, but for its time, and as they were after it, also when the work fails');
-    // Where the server gives Imagick less memory than a picture takes, it
-    // goes on in files. And when PHP ends the request meanwhile, here for its
+    // Where the server gives Imagick less memory than a picture takes, or has
+    // it keep all but small pictures in files, it goes on there. And when PHP ends the request meanwhile, here for its
     // memory, the limits are as they were: read at the very end.
     $photo = bts_temp_file('frames', '-photo.jpg');
     $image = imagecreatetruecolor(3000, 2000);
     imagejpeg($image, $photo, 80);
     $run = bts_capture([PHP_BINARY, '-d', 'memory_limit=256M', '-d', 'display_errors=0', '-r', <<<'PHP'
         require $argv[1] . '/_bonumark_stream/app/media.php';
+        // With a small area, every larger picture is kept in files, however much memory there is.
+        $area = Imagick::getResourceLimit(Imagick::RESOURCETYPE_AREA);
+        Imagick::setResourceLimit(Imagick::RESOURCETYPE_AREA, 16384);
+        $small = bms_media_with_imagick($argv[3], static fn(Imagick $image): int => $image->getImageWidth());
+        Imagick::setResourceLimit(Imagick::RESOURCETYPE_AREA, (int)min($area, PHP_INT_MAX));
         Imagick::setResourceLimit(Imagick::RESOURCETYPE_MEMORY, 16 * 1048576);
         $limits = static fn(): array => array_map(static fn(int $type): string => (string)Imagick::getResourceLimit($type), [Imagick::RESOURCETYPE_MEMORY, Imagick::RESOURCETYPE_MAP, Imagick::RESOURCETYPE_DISK]);
         $before = $limits();
@@ -310,15 +315,15 @@ bts_section('Frames', static function () use ($site): void {
             $image->rotateImage('black', 90);
             return [$image->getImageWidth(), $image->getImageHeight()];
         });
-        bms_media_with_imagick($argv[2], static function () use ($limits, $before, $turned): void {
+        bms_media_with_imagick($argv[2], static function () use ($limits, $before, $turned, $small): void {
             $inside = $limits() !== $before;
-            register_shutdown_function(static function () use ($limits, $before, $turned, $inside): void {
-                echo json_encode([$turned, $inside, $limits() === $before]);
+            register_shutdown_function(static function () use ($limits, $before, $turned, $small, $inside): void {
+                echo json_encode([$turned, $small, $inside, $limits() === $before]);
             });
             str_repeat('a', 512 * 1048576);
         });
-        PHP, bts_site($site)['root'], $photo]);
-    bts_check_same(json_decode($run['stdout'], true), [[2000, 3000], true, true], 'With 16 MB of memory for Imagick, a photo of 6 megapixels is turned: its size, whether the limits differ while Imagick works, and whether they are put back when PHP runs out of memory then');
+        PHP, bts_site($site)['root'], $photo, $files['many.gif']]);
+    bts_check_same(json_decode($run['stdout'], true), [[2000, 3000], 500, true, true], 'With 16 MB of memory for Imagick, a photo of 6 megapixels is turned: its size, the width of a GIF that has to be kept in files, whether the limits differ while Imagick works, and whether they are put back when PHP runs out of memory then');
     bts_check_same([$opened['moving'], $opened['large'] ?? null], [1, null], 'A moving WebP is opened at its first frame, and one of 17 megapixels in its frames isn\'t');
 });
 

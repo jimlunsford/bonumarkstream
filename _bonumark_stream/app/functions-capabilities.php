@@ -340,12 +340,13 @@ function bms_media_image_problem(string $file, int $width, int $height): string
  * this server has no Imagick or the image takes too much. Imagick reads the
  * first frame alone, and, as it holds images outside PHP's memory_limit, it
  * gets a limit of its own: room for the picture three times over, at the 16
- * bytes a pixel its largest builds take. Where the server gives Imagick less
- * memory than that, what is missing may go to files, as Imagick does it. A
- * WebP that moves is read whole for its first frame, so one with more than
- * BMS_MEDIA_FRAME_PIXELS isn't opened. What the limits were is put back,
- * also when PHP ends the request meanwhile, as for its time or its memory:
- * they are the PHP process's, which may serve another site too.
+ * bytes a pixel its largest builds take. It may use as much in files, where
+ * Imagick goes on when the server gives it little memory, or has it keep all
+ * but small pictures there. A WebP that moves is read whole for its first
+ * frame, so one with more than BMS_MEDIA_FRAME_PIXELS isn't opened. What the
+ * limits were is put back, also when PHP ends the request meanwhile, as for
+ * its time or its memory: they are the PHP process's, which may serve another
+ * site too.
  *
  * It gets no time limit. ImageMagick counts that from the first picture its
  * process ever read, not from this one, so a PHP worker past it would leave
@@ -375,9 +376,6 @@ function bms_media_with_imagick(string $file, callable $work): mixed
     foreach ([Imagick::RESOURCETYPE_MEMORY, Imagick::RESOURCETYPE_MAP, Imagick::RESOURCETYPE_DISK] as $type) {
         $limits[$type] = Imagick::getResourceLimit($type);
         Imagick::setResourceLimit($type, (int)min($room, $limits[$type]));
-        if ($type === Imagick::RESOURCETYPE_MEMORY) {
-            $room -= min($room, $limits[$type]);
-        }
     }
     $image = null;
     try {
