@@ -1,11 +1,11 @@
 <?php
 /**
  * Profiles: finding a public profile and its address, the author shown
- * with a post, a profile's counts, and its identity: reading it, saving it
- * and changing it from the Account page.
+ * with a post, a profile's counts, and its identity: reading it and saving
+ * it.
  *
- * Images, links, photos, the Account page's activity and the public profile
- * page are in the profiles-*.php files, by topic. This file loads them
+ * Images, links, photos, the Account page's activity, the public profile
+ * page and the Edit Profile form are in the profiles-*.php files, by topic. This file loads them
  * first, so they are all defined before anything else runs, as when they
  * were all in this file.
  */
@@ -15,6 +15,7 @@ require_once __DIR__ . '/profiles-links.php';
 require_once __DIR__ . '/profiles-photos.php';
 require_once __DIR__ . '/profiles-account.php';
 require_once __DIR__ . '/profiles-page.php';
+require_once __DIR__ . '/profiles-form.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/media.php';
@@ -364,94 +365,6 @@ function bms_profile_interests_form_value(array $identity): string
         }
     }
     return implode("\n", $items);
-}
-
-function bms_update_current_user_identity(
-    string $displayName,
-    string $bio,
-    string $website,
-    string $profileVisibility,
-    string $headline,
-    string $location,
-    string $aboutMarkdown,
-    string $nowText,
-    array $linksInput,
-    string $interestsInput,
-    array $featuredInput,
-    bool $showPostCount,
-    bool $showCommentCount,
-    bool $showMemberSince
-): array {
-    $current = bms_current_user();
-    $currentId = (int)($current['id'] ?? 0);
-    if ($currentId < 1) {
-        throw new RuntimeException('You must be signed in to edit a profile.');
-    }
-
-    $displayName = bms_display_name_from_input($displayName);
-    $bio = bms_profile_text_with_limit($bio, 1000, 'Profile bio');
-    // As long as its column takes.
-    $website = bms_profile_normalize_public_url($website, 'website URL', 255);
-    $profileVisibility = $profileVisibility === 'private' ? 'private' : 'public';
-    $headline = bms_profile_text_with_limit($headline, 180, 'Headline');
-    $location = bms_profile_text_with_limit($location, 190, 'Location');
-    $aboutMarkdown = bms_profile_text_with_limit($aboutMarkdown, 12000, 'About section');
-    $nowText = bms_profile_text_with_limit($nowText, 800, 'Now section');
-    $links = bms_profile_normalize_links_input($linksInput);
-    $interests = bms_profile_normalize_interests($interestsInput);
-    $featuredItems = bms_profile_normalize_featured_input($featuredInput);
-
-    $pdo = bms_db();
-    $startedTransaction = !$pdo->inTransaction();
-    if ($startedTransaction) {
-        $pdo->beginTransaction();
-    }
-
-    try {
-        $existingIdentity = bms_profile_identity_to_use($current, 'nothing was changed');
-        $listed = bms_sitemap_listed_profile($currentId);
-        $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET display_name = :display_name, bio = :bio, website = :website, profile_visibility = :profile_visibility, updated_at = NOW() WHERE id = :id');
-        $stmt->execute([
-            'display_name' => $displayName,
-            'bio' => $bio,
-            'website' => $website,
-            'profile_visibility' => $profileVisibility,
-            'id' => $currentId,
-        ]);
-        bms_sitemap_profile_changed($currentId, $listed);
-
-        bms_profile_identity_save($currentId, array_replace($existingIdentity, [
-            'headline' => $headline,
-            'about_markdown' => $aboutMarkdown,
-            'location' => $location,
-            'now_text' => $nowText,
-            'links' => $links,
-            'interests' => $interests,
-            'featured_items' => $featuredItems,
-            'show_post_count' => $showPostCount,
-            'show_comment_count' => $showCommentCount,
-            'show_member_since' => $showMemberSince,
-        ]), ['headline', 'about_markdown', 'location', 'now_text', 'links_json', 'interests_json', 'featured_items_json', 'show_post_count', 'show_comment_count', 'show_member_since']);
-
-        if (bms_normalize_role((string)($current['role'] ?? 'commenter')) === 'admin') {
-            bms_set_setting('author_name', $displayName);
-        }
-
-        if ($startedTransaction && $pdo->inTransaction()) {
-            $pdo->commit();
-        }
-    } catch (Throwable $e) {
-        if ($startedTransaction && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $e;
-    }
-
-    $updatedUser = bms_find_user_by_id($currentId) ?? bms_current_user();
-    return [
-        'user' => $updatedUser,
-        'identity' => bms_profile_identity_for_user($currentId, $updatedUser),
-    ];
 }
 
 function bms_public_site_owner_user(): ?array

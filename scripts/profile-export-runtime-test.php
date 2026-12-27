@@ -333,6 +333,9 @@ function profile_upload_hook(): string
     return $hook;
 }
 
+/** What a refused save adds when a picture came with it (Work 85B). */
+const PROFILE_CHOOSE_AGAIN = ' Nothing was saved, and a picture has to be chosen again.';
+
 /** Whether a save returned to the editor; when it did not, the notes say why. */
 function profile_saved(array $response): bool
 {
@@ -1208,7 +1211,7 @@ bts_section('Profile picture, cover and photo uploads that are refused', static 
         ['profile_photo_files[0]', ['canal.gif', 'image/gif', profile_image('gif', 320, 240)], [], 'Profile photos must be JPG, PNG, or WebP images.'],
     ] as [$field, $file, $change, $reason]) {
         $notice = profile_upload($imageSite, $imageOwner, $field, $file, $change);
-        bts_check_same($notice, 'error: ' . $reason, 'The answer to ' . $field . ' ' . $file[0] . ($change !== [] ? ' with ' . bts_show($change) : '') . ', ' . strlen($file[2]) . ' bytes,');
+        bts_check_same($notice, 'error: ' . $reason . PROFILE_CHOOSE_AGAIN, 'The answer to ' . $field . ' ' . $file[0] . ($change !== [] ? ' with ' . bts_show($change) : '') . ', ' . strlen($file[2]) . ' bytes,');
     }
     $user = bts_row($imageSite, 'users', 'id = ?', [$imageOwnerId]);
     $profile = profile_row($imageSite, $imageOwnerId);
@@ -1216,7 +1219,7 @@ bts_section('Profile picture, cover and photo uploads that are refused', static 
     foreach (['avatars', 'profile-covers', 'profile-photos', '_generated/avatars', '_generated/profile-covers', '_generated/profile-photos'] as $folder) {
         $files[$folder] = profile_media_files($imageRoot, $folder . '/' . $imageOwnerId);
     }
-    bts_check(($user['avatar_path'] ?? null) === '' && ($profile['cover_image_path'] ?? null) === '' && ($profile['profile_photos_json'] ?? null) === [] && array_filter($files) === [], 'A refused upload stores nothing: no path and no file');
+    bts_check(($user['avatar_path'] ?? null) === '' && $profile === [] && array_filter($files) === [], 'A refused upload stores nothing: no path, no Profile and no file');
 });
 
 bts_section('A profile picture and a cover at their size limits, as stored', static function () use ($imageSite, $imageRoot, &$imageOwner, $imageOwnerId, &$images): void {
@@ -1409,7 +1412,7 @@ bts_section('Upload folders that cannot be created, and deleting an account', st
         $blocked[$field] = profile_upload($imageSite, $writer, $field, ['Writer.png', 'image/png', profile_image('png', 500, 400)]);
         unlink($imageRoot . '/media/' . $folder . '/' . $writerId);
     }
-    bts_check_same($blocked, ['avatar' => 'error: Could not create the profile picture upload folder.', 'cover_image' => 'error: Could not create the profile cover upload folder.', 'profile_photo_files[0]' => 'error: Could not create the Profile photo upload folder.'], 'The answers when the upload folders cannot be created');
+    bts_check_same($blocked, ['avatar' => 'error: Could not create the profile picture upload folder.' . PROFILE_CHOOSE_AGAIN, 'cover_image' => 'error: Could not create the profile cover upload folder.' . PROFILE_CHOOSE_AGAIN, 'profile_photo_files[0]' => 'error: Could not create the Profile photo upload folder.' . PROFILE_CHOOSE_AGAIN], 'The answers when the upload folders cannot be created');
 
     // The writer's picture, cover and photo, then the owner deletes the account.
     $stored = [];
@@ -1577,7 +1580,7 @@ bts_section('A save that fails keeps the image it would replace', static functio
         $pdo->exec('ALTER TABLE `' . $prefix . $table . '` ADD CONSTRAINT `' . $name . '` CHECK (' . $condition . ')');
     }
     try {
-        $refused = 'error: The request could not be completed. Try again or contact the site admin.';
+        $refused = 'error: The request could not be completed. Try again or contact the site admin.' . PROFILE_CHOOSE_AGAIN;
         bts_check_same(profile_upload($imageSite, $imageOwner, 'avatar', ['New.png', 'image/png', profile_image('png', 320, 320)]), $refused, 'A new profile picture the database refuses is answered with the reason');
         bts_check_same($state(), $before, 'A refused profile picture leaves the stored paths, the old picture with its candidates, and no new file');
         // Each refusal is compared with what was there just before it.
@@ -1606,7 +1609,7 @@ bts_section('A save that fails keeps the image it would replace', static functio
 bts_site_stop($imageSite);
 
 // Two browsers save Edit Profile at once. On this site a save waits just
-// before it writes the photos, while the file photos-wait is there, and says
+// before it writes the Profile, while the file photos-wait is there, and says
 // so with the file photos-waiting: the other browser's save runs meanwhile.
 $meetSite = bts_site_start(['source' => $source, 'php_ini' => ['opcache.enable=0'], 'accounts' => ['writer' => 'commenter']]);
 $meetRoot = bts_site($meetSite)['root'];
@@ -1614,7 +1617,7 @@ $file = $meetRoot . '/_bonumark_stream/app/profiles.php';
 $start = "function bms_profile_identity_save(int \$userId, array \$identity, array \$columns): void\n{\n";
 $code = str_replace($start, $start . <<<'PHP'
         $wait = bms_root_path('photos-wait');
-        if ($columns === ['profile_photos_json'] && @unlink($wait)) {
+        if (in_array('profile_photos_json', $columns, true) && @unlink($wait)) {
             touch($wait . 'ing');
             for ($tries = 0; $tries < 1500 && is_file($wait . 'ing'); $tries++) {
                 usleep(20000);
@@ -1720,7 +1723,7 @@ bts_section('Photos added in two browsers', static function () use ($meet, $now)
     bts_check_same($meet('owner', [['add' => 'Tide'], ['add' => 'Buoy']]), ['', ''], 'Three in all: the notices');
     bts_check_same($now('owner')['photos'], ['Quay', 'Buoy', 'Tide'], 'The photos then, a save\'s own before the other browser\'s');
     foreach ([['Mole', 'Pier'], ['Pier', 'Mole']] as [$first, $second]) {
-        bts_check_same($meet('owner', [['add' => $first, 'headline' => 'Of ' . $first], ['add' => $second, 'headline' => 'Of ' . $second]]), ['', PROFILE_MEET_REFUSED], 'Five in all, ' . $first . ' first: the notices');
+        bts_check_same($meet('owner', [['add' => $first, 'headline' => 'Of ' . $first], ['add' => $second, 'headline' => 'Of ' . $second]]), ['', PROFILE_MEET_REFUSED . ' The text of the photo it has no room for: “' . $second . '”.'], 'Five in all, ' . $first . ' first: the notices');
         bts_check_same($now('owner'), ['photos' => ['Quay', 'Buoy', 'Tide', $first], 'headline' => 'Of ' . $second, 'files' => 'its photos\' own'], 'The Profile then');
         // A photo makes room for the next, also in another browser's save.
         bts_check_same($meet('owner', [['remove' => $first], ['headline' => 'Three again']]), ['', ''], $first . ' removed: the notices');

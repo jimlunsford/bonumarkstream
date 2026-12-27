@@ -32,16 +32,13 @@ function bms_profile_normalize_public_url(string $url, string $label = 'URL', in
     return $url;
 }
 
-function bms_profile_normalize_links_input(array $input): array
+/** The links of the form's rows ('label', 'url'), checked. A row without either is none. */
+function bms_profile_normalize_links_input(array $rows): array
 {
-    $labels = is_array($input['label'] ?? null) ? array_values($input['label']) : [];
-    $urls = is_array($input['url'] ?? null) ? array_values($input['url']) : [];
-    $count = min(8, max(count($labels), count($urls)));
     $links = [];
-
-    for ($i = 0; $i < $count; $i++) {
-        $label = bms_profile_text_with_limit((string)($labels[$i] ?? ''), 60, 'Profile link label');
-        $urlRaw = trim((string)($urls[$i] ?? ''));
+    foreach ($rows as $row) {
+        $label = bms_profile_text_with_limit($row['label'], 60, 'Profile link label');
+        $urlRaw = trim($row['url']);
         if ($label === '' && $urlRaw === '') {
             continue;
         }
@@ -84,12 +81,12 @@ function bms_profile_safe_links(array $links): array
     return $safe;
 }
 
-function bms_profile_link_form_rows(array $identity, int $rowCount = 8): array
+/** The rows of $links in the Edit Profile form: at least one. */
+function bms_profile_link_form_rows(array $links): array
 {
-    $rowCount = max(1, min(8, $rowCount));
     $rows = [];
-    foreach (($identity['links'] ?? []) as $link) {
-        if (!is_array($link) || count($rows) >= $rowCount) {
+    foreach ($links as $link) {
+        if (!is_array($link) || count($rows) >= 8) {
             continue;
         }
         $label = trim((string)($link['label'] ?? ''));
@@ -138,20 +135,15 @@ function bms_profile_featured_internal_content(string $type, string $target): ?a
     return null;
 }
 
-function bms_profile_normalize_featured_input(array $input): array
+/** The Featured work of the form's rows ('type', 'target', 'title', 'description'), checked. An empty row is none. */
+function bms_profile_normalize_featured_input(array $rows): array
 {
-    $types = is_array($input['type'] ?? null) ? array_values($input['type']) : [];
-    $targets = is_array($input['target'] ?? null) ? array_values($input['target']) : [];
-    $titles = is_array($input['title'] ?? null) ? array_values($input['title']) : [];
-    $descriptions = is_array($input['description'] ?? null) ? array_values($input['description']) : [];
-    $count = min(4, max(count($types), count($targets), count($titles), count($descriptions)));
     $items = [];
-
-    for ($i = 0; $i < $count; $i++) {
-        $type = bms_profile_featured_type((string)($types[$i] ?? 'external'));
-        $targetRaw = trim((string)($targets[$i] ?? ''));
-        $title = bms_profile_text_with_limit((string)($titles[$i] ?? ''), 140, 'Featured work title');
-        $description = bms_profile_text_with_limit((string)($descriptions[$i] ?? ''), 320, 'Featured work description');
+    foreach ($rows as $row) {
+        $type = bms_profile_featured_type($row['type']);
+        $targetRaw = trim($row['target']);
+        $title = bms_profile_text_with_limit($row['title'], 140, 'Featured work title');
+        $description = bms_profile_text_with_limit($row['description'], 320, 'Featured work description');
 
         if ($targetRaw === '' && $title === '' && $description === '') {
             continue;
@@ -184,12 +176,12 @@ function bms_profile_normalize_featured_input(array $input): array
     return $items;
 }
 
-function bms_profile_featured_form_rows(array $identity, int $rowCount = 4): array
+/** The rows of the Featured work $items in the Edit Profile form: at least one. */
+function bms_profile_featured_form_rows(array $items): array
 {
-    $rowCount = max(1, min(4, $rowCount));
     $rows = [];
-    foreach (($identity['featured_items'] ?? []) as $item) {
-        if (!is_array($item) || count($rows) >= $rowCount) {
+    foreach ($items as $item) {
+        if (!is_array($item) || count($rows) >= 4) {
             continue;
         }
         $type = bms_profile_featured_type((string)($item['type'] ?? 'external'));

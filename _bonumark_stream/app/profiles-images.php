@@ -28,8 +28,6 @@ function bms_profile_image_kind(string $kind): array
             'widths' => [96, 192],
             'webp' => false,
             'messages' => [
-                'upload_signed_out' => 'You must be signed in to upload a profile picture.',
-                'remove_signed_out' => 'You must be signed in to remove a profile picture.',
                 'failed' => 'Profile picture upload failed. Choose an image and try again.',
                 'type' => 'Profile pictures must be JPG, PNG, GIF, or WebP images.',
                 'empty' => 'The profile picture file was empty.',
@@ -58,8 +56,6 @@ function bms_profile_image_kind(string $kind): array
             'needs_size' => true,
             'size_first' => true,
             'messages' => [
-                'upload_signed_out' => 'You must be signed in to upload a cover image.',
-                'remove_signed_out' => 'You must be signed in to remove a cover image.',
                 'failed' => 'Cover image upload failed. Choose an image and try again.',
                 'type' => 'Cover images must be JPG, PNG, or WebP images.',
                 'empty' => 'The cover image file was empty.',
@@ -409,100 +405,6 @@ function bms_profile_image_store_upload(array $valid, string $kind, int $userId)
         throw $e;
     }
     return $path;
-}
-
-/**
- * Store an uploaded profile picture or cover for the signed-in account and
- * save its path, then delete the one it replaces. When the save fails, the
- * new file is deleted and the old file and path stay as they were. Returns
- * the account for a picture, the Profile identity for a cover.
- */
-function bms_update_current_user_profile_image(array $file, string $kind): array
-{
-    $messages = bms_profile_image_kind($kind)['messages'];
-    $current = bms_current_user();
-    $userId = (int)($current['id'] ?? 0);
-    if ($userId < 1) {
-        throw new RuntimeException($messages['upload_signed_out']);
-    }
-
-    $valid = bms_profile_image_validate_upload($file, $kind);
-    if (!$valid) {
-        return $kind === 'avatar' ? $current : bms_profile_identity_for_user($userId, $current);
-    }
-
-    $identity = $kind === 'avatar' ? [] : bms_profile_identity_to_use($current, 'its cover image was not changed');
-    $path = bms_profile_image_store_upload($valid, $kind, $userId);
-    try {
-        if ($kind === 'avatar') {
-            bms_user_avatar_save_path($userId, $path);
-        } else {
-            bms_profile_identity_save($userId, array_replace($identity, ['cover_image_path' => $path]), ['cover_image_path']);
-        }
-    } catch (Throwable $e) {
-        bms_profile_image_delete_file($path, $kind);
-        throw $e;
-    }
-
-    if ($kind === 'avatar') {
-        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
-        return bms_find_user_by_id($userId) ?? bms_current_user();
-    }
-    bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);
-    return bms_profile_identity_for_user($userId, bms_find_user_by_id($userId) ?? $current);
-}
-
-/**
- * Clear the signed-in account's profile picture or cover, then delete its
- * file. Returns the account for a picture, the Profile identity for a
- * cover.
- */
-function bms_remove_current_user_profile_image(string $kind): array
-{
-    $messages = bms_profile_image_kind($kind)['messages'];
-    $current = bms_current_user();
-    $userId = (int)($current['id'] ?? 0);
-    if ($userId < 1) {
-        throw new RuntimeException($messages['remove_signed_out']);
-    }
-
-    if ($kind === 'avatar') {
-        bms_user_avatar_save_path($userId, '');
-        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
-        return bms_find_user_by_id($userId) ?? bms_current_user();
-    }
-
-    $identity = bms_profile_identity_to_use($current, 'its cover image was not removed');
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('user_profiles') . " SET cover_image_path = '', updated_at = NOW() WHERE user_id = :user_id");
-    $stmt->execute(['user_id' => $userId]);
-    bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);
-    return bms_profile_identity_for_user($userId, $current);
-}
-
-/**
- * The profile picture or cover part of a Profile save: remove it when
- * asked, otherwise store the file the request sent for it, if any.
- */
-function bms_apply_current_user_profile_image_from_request(array $files, string $kind, bool $remove = false): array
-{
-    if ($remove) {
-        return bms_remove_current_user_profile_image($kind);
-    }
-
-    $file = $files[bms_profile_image_kind($kind)['field']] ?? null;
-    if (is_array($file) && (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE)) {
-        return bms_update_current_user_profile_image($file, $kind);
-    }
-
-    $current = bms_current_user();
-    return $kind === 'avatar' ? $current : bms_profile_identity_for_user((int)($current['id'] ?? 0), $current);
-}
-
-/** Save an account's profile picture path ('' for none). */
-function bms_user_avatar_save_path(int $userId, string $path): void
-{
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET avatar_path = :avatar_path, updated_at = NOW() WHERE id = :id');
-    $stmt->execute(['avatar_path' => $path, 'id' => $userId]);
 }
 
 function bms_user_avatar_ensure_variant(string $avatarPath, int $targetWidth): string
