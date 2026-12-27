@@ -25,7 +25,7 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
             return $result;
         }
 
-        $parsed = bms_parse_markdown_string((string)file_get_contents($path));
+        $parsed = bms_parse_imported_markdown((string)file_get_contents($path), $name);
         if ($parsed['encoding_problem'] !== '') {
             $result->addError($name . ' could not be imported. ' . $parsed['encoding_problem']);
             return $result;
@@ -40,15 +40,13 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
             $result->addWarning(bms_markdown_converted_notice($name, $parsed['encoding_converted']));
         }
 
+        // What follows the settings block, also when nothing does: the block
+        // itself, which can name a hidden place, is never the text.
         $body = trim((string)($parsed['body'] ?? ''));
-        if ($body === '') {
-            $body = trim($raw);
-        }
 
         $title = trim((string)($parsed['title'] ?? ''));
         if ($title === '' || strtolower($title) === 'untitled') {
-            $title = preg_replace('/\.[^.]+$/', '', basename($name)) ?? basename($name);
-            $title = trim(str_replace(['-', '_'], ' ', $title));
+            $title = bms_markdown_file_name_parts($name)['title'];
         }
 
         $date = bms_import_normalize_date((string)($parsed['date'] ?? ''));
