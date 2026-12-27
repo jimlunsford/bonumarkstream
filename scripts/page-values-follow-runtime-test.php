@@ -78,11 +78,23 @@ function pg_form(string $site, array &$owner, int $id): array
     return bts_form_fields(bts_request($site, '/admin/page-edit.php?id=' . $id, $owner)['body'], 'name="page_title"');
 }
 
-/** Save the Page with $changes; $form is one that was opened before. Returns the notices of the editor after it. */
+/**
+ * Save the Page with $changes; $form is one that was opened before. Where the
+ * Page changed since, the editor comes back with what was sent (Work 85A),
+ * and is saved again. Returns the notices of the editor after it.
+ */
 function pg_save(string $site, array &$owner, int $id, array $changes = [], ?array $form = null): string
 {
-    bts_request($site, '/admin/page-edit.php?id=' . $id, $owner, array_merge($form ?? pg_form($site, $owner, $id), $changes));
-    preg_match_all('#<div class="(?:flash )?notice[^"]*"[^>]*>.*?</div>#s', bts_request($site, '/admin/page-edit.php?id=' . $id, $owner)['body'], $notices);
+    $answer = bts_request($site, '/admin/page-edit.php?id=' . $id, $owner, array_merge($form ?? pg_form($site, $owner, $id), $changes));
+    if (preg_match('/[?&]typed=[0-9a-f]+/', (string)$answer['location'], $typed) === 1) {
+        $address = '/admin/page-edit.php?id=' . $id . '&' . substr($typed[0], 1);
+        $refused = bts_request($site, $address, $owner)['body'];
+        if (str_contains($refused, 'data-editor-changed')) {
+            bts_request($site, $address, $owner, bts_form_fields($refused, 'name="page_title"'));
+            unset($refused);
+        }
+    }
+    preg_match_all('#<div class="(?:flash )?notice[^"]*"[^>]*>.*?</div>#s', $refused ?? bts_request($site, '/admin/page-edit.php?id=' . $id, $owner)['body'], $notices);
     return trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(implode(' ', $notices[0])), ENT_QUOTES, 'UTF-8')));
 }
 

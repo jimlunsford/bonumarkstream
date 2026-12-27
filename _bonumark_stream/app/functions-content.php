@@ -310,6 +310,11 @@ function bms_stream_as_made_inputs(array $page): string
 function bms_as_made_inputs(string $name, array $page, array $made): string
 {
     $inputs = '';
+    // An editor that comes back after a refused save says what it said before.
+    if (isset($page['typed'])) {
+        $page = array_intersect_key((array)($page['typed'][$name] ?? []), ['title' => 1, 'seo_title' => 1, 'description' => 1, 'slug' => 1]);
+        $made = array_keys($page);
+    }
     foreach ($made as $field) {
         $inputs .= '<input type="hidden" name="' . $name . '[' . $field . ']" value="' . htmlspecialchars((string)($page[$field] ?? ''), ENT_QUOTES, 'UTF-8') . '">' . "\n";
     }

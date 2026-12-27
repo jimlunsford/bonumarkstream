@@ -4,18 +4,32 @@ require_once __DIR__ . '/markdown.php';
 require_once __DIR__ . '/outbound-request.php';
 
 
+/**
+ * The first http or https address in $text, as the composer finds the one it
+ * makes a card of (firstUrl() in assets/stream-owner.js). A bracket belongs
+ * to it while its pair does, as in /wiki/Bit_(horse), and an apostrophe
+ * inside it does too. Punctuation after it does not.
+ */
 function bms_link_preview_first_url(string $text): string
 {
-    if (preg_match('~\bhttps?://[^\s<>()\[\]{}"\']+~iu', $text, $m) !== 1) {
+    if (preg_match('~\bhttps?://[^\s<>"]+~iu', $text, $m) !== 1) {
         return '';
     }
-
-    $url = (string)$m[0];
-    while ($url !== '' && preg_match('/[\.,;:!?]+$/u', $url) === 1) {
-        $url = substr($url, 0, -1);
+    $url = $m[0];
+    $pairs = ['(' => ')', '[' => ']', '{' => '}'];
+    $open = [];
+    $length = strlen($url);
+    for ($i = 0; $i < $length; $i++) {
+        if (isset($pairs[$url[$i]])) {
+            $open[] = [$i, $pairs[$url[$i]]];
+        } elseif (in_array($url[$i], $pairs, true)) {
+            if ($open === [] || $open[count($open) - 1][1] !== $url[$i]) {
+                break;
+            }
+            array_pop($open);
+        }
     }
-
-    return bms_link_preview_clean_url($url);
+    return bms_link_preview_clean_url(rtrim(substr($url, 0, $open === [] ? $i : $open[0][0]), '.,;:!?\''));
 }
 
 function bms_link_preview_clean_url(string $url): string

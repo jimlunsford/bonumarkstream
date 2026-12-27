@@ -212,11 +212,16 @@ function bms_change_held_post(array $page, callable $change): mixed
  * The full editor's save of the Stream Post $page was read from: the post
  * as its held row has it is kept as a revision, with $revisionStatus, and
  * $save then writes the editor's text over it, in one transaction. Returns
- * the post as it was before the save.
+ * the post as it was before the save. Where the editor was opened on another
+ * version than the held row, as $current says of it, nothing is written, and
+ * BmsStreamPostChanged is thrown.
  */
-function bms_editor_save_held_post(array $page, string $revisionStatus, callable $save): array
+function bms_editor_save_held_post(array $page, string $revisionStatus, callable $save, ?callable $current = null): array
 {
-    return bms_change_held_post($page, static function (array $held) use ($revisionStatus, $save): array {
+    return bms_change_held_post($page, static function (array $held) use ($revisionStatus, $save, $current): array {
+        if ($current !== null && !$current($held)) {
+            throw new BmsStreamPostChanged('This post changed since the editor was opened, so nothing was saved.');
+        }
         bms_record_revision_from_page($held, $revisionStatus, (string)$held['filename'], (int)$held['author_id'] > 0 ? (int)$held['author_id'] : null);
         $save();
         return $held;

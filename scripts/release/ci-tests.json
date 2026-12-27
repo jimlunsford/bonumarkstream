@@ -871,6 +871,15 @@
       ]
     },
     {
+      "name": "Run editor writing HTTP and browser regression",
+      "seconds": {"php81-mysql": 55, "php81-mariadb": 50, "php83-mysql": 55, "php83-mariadb": 50, "php84-mariadb": 55, "php85-mysql": 55},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/editor-writing-browser-test.cjs",
+        "php scripts/editor-writing-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run browser copies of two installs regression",
       "seconds": {"php81-mysql": 9, "php81-mariadb": 9, "php83-mysql": 9, "php83-mariadb": 9, "php84-mariadb": 9, "php85-mysql": 9},
       "needs": ["chrome"],

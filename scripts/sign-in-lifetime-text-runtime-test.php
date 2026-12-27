@@ -202,7 +202,7 @@ bts_section('Text typed across the end of a sign-in (' . ($ending === 'cleanup' 
 
     $quick = $seen['quick-edit-changed'] ?? [];
     bts_check(($quick['changedElsewhere'] ?? 0) === 200 && ($quick['restored']['open'] ?? false) === true && $both((string)($quick['restored']['body'] ?? '')), 'Changed: with the post changed in another tab, the page, reloaded, still opens Quick edit with the edit back (' . $view($quick['restored'] ?? null) . ')');
-    bts_check(($quick['second'] ?? '') === 'message' && ($quick['secondView']['status'] ?? '') === 'This post changed after the page loaded. Reload the stream before saving your edit.' && trim($postBody('quick-edit-changed')) === 'Changed in another tab.', 'Changed: saving the edit is refused, and the post keeps the change made in the other tab (' . $view($quick['secondView'] ?? null) . ')');
+    bts_check(($quick['second'] ?? '') === 'message' && str_starts_with((string)($quick['secondView']['status'] ?? ''), 'This post changed after the page loaded, so your edit was not saved. It is still here, and this browser keeps it.') && trim($postBody('quick-edit-changed')) === 'Changed in another tab.', 'Changed: saving the edit is refused, and the post keeps the change made in the other tab (' . $view($quick['secondView'] ?? null) . ')');
     bts_check(($quick['secondView']['open'] ?? false) === true && $both((string)($quick['secondView']['body'] ?? '')) && count($copiesWith($quick['copiesAfter'] ?? [], 'Written after the break.')) === 1, 'Changed: the refused edit stays in Quick edit, and the browser keeps it');
 
     // What each step showed, for a report.

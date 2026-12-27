@@ -133,8 +133,9 @@
     return cleanMediaLabel(label, fallback).replace(/\\/g, '\\\\').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
   }
 
+  // A caption on one line, without the asterisks that would end its italics.
   function markdownSafeInlineText(value) {
-    return String(value || '').replace(/\r\n?/g, '\n').replace(/[\[\]`*_#>]/g, '').replace(/\s+/g, ' ').trim();
+    return String(value || '').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
   }
 
   function mediaMarkdown(data, overrideLabel, overrideCaption) {
@@ -154,7 +155,7 @@
     const url = cleanUrl(data.url || '#');
     const type = mediaTypeFromMimeOrUrl(data.mime, url);
     const label = cleanMediaLabel(overrideLabel || data.alt || data.label, 'Media');
-    const caption = cleanMediaLabel(overrideCaption || data.caption || '', '');
+    const caption = markdownSafeInlineText(overrideCaption || data.caption || '');
     let html = '';
     if (type === 'image') { html = '<img src="' + escapeHtml(url) + '" alt="' + escapeHtml(label) + '">'; }
     else if (type === 'audio') { html = '<audio controls preload="metadata" src="' + escapeHtml(url) + '" data-media-label="' + escapeHtml('Audio: ' + label) + '"></audio>'; }
@@ -196,6 +197,12 @@
   const MD_HEADING_START = new RegExp('^#{1,6}' + MD_SPACE);
   const MD_RULE = new RegExp('^' + MD_SPACE + '*[-*_]{3,}' + MD_SPACE + '*$');
   const MD_QUOTE = new RegExp('^>' + MD_SPACE + '?([^\\n]*)$');
+  // Quotes nest this many levels, and the tables of a text are given this
+  // many empty cells (BMS_MARKDOWN_QUOTE_LEVELS and BMS_MARKDOWN_ADDED_CELLS
+  // in the renderer). Where a level is read, at says how many quotes it is
+  // in (level) and counts the empty cells given so far (cells).
+  const MD_QUOTE_LEVELS = 32;
+  const MD_ADDED_CELLS = 5000;
   const MD_LIST_ITEM = new RegExp('^(' + MD_SPACE + '*)([-*+]|(\\d+)\\.)(' + MD_SPACE + '+)([^\\n]+)$');
   const MD_UL_START = new RegExp('^' + MD_SPACE + '*[-*+]' + MD_SPACE);
   const MD_OL_START = new RegExp('^' + MD_SPACE + '*\\d+\\.' + MD_SPACE);
@@ -397,18 +404,18 @@
       maps.push(map);
       return value;
     });
-    return mdCodeLineRanges(read).map(function (range) {
+    return mdCodeLineRanges(read, { level: 0, cells: 0 }).map(function (range) {
       return [range[0], maps[range[0]][range[1]], maps[range[0]][range[2]]];
     }).filter(function (range) { return range[2] > range[1]; });
   }
 
   // bms_markdown_code_line_ranges(), with the blocks of mdParseBlocks().
-  function mdCodeLineRanges(lines) {
+  function mdCodeLineRanges(lines, at) {
     const ranges = [];
     function spans(pieces) {
       mdSpanRanges(pieces).forEach(function (range) { ranges.push(range); });
     }
-    mdParseBlocks(lines).forEach(function (block) {
+    mdParseBlocks(lines, at).forEach(function (block) {
       if (block.kind === 'code') {
         for (let i = block.start + 1; i < (block.closed ? block.end - 1 : block.end); i += 1) {
           ranges.push([i, 0, lines[i].length]);
@@ -435,7 +442,7 @@
           inner.push(quoted);
           offsets.push(lines[i].length - quoted.length);
         }
-        mdCodeLineRanges(inner).forEach(function (range) {
+        mdCodeLineRanges(inner, { level: at.level + 1, cells: block.cells }).forEach(function (range) {
           ranges.push([block.start + range[0], offsets[range[0]] + range[1], offsets[range[0]] + range[2]]);
         });
       }
@@ -503,8 +510,29 @@
     return mdTrim(line).replace(/^\|+|\|+$/g, '').split('|').map(mdTrim);
   }
 
-  function mdBreaksParagraph(lines, i, next) {
-    return MD_HEADING_START.test(next) || mdTrim(next).indexOf('```') === 0 || next.charAt(0) === '>' ||
+  // bms_table_end()
+  function mdTableEnd(lines, i) {
+    i += 2;
+    while (i < lines.length && mdTrim(lines[i]) !== '' && lines[i].indexOf('|') !== -1) {
+      i += 1;
+    }
+    return i;
+  }
+
+  // bms_table_fits()
+  function mdTableFits(lines, start, end, at) {
+    const columns = mdSplitRow(lines[start]).length;
+    let added = 0;
+    for (let i = start + 2; i < end; i += 1) {
+      added += Math.max(0, columns - mdSplitRow(lines[i]).length);
+    }
+    if (at.cells + added > MD_ADDED_CELLS) { return false; }
+    at.cells += added;
+    return true;
+  }
+
+  function mdBreaksParagraph(lines, i, next, level) {
+    return MD_HEADING_START.test(next) || mdTrim(next).indexOf('```') === 0 || (next.charAt(0) === '>' && (level || 0) < MD_QUOTE_LEVELS) ||
       MD_UL_START.test(next) || MD_OL_START.test(next) || mdIsTableStart(lines, i);
   }
 
@@ -570,8 +598,9 @@
   }
 
   // The blocks of bms_markdown_to_html(), as line ranges: start is the first
-  // line of a block, end the line after its last.
-  function mdParseBlocks(lines) {
+  // line of a block, end the line after its last. A quote has the empty
+  // cells given to the tables before it (cells).
+  function mdParseBlocks(lines, at) {
     const blocks = [];
     const count = lines.length;
     let i = 0;
@@ -604,18 +633,22 @@
         continue;
       }
       if (mdIsTableStart(lines, i)) {
-        i += 2;
-        while (i < count && mdTrim(lines[i]) !== '' && lines[i].indexOf('|') !== -1) {
-          i += 1;
-        }
-        blocks.push({ kind: 'table', start: start, end: i });
+        i = mdTableEnd(lines, i);
+        blocks.push({ kind: mdTableFits(lines, start, i, at) ? 'table' : 'paragraph', start: start, end: i });
         continue;
       }
-      if (MD_QUOTE.test(line)) {
+      if (at.level < MD_QUOTE_LEVELS && MD_QUOTE.test(line)) {
         while (i < count && MD_QUOTE.test(mdRtrim(lines[i]))) {
           i += 1;
         }
-        blocks.push({ kind: 'quote', start: start, end: i });
+        blocks.push({ kind: 'quote', start: start, end: i, cells: at.cells });
+        const quoted = lines.slice(start, i).map(function (quotedLine) { return mdRtrim(quotedLine).match(MD_QUOTE)[1]; });
+        // Its tables count before those after it.
+        if (quoted.some(function (quotedLine) { return quotedLine.indexOf('|') !== -1; })) {
+          const inside = { level: at.level + 1, cells: at.cells };
+          mdParseBlocks(quoted, inside);
+          at.cells = inside.cells;
+        }
         continue;
       }
       if (mdListItem(line)) {
@@ -627,7 +660,7 @@
       i += 1;
       while (i < count) {
         const next = mdRtrim(lines[i]);
-        if (mdTrim(next) === '' || mdBreaksParagraph(lines, i, next)) {
+        if (mdTrim(next) === '' || mdBreaksParagraph(lines, i, next, at.level)) {
           break;
         }
         i += 1;
@@ -662,8 +695,9 @@
   // each line as written in the body, which a line break is read from;
   // content the same line at this level, with its spacing normalized and,
   // in a quote (quoted), its > marker removed.
-  function mdBuildLevel(raw, content, quoted) {
-    const level = { raw: raw, content: content, blocks: mdParseBlocks(content), quoted: quoted === true };
+  function mdBuildLevel(raw, content, quoted, at) {
+    at = at || { level: 0, cells: 0 };
+    const level = { raw: raw, content: content, at: { level: at.level, cells: at.cells }, blocks: mdParseBlocks(content, at), quoted: quoted === true };
     level.parsed = level.blocks.slice();
     level.blocks.forEach(function (block) {
       const line = mdRtrim(content[block.start]);
@@ -694,7 +728,7 @@
         for (let i = block.start; i < block.end; i += 1) {
           inner.push(content[i].match(MD_QUOTE)[1]);
         }
-        block.inner = mdBuildLevel(raw.slice(block.start, block.end), inner, true);
+        block.inner = mdBuildLevel(raw.slice(block.start, block.end), inner, true, { level: level.at.level + 1, cells: block.cells });
       }
     });
     return level;
@@ -1334,12 +1368,63 @@
     return (node.textContent || '').replace(/[\s\u00A0]+/g, '') === '';
   }
 
+  // The elements a paragraph can hold in the pane that are blocks of their
+  // own in Markdown.
+  const MD_HELD_BLOCKS = 'p, ul, ol, table, pre, blockquote, hr, figure, h1, h2, h3, h4, h5, h6, .editor-protected-block';
+
+  function mdHoldsBlocks(node) {
+    return node.nodeType === Node.ELEMENT_NODE && node.tagName !== 'A' && (/^(p|h[1-6])$/i.test(node.tagName) || !mdIsBlockNode(node)) && node.querySelector(MD_HELD_BLOCKS) !== null;
+  }
+
+  // nodes with each paragraph, heading, or inline element that holds blocks
+  // replaced by what it holds, as Bullets, Numbers, and a paste can leave
+  // them. null stands at each end of what a paragraph held.
+  function mdLifted(nodes) {
+    const lifted = [];
+    nodes.forEach(function (node) {
+      if (!mdHoldsBlocks(node)) {
+        lifted.push(node);
+        return;
+      }
+      const held = mdLifted(Array.from(node.childNodes));
+      if (mdIsBlockNode(node)) {
+        lifted.push.apply(lifted, [null].concat(held, [null]));
+        return;
+      }
+      const marks = /^(strong|b|em|i)$/i.test(node.tagName);
+      held.forEach(function (child) { lifted.push(marks && child ? mdMarked(child, node) : child); });
+    });
+    return lifted;
+  }
+
+  // A copy of node with mark, a bold or italic element, around its text: in
+  // a block, around the text of each block, list item, or table cell in it
+  // that holds no other.
+  function mdMarked(node, mark) {
+    const inBlocks = MD_BLOCK_TAGS.concat(MD_SPACED_TAGS).join(', ');
+    const holder = document.createElement('div');
+    holder.appendChild(node.cloneNode(true));
+    const blocks = Array.from(holder.querySelectorAll(inBlocks));
+    (blocks.length ? blocks : [holder]).forEach(function (block) {
+      if (/^(pre|hr)$/i.test(block.tagName) || block.querySelector(inBlocks) || mdNodeIsEmpty(block)) { return; }
+      const inner = mark.cloneNode(false);
+      inner.removeAttribute('data-md');
+      inner.append.apply(inner, Array.from(block.childNodes));
+      block.appendChild(inner);
+    });
+    return holder.firstChild;
+  }
+
   // The children of a container: each block element on its own, and each run
   // of text and inline elements between them as one paragraph.
   function mdEntries(container) {
     const entries = [];
     let run = null;
-    Array.from(container.childNodes).forEach(function (child) {
+    mdLifted(Array.from(container.childNodes)).forEach(function (child) {
+      if (child === null) {
+        run = null;
+        return;
+      }
       if (mdIsBlockNode(child)) {
         run = null;
         entries.push({ el: child, nodes: [child] });
@@ -1427,7 +1512,9 @@
     const marker = 'https://bonumark.invalid/link-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
     const selection = window.getSelection();
     if (!selection || !selection.rangeCount || selection.isCollapsed || !selectionInside(visual)) {
-      insertHtmlAtSelection('<a' + mdAttr('href', marker) + '>' + escapeHtml(target) + '</a>', visual);
+      editPane(visual.closest('[data-bonumark-editor]'), visual, function (pane, range) {
+        insertHtmlAt(range, '<a' + mdAttr('href', marker) + '>' + escapeHtml(target) + '</a>');
+      });
     } else {
       document.execCommand('createLink', false, marker);
     }
@@ -1600,9 +1687,21 @@
     return copy.outerHTML;
   }
 
+  // The text of a code box, read as it shows. The browser can put text in
+  // the box beside its code element, as when a paragraph is joined to it:
+  // that text is code too, and a picture or a player joined with it is
+  // written as its Markdown.
   function mdCodeText(pre) {
     const code = pre.querySelector('code') || pre;
     let text = '';
+    function anyTextAfter(node) {
+      for (let at = node; at !== pre; at = at.parentNode) {
+        for (let next = at.nextSibling; next; next = next.nextSibling) {
+          if (!mdNodeIsEmpty(next)) { return true; }
+        }
+      }
+      return false;
+    }
     function walk(node) {
       const children = Array.from(node.childNodes);
       children.forEach(function (child, index) {
@@ -1614,7 +1713,12 @@
         const tag = child.tagName.toLowerCase();
         if (tag === 'br') {
           // The line break a browser keeps at the end of an edited block only holds a caret.
-          if (node !== code || index !== children.length - 1) { text += '\n'; }
+          const holdsCaret = index === children.length - 1 && (node === code || node === pre) && !anyTextAfter(child);
+          if (!holdsCaret) { text += '\n'; }
+          return;
+        }
+        if (/^(img|audio|video)$/.test(tag)) {
+          text += mdInline(child, true);
           return;
         }
         if (/^(div|p|li|tr)$/.test(tag) && text !== '' && text.slice(-1) !== '\n') { text += '\n'; }
@@ -1622,7 +1726,7 @@
         walk(child);
       });
     }
-    walk(code);
+    walk(pre);
     return text.replace(/\u00A0/g, ' ');
   }
 
@@ -1679,7 +1783,7 @@
       return text === '' ? '' : '#'.repeat(Number(tag.slice(1))) + ' ' + text;
     }
     if (tag === 'p') {
-      return mdParagraphLines(Array.from(node.childNodes)).join('\n');
+      return mdHoldsBlocks(node) ? mdChildrenMarkdown(node) : mdParagraphLines(Array.from(node.childNodes)).join('\n');
     }
     if (tag === 'hr') {
       return '---';
@@ -1705,11 +1809,15 @@
       }).map(mdQuoteText).join('\n');
     }
     if (tag === 'figure') {
-      const media = node.querySelector('img, audio, video, a');
-      const caption = node.querySelector('figcaption');
-      const mediaValue = media ? mdInline(media, true) : mdChildrenMarkdown(node);
-      const captionValue = caption ? mdInlineLine(Array.from(caption.childNodes)) : '';
-      return captionValue ? mediaValue + '\n\n*' + captionValue + '*' : mediaValue;
+      // A figure around a table, a quote, or a list is what it holds; one
+      // around media is its first picture, player, or link to one.
+      const body = node.cloneNode(true);
+      const own = Array.from(body.querySelectorAll('figcaption')).filter(function (figcaption) { return figcaption.closest('figure') === body; });
+      own.forEach(function (figcaption) { figcaption.remove(); });
+      const media = body.querySelector('p, ul, ol, table, pre, blockquote, figure, h1, h2, h3, h4, h5, h6') ? null : body.querySelector('img, audio, video');
+      const held = media ? mdInline(media.closest('a') || media, true) : mdChildrenMarkdown(body);
+      const captionValue = own.length ? mdInlineLine(Array.from(own[0].childNodes)).replace(/\*/g, '') : '';
+      return [held, captionValue ? '*' + captionValue + '*' : ''].filter(Boolean).join('\n\n');
     }
     return mdChildrenMarkdown(node);
   }
@@ -2083,7 +2191,7 @@
   function mdKeepsBlocks(level, assembled) {
     const parsed = mdParseBlocks(assembled.lines.map(function (line) {
       return mdNormalizeSpacing(line.content.replace(/\r$/, ''));
-    }));
+    }), { level: level.at.level, cells: level.at.cells });
     return assembled.placed.every(function (place) {
       const block = level.blocks[place.position];
       const shift = place.at - block.start;
@@ -2142,8 +2250,22 @@
   function htmlToMarkdown(html) {
     const template = document.createElement('template');
     template.innerHTML = String(html || '');
+    // Google Docs puts all it copies in a bold element that says it is not bold.
+    template.content.querySelectorAll('b[style], strong[style]').forEach(function (node) {
+      if (/font-weight\s*:\s*(?:normal|400)\b/i.test(node.getAttribute('style'))) { node.replaceWith.apply(node, Array.from(node.childNodes)); }
+    });
     stripUnsafeEditorNodes(template.content);
     return mdTrimPasted(mdChildrenMarkdown(template.content));
+  }
+
+  // Whether html is pictures alone, none with an address a page can show,
+  // such as one that holds the picture itself.
+  function holdsOnlyUnusablePictures(html) {
+    const template = document.createElement('template');
+    template.innerHTML = String(html);
+    const pictures = Array.from(template.content.querySelectorAll('img'));
+    return pictures.length > 0 && (template.content.textContent || '').trim() === ''
+      && pictures.every(function (picture) { return mdCleanUrl(picture.getAttribute('src') || '') === '#'; });
   }
 
   const visualEdits = new WeakMap();
@@ -2166,6 +2288,8 @@
     visual.innerHTML = mdRenderLevel(documentLevel, true);
     mdCaptureSignatures(documentLevel, visual);
     visualDocuments.set(root, documentLevel);
+    startPaneHistory(visual);
+    paneCarets.delete(visual);
     clearVisualEdited(root);
   }
 
@@ -2376,77 +2500,353 @@
     return !!anchor && !!focus && container.contains(anchor) && container.contains(focus);
   }
 
-  function moveCaretToEnd(container) {
-    if (!container) { return; }
-    container.focus();
+  // The numbers of the children that lead from root to node, and the node
+  // that such a path leads to, or the nearest there is.
+  function nodePath(root, node) {
+    const path = [];
+    for (; node && node !== root; node = node.parentNode) {
+      path.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node));
+    }
+    return path;
+  }
+
+  function nodeAtPath(root, path) {
+    return path.reduce(function (node, index) {
+      return node.childNodes[Math.min(index, node.childNodes.length - 1)] || node;
+    }, root);
+  }
+
+  // The selection inside container, or its end when the selection is
+  // elsewhere, as a range.
+  function rangeInside(container) {
     const selection = window.getSelection();
+    if (selectionInside(container)) { return selection.getRangeAt(0); }
     const range = document.createRange();
     range.selectNodeContents(container);
     range.collapse(false);
+    return range;
+  }
+
+  // The Markdown the pane's elements in container stand for.
+  function paneMarkdown(root, container) {
+    const documentLevel = visualDocuments.get(root);
+    return documentLevel ? mdMergeVisual(documentLevel, container) : htmlToMarkdown(container.innerHTML);
+  }
+
+  // Leaves a changed copy of the pane as the browser keeps one it changed
+  // itself: with text of its own in a paragraph, and without the blocks a
+  // selection emptied, but for the one the caret is in, or the white space
+  // between two blocks.
+  function tidyPaneCopy(copy, caretNode) {
+    let paragraph = null;
+    [copy].concat(Array.from(copy.querySelectorAll('blockquote, .editor-protected-block'))).forEach(function (holder) {
+      Array.from(holder.childNodes).forEach(function (node) {
+        const beside = [node.previousSibling, node.nextSibling].filter(Boolean);
+        if (node.nodeType === Node.TEXT_NODE && mdNodeIsEmpty(node) && beside.every(mdIsBlockNode)) { node.remove(); }
+      });
+    });
+    Array.from(copy.childNodes).forEach(function (node) {
+      if (mdIsBlockNode(node)) {
+        paragraph = null;
+        if (node.textContent === '' && mdNodeIsEmpty(node) && !node.querySelector('br') && !node.contains(caretNode)) { node.remove(); }
+        return;
+      }
+      if (!paragraph) {
+        paragraph = document.createElement('p');
+        copy.insertBefore(paragraph, node);
+      }
+      paragraph.appendChild(node);
+    });
+  }
+
+  // What undo and redo know of each pane since its elements were last put in
+  // all at once: the changes editPane() made (made), a step for each undo
+  // that a redo can take back, the last one at the end (undone): the change
+  // it undid, or null where that was the browser's own; and the elements and
+  // texts that were in the pane before (gone). Each change has the two
+  // paragraphs it was made between, with the elements that stood after each
+  // of them, and the selection before it and the caret after it.
+  const paneChanges = new WeakMap();
+
+  // The pane has new elements. The browser still has its steps of the ones
+  // before, and an undo can put those back beside the new ones.
+  function startPaneHistory(visual) {
+    const before = paneChanges.get(visual);
+    const gone = before ? before.gone : new WeakSet();
+    if (before) { before.seen.forEach(function (node) { gone.add(node); }); }
+    paneChanges.set(visual, { made: [], undone: [], seen: new Set(), gone: gone });
+    seePaneNodes(visual);
+  }
+
+  function paneNodes(visual) {
+    const walker = document.createTreeWalker(visual, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) { nodes.push(walker.currentNode); }
+    return nodes;
+  }
+
+  function seePaneNodes(visual) {
+    const changes = paneChanges.get(visual);
+    if (changes) { paneNodes(visual).forEach(function (node) { changes.seen.add(node); }); }
+  }
+
+  // Selects from one place to another, each a node and an offset, where both
+  // are still in the pane.
+  function selectInPane(visual, from, to) {
+    if (![from, to].every(function (place) { return visual.contains(place[0]); })) { return; }
+    const range = document.createRange();
+    range.setStart(from[0], Math.min(from[1], rangeLength(from[0])));
+    range.setEnd(to[0], Math.min(to[1], rangeLength(to[0])));
+    const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
   }
 
-  function insertHtmlAtSelection(html, container) {
-    if (container && !selectionInside(container)) {
-      moveCaretToEnd(container);
+  function placePaneEdges(visual, change) {
+    change.edges.forEach(function (edge) { visual.insertBefore(edge.element, edge.next); });
+  }
+
+  // Changes the Visual pane so that the browser's undo takes the change back
+  // whole, and keeps what was typed before it. change gets a copy of the
+  // pane and the selection in that copy, as a range, and leaves the range
+  // where the caret goes. The blocks that differ in the copy then take the
+  // place of the pane's in one editing command of the browser's: put in at
+  // the caret alone, the browser would join them to the text around it its
+  // own way.
+  //
+  // For the same reason the command replaces what is between two paragraphs
+  // made for it, and those with it, so that nothing of the block before or
+  // after is taken in. An undo brings them back with the rest, and
+  // tidyPaneHistory() takes them out. Where the pane does not come out as
+  // the copy, the copy is put in without the browser's command, with an undo
+  // of its own (replacePane()).
+  function editPane(root, visual, change) {
+    const selected = rangeInside(visual);
+    const selectedFrom = [selected.startContainer, selected.startOffset];
+    const selectedTo = [selected.endContainer, selected.endOffset];
+    const copy = visual.cloneNode(true);
+    const place = document.createRange();
+    place.setStart(nodeAtPath(copy, nodePath(visual, selected.startContainer)), selected.startOffset);
+    place.setEnd(nodeAtPath(copy, nodePath(visual, selected.endContainer)), selected.endOffset);
+    change(copy, place);
+    let caretNode = place.startContainer;
+    let caretOffset = place.startOffset;
+    while (caretNode === copy && caretOffset > 0) {
+      caretNode = copy.childNodes[caretOffset - 1];
+      caretOffset = rangeLength(caretNode);
     }
+    tidyPaneCopy(copy, caretNode);
+    place.setStart(caretNode, Math.min(caretOffset, rangeLength(caretNode)));
+    place.collapse(true);
+    copy.normalize();
+    // Where the caret goes: the block it is in, counted without the white
+    // space between blocks, and the way there from that block.
+    const blocksOf = function (pane) {
+      return Array.from(pane.childNodes).filter(function (node) { return node.nodeType !== Node.TEXT_NODE || !mdNodeIsEmpty(node); });
+    };
+    const now = blocksOf(copy);
+    const caretBlock = now.findIndex(function (node) { return node.contains(place.startContainer); });
+    const caretPath = caretBlock === -1 ? [] : nodePath(now[caretBlock], place.startContainer);
+    caretOffset = place.startOffset;
+    const expected = paneMarkdown(root, copy);
+    const scrolled = [visual.scrollTop, window.scrollX, window.scrollY];
+
+    const before = blocksOf(visual);
+    let first = 0;
+    while (first < before.length && first < now.length && before[first].isEqualNode(now[first])) { first += 1; }
+    let same = 0;
+    while (same < before.length - first && same < now.length - first && before[before.length - 1 - same].isEqualNode(now[now.length - 1 - same])) { same += 1; }
+    const html = now.slice(first, now.length - same).map(function (node) { return node.outerHTML; }).join('');
+    const made = {
+      from: selectedFrom,
+      to: selectedTo,
+      edges: [before[first] || null, before[before.length - same] || null].map(function (next) {
+        const element = document.createElement('p');
+        return { element: element, text: element.appendChild(document.createTextNode('x')), next: next };
+      })
+    };
+    visual.focus({ preventScroll: true });
+    if (!paneChanges.has(visual)) { startPaneHistory(visual); }
+    placePaneEdges(visual, made);
+    seePaneNodes(visual);
     const selection = window.getSelection();
-    if (!selection || !selection.rangeCount) {
-      document.execCommand('insertHTML', false, html);
+    const whole = document.createRange();
+    whole.setStart(made.edges[0].text, 0);
+    whole.setEnd(made.edges[1].text, 1);
+    selection.removeAllRanges();
+    selection.addRange(whole);
+    const done = html === '' ? document.execCommand('delete') : document.execCommand('insertHTML', false, html);
+    if (done && !paneChangeIsBack(made) && paneMarkdown(root, visual) === expected) {
+      paneChanges.get(visual).made.push(made);
+    } else {
+      if (done) { document.execCommand('undo'); }
+      made.edges.forEach(function (edge) { edge.element.remove(); });
+      replacePane(visual, Array.from(copy.childNodes), made);
+    }
+
+    const shown = blocksOf(visual)[caretBlock] || visual;
+    caretNode = nodeAtPath(shown, caretPath);
+    made.caret = [caretNode, Math.min(caretOffset, rangeLength(caretNode))];
+    selectInPane(visual, made.caret, made.caret);
+    visual.scrollTop = scrolled[0];
+    window.scrollTo(scrolled[1], scrolled[2]);
+    if (caretNode !== visual) { (caretNode.nodeType === Node.TEXT_NODE ? caretNode.parentNode : caretNode).scrollIntoView({ block: 'nearest' }); }
+    visual.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  // Puts nodes in the pane in place of all it holds, for change. The elements
+  // that go are kept for undoReplacedPane(): with them back, the browser's
+  // own steps before go on from there.
+  function replacePane(visual, nodes, change) {
+    const changes = paneChanges.get(visual);
+    changes.replaced = { was: Array.from(visual.childNodes), from: change.from, to: change.to, before: changes.replaced || null };
+    paneNodes(visual).forEach(function (node) { changes.gone.add(node); });
+    visual.replaceChildren.apply(visual, nodes);
+    changes.replaced.html = visual.innerHTML;
+  }
+
+  // Takes back a change replacePane() put in, while the pane is as it left
+  // it. Says whether it did.
+  function undoReplacedPane(visual) {
+    const changes = paneChanges.get(visual);
+    const last = changes ? changes.replaced : null;
+    if (!last || visual.innerHTML !== last.html) { return false; }
+    paneNodes(visual).forEach(function (node) { changes.gone.add(node); });
+    visual.replaceChildren.apply(visual, last.was);
+    paneNodes(visual).forEach(function (node) { changes.gone.delete(node); });
+    changes.replaced = last.before;
+    selectInPane(visual, last.from, last.to);
+    visual.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
+
+  // The last offset a range can have in node.
+  function rangeLength(node) {
+    return node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length;
+  }
+
+  // Whether the paragraphs a change was made between are in the pane. The
+  // browser can keep one for text of the owner's: then its own text is gone.
+  function paneChangeIsBack(change) {
+    return change.edges.some(function (edge) { return edge.text.isConnected && edge.text.data === 'x'; });
+  }
+
+  // An undo of editPane()'s change brings back the paragraphs it was made
+  // between, which go again, and selects what the change replaced with them:
+  // the selection goes back to what it was before the change. A redo of the
+  // change needs the paragraphs where they were, and puts the caret where the
+  // change did. What an undo or a redo brings back from before the pane was
+  // put in goes again, so past that they do nothing.
+  function tidyPaneHistory(visual, event) {
+    const changes = paneChanges.get(visual);
+    if (!changes) { return; }
+    const last = changes.undone[changes.undone.length - 1];
+    if (event.type === 'beforeinput') {
+      const selected = rangeInside(visual);
+      changes.selected = [[selected.startContainer, selected.startOffset], [selected.endContainer, selected.endOffset]];
+      if (event.inputType === 'historyRedo' && last && last.edges.every(function (edge) { return edge.next === null || edge.next.parentNode === visual; })) {
+        placePaneEdges(visual, last);
+      }
       return;
     }
-    const range = selection.getRangeAt(0);
+    if (/^history/.test(event.inputType || '')) {
+      const old = paneNodes(visual).filter(function (node) { return changes.gone.has(node); });
+      old.forEach(function (node) { node.remove(); });
+      if (old.length && changes.selected) { selectInPane(visual, changes.selected[0], changes.selected[1]); }
+    }
+    if (event.inputType === 'historyUndo') {
+      const back = changes.made.filter(paneChangeIsBack)[0] || null;
+      if (back) {
+        back.edges.forEach(function (edge) { edge.element.remove(); });
+        selectInPane(visual, back.from, back.to);
+      }
+      changes.undone.push(back);
+    } else if (event.inputType === 'historyRedo') {
+      changes.undone.pop();
+      if (last) {
+        last.edges.forEach(function (edge) { if (paneChangeIsBack({ edges: [edge] })) { edge.element.remove(); } });
+        selectInPane(visual, last.caret, last.caret);
+      }
+    } else {
+      changes.undone = [];
+    }
+    seePaneNodes(visual);
+  }
+
+  // HTML in place of what range holds, with the caret after it. What takes
+  // the place of the text of several table cells goes in the first of them.
+  function insertHtmlAt(range, html) {
+    const from = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentNode;
+    const cell = from ? from.closest('td, th') : null;
     range.deleteContents();
-    const holder = document.createElement('div');
-    holder.innerHTML = html;
-    const fragment = document.createDocumentFragment();
-    let node;
-    let lastNode = null;
-    while ((node = holder.firstChild)) {
-      lastNode = fragment.appendChild(node);
+    if (cell && /^(table|thead|tbody|tfoot|tr)$/i.test(range.startContainer.nodeName)) {
+      range.selectNodeContents(cell);
+      range.collapse(false);
     }
-    range.insertNode(fragment);
-    if (lastNode) {
-      range.setStartAfter(lastNode);
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const last = template.content.lastChild;
+    range.insertNode(template.content);
+    if (last) {
+      range.setStartAfter(last);
       range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
     }
+  }
+
+  // The code box or the code span node is in, or null.
+  function codeAround(node, container) {
+    let found = null;
+    for (; node && node !== container; node = node.parentNode) {
+      if (node.nodeType === Node.ELEMENT_NODE && /^(pre|code)$/i.test(node.tagName)) { found = node; }
+    }
+    return found;
+  }
+
+  // Text as it is, in place of what range holds, in the code box or code
+  // span box the range starts in. A code span is on one line.
+  function insertCodeText(range, box, text) {
+    range.deleteContents();
+    if (!box.contains(range.startContainer)) {
+      range.selectNodeContents(box.querySelector('code') || box);
+      range.collapse(false);
+    }
+    const node = document.createTextNode(/^pre$/i.test(box.tagName) ? text : text.replace(/\n/g, ' '));
+    range.insertNode(node);
+    range.setStart(node, node.length);
+    range.collapse(true);
   }
 
   // The blocks the Visual pane splits to take pasted blocks: the paragraph
   // or heading the caret is in.
   const PASTE_SPLIT_TAGS = /^(p|h[1-6])$/i;
 
-  // Pasted HTML, at the selection in the Visual pane. A lone paragraph goes
-  // in at the caret, as text of the paragraph it is pasted into. Other
+  // Pasted HTML, in place of what range holds in the pane, container. A lone
+  // paragraph goes in at the caret, as text of the paragraph it is pasted
+  // into. Other
   // blocks (a list, a code block, a table, a quote, several paragraphs)
   // never go inside a paragraph or heading: it is split at the caret, and
   // the pasted blocks go between its halves. A half with no text is not
   // kept, so pasting at the start or end of a paragraph adds no empty one.
-  function insertPastedHtml(html, container) {
+  function insertPastedHtml(range, html, container) {
     const template = document.createElement('template');
     template.innerHTML = html;
     const nodes = Array.from(template.content.childNodes).filter(function (node) {
       return !(node.nodeType === Node.TEXT_NODE && (node.nodeValue || '').trim() === '');
     });
     if (nodes.length === 1 && nodes[0].nodeType === Node.ELEMENT_NODE && nodes[0].tagName.toLowerCase() === 'p') {
-      insertHtmlAtSelection(nodes[0].innerHTML, container);
+      insertHtmlAt(range, nodes[0].innerHTML);
       return;
     }
-    const selection = window.getSelection();
-    if (!nodes.some(mdIsBlockNode) || !selection || !selection.rangeCount || !selectionInside(container)) {
-      insertHtmlAtSelection(html, container);
+    if (!nodes.some(mdIsBlockNode)) {
+      insertHtmlAt(range, html);
       return;
     }
-    const range = selection.getRangeAt(0);
     let block = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentNode;
     while (block && block !== container && !(block.nodeType === Node.ELEMENT_NODE && PASTE_SPLIT_TAGS.test(block.tagName))) {
       block = block.parentNode;
     }
     if (!block || block === container) {
-      insertHtmlAtSelection(html, container);
+      insertHtmlAt(range, html);
       return;
     }
     range.deleteContents();
@@ -2478,30 +2878,59 @@
     } else {
       block.replaceWith.apply(block, nodes);
     }
-    const caret = document.createRange();
     if (caretIn) {
-      caret.selectNodeContents(caretIn);
-      caret.collapse(true);
+      range.selectNodeContents(caretIn);
+      range.collapse(true);
     } else {
       const last = nodes[nodes.length - 1];
       if (last.nodeType === Node.ELEMENT_NODE && !/^(hr|img|audio|video)$/i.test(last.tagName)) {
-        caret.selectNodeContents(last);
-        caret.collapse(false);
+        range.selectNodeContents(last);
+        range.collapse(false);
       } else {
-        caret.setStartAfter(last);
-        caret.collapse(true);
+        range.setStartAfter(last);
+        range.collapse(true);
       }
     }
-    selection.removeAllRanges();
-    selection.addRange(caret);
   }
 
-  function insertTextIntoTextarea(textarea, text) {
-    const start = textarea.selectionStart || textarea.value.length;
-    const end = textarea.selectionEnd || textarea.value.length;
-    const before = textarea.value.slice(0, start);
-    const after = textarea.value.slice(end);
-    const prefix = before && !before.endsWith('\n') ? '\n\n' : '';
+  // Where the caret was last in each Visual pane, and the Markdown fields
+  // the owner has been in: focus that has gone elsewhere since, as to the
+  // Add Media window, does not move where media and rules go.
+  const paneCarets = new WeakMap();
+  const fieldsWithCaret = new WeakSet();
+
+  // Focuses the pane with the caret where it was. Where it has not been in
+  // the pane yet, it goes to the end with atEnd, or where the browser puts it.
+  function focusPane(visual, atEnd) {
+    const inside = selectionInside(visual);
+    const caret = inside ? null : paneCarets.get(visual);
+    visual.focus();
+    if (inside || (!caret && !atEnd)) { return; }
+    const range = caret || document.createRange();
+    if (!caret) {
+      range.selectNodeContents(visual);
+      range.collapse(false);
+    }
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  // Text on lines of its own at the caret of the Markdown field, or at its
+  // end where the owner has not been in it. alone keeps a blank line before
+  // it as well.
+  function insertTextIntoTextarea(textarea, text, alone) {
+    const range = fieldsWithCaret.has(textarea) || textarea.selectionEnd > 0
+      ? selectedRange(textarea)
+      : { start: textarea.value.length, end: textarea.value.length };
+    const before = textarea.value.slice(0, range.start);
+    const after = textarea.value.slice(range.end);
+    let prefix = '';
+    if (before && !before.endsWith('\n')) {
+      prefix = '\n\n';
+    } else if (alone && before.trim() !== '' && !/\n[ \t]*\n$/.test(before)) {
+      prefix = '\n';
+    }
     const suffix = after && !after.startsWith('\n') ? '\n\n' : '';
     textarea.value = before + prefix + text + suffix + after;
     const cursor = (before + prefix + text).length;
@@ -2550,6 +2979,10 @@
   function applyMarkdownCommand(root, command, value) {
     const textarea = root.querySelector('#body_markdown');
     if (!textarea) { return; }
+    if (command === 'rule') {
+      insertTextIntoTextarea(textarea, '---', true);
+      return;
+    }
     textarea.focus();
 
     if (command === 'heading') {
@@ -2593,10 +3026,6 @@
       } else {
         wrapTextareaSelection(textarea, '`', '`', 'code');
       }
-      return;
-    }
-    if (command === 'rule') {
-      insertTextIntoTextarea(textarea, '---');
     }
   }
 
@@ -2631,9 +3060,16 @@
     }
 
     if (visual) {
-      visual.focus();
-      insertHtmlAtSelection(mediaHtml(data, overrideLabel, overrideCaption), visual);
-      visual.dispatchEvent(new Event('input', { bubbles: true }));
+      focusPane(visual, true);
+      editPane(root, visual, function (pane, range) {
+        // Media goes after a code box, not in its code.
+        const box = codeAround(range.startContainer, pane);
+        if (box && /^pre$/i.test(box.tagName)) {
+          range.setStartAfter(box);
+          range.collapse(true);
+        }
+        insertPastedHtml(range, mediaHtml(data, overrideLabel, overrideCaption), pane);
+      });
       updateEditorMetrics(root);
       scheduleComposerViewportFill(root);
       return;
@@ -2695,8 +3131,7 @@
             if (index <= 0) { return; }
             const moved = items.splice(index, 1)[0];
             items.splice(index - 1, 0, moved);
-            managed = true;
-            render(true);
+            changed();
           });
           actions.appendChild(left);
           const right = document.createElement('button');
@@ -2708,8 +3143,7 @@
             if (index >= items.length - 1) { return; }
             const moved = items.splice(index, 1)[0];
             items.splice(index + 1, 0, moved);
-            managed = true;
-            render(true);
+            changed();
           });
           actions.appendChild(right);
           const remove = document.createElement('button');
@@ -2718,8 +3152,7 @@
           remove.setAttribute('aria-label', 'Remove photo ' + (index + 1));
           remove.addEventListener('click', function () {
             items.splice(index, 1);
-            managed = true;
-            render(true);
+            changed();
           });
           actions.appendChild(remove);
           card.appendChild(actions);
@@ -2743,6 +3176,13 @@
       }
     }
 
+    // The form's editor counts a change to the gallery as unsaved.
+    function changed() {
+      managed = true;
+      render(true);
+      form.dispatchEvent(new Event('bonumark:gallery-changed'));
+    }
+
     const controller = {
       add: function (data) {
         const mime = String(data && data.mime || '').toLowerCase();
@@ -2761,8 +3201,7 @@
           return false;
         }
         items.push({ path: path, url: url, alt: String(data.alt || 'Stream post photo'), mime: mime });
-        managed = true;
-        render(true);
+        changed();
         return true;
       },
       count: function () { return items.length; }
@@ -3164,7 +3603,7 @@
     if (!visual) {
       return;
     }
-    visual.focus();
+    focusPane(visual);
 
     if (command === 'createLink') {
       const target = linkButtonTarget(window.prompt('Enter the link URL'));
@@ -3190,6 +3629,14 @@
     visual.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  // A note for the owner in the editor's status line.
+  function showEditorNote(root, text) {
+    const line = root.querySelector('[data-editor-save-state]');
+    if (!line) { return; }
+    line.textContent = text;
+    line.setAttribute('data-save-state', 'warning');
+  }
+
   function attachEditor(root) {
     const textarea = root.querySelector('#body_markdown');
     const visual = root.querySelector('#visual-editor');
@@ -3199,7 +3646,16 @@
 
     // Typing, toolbar commands, pasting, dropping, and media insertion all
     // fire input on the Visual pane. Re-rendering it from Markdown does not.
-    visual.addEventListener('input', function () {
+    document.addEventListener('selectionchange', function () {
+      if (selectionInside(visual)) { paneCarets.set(visual, window.getSelection().getRangeAt(0).cloneRange()); }
+    });
+    textarea.addEventListener('focus', function () { fieldsWithCaret.add(textarea); });
+    visual.addEventListener('keydown', function (event) {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && String(event.key).toLowerCase() === 'z' && undoReplacedPane(visual)) { event.preventDefault(); }
+    });
+    visual.addEventListener('beforeinput', function (event) { tidyPaneHistory(visual, event); });
+    visual.addEventListener('input', function (event) {
+      tidyPaneHistory(visual, event);
       markVisualEdited(root);
     });
 
@@ -3466,23 +3922,45 @@
       }
     }
 
+    // In a code box or a code span, the clipboard's text goes in as it is.
+    // Elsewhere the clipboard's HTML, or else its text read as Markdown,
+    // goes in as the pane shows it, and a text of one line keeps the space
+    // at either end of it.
     visual.addEventListener('paste', function (event) {
       const clipboard = event.clipboardData || window.clipboardData;
       if (!clipboard) { return; }
       const html = clipboard.getData('text/html');
-      const text = clipboard.getData('text/plain');
+      const text = String(clipboard.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+      const noAddress = html !== '' && holdsOnlyUnusablePictures(html);
+      const picture = noAddress || Array.from(clipboard.items || []).some(function (item) { return item.kind === 'file' && /^image\//i.test(item.type); });
+      const markdown = html && !noAddress ? htmlToMarkdown(html) : '';
+      const box = selectionInside(visual) ? codeAround(rangeInside(visual).startContainer, visual) : null;
+      const code = box ? text || markdown : '';
       let cleanHtml = '';
-      if (html) {
-        const markdown = htmlToMarkdown(html);
+      if (!box) {
         cleanHtml = markdown ? markdownToHtml(markdown) : '';
+        if (!cleanHtml && text) { cleanHtml = markdownToHtml(text); }
+        if (text.indexOf('\n') === -1 && cleanHtml.indexOf('<p>') === 0 && cleanHtml.lastIndexOf('<p>') === 0 && cleanHtml.slice(-4) === '</p>') {
+          cleanHtml = '<p>' + (/^[ \t]/.test(text) ? '&nbsp;' : '') + cleanHtml.slice(3, -4) + (/[ \t]$/.test(text) ? '&nbsp;' : '') + '</p>';
+        }
       }
-      if (!cleanHtml && text) {
-        cleanHtml = markdownToHtml(String(text).replace(/\r\n?/g, '\n'));
+      if (!cleanHtml && !code) {
+        // The browser would put the picture itself in the text, where the
+        // page does not show it.
+        if (picture) {
+          event.preventDefault();
+          showEditorNote(root, 'That picture was not pasted. Use Add Media to upload it and put it here.');
+        }
+        return;
       }
-      if (!cleanHtml) { return; }
       event.preventDefault();
-      insertPastedHtml(cleanHtml, visual);
-      visual.dispatchEvent(new Event('input', { bubbles: true }));
+      editPane(root, visual, function (pane, range) {
+        if (box) {
+          insertCodeText(range, codeAround(range.startContainer, pane), code);
+        } else {
+          insertPastedHtml(range, cleanHtml, pane);
+        }
+      });
       updateEditorMetrics(root);
       scheduleComposerViewportFill(root);
     });
@@ -3561,8 +4039,8 @@
     if (form) {
       let dirty = false;
       const autosaveEnabled = root.getAttribute('data-autosave-enabled') === '1';
-      const titleField = form.querySelector('#stream_title');
-      const slugField = form.querySelector('#stream_slug');
+      const titleField = form.querySelector('#stream_title, #page_title');
+      const slugField = form.querySelector('#stream_slug, #page_slug');
       const saveState = root.querySelector('[data-editor-save-state]');
       const banner = root.querySelector('[data-autosave-banner]');
       const restoreButton = root.querySelector('[data-autosave-restore]');
@@ -3631,9 +4109,11 @@
       // has left it alone. A copy restored later then leaves the post's own,
       // which may have followed its text since.
       function ownValue(name, field) {
-        const made = form.querySelector('input[name="stream_as_made[' + name + ']"]');
+        const made = form.querySelector('input[name="stream_as_made[' + name + ']"], input[name="page_as_made[' + name + ']"]');
         const value = field ? field.value : '';
-        return made && made.value === value ? '' : value;
+        if (made && !made.disabled && made.value === value) { return ''; }
+        // A Page's Slug that follows its title is not the owner's either.
+        return name === 'slug' && field && field.getAttribute('data-follows-title') === '1' ? '' : value;
       }
       function snapshot() {
         return {
@@ -3662,7 +4142,7 @@
       }
       function applySnapshot(saved, label) {
         if (autosaveDismissed || !saved || !saved.markdown) { return; }
-        if (titleField && saved.title) { titleField.value = saved.title; }
+        if (titleField && saved.title) { titleField.value = saved.title; titleField.dispatchEvent(new Event('input', { bubbles: true })); }
         if (slugField && saved.slug) { slugField.value = saved.slug; slugField.dispatchEvent(new Event('input', { bubbles: true })); }
         textarea.value = saved.markdown;
         renderVisualPane(root, saved.markdown);
@@ -3934,41 +4414,40 @@
       }
       textarea.addEventListener('input', markDirty);
       visual.addEventListener('input', markDirty);
+      form.addEventListener('bonumark:gallery-changed', markDirty);
       form.querySelectorAll('input, textarea, select').forEach(function (field) {
         field.addEventListener('input', markDirty);
         field.addEventListener('change', markDirty);
       });
-      showSaveState(autosaveEnabled ? 'Autosave ready. No unsaved changes.' : 'No unsaved changes.', 'ready');
-      if (autosaveEnabled) {
-        offerNewestCopy();
-        setInterval(runAutosave, 30000);
+      // A save that was refused comes back with what was typed, which is
+      // newer than any copy kept of it.
+      if (form.hasAttribute('data-editor-unsaved')) {
+        dirty = true;
+        showSaveState('Not saved. Your changes are here.', 'dirty');
+      } else {
+        showSaveState(autosaveEnabled ? 'Autosave ready. No unsaved changes.' : 'No unsaved changes.', 'ready');
+        if (autosaveEnabled) { offerNewestCopy(); }
       }
-      function editorSubmitButtons() {
-        const buttons = Array.prototype.slice.call(form.querySelectorAll('button[type="submit"][name="stream_submit_action"]'));
-        if (form.id) {
-          document.querySelectorAll('button[type="submit"][form="' + form.id + '"][name="stream_submit_action"]').forEach(function (button) {
-            if (buttons.indexOf(button) === -1) { buttons.push(button); }
-          });
-        }
-        return buttons;
-      }
-      editorSubmitButtons().forEach(function (button) {
-        button.addEventListener('click', function (event) {
-          form.setAttribute('data-last-stream-submit-action', button.value || '');
-          const ownsButton = button.form === form || (form.id && button.getAttribute('form') === form.id);
-          if (!ownsButton) {
-            event.preventDefault();
-            const existing = form.querySelector('input[type="hidden"][name="stream_submit_action"][data-submit-intent]');
-            const intent = existing || document.createElement('input');
-            intent.type = 'hidden';
-            intent.name = 'stream_submit_action';
-            intent.value = button.value || '';
-            intent.setAttribute('data-submit-intent', '1');
-            if (!existing) { form.appendChild(intent); }
-            if (form.requestSubmit) { form.requestSubmit(); } else { form.submit(); }
-          }
-        });
+      if (autosaveEnabled) { setInterval(runAutosave, 30000); }
+      // The button a save was started with. A browser that does not name it
+      // in the submit event gets it from the press itself.
+      let pressedButton = null;
+      document.querySelectorAll('button[type="submit"]').forEach(function (button) {
+        if (button.form !== form) { return; }
+        button.addEventListener('click', function () { pressedButton = button; });
       });
+      // The action of a save sent without its button, in a hidden field. One
+      // left by an earlier save is taken out first.
+      function setSubmitIntent(button) {
+        form.querySelectorAll('input[data-submit-intent]').forEach(function (field) { field.remove(); });
+        if (!button || !button.name) { return; }
+        const intent = document.createElement('input');
+        intent.type = 'hidden';
+        intent.name = button.name;
+        intent.value = button.value || '';
+        intent.setAttribute('data-submit-intent', '1');
+        form.appendChild(intent);
+      }
       // A save first asks the server whether the browser is still signed in
       // (checkSignIn()), with a copy of the post kept in this browser: sent
       // after the sign-in has ended, the save would leave this page for the
@@ -3987,29 +4466,17 @@
           signInChecked = false;
           return;
         }
-        if (owned && owned.name) {
-          const intent = document.createElement('input');
-          intent.type = 'hidden';
-          intent.name = owned.name;
-          intent.value = owned.value || '';
-          form.appendChild(intent);
-        }
+        setSubmitIntent(owned);
         dirty = false;
         showSaveState('Submitting saved changes...', 'saving');
         form.submit();
       }
       form.addEventListener('submit', function (event) {
-        const submitter = event.submitter || document.activeElement;
-        const fallbackAction = form.getAttribute('data-last-stream-submit-action') || '';
-        if (fallbackAction && (!submitter || submitter.name !== 'stream_submit_action')) {
-          const existing = form.querySelector('input[type="hidden"][name="stream_submit_action"][data-submit-intent]');
-          const intent = existing || document.createElement('input');
-          intent.type = 'hidden';
-          intent.name = 'stream_submit_action';
-          intent.value = fallbackAction;
-          intent.setAttribute('data-submit-intent', '1');
-          if (!existing) { form.appendChild(intent); }
-        }
+        // Only the button pressed now counts: one whose save was stopped is
+        // forgotten.
+        const submitter = event.submitter || pressedButton;
+        pressedButton = null;
+        setSubmitIntent(event.submitter ? null : submitter);
         const isPreviewSubmit = !!(submitter && submitter.hasAttribute && submitter.hasAttribute('data-public-preview-submit'));
         syncVisualToMarkdown(root);
         if (isPreviewSubmit) {
@@ -4029,7 +4496,7 @@
               showSignedOut(keptCopy);
               return;
             }
-            sendCheckedSave(event.submitter || null);
+            sendCheckedSave(submitter);
           });
           return;
         }
@@ -4168,13 +4635,18 @@
     }
 
     // The Slug of a draft that was never public follows its title while it is
-    // still what the site made of it (bms_page_as_made_inputs()).
+    // still what the site made of it (bms_page_as_made_inputs()). A new Page
+    // has none until it is saved, and shows one made from its title.
     const madeSlugField = document.querySelector('input[name="page_as_made[slug]"]');
-    const followsTitle = !!(madeSlugField && slugInput && titleInput);
+    const isNewPage = !!(slugInput && titleInput && slugInput.form && !slugInput.form.querySelector('input[name="post_id"]'));
+    const followsTitle = !!(madeSlugField && slugInput && titleInput) || isNewPage;
     // As the page came: going back to it, the browser can have put back what
     // was typed before.
-    const initialSlug = slugInput ? String((followsTitle ? slugInput.defaultValue : slugInput.value) || '').trim() : '';
-    const initialTitleSlug = followsTitle ? slugifyValue(titleInput.defaultValue) : '';
+    const initialSlug = slugInput ? String((madeSlugField && !isNewPage ? madeSlugField.value : (followsTitle ? '' : slugInput.value)) || '').trim() : '';
+    // An editor that comes back after a refused save shows the title typed
+    // there, not the one its Slug was made from.
+    const asStored = followsTitle && !isNewPage && !slugInput.form.hasAttribute('data-editor-unsaved');
+    const initialTitleSlug = asStored ? slugifyValue(titleInput.defaultValue) : null;
     const originalSlug = slugInput ? slugifyValue(slugInput.getAttribute('data-original-slug') || initialSlug) : '';
     const isPublished = slugInput && slugInput.getAttribute('data-is-published') === '1';
     let userEditedSlug = slugInput ? !followsTitle && !pageSlugNeedsGeneration(initialSlug) : false;
@@ -4182,14 +4654,17 @@
     // What Slug shows for the title as it reads now while it follows it.
     function followingSlug() {
       const made = slugifyValue(titleInput.value);
-      return followsTitle && made === initialTitleSlug ? initialSlug : made;
+      return made === initialTitleSlug ? initialSlug : made;
     }
 
     // What the owner types is theirs, also when it is what the site made.
     function keepTypedSlug() {
       userEditedSlug = true;
+      slugInput.removeAttribute('data-follows-title');
       if (madeSlugField) { madeSlugField.disabled = true; }
     }
+
+    if (followsTitle) { slugInput.setAttribute('data-follows-title', '1'); }
 
     function currentCleanSlug() {
       if (!slugInput) { return ''; }
@@ -4241,11 +4716,13 @@
       seoInput.addEventListener('input', updateSeoPreview);
     }
 
-    // A Slug the browser put back is the owner's, unless the title makes it:
-    // also without the number the save then gave it, as in about-2.
+    // A Slug the browser put back, or a refused save, is the owner's, unless
+    // the title makes it: also without the number the save then gave it, as
+    // in about-2.
     function readRestoredFields() {
       const slug = followsTitle ? String(slugInput.value || '').trim() : '';
-      if (followsTitle && !userEditedSlug && slug !== followingSlug() && slug !== slugifyValue(titleInput.value)) {
+      const asSent = !!madeSlugField && !isNewPage && !asStored && slug === initialSlug;
+      if (followsTitle && !userEditedSlug && !asSent && (slug !== '' || !isNewPage) && slug !== followingSlug() && slug !== slugifyValue(titleInput.value)) {
         keepTypedSlug();
       }
       updateSlugPreview();

@@ -1797,5 +1797,57 @@ foreach (array_values($mediaInputs) as $index => [$markdown]) {
 }
 renderer_check(isset($mediaRenders['html']) && $differences === [], 'Media elsewhere: mdRenderMarkdown() shows the links, players and text the public page shows in ' . (count($mediaInputs) - count($differences)) . ' of ' . count($mediaInputs) . ' inputs' . (isset($mediaRenders['error']) ? ' (' . $mediaRenders['error'] . ')' : '') . ($differences === [] ? '' : ': ' . json_encode($differences, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)));
 
+// Work 85A: quotes nest up to 32 levels, and the tables of one text are
+// given up to 5,000 empty cells, in the renderer and in the editor.
+$counts = static fn(string $html): array => array_map(static fn(string $tag): int => substr_count($html, '<' . $tag), ['blockquote', 'table', 'td', 'code', 'p>']);
+$short = static fn(int $columns, int $rows): string => implode('|', array_fill(0, $columns, 'h')) . "\n---|---\n" . rtrim(str_repeat("|\n", $rows));
+$limitInputs = [
+    '32 levels are 32 quotes' => [str_repeat('>', 32) . ' x', [32, 0, 0, 0, 1], 'x'],
+    'the 33rd > is text' => [str_repeat('>', 33) . ' x', [32, 0, 0, 0, 1], '> x'],
+    'a > past the limit starts no paragraph of its own' => [str_repeat('> ', 32) . "a `b\n" . str_repeat('> ', 32) . '> c` d', [32, 0, 0, 1, 1], 'a b > c d'],
+    'a table with 5,000 empty cells is a table' => [$short(101, 50), [0, 1, 5050, 0, 0], str_repeat('h', 101)],
+    'one with more is its text' => [$short(102, 50), [0, 0, 0, 0, 1], implode('|', array_fill(0, 102, 'h')) . ' ---|---' . str_repeat(' |', 50)],
+    'the tables of a text count together, those in a quote too' => ['> ' . str_replace("\n", "\n> ", $short(61, 50)) . "\n\n" . $short(61, 50) . "\n\na|b\n---|---\n1|2", [1, 2, 3052, 0, 1], null],
+    'a table shown as its text ends where the table does' => [$short(5002, 1) . "\nafter", [0, 0, 0, 0, 2], null],
+];
+foreach ($limitInputs as $label => [$markdown, $expected, $text]) {
+    $html = bms_markdown_to_html($markdown, false);
+    $shown = trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES, 'UTF-8')));
+    renderer_check($counts($html) === $expected && ($text === null || $shown === $text), 'Limits: ' . $label . ' (' . json_encode($counts($html)) . ')');
+}
+foreach (['4,900 > and a backtick' => str_repeat('>', 4900) . '`', '12,000 >' => str_repeat('>', 12000), 'a table 1,200 cells wide with 1,200 short rows' => $short(1200, 1200)] as $label => $markdown) {
+    $fastest = INF;
+    for ($run = 0; $run < 3; $run++) {
+        $started = microtime(true);
+        $html = bms_markdown_to_html($markdown, false);
+        $fastest = min($fastest, microtime(true) - $started);
+    }
+    renderer_check($fastest < 0.5 && strlen($html) < 200000, 'Limits: ' . $label . ' take under half a second and little room (' . round($fastest, 3) . ' s, ' . strlen($html) . ' bytes)');
+}
+mt_srand(85);
+$pick = static fn(array $from): mixed => $from[mt_rand(0, count($from) - 1)];
+$generated = array_column(array_values($limitInputs), 0);
+for ($i = 0; $i < 300; $i++) {
+    $parts = [];
+    for ($j = mt_rand(1, 4); $j > 0; $j--) {
+        $parts[] = match (mt_rand(0, 4)) {
+            0 => $short($pick([2, 5, 60, 300, 1200]), $pick([1, 3, 10, 40])),
+            1 => str_repeat('>', $pick([1, 3, 31, 32, 33, 40, 90])) . $pick([' x `c`', '> y', '`z` | b']),
+            2 => '> ' . str_replace("\n", "\n> ", $short($pick([3, 40, 400]), $pick([2, 20]))),
+            3 => "para `co|de` >x\n" . str_repeat('> ', $pick([1, 31, 33])) . "q\nmore",
+            default => "- a\n- `b`",
+        };
+    }
+    $generated[] = implode($pick(["\n\n", "\n"]), $parts);
+}
+$limitRenders = renderer_editor_html($source . '/assets/editor.js', $generated);
+$differences = 0;
+foreach ($generated as $index => $markdown) {
+    $server = bms_markdown_to_html($markdown, false);
+    $editorHtml = str_replace('<p ', '<p>', (string)($limitRenders['html'][$index] ?? ''));
+    $differences += $counts($server) !== $counts($editorHtml) || renderer_code_text($server) !== renderer_code_text($editorHtml) ? 1 : 0;
+}
+renderer_check(isset($limitRenders['html']) && $differences === 0, 'Limits: mdRenderMarkdown() shows the quotes, tables, code and text the public page shows in ' . (count($generated) - $differences) . ' of ' . count($generated) . ' texts at and past them');
+
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";
 exit($failed === 0 ? 0 : 1);

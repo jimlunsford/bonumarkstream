@@ -1003,9 +1003,16 @@ function bms_handle_web_cron_request(): never
     exit;
 }
 
-/** Save $page scheduled for $scheduledAtUtc; with $newPostOnly as a new post (bms_insert_database_content()). */
+/**
+ * Save $page scheduled for $scheduledAtUtc; with $newPostOnly as a new post
+ * (bms_insert_database_content()). Without a time it would never go out, so
+ * it is refused.
+ */
 function bms_schedule_post_page(array $page, string $section, string $filename, ?int $authorId, string $scheduledAtUtc, bool $newPostOnly = false): int
 {
+    if (trim($scheduledAtUtc) === '') {
+        throw new RuntimeException('Choose a future scheduled publish time.');
+    }
     $page['status'] = 'scheduled';
     $page['content_status'] = 'scheduled';
     $page['scheduled_at'] = $scheduledAtUtc;
