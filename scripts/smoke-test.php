@@ -526,6 +526,7 @@ if ($isRepositoryTree) {
         'Run atomic Page creation runtime and browser regression' => ['browser', 'Page creation'],
         'Run Admin inline handler HTTP and browser regression' => ['browser', 'inline handlers'],
         'Run script loading regression' => ['browser', 'script loading'],
+        'Run editor places and media browser regression test' => ['browser', "the editor's Location card, Add Media tiles and Publish card"],
         'Run public drawing browser regression' => ['browser', 'public drawing'],
         'Run stepped export and import browser regression' => ['browser', 'stepped export and import'],
         'Run editor round-trip browser regression' => ['browser', 'the editor (round trip'],
