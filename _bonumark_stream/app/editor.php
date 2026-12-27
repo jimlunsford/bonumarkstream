@@ -473,7 +473,6 @@ function bms_editor_screen_controls(string $contentType = 'stream', ?bool $revis
             <legend>Editor chrome</legend>
             <label><input type="checkbox" data-screen-toggle="metrics" checked> Show word and character counts</label>
             <label><input type="checkbox" data-screen-toggle="previewTools" checked> Show preview refresh buttons</label>
-            <label><input type="checkbox" data-screen-toggle="stickySidebar" checked> Keep sidebar sticky on desktop</label>
           </fieldset>
 
           <fieldset>

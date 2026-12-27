@@ -6,6 +6,8 @@
  * - A post keeps its own copy of its place. A new place gets the position of
  *   the moment it is saved, and "Show as" changes how one post shows it.
  * - The Add a Place dialog's heading has the dialog's own style.
+ * - The Add Media tiles have one layout in both editors, and the Publish card
+ *   covers nothing as the page scrolls, at either width.
  *
  * BMS_EDITOR_PLACES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. The browser part needs
@@ -38,8 +40,16 @@ bts_section('The Location card, the tiles and the Publish card', static function
         bms_upsert_database_content(['slug' => 'at-the-diner', 'title' => 'At the diner', 'description' => '', 'body' => 'Pie.', 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 08:00:00'] + bms_place_snapshot_fields($place), 'published', 'at-the-diner.md', $owner);
         $post = (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'at-the-diner'")->fetchColumn();
         bms_place_save(['name' => 'New Flat', 'locality' => 'Seymour'] + $input, $place['id']);
-        bts_out(['post' => $post, 'page' => 0]);
+        require_once __DIR__ . '/_bonumark_stream/app/pages.php';
+        bms_upsert_database_content(['slug' => 'tiles-page', 'title' => 'Tiles', 'description' => '', 'body' => str_repeat("A line.\n\n", 40), 'date' => '2026-01-01'], 'pages/drafts', 'tiles-page.md', $owner);
+        bts_out(['post' => $post, 'page' => (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'tiles-page'")->fetchColumn()]);
         PHP);
+    $image = imagecreatetruecolor(64, 40);
+    ob_start();
+    imagepng($image);
+    $png = (string)ob_get_clean();
+    $form = bts_request($site, '/admin/media-upload.php', $owner);
+    bts_request($site, '/admin/media-upload.php', $owner, ['csrf_token' => bts_token($form['body']), 'alt_text' => 'A picture'], ['files' => ['media_file' => ['front-porch-evening-light-september.png', 'image/png', $png]]]);
 
     if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
         bts_site_stop($site);
@@ -65,6 +75,12 @@ bts_section('The Location card, the tiles and the Publish card', static function
     $saved = (array)json_decode((string)bts_row($site, 'posts', 'id = ?', [(int)$ids['post']])['content_front_matter'], true);
     bts_check(($saved['location_name'] ?? '') === 'Old Diner' && ($saved['location_display_mode'] ?? '') === 'city', 'Saved, the post keeps its copy and shows it the new way: ' . bts_show([$saved['location_name'] ?? null, $saved['location_display_mode'] ?? null]));
     bts_check(($result['heading'] ?? '') === '0px 0px 0px 0px', 'The Add a Place heading has no card heading line or margins (' . ($result['heading'] ?? 'none') . ')');
+    $tile = ['grid', 'rgb(13, 13, 13)', 'rgb(255, 255, 255)', true, true];
+    foreach (['post@1440', 'page@1440', 'post@390', 'page@390'] as $screen) {
+        $of = $result['screens'][$screen] ?? [];
+        bts_check(($of['tile'] ?? null) === $tile && ($of['found'] ?? -1) === 0, 'The Add Media tile has its picture above its name, in the Admin tokens, and Search still hides it (' . $screen . ': ' . bts_show($of['tile'] ?? null) . ')');
+        bts_check(($of['covered']['position'] ?? '') === 'static' && ($of['covered']['under'] ?? -1) === 0, 'The Publish card scrolls with the page and covers no card (' . $screen . ': ' . bts_show($of['covered'] ?? null) . ')');
+    }
     $violations = (array)($result['violations'] ?? []);
     bts_check($violations === [], 'Chrome reports no Content Security Policy violation' . ($violations === [] ? '' : ': ' . implode(' | ', array_slice($violations, 0, 3))));
     bts_remove_tree($report);

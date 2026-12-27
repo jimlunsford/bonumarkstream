@@ -33,19 +33,6 @@ body.bonumark-admin .editor-sidebar-column {
   position: static;
 }
 
-body.bonumark-admin .editor-layout-form.has-sticky-sidebar:not(.is-single-column-editor) .publish-card {
-  align-self: start;
-  position: sticky;
-  top: 84px;
-  z-index: 2;
-}
-
-body.bonumark-admin .editor-layout-form.no-sticky-sidebar .publish-card,
-body.bonumark-admin .editor-layout-form.is-single-column-editor .publish-card {
-  position: static;
-  top: auto;
-}
-
 body.bonumark-admin .visual-editor,
 body.bonumark-admin .visual-preview,
 body.bonumark-admin textarea#body_markdown,
@@ -212,11 +199,6 @@ body.bonumark-admin .editor-mobile-action-bar {
     overflow: visible;
     padding: 0;
     position: static;
-  }
-
-  body.bonumark-admin .editor-layout-form.has-sticky-sidebar .publish-card {
-    position: static;
-    top: auto;
   }
 }
 
@@ -502,7 +484,7 @@ body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) .editor-
   color: var(--admin-danger);
 }
 
-body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) :is(.screen-controls-panel, .editor-shortcuts-card, .media-picker-tabs, .media-upload-dropzone, .media-picker-item) {
+body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) :is(.screen-controls-panel, .editor-shortcuts-card, .media-picker-tabs, .media-upload-dropzone) {
   background: var(--admin-surface);
   border-color: var(--admin-border);
   color: var(--admin-text);

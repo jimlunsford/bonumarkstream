@@ -68,6 +68,44 @@ const result = {violations: []};
     });
     await page.locator('.local-places-create-close').click();
     await Promise.all([page.waitForNavigation(), page.locator('button.publish-main-button').click()]);
+    // Both editors, at both widths: the Add Media tiles have one layout, and
+    // no card stays over the others as the page scrolls.
+    result.screens = {};
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({width, height});
+      for (const [kind, address] of [['post', '/admin/edit.php?id=' + postId], ['page', '/admin/page-edit.php?id=' + pageId]]) {
+        await page.goto(base + address);
+        await page.waitForLoadState('load');
+        const covered = await page.evaluate(async () => {
+          const card = document.querySelector('.publish-card');
+          window.scrollTo(0, 600);
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const box = card.getBoundingClientRect();
+          return {position: getComputedStyle(card).position, under: Array.from(document.querySelectorAll('.editor-sidebar-column > .side-card:not(.publish-card)')).filter((other) => {
+            const o = other.getBoundingClientRect();
+            return o.height > 0 && o.top < box.bottom - 1 && o.bottom > box.top + 1;
+          }).length};
+        });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        // The Page editor opens the window from its toolbar; the post editor's
+        // Media tools card opens from its toggle too.
+        if (!await page.locator('[data-open-media-picker]:visible').count()) {
+          await page.locator('[data-editor-card="media"] [data-side-card-toggle]').first().click();
+        }
+        await page.locator('[data-open-media-picker]:visible').first().click();
+        await page.locator('#media-tab-library').click();
+        const tile = await page.locator('.media-picker-item').first().evaluate((item) => {
+          const style = getComputedStyle(item);
+          const thumb = item.querySelector('.media-picker-thumb').getBoundingClientRect();
+          const title = item.querySelector('.media-picker-item-title').getBoundingClientRect();
+          return [style.display, style.backgroundColor, style.color, title.top >= thumb.bottom, title.width >= item.getBoundingClientRect().width - 30];
+        });
+        await page.locator('[data-media-search]').fill('nothing matches this');
+        const found = await page.locator('.media-picker-item:visible').count();
+        await page.keyboard.press('Escape');
+        result.screens[kind + '@' + width] = {covered, tile, found};
+      }
+    }
     await context.close();
   } finally {
     await browser.close();
