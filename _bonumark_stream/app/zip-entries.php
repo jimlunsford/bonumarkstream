@@ -67,6 +67,16 @@ function bms_zip_entry_name_at(ZipArchive $zip, int $index): string
     return is_string($name) ? bms_zip_entry_name(ltrim(trim(str_replace('\\', '/', $name)), '/')) : '';
 }
 
+/** The disk space the ZIP's entries take once extracted, by the sizes the ZIP declares, where a file takes whole blocks of $block bytes. */
+function bms_zip_extracted_bytes(ZipArchive $zip, int $block = 4096): int
+{
+    $bytes = 0;
+    for ($index = 0; $index < $zip->numFiles; $index++) {
+        $bytes += (int)(ceil((int)($zip->statIndex($index)['size'] ?? 0) / $block) * $block);
+    }
+    return $bytes;
+}
+
 /** True when the entry at $index is a symbolic link made on a Unix system. */
 function bms_zip_entry_is_symlink(ZipArchive $zip, int $index): bool
 {

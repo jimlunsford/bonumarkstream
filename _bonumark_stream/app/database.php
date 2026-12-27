@@ -671,23 +671,43 @@ final class BmsMigrationLockedException extends RuntimeException
 }
 
 /**
- * Take the migration lock, which every migration runner since v0.4 takes,
- * and return its handle for bms_migration_unlock(). Throws
- * BmsMigrationLockedException if another process holds it.
+ * Open the migration lock file, and make it where there is none. One that
+ * another account made, such as an earlier run of a script as root, is
+ * opened for reading: a lock can be taken on a file one may only read. Other
+ * accounts may read a new one, whatever the umask, so that they can take the
+ * lock after this one.
  *
  * @return resource
  */
-function bms_migration_lock()
+function bms_open_migration_lock()
 {
     $lockPath = bms_root_path('tmp/migration.lock');
     $lockDir = dirname($lockPath);
     if (!is_dir($lockDir)) {
         mkdir($lockDir, 0755, true);
     }
-    $lockHandle = fopen($lockPath, 'c');
+    $new = !file_exists($lockPath);
+    $lockHandle = @fopen($lockPath, 'c') ?: @fopen($lockPath, 'r');
     if (!$lockHandle) {
-        throw new RuntimeException('Could not create migration lock file.');
+        throw new RuntimeException('Could not open _bonumark_stream/tmp/migration.lock. If another account made it, delete it while no upgrade runs; otherwise check that _bonumark_stream/tmp/ is writable.');
     }
+    if ($new) {
+        @chmod($lockPath, ((int)@fileperms($lockDir) & 0666) | 0644);
+    }
+    return $lockHandle;
+}
+
+/**
+ * Take the migration lock, which every migration runner since v0.4 takes,
+ * and an upgrade from before its first change on, and return its handle for
+ * bms_migration_unlock(). Throws BmsMigrationLockedException if another
+ * process holds it.
+ *
+ * @return resource
+ */
+function bms_migration_lock()
+{
+    $lockHandle = bms_open_migration_lock();
     if (!flock($lockHandle, LOCK_EX | LOCK_NB)) {
         fclose($lockHandle);
         throw new BmsMigrationLockedException('Another migration or upgrade appears to be running. Try again in a moment.');
@@ -855,6 +875,9 @@ function bms_finish_migration_steps(): array
  * MySQL/MariaDB DDL auto-commits, so an upgrade that has entered the
  * migration phase must keep compatible software files in place. This
  * marker survives request boundaries and lets the upgrader resume safely.
+ * The upgrader also writes it before it changes the first file
+ * (upgrader.php): its phase is then software_copy, and its status
+ * copy_in_progress, or recovery_required once it failed.
  */
 function bms_upgrade_recovery_marker_path(): string
 {
@@ -874,7 +897,7 @@ function bms_upgrade_recovery_state(): array
     }
 
     $status = (string)($state['status'] ?? '');
-    if (!in_array($status, ['migration_in_progress', 'recovery_required'], true)) {
+    if (!in_array($status, ['copy_in_progress', 'migration_in_progress', 'recovery_required'], true)) {
         return [];
     }
 

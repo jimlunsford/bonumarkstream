@@ -142,8 +142,9 @@ $expect($screenshot !== '' && is_file($root . '/' . ltrim($screenshot, '/')), 'M
 $naming = [];
 foreach (btc_test_files($root) as $relative) {
     // Documentation may tell their history. The release manifest is
-    // regenerated when a build is made.
-    if (str_ends_with($relative, '.md') || $relative === '_bonumark_stream/RELEASE-MANIFEST.json' || $relative === 'scripts/theme-css-test.php') {
+    // regenerated when a build is made. release-files.php lists the files
+    // earlier releases shipped, so that an upgrade removes them.
+    if (str_ends_with($relative, '.md') || $relative === '_bonumark_stream/app/release-files.php' || $relative === '_bonumark_stream/RELEASE-MANIFEST.json' || $relative === 'scripts/theme-css-test.php') {
         continue;
     }
     if (str_contains((string)file_get_contents($root . '/' . $relative), '_bonumark_stream/themes/default/assets')) {
@@ -334,8 +335,9 @@ $expect(!file_exists($root . '/assets/stream.css'), 'The compatibility styleshee
 $naming = [];
 foreach (btc_test_files($root) as $relative) {
     // Documentation may tell its history. The release manifest is
-    // regenerated when a build is made.
-    if (str_ends_with($relative, '.md') || $relative === '_bonumark_stream/RELEASE-MANIFEST.json' || $relative === 'scripts/theme-css-test.php') {
+    // regenerated when a build is made. release-files.php lists it among the
+    // files earlier releases shipped, so that an upgrade removes it.
+    if (str_ends_with($relative, '.md') || $relative === '_bonumark_stream/app/release-files.php' || $relative === '_bonumark_stream/RELEASE-MANIFEST.json' || $relative === 'scripts/theme-css-test.php') {
         continue;
     }
     // Also in a regular expression, as stream\.css.

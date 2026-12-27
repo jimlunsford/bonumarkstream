@@ -209,12 +209,6 @@ if ($rootVersion !== '' && !str_contains($serviceWorkerSource, "bonumark-stream-
 $upgradeSourceEarly = @file_get_contents($root . '/admin/upgrade.php') ?: '';
 $upgraderSource = @file_get_contents($root . '/_bonumark_stream/app/upgrader.php') ?: '';
 
-// An upgrade that stops before it changed any file says so. Only a failed
-// first copy (a full disk or an I/O error) leads there, which no test can
-// arrange, so that message stays pinned.
-if (!str_contains($upgraderSource, 'No rollback was necessary.')) {
-    bm_smoke_fail($failures, 'Shared pre-migration upgrade recovery is not limited to software actually changed by the attempt.');
-}
 if (!str_contains($upgradeSourceEarly, "require_once __DIR__ . '/../_bonumark_stream/app/upgrader.php';")
     || str_contains($upgradeSourceEarly, 'function bms_upgrade_safe_extract(')
     || !str_contains($upgraderSource, 'function bms_upgrade_safe_extract(')
@@ -2439,6 +2433,25 @@ $namedCopies = array_values($serverRules);
 sort($namedCopies);
 if ($rulesCopies !== $namedCopies) {
     bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/ must hold only the copies bms_server_rules_files() names.');
+}
+// A file this release ships is not on the list of those it dropped, which an
+// upgrade removes, and each file on that list is where upgrades may remove one.
+require_once $root . '/_bonumark_stream/app/release-files.php';
+$retiredFiles = bms_release_retired_files();
+$wronglyRetired = array_values(array_filter($retiredFiles, static fn(string $relative): bool => isset($packagedFiles[$relative]) || !bms_release_software_path($relative)));
+if ($wronglyRetired !== [] || $retiredFiles !== array_values(array_unique($retiredFiles))) {
+    bm_smoke_fail($failures, 'bms_release_retired_files() names a file a release package holds, or one no upgrade may remove: ' . implode(', ', $wronglyRetired));
+}
+// Until the next build makes it again, the manifest is the last build's: a
+// file it lists and a package no longer holds was dropped since.
+$lastBuild = bms_release_manifest_files($root . '/_bonumark_stream/RELEASE-MANIFEST.json');
+$dropped = array_values(array_filter(array_keys($lastBuild), static fn(string $relative): bool => !isset($packagedFiles[$relative]) && bms_release_software_path($relative) && !in_array($relative, $retiredFiles, true)));
+if ($dropped !== []) {
+    bm_smoke_fail($failures, 'bms_release_retired_files() must name each file the last build shipped and a release package no longer holds, so upgrades remove it: ' . implode(', ', $dropped));
+}
+$notUpgraded = array_values(array_filter(array_map('strval', array_keys($packagedFiles)), static fn(string $relative): bool => bms_package_managed_software_path($relative) && $relative !== 'media/.htaccess' && !bms_release_software_path($relative)));
+if ($notUpgraded !== []) {
+    bm_smoke_fail($failures, 'bms_release_software_path() leaves out files a release package holds, so upgrades would not install them: ' . implode(', ', $notUpgraded));
 }
 
 // A root file the upgrader of an earlier version does not install, such as

@@ -65,6 +65,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('upgrade.php'));
         }
 
+        // The upgrade has the time Admin gives a bulk action.
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(240);
+        }
         try {
             $result = bms_upgrade_install((string)$pending['zip_path'], [
                 'acknowledge_different_recovery_package' => !empty($_POST['acknowledge_different_package']),
@@ -82,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $recovery = bms_upgrade_recovery_state_current();
             $fallback = 'Upgrade failed before database migration began. Review System Check and the server error log before trying again.';
-            bms_flash($recovery ? bms_upgrade_recovery_message($recovery) : bms_admin_exception_message($e, $fallback), 'error');
+            bms_flash($recovery && !bms_upgrade_recovery_is_among_files($recovery) && !bms_upgrade_another_is_running() ? bms_upgrade_recovery_message($recovery) : bms_admin_exception_message($e, $fallback), 'error');
             bms_redirect(bms_admin_url('upgrade.php'));
         }
     }
@@ -124,6 +128,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+// An upgrade another browser or the owner-run script is running now.
+$upgradeRunning = $upgradeRecovery && $upgradeRecovery['status'] !== 'recovery_required' && bms_upgrade_another_is_running();
 $installedUpgradeCapability = bms_automatic_upgrade_capability();
 
 $upgradeHistory = [];
@@ -141,7 +147,7 @@ bms_admin_header('Upgrade', [
 <p class="system-intro">Inspect a trusted release package before authorizing software replacement.</p>
 <dl class="system-summary"><div><dt>Installed version</dt><dd>v<?= htmlspecialchars(bms_version(), ENT_QUOTES, 'UTF-8') ?></dd></div><div><dt>Package</dt><dd><?= $precheck ? 'Precheck available' : 'Not uploaded' ?></dd></div><div><dt>Web upgrade</dt><dd><?= !empty($installedUpgradeCapability['available']) ? 'Write access available' : 'Unavailable' ?></dd></div></dl>
 <?php if ($upgradeRecovery): ?>
-<section class="system-warning system-recovery upgrade-recovery-panel" role="alert"><div class="operations-panel-heading"><div><h2>Database migration recovery must be resumed.</h2><p><?= htmlspecialchars(bms_upgrade_recovery_message($upgradeRecovery), ENT_QUOTES, 'UTF-8') ?></p><p class="meta">Recorded target: <strong>v<?= htmlspecialchars((string)($upgradeRecovery['to_version'] ?? 'unknown'), ENT_QUOTES, 'UTF-8') ?></strong>. Backup: <code class="operations-technical-value"><?= htmlspecialchars(basename((string)($upgradeRecovery['backup_path'] ?? '')), ENT_QUOTES, 'UTF-8') ?></code></p><?php $recordedPackage = bms_upgrade_recovery_recorded_sha256($upgradeRecovery); ?><p class="meta"><?php if ($recordedPackage !== ''): ?>Recorded package SHA-256: <code class="operations-technical-value"><?= htmlspecialchars($recordedPackage, ENT_QUOTES, 'UTF-8') ?></code>. Only that exact ZIP resumes recovery without an extra confirmation.<?php else: ?>This recovery record does not identify the package, so resuming needs an extra confirmation.<?php endif; ?></p></div><span class="operation-risk-label is-destructive">Do not use another package</span></div></section>
+<section class="system-warning system-recovery upgrade-recovery-panel" role="alert"><div class="operations-panel-heading"><div><h2><?= $upgradeRunning ? 'An upgrade is running now.' : (bms_upgrade_recovery_is_among_files($upgradeRecovery) ? 'An upgrade was stopped and must be run again.' : 'Database migration recovery must be resumed.') ?></h2><p><?= htmlspecialchars($upgradeRunning ? 'Wait until it has finished, then open this page again.' : bms_upgrade_recovery_message($upgradeRecovery), ENT_QUOTES, 'UTF-8') ?></p><?php if (!$upgradeRunning && $precheck && hash_equals(bms_upgrade_recovery_recorded_sha256($upgradeRecovery), (string)($precheck['zip_sha256'] ?? ''))): ?><p>That package is still here: press Run Upgrade below.</p><?php endif; ?><p class="meta">Recorded target: <strong>v<?= htmlspecialchars((string)($upgradeRecovery['to_version'] ?? 'unknown'), ENT_QUOTES, 'UTF-8') ?></strong>. Backup: <code class="operations-technical-value"><?= htmlspecialchars(basename((string)($upgradeRecovery['backup_path'] ?? '')), ENT_QUOTES, 'UTF-8') ?></code></p><?php $recordedPackage = bms_upgrade_recovery_recorded_sha256($upgradeRecovery); ?><p class="meta"><?php if ($recordedPackage !== ''): ?>Recorded package SHA-256: <code class="operations-technical-value"><?= htmlspecialchars($recordedPackage, ENT_QUOTES, 'UTF-8') ?></code>. Only that exact ZIP resumes recovery without an extra confirmation.<?php else: ?>This recovery record does not identify the package, so resuming needs an extra confirmation.<?php endif; ?></p></div><span class="operation-risk-label is-destructive">Do not use another package</span></div></section>
 <?php endif; ?>
 
 <?php if (($installedUpgradeCapability['status'] ?? '') === 'unavailable'): $installedBlocked = $installedUpgradeCapability['blocked'] ?? []; ?>
@@ -182,7 +188,7 @@ bms_admin_header('Upgrade', [
     <?php endif; ?>
   </div>
   <aside class="system-upgrade-reference">
-    <section class="system-section"><div class="operations-panel-heading"><h2>What an upgrade protects</h2></div><dl class="operations-fact-list"><div><dt>Protected</dt><dd>Config, install lock, runtime data, uploads, media, custom themes, and the three newest upgrade backups. Older upgrade backups are removed when an upgrade completes.</dd></div><div><dt>Replaced</dt><dd>Package-managed PHP, assets, docs, migrations, bundled themes, and version markers.</dd></div><div><dt>Before migrations</dt><dd>Software-copy failures restore the previous files.</dd></div><div><dt>After migrations begin</dt><dd>The newer files remain. Follow the recorded recovery guidance and retry the same target release; do not switch to an older package.</dd></div></dl></section>
+    <section class="system-section"><div class="operations-panel-heading"><h2>What an upgrade protects</h2></div><dl class="operations-fact-list"><div><dt>Protected</dt><dd>Config, install lock, runtime data, uploads, media, custom themes, and the three newest upgrade backups. Older upgrade backups are removed when an upgrade completes.</dd></div><div><dt>Replaced</dt><dd>Package-managed PHP, assets, docs, migrations, bundled themes, and version markers.</dd></div><div><dt>Before migrations</dt><dd>Software-copy failures restore the previous files. An upgrade that was stopped goes on when you run the same package again.</dd></div><div><dt>After migrations begin</dt><dd>The newer files remain. Follow the recorded recovery guidance and retry the same target release; do not switch to an older package.</dd></div></dl></section>
     <section class="system-warning"><div class="operations-panel-heading"><div><h2>Release ZIPs contain executable PHP.</h2><p class="meta">Manifest and path validation cannot make a malicious trusted-admin package safe.</p></div></div></section>
   </aside>
   <section class="system-section"><div class="operations-record-heading"><div><h2>Recent upgrade attempts</h2><p class="meta">Recorded software updates and outcomes.</p></div><span class="static-pill draft"><?= count($upgradeHistory) ?> RECORD<?= count($upgradeHistory) === 1 ? '' : 'S' ?></span></div><?php if (!$upgradeHistory): ?><div class="operations-empty-state"><h3>No upgrade history returned.</h3><p class="meta">Recorded attempts appear here when available. An empty list does not verify that no prior upgrade occurred.</p></div><?php else: ?><div class="operations-record-header operations-upgrade-record"><span>Version change</span><span>Status</span><span>Ran</span></div><div class="operations-record-list"><?php foreach ($upgradeHistory as $row): ?><article class="operations-record operations-upgrade-record"><div class="operations-record-cell is-version-change"><span class="operations-mobile-label">Version change</span><strong><span>v<?= htmlspecialchars((string)$row['from_version'], ENT_QUOTES, 'UTF-8') ?></span><span aria-hidden="true">→</span><span>v<?= htmlspecialchars((string)$row['to_version'], ENT_QUOTES, 'UTF-8') ?></span></strong></div><div class="operations-record-cell"><span class="operations-mobile-label">Status</span><span class="static-pill <?= in_array(strtolower((string)$row['status']), ['complete', 'completed'], true) ? 'generated' : 'warning' ?>"><?= htmlspecialchars(strtoupper((string)$row['status']), ENT_QUOTES, 'UTF-8') ?></span></div><div class="operations-record-cell"><span class="operations-mobile-label">Ran</span><?= htmlspecialchars(bms_format_stored_datetime((string)$row['ran_at']), ENT_QUOTES, 'UTF-8') ?></div></article><?php endforeach; ?></div><?php endif; ?></section>

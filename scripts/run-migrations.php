@@ -12,6 +12,10 @@
  * include, from the site root. Always back up the database before using
  * --run.
  *
+ * After an upgrade that stopped before all of its files were in place, --run
+ * and --finish refuse: run the same package again with the workflow that ran
+ * it.
+ *
  * --finish finishes an upgrade whose SQL migrations have run: it runs the
  * PHP steps of this release's migrations that are pending
  * (bms_finish_migration_steps()), then finishes the site files as --run
@@ -69,6 +73,13 @@ try {
     $recovery = bms_upgrade_recovery_state();
 } catch (Throwable $e) {
     fwrite(STDERR, 'Database migration check failed: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+// An upgrade that stopped among the files may have left some of the old
+// release's: no migration runs from such a mix.
+if (($recovery['phase'] ?? '') === 'software_copy' && !$check) {
+    fwrite(STDERR, 'An upgrade to v' . ($recovery['to_version'] !== '' ? $recovery['to_version'] : 'unknown') . " stopped before all of its files were in place. Run the same package again, in Admin > Upgrade or with scripts/deploy-update.php: it goes on from there and runs the migrations.\n");
     exit(1);
 }
 

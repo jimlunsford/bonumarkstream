@@ -136,7 +136,10 @@ if (bms_has_database_config()) {
         }
 
         $recoveryState = bms_upgrade_recovery_state();
-        if ($recoveryState !== []) {
+        if (($recoveryState['phase'] ?? '') === 'software_copy') {
+            $failures[] = 'An upgrade to v' . ((string)($recoveryState['to_version'] ?? '') ?: 'unknown')
+                . ' stopped before all of its files were in place. Run the same package again, in Admin > Upgrade or with scripts/deploy-update.php: it goes on from there.';
+        } elseif ($recoveryState !== []) {
             $failures[] = 'Database migration recovery is still required for v'
                 . (string)($recoveryState['to_version'] ?? 'unknown')
                 . '. Use scripts/run-migrations.php with the same installed target release.';

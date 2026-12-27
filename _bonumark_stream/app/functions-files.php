@@ -351,16 +351,3 @@ function bms_write_private_file(string $path, string $contents, int $mode): void
         throw $e;
     }
 }
-
-function bms_delete_directory(string $dir): void
-{
-    if (!is_dir($dir)) {
-        return;
-    }
-    $items = array_diff(scandir($dir) ?: [], ['.', '..']);
-    foreach ($items as $item) {
-        $path = $dir . '/' . $item;
-        is_dir($path) ? bms_delete_directory($path) : unlink($path);
-    }
-    rmdir($dir);
-}

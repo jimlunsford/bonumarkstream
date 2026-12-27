@@ -314,7 +314,10 @@ function bms_security_status(): array
     if ($dbStatus === 'pass' && function_exists('bms_pending_migration_names')) {
         try {
             $recoveryState = function_exists('bms_upgrade_recovery_state') ? bms_upgrade_recovery_state() : [];
-            if ($recoveryState !== []) {
+            if (($recoveryState['phase'] ?? '') === 'software_copy') {
+                $migrationStatus = 'fail';
+                $migrationMessage = 'An upgrade to v' . ($recoveryState['to_version'] !== '' ? $recoveryState['to_version'] : 'unknown') . ' stopped before all of its files were in place, so its database changes have not run. Open Admin → Upgrade, upload the same package again and run it: it goes on from there.';
+            } elseif ($recoveryState !== []) {
                 $migrationStatus = 'fail';
                 $migrationMessage = 'Database migration recovery is required for v' . (string)($recoveryState['to_version'] ?? 'unknown') . '. Complete the matching upgrade or owner-run migration workflow before normal operation.';
             } else {
