@@ -407,7 +407,10 @@ function bms_left_v085_at(): string
  */
 function bms_stream_value_through_v085(string $value): string
 {
-    return trim(trim(bms_front_matter_quote($value), '"\''));
+    // It wrote U+2028 as it was, and read the value back up to there, as to the end of a line.
+    $written = str_replace(["\r\n", "\r", "\n"], ' ', trim($value));
+    $lines = preg_split('/\R/u', $written, 2);
+    return trim(trim(bms_front_matter_quote($lines === false ? $written : $lines[0]), '"\''));
 }
 
 /**

@@ -457,6 +457,15 @@ bts_section('An old draft\'s Meta Description follows its text after a restore o
         $shown = pg_shown($site, $id, 'kowalskifirm');
         bts_check($shown === [] && pg_page($site, $id)['description'] === 'Who we are.', 'Changed and published, its first text shows nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and its description is “' . pg_page($site, $id)['description'] . '”');
     }
+    // v0.8.3 read a stored value back only up to a Unicode line separator.
+    $id = pg_new($site, $owner, ['page_title' => 'Line separator', 'body_markdown' => "Kowalskifirm first words\u{2028}second words"]);
+    $front = ['description' => 'Kowalskifirm first words'] + pg_page($site, $id)['front'];
+    bts_pdo()->prepare("UPDATE {$posts} SET description = ?, content_front_matter = ?, created_at = '2026-01-05 10:00:00' WHERE id = ?")
+        ->execute([$front['description'], json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+    $id = $trash($id);
+    pg_save($site, $owner, $id, ['page_title' => 'Then separator', 'body_markdown' => 'Who we are.', 'stream_submit_action' => 'publish']);
+    $shown = pg_shown($site, $id, 'kowalskifirm');
+    bts_check($shown === [] && pg_page($site, $id)['description'] === 'Who we are.', 'A draft of v0.8.3 with a line separator, changed and published, shows its first words nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and its description is “' . pg_page($site, $id)['description'] . '”');
     // One that is not what the site makes of the text is the owner's.
     $id = pg_new($site, $owner, ['page_title' => 'Own quotes', 'body_markdown' => 'He said "no".', 'page_description' => 'He said \\"yes\\".']);
     pg_save($site, $owner, $id, ['body_markdown' => 'Another text.']);
