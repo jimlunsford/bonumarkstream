@@ -425,7 +425,9 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
 /**
  * Store the checked upload $valid at $destination, the file of the Profile
  * image $path, cleaned, and make its copy and its sizes, from one decode of
- * it where GD can read it.
+ * it where GD can read it. Pages show only those, so an image this server
+ * can make none of is refused, such as a moving WebP without Imagick: the
+ * picture it was to replace stays.
  */
 function bms_profile_image_store_file(array $valid, string $destination, string $path, string $kind, string $notStored): void
 {
@@ -440,6 +442,12 @@ function bms_profile_image_store_file(array $valid, string $destination, string 
             bms_profile_image_full_copy($path, true, false);
         }
         bms_profile_image_generate_variants($path, $kind);
+        $shown = $kind === 'avatar' ? bms_user_avatar_url(['avatar_path' => $path]) : bms_profile_image_url($path, $kind);
+        if ($shown === '') {
+            throw new RuntimeException(bms_media_image_frames($destination)['count'] > 1
+                ? 'This server can\'t make a still picture of an image that moves. Save it as a still JPG, PNG or WebP image, and upload that.'
+                : 'This server can\'t make the copy of this image that pages show. Save it as a JPG or PNG image, and upload that.');
+        }
     });
 }
 
