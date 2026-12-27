@@ -61,6 +61,27 @@ function bms_media_with_stored_names(callable $callback): mixed
 }
 
 /**
+ * What $callback returns, with each file name in it looked up in the Media
+ * Library once, and at most $limit names in all: a lookup reads the whole
+ * table (bms_media_find_existing_public_path_by_filename()). A name past
+ * them, like one the library doesn't have, finds no file, and shows as a
+ * picture that isn't there. A file named by its /media/ address needs no
+ * lookup. Inside another call, $callback shares its lookups.
+ */
+function bms_media_with_lookup_limit(int $limit, callable $callback): mixed
+{
+    if (isset($GLOBALS['bms_media_lookups'])) {
+        return $callback();
+    }
+    $GLOBALS['bms_media_lookups'] = ['left' => max(0, $limit), 'found' => []];
+    try {
+        return $callback();
+    } finally {
+        unset($GLOBALS['bms_media_lookups']);
+    }
+}
+
+/**
  * True once migration 0043 has added media.api_token_id, which records the
  * Remote API token that stored a file. Only a found column is cached, so a
  * site part way through its upgrade sees the column as soon as the
@@ -176,7 +197,8 @@ function bms_media_candidate_public_paths_from_url(string $url): array
  * file the library records, and that exists, is found, by the names the
  * rule in place takes (bms_media_name_rule()), each matched whole: % and _
  * in a name are those characters, never a wildcard. When several files
- * match, the newest wins.
+ * match, the newest wins. Under bms_media_with_lookup_limit(), a name is
+ * looked up once, and one past the limit is not.
  */
 function bms_media_find_existing_public_path_by_filename(string $filename): string
 {
@@ -186,6 +208,20 @@ function bms_media_find_existing_public_path_by_filename(string $filename): stri
     }
 
     $rule = bms_media_name_rule();
+    if (isset($GLOBALS['bms_media_lookups'])) {
+        $known = $GLOBALS['bms_media_lookups']['found'][$rule . ' ' . $filename] ?? null;
+        if ($known !== null || $GLOBALS['bms_media_lookups']['left'] < 1) {
+            return $known ?? '';
+        }
+        $GLOBALS['bms_media_lookups']['left']--;
+        return $GLOBALS['bms_media_lookups']['found'][$rule . ' ' . $filename] = bms_media_look_up_filename($filename, $rule);
+    }
+    return bms_media_look_up_filename($filename, $rule);
+}
+
+/** The lookup of bms_media_find_existing_public_path_by_filename(), by $rule. */
+function bms_media_look_up_filename(string $filename, string $rule): string
+{
     $uploadNames = $rule !== 'stored';
     // By the 'library' rule, the name a file was uploaded with finds it only
     // when no Remote API token stored it. Before migration 0043 no file

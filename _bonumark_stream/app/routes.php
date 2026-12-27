@@ -59,6 +59,52 @@ function bms_account_public_form_actions(): array
     return ['login', 'register', 'resend_verification', 'forgot_password', 'reset_password'];
 }
 
+/**
+ * Answer the Edit Profile form when this request sent it, or null when it
+ * sent another. A save that went through goes on to the page as it is now;
+ * otherwise what is returned is the notice to show, its type, and the form
+ * to show it with. One that says it comes from another site is refused, as
+ * every form is.
+ *
+ * @return array{notice:string,type:string,form:?array}|null
+ */
+function bms_answer_profile_form(): ?array
+{
+    if (bms_request_text($_GET, 'section') === 'profile' && bms_profile_form_was_too_large()) {
+        http_response_code(413);
+        return ['notice' => 'This form was too large for this server, so nothing was saved: it was ' . bms_format_bytes((int)$_SERVER['CONTENT_LENGTH'], 'tenths') . ' with its pictures, and the server takes ' . bms_format_bytes((int)bms_php_ini_bytes((string)ini_get('post_max_size')), 'tenths') . ' at once. Choose smaller pictures, or save them one at a time. Your browser\'s Back button may still have what you typed.', 'type' => 'error', 'form' => null];
+    }
+    if (bms_request_text($_POST, 'action') !== 'profile') {
+        return null;
+    }
+    $form = bms_profile_form_from_request($_POST, $_FILES);
+    if (!bms_csrf_token_is_valid() || !bms_is_logged_in()) {
+        if (bms_request_is_cross_site()) {
+            bms_abort_request('Invalid request token.', 403);
+        }
+        return bms_profile_form_after_sign_in_ended($form);
+    }
+    try {
+        $leftOut = bms_save_current_user_profile($form, $_FILES);
+    } catch (Throwable $e) {
+        $notice = bms_public_safe_exception_notice($e);
+        if ($e instanceof BmsProfilePhotosFull) {
+            [$form, $left] = bms_profile_form_with_stored_photos($form);
+            $notice .= $left !== '' ? ' The text of the photo it has no room for: ' . $left . '.' : '';
+            bms_profile_forget_kept_form((int)(bms_current_user()['id'] ?? 0));
+        } elseif ($e instanceof BmsProfileChangedElsewhere) {
+            $notice .= bms_profile_form_sent_files($form) ? ' A picture has to be chosen again.' : '';
+            $form = $e->form();
+        } elseif (bms_profile_form_sent_files($form)) {
+            $notice .= BMS_PROFILE_CHOOSE_AGAIN;
+        }
+        return ['notice' => $notice, 'type' => 'error', 'form' => $form];
+    }
+    bms_profile_forget_kept_form((int)(bms_current_user()['id'] ?? 0));
+    $_SESSION['bms_account_notice'] = ['message' => implode(' ', ['Profile saved.', ...$leftOut]), 'type' => $leftOut === [] ? 'success' : 'warning'];
+    bms_redirect(bms_url_path('account.php?section=profile'));
+}
+
 function bms_handle_account_route(): void
 {
     if (!bms_is_installed()) {
@@ -70,8 +116,8 @@ function bms_handle_account_route(): void
     $notice = '';
     $noticeType = 'info';
     $carried = $_SESSION['bms_account_notice'] ?? null;
-    // A page that fails says it itself (bms_public_route_answers()); a HEAD shows it to no one.
-    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'HEAD') {
+    // A page that fails says it itself (bms_public_route_answers()).
+    if (!bms_page_is_shown_to_no_one()) {
         unset($_SESSION['bms_account_notice']);
     }
     if (is_array($carried) && (string)($carried['message'] ?? '') !== '') {
@@ -128,7 +174,15 @@ function bms_handle_account_route(): void
         $accountAction = '';
     }
 
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    // What Edit Profile sent, when a save of it was refused.
+    $profileForm = null;
+    $profileAnswer = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? bms_answer_profile_form() : null;
+    if ($profileAnswer !== null) {
+        ['notice' => $notice, 'type' => $noticeType, 'form' => $profileForm] = $profileAnswer;
+        $accountSection = 'profile';
+        // Signing in leads back to it.
+        $returnTo = bms_url_path('account.php?section=profile');
+    } elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
             $action = bms_request_text($_POST, 'action');
             // The forms a visitor uses before signing in may carry the signed
@@ -220,28 +274,6 @@ function bms_handle_account_route(): void
                     : 'Every other device is signed out, including remembered devices. Sign in again on this browser.';
                 $noticeType = 'success';
             }
-            if ($action === 'profile' && bms_is_logged_in()) {
-                bms_update_current_user_identity(
-                    bms_request_text($_POST, 'display_name'),
-                    bms_request_text($_POST, 'bio'),
-                    bms_request_text($_POST, 'website'),
-                    bms_request_text($_POST, 'profile_visibility', 'public'),
-                    bms_request_text($_POST, 'headline'),
-                    bms_request_text($_POST, 'location'),
-                    bms_request_text($_POST, 'about_markdown'),
-                    bms_request_text($_POST, 'now_text'),
-                    is_array($_POST['profile_links'] ?? null) ? $_POST['profile_links'] : [],
-                    bms_request_text($_POST, 'interests'),
-                    is_array($_POST['featured_items'] ?? null) ? $_POST['featured_items'] : [],
-                    !empty($_POST['show_post_count']),
-                    !empty($_POST['show_comment_count']),
-                    !empty($_POST['show_member_since'])
-                );
-                bms_apply_current_user_profile_image_from_request($_FILES, 'avatar', !empty($_POST['remove_avatar']));
-                bms_apply_current_user_profile_image_from_request($_FILES, 'cover', !empty($_POST['remove_cover_image']));
-                bms_apply_current_user_profile_photos_from_request($_POST, $_FILES);
-                bms_redirect(bms_url_path('account.php?section=profile'));
-            }
             if ($action === 'password' && bms_is_logged_in()) {
                 bms_update_current_user_password(bms_request_text($_POST, 'current_password'), bms_request_text($_POST, 'new_password'), bms_request_text($_POST, 'confirm_password'));
                 $notice = bms_is_logged_in() ? 'Password updated.' : 'Password updated. Sign in again with your new password.';
@@ -281,6 +313,14 @@ function bms_handle_account_route(): void
     // Edit Profile shows the stored Profile, and the account page the counts
     // and the lists: each reads only what it shows.
     $editing = $user && $accountSection === 'profile';
+    $keptForm = $editing && $profileAnswer === null ? bms_profile_kept_form((int)$user['id']) : null;
+    $showKept = $keptForm !== null && bms_request_text($_GET, 'saved') !== '1';
+    if ($showKept) {
+        // Typed before the sign-in ended, and kept until it is saved.
+        $profileForm = $keptForm;
+        $notice = ltrim($notice . ' What you typed before your sign-in ended is back, and not saved yet. Check it, then press Save Profile.' . (bms_profile_form_sent_files($keptForm) ? ' A picture has to be chosen again.' : ''));
+        $noticeType = 'warning';
+    }
     $accountDashboard = $user && !$editing ? bms_account_dashboard_data($user) : [];
     $profileIdentity = bms_profile_identity_defaults();
     $profileUnreadable = false;
@@ -291,7 +331,7 @@ function bms_handle_account_route(): void
             // Without the form: its blank fields would be saved over the
             // stored Profile.
             bms_log_lookup_failure('bms_stored_profile_identity', $e);
-            $profileUnreadable = true;
+            $profileUnreadable = $profileForm === null;
         }
     }
     $profileFeaturedOptions = $editing ? bms_profile_featured_content_options() : ['stream' => [], 'page' => []];
@@ -325,16 +365,13 @@ function bms_handle_account_route(): void
         'profile_url' => $user ? bms_public_profile_url_for_user($user) : '',
         'avatar_markup' => $user ? bms_user_avatar_markup($user, 'account-avatar-image', 192, 192) : '',
         'has_avatar' => $user ? bms_user_avatar_url($user) !== '' || bms_profile_image_stored((string)($user['avatar_path'] ?? ''), 'avatar') : false,
-        'profile_identity' => $profileIdentity,
         'profile_unreadable' => $profileUnreadable,
-        'profile_link_rows' => $user ? bms_profile_link_form_rows($profileIdentity, 8) : [],
-        'profile_interests_value' => $user ? bms_profile_interests_form_value($profileIdentity) : '',
-        'profile_featured_rows' => $user ? bms_profile_featured_form_rows($profileIdentity, 4) : [],
+        'profile_form' => $editing && !$profileUnreadable ? bms_profile_form_to_show($user, $profileIdentity, $profileForm) : [],
         'profile_featured_stream_options' => $profileFeaturedOptions['stream'] ?? [],
         'profile_featured_page_options' => $profileFeaturedOptions['page'] ?? [],
-        'profile_photo_rows' => $user ? bms_profile_photo_form_rows($profileIdentity, (int)$user['id']) : [],
         'profile_cover_url' => $user ? bms_profile_image_url((string)($profileIdentity['cover_image_path'] ?? ''), 'cover') : '',
         'has_profile_cover' => $user ? bms_profile_image_stored((string)($profileIdentity['cover_image_path'] ?? ''), 'cover') : false,
+        'profile_saved_url' => $showKept ? bms_url_path('account.php?section=profile&saved=1') : '',
         'profile_edit_url' => $user ? bms_url_path('account.php?section=profile') : '',
         'profile_export_url' => $user ? bms_url_path('profile-export.php') : '',
         'profile_export_available' => $user ? class_exists('ZipArchive') : false,

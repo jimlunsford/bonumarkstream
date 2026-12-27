@@ -21,6 +21,12 @@
  * - a commenter's comment, remembered, is posted;
  * - not remembered, it stays in the form with a notice; signed in again in
  *   another tab, the same comment is posted, once;
+ * - Edit Profile, remembered, saves, with a link added on the page and the
+ *   picture chosen (Work 85B);
+ * - not remembered, it stays with all of it, says the member is signed out,
+ *   and saves once they are signed in again in another tab; with another
+ *   account signed in there, it stays and says so, and nothing is saved;
+ *   and pictures too large for the server are named before they are sent;
  * - Quick edit, on a post's own page, remembered, saves the edit;
  * - not remembered, it stays open with the text, says the owner is signed
  *   out, and keeps the text in the browser; signed in again in another tab,
@@ -67,7 +73,7 @@ bts_section('Text typed across the end of a sign-in (' . ($ending === 'cleanup' 
     $site = bts_site_start([
         'source' => $source,
         'config' => ['comments_enabled' => '1', 'remember_login_enabled' => '1'],
-        'accounts' => ['reader' => 'commenter'],
+        'accounts' => ['reader' => 'commenter', 'other' => 'commenter'],
         'php_ini' => ['session.gc_probability=0'],
         'request_hook' => $hook,
     ]);
@@ -84,10 +90,14 @@ bts_section('Text typed across the end of a sign-in (' . ($ending === 'cleanup' 
 
     @mkdir($report, 0700, true);
     $log = $report . '/browser.log';
+    $picture = imagecreatetruecolor(40, 40);
+    ob_start();
+    imagepng($picture);
+    putenv('BMS_SIGN_IN_TEXT_PICTURE=' . base64_encode((string)ob_get_clean()));
     $run = bts_command(['node', __DIR__ . '/sign-in-lifetime-text-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report, $limitFile, bts_site($site)['root'] . '/sessions', $ending], $log, 300);
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $seen = is_array($result['scenarios'] ?? null) ? $result['scenarios'] : [];
-    $expected = ['editor-remembered', 'editor-not-remembered', 'composer-remembered', 'composer-not-remembered', 'comment-remembered', 'comment-not-remembered', 'quick-edit-remembered', 'quick-edit-not-remembered', 'quick-edit-reloaded', 'quick-edit-signed-out', 'quick-edit-changed'];
+    $expected = ['editor-remembered', 'editor-not-remembered', 'composer-remembered', 'composer-not-remembered', 'comment-remembered', 'comment-not-remembered', 'profile-remembered', 'profile-not-remembered', 'profile-another-account', 'profile-sizes', 'profile-stopped', 'quick-edit-remembered', 'quick-edit-not-remembered', 'quick-edit-reloaded', 'quick-edit-signed-out', 'quick-edit-changed'];
     if (!bts_check($run['status'] === 0 && array_keys($seen) === $expected, 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 300 seconds' : '') . ' (' . implode(', ', array_keys($seen)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
@@ -164,6 +174,29 @@ bts_section('Text typed across the end of a sign-in (' . ($ending === 'cleanup' 
     bts_check($answer($comment) === '403 /comments.php' && ($comment['listed'] ?? true) === false, 'Not remembered: the comment is refused (' . $answer($comment) . ')');
     bts_check(str_starts_with((string)($comment['notice'] ?? ''), 'You are signed out, so your comment was not posted.') && ($comment['body'] ?? '') === $text, 'Not remembered: the form keeps the comment and says the commenter is signed out ("' . ($comment['notice'] ?? '') . '")');
     bts_check(($comment['listedAfter'] ?? false) === true && $commentsWith($text) === 1, 'Not remembered: signed in again in another tab, the same comment is posted, once (' . $commentsWith($text) . ')');
+
+    // Edit Profile.
+    $storedProfile = static function (string $username) use ($site): array {
+        $user = bts_row($site, 'users', 'username = ?', [$username]);
+        $profile = bts_row($site, 'user_profiles', 'user_id = ?', [(int)$user['id']], 'user_id');
+        return [(string)($profile['headline'] ?? ''), implode(', ', array_column((array)json_decode((string)($profile['links_json'] ?? '[]'), true), 'label')), $user['avatar_path'] !== ''];
+    };
+    $profile = $seen['profile-remembered'] ?? [];
+    bts_check_same([$profile['first'] ?? '', $profile['after']['headline'] ?? '', $profile['after']['links'] ?? []], ['left', 'Headline, profile-remembered', ['First', 'profile-remembered']], 'Remembered: Save Profile leaves the page, and Edit Profile shows the headline and both links');
+    $typed = static fn(array $seen, string $name): array => [$seen['headline'] ?? '', $seen['links'] ?? [], $seen['picture'] ?? 0, $seen['button'] ?? ''] === ['Headline, ' . $name, ['First', $name], 1, 'Save Profile'] ? ['all of it'] : $seen;
+    $profile = $seen['profile-not-remembered'] ?? [];
+    bts_check_same([$profile['first'] ?? '', $profile['after']['notice'] ?? '', $typed($profile['after'] ?? [], 'profile-not-remembered')], ['message', 'You are signed out, so your Profile was not saved. Everything you typed is still here. Sign in again in another tab, then press Save Profile.', ['all of it']], 'Not remembered: what Save Profile does, what the page says, and what it holds');
+    bts_check_same([$profile['second'] ?? '', $profile['then']['headline'] ?? ''], ['left', 'Headline, profile-not-remembered'], 'Not remembered: signed in again in another tab, the same press saves');
+    $profile = $seen['profile-another-account'] ?? [];
+    bts_check_same([$profile['first'] ?? '', $profile['after']['notice'] ?? '', $typed($profile['after'] ?? [], 'profile-another-account')], ['message', 'This browser is now signed in to another account, so this Profile was not saved. What you typed is still here. Sign in again in another tab as the account that wrote it, then press Save Profile.', ['all of it']], 'Another account signed in: what Save Profile does, what the page says, and what it holds');
+    bts_check_same([$storedProfile('reader'), $storedProfile('other')], [['Headline, profile-stopped', 'First, profile-another-account', true], ['', '', false]], 'What is stored at the end, of the commenter and of the other account: the headline, the links, and whether there is a picture');
+
+    $sizes = $seen['profile-sizes'] ?? [];
+    bts_check_same([$sizes['message'] ?? '', $sizes['sentWithOne'] ?? null, $sizes['messageAfter'] ?? null], ['This picture is too large. Choose one under 4 MB.', 0, ''], 'A profile picture larger than its field takes: what its field says, how often the form was sent, and what the field says with a smaller one');
+    bts_check(str_starts_with((string)($sizes['notice'] ?? ''), 'The pictures you chose are too large together for this server, which takes ') && ($sizes['headline'] ?? '') === 'Headline, profile-sizes' && ($sizes['sentTogether'] ?? null) === 0, 'Pictures too large together: the page says so, keeps what was typed, and sends nothing (' . ($sizes['notice'] ?? '') . ')');
+
+    $stopped = $seen['profile-stopped'] ?? [];
+    bts_check_same([$stopped['sending'] ?? null, $stopped['stopped'] ?? null, $stopped['saved'] ?? null], [['Saving...', true], ['Save Profile', 'Headline, profile-stopped'], ['Profile saved.', 'Headline, profile-stopped']], 'A slow save stopped in the browser: Save Profile and whether it is disabled just after, later its label and the headline typed, and what the next press saves');
 
     // Quick edit, on a post's own page.
     $postId = static function (string $slug) use ($prefix): int {

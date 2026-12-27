@@ -19,6 +19,13 @@
  *   is. In Best effort it is kept, and shown through a copy of its first
  *   frame without the text it carried.
  *
+ * - A moving WebP picture is refused where the server can't make a still
+ *   copy of it, as without Imagick, and the picture before it stays; with
+ *   Imagick it shows as a still (Work 85B).
+ * - A JPEG's colour profile stays in the cleaned file and every copy of it,
+ *   JPEG and WebP, of a profile picture, a cover and a Media Library photo,
+ *   with nothing else of the upload. One that isn't for RGB goes (Work 85B).
+ *
  * BMS_PROFILE_IMAGES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -301,6 +308,135 @@ bts_section('A GIF profile picture', static function () use ($site, $root, $comm
     $addresses = array_values(array_filter(pip_addresses($site, $page), static fn(string $address): bool => str_contains($address, '/' . pathinfo($stored, PATHINFO_FILENAME) . '-')));
     bts_check(str_ends_with($stored, '.gif') && !pip_names($page, $stored), 'The Commenter\'s Profile names no stored GIF file (' . $stored . ')');
     bts_check($addresses !== [] && pip_carrying($site, $addresses) === [], 'The GIF picture is shown through copies without the text it carried (' . bts_show($addresses) . ')');
+});
+
+bts_section('The colour profile of a photo', static function () use ($site, $root, $ownerId, $commenterId, $prefix): void {
+    // A small colour profile, such as phones and cameras put in, for $space.
+    $profile = static function (string $space): string {
+        $tag = 'text' . "\0\0\0\0" . 'BMS test colours, no picture of any place.' . "\0\0";
+        $body = pack('N', 1) . 'cprt' . pack('NN', 144, strlen($tag)) . $tag;
+        $head = pack('N', 128 + strlen($body)) . "\0\0\0\0\4\0\0\0mntr" . $space . 'XYZ ' . str_repeat("\0", 12) . 'acsp';
+        return str_pad($head, 128, "\0") . $body;
+    };
+    $put = static fn(string $jpeg, string $icc): string => substr($jpeg, 0, 2) . "\xFF\xE2" . pack('n', strlen($icc) + 16) . "ICC_PROFILE\0\x01\x01" . $icc . substr($jpeg, 2);
+    $icc = $profile('RGB ');
+    // What each file holds: '=' its colour profile whole, '-' none, and whether the position is in it.
+    $holds = static function (array $files) use ($root, $icc): array {
+        $seen = [];
+        foreach ($files as $file) {
+            $bytes = (string)file_get_contents($root . '/' . $file);
+            $read = pathinfo($file, PATHINFO_EXTENSION) === 'webp' ? @imagecreatefromwebp($root . '/' . $file) : @imagecreatefromstring($bytes);
+            $seen[] = pathinfo($file, PATHINFO_EXTENSION) . ' ' . (str_contains($bytes, $icc) ? '=' : (preg_match('/ICC_PROFILE|ICCP|acsp/', $bytes) === 1 ? '?' : '-')) . ($read instanceof GdImage ? '' : ' unreadable') . (pip_carries_location($bytes) ? ' with the position' : '');
+        }
+        return array_values(array_unique($seen));
+    };
+    $under = static fn(string $path): array => array_map(static fn(string $file): string => substr($file, strlen($root . '/')), array_merge([$root . '/' . $path], glob($root . '/media/_generated/' . substr(pathinfo($path, PATHINFO_DIRNAME), 6) . '/' . pathinfo($path, PATHINFO_FILENAME) . '-*') ?: []));
+
+    $photo = $put(pip_jpeg(1300, 900), $icc);
+    $owner = bts_login($site);
+    bts_expect(pip_saved(pip_save($site, $owner, ['avatar' => ['p.jpg', 'image/jpeg', $photo], 'cover_image' => ['c.jpg', 'image/jpeg', $photo]])), 'The owner saves a picture and a cover with a colour profile and a position');
+    $picture = $under((string)bts_row($site, 'users', 'id = ?', [$ownerId])['avatar_path']);
+    $cover = $under((string)bts_row($site, 'user_profiles', 'user_id = ?', [$ownerId], 'user_id')['cover_image_path']);
+    $fields = bts_form_fields(bts_request($site, '/admin/media-upload.php', $owner)['body'], 'name="media_file"');
+    bts_request($site, '/admin/media-upload.php', $owner, $fields, ['files' => ['media_file' => ['p.jpg', 'image/jpeg', $photo]]]);
+    $media = bts_row($site, 'media', '1 = 1', [], 'id DESC');
+    $library = $under((string)$media['public_path']);
+    bts_check_same([count($picture), count($cover), count($library)], [4, 11, 4], 'The files of the picture, the cover and the Media Library photo, each with its sizes');
+    bts_check_same([$holds($picture), $holds($cover), $holds($library)], [['jpg ='], ['jpg =', 'webp ='], ['jpg =']], 'What the files of each hold: the colour profile whole, and no position');
+    bts_check_same([(int)$media['file_size'], (string)$media['file_hash']], [filesize($root . '/' . $media['public_path']), hash_file('sha256', $root . '/' . $media['public_path'])], 'The library records the file as it is stored');
+
+    // One for another colour space, one cut short, one larger than any size of
+    // a picture should carry, which comes in two parts, and none.
+    $large = pack('N', 128 + 90000) . substr($icc, 4, 124) . str_repeat("\0", 90000);
+    $two = pip_jpeg(600, 500);
+    foreach (array_reverse(str_split($large, 65519), true) as $part => $bytes) {
+        $two = substr($two, 0, 2) . "\xFF\xE2" . pack('n', strlen($bytes) + 16) . "ICC_PROFILE\0" . chr($part + 1) . "\x02" . $bytes . substr($two, 2);
+    }
+    foreach (['a profile of 90 KB' => $two, 'a CMYK profile' => $put(pip_jpeg(600, 500), $profile('CMYK')), 'half a profile' => $put(pip_jpeg(600, 500), substr($icc, 0, 150)), 'no profile' => pip_jpeg(600, 500)] as $what => $jpeg) {
+        bts_request($site, '/admin/media-upload.php', $owner, $fields, ['files' => ['media_file' => ['p.jpg', 'image/jpeg', $jpeg]]]);
+        bts_check_same($holds($under((string)bts_row($site, 'media', '1 = 1', [], 'id DESC')['public_path'])), ['jpg -'], ucfirst($what) . ': what the stored file and its size hold');
+    }
+    if (class_exists('Imagick')) {
+        $source = bts_temp_file('colours', '.jpg');
+        file_put_contents($source, $photo);
+        $made = (array)bts_run($site, <<<'PHP'
+            require_once __DIR__ . '/_bonumark_stream/app/media.php';
+            $file = __DIR__ . '/media/by-imagick.jpg';
+            $cleaned = bms_media_privacy_clean_with_imagick($arguments[0], $file, 'image/jpeg');
+            bts_out([$cleaned, 'media/by-imagick.jpg']);
+            PHP, [$source]);
+        bts_check_same([$made[0], $holds([(string)$made[1]])], [true, ['jpg =']], 'Cleaned by Imagick: whether it is, and what the file holds');
+    } else {
+        bts_skip('A colour profile kept by Imagick\'s cleaning', 'this PHP has no Imagick');
+    }
+});
+
+/** A moving WebP $side × $side of $frames frames. */
+function pip_moving_webp(int $side, int $frames): string
+{
+    $three = static fn(int $value): string => substr(pack('V', $value), 0, 3);
+    $chunk = static fn(string $name, string $data): string => $name . pack('V', strlen($data)) . $data . (strlen($data) % 2 === 1 ? "\0" : '');
+    $all = '';
+    for ($n = 0; $n < $frames; $n++) {
+        $image = imagecreatetruecolor($side, $side);
+        imagefilledrectangle($image, 0, 0, $side, $side, (int)imagecolorallocate($image, 60 * $n % 255, 90, 120));
+        ob_start();
+        imagewebp($image, null, 60);
+        $all .= $chunk('ANMF', $three(0) . $three(0) . $three($side - 1) . $three($side - 1) . $three(100) . "\0" . substr((string)ob_get_clean(), 12));
+    }
+    $body = 'WEBP' . $chunk('VP8X', "\x02\0\0\0" . $three($side - 1) . $three($side - 1)) . $chunk('ANIM', "\0\0\0\0\0\0") . $all;
+    return 'RIFF' . pack('V', strlen($body)) . $body;
+}
+
+$moving = static function (string $site, bool $still): void {
+    $root = bts_site($site)['root'];
+    $jar = bts_login($site, 'commenter');
+    $id = (int)bts_row($site, 'users', 'username = ?', ['commenter'])['id'];
+    $image = imagecreatetruecolor(240, 240);
+    ob_start();
+    imagepng($image);
+    bts_expect(pip_saved(pip_save($site, $jar, ['avatar' => ['p.png', 'image/png', $png = (string)ob_get_clean()]])), 'A still picture is saved');
+    $before = (string)bts_row($site, 'users', 'id = ?', [$id])['avatar_path'];
+    foreach (['avatar', 'cover_image', 'profile_photo_files[0]'] as $field) {
+        $guest = [];
+        $answer = pip_save($site, $jar, [$field => ['m.webp', 'image/webp', pip_moving_webp(200, 4)]]);
+        if ($still) {
+            $shown = pip_addresses($site, bts_request($site, '/profile/commenter', $guest)['body']);
+            $webp = array_values(array_filter($shown, static fn(string $address): bool => str_ends_with($address, '.webp')));
+            bts_check(pip_saved($answer) && $webp !== [] && pip_carrying($site, $webp) === [], 'With Imagick, a moving WebP as ' . $field . ' shows as a still (' . bts_show($webp) . ')');
+        } else {
+            bts_check(!pip_saved($answer) && str_contains(html_entity_decode($answer['body'], ENT_QUOTES), 'This server can\'t make a still picture of an image that moves. Save it as a still JPG, PNG or WebP image, and upload that.'), 'Without Imagick, a moving WebP as ' . $field . ' is refused, with what to do');
+        }
+    }
+    if (!$still) {
+        $row = bts_row($site, 'user_profiles', 'user_id = ?', [$id], 'user_id');
+        $files = glob($root . '/media/{avatars,profile-covers,profile-photos}/' . $id . '/*', GLOB_BRACE) ?: [];
+        bts_check_same([(string)bts_row($site, 'users', 'id = ?', [$id])['avatar_path'], $row['cover_image_path'] ?? '', $row['profile_photos_json'] ?? '[]', array_map(static fn(string $file): string => substr($file, strlen($root . '/')), $files)], [$before, '', '[]', [$before]], 'The picture before it stays, and no other file is stored');
+    }
+};
+bts_section('A moving WebP picture', static function () use ($site, $source, $moving): void {
+    if (!class_exists('Imagick')) {
+        $moving($site, false);
+        return;
+    }
+    $moving($site, true);
+    // The same on a server that doesn't load Imagick.
+    $folder = bts_temp_dir('ini');
+    foreach (array_filter(array_map('trim', explode(',', (string)php_ini_scanned_files()))) as $file) {
+        stripos(basename($file), 'imagick') !== false || symlink($file, $folder . '/' . basename($file));
+    }
+    putenv('PHP_INI_SCAN_DIR=' . $folder);
+    try {
+        if (trim((string)shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg('echo class_exists("Imagick") ? "yes" : "no";'))) !== 'no') {
+            bts_skip('A moving WebP without Imagick', 'Imagick can\'t be left out of this PHP');
+            return;
+        }
+        $without = bts_site_start(['source' => $source, 'accounts' => ['commenter' => 'commenter']]);
+        $moving($without, false);
+        bts_site_stop($without);
+    } finally {
+        putenv('PHP_INI_SCAN_DIR');
+    }
 });
 
 bts_finish('Profile image privacy test');

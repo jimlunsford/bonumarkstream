@@ -914,7 +914,8 @@ const editorState = (element, selectors) => {
         };
         const field = (rows, name) => rows.first().locator('[name="featured_items[' + name + '][]"]');
         const save = async () => {
-          const posted = view.waitForRequest((request) => request.method() === 'POST' && request.url().includes('/account.php'), {timeout: 3000}).then(() => true, () => false);
+          // The page asks whether it is still signed in before it sends the form.
+          const posted = view.waitForResponse((response) => response.request().method() === 'POST' && response.url().includes('/account.php'), {timeout: 5000}).then(() => true, () => false);
           await view.locator('form.profile-edit-form button[type="submit"]', {hasText: 'Save Profile'}).click();
           if (!await posted) {
             return {sent: false, missing: await view.evaluate(() => (document.querySelector('form.profile-edit-form input:invalid') || {}).name || '')};

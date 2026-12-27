@@ -7,7 +7,10 @@
 
 require_once __DIR__ . '/profiles.php';
 
-function bms_profile_normalize_public_url(string $url, string $label = 'URL'): string
+/** The most characters the address of a Profile link or of featured work has. */
+const BMS_PROFILE_LINK_LIMIT = 2048;
+
+function bms_profile_normalize_public_url(string $url, string $label = 'URL', int $limit = BMS_PROFILE_LINK_LIMIT): string
 {
     $url = trim($url);
     if ($url === '') {
@@ -15,6 +18,9 @@ function bms_profile_normalize_public_url(string $url, string $label = 'URL'): s
     }
     if (!preg_match('#^https?://#i', $url)) {
         $url = 'https://' . $url;
+    }
+    if (bms_text_length($url) > $limit) {
+        throw new RuntimeException(ucfirst($label) . ' is too long. Keep it under ' . $limit . ' characters.');
     }
     if (!filter_var($url, FILTER_VALIDATE_URL)) {
         throw new RuntimeException('Enter a valid ' . strtolower($label) . ' or leave it blank.');
@@ -26,16 +32,13 @@ function bms_profile_normalize_public_url(string $url, string $label = 'URL'): s
     return $url;
 }
 
-function bms_profile_normalize_links_input(array $input): array
+/** The links of the form's rows ('label', 'url'), checked. A row without either is none. */
+function bms_profile_normalize_links_input(array $rows): array
 {
-    $labels = is_array($input['label'] ?? null) ? array_values($input['label']) : [];
-    $urls = is_array($input['url'] ?? null) ? array_values($input['url']) : [];
-    $count = min(8, max(count($labels), count($urls)));
     $links = [];
-
-    for ($i = 0; $i < $count; $i++) {
-        $label = bms_profile_text_with_limit((string)($labels[$i] ?? ''), 60, 'Profile link label');
-        $urlRaw = trim((string)($urls[$i] ?? ''));
+    foreach ($rows as $row) {
+        $label = bms_profile_text_with_limit($row['label'], 60, 'Profile link label');
+        $urlRaw = trim($row['url']);
         if ($label === '' && $urlRaw === '') {
             continue;
         }
@@ -63,7 +66,7 @@ function bms_profile_safe_links(array $links): array
         }
         $label = trim((string)($link['label'] ?? ''));
         $url = trim((string)($link['url'] ?? ''));
-        if ($label === '' || $url === '' || !filter_var($url, FILTER_VALIDATE_URL)) {
+        if ($label === '' || $url === '' || bms_text_length($url) > BMS_PROFILE_LINK_LIMIT || !filter_var($url, FILTER_VALIDATE_URL)) {
             continue;
         }
         $scheme = strtolower((string)(parse_url($url, PHP_URL_SCHEME) ?? ''));
@@ -78,12 +81,12 @@ function bms_profile_safe_links(array $links): array
     return $safe;
 }
 
-function bms_profile_link_form_rows(array $identity, int $rowCount = 8): array
+/** The rows of $links in the Edit Profile form: at least one. */
+function bms_profile_link_form_rows(array $links): array
 {
-    $rowCount = max(1, min(8, $rowCount));
     $rows = [];
-    foreach (($identity['links'] ?? []) as $link) {
-        if (!is_array($link) || count($rows) >= $rowCount) {
+    foreach ($links as $link) {
+        if (!is_array($link) || count($rows) >= 8) {
             continue;
         }
         $label = trim((string)($link['label'] ?? ''));
@@ -132,20 +135,23 @@ function bms_profile_featured_internal_content(string $type, string $target): ?a
     return null;
 }
 
-function bms_profile_normalize_featured_input(array $input): array
+/**
+ * The Featured work of the form's rows ('type', 'target', 'title',
+ * 'description'), checked. An empty row is none. The address of an item that
+ * is in $stored, the Profile's Featured work so far, isn't checked again: a
+ * post or a Page that isn't published any more, or not at that address,
+ * stays, and the Profile leaves it out until it is
+ * (bms_profile_resolved_featured_items()).
+ */
+function bms_profile_normalize_featured_input(array $rows, array $stored = []): array
 {
-    $types = is_array($input['type'] ?? null) ? array_values($input['type']) : [];
-    $targets = is_array($input['target'] ?? null) ? array_values($input['target']) : [];
-    $titles = is_array($input['title'] ?? null) ? array_values($input['title']) : [];
-    $descriptions = is_array($input['description'] ?? null) ? array_values($input['description']) : [];
-    $count = min(4, max(count($types), count($targets), count($titles), count($descriptions)));
     $items = [];
-
-    for ($i = 0; $i < $count; $i++) {
-        $type = bms_profile_featured_type((string)($types[$i] ?? 'external'));
-        $targetRaw = trim((string)($targets[$i] ?? ''));
-        $title = bms_profile_text_with_limit((string)($titles[$i] ?? ''), 140, 'Featured work title');
-        $description = bms_profile_text_with_limit((string)($descriptions[$i] ?? ''), 320, 'Featured work description');
+    $known = array_map(static fn(mixed $item): string => is_array($item) ? bms_profile_featured_type((string)($item['type'] ?? '')) . ' ' . trim((string)($item['target'] ?? '')) : '', $stored);
+    foreach ($rows as $row) {
+        $type = bms_profile_featured_type($row['type']);
+        $targetRaw = trim($row['target']);
+        $title = bms_profile_text_with_limit($row['title'], 140, 'Featured work title');
+        $description = bms_profile_text_with_limit($row['description'], 320, 'Featured work description');
 
         if ($targetRaw === '' && $title === '' && $description === '') {
             continue;
@@ -158,11 +164,10 @@ function bms_profile_normalize_featured_input(array $input): array
             if ($title === '') {
                 throw new RuntimeException('External featured links need a title.');
             }
-            $target = bms_profile_normalize_public_url($targetRaw, 'featured link URL');
+            $target = in_array($type . ' ' . $targetRaw, $known, true) ? $targetRaw : bms_profile_normalize_public_url($targetRaw, 'featured link URL');
         } else {
             $target = bms_slugify($targetRaw);
-            $content = bms_profile_featured_internal_content($type, $target);
-            if (!$content) {
+            if (!in_array($type . ' ' . $target, $known, true) && !bms_profile_featured_internal_content($type, $target)) {
                 throw new RuntimeException($type === 'page' ? 'Choose a published Page for featured work.' : 'Choose a published Stream post for featured work.');
             }
         }
@@ -178,12 +183,12 @@ function bms_profile_normalize_featured_input(array $input): array
     return $items;
 }
 
-function bms_profile_featured_form_rows(array $identity, int $rowCount = 4): array
+/** The rows of the Featured work $items in the Edit Profile form: at least one. 'hidden' says that the Profile doesn't show an item. */
+function bms_profile_featured_form_rows(array $items): array
 {
-    $rowCount = max(1, min(4, $rowCount));
     $rows = [];
-    foreach (($identity['featured_items'] ?? []) as $item) {
-        if (!is_array($item) || count($rows) >= $rowCount) {
+    foreach ($items as $item) {
+        if (!is_array($item) || count($rows) >= 4) {
             continue;
         }
         $type = bms_profile_featured_type((string)($item['type'] ?? 'external'));
@@ -193,18 +198,20 @@ function bms_profile_featured_form_rows(array $identity, int $rowCount = 4): arr
         if ($target === '' && $title === '' && $description === '') {
             continue;
         }
-        $rows[] = compact('type', 'target', 'title', 'description');
+        $hidden = $type === 'external' ? bms_text_length($target) > BMS_PROFILE_LINK_LIMIT : $target !== '' && !bms_profile_featured_internal_content($type, $target);
+        $rows[] = compact('type', 'target', 'title', 'description', 'hidden');
     }
     if ($rows === []) {
-        $rows[] = ['type' => 'external', 'target' => '', 'title' => '', 'description' => ''];
+        $rows[] = ['type' => 'external', 'target' => '', 'title' => '', 'description' => '', 'hidden' => false];
     }
     return $rows;
 }
 
 /**
  * The published posts and Pages the Profile form offers for Featured work,
- * each by its address, with the title its own page has. The form stores the
- * address alone: an item's title is what the member types.
+ * the newest $limit of each kind, each by its address, with the title its
+ * own page has. The form stores the address alone: an item's title is what
+ * the member types.
  */
 function bms_profile_featured_content_options(int $limit = 250): array
 {
@@ -215,16 +222,15 @@ function bms_profile_featured_content_options(int $limit = 250): array
     $limit = max(1, min(500, $limit));
     require_once __DIR__ . '/renderer.php';
     try {
-        $stmt = bms_db()->query("SELECT title, slug, post_type, published_at, created_at, scheduled_at, status, content_front_matter, LEFT(content_body, 4000) AS content_body FROM " . bms_table('posts') . " WHERE status = 'published' AND post_type IN ('stream', 'page') ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT " . $limit);
-        foreach (($stmt->fetchAll() ?: []) as $row) {
-            if (!is_array($row)) {
-                continue;
+        $stmt = bms_db()->prepare("SELECT title, slug, post_type, published_at, created_at, scheduled_at, status, content_front_matter, LEFT(content_body, 4000) AS content_body FROM " . bms_table('posts') . " WHERE status = 'published' AND post_type = ? ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT " . $limit);
+        foreach (array_keys($options) as $type) {
+            $stmt->execute([$type]);
+            foreach (($stmt->fetchAll() ?: []) as $row) {
+                $slug = bms_slugify((string)($row['slug'] ?? ''));
+                // The start of a post's text is all its title can come from.
+                $title = $type === 'page' ? trim((string)($row['title'] ?? '')) : bms_stream_public_title(bms_database_row_to_content_page($row));
+                $options[$type][] = ['slug' => $slug, 'title' => $title !== '' ? $title : 'Untitled Page'];
             }
-            $type = (string)($row['post_type'] ?? '') === 'page' ? 'page' : 'stream';
-            $slug = bms_slugify((string)($row['slug'] ?? ''));
-            // The start of a post's text is all its title can come from.
-            $title = $type === 'page' ? trim((string)($row['title'] ?? '')) : bms_stream_public_title(bms_database_row_to_content_page($row));
-            $options[$type][] = ['slug' => $slug, 'title' => $title !== '' ? $title : 'Untitled Page'];
         }
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_profile_featured_content_options', $e);
@@ -249,7 +255,7 @@ function bms_profile_resolved_featured_items(array $items): array
         $external = false;
 
         if ($type === 'external') {
-            if ($target === '' || !filter_var($target, FILTER_VALIDATE_URL)) {
+            if ($target === '' || bms_text_length($target) > BMS_PROFILE_LINK_LIMIT || !filter_var($target, FILTER_VALIDATE_URL)) {
                 continue;
             }
             $scheme = strtolower((string)(parse_url($target, PHP_URL_SCHEME) ?? ''));

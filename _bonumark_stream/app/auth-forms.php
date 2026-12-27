@@ -24,8 +24,16 @@ function bms_csrf_token(): string
     return $_SESSION['csrf_token'];
 }
 
+/** Refuse a form post whose token bms_csrf_token_is_valid() doesn't take. */
+function bms_verify_csrf(string $form = ''): void
+{
+    if (!bms_csrf_token_is_valid($form)) {
+        bms_abort_request('Invalid request token.', 403);
+    }
+}
+
 /**
- * Refuse a form post that does not carry this session's token.
+ * Whether this form post carries this session's token.
  *
  * $form names a form that visitors without a session use, such as
  * 'account-login'. For those forms only, a visitor who is not signed in may
@@ -33,17 +41,14 @@ function bms_csrf_token(): string
  * on this site: a post the browser says came from another site is refused.
  * A signed-in visitor always needs the session's token.
  */
-function bms_verify_csrf(string $form = ''): void
+function bms_csrf_token_is_valid(string $form = ''): bool
 {
     $token = bms_request_text($_POST, 'csrf_token');
     $sessionToken = session_status() === PHP_SESSION_ACTIVE ? (string)($_SESSION['csrf_token'] ?? '') : '';
     if ($token !== '' && $sessionToken !== '' && hash_equals($sessionToken, $token)) {
-        return;
+        return true;
     }
-    if ($form !== '' && bms_form_token_is_valid($form, $token) && !bms_request_is_cross_site() && !bms_is_logged_in()) {
-        return;
-    }
-    bms_abort_request('Invalid request token.', 403);
+    return $form !== '' && bms_form_token_is_valid($form, $token) && !bms_request_is_cross_site() && !bms_is_logged_in();
 }
 
 /** How long, in seconds, a form shown without a session accepts its token. */

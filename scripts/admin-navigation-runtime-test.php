@@ -302,11 +302,11 @@ foreach (['decline', 'accept'] as $answer) {
         fwrite(STDOUT, (string)@file_get_contents($browser . '/browser-' . $answer . '.log'));
     }
     $questions = (array)($result['questions'] ?? []);
-    bts_expect($questions === ['confirm: Delete this account? This removes the login and reassigns owned records.'], 'Deleting the commenter account asks for confirmation first, once (' . $answer . ': ' . ($questions === [] ? 'no question' : implode(' | ', $questions)) . ')');
+    bts_expect($questions === ['confirm: Delete this account? Its records go to the account chosen in the form.'], 'Deleting the commenter account asks for confirmation first, once (' . $answer . ': ' . ($questions === [] ? 'no question' : implode(' | ', $questions)) . ')');
     if ($answer === 'decline') {
         bts_expect($commenterExists() && str_ends_with((string)parse_url((string)($result['url'] ?? ''), PHP_URL_PATH), '/admin/user-edit.php'), 'Cancelling the confirmation keeps the commenter account and its editor open');
     } else {
-        bts_expect(!$commenterExists() && str_ends_with((string)parse_url((string)($result['url'] ?? ''), PHP_URL_PATH), '/admin/users.php') && str_contains((string)($result['text'] ?? ''), 'Account deleted and owned records reassigned.'), 'Accepting the confirmation deletes the commenter account');
+        bts_expect(!$commenterExists() && str_ends_with((string)parse_url((string)($result['url'] ?? ''), PHP_URL_PATH), '/admin/users.php') && str_contains((string)($result['text'] ?? ''), 'Account deleted. Its records now belong to '), 'Accepting the confirmation deletes the commenter account');
     }
     bts_check(($result['violations'] ?? []) === [], 'Chrome reports no Content Security Policy violation while deleting (' . $answer . ')');
 }

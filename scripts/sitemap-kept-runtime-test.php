@@ -404,13 +404,15 @@ bts_section('A Profile\'s save ends it only when it takes the Profile out', stat
     $gone('the member takes another username', '/profile/reader');
     // Made private in one tab at the moment another tab has made it public:
     // what counts is the Profile as the save finds it once its turn comes.
+    // The form is one from before a form carried the mark of its Profile,
+    // which would stop this save: scripts/edit-profile-runtime-test.php.
     bts_run($site, "\$pdo->exec('UPDATE `' . \$prefix . \"users` SET profile_visibility = 'private' WHERE username = 'rower'\"); bts_out(true);");
     $form = bts_form_fields(bts_request($site, '/account.php?section=profile', $reader)['body'], 'value="profile"');
     $before = $edition();
     $other = bts_pdo();
     $other->beginTransaction();
     $other->exec('UPDATE `' . bts_site($site)['prefix'] . "users` SET profile_visibility = 'public' WHERE username = 'rower'");
-    $sent = bts_send($site, '/account.php?section=profile', $reader, array_merge($form, ['profile_visibility' => 'private']));
+    $sent = bts_send($site, '/account.php?section=profile', $reader, array_merge(array_diff_key($form, ['profile_mark' => '']), ['profile_visibility' => 'private']));
     usleep(700000);
     $other->commit();
     bts_answer($sent);

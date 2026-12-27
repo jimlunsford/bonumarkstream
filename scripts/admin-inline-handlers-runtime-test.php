@@ -131,6 +131,7 @@ bts_section('Every Admin screen', static function () use ($source): void {
     $reader = bts_row($site, 'users', 'id = ?', [(int)$ids['reader']]);
     bts_check(($result['analytics_range'] ?? '') === '30d', 'Changing the Analytics range menu loads that range (range=' . ($result['analytics_range'] ?? 'none') . ')');
     bts_check(($result['deactivate_question'] ?? '') === 'Deactivate this commenter account?' && !empty($result['deactivate_declined_kept']), 'Deactivate Account asks first, and declining it leaves the account active');
+    bts_check_same([$result['delete_question'] ?? '', $result['delete_question_reassign'] ?? ''], ['Delete this account? Its comment moves to Trash. Its other records go to the account chosen in the form.', 'Delete this account? Its comment stays on the site under the name of the account chosen in the form, which also gets its other records.'], 'Delete Account asks with what its comments\' choice does: Trash, which is chosen for a commenter, and the other');
     bts_check(($result['delete_question'] ?? '') !== '' && str_starts_with((string)$result['delete_question'], 'Delete this account?') && !empty($result['delete_declined_kept']), "The account editor's Delete Account asks first, and declining it keeps the account");
     bts_check((string)($reader['status'] ?? '') === 'inactive' && !empty($result['deactivate_accepted']), 'Accepting the Deactivate question deactivates the account (' . ($reader['status'] ?? 'missing') . ')');
     $stays = ' This cannot be undone. Older versions stay in Admin → Revisions.';

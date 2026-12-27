@@ -28,7 +28,7 @@ As of 2026-12-27:
 - **Latest delivered build:** v0.8.11 (`7e065e4`), a development build, delivered 2026-12-20. Not a public release. It packages Works 71 to 75.
 - **`main`:** `VERSION` reads 0.8.11.
 - **Next build number:** 0.8.12.
-- **Active Work:** 85B, the last of three made side by side; 85A and 85C are merged. The first two areas are done: Accounts and Sessions, and Public Pages, Feeds and Search. The ten areas left are reviewed in three waves, and Works 85A, 85B and 85C make the fixes the owner chose from the first: Comments, Likes and Profiles; Editor and Markdown; Media and Outbound Requests; and Posts and Publishing. When to build 0.8.12, and a public release, are the owner's call.
+- **Active Work:** none. The first two areas are done: Accounts and Sessions, and Public Pages, Feeds and Search. The ten areas left are reviewed in three waves, and Works 85A, 85B and 85C made the fixes the owner chose from the first: Comments, Likes and Profiles; Editor and Markdown; Media and Outbound Requests; and Posts and Publishing. When to build 0.8.12, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release

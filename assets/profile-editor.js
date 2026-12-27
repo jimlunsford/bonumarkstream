@@ -1,7 +1,8 @@
 /*
  * Bonumark Stream: the Profile editor on the Account page: its links,
- * Featured work and photos. The Account page loads this script when it
- * shows the Profile editor, and no other page does.
+ * Featured work and photos, and its save, which stays on the page while the
+ * browser is signed out. The Account page loads this script when it shows
+ * the Profile editor, and no other page does.
  */
 (function () {
   function setupProfileEditor(root) {
@@ -437,7 +438,140 @@
     updateState();
   }
 
+  // Save Profile asks first whether the browser is still signed in, as a
+  // comment form does after a refusal: a page the browser has left keeps no
+  // chosen picture, and no row added on it. Signed in to the same account
+  // again, by a remembered device or in another tab, the form is sent with
+  // the new sign-in's token. Signed out, or signed in to another account, it
+  // stays, with all that was typed, and says so. When the answer can't be
+  // read, the form is sent, and the server answers it.
+  function setupProfileSave() {
+    var form = document.querySelector('.profile-edit-form[data-profile-account]');
+    var shared = window.BonumarkShared;
+    if (!form || !shared || !window.fetch || !window.DOMParser || form.dataset.profileSaveInitialized === '1') {
+      return;
+    }
+    form.dataset.profileSaveInitialized = '1';
+    var button = form.querySelector('.profile-edit-save button[type="submit"]');
+    var label = button ? button.textContent : '';
+    var sending = false;
+
+    function setSending(value) {
+      sending = value;
+      if (button) {
+        button.disabled = value;
+        button.textContent = value ? 'Saving...' : label;
+      }
+    }
+
+    function removeNotice() {
+      form.querySelectorAll('[data-profile-not-saved]').forEach(function (earlier) { earlier.remove(); });
+    }
+
+    // Says, above Save Profile, why the form was not sent.
+    function stay(message) {
+      removeNotice();
+      var note = document.createElement('div');
+      note.className = 'account-notice account-notice-warning';
+      note.setAttribute('role', 'alert');
+      note.setAttribute('data-profile-not-saved', '');
+      note.textContent = message;
+      (button ? button.parentNode : form).insertAdjacentElement('beforebegin', note);
+      setSending(false);
+    }
+
+    // The button is there again after a while: a browser told to stop a slow
+    // save says nothing of it to the page, which then stays as it is.
+    function send() {
+      window.HTMLFormElement.prototype.submit.call(form);
+      window.setTimeout(function () { setSending(false); }, 10000);
+    }
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (sending) {
+        return;
+      }
+      removeNotice();
+      var limit = parseInt(form.getAttribute('data-max-bytes') || '0', 10);
+      if (limit > 0 && formSize(form) > limit) {
+        stay('The pictures you chose are too large together for this server, which takes ' + form.getAttribute('data-max-label') + ' at once, so your Profile was not saved. Everything you typed is still here. Choose smaller pictures, or save them one at a time.');
+        return;
+      }
+      setSending(true);
+      var answer = window.fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
+        return response.ok ? response.text() : '';
+      }).catch(function () {
+        return '';
+      });
+      var late = new Promise(function (resolve) { window.setTimeout(function () { resolve(''); }, 10000); });
+      Promise.race([answer, late]).then(function (html) {
+        var page = html ? new window.DOMParser().parseFromString(html, 'text/html') : null;
+        var opened = page ? page.querySelector('.profile-edit-form') : null;
+        var token = shared.csrfToken(opened);
+        if (token !== '' && token !== shared.csrfToken(form)) {
+          if (opened.getAttribute('data-profile-account') !== form.getAttribute('data-profile-account')) {
+            stay('This browser is now signed in to another account, so this Profile was not saved. What you typed is still here. Sign in again in another tab as the account that wrote it, then press Save Profile.');
+            return;
+          }
+          shared.useToken(token);
+        } else if (page && !opened && page.querySelector('.account-form input[name="action"][value="login"]')) {
+          stay('You are signed out, so your Profile was not saved. Everything you typed is still here. Sign in again in another tab, then press Save Profile.');
+          return;
+        }
+        send();
+      });
+    });
+
+    // Back can bring the page as it was left, with its button disabled.
+    window.addEventListener('pageshow', function () {
+      setSending(false);
+    });
+  }
+
+  // A picture larger than its field takes is named as soon as it is chosen,
+  // and the browser doesn't send the form with it: PHP would drop the
+  // picture, or, past its limit for a whole form, all that was typed.
+  function setupProfilePictureSizes() {
+    var form = document.querySelector('.profile-edit-form[data-profile-account]');
+    if (!form || form.dataset.profileSizesInitialized === '1') {
+      return;
+    }
+    form.dataset.profileSizesInitialized = '1';
+    form.addEventListener('change', function (event) {
+      var input = event.target;
+      if (!input || input.type !== 'file' || !input.setCustomValidity) {
+        return;
+      }
+      var limit = parseInt(input.getAttribute('data-max-bytes') || '0', 10);
+      var file = input.files && input.files[0];
+      var tooLarge = !!file && limit > 0 && file.size > limit;
+      input.setCustomValidity(tooLarge ? 'This picture is too large. Choose one under ' + input.getAttribute('data-max-label') + '.' : '');
+      if (tooLarge) {
+        input.reportValidity();
+      }
+    });
+  }
+
+  // About how large the form is as it is sent, in bytes.
+  function formSize(form) {
+    var size = 0;
+    Array.prototype.forEach.call(form.elements, function (field) {
+      if (field.type === 'file') {
+        Array.prototype.forEach.call(field.files || [], function (file) { size += file.size; });
+      } else if (field.name) {
+        // Text can take up to four bytes a character.
+        size += String(field.value || '').length * 4;
+      }
+      // Its name and the lines around it.
+      size += 300;
+    });
+    return size;
+  }
+
   function setupProfileEditors() {
+    setupProfilePictureSizes();
+    setupProfileSave();
     setupProfileEditor(document);
     setupProfileFeaturedEditor(document);
     setupProfilePhotosEditor(document);

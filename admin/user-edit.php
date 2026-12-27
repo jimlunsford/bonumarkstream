@@ -61,12 +61,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($action === 'delete_user') {
-            bms_admin_delete_user(
+            $trashComments = bms_request_text($_POST, 'comments_action') === 'trash';
+            $deleted = bms_admin_delete_user(
                 $userId,
                 (int)bms_request_text($_POST, 'reassign_to', '0'),
-                bms_request_text($_POST, 'confirm_username')
+                bms_request_text($_POST, 'confirm_username'),
+                $trashComments
             );
-            bms_flash('Account deleted and owned records reassigned.', 'success');
+            $comments = $deleted['comments'] === 1 ? 'Its comment' : 'Its ' . $deleted['comments'] . ' comments';
+            bms_flash('Account deleted. ' . match (true) {
+                $deleted['comments'] < 1 => 'Its records now belong to ' . $deleted['name'] . '.',
+                $trashComments => $comments . ($deleted['comments'] === 1 ? ' is' : ' are') . ' in Trash, and its other records now belong to ' . $deleted['name'] . '.',
+                default => $comments . ' and its other records now belong to ' . $deleted['name'] . '.',
+            }, 'success');
             bms_redirect(bms_admin_url('users.php'));
         }
 
@@ -82,16 +89,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 function bms_admin_user_count_rows(int $userId): array
 {
-    $counts = ['stream_posts' => 0, 'comments' => 0, 'media' => 0];
+    $counts = ['stream_posts' => 0, 'comments' => 0, 'comments_kept' => 0, 'media' => 0];
     try {
         $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('posts') . ' WHERE author_id = :id');
         $stmt->execute(['id' => $userId]);
         $counts['stream_posts'] = (int)$stmt->fetchColumn();
     } catch (Throwable $e) {}
     try {
-        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('comments') . ' WHERE user_id = :id');
+        $stmt = bms_db()->prepare('SELECT COUNT(*), COUNT(CASE WHEN status <> \'trash\' THEN 1 END) FROM ' . bms_table('comments') . ' WHERE user_id = :id');
         $stmt->execute(['id' => $userId]);
-        $counts['comments'] = (int)$stmt->fetchColumn();
+        [$counts['comments'], $counts['comments_kept']] = array_map('intval', $stmt->fetch(PDO::FETCH_NUM));
     } catch (Throwable $e) {}
     try {
         $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('media') . ' WHERE uploaded_by = :id');
@@ -213,11 +220,32 @@ bms_admin_header('Edit Account', [
   <?php elseif (empty($reassignTargets)): ?>
     <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p>Create or activate another admin before deleting this account so owned records have somewhere safe to go.</p></div></div></div>
   <?php else: ?>
-    <p class="meta">Deleting an account removes the login and reassigns posts, comments, media ownership, and moderation records to another active account.</p>
-    <form method="post" class="settings-form" data-confirm="Delete this account? This removes the login and reassigns owned records.">
+    <?php
+    // A commenter's comments would go on under another account's name.
+    $trashByDefault = bms_normalize_role((string)($user['role'] ?? 'commenter')) !== 'admin';
+    // Those in Trash already stay there, whatever is chosen.
+    $kept = (int)$counts['comments_kept'];
+    $one = $kept === 1;
+    $commentsNamed = $one ? 'Its comment' : 'Its ' . $kept . ' comments';
+    $none = $kept < 1 ? 'Delete this account? Its records go to the account chosen in the form.' : '';
+    $commentChoices = [
+        'trash' => ['Move them to Trash', $none ?: 'Delete this account? ' . $commentsNamed . ($one ? ' moves' : ' move') . ' to Trash. Its other records go to the account chosen in the form.'],
+        'reassign' => ['Give them to the account chosen below', $none ?: 'Delete this account? ' . $commentsNamed . ($one ? ' stays' : ' stay') . ' on the site under the name of the account chosen in the form, which also gets its other records.'],
+    ];
+    ?>
+    <p class="meta">Deleting an account removes the login, and gives its posts, media ownership and moderation records to another active account. Its profile picture, cover and photos are deleted.</p>
+    <form method="post" class="settings-form" data-confirm="<?= htmlspecialchars($commentChoices[$trashByDefault ? 'trash' : 'reassign'][1], ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="action" value="delete_user">
       <input type="hidden" name="user_id" value="<?= (int)($user['id'] ?? 0) ?>">
+
+      <label for="comments_action">Its comments</label>
+      <select id="comments_action" name="comments_action" data-confirm-choice aria-describedby="comments-action-help">
+        <?php foreach ($commentChoices as $choice => [$choiceLabel, $choiceQuestion]): ?>
+          <option value="<?= $choice ?>" data-confirm="<?= htmlspecialchars($choiceQuestion, ENT_QUOTES, 'UTF-8') ?>" <?= ($choice === 'trash') === $trashByDefault ? 'selected' : '' ?>><?= htmlspecialchars($choiceLabel, ENT_QUOTES, 'UTF-8') ?></option>
+        <?php endforeach; ?>
+      </select>
+      <p id="comments-action-help" class="field-help">Comments in Trash are kept under the account chosen below. One you restore later shows that account's name and picture.</p>
 
       <label for="reassign_to">Reassign owned records to</label>
       <select id="reassign_to" name="reassign_to" required>

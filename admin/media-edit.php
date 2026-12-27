@@ -73,7 +73,7 @@ $variantReport = $isImage ? bms_media_image_variant_status($media) : [];
 $variantEnvironment = is_array($variantReport['environment'] ?? null) ? $variantReport['environment'] : [];
 $variantTargets = is_array($variantReport['targets'] ?? null) ? $variantReport['targets'] : [];
 $variantSummary = $variantReport ? bms_media_variant_status_text($variantReport) : 'Not applicable';
-$privacy = bms_media_privacy_status($media);
+$privacy = bms_media_privacy_shown($media);
 bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
     ['label' => 'Media Library', 'href' => bms_admin_url('media.php'), 'style' => 'secondary'],
     ['label' => 'Media Trash', 'href' => bms_admin_url('media.php?status=trash'), 'style' => 'secondary'],
@@ -124,8 +124,8 @@ bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
           <div><span>Privacy mode</span><strong><?= htmlspecialchars(bms_media_privacy_mode() === 'strict' ? 'Strict privacy' : 'Best effort', ENT_QUOTES, 'UTF-8') ?></strong></div>
           <div><span>Checked</span><strong><?= htmlspecialchars(bms_format_stored_datetime((string)($privacy['checked_at'] ?? '')) ?: 'Not recorded', ENT_QUOTES, 'UTF-8') ?></strong></div>
         </div>
-        <?php if (($privacy['status'] ?? '') === 'unconfirmed'): ?>
-          <div class="notice-stack media-privacy-notice"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Metadata warning</strong><p>This image may still contain camera, device, date, editing, or location metadata. The public filename was randomized.</p></div></div></div>
+        <?php if ($privacy['warning'] !== ''): ?>
+          <div class="notice-stack media-privacy-notice"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Metadata warning</strong><p><?= htmlspecialchars($privacy['warning'], ENT_QUOTES, 'UTF-8') ?></p></div></div></div>
         <?php endif; ?>
       </div>
       <?php if ($isImage): ?>

@@ -72,6 +72,12 @@ const result = {violations: []};
       await deleteForm.locator('button[type=submit]').first().click();
       await page.waitForTimeout(500);
       result.delete_question = question;
+      // Each choice for the account's comments brings its own question.
+      await deleteForm.locator('#comments_action').selectOption('reassign');
+      question = '';
+      await deleteForm.locator('button[type=submit]').first().click();
+      await page.waitForTimeout(500);
+      result.delete_question_reassign = question;
       result.delete_declined_kept = new URL(page.url()).pathname.endsWith('/admin/user-edit.php');
     }
     // Deleting for good asks first, and says how many (Work 85C).

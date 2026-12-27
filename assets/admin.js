@@ -583,6 +583,12 @@
       if (!form || typeof form.hasAttribute !== 'function' || !form.hasAttribute('data-confirm')) {
         return;
       }
+      // A choice in the form can bring its own question, on its options.
+      const choice = form.querySelector('select[data-confirm-choice]');
+      const chosen = choice && choice.options[choice.selectedIndex];
+      if (chosen && chosen.getAttribute('data-confirm')) {
+        form.setAttribute('data-confirm', chosen.getAttribute('data-confirm'));
+      }
       if (!window.confirm(form.getAttribute('data-confirm') || 'Continue?')) {
         event.preventDefault();
       }

@@ -154,9 +154,10 @@ function bms_media_validate_upload(array $file): array
         $width = (int)$imageInfo[0];
         $height = (int)$imageInfo[1];
         $mime = (string)($imageInfo['mime'] ?? '');
-        // Judged from its size, before anything decodes it.
-        if (!bms_media_image_fits_memory($width, $height)) {
-            throw new RuntimeException(bms_media_image_too_large_message($width, $height));
+        // Judged before anything decodes it.
+        $problem = bms_media_image_problem($tmp, $width, $height);
+        if ($problem !== '') {
+            throw new RuntimeException($problem);
         }
     }
 
