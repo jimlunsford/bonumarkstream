@@ -142,7 +142,7 @@ function bms_activitypub_queue_owner_action(array $remoteActor, array $document,
     if ($actorId < 1 || !is_string($payload) || strlen($payload) > bms_activitypub_publication_payload_max_bytes()) {
         throw new RuntimeException('The owner activity could not be queued safely.');
     }
-    $inboxUrl = trim((string)($remoteActor['shared_inbox_url'] ?? '')) ?: trim((string)($remoteActor['inbox_url'] ?? ''));
+    $inboxUrl = bms_activitypub_actor_delivery_inbox($remoteActor);
     if (!bms_activitypub_delivery_url_is_structurally_safe($inboxUrl)) {
         throw new BmsActivityPubSecurityException('The owner activity target inbox is invalid.', 400);
     }
@@ -1060,7 +1060,7 @@ function bms_activitypub_owner_delivery_has_blocked_actor(array $delivery): bool
 function bms_activitypub_mark_owner_delivery_result(array $delivery, string $state, string $error = ''): void
 {
     $activityUri = (string)$delivery['activity_uri'];
-    $counts = bms_db()->prepare("SELECT SUM(CASE WHEN status IN ('pending', 'retry', 'processing') THEN 1 ELSE 0 END) AS unfinished_count, SUM(CASE WHEN status = 'dead' THEN 1 ELSE 0 END) AS dead_count, SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_count, SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS delivered_count, MAX(CASE WHEN status IN ('dead', 'cancelled') THEN last_error ELSE NULL END) AS terminal_error FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'owner_activity' AND event_id IS NULL AND activity_uri = :activity_uri");
+    $counts = bms_db()->prepare("SELECT SUM(CASE WHEN status IN ('pending', 'retry', 'processing') THEN 1 ELSE 0 END) AS unfinished_count, SUM(CASE WHEN status = 'dead' THEN 1 ELSE 0 END) AS dead_count, SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_count, SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS delivered_count, SUM(CASE WHEN status = 'superseded' THEN 1 ELSE 0 END) AS superseded_count, MAX(CASE WHEN status IN ('dead', 'cancelled') THEN last_error ELSE NULL END) AS terminal_error FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'owner_activity' AND event_id IS NULL AND activity_uri = :activity_uri");
     $counts->execute(['activity_uri' => $activityUri]);
     $aggregate = $counts->fetch() ?: [];
     $unfinished = (int)($aggregate['unfinished_count'] ?? 0);
@@ -1071,7 +1071,8 @@ function bms_activitypub_mark_owner_delivery_result(array $delivery, string $sta
         ? 'queued'
         : ($dead > 0
             ? ($delivered > 0 ? 'partial_failed' : 'failed')
-            : ($cancelled > 0 ? ($delivered > 0 ? 'partial_cancelled' : 'cancelled') : 'delivered'));
+            : ($cancelled > 0 ? ($delivered > 0 ? 'partial_cancelled' : 'cancelled')
+                : ($delivered < 1 && (int)($aggregate['superseded_count'] ?? 0) > 0 ? 'superseded' : 'delivered')));
     $error = trim((string)($aggregate['terminal_error'] ?? $error));
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_owner_action_log') . ' SET state = :state, updated_at = UTC_TIMESTAMP() WHERE activity_uri = :activity_uri');
     $stmt->execute(['state' => $state, 'activity_uri' => $activityUri]);
@@ -1085,8 +1086,9 @@ function bms_activitypub_mark_owner_delivery_result(array $delivery, string $sta
     }
 }
 
-function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null): array
+function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null, ?callable $fetcher = null, ?BmsActivityPubDeliveryRun $run = null): array
 {
+    $run ??= new BmsActivityPubDeliveryRun();
     $retirement = bms_activitypub_actor_retirement();
     $retiredDelivery = is_array($retirement);
     if (!bms_activitypub_runs_deliveries() && !$retiredDelivery) {
@@ -1117,19 +1119,26 @@ function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transp
             continue;
         }
         try {
+            $reconciled = $retiredDelivery ? $row : bms_activitypub_reconcile_delivery_target($row);
+            if ($reconciled === null) {
+                bms_activitypub_mark_owner_delivery_result($row, 'superseded');
+                continue;
+            }
+            $row = $reconciled;
             $response = bms_activitypub_deliver_owner_row($row, $key, $transport, $resolver);
             $status = (int)($response['status'] ?? 0);
-            if (!$retiredDelivery) {
-                bms_activitypub_record_delivery_recipient_outcome($row, $status);
-            }
             if ($status >= 200 && $status < 300) {
                 $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'delivered', delivered_at = UTC_TIMESTAMP(), http_status = :http_status, last_error = NULL, signature_mode = CASE WHEN :fallback = 'legacy' THEN 'legacy' ELSE signature_mode END, updated_at = UTC_TIMESTAMP() WHERE id = :id");
                 $update->execute(['http_status' => $status, 'fallback' => (string)($response['signature_fallback'] ?? ''), 'id' => (int)$row['id']]);
+                bms_activitypub_note_reached_recipients($row);
                 bms_activitypub_mark_owner_delivery_result($row, 'delivered');
                 $delivered++;
                 continue;
             }
             $transient = $status === 0 || in_array($status, [408, 425, 429], true) || $status >= 500;
+            if (!$retiredDelivery && in_array($status, [404, 410], true)) {
+                $transient = bms_activitypub_check_gone_inbox($row, $run, $fetcher, $resolver) !== 'final';
+            }
             $permanent = !$transient || (int)$row['attempt_count'] >= 8;
             $delay = min(86400, 60 * (2 ** min(10, max(0, (int)$row['attempt_count'] - 1))));
             $error = 'The remote inbox returned HTTP ' . $status . '.';

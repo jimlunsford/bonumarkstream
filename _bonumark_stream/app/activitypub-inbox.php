@@ -1022,7 +1022,7 @@ function bms_activitypub_queue_follow_response(array $follower, string $decision
     if (!is_array($remoteActor)) {
         throw new RuntimeException('The remote actor cache is unavailable for the response delivery.');
     }
-    $inboxUrl = trim((string)($remoteActor['shared_inbox_url'] ?? '')) ?: trim((string)$remoteActor['inbox_url']);
+    $inboxUrl = bms_activitypub_actor_delivery_inbox($remoteActor);
     bms_activitypub_validate_remote_url($inboxUrl, null, false);
     $document = bms_activitypub_follow_response_document($follower, $decision);
     $payload = json_encode($document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

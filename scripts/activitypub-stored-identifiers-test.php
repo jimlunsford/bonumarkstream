@@ -278,7 +278,7 @@ bts_section('An actor and its notes stored as an earlier version stored them', s
     bts_check(isset($storedBefore['activitypub_remote_actors.actor_uri'][$long], $storedBefore['activitypub_remote_objects.object_uri'][$longNote]), 'Its rows hold identifiers past 500 bytes');
 });
 
-bts_section('Deliveries through the shared inbox', static function () use (&$posted, &$fetches, &$ids, $deliver, $shared, $long, $neighbour): void {
+bts_section('Deliveries through the shared inbox', static function () use (&$posted, &$fetches, &$ids, $deliver, $shared, $long, $neighbour, $fetcher, $resolver): void {
     $posted = [];
     $fetches = [];
     $ids['post_one'] = asi_publish('stored-identifiers-one', 'A post for every follower.');
@@ -291,7 +291,10 @@ bts_section('Deliveries through the shared inbox', static function () use (&$pos
     sort($recipients);
     bts_check($recipients === [$ids['long'], $ids['neighbour']], 'It names both followers as its recipients');
     bts_check(!in_array($long, $fetches, true), 'The actor stored with the long id is not fetched');
-    bts_check(in_array($neighbour, $fetches, true), 'The other follower, whose cache expired, is fetched as before');
+    bts_check($fetches === [], 'Nor is the other follower, though its hour in the cache is over: a delivery goes to the stored inbox (' . bts_show($fetches) . ')');
+    bms_db()->exec('UPDATE ' . bms_table('activitypub_remote_actors') . ' SET fetched_at = fetched_at - INTERVAL 2 DAY');
+    bms_activitypub_refresh_due_profiles(5, $fetcher, $resolver);
+    bts_check($fetches === [$neighbour], 'Once they are days old, the scheduled tasks fetch the other follower\'s profile again, and never the long id\'s (' . count($fetches) . ' fetched)');
 });
 
 bts_section('The Following page', static function () use ($long, $longNote): void {

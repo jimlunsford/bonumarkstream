@@ -77,7 +77,11 @@ function bms_activitypub_outbound_options(bool $allowFragment = false): array
     ];
 }
 
-/** The federation error, with its HTTP status, for a refused or failed outbound request. */
+/**
+ * The federation error, with its HTTP status, for a refused or failed
+ * outbound request. Its reason is no_answer when the other server couldn't be
+ * found or reached, or broke off.
+ */
 function bms_activitypub_outbound_exception(BmsOutboundRequestException $e): BmsActivityPubSecurityException
 {
     $reason = $e->curlReason();
@@ -99,7 +103,8 @@ function bms_activitypub_outbound_exception(BmsOutboundRequestException $e): Bms
         'response' => ['The remote transport returned an invalid response.', 502],
         default => ['The remote request failed within the transport limits.' . ($reason !== '' ? ' ' . $reason . '.' : ''), 502],
     };
-    return new BmsActivityPubSecurityException($message, $status, '', $e->getPrevious() ?? $e);
+    $noAnswer = in_array($e->reason(), ['unresolved', 'transfer'], true) ? 'no_answer' : '';
+    return new BmsActivityPubSecurityException($message, $status, $noAnswer, $e->getPrevious() ?? $e);
 }
 
 /**
@@ -137,8 +142,9 @@ function bms_activitypub_validate_remote_url(string $url, ?callable $resolver = 
  * A federation request through bms_outbound_request(). $options: method,
  * body, headers, max_bytes (at least 1,024; default
  * bms_activitypub_remote_document_max_bytes()) and max_redirects (at most
- * 3; default 2 for GET, 0 otherwise). $transport and $resolver stand in for
- * cURL and DNS.
+ * 3; default 2 for GET, 0 otherwise), and deadline, when the request and its
+ * redirects must end together. $transport and $resolver stand in for cURL
+ * and DNS.
  */
 function bms_activitypub_http_request(string $url, array $options = [], ?callable $transport = null, ?callable $resolver = null): array
 {
@@ -152,7 +158,7 @@ function bms_activitypub_http_request(string $url, array $options = [], ?callabl
             'max_redirects' => max(0, min(3, (int)($options['max_redirects'] ?? ($method === 'GET' ? 2 : 0)))),
             'transport' => $transport,
             'resolver' => $resolver,
-        ] + bms_activitypub_outbound_options());
+        ] + (isset($options['deadline']) ? ['deadline' => (float)$options['deadline']] : []) + bms_activitypub_outbound_options());
     } catch (BmsOutboundRequestException $e) {
         throw bms_activitypub_outbound_exception($e);
     }
@@ -188,15 +194,21 @@ function bms_activitypub_fetched_url(mixed $fetched, string $requestedUrl): stri
         : $requestedUrl;
 }
 
-function bms_activitypub_fetch_json(string $url, ?callable $transport = null, ?callable $resolver = null, ?array $signingKey = null): array
+/**
+ * The JSON document at $url. A server that refuses it is asked once more
+ * with a signed request. With $deadline, as microtime(true) gives it, every
+ * request this makes ends by then.
+ */
+function bms_activitypub_fetch_json(string $url, ?callable $transport = null, ?callable $resolver = null, ?array $signingKey = null, ?float $deadline = null): array
 {
+    $limits = $deadline !== null ? ['deadline' => $deadline] : [];
     $accept = 'Accept: application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/json;q=0.8';
     $response = bms_activitypub_http_request($url, [
         'method' => 'GET',
         'max_bytes' => bms_activitypub_remote_document_max_bytes(),
         'max_redirects' => 2,
         'headers' => [$accept],
-    ], $transport, $resolver);
+    ] + $limits, $transport, $resolver);
 
     if (in_array((int)($response['status'] ?? 0), [401, 403], true)) {
         if ($signingKey === null) {
@@ -222,7 +234,7 @@ function bms_activitypub_fetch_json(string $url, ?callable $transport = null, ?c
                 // across a redirect to another destination.
                 'max_redirects' => 0,
                 'headers' => $headers,
-            ], $transport, $resolver);
+            ] + $limits, $transport, $resolver);
         }
     }
     $status = (int)($response['status'] ?? 0);

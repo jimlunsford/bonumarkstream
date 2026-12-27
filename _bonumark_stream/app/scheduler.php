@@ -773,6 +773,16 @@ function bms_scheduled_task_handlers(): array
                     'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
                 ]
             );
+            bms_register_scheduled_task_handler(
+                'activitypub_profiles',
+                static function (array $context): array {
+                    return bms_activitypub_refresh_due_profiles();
+                },
+                [
+                    'label' => 'ActivityPub follower profiles',
+                    'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
+                ]
+            );
         }
     }
     $handlers = $GLOBALS['bms_scheduled_task_handlers'] ?? [];

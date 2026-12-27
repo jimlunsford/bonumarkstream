@@ -1218,10 +1218,15 @@ function bms_api_smoke_verify_activitypub_publication(): void
         $privateTransportCalls++;
         return ['status' => 202, 'headers' => [], 'body' => '', 'primary_ip' => '127.0.0.1'];
     };
+    // The delivery follows the stored inbox, to a row of its own, and is
+    // refused there before anything connects.
     bms_activitypub_run_publication_deliveries(1, $mustNotConnect, $resolver);
-    if ($privateTransportCalls !== 0 || (string)$pdo->query('SELECT status FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = ' . $privateDeliveryId)->fetchColumn() !== 'retry') {
+    bms_activitypub_run_publication_deliveries(1, $mustNotConnect, $resolver);
+    $privateRows = $pdo->query('SELECT status, last_error FROM ' . bms_table('activitypub_deliveries') . " WHERE inbox_url = 'https://127.0.0.1/private-inbox'")->fetchAll();
+    if ($privateTransportCalls !== 0 || count($privateRows) !== 1 || (string)$privateRows[0]['status'] !== 'retry') {
         throw new RuntimeException('A cached private-network inbox reached the outbound transport.');
     }
+    $pdo->exec('DELETE FROM ' . bms_table('activitypub_deliveries') . " WHERE inbox_url = 'https://127.0.0.1/private-inbox'");
     $pdo->prepare('UPDATE ' . bms_table('activitypub_remote_actors') . ' SET inbox_url = :inbox, expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE id = :id')->execute(['inbox' => 'https://93.184.216.34/inbox/three', 'id' => (int)$actorIds['three']]);
     $pdo->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', available_at = UTC_TIMESTAMP(), attempt_count = 0 WHERE id = :id")->execute(['id' => $privateDeliveryId]);
     $unreachable = static function (array $target, array $options): array {
@@ -1245,7 +1250,7 @@ function bms_api_smoke_verify_activitypub_publication(): void
     if (!is_array($latestDelivery)) {
         throw new RuntimeException('The actor inbox-change fixture did not create delivery work.');
     }
-    bms_activitypub_reconcile_publication_delivery_target($latestDelivery, null, $resolver);
+    bms_activitypub_reconcile_delivery_target($latestDelivery);
     if ((int)$pdo->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_deliveries') . ' WHERE event_id = ' . $latestEventId)->fetchColumn() !== 3) {
         throw new RuntimeException('An accepted follower inbox change was not split from its former shared inbox safely.');
     }
