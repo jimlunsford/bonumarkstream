@@ -1114,17 +1114,20 @@ const BMS_ACTIVITYPUB_UNAUTHORIZED_RETRIES = 5;
  * Take the next delivery of $type that is due, the one that waits longest,
  * and count the try. Passed over are those in $taken, which this run tried
  * already, and those for a server that didn't answer in this run: they wait
- * for the next. Null when there is none.
+ * for the next. So does an action of the owner's while an earlier one about
+ * the same thing waits for the same inbox: a like that was taken back and
+ * made again arrives in that order. Null when there is none.
  *
  * @param list<int> $taken
  */
 function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliveryRun $run, array &$taken): ?array
 {
     $table = bms_table('activitypub_deliveries');
+    $inOrder = $type === 'owner_activity' ? ' AND NOT EXISTS (SELECT 1 FROM ' . $table . " w WHERE w.delivery_type = 'owner_activity' AND w.status IN ('pending', 'retry', 'processing') AND w.inbox_url = d.inbox_url AND w.object_uri = d.object_uri AND w.id < d.id)" : '';
     while (true) {
         $answering = $run->answeringSql('d.inbox_url');
         $next = bms_db()->prepare('SELECT d.id FROM ' . $table . " d WHERE d.delivery_type = :delivery_type AND d.event_id IS " . ($type === 'publication' ? 'NOT NULL' : 'NULL') . " AND d.status IN ('pending', 'retry') AND d.available_at <= UTC_TIMESTAMP()"
-            . ($taken !== [] ? ' AND d.id NOT IN (' . implode(',', $taken) . ')' : '') . $answering['sql'] . ' ORDER BY d.available_at ASC, d.id ASC LIMIT 1');
+            . ($taken !== [] ? ' AND d.id NOT IN (' . implode(',', $taken) . ')' : '') . $answering['sql'] . $inOrder . ' ORDER BY d.available_at ASC, d.id ASC LIMIT 1');
         $next->execute(['delivery_type' => $type] + $answering['params']);
         $id = (int)$next->fetchColumn();
         if ($id < 1) {

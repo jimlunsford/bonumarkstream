@@ -15,6 +15,8 @@
  * - a delivery is tried for nearly three days, HTTP 401 five more times, and
  *   a server that doesn't answer is asked once in a run;
  * - Admin's Retry All Failed sends what is still right to send;
+ * - what the owner takes back arrives in order: an action that was never
+ *   tried isn't sent, nor is its Undo; one that was is followed by its Undo;
  * - while a run waits for a server, the next run does its other tasks, and a
  *   run starts no delivery after 25 seconds.
  *
@@ -234,6 +236,63 @@ bts_section('Retry All Failed sends what is still right to send', static functio
     bts_check($sent === ['Create', 'Delete', 'Follow', 'Like'], 'Sent are the post that is there, the withdrawal, the follow and the like that stands (' . bts_show($sent) . ')');
     $old = apd_sql("SELECT last_error FROM {p}activitypub_deliveries WHERE status = 'superseded' ORDER BY id");
     bts_check(array_column($old, 'last_error') === ['Not sent: the post is no longer published.', 'Not sent: it was taken back or answered already.'], 'The post that was withdrawn and the like that was taken back are not, and say why (' . bts_show($old) . ')');
+});
+
+bts_section('The owner\'s take-backs arrive in order', static function (): void {
+    foreach (['Like', 'Announce', 'Follow'] as $type) {
+        apd_clear();
+        $ann = apd_follower('masto.example', 'ann');
+        $note = apd_note($ann, 'masto.example', 'ann');
+        $do = static function () use ($type, $note): int {
+            $made = $type === 'Follow'
+                ? bms_activitypub_follow_remote_actor('https://masto.example/users/ann', $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver'])['following']
+                : bms_activitypub_owner_interact($type, $note, $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver'])['interaction'];
+            return (int)$made['id'];
+        };
+        $undo = static fn(int $id): array => $type === 'Follow' ? bms_activitypub_unfollow_remote_actor($id) : bms_activitypub_owner_undo_interaction($id);
+        $types = static fn(): array => array_map(static fn(string $line): string => strtok($line, ' '), apd_sent());
+
+        $result = $undo($do());
+        apd_run();
+        bts_check($types() === [] && $result['delivery_id'] === null, 'A ' . $type . ' taken back before it was tried: neither it nor its Undo is sent');
+
+        $GLOBALS['apd_answers']['https://masto.example/inbox'] = 503;
+        $id = $do();
+        apd_run();
+        $undo($id);
+        $GLOBALS['apd_answers'] = [];
+        apd_run();
+        apd_run();
+        $sent = $types();
+        bts_check($sent === [$type, 'Undo'], 'One that got an error is not tried again after it was taken back, and its Undo is sent (' . bts_show($sent) . ')');
+
+        $GLOBALS['apd_answers']['https://masto.example/inbox'] = 503;
+        $id = $do();
+        apd_run();
+        $undo($id);
+        apd_run();
+        $do();
+        $types();
+        $GLOBALS['apd_answers'] = [];
+        // The Undo's next try is hours away; the new one is due now.
+        bms_activitypub_run_owner_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher']);
+        $early = $types();
+        apd_run();
+        $sent = $types();
+        bts_check($early === [] && $sent === ['Undo', $type], 'Made again while the Undo waits, it goes out after the Undo (' . bts_show($sent) . ')');
+    }
+
+    // A boost that reached one of two servers.
+    apd_clear();
+    $ann = apd_follower('masto.example', 'ann');
+    apd_follower('other.example', 'bea');
+    $boost = bms_activitypub_owner_interact('Announce', apd_note($ann, 'masto.example', 'ann'), $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver']);
+    apd_sql("UPDATE {p}activitypub_deliveries SET available_at = UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE inbox_url LIKE 'https://other.example/%'");
+    bms_activitypub_run_owner_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher']);
+    apd_sent();
+    bms_activitypub_owner_undo_interaction((int)$boost['interaction']['id']);
+    apd_run();
+    bts_check(apd_sent() === ['Undo https://masto.example/inbox'], 'The Undo of a boost goes to the server that got the boost, and not to the one that never did');
 });
 
 bts_section('Deliveries hold nothing else up', static function (): void {

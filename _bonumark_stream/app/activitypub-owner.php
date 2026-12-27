@@ -134,8 +134,19 @@ function bms_activitypub_permanently_deactivate(): array
     return ['status' => 'retired', 'activity_uri' => $activityUri, 'idempotent' => false];
 }
 
-function bms_activitypub_queue_owner_action(array $remoteActor, array $document, bool $fanoutFollowers = false): int
+/**
+ * Queue one of the owner's actions for the account it is about and, with
+ * $fanoutFollowers, for the owner's followers. Left out are the accounts in
+ * $except, for an Undo of what they never got. Each delivery keeps what the
+ * action is about in object_uri: two actions about the same thing reach a
+ * server in the order they were made. Returns the first delivery's id, or 0
+ * when there is nobody to tell.
+ *
+ * @param list<int> $except
+ */
+function bms_activitypub_queue_owner_action(array $remoteActor, array $document, bool $fanoutFollowers = false, array $except = []): int
 {
+    $about = is_array($document['object'] ?? null) ? ($document['object']['object'] ?? '') : ($document['object'] ?? '');
     $actorId = (int)($remoteActor['id'] ?? 0);
     $activityUri = bms_activitypub_identifier_uri((string)($document['id'] ?? ''), true);
     $payload = json_encode($document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -168,13 +179,17 @@ function bms_activitypub_queue_owner_action(array $remoteActor, array $document,
     }
     $firstDeliveryId = 0;
     foreach ($groups as $target) {
-        $targetActorIds = array_values(array_unique(array_filter(array_map('intval', (array)$target['actor_ids']))));
+        $targetActorIds = array_values(array_unique(array_filter(array_diff(array_map('intval', (array)$target['actor_ids']), $except))));
+        if ($targetActorIds === []) {
+            continue;
+        }
         sort($targetActorIds, SORT_NUMERIC);
         $actorJson = json_encode($targetActorIds, JSON_UNESCAPED_SLASHES);
         $targetUrl = (string)$target['inbox_url'];
         $dedupeKey = hash('sha256', "owner_activity\n" . $activityUri . "\n" . $targetUrl);
-        $stmt = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, last_attempt_at, delivered_at, http_status, last_error, created_at, updated_at) VALUES (\'owner_activity\', NULL, NULL, NULL, :activity_uri, :payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, \'pending\', 0, UTC_TIMESTAMP(), NULL, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
+        $stmt = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, last_attempt_at, delivered_at, http_status, last_error, created_at, updated_at) VALUES (\'owner_activity\', NULL, NULL, :object_uri, :activity_uri, :payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, \'pending\', 0, UTC_TIMESTAMP(), NULL, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
         $stmt->execute([
+            'object_uri' => is_string($about) && $about !== '' ? $about : null,
             'activity_uri' => $activityUri,
             'payload_json' => $payload,
             'dedupe_key' => $dedupeKey,
@@ -427,15 +442,42 @@ function bms_activitypub_follow_remote_actor(
 }
 
 /**
- * Queue the Undo of one of the owner's actions, $undo making its document
- * from the original activity and $log storing it. The owner's take-back is
- * stored whether or not that can be sent: its server may be gone, or the
- * original activity may not be kept any more. Returns the first delivery's
+ * End every delivery of the owner's activity $activityUri that isn't settled,
+ * since the owner took it back. Returns the ids of the accounts it was never
+ * tried for: they need no Undo. One that was tried may have arrived, whatever
+ * came back, so it isn't tried again and its Undo is sent. That holds too for
+ * one that is being sent at this moment.
+ *
+ * @return list<int>
+ */
+function bms_activitypub_end_taken_back_deliveries(string $activityUri): array
+{
+    $select = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'owner_activity' AND activity_uri = :activity_uri AND (status IN ('pending', 'retry', 'processing', 'dead') OR (status = 'cancelled' AND last_attempt_at IS NULL)) FOR UPDATE");
+    $select->execute(['activity_uri' => $activityUri]);
+    $never = [];
+    foreach ($select->fetchAll() ?: [] as $delivery) {
+        if (trim((string)($delivery['last_attempt_at'] ?? '')) === '') {
+            $never = array_merge($never, bms_activitypub_delivery_recipient_ids($delivery));
+        }
+        if ((string)$delivery['status'] !== 'cancelled') {
+            bms_activitypub_supersede_delivery($delivery, 'Not sent again: you took it back.');
+        }
+    }
+    return $never;
+}
+
+/**
+ * Queue the Undo of one of the owner's actions, made from the original
+ * activity and stored by $log. The owner's take-back is stored whether or not
+ * that can be sent: its server may be gone, or the original activity may not
+ * be kept any more. Where the original was never tried, neither is sent
+ * (bms_activitypub_end_taken_back_deliveries()). Returns the first delivery's
  * id, or null when nothing is sent.
  */
 function bms_activitypub_queue_owner_undo(string $actorUri, string $originalActivityUri, string $originalType, callable $log): ?int
 {
     try {
+        $never = bms_activitypub_end_taken_back_deliveries($originalActivityUri);
         $actor = bms_activitypub_stored_remote_actor($actorUri);
         if ($actor === null) {
             return null;
@@ -448,7 +490,12 @@ function bms_activitypub_queue_owner_undo(string $actorUri, string $originalActi
             throw new RuntimeException('The Undo could not be encoded.');
         }
         $log((string)$document['id'], $payload);
-        return bms_activitypub_queue_owner_action($actor, $document, $public);
+        $deliveryId = bms_activitypub_queue_owner_action($actor, $document, $public, $never);
+        if ($deliveryId < 1) {
+            bms_activitypub_mark_owner_delivery_result(['activity_uri' => (string)$document['id']], 'superseded');
+            return null;
+        }
+        return $deliveryId;
     } catch (PDOException $e) {
         throw $e;
     } catch (Throwable $e) {
@@ -1066,7 +1113,7 @@ function bms_activitypub_mark_owner_delivery_result(array $delivery, string $sta
         : ($dead > 0
             ? ($delivered > 0 ? 'partial_failed' : 'failed')
             : ($cancelled > 0 ? ($delivered > 0 ? 'partial_cancelled' : 'cancelled')
-                : ($delivered < 1 && (int)($aggregate['superseded_count'] ?? 0) > 0 ? 'superseded' : 'delivered')));
+                : ($delivered < 1 && ($state === 'superseded' || (int)($aggregate['superseded_count'] ?? 0) > 0) ? 'superseded' : 'delivered')));
     $error = trim((string)($aggregate['terminal_error'] ?? $error));
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_owner_action_log') . ' SET state = :state, updated_at = UTC_TIMESTAMP() WHERE activity_uri = :activity_uri');
     $stmt->execute(['state' => $state, 'activity_uri' => $activityUri]);
