@@ -145,7 +145,9 @@ final class BMS_ZipWriter
     /**
      * Add the file at $path as the entry $name, read a block at a time, so a
      * file of any size takes little memory. With $compress false it is
-     * stored as it is, as already-compressed media should be.
+     * stored as it is, as already-compressed media should be. Throws
+     * BmsExportFileUnreadable, with nothing of the entry in the archive, when
+     * the file can't be read whole.
      */
     public function addFile(string $name, string $path, bool $compress, ?int $time = null): void
     {
@@ -153,20 +155,32 @@ final class BMS_ZipWriter
         $size = @filesize($path);
         $input = $size !== false ? @fopen($path, 'rb') : false;
         if ($input === false) {
-            throw new RuntimeException('Could not read a file for the export ZIP.');
+            throw new BmsExportFileUnreadable('Could not read a file for the export ZIP.');
         }
         $time = $time ?? ((int)@filemtime($path) ?: time());
         $zip64 = (int)$size >= self::zip64From();
         $headerAt = $this->offset;
         try {
             if (!$compress || (int)$size === 0) {
-                $crc = (int)hexdec((string)hash_file('crc32b', $path));
-                $this->write($this->localHeader($name, 0, $time, $crc, (int)$size, (int)$size, $zip64));
-                $copied = stream_copy_to_stream($input, $this->archive);
-                if ($copied !== (int)$size) {
-                    throw new RuntimeException('Could not copy a file into the export ZIP.');
+                $sum = @hash_file('crc32b', $path);
+                if ($sum === false) {
+                    throw new BmsExportFileUnreadable('Could not read a file for the export ZIP.');
                 }
-                $this->offset += $copied;
+                $crc = (int)hexdec($sum);
+                $this->write($this->localHeader($name, 0, $time, $crc, (int)$size, (int)$size, $zip64));
+                $copied = 0;
+                while (!feof($input) && $copied <= (int)$size) {
+                    $chunk = @fread($input, 1048576);
+                    if ($chunk === false) {
+                        break;
+                    }
+                    $copied += strlen($chunk);
+                    $this->write($chunk);
+                }
+                if ($copied !== (int)$size) {
+                    $this->rewind($headerAt);
+                    throw new BmsExportFileUnreadable('A file changed while it was added to the export ZIP.');
+                }
                 $this->record($name, 0, $time, $crc, (int)$size, (int)$size, $headerAt, $zip64);
                 return;
             }
@@ -178,7 +192,10 @@ final class BMS_ZipWriter
             $read = 0;
             $written = 0;
             while (!feof($input)) {
-                $chunk = (string)fread($input, 1048576);
+                $chunk = @fread($input, 1048576);
+                if ($chunk === false) {
+                    break;
+                }
                 if ($chunk === '') {
                     continue;
                 }
@@ -192,7 +209,8 @@ final class BMS_ZipWriter
             $written += strlen($out);
             $this->write($out);
             if ($read !== (int)$size) {
-                throw new RuntimeException('A file changed while it was added to the export ZIP.');
+                $this->rewind($headerAt);
+                throw new BmsExportFileUnreadable('A file changed while it was added to the export ZIP.');
             }
             $crc = (int)hexdec(hash_final($hash));
             $end = $this->offset;
@@ -233,6 +251,15 @@ final class BMS_ZipWriter
             $needs64 ? 0xFFFF : $this->entries, $needs64 ? 0xFFFF : $this->entries,
             $needs64 ? 0xFFFFFFFF : $this->centralBytes, $needs64 ? 0xFFFFFFFF : $centralAt, 0));
         $this->flush();
+    }
+
+    /** Take the bytes from $offset on out of the archive: an entry that was not finished. */
+    private function rewind(int $offset): void
+    {
+        if (!fflush($this->archive) || !ftruncate($this->archive, $offset) || fseek($this->archive, $offset) !== 0) {
+            throw new RuntimeException('Could not write the export ZIP. Check the available storage.');
+        }
+        $this->offset = $offset;
     }
 
     private function write(string $bytes): void
@@ -298,6 +325,31 @@ final class BMS_ZipWriter
         $this->centralBytes += strlen($entry);
         $this->entries++;
     }
+}
+
+/** A file that can't be read, so it can't be added to an export. */
+final class BmsExportFileUnreadable extends RuntimeException
+{
+}
+
+/**
+ * Note in the export job $job that the file $name can't be read, so it isn't
+ * in the ZIP. The first 100 are named, and all are counted.
+ */
+function bms_export_leave_out(array &$job, string $name): void
+{
+    $job['left_out_count'] = (int)($job['left_out_count'] ?? 0) + 1;
+    if (count((array)($job['left_out'] ?? [])) < 100) {
+        $job['left_out'][] = $name;
+    }
+}
+
+/** What Export says of the files that are not in $job's ZIP, with a space before it, or ''. */
+function bms_export_left_out_text(array $job): string
+{
+    $names = array_map('strval', (array)($job['left_out'] ?? []));
+    $count = max(count($names), (int)($job['left_out_count'] ?? 0));
+    return $count === 0 ? '' : ' ' . $count . ' file(s) could not be read and are not in it: ' . implode(', ', array_slice($names, 0, 10)) . ($count > 10 ? ', and others. EXPORT.txt in the ZIP names more' : '') . '.';
 }
 
 /** The kinds of export Admin → Export builds. */
@@ -608,25 +660,25 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
         case 'versions':
             // Files an earlier version left in content/versions/, kept as
             // owner data. Nothing writes there now.
-            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_content_path('versions'), 'content/versions', false, $timeUp);
+            return bms_export_directory_phase($job, $cursor, $zip, $directory, $phase, bms_content_path('versions'), 'content/versions', false, $timeUp);
         case 'revisions':
             return bms_export_revisions_phase($cursor, $zip, $timeUp);
         case 'revision_files':
             // Revision texts earlier versions kept as files, under
             // content/revisions/. Each revision that names one also carries
             // its text; the files are kept as they are, as owner data.
-            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_content_path('revisions'), 'content/revisions', false, $timeUp);
+            return bms_export_directory_phase($job, $cursor, $zip, $directory, $phase, bms_content_path('revisions'), 'content/revisions', false, $timeUp);
         case 'static_posts':
         case 'static_archive':
         case 'static_index':
         case 'static_pages':
             return bms_export_static_phase($phase, $cursor, $zip, $directory, $timeUp);
         case 'static_assets':
-            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_public_path('assets'), 'static/assets', false, $timeUp);
+            return bms_export_directory_phase($job, $cursor, $zip, $directory, $phase, bms_public_path('assets'), 'static/assets', false, $timeUp);
         case 'static_media':
-            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_public_path('media'), 'static/media', true, $timeUp);
+            return bms_export_directory_phase($job, $cursor, $zip, $directory, $phase, bms_public_path('media'), 'static/media', true, $timeUp);
         case 'media':
-            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_public_path('media'), 'media', true, $timeUp);
+            return bms_export_directory_phase($job, $cursor, $zip, $directory, $phase, bms_public_path('media'), 'media', true, $timeUp);
         case 'database':
             return bms_export_database_phase($cursor, $directory, $timeUp);
         case 'database_file':
@@ -635,7 +687,8 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
         case 'export_txt':
             $kind = (string)$job['kind'];
             $note = $kind === 'full' ? "Media: stored once, in media/. To publish the static copy in static/, copy media/ to static/media/.\n" : '';
-            $zip->addString('EXPORT.txt', "Bonumark Stream export\nType: {$kind}\nVersion: " . bms_version() . "\nGenerated: " . date('c') . "\n" . $note);
+            $zip->addString('EXPORT.txt', "Bonumark Stream export\nType: {$kind}\nVersion: " . bms_version() . "\nGenerated: " . date('c') . "\n" . $note
+                . (empty($job['left_out']) ? '' : 'Files left out: ' . (int)$job['left_out_count'] . ", because they could not be read:\n" . implode("\n", array_map(static fn($name): string => '- ' . $name, (array)$job['left_out'])) . "\n"));
             return true;
         case 'finish':
             $zip->finish();
@@ -891,9 +944,11 @@ function bms_export_markdown_files_phase(array &$cursor, BMS_ZipWriter $zip, str
  * are listed once, into the job's folder, so a long list is read a line at a
  * time. With $storeCompressed, files whose format is already compressed,
  * such as photos, audio, and video, are stored as they are instead of
- * compressed again.
+ * compressed again. A file or a folder that can't be read is left out and
+ * named in $job (bms_export_leave_out()), but for one of the site's own
+ * assets, without which the static copy is broken: that ends the export.
  */
-function bms_export_directory_phase(array &$cursor, BMS_ZipWriter $zip, string $directory, string $phase, string $source, string $prefix, bool $storeCompressed, callable $timeUp): bool
+function bms_export_directory_phase(array &$job, array &$cursor, BMS_ZipWriter $zip, string $directory, string $phase, string $source, string $prefix, bool $storeCompressed, callable $timeUp): bool
 {
     $list = $directory . '/' . bms_export_directory_list_name($phase);
     if (!isset($cursor['position'])) {
@@ -905,11 +960,14 @@ function bms_export_directory_phase(array &$cursor, BMS_ZipWriter $zip, string $
         try {
             $base = rtrim($source, '/\\');
             if (is_dir($base)) {
-                foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS)) as $file) {
+                foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD) as $file) {
+                    $relative = ltrim(str_replace('\\', '/', substr($file->getPathname(), strlen($base))), '/');
+                    if ($file->isDir() && !$file->isLink() && !$file->isReadable()) {
+                        bms_export_leave_out($job, trim($prefix . '/' . $relative, '/') . '/');
+                    }
                     if (!$file->isFile()) {
                         continue;
                     }
-                    $relative = ltrim(str_replace('\\', '/', substr($file->getPathname(), strlen($base))), '/');
                     if (preg_match('/[\r\n]/', $relative) === 1) {
                         // A name with a line break cannot be listed safely.
                         continue;
@@ -939,7 +997,14 @@ function bms_export_directory_phase(array &$cursor, BMS_ZipWriter $zip, string $
             if ($relative !== '') {
                 $entry = trim($prefix . '/' . $relative, '/');
                 $compress = !($storeCompressed && in_array(strtolower(pathinfo($entry, PATHINFO_EXTENSION)), $stored, true));
-                $zip->addFile($entry, $base . '/' . $relative, $compress);
+                try {
+                    $zip->addFile($entry, $base . '/' . $relative, $compress);
+                } catch (BmsExportFileUnreadable $e) {
+                    if ($phase === 'static_assets') {
+                        throw new RuntimeException('Could not read ' . $relative . ', a file of the site, for the export ZIP. Upload it again from the release, then try again.');
+                    }
+                    bms_export_leave_out($job, $entry);
+                }
             }
             $cursor['position'] = ftell($input);
             $cursor['done'] = (int)$cursor['done'] + 1;
