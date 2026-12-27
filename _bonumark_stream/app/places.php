@@ -468,8 +468,10 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
     $selectedMode = bms_place_normalize_display_mode((string)($selected['default_display_mode'] ?? 'exact'));
     $selectedLabels = $selected ? bms_place_public_labels($selected, $selectedMode) : ['primary' => '', 'secondary' => ''];
     $context = $context === 'front' ? 'front' : 'editor';
-    // A form given back after a refused save keeps that its place was picked in it.
-    $picked = $selectedId > 0 && (string)($_POST['location_place_picked'] ?? '') === '1' && (int)($_POST['location_place_id'] ?? 0) === $selectedId;
+    // A form given back after a refused save keeps that its place was picked in
+    // it: the editor hands over what was sent in $page['typed'].
+    $sent = (array)($page['typed'] ?? $_POST);
+    $picked = $selectedId > 0 && (string)($sent['location_place_picked'] ?? '') === '1' && (int)($sent['location_place_id'] ?? 0) === $selectedId;
     $pickerId = 'local-places-' . $context;
     $dialogTitleId = $pickerId . '-dialog-title';
     $nearbyEndpoint = bms_admin_url('places-nearby.php');

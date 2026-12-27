@@ -39,11 +39,27 @@ bts_section('The Location card, the tiles and the Publish card', static function
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
         bms_upsert_database_content(['slug' => 'at-the-diner', 'title' => 'At the diner', 'description' => '', 'body' => 'Pie.', 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 08:00:00'] + bms_place_snapshot_fields($place), 'published', 'at-the-diner.md', $owner);
         $post = (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'at-the-diner'")->fetchColumn();
+        bms_upsert_database_content(['slug' => 'refused-at-the-diner', 'title' => 'Refused at the diner', 'description' => '', 'body' => 'Coffee.', 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 09:00:00'] + bms_place_snapshot_fields($place), 'published', 'refused-at-the-diner.md', $owner);
+        $refused = (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'refused-at-the-diner'")->fetchColumn();
         bms_place_save(['name' => 'New Flat', 'locality' => 'Seymour'] + $input, $place['id']);
         require_once __DIR__ . '/_bonumark_stream/app/pages.php';
         bms_upsert_database_content(['slug' => 'tiles-page', 'title' => 'Tiles', 'description' => '', 'body' => str_repeat("A line.\n\n", 40), 'date' => '2026-01-01'], 'pages/drafts', 'tiles-page.md', $owner);
-        bts_out(['post' => $post, 'page' => (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'tiles-page'")->fetchColumn()]);
+        bts_out(['post' => $post, 'refused' => $refused, 'place' => (int)$place['id'], 'page' => (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'tiles-page'")->fetchColumn()]);
         PHP);
+    // The place is picked again in a form whose save is refused: the post
+    // changed elsewhere after the form was opened.
+    $url = '/admin/edit.php?id=' . (int)$ids['refused'];
+    $open = static fn(string $address): array => bts_form_fields(bts_request($site, $address, $owner)['body'], 'name="body_markdown"');
+    $older = $open($url);
+    bts_request($site, $url, $owner, ['body_markdown' => 'Tea.'] + $open($url));
+    $refused = bts_request($site, $url, $owner, ['location_place_picked' => '1', 'location_place_id' => (string)(int)$ids['place']] + $older);
+    $back = (string)parse_url((string)$refused['location'], PHP_URL_PATH) . '?' . (string)parse_url((string)$refused['location'], PHP_URL_QUERY);
+    $returned = $open($back);
+    bts_request($site, $back, $owner, $returned);
+    $after = (array)json_decode((string)bts_row($site, 'posts', 'id = ?', [(int)$ids['refused']])['content_front_matter'], true);
+    bts_check(str_contains($back, 'typed=') && ($returned['location_place_picked'] ?? '') === '1' && ($after['location_name'] ?? '') === 'New Flat',
+        'A place picked in a form whose save was refused is still picked when the form is sent again: ' . bts_show([$returned['location_place_picked'] ?? null, $after['location_name'] ?? null]));
+
     $image = imagecreatetruecolor(64, 40);
     ob_start();
     imagepng($image);
