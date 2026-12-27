@@ -181,6 +181,9 @@ function bms_outbound_redirect_url(string $from, string $location, array $option
         throw new BmsOutboundRequestException('redirect_form');
     }
     $path = (string)($base['path'] ?? '/');
+    if (str_starts_with($location, '?')) {
+        return $authority . $path . $location;
+    }
     // A path that ends in "/" is itself the folder.
     $directory = rtrim(str_replace('\\', '/', str_ends_with($path, '/') ? $path : dirname($path)), '/');
     if ($directory === '.') {

@@ -282,6 +282,13 @@ function bms_link_preview_charset(string $contentType, string $html): string
 function bms_link_preview_utf8(string $html, string $charset = ''): string
 {
     $charset = strtolower($charset);
+    // Bytes that are already UTF-8, but for a character cut at the end, are
+    // read as UTF-8 whatever the page says: a server often names another set
+    // for every page it sends.
+    $whole = preg_replace('/[\xC0-\xFF][\x80-\xBF]{0,2}$/D', '', $html) ?? $html;
+    if (preg_match('/[\x80-\xFF]/', $whole) === 1 && preg_match('//u', $whole) === 1) {
+        $charset = 'utf-8';
+    }
     if (str_starts_with($html, "\xFF\xFE") || str_starts_with($html, "\xFE\xFF")) {
         $charset = 'utf-16';
     } elseif (str_starts_with($html, "\xEF\xBB\xBF") || str_starts_with($charset, 'utf-16')) {
@@ -293,9 +300,10 @@ function bms_link_preview_utf8(string $html, string $charset = ''): string
         'iso-8859-1', 'latin1', 'us-ascii', 'ascii', 'cp1252' => 'windows-1252',
         'shift_jis', 'shift-jis', 'sjis', 'x-sjis', 'windows-31j' => 'cp932',
         'gb2312', 'gbk' => 'cp936',
-        'euc-kr' => 'cp949',
+        'euc-kr', 'ks_c_5601-1987' => 'cp949',
         'big5' => 'cp950',
-        default => $charset,
+        'iso-8859-8-i' => 'iso-8859-8',
+        default => preg_replace('~^(?:x-)?cp(125\d)$~D', 'windows-$1', $charset) ?? $charset,
     };
     if (preg_match('~^(?:utf-16|iso-8859-\d{1,2}|windows-\d{3,4}|cp\d{3}|koi8-[ru]|euc-jp|gb18030|tis-620)$~D', $charset) === 1) {
         $converted = false;

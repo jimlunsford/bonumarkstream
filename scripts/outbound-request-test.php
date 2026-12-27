@@ -308,6 +308,10 @@ bts_section('Redirects are followed as before, each to a URL checked again', sta
     [$transport, $resolver] = bor_network([['status' => 301, 'headers' => [], 'body' => '<title>301 Moved Permanently</title>', 'content_type' => 'text/html', 'primary_ip' => '93.184.216.34']]);
     bts_check(bor_attempt($fetchers['link preview'], 'https://public.example/', $transport, $resolver) === 'That address redirects somewhere a preview cannot follow.', 'A link preview makes no card of a redirect that names nowhere');
 
+    [$transport, $resolver, $log] = bor_network([bor_redirect('?x=1'), $page('<title>Query</title>')]);
+    bms_link_preview_fetch_html('https://public.example/p/page?old=1', 262144, $transport, $resolver);
+    bts_check((string)($log->requests[1]['target']['url'] ?? '') === 'https://public.example/p/page?x=1', 'A redirect to only a query stays at the same path: ' . bts_show($log->requests[1]['target']['url'] ?? null));
+
     // All of it takes at most 10 seconds: each request gets what is left.
     $asked = [];
     $slow = static function (array $target, array $request) use (&$asked): array {
@@ -338,6 +342,13 @@ bts_section('Redirects are followed as before, each to a URL checked again', sta
     bts_check($card['title'] === "\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}", 'A page whose meta charset names its set is read: ' . bts_show($card['title']));
     $card = $read('<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS"><title>' . "\x93\xFA\x96\x7B" . '</title>');
     bts_check($card['title'] === "\u{65E5}\u{672C}", 'So is one that says so in its http-equiv: ' . bts_show($card['title']));
+    $card = $read("<title>Caf\u{E9} story</title>", 'text/html; charset=ISO-8859-1');
+    bts_check($card['title'] === "Caf\u{E9} story", 'A UTF-8 page whose server names another set is read as UTF-8: ' . bts_show($card['title']));
+    foreach (['cp1251' => "\xCF\xF0", 'x-cp1251' => "\xCF\xF0", 'ks_c_5601-1987' => "\xC7\xD1", 'iso-8859-8-i' => "\xF9\xEC"] as $set => $bytes) {
+        $card = $read('<title>' . $bytes . '</title>', 'text/html; charset=' . $set);
+        $expected = ['cp1251' => "\u{41F}\u{440}", 'x-cp1251' => "\u{41F}\u{440}", 'ks_c_5601-1987' => "\u{D55C}", 'iso-8859-8-i' => "\u{5E9}\u{5DC}"][$set];
+        bts_check($card['title'] === $expected, 'A page that names its set ' . $set . ' is read: ' . bts_show($card['title']));
+    }
     $card = $read("<title>Price \xA35</title>", 'text/html; charset=no-such-set');
     bts_check($card['title'] === 'Price 5', 'What is not valid UTF-8 in a page of an unknown set is dropped: ' . bts_show($card['title']));
 
