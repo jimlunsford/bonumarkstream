@@ -427,6 +427,21 @@ $copy = (int)$pdo->query("SELECT MAX(id) FROM `{$prefix}posts`")->fetchColumn();
 bts_expect($copy !== $id && $madeAt($copy) === '2026-12-26 21:36:00', 'So does Restore as Draft (' . $madeAt($copy) . ')');
 $pdo->exec("DELETE FROM `{$prefix}posts` WHERE id IN ({$id}, {$copy})");
 
+// An editor opened on a published post, saved after the post was moved to
+// Drafts elsewhere, is refused. Pressed again, it keeps the time the draft
+// holds.
+bms_upsert_database_content(['slug' => 'left-open', 'title' => 'Evening left open', 'description' => '', 'body' => 'Evening words.', 'date' => '2026-12-26', 'stream_created_at' => '2026-12-27 02:36:00', 'scheduled_at' => ''], 'published', 'left-open.md', $ownerId);
+$pdo->prepare("UPDATE `{$prefix}posts` SET published_at = ? WHERE slug = ?")->execute(['2026-12-27 02:36:00', 'left-open']);
+$id = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug = 'left-open'")->fetchColumn();
+$opened = bts_form_fields(bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'], 'name="body_markdown"');
+bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id]);
+$answer = bts_request($site, '/admin/edit.php?id=' . $id, $owner, ['body_markdown' => 'Typed in the open editor.'] + $opened);
+$back = (string)parse_url((string)$answer['location'], PHP_URL_PATH) . '?' . (string)parse_url((string)$answer['location'], PHP_URL_QUERY);
+bts_request($site, $back, $owner, bts_form_fields(bts_request($site, $back, $owner)['body'], 'name="body_markdown"'));
+bts_expect(str_contains($back, 'typed=') && trim((string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE id = {$id}")->fetchColumn()) === 'Typed in the open editor.' && $madeAt($id) === '2026-12-26 21:36:00',
+    'Sent again after that refusal, the text is saved and the draft keeps its time (' . $madeAt($id) . ')');
+$pdo->exec("DELETE FROM `{$prefix}posts` WHERE id = {$id}");
+
 // Each record's screens address its post by id (Work 65F).
 foreach (['draft' => 'alpha', 'scheduled' => 'charlie', 'published' => 'delta'] as $status => $slug) {
     $links = bts_links($pages[$status]);
