@@ -83,7 +83,9 @@ function bms_editor_note_saved(int $postId = 0): void
         ? bms_find_database_content_by_id($postId, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published'])
         : null;
     $text = static fn(string $body): string => trim(str_replace(["\r\n", "\r"], "\n", $body));
-    if ($stored !== null && $text((string)$stored['body']) === $text(bms_request_text($_POST, 'body_markdown'))) {
+    $sent = $text(bms_request_text($_POST, 'body_markdown'));
+    // An emptied draft is stored with a line to start from.
+    if ($stored !== null && ($sent === '' || $text((string)$stored['body']) === $sent)) {
         $saves = is_array($_SESSION['bms_editor_saves'] ?? null) ? $_SESSION['bms_editor_saves'] : [];
         unset($saves[$key]);
         $_SESSION['bms_editor_saves'] = array_slice($saves + [$key => bms_editor_content_hash($stored)], -20, null, true);

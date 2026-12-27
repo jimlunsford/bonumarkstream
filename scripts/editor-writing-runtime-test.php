@@ -224,8 +224,10 @@ bts_section('An emptied post', static function () use ($ids, $row, $body, $url, 
         $refused = $send($url($ids['stale']), ['body_markdown' => " \n", 'stream_submit_action' => $action] + $more + $form($url($ids['stale'])));
         bts_check(str_contains($refused['html'], $empty) && (string)$row($ids['stale'])['status'] === 'draft', 'A draft emptied is not sent out: ' . $action);
     }
-    $send($url($ids['stale']), ['body_markdown' => ''] + $form($url($ids['stale'])));
-    bts_check(str_contains($body($ids['stale']), 'Start writing here.'), 'An emptied draft is saved as before');
+    $open = $form($url($ids['stale']));
+    $send($url($ids['stale']), ['body_markdown' => ''] + $open);
+    $again = $send($url($ids['stale']), ['body_markdown' => ''] + $open);
+    bts_check(str_contains($body($ids['stale']), 'Start writing here.') && !str_contains($again['html'], 'data-editor-changed'), 'An emptied draft is saved as before, pressed twice too');
     $send($url($ids['card']), ['body_markdown' => ''] + $form($url($ids['card'])));
     bts_check($body($ids['card']) === '' && str_contains((string)$row($ids['card'])['content_front_matter'], 'https://example.com/b'), 'A published post with a link card can be without text, and stays so');
 });
