@@ -65,6 +65,25 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/fixtures/disposable-site.php';
 bts_require_database();
 
+/** Rewrite the data of the session that the browser holding $cookies is signed in by. */
+function share_session_edit(string $site, array $cookies, Closure $edit): void
+{
+    foreach ($cookies as $value) {
+        $session = bts_site($site)['root'] . '/sessions/sess_' . (is_string($value) ? $value : '');
+        if (preg_match('/^[A-Za-z0-9,-]+$/D', (string)$value) === 1 && is_file($session)) {
+            file_put_contents($session, $edit((string)file_get_contents($session)));
+            return;
+        }
+    }
+    throw new RuntimeException('The browser has no session.');
+}
+
+/** Make every share that waits for that browser $seconds older. */
+function share_age(string $site, array $cookies, int $seconds): void
+{
+    share_session_edit($site, $cookies, static fn(string $data): string => (string)preg_replace_callback('/s:10:"created_at";i:(\d+)/', static fn(array $time): string => 's:10:"created_at";i:' . ((int)$time[1] - $seconds), $data));
+}
+
 $pdo = bts_pdo();
 fwrite(STDOUT, 'Runtime: PHP ' . PHP_VERSION . ' / ' . $pdo->getAttribute(PDO::ATTR_SERVER_VERSION) . "\n");
 
@@ -450,6 +469,77 @@ bts_section('A share waits while the composer holds a text that was not posted',
         'After a save that was not confirmed, the composer does not say to post it (' . bts_show($unconfirmed['body']) . ')');
     bts_check($open('/')['body'] === 'Kowalski sixth share', 'Home at its own address has the share');
     // The file ends by checking that no share was published.
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+bts_section('Several shares wait their turn', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer, 'rows' => $rows, 'token' => $tokenOf, 'table' => $table] = $context;
+    $calm = static fn() => $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $owner = bts_login($site);
+    $send = static function (string $words) use ($share, &$owner, $calm): array {
+        $calm();
+        return $share($owner, ['title' => '', 'text' => $words, 'url' => '']);
+    };
+    $open = static function () use ($site, &$owner, $composer): array {
+        $html = bts_request($site, '/', $owner)['body'];
+        return $composer($html) + ['html' => $html];
+    };
+    $post = static function (string $html) use ($site, &$owner): void {
+        bts_request($site, '/admin/quick-post.php', $owner, ['stream_submit_action' => 'publish'] + bts_form_fields($html, 'name="stream_body"'));
+    };
+    foreach (['Kowalski turn one', 'Kowalski turn two', 'Kowalski turn two', 'Kowalski turn three'] as $words) {
+        $send($words);
+    }
+    $got = [];
+    $said = [];
+    for ($turn = 0; $turn < 4; $turn++) {
+        $page = $open();
+        $got[] = $page['body'];
+        $said[] = preg_match('/Shared content is ready\.[^<]*/', $page['html'], $match) === 1 ? trim($match[0]) : '';
+        if ($page['body'] !== '') {
+            $post($page['html']);
+        }
+    }
+    bts_check_same($got, ['Kowalski turn one', 'Kowalski turn two', 'Kowalski turn three', ''], 'Three shares, one sent twice, each posted in turn');
+    bts_check_same($said, ['Shared content is ready. Edit it, then hit Post. 2 more shares are waiting, and come next.', 'Shared content is ready. Edit it, then hit Post. Another share is waiting, and comes next.', 'Shared content is ready. Edit it, then hit Post.', ''], 'What the composer says of the ones that wait');
+
+    // One a page gives back goes before those that came since.
+    $send('Kowalski given back');
+    bts_request($site, '/', $owner, null, ['method' => 'HEAD']);
+    $send('Kowalski came since');
+    $first = $open();
+    $post($first['html']);
+    bts_check_same([$first['body'], $open()['body']], ['Kowalski given back', 'Kowalski came since'], 'A share given back comes first');
+
+    // A session an earlier version left holds one share, not a list.
+    $send('Kowalski old form');
+    share_session_edit($site, $owner, static fn(string $data): string => (string)preg_replace('/bms_share_target_pending\|a:1:\{i:0;(a:\d+:\{.*?\})\}/s', 'bms_share_target_pending|$1', $data));
+    bts_check_same($open()['body'], 'Kowalski old form', 'A share an earlier version kept still arrives');
+
+    // At most 20 wait.
+    $owner = bts_login($site);
+    for ($number = 1; $number <= 20; $number++) {
+        $send('Kowalski queued ' . $number);
+    }
+    $refused = $send('Kowalski queued 21');
+    $home = bts_request($site, '/', $owner)['body'];
+    bts_check($refused['status'] === 302 && str_contains($home, 'This one was not kept: 20 shares are waiting already.'), 'The 21st share is refused, and the owner is told');
+    bts_check(str_contains($home, '19 more shares are waiting') && $composer($home)['body'] === 'Kowalski queued 1', 'None of the 20 is dropped');
+
+    // With 20 waiting, a share held for sign-in is not taken from where it is held.
+    $calm();
+    $phone = [];
+    $token = $tokenOf($share($phone, ['title' => '', 'text' => 'Kowalski held one', 'url' => '']));
+    $owner = $context['signIn']($token)['cookies'];
+    for ($number = 1; $number <= 20; $number++) {
+        $send('Kowalski waiting ' . $number);
+    }
+    $back = bts_request($site, '/admin/share-target.php?pending=' . $token, $owner);
+    bts_check($back['status'] === 429 && str_contains($back['body'], 'This one is not opened yet: 20 shares are waiting already.') && count($rows()) === 1, 'A held share is not opened, and stays held (HTTP ' . $back['status'] . ')');
+    $post($open()['html']);
+    $again = bts_request($site, '/admin/share-target.php?pending=' . $token, $owner);
+    bts_check(str_ends_with($again['location'], '/?bms-shared=1') && $rows() === [], 'With room, the same address opens it (HTTP ' . $again['status'] . ')');
+    $pdo->exec('DELETE FROM `' . $table . '`');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 

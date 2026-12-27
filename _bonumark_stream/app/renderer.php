@@ -200,7 +200,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     if ($replyUri !== '') {
         // Nothing is shared into a reply.
     } elseif (isset($recovery['stream_body'])) {
-        if (!bms_share_target_payload_is_empty(bms_share_target_pending_payload())) {
+        if (bms_share_target_pending_shares() !== []) {
             // A save that could not be confirmed can't be sent again from here.
             $unconfirmed = ($_SESSION['bms_composer_requests'][(string)($recovery['composer_request_key'] ?? '')]['state'] ?? '') === 'working';
             $flashes[] = [
@@ -216,9 +216,10 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         $sharedPayload = bms_share_target_take_pending_payload();
         if (!bms_share_target_payload_is_empty($sharedPayload)) {
             $prefillBody = bms_share_target_body_from_payload($sharedPayload);
+            $more = count(bms_share_target_pending_shares());
             $flashes[] = [
                 'type' => 'success',
-                'message' => 'Shared content is ready. Edit it, then hit Post.',
+                'message' => 'Shared content is ready. Edit it, then hit Post.' . ($more > 0 ? ' ' . ($more === 1 ? 'Another share is' : $more . ' more shares are') . ' waiting, and ' . ($more === 1 ? 'comes' : 'come') . ' next.' : ''),
                 'class' => 'is-success',
             ];
         }

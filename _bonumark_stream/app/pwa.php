@@ -630,45 +630,67 @@ function bms_share_target_body_from_payload(array $payload): string
 }
 
 /**
- * Keep $payload in the session for the composer. $sentSignedOut marks a
- * share sent while signed out, which waited for this session to sign in:
- * the composer says where its text came from
- * (bms_share_target_pending_sent_signed_out()).
+ * Keep $payload in the session for the composer, after the shares that wait
+ * already: each reaches the composer once, the oldest first. One that waits
+ * already with the same words isn't kept twice. $sentSignedOut marks a share
+ * sent while signed out, which waited for this session to sign in: the
+ * composer says where its text came from
+ * (bms_share_target_pending_sent_signed_out()). False when as many wait as
+ * may (bms_share_target_pending_limit()): then it isn't kept.
  */
-function bms_share_target_store_pending(array $payload, bool $sentSignedOut = false): void
+function bms_share_target_store_pending(array $payload, bool $sentSignedOut = false): bool
 {
-    $_SESSION['bms_share_target_pending'] = [
-        'title' => (string)($payload['title'] ?? ''),
-        'text' => (string)($payload['text'] ?? ''),
-        'url' => (string)($payload['url'] ?? ''),
-        'created_at' => time(),
-        'sent_signed_out' => $sentSignedOut,
-    ];
+    $shares = bms_share_target_pending_shares();
+    $share = array_map('strval', array_replace(['title' => '', 'text' => '', 'url' => ''], array_intersect_key($payload, ['title' => 1, 'text' => 1, 'url' => 1])));
+    foreach ($shares as $waiting) {
+        if (array_intersect_key($waiting, $share) === $share) {
+            return true;
+        }
+    }
+    if (count($shares) >= bms_share_target_pending_limit()) {
+        return false;
+    }
+    $_SESSION['bms_share_target_pending'] = array_merge($shares, [$share + ['created_at' => time(), 'sent_signed_out' => $sentSignedOut]]);
+    return true;
 }
 
-/** Whether the share waiting in the session for the composer was sent while signed out. */
+/** How many shares may wait in a session for the composer: 20. */
+function bms_share_target_pending_limit(): int
+{
+    return 20;
+}
+
+/**
+ * The shares waiting in the session, the oldest first, without those that
+ * waited past their time. A session from an earlier version
+ * holds one share, not a list.
+ *
+ * @return list<array<string,mixed>>
+ */
+function bms_share_target_pending_shares(): array
+{
+    $shares = $_SESSION['bms_share_target_pending'] ?? [];
+    $shares = is_array($shares) ? (isset($shares['created_at']) ? [$shares] : array_values(array_filter($shares, 'is_array'))) : [];
+    $oldest = time() - bms_share_target_wait_seconds();
+    $shares = array_values(array_filter($shares, static fn(array $share): bool => (int)($share['created_at'] ?? 0) >= $oldest));
+    unset($_SESSION['bms_share_target_pending']);
+    if ($shares !== []) {
+        $_SESSION['bms_share_target_pending'] = $shares;
+    }
+    return $shares;
+}
+
+/** Whether the share the composer gets next was sent while signed out. */
 function bms_share_target_pending_sent_signed_out(): bool
 {
-    $payload = $_SESSION['bms_share_target_pending'] ?? [];
-    return is_array($payload) && ($payload['sent_signed_out'] ?? false) === true;
+    return (bms_share_target_pending_shares()[0]['sent_signed_out'] ?? false) === true;
 }
 
+/** The share the composer gets next, or [] when none waits. */
 function bms_share_target_pending_payload(): array
 {
-    $payload = $_SESSION['bms_share_target_pending'] ?? [];
-    if (!is_array($payload)) {
-        return [];
-    }
-    if ((int)($payload['created_at'] ?? 0) < time() - bms_share_target_wait_seconds()) {
-        unset($_SESSION['bms_share_target_pending']);
-        return [];
-    }
-    return bms_share_target_payload_from_array($payload);
-}
-
-function bms_share_target_clear_pending(): void
-{
-    unset($_SESSION['bms_share_target_pending']);
+    $shares = bms_share_target_pending_shares();
+    return $shares === [] ? [] : bms_share_target_payload_from_array($shares[0]);
 }
 
 function bms_share_target_front_composer_url(): string
@@ -676,14 +698,16 @@ function bms_share_target_front_composer_url(): string
     return bms_url_path('?bms-shared=1');
 }
 
-/** The share for this page, which is then forgotten, unless the page doesn't go out (bms_put_back_notices()). */
+/** The oldest waiting share, for this page, which is then forgotten, unless the page doesn't go out (bms_put_back_notices()). */
 function bms_share_target_take_pending_payload(): array
 {
     $payload = bms_share_target_pending_payload();
-    if (!bms_share_target_payload_is_empty($payload)) {
-        // The whole entry: it goes back with its time and its signed-out mark.
-        $GLOBALS['bms_taken_notices']['bms_share_target_pending'] = $_SESSION['bms_share_target_pending'];
-        bms_share_target_clear_pending();
+    if ($payload !== []) {
+        // The whole entry goes back, before the others, with its time and its signed-out mark.
+        $GLOBALS['bms_taken_notices']['bms_share_target_pending'][] = array_shift($_SESSION['bms_share_target_pending']);
+        if ($_SESSION['bms_share_target_pending'] === []) {
+            unset($_SESSION['bms_share_target_pending']);
+        }
     }
     return $payload;
 }

@@ -54,7 +54,9 @@ if ($method === 'POST') {
         }
         bms_redirect(bms_admin_url('login.php?return_to=' . rawurlencode(bms_admin_url('share-target.php?pending=' . $token))));
     }
-    bms_share_target_store_pending($incoming);
+    if (!bms_share_target_store_pending($incoming)) {
+        bms_share_target_refuse('This one was not kept: ' . bms_share_target_pending_limit() . ' shares are waiting already. Post them first, then share it again.', 'error', 429, true);
+    }
 } elseif ($pendingToken === '') {
     http_response_code(405);
     header('Allow: GET, POST');
@@ -67,6 +69,11 @@ bms_require_capability('publish_content');
 if ($method !== 'POST') {
     // The return from sign-in: the share the token holds, taken once, for
     // a session that signed in after it was sent.
+    // Taking a held share deletes it, so there has to be room for it first.
+    // It stays at this address, to open once one of the others is posted.
+    if (count(bms_share_target_pending_shares()) >= bms_share_target_pending_limit()) {
+        bms_share_target_refuse('This one is not opened yet: ' . bms_share_target_pending_limit() . ' shares are waiting already. Post one, then reload this page. It waits 15 minutes from when it was shared.', 'error', 429, false);
+    }
     try {
         $taken = bms_share_target_take_held($pendingToken, bms_session_signed_in_at());
     } catch (Throwable $e) {
