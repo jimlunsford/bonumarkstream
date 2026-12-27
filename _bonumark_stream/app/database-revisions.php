@@ -427,12 +427,14 @@ function bms_restore_revision_as_draft(int $id): array
     $postType = bms_revision_post_type($revision);
     $baseSlug = bms_slugify((string)($page['slug'] ?? $revision['slug'] ?? 'restored-revision'));
     $slug = $baseSlug;
+    // A long address is cut to leave room for the mark.
+    $marked = strlen($baseSlug) <= 160 ? $baseSlug : bms_slug_cut_for_mark(bms_slug_without_revision_mark($baseSlug));
     $i = 1;
     // The draft takes a slug no post of its type holds in any status: a
     // draft with a scheduled post's slug, once published, would leave that
     // post unable to publish at its time.
     while (bms_post_holding_slug($slug, ['draft', 'scheduled', 'published', 'trash'], $postType) !== null || ($postType === 'stream' && bms_stream_slug_is_reserved($slug))) {
-        $slug = $baseSlug . '-revision-' . date('Ymd-His') . ($i > 1 ? '-' . $i : '');
+        $slug = $marked . '-revision-' . date('Ymd-His') . ($i > 1 ? '-' . $i : '');
         $i++;
     }
 

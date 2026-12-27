@@ -401,6 +401,15 @@ bts_section('The mark Restore as Draft adds to an address says nothing of whose 
         $shown = pg_shown($site, $draft, 'kowalskifirm');
         bts_check($shown === [] && pg_page($site, $draft)['slug'] === 'about-' . $times, 'Restored ' . $times . ', changed and published, its first words show nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and it is at /pages/' . pg_page($site, $draft)['slug'] . '/');
     }
+    // A very long address is cut to leave room for the mark, and is still the site's.
+    $long = trim(str_repeat('harbor ', 24));
+    $id = pg_new($site, $owner, ['page_title' => $long]);
+    pg_save($site, $owner, $id, ['body_markdown' => 'Two.']);
+    $draft = pg_restore($site, $owner, $id, $long, 'draft');
+    $slug = pg_page($site, $draft)['slug'];
+    bts_check(strlen(pg_page($site, $id)['slug']) > 165 && preg_match('/^harbor[a-z-]+' . $mark . '$/D', $slug) === 1 && strlen($slug) <= 190, 'A revision of a Page with a very long address is restored as a draft (' . strlen($slug) . ' letters)');
+    pg_save($site, $owner, $draft, ['page_title' => 'Short again']);
+    bts_check_same(pg_page($site, $draft)['slug'], 'short-again', 'Its address follows the next title:');
     // A numbered address counts as without the mark, one that ends in a year too.
     foreach (['numbered by the site' => ['', '/^ferry-times-2' . $mark . '$/D', 'tide-times'], 'that ends in a year' => ['ferry-times-2027', '/^ferry-times-2027' . $mark . '$/D', null], 'the owner typed' => ['harbor-desk', '/^harbor-desk' . $mark . '$/D', null]] as $what => [$typed, $marked, $then]) {
         if ($typed === '') {

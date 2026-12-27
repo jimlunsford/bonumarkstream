@@ -584,6 +584,12 @@ function bms_slug_to_number(array $page, string $slug): string
     return in_array($match[1], $bases, true) ? $match[1] : $slug;
 }
 
+/** What Restore as Draft keeps of a long address, so that its mark fits in the 190 letters the posts table holds. */
+function bms_slug_cut_for_mark(string $slug): string
+{
+    return strlen($slug) <= 160 ? $slug : rtrim(substr($slug, 0, 160), '-');
+}
+
 /**
  * $slug without the mark Restore as Draft puts after one that is taken,
  * -revision-<date>-<time>, with the number a second one gets. A draft made
@@ -843,8 +849,13 @@ function bms_slug_typed_from_title(string $title): string
  */
 function bms_page_slug_made_from(array $page): string
 {
-    $slug = bms_slug_without_revision_mark(bms_slugify((string)($page['slug'] ?? '')));
+    $stored = bms_slugify((string)($page['slug'] ?? ''));
+    $slug = bms_slug_without_revision_mark($stored);
     foreach (bms_page_slugs_from_title((string)($page['title'] ?? '')) as $maker => $base) {
+        // Restore as Draft cut a long address to make room for its mark.
+        if ($slug !== $stored && $slug === bms_slug_cut_for_mark($base)) {
+            return $maker;
+        }
         foreach (array_unique([$base, bms_page_slug_beginning($base)]) as $made) {
             if (bms_stream_slug_is_made_of($slug, $made) && ($slug === $made || preg_match('/-\d{4,}$/D', $slug) !== 1)) {
                 return $maker;
