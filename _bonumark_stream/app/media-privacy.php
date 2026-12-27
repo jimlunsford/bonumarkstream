@@ -67,6 +67,29 @@ function bms_media_privacy_status(array $media): array
     ];
 }
 
+/**
+ * How Admin shows the privacy state of $media: bms_media_privacy_status(),
+ * but a video or audio file says that its data stays in it, as a GIF does,
+ * whenever it was uploaded. 'warning' is the notice for its own page, or ''.
+ */
+function bms_media_privacy_shown(array $media): array
+{
+    $shown = bms_media_privacy_status($media) + ['warning' => ''];
+    $kind = strtolower(bms_media_kind_label($media));
+    if (in_array($kind, ['video', 'audio'], true)) {
+        return array_replace($shown, [
+            'label' => bms_media_privacy_status_label('unconfirmed'),
+            'class' => bms_media_privacy_status_class('unconfirmed'),
+            'note' => 'Filename randomized, but ' . ($kind === 'video' ? 'a video' : 'an audio file') . ' keeps what was saved in it, such as the place and the camera or phone. Only images are cleaned.',
+            'warning' => ($kind === 'video' ? 'This video' : 'This audio file') . ' may still say where, when and with what it was recorded, to anyone who downloads it. Only images are cleaned. To take that out, remove it with another program and upload the file again.',
+        ]);
+    }
+    if ($shown['status'] === 'unconfirmed') {
+        $shown['warning'] = 'This image may still contain camera, device, date, editing, or location metadata. The public filename was randomized.';
+    }
+    return $shown;
+}
+
 function bms_media_exif_orientation(string $source): int
 {
     if (!function_exists('exif_read_data') || !is_file($source)) {

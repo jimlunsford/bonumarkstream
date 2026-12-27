@@ -46,7 +46,7 @@ try {
         ]);
         bms_media_picker_json([
             'ok' => true,
-            'message' => 'Media uploaded.',
+            'message' => rtrim('Media uploaded. ' . bms_media_privacy_shown($media)['warning']),
             'media' => bms_editor_media_payload($media),
             'items' => bms_media_picker_items(),
         ]);

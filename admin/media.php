@@ -116,7 +116,7 @@ bms_admin_header('Media');
             $metaParts = array_values(array_filter([$kind, $dimensionLabel, $sizeLabel], static fn ($value): bool => trim((string)$value) !== ''));
             $metaLabel = implode(' · ', $metaParts);
             $editUrl = bms_admin_url('media-edit.php?id=' . urlencode((string)$media['id']));
-            $privacy = bms_media_privacy_status($media);
+            $privacy = bms_media_privacy_shown($media);
             $privacyLabel = (string)($privacy['label'] ?? 'Not checked');
             $privacyClass = preg_replace('/[^a-z0-9_-]+/i', '', (string)($privacy['class'] ?? 'draft')) ?: 'draft';
             $privacyNote = (string)($privacy['note'] ?? 'Privacy status unavailable.');

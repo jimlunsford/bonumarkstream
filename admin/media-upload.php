@@ -14,9 +14,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         $media = bms_media_upload($file, (string)($_POST['alt_text'] ?? ''), (string)($_POST['caption'] ?? ''));
-        $privacy = bms_media_privacy_status($media);
-        $privacyStatus = (string)($privacy['status'] ?? '');
-        if ($privacyStatus === 'unconfirmed') {
+        $privacy = bms_media_privacy_shown($media);
+        if ($privacy['status'] !== 'unconfirmed' && $privacy['warning'] !== '') {
+            bms_flash('Media uploaded with a randomized filename. ' . $privacy['warning'], 'warning');
+        } elseif ($privacy['status'] === 'unconfirmed') {
             bms_flash('Media uploaded with a randomized filename, but metadata removal could not be confirmed. Review the media privacy warning.', 'warning');
         } else {
             bms_flash('Media uploaded. “' . ((string)($media['original_filename'] ?? $media['filename'] ?? 'Media')) . '” is ready to use.', 'success');
@@ -39,7 +40,7 @@ bms_admin_header('Add New Media', [
 ?>
 <section class="panel page-intro-panel">
   <h2>Add New Media</h2>
-  <p class="meta">Upload a supported media file. Bonumark Stream randomizes the public filename, attempts image metadata removal on shared-hosting PHP, and shows a warning when metadata removal cannot be confirmed.</p>
+  <p class="meta">Upload a supported media file. Bonumark Stream randomizes the public filename, attempts image metadata removal on shared-hosting PHP, and shows a warning when metadata removal cannot be confirmed. Video and audio files keep the place and camera data saved in them.</p>
 </section>
 
 <section class="panel upload-media-panel">
