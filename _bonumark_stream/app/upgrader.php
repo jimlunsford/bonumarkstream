@@ -1757,6 +1757,10 @@ function bms_upgrade_stage_software(string $packageRoot, string $publicRoot, arr
  * bms_upgrade_finish_site_files(). These functions use only helpers that
  * every supported version has, because the owner-run helper may load them
  * next to an older site's functions.
+ *
+ * So this step also mends what an earlier version's upgrader does, on the
+ * way to this release already: it puts back the owner's own files in the
+ * software folders, from the backup that upgrader made.
  */
 
 /**
@@ -2024,6 +2028,39 @@ function bms_upgrade_install_missing_root_files(): array
     return $result;
 }
 
+/**
+ * Put back the owner's own files that an earlier version's upgrader took out
+ * of the public software folders, from the backup it kept them in: those that
+ * neither the release it replaced nor an earlier one had shipped. Later
+ * upgraders leave them in place (bms_upgrade_obsolete_files()).
+ *
+ * @return array{restored:list<string>, failed:list<string>}
+ */
+function bms_upgrade_return_own_files(string $backupRoot): array
+{
+    $result = ['restored' => [], 'failed' => []];
+    $backup = bms_upgrade_finish_backup_root($backupRoot, false);
+    $replaced = $backup !== '' ? bms_release_manifest_files($backup . '/_bonumark_stream/RELEASE-MANIFEST.json') : [];
+    if ($replaced === []) {
+        return $result;
+    }
+    $shipped = $replaced + bms_release_manifest_files(bms_root_path('RELEASE-MANIFEST.json')) + array_fill_keys(bms_release_retired_files(), '');
+    foreach (bms_upgrade_files_below($backup . '/_removed-software') as $relative) {
+        $path = bms_public_path($relative);
+        if (preg_match('#^(?:admin|api|assets|docs|scripts)/(?!themes/)#', $relative) !== 1 || isset($shipped[$relative]) || file_exists($path) || is_link($path)) {
+            continue;
+        }
+        try {
+            bms_upgrade_replace_file($backup . '/_removed-software/' . $relative, $path);
+            $result['restored'][] = $relative;
+        } catch (Throwable $e) {
+            bms_log_admin_exception('upgrade-own-files', $e);
+            $result['failed'][] = $relative;
+        }
+    }
+    return $result;
+}
+
 /** How many upgrade backups are kept in backups/upgrades/. */
 function bms_upgrade_backups_kept(): int
 {
@@ -2136,14 +2173,16 @@ function bms_upgrade_prune_backups(array $keep = []): array
  * assets/themes/.htaccess to this release's copy unless the owner edited
  * them, install any other server rules file missing from the site, install
  * the root files an earlier upgrader does not (bms_upgrade_late_root_files())
- * where the site has none, remove repository files that release packages no
+ * where the site has none, put back the owner's own files an
+ * earlier upgrader removed, remove repository files that release packages no
  * longer include, and keep only the newest upgrade backups.
  *
- * @return array{media_rules:array{status:string,backup:string}, theme_rules:array{status:string,backup:string}, server_rules:array{installed:list<string>,failed:array<string,string>}, root_files:array{installed:list<string>,failed:array<string,string>}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
+ * @return array{media_rules:array{status:string,backup:string}, theme_rules:array{status:string,backup:string}, own_files:array{restored:list<string>,failed:list<string>,kept:list<string>}, server_rules:array{installed:list<string>,failed:array<string,string>}, root_files:array{installed:list<string>,failed:array<string,string>}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
  */
 function bms_upgrade_finish_site_files(string $backupRoot = ''): array
 {
     $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'theme_rules' => ['status' => 'unavailable', 'backup' => ''], 'server_rules' => ['installed' => [], 'failed' => []], 'root_files' => ['installed' => [], 'failed' => []], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => ''], 'backups' => ['removed' => [], 'failed' => []]];
+    $result['own_files'] = ['restored' => [], 'failed' => [], 'kept' => []];
     $upgradeBackup = $backupRoot;
     foreach (['media_rules' => 'media/.htaccess', 'theme_rules' => 'assets/themes/.htaccess'] as $key => $relative) {
         try {
@@ -2170,6 +2209,14 @@ function bms_upgrade_finish_site_files(string $backupRoot = ''): array
                 $result['root_files']['failed'][$relative] = 'not_writable';
             }
         }
+    }
+    try {
+        // System Check and the deployment check name the files that are kept;
+        // so does this step, once, for an upgrade.
+        $result['own_files'] = bms_upgrade_return_own_files($backupRoot)
+            + ['kept' => bms_upgrade_finish_backup_root($backupRoot, false) === '' ? [] : bms_release_other_files(rtrim(bms_public_path(), '/\\'), bms_release_manifest_files(bms_root_path('RELEASE-MANIFEST.json')))['other']];
+    } catch (Throwable $e) {
+        bms_log_admin_exception('upgrade-own-files', $e);
     }
     try {
         $result['repository_only'] = bms_upgrade_remove_repository_only_leftovers($backupRoot);
@@ -2219,6 +2266,14 @@ function bms_upgrade_finish_site_files_notices(array $result): array
                 $notices[] = ['type' => 'warning', 'message' => $file . ' could not be checked because this release\'s copy of it is missing or does not match the release manifest.' . $copyFromZip];
                 break;
         }
+    }
+    $kept = array_values((array)($result['own_files']['kept'] ?? []));
+    $failed = array_values((array)($result['own_files']['failed'] ?? []));
+    if ($kept !== []) {
+        $notices[] = ['type' => 'info', 'message' => 'Files in the release\'s folders that no release shipped were kept as yours: ' . bms_release_file_list($kept, 10) . '. System Check goes on naming them.'];
+    }
+    if ($failed !== []) {
+        $notices[] = ['type' => 'warning', 'message' => 'The upgrade took out files of yours and could not put them back: ' . bms_release_file_list($failed, 10) . '. They are in _removed-software in the newest folder of _bonumark_stream/backups/upgrades/.'];
     }
     $installedRules = array_values((array)($result['server_rules']['installed'] ?? []));
     $failedRules = array_keys((array)($result['server_rules']['failed'] ?? []));
