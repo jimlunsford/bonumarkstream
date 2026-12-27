@@ -92,13 +92,32 @@ function bms_link_preview_trim_text(string $value, int $limit = 180): string
 }
 
 /**
- * The HTML of the page at $url, for its preview: at most $limit bytes, read
- * through bms_outbound_request() over http or https on the standard ports,
- * within 5 seconds. A redirect is not followed. $transport and $resolver
- * stand in for cURL and DNS, as bms_outbound_request() describes.
+ * The HTML of the page at $url, for its preview, as UTF-8: at most $limit
+ * bytes, read through bms_outbound_request() over http or https on the
+ * standard ports. Up to two redirects are followed, each address checked as
+ * the first is, and only an answer from 200 to 299 is read. All of it takes
+ * at most 10 seconds. $answered receives the address that answered.
+ * $transport and $resolver stand in for cURL and DNS, as
+ * bms_outbound_request() describes.
  */
-function bms_link_preview_fetch_html(string $url, int $limit = 262144, ?callable $transport = null, ?callable $resolver = null): string
+function bms_link_preview_fetch_html(string $url, int $limit = 262144, ?callable $transport = null, ?callable $resolver = null, ?string &$answered = null): string
 {
+    $send = $transport ?? 'bms_outbound_curl_transport';
+    $deadline = microtime(true) + 10;
+    $answered = $url;
+    // Each request gets what is left of the 10 seconds, in whole seconds as
+    // cURL takes them.
+    $timed = static function (array $target, array $request) use ($send, $deadline, &$answered): mixed {
+        $left = (int)floor($deadline - microtime(true));
+        if ($left < 1) {
+            throw new BmsOutboundRequestException('transfer');
+        }
+        $request['timeout'] = min((int)$request['timeout'], $left);
+        $request['connect_timeout'] = min((int)$request['connect_timeout'], $left);
+        $answered = (string)$target['url'];
+        return $send($target, $request);
+    };
+
     try {
         $response = bms_outbound_request($url, [
             'schemes' => ['http', 'https'],
@@ -110,9 +129,9 @@ function bms_link_preview_fetch_html(string $url, int $limit = 262144, ?callable
             'timeout' => 5,
             'max_bytes' => $limit,
             'oversize' => 'truncate',
-            'max_redirects' => 0,
-            'return_redirect' => true,
-            'transport' => $transport,
+            'max_redirects' => 2,
+            'relative_redirects' => true,
+            'transport' => $timed,
             'resolver' => $resolver,
         ]);
     } catch (BmsOutboundRequestException $e) {
@@ -121,6 +140,8 @@ function bms_link_preview_fetch_html(string $url, int $limit = 262144, ?callable
         if ((string)($response['body'] ?? '') === '') {
             throw new RuntimeException(match ($e->reason()) {
                 'url', 'scheme', 'host', 'credentials', 'fragment', 'port', 'local_name', 'unresolved', 'not_public' => 'That URL cannot be previewed safely.',
+                'redirect_limit' => 'That address redirects too many times to preview.',
+                'redirect_location', 'redirect_form' => 'That address redirects somewhere a preview cannot follow.',
                 'curl' => 'Safe link previews require the PHP cURL extension. Ask the host to enable cURL.',
                 'curl_version' => 'Safe link previews require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.',
                 'init' => 'Could not start the preview request.',
@@ -134,26 +155,185 @@ function bms_link_preview_fetch_html(string $url, int $limit = 262144, ?callable
     $buffer = (string)($response['body'] ?? '');
     $status = (int)($response['status'] ?? 0);
     $type = (string)($response['content_type'] ?? '');
-    if ($status >= 400 && $buffer === '') {
+    if ($status < 200 || $status > 299) {
         throw new RuntimeException('Preview request returned an error.');
     }
     if ($type !== '' && stripos($type, 'text/html') === false && stripos($type, 'application/xhtml+xml') === false && $buffer === '') {
         throw new RuntimeException('That URL does not look like a web page.');
     }
-    return $buffer;
+    return bms_link_preview_utf8($buffer, bms_link_preview_charset($type, $buffer));
 }
 
-function bms_link_preview_meta_value(string $html, array $names): string
+/**
+ * The title and the meta tags of $html, read in one pass: each tag is found,
+ * then its attributes, each value by the quote it opens with. Comments,
+ * scripts and styles are passed over. A tag cut off at the end is left out.
+ * "title" is the text of the first title element, or null.
+ *
+ * @return array{title:?string,meta:list<array<string,string>>}
+ */
+function bms_link_preview_document_tags(string $html): array
+{
+    $tags = ['title' => null, 'meta' => []];
+    $length = strlen($html);
+    $space = " \t\n\r\f";
+    $at = 0;
+    $titleCloses = true;
+    while (preg_match('~<(?:!--|(meta|title|script|style)(?=[\s/>]))~i', $html, $found, PREG_OFFSET_CAPTURE, $at) === 1) {
+        $at = $found[0][1] + strlen($found[0][0]);
+        $name = strtolower($found[1][0] ?? '');
+        if ($name === '') {
+            $end = strpos($html, '-->', $at - 2);
+            if ($end === false) {
+                break;
+            }
+            $at = $end + 3;
+            continue;
+        }
+
+        $attributes = [];
+        while (true) {
+            $at += strspn($html, $space . '/', $at);
+            if ($at >= $length) {
+                break 2;
+            }
+            if ($html[$at] === '>') {
+                $at++;
+                break;
+            }
+            $size = 1 + strcspn($html, $space . '/>=', $at + 1);
+            $attribute = strtolower(substr($html, $at, min($size, 64)));
+            $at += $size;
+            $at += strspn($html, $space, $at);
+            if ($at >= $length) {
+                break 2;
+            }
+            if ($html[$at] !== '=') {
+                $attributes += [$attribute => ''];
+                continue;
+            }
+            $at++;
+            $at += strspn($html, $space, $at);
+            if ($at >= $length) {
+                break 2;
+            }
+            $quote = $html[$at];
+            if ($quote === '"' || $quote === "'") {
+                $end = strpos($html, $quote, $at + 1);
+                if ($end === false) {
+                    break 2;
+                }
+                $value = substr($html, $at + 1, $end - $at - 1);
+                $at = $end + 1;
+            } else {
+                $size = strcspn($html, $space . '>', $at);
+                $value = substr($html, $at, $size);
+                $at += $size;
+            }
+            $attributes += [$attribute => $value];
+        }
+
+        if ($name === 'meta') {
+            $tags['meta'][] = $attributes;
+        } elseif ($name === 'title') {
+            if ($tags['title'] === null && $titleCloses) {
+                $end = stripos($html, '</title', $at);
+                if ($end === false) {
+                    $titleCloses = false;
+                } else {
+                    $tags['title'] = substr($html, $at, $end - $at);
+                    $at = $end;
+                }
+            }
+        } else {
+            $end = stripos($html, '</' . $name, $at);
+            if ($end === false) {
+                break;
+            }
+            $at = $end;
+        }
+    }
+    return $tags;
+}
+
+/** The character set a page says it is written in: by its Content-Type, or else its meta tags. '' when neither says. */
+function bms_link_preview_charset(string $contentType, string $html): string
+{
+    $pattern = '~;\s*+charset\s*+=\s*+["\']?([A-Za-z0-9._:\-]++)~i';
+    if (preg_match($pattern, $contentType, $m) === 1) {
+        return $m[1];
+    }
+    foreach (bms_link_preview_document_tags($html)['meta'] as $attributes) {
+        if (($attributes['charset'] ?? '') !== '') {
+            return trim($attributes['charset']);
+        }
+        if (strtolower($attributes['http-equiv'] ?? '') === 'content-type' && preg_match($pattern, (string)($attributes['content'] ?? ''), $m) === 1) {
+            return $m[1];
+        }
+    }
+    return '';
+}
+
+/**
+ * $html, written in $charset, as UTF-8. What still isn't valid UTF-8, such
+ * as a character cut in half where the page was cut, is dropped, as is all
+ * of that in a page whose character set PHP cannot read.
+ */
+function bms_link_preview_utf8(string $html, string $charset = ''): string
+{
+    $charset = strtolower($charset);
+    if (str_starts_with($html, "\xFF\xFE") || str_starts_with($html, "\xFE\xFF")) {
+        $charset = 'utf-16';
+    } elseif (str_starts_with($html, "\xEF\xBB\xBF") || str_starts_with($charset, 'utf-16')) {
+        $charset = 'utf-8';
+    }
+    // Browsers read Latin-1 and ASCII as Windows-1252, and the old names of
+    // the East Asian sets as their larger forms.
+    $charset = match ($charset) {
+        'iso-8859-1', 'latin1', 'us-ascii', 'ascii', 'cp1252' => 'windows-1252',
+        'shift_jis', 'shift-jis', 'sjis', 'x-sjis', 'windows-31j' => 'cp932',
+        'gb2312', 'gbk' => 'cp936',
+        'euc-kr' => 'cp949',
+        'big5' => 'cp950',
+        default => $charset,
+    };
+    if (preg_match('~^(?:utf-16|iso-8859-\d{1,2}|windows-\d{3,4}|cp\d{3}|koi8-[ru]|euc-jp|gb18030|tis-620)$~D', $charset) === 1) {
+        $converted = false;
+        if (function_exists('mb_convert_encoding')) {
+            $substitute = mb_substitute_character();
+            mb_substitute_character('none');
+            try {
+                $converted = mb_convert_encoding($html, 'UTF-8', $charset);
+            } catch (ValueError) {
+                // mbstring does not know this one; iconv may.
+            } finally {
+                mb_substitute_character($substitute);
+            }
+        }
+        if ($converted === false && function_exists('iconv')) {
+            $converted = @iconv($charset, 'UTF-8//IGNORE', $html);
+        }
+        if (is_string($converted)) {
+            $html = $converted;
+        }
+    }
+    return htmlspecialchars_decode(htmlspecialchars($html, ENT_NOQUOTES | ENT_IGNORE, 'UTF-8'), ENT_NOQUOTES);
+}
+
+/** A title or a meta value as it came from the page, at most 8 KiB of it: what a card holds is far shorter. */
+function bms_link_preview_bounded(string $value): string
+{
+    return strlen($value) > 8192 ? bms_link_preview_utf8(substr($value, 0, 8192)) : $value;
+}
+
+/** The content of the first meta tag whose property or name is the first of $names that any tag has. */
+function bms_link_preview_meta_value(array $meta, array $names): string
 {
     foreach ($names as $name) {
-        $quoted = preg_quote($name, '~');
-        $patterns = [
-            '~<meta\s+[^>]*(?:property|name)=["\']' . $quoted . '["\'][^>]*content=["\']([^"\']*)["\'][^>]*>~iu',
-            '~<meta\s+[^>]*content=["\']([^"\']*)["\'][^>]*(?:property|name)=["\']' . $quoted . '["\'][^>]*>~iu',
-        ];
-        foreach ($patterns as $pattern) {
-            if (preg_match($pattern, $html, $m) === 1) {
-                return bms_link_preview_trim_text((string)$m[1], 260);
+        foreach ($meta as $attributes) {
+            if (isset($attributes['content'])
+                && (strtolower($attributes['property'] ?? '') === $name || strtolower($attributes['name'] ?? '') === $name)) {
+                return bms_link_preview_trim_text(bms_link_preview_bounded($attributes['content']), 260);
             }
         }
     }
@@ -183,20 +363,17 @@ function bms_link_preview_resolve_url(string $base, string $url): string
         return bms_link_preview_clean_url($origin . $url);
     }
     $path = (string)($baseParts['path'] ?? '/');
-    $dir = rtrim(str_replace('\\', '/', dirname($path)), '/');
+    // An address that ends in "/" is itself the folder.
+    $dir = rtrim(str_replace('\\', '/', str_ends_with($path, '/') ? $path : dirname($path)), '/');
     return bms_link_preview_clean_url($origin . ($dir !== '' ? $dir : '') . '/' . $url);
 }
 
-function bms_link_preview_document_title(string $html): string
-{
-    if (preg_match('~<title\b[^>]*>(.*?)</title>~isu', $html, $m) !== 1) {
-        return '';
-    }
-
-    return bms_link_preview_trim_text((string)$m[1], 120);
-}
-
-function bms_link_preview_from_html(string $url, string $html): array
+/**
+ * The card for the page at $url, whose HTML is $html. The card keeps $url; a
+ * picture's relative address is read from $answered, the address that
+ * answered, when it is another.
+ */
+function bms_link_preview_from_html(string $url, string $html, string $answered = ''): array
 {
     $url = bms_link_preview_clean_url($url);
     if ($url === '') {
@@ -214,15 +391,16 @@ function bms_link_preview_from_html(string $url, string $html): array
      * The local Bonumark installation name is never appended, substituted,
      * or used to reconstruct an external title.
      */
-    $title = bms_link_preview_document_title($html);
+    $tags = bms_link_preview_document_tags(bms_link_preview_utf8($html));
+    $title = $tags['title'] !== null ? bms_link_preview_trim_text(bms_link_preview_bounded($tags['title']), 120) : '';
     if ($title === '') {
-        $title = bms_link_preview_meta_value($html, ['og:title', 'twitter:title']);
+        $title = bms_link_preview_meta_value($tags['meta'], ['og:title', 'twitter:title']);
     }
 
-    $description = bms_link_preview_meta_value($html, ['og:description', 'twitter:description', 'description']);
-    $siteName = bms_link_preview_meta_value($html, ['og:site_name', 'application-name']);
-    $image = bms_link_preview_meta_value($html, ['og:image:secure_url', 'og:image', 'twitter:image']);
-    $image = $image !== '' ? bms_link_preview_resolve_url($url, $image) : '';
+    $description = bms_link_preview_meta_value($tags['meta'], ['og:description', 'twitter:description', 'description']);
+    $siteName = bms_link_preview_meta_value($tags['meta'], ['og:site_name', 'application-name']);
+    $image = bms_link_preview_meta_value($tags['meta'], ['og:image:secure_url', 'og:image', 'twitter:image']);
+    $image = $image !== '' ? bms_link_preview_resolve_url($answered !== '' ? $answered : $url, $image) : '';
 
     $host = (string)(parse_url($url, PHP_URL_HOST) ?: '');
     if ($title === '') {
@@ -248,7 +426,9 @@ function bms_link_preview_from_url(string $url): array
         throw new RuntimeException('Enter a valid http or https URL.');
     }
 
-    return bms_link_preview_from_html($url, bms_link_preview_fetch_html($url));
+    $answered = '';
+    $html = bms_link_preview_fetch_html($url, 262144, null, null, $answered);
+    return bms_link_preview_from_html($url, $html, $answered);
 }
 
 function bms_link_preview_strip_local_site_suffix(string $title, string $remoteSiteName = ''): string

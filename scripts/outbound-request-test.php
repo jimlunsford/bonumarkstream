@@ -234,7 +234,7 @@ bts_section('Every fetcher refuses a URL before any request', static function ()
 bts_section('A request goes to the checked addresses, with each fetcher\'s limits', static function (): void {
     $expected = [
         'link preview' => ['method' => 'GET', 'schemes' => ['http', 'https'], 'ports' => [80, 443], 'user_agent' => 'Bonumark Stream Link Preview', 'connect_timeout' => 3, 'timeout' => 5,
-            'max_bytes' => 262144, 'oversize' => 'truncate', 'max_redirects' => 0, 'headers' => ['Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1']],
+            'max_bytes' => 262144, 'oversize' => 'truncate', 'max_redirects' => 2, 'headers' => ['Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1']],
         'remote media import' => ['method' => 'GET', 'schemes' => ['http', 'https'], 'ports' => [80, 443], 'user_agent' => 'Bonumark Stream Importer', 'connect_timeout' => 5, 'timeout' => 20,
             'max_bytes' => 8 * 1024 * 1024, 'oversize' => 'fail', 'max_redirects' => 3],
         'ActivityPub' => ['method' => 'GET', 'schemes' => ['https'], 'ports' => null, 'user_agent' => 'Bonumark-Stream-ActivityPub/0.7', 'connect_timeout' => 3, 'timeout' => 10,
@@ -283,9 +283,74 @@ bts_section('Redirects are followed as before, each to a URL checked again', sta
         bts_check($message === 'Remote image redirect target was rejected for safety.' && count($log->requests) === 1, 'An import does not follow a redirect to ' . bts_show($location) . ' (' . bts_show($message) . ')');
     }
 
-    // A link preview follows none: the redirect is the page it reads.
-    [$transport, $resolver, $log] = bor_network([bor_redirect('https://10.0.0.1/')]);
-    bts_check(bms_link_preview_fetch_html('https://public.example/', 262144, $transport, $resolver) === '' && count($log->requests) === 1, 'A link preview reads a redirect without following it');
+    // A link preview follows two, in every form, each checked before it is
+    // asked for, and is made only of an answer from 200 to 299.
+    $page = static fn(string $body, string $type = 'text/html', int $status = 200): array => ['status' => $status, 'headers' => [], 'body' => $body, 'content_type' => $type, 'primary_ip' => '198.41.0.4'];
+    [$transport, $resolver, $log] = bor_network([bor_redirect('https://other.example/a/', 301), bor_redirect('b/', 302), $page('<title>Moved here</title><meta property="og:image" content="pic.png">')]);
+    $answered = '';
+    $html = bms_link_preview_fetch_html('https://public.example/short', 262144, $transport, $resolver, $answered);
+    $urls = array_map(static fn(array $sent): string => (string)$sent['target']['url'], $log->requests);
+    $card = bms_link_preview_from_html('https://public.example/short', $html, $answered);
+    bts_check($urls === ['https://public.example/short', 'https://other.example/a/', 'https://other.example/a/b/'], 'A link preview follows two redirects: ' . bts_show($urls));
+    bts_check($card['url'] === 'https://public.example/short' && $card['title'] === 'Moved here' && $card['image'] === 'https://other.example/a/b/pic.png',
+        'The card keeps the address as written, and reads a picture\'s address from the one that answered: ' . bts_show($card));
+    [$transport, $resolver, $log] = bor_network([bor_redirect('/2'), bor_redirect('/3'), bor_redirect('/4')]);
+    bts_check(bor_attempt($fetchers['link preview'], 'https://public.example/1', $transport, $resolver) === 'That address redirects too many times to preview.' && count($log->requests) === 3, 'A link preview refuses a third redirect');
+    foreach (['https://10.0.0.1/', 'http://127.0.0.1/', 'https://localhost/', 'https://mixed.example/', 'ftp://public.example/', 'https://public.example:8443/', 'https://user@public.example/', '', 'javascript:alert(1)'] as $location) {
+        [$transport, $resolver, $log] = bor_network([bor_redirect($location)]);
+        $message = bor_attempt($fetchers['link preview'], 'https://public.example/', $transport, $resolver);
+        bts_check($message !== '' && count($log->requests) === 1, 'A link preview does not follow a redirect to ' . bts_show($location) . ' (' . bts_show($message) . ')');
+    }
+    foreach ([[403, '<title>Just a moment...</title>'], [404, '<title>404 Not Found</title>'], [500, '<title>Error</title>']] as [$status, $body]) {
+        [$transport, $resolver] = bor_network([$page($body, 'text/html', $status)]);
+        bts_check(bor_attempt($fetchers['link preview'], 'https://public.example/', $transport, $resolver) === 'Preview request returned an error.', 'A link preview makes no card of a ' . $status . ' answer');
+    }
+    [$transport, $resolver] = bor_network([['status' => 301, 'headers' => [], 'body' => '<title>301 Moved Permanently</title>', 'content_type' => 'text/html', 'primary_ip' => '93.184.216.34']]);
+    bts_check(bor_attempt($fetchers['link preview'], 'https://public.example/', $transport, $resolver) === 'That address redirects somewhere a preview cannot follow.', 'A link preview makes no card of a redirect that names nowhere');
+
+    // All of it takes at most 10 seconds: each request gets what is left.
+    $asked = [];
+    $slow = static function (array $target, array $request) use (&$asked): array {
+        $asked[] = [$request['timeout'], $request['connect_timeout']];
+        usleep(3100000);
+        return bor_redirect('/' . count($asked));
+    };
+    $began = microtime(true);
+    $message = bor_attempt($fetchers['link preview'], 'https://public.example/', $slow, static fn(string $host): array => BOR_DNS[$host] ?? []);
+    bts_check($asked === [[5, 3], [5, 3], [3, 3]] && $message !== '' && microtime(true) - $began < 10, 'A link preview\'s requests share 10 seconds: ' . bts_show($asked));
+
+    // Apostrophes and quotes inside a value stay, and so does a cut page's
+    // title; pages in other character sets are read.
+    $read = static function (string $body, string $type = 'text/html') use ($page): array {
+        [$transport, $resolver] = bor_network([$page($body, $type)]);
+        return bms_link_preview_from_html('https://public.example/x', bms_link_preview_fetch_html('https://public.example/x', 262144, $transport, $resolver));
+    };
+    $card = $read('<!-- <meta property="og:description" content="old"> --><script>var x = "<meta name=\'description\' content=\'no\'>";</script>'
+        . '<meta property="og:description" content="Don\'t miss the town\'s fair"><meta content=\'She said "go" > now\' name=\'twitter:site\'>'
+        . "<meta content='The \"Old\" Mill' property='og:site_name'><meta property=\"og:image\" content=\"/pics/o'neil.jpg\"><title>A &amp; B's</title>");
+    bts_check($card['description'] === "Don't miss the town's fair" && $card['site_name'] === 'The "Old" Mill' && $card['image'] === "https://public.example/pics/o'neil.jpg" && $card['title'] === "A & B's",
+        'Apostrophes and quotes inside a value stay: ' . bts_show($card));
+    $card = $read("<title>Caf\u{E9} news</title><meta name=\"description\" content=\"Fresh br\u{E8}ves\"><p>" . str_repeat('x', 100) . "\xC3", 'text/html; charset=UTF-8');
+    bts_check($card['title'] === "Caf\u{E9} news" && $card['description'] === "Fresh br\u{E8}ves", 'A page cut in the middle of a character keeps its title and description: ' . bts_show($card));
+    $card = $read("<title>Caf\xE9 \x93Noir\x94</title><p>\xE9</p>", 'text/html; charset=ISO-8859-1');
+    bts_check($card['title'] === "Caf\u{E9} \u{201C}Noir\u{201D}", 'A Latin-1 page named by its Content-Type is read: ' . bts_show($card['title']));
+    $card = $read("<meta charset=windows-1251><title>\xCF\xF0\xE8\xE2\xE5\xF2</title>");
+    bts_check($card['title'] === "\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}", 'A page whose meta charset names its set is read: ' . bts_show($card['title']));
+    $card = $read('<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS"><title>' . "\x93\xFA\x96\x7B" . '</title>');
+    bts_check($card['title'] === "\u{65E5}\u{672C}", 'So is one that says so in its http-equiv: ' . bts_show($card['title']));
+    $card = $read("<title>Price \xA35</title>", 'text/html; charset=no-such-set');
+    bts_check($card['title'] === 'Price 5', 'What is not valid UTF-8 in a page of an unknown set is dropped: ' . bts_show($card['title']));
+
+    // Reading takes no long pattern: the worst shapes finish at once, with
+    // PCRE's JIT off as well.
+    $jit = ini_get('pcre.jit');
+    ini_set('pcre.jit', '0');
+    foreach (['<meta content="' => '"', '<meta property="og:title" ' => ' ', '<meta "' => '"', '<title>' => ' ', '<meta name="description" content=' => "'", '<!--' => ' ', '<script>' => ' '] as $shape => $glue) {
+        $began = microtime(true);
+        bms_link_preview_from_html('https://public.example/', str_repeat($shape . $glue, (int)(262144 / strlen($shape . $glue))));
+        bts_check(microtime(true) - $began < 1.0, 'A page of many ' . bts_show($shape) . ' is read within a second (' . round(microtime(true) - $began, 2) . ' s)');
+    }
+    ini_set('pcre.jit', (string)$jit);
 
     // Federation follows two, absolute HTTPS or from the root, for a GET.
     [$transport, $resolver, $log] = bor_network([bor_redirect('/users/two'), bor_redirect('HTTPS://other.example/users/three'), ['status' => 200, 'headers' => [], 'body' => '{}', 'content_type' => 'application/activity+json', 'primary_ip' => '198.41.0.4']]);
