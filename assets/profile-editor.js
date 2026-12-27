@@ -480,8 +480,11 @@
       setSending(false);
     }
 
+    // The button is there again after a while: a browser told to stop a slow
+    // save says nothing of it to the page, which then stays as it is.
     function send() {
       window.HTMLFormElement.prototype.submit.call(form);
+      window.setTimeout(function () { setSending(false); }, 10000);
     }
 
     form.addEventListener('submit', function (event) {

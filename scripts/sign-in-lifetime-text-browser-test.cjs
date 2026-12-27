@@ -355,6 +355,30 @@ const setLimit = (seconds) => fs.writeFileSync(limitFile, String(seconds));
       await context.close();
     }
 
+    // A save of Edit Profile that takes long, stopped with the browser's
+    // Stop: Save Profile works again after a while, and saves what was typed.
+    {
+      const seen = result.scenarios['profile-stopped'] = {};
+      const {context, page} = await open();
+      await signIn(page, 'reader', false);
+      await within('Edit Profile', page.goto(base + '/account.php?section=profile'));
+      await page.locator('[name=headline]').fill('Headline, profile-stopped');
+      let held;
+      const posted = new Promise((resolve) => { held = resolve; });
+      await page.route('**/account.php**', (route) => (route.request().method() === 'POST' ? held() : route.fallback()));
+      const save = page.locator('.profile-edit-save button');
+      await save.click({noWaitAfter: true});
+      await within('the form to be sent', posted);
+      await (await context.newCDPSession(page)).send('Page.stopLoading');
+      seen.sending = [await save.textContent(), await save.isDisabled()];
+      await page.unroute('**/account.php**');
+      await within('Save Profile to work again', page.waitForFunction(() => !document.querySelector('.profile-edit-save button').disabled));
+      seen.stopped = [await save.textContent(), await page.locator('[name=headline]').inputValue()];
+      await within('the second press', Promise.all([page.waitForNavigation(), save.click()]));
+      seen.saved = [await page.locator('.account-notice').first().innerText().catch(() => ''), await page.locator('[name=headline]').inputValue()];
+      await context.close();
+    }
+
     // Quick edit, on a post's own page: the page has no composer, so nothing
     // on it keeps a sign-in going. Remembered; not remembered, signed in
     // again in another tab; not remembered, the page reloaded; not
