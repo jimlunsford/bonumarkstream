@@ -125,13 +125,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_keep_earlier_autosave($page);
         if ($targetStatus === 'published') {
             bms_flash('Quick edit saved. The live stream post is current through dynamic rendering.', 'success');
+            bms_settle_markdown_folder_files([$page]);
             bms_redirect($quickEditUrl);
         }
         if ($targetStatus === 'scheduled') {
             bms_flash('Quick edit saved. Scheduled for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
+            bms_settle_markdown_folder_files([$page]);
             bms_redirect($quickEditUrl);
         }
         bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft details were updated.' : 'Quick edit saved. Draft details were updated.', 'success');
+        bms_settle_markdown_folder_files([$page]);
         bms_redirect($quickEditUrl);
     } catch (Throwable $e) {
         bms_log_admin_exception('quick-edit', $e);

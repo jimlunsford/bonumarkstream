@@ -140,11 +140,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect($editUrl);
         }
         if ($targetStatus === 'scheduled') {
-            bms_editor_save_held_post($page, 'draft', static fn() => bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc), 'bms_editor_form_is_current');
+            $page = bms_editor_save_held_post($page, 'draft', static fn() => bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc), 'bms_editor_form_is_current');
             bms_editor_note_saved($postId);
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
             bms_clear_submitted_autosave($file, $postId);
             bms_flash('Scheduled “' . $updatedPage['title'] . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
+            bms_settle_markdown_folder_files([$page]);
             bms_redirect($editUrl);
         }
         $page = bms_editor_save_held_post($page, 'draft', static fn() => bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId), 'bms_editor_form_is_current');

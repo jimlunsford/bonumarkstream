@@ -11,6 +11,7 @@ $file = basename((string)($_POST['file'] ?? ''));
 try {
     [$page, $draft] = bms_page_move_to_status($postId, $file, 'draft');
     bms_flash('Moved page “' . $draft['title'] . '” back to drafts.', 'success');
+    bms_settle_markdown_folder_files([$page]);
     $menuNote = bms_navigation_page_change_note((string)$page['slug'], 'draft');
     if ($menuNote !== '') {
         bms_flash($menuNote, 'info');

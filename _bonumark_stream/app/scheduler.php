@@ -393,8 +393,11 @@ function bms_run_due_scheduled_posts(int $limit = 20): array
             foreach ($ids as $id) {
                 $tried[] = $id;
                 try {
+                    $due = bms_find_database_content_by_id($id, ['scheduled']);
                     if (bms_publish_scheduled_post($pdo, $id)) {
                         $published++;
+                        // The file the post was imported from as a draft.
+                        bms_settle_markdown_folder_files([$due], false);
                     }
                 } catch (Throwable $e) {
                     bms_log_sanitized_exception('scheduled-post-' . $id, $e, 'scheduled post skipped');

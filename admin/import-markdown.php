@@ -22,16 +22,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ? ' Published Stream Posts were queued for your fediverse followers.'
                 : ' Nothing was sent to your fediverse followers.';
         }
+        if ($report['same'] > 0) {
+            $message .= ' ' . $report['same'] . ' file(s) were passed over, because their posts hold the same.';
+        }
         bms_flash($message, 'success');
-        // The files left out, with the reason, those given another address,
-        // and those converted to UTF-8. A long list names the first ten.
+        // The posts files replaced, the files left out, with the reason, those
+        // given another address, and those converted to UTF-8. A long list
+        // names the first ten.
         $more = static fn(array $names): string => count($names) > 10 ? ' And ' . (count($names) - 10) . ' more.' : '';
+        $posts = static fn(array $files, string $between): string => implode(', ', array_map(static fn(string $name, string $post): string => $name . $between . $post, array_keys(array_slice($files, 0, 10, true)), array_slice($files, 0, 10)));
+        if (!empty($report['replaced'])) {
+            bms_flash(count($report['replaced']) . ' post(s) held something else than their files, and hold what the files hold now: ' . $posts($report['replaced'], ' replaced ') . '.' . $more($report['replaced']) . ' What each held before is kept: choose Revisions beside it in its list to compare it or put it back.', 'warning');
+        }
+        if (!empty($report['held'])) {
+            bms_flash(count($report['held']) . ' file(s) were left out, because a post has their address and holds something else: ' . $posts($report['held'], ' and ') . '.' . $more($report['held']) . ' To replace what those posts hold with their files, select Force re-import.', 'warning');
+        }
+        if (!empty($report['gone'])) {
+            bms_flash(count($report['gone']) . ' file(s) were left out, because they were there at the last import and their posts are not on this site any more: ' . implode(', ', array_slice($report['gone'], 0, 10)) . '.' . $more($report['gone']) . ' To import one again, put its file in the folder again, or select Force re-import.', 'info');
+        }
         if (!empty($report['refused'])) {
             $refused = [];
             foreach (array_slice($report['refused'], 0, 10, true) as $name => $reason) {
                 $refused[] = $name . ': ' . $reason;
             }
-            bms_flash(count($report['refused']) . ' file(s) were not imported. ' . implode(' ', $refused) . $more($report['refused']) . ' To import them once they are fixed, select Force re-import.', 'warning');
+            bms_flash(count($report['refused']) . ' file(s) were not imported. ' . implode(' ', $refused) . $more($report['refused']) . ' Once that is changed, import again.', 'warning');
         }
         if (!empty($report['renamed'])) {
             $given = [];
@@ -64,12 +78,12 @@ bms_admin_header('Import Markdown', [
   <p class="system-intro">Advanced migration from private Markdown folders directly into database records.</p>
   <div class="system-warning"><strong>This operation writes immediately.</strong><p>There is no preview or dry run here. For an ordinary uploaded file, use <a href="<?= htmlspecialchars(bms_admin_url('import.php'), ENT_QUOTES, 'UTF-8') ?>">Import</a> to stage and review content first.</p></div>
   <?php $markdownFolders = []; foreach (array_keys(bms_markdown_folder_sections()) as $section) { $markdownFolders[$section] = '<code>' . htmlspecialchars($section . '/', ENT_QUOTES, 'UTF-8') . '</code>'; } ?>
-  <dl class="system-facts"><div><dt>Source</dt><dd>Trusted <code>.md</code> files placed with FTP or SFTP in <code>_bonumark_stream/content/</code>: <?= $markdownFolders['drafts'] ?> and <?= $markdownFolders['published'] ?> for Stream Posts, <?= $markdownFolders['pages/drafts'] ?> and <?= $markdownFolders['pages/published'] ?> for Pages. A file in <code>drafts/</code> imports as a draft; one in <code>published/</code> is published.</dd></div><div><dt>Destination</dt><dd>Database content records. The database remains the runtime source of truth.</dd></div><div><dt>Normal import</dt><dd>Skips the folder import after an earlier import was marked complete.</dd></div></dl>
+  <dl class="system-facts"><div><dt>Source</dt><dd>Trusted <code>.md</code> files placed with FTP or SFTP in <code>_bonumark_stream/content/</code>: <?= $markdownFolders['drafts'] ?> and <?= $markdownFolders['published'] ?> for Stream Posts, <?= $markdownFolders['pages/drafts'] ?> and <?= $markdownFolders['pages/published'] ?> for Pages. A file in <code>drafts/</code> imports as a draft; one in <code>published/</code> is published.</dd></div><div><dt>Destination</dt><dd>Database content records. The database remains the runtime source of truth.</dd></div><div><dt>Normal import</dt><dd>Imports the files that are new. A file whose post holds the same is passed over, and one whose address a post has with something else is left out and named.</dd></div></dl>
   <section class="system-section"><h2>Import private folders</h2>
     <form method="post" class="system-form">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <label class="system-checkbox"><input type="checkbox" name="force_import" value="1" aria-describedby="force-import-help"><span>Force re-import</span></label>
-      <p class="field-help" id="force-import-help">Re-read previously imported files. This may refresh existing database records from private files. Keep a backup before forcing a refresh.</p>
+      <p class="field-help" id="force-import-help">The files win: each replaces what the post at its address holds now, your later edits included. What a post held is kept in Revisions, and the result names every post that was replaced.</p>
       <?php if (bms_activitypub_records_publications()): ?>
         <label class="system-checkbox"><input type="checkbox" name="federate" value="1" aria-describedby="import-federate-help"><span>Send imported posts to your fediverse followers</span></label>
         <p class="field-help" id="import-federate-help">Off: nothing is sent to your followers now, and the Stream Posts this import publishes stay on this site, even when you later edit, unpublish, or delete them. On: each Stream Post this import publishes reaches your followers as a new post dated today and can appear in their home timelines, and followers who already have a refreshed post receive the update. Either way, imported drafts are sent when they are published, like your other posts. Pages are never sent.</p>

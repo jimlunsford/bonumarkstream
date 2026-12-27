@@ -30,10 +30,12 @@ if ($postId > 0) {
 // An unknown post reaches bms_publish_file(), which says it was not found.
 bms_require_content_file_access($section, $file, 'publish_content', is_array($page) ? $page : []);
 try {
+    $original = $page;
     $page = bms_publish_file($file, is_array($page) ? $page : null);
     bms_clear_submitted_autosave($file, (int)($page['post_id'] ?? 0));
     bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, (int)($page['post_id'] ?? 0));
     bms_flash('Published “' . $page['title'] . '”. The stream post is live.', 'success');
+    bms_settle_markdown_folder_files([$original]);
 
     if ($return === 'content') {
         bms_redirect(bms_admin_url('content.php?status=published'));
