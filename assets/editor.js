@@ -1334,12 +1334,63 @@
     return (node.textContent || '').replace(/[\s\u00A0]+/g, '') === '';
   }
 
+  // The elements a paragraph can hold in the pane that are blocks of their
+  // own in Markdown.
+  const MD_HELD_BLOCKS = 'p, ul, ol, table, pre, blockquote, hr, figure, h1, h2, h3, h4, h5, h6, .editor-protected-block';
+
+  function mdHoldsBlocks(node) {
+    return node.nodeType === Node.ELEMENT_NODE && node.tagName !== 'A' && (/^(p|h[1-6])$/i.test(node.tagName) || !mdIsBlockNode(node)) && node.querySelector(MD_HELD_BLOCKS) !== null;
+  }
+
+  // nodes with each paragraph, heading, or inline element that holds blocks
+  // replaced by what it holds, as Bullets, Numbers, and a paste can leave
+  // them. null stands at each end of what a paragraph held.
+  function mdLifted(nodes) {
+    const lifted = [];
+    nodes.forEach(function (node) {
+      if (!mdHoldsBlocks(node)) {
+        lifted.push(node);
+        return;
+      }
+      const held = mdLifted(Array.from(node.childNodes));
+      if (mdIsBlockNode(node)) {
+        lifted.push.apply(lifted, [null].concat(held, [null]));
+        return;
+      }
+      const marks = /^(strong|b|em|i)$/i.test(node.tagName);
+      held.forEach(function (child) { lifted.push(marks && child ? mdMarked(child, node) : child); });
+    });
+    return lifted;
+  }
+
+  // A copy of node with mark, a bold or italic element, around its text: in
+  // a block, around the text of each block, list item, or table cell in it
+  // that holds no other.
+  function mdMarked(node, mark) {
+    const inBlocks = MD_BLOCK_TAGS.concat(MD_SPACED_TAGS).join(', ');
+    const holder = document.createElement('div');
+    holder.appendChild(node.cloneNode(true));
+    const blocks = Array.from(holder.querySelectorAll(inBlocks));
+    (blocks.length ? blocks : [holder]).forEach(function (block) {
+      if (/^(pre|hr)$/i.test(block.tagName) || block.querySelector(inBlocks) || mdNodeIsEmpty(block)) { return; }
+      const inner = mark.cloneNode(false);
+      inner.removeAttribute('data-md');
+      inner.append.apply(inner, Array.from(block.childNodes));
+      block.appendChild(inner);
+    });
+    return holder.firstChild;
+  }
+
   // The children of a container: each block element on its own, and each run
   // of text and inline elements between them as one paragraph.
   function mdEntries(container) {
     const entries = [];
     let run = null;
-    Array.from(container.childNodes).forEach(function (child) {
+    mdLifted(Array.from(container.childNodes)).forEach(function (child) {
+      if (child === null) {
+        run = null;
+        return;
+      }
       if (mdIsBlockNode(child)) {
         run = null;
         entries.push({ el: child, nodes: [child] });
@@ -1696,7 +1747,7 @@
       return text === '' ? '' : '#'.repeat(Number(tag.slice(1))) + ' ' + text;
     }
     if (tag === 'p') {
-      return mdParagraphLines(Array.from(node.childNodes)).join('\n');
+      return mdHoldsBlocks(node) ? mdChildrenMarkdown(node) : mdParagraphLines(Array.from(node.childNodes)).join('\n');
     }
     if (tag === 'hr') {
       return '---';
@@ -2159,8 +2210,22 @@
   function htmlToMarkdown(html) {
     const template = document.createElement('template');
     template.innerHTML = String(html || '');
+    // Google Docs puts all it copies in a bold element that says it is not bold.
+    template.content.querySelectorAll('b[style], strong[style]').forEach(function (node) {
+      if (/font-weight\s*:\s*(?:normal|400)\b/i.test(node.getAttribute('style'))) { node.replaceWith.apply(node, Array.from(node.childNodes)); }
+    });
     stripUnsafeEditorNodes(template.content);
     return mdTrimPasted(mdChildrenMarkdown(template.content));
+  }
+
+  // Whether html is pictures alone, none with an address a page can show,
+  // such as one that holds the picture itself.
+  function holdsOnlyUnusablePictures(html) {
+    const template = document.createElement('template');
+    template.innerHTML = String(html);
+    const pictures = Array.from(template.content.querySelectorAll('img'));
+    return pictures.length > 0 && (template.content.textContent || '').trim() === ''
+      && pictures.every(function (picture) { return mdCleanUrl(picture.getAttribute('src') || '') === '#'; });
   }
 
   const visualEdits = new WeakMap();
