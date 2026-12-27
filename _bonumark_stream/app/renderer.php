@@ -202,13 +202,17 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     } elseif (trim((string)($recovery['stream_body'] ?? '')) !== '') {
         if (bms_share_target_pending_shares() !== []) {
             bms_share_target_promise_pending();
-            // A save that could not be confirmed can't be sent again from here.
-            $unconfirmed = ($_SESSION['bms_composer_requests'][(string)($recovery['composer_request_key'] ?? '')]['state'] ?? '') === 'working';
+            // Other texts that weren't posted come before what was shared.
+            $others = array_filter(bms_composer_recoveries_here(bms_stream_safe_return_url($returnSource), $replyUri), static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''
+                && ($kept['composer_request_key'] ?? '') !== ($recovery['composer_request_key'] ?? ''));
             $flashes[] = [
                 'type' => 'warning',
-                'message' => $unconfirmed
+                // A save that could not be confirmed can't be sent again from here.
+                'message' => bms_composer_unconfirmed($recovery)
                     ? 'This text may not have been posted. Check your Stream and Drafts. What you just shared is still waiting.'
-                    : 'This text was not posted yet. Post it, and what you just shared comes next.',
+                    : ($others === []
+                        ? 'This text was not posted yet. Post it, and what you just shared comes next.'
+                        : 'This text was not posted yet. Post it, and the next one comes up. What you just shared comes after them.'),
                 'class' => 'is-warning',
             ];
         }

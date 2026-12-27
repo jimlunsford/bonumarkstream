@@ -641,7 +641,34 @@ bts_section('Texts that were not posted are kept until they are', static functio
     $page = $home();
     bts_check_same($held($page), 'Kowalski refused after it', 'The text refused after it is shown');
     $send($page, $held($page), ['stream_slug' => '']);
-    bts_check_same([$posted('Kowalski refused after it'), $held($home())], [1, 'Kowalski never confirmed'], 'It can be posted, and the unconfirmed one is still kept');
+    bts_check_same([$posted('Kowalski refused after it'), $held($home()), $held($home())], [1, 'Kowalski never confirmed', ''], 'It can be posted, and the unconfirmed one is shown once more, then no longer holds the composer');
+
+    // With a share waiting, the composer says what comes before it, and it arrives.
+    foreach (['never confirmed' => true, 'refused twice' => false] as $first => $unconfirmed) {
+        $owner = bts_login($site);
+        $one = $home();
+        $two = $home();
+        $send($one, 'Kowalski ' . $first . ', one', $bad);
+        if ($unconfirmed) {
+            $key = (string)(bts_form_fields($one, 'name="stream_body"')['composer_request_key'] ?? '');
+            share_session_edit($site, $owner, static fn(string $data): string => (string)preg_replace('/(s:32:"' . $key . '";a:\d+:\{s:5:"state";)s:5:"ready";/', '$1s:7:"working";', $data));
+        }
+        $send($two, 'Kowalski ' . $first . ', two', $bad);
+        $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+        $context['share']($owner, ['title' => '', 'text' => 'Kowalski shared after ' . $first, 'url' => '']);
+        $page = $home();
+        bts_check(str_contains($page, 'Post it, and the next one comes up. What you just shared comes after them.'), 'With two texts kept, the composer does not say the share is next (' . $first . ')');
+        $send($page, $held($page), ['stream_slug' => '']);
+        $page = $home();
+        if (!$unconfirmed) {
+            $send($page, $held($page), ['stream_slug' => '']);
+            $page = $home();
+        } else {
+            bts_check(str_contains($page, 'This text may not have been posted.'), 'The unconfirmed one is shown with its warning');
+            $page = $home();
+        }
+        bts_check_same($held($page), 'Kowalski shared after ' . $first, 'And the share arrives (' . $first . ')');
+    }
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 

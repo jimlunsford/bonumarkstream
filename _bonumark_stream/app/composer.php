@@ -96,6 +96,14 @@ function bms_composer_preserve_request(string $key, array $input, bool $safeToRe
         $kept[$place] = $recovery;
     }
     bms_composer_store_recoveries(array_slice($kept, -10));
+    // With another text kept for the same composer, one whose save was never
+    // confirmed doesn't hold that composer for good (bms_composer_recovery()).
+    $here = bms_composer_recoveries_here((string)($recovery['return_to'] ?? ''), (string)($recovery['activitypub_reply_object_uri'] ?? ''));
+    foreach (count($here) > 1 ? $here : [] as $other) {
+        if (isset($_SESSION['bms_composer_requests'][$other['composer_request_key'] ?? ''])) {
+            $_SESSION['bms_composer_requests'][$other['composer_request_key']]['followed'] = true;
+        }
+    }
 }
 
 /** The texts that were not posted, the oldest first. A session from an earlier version holds one, not a list. */
@@ -120,19 +128,40 @@ function bms_composer_rekey_recovery(string $old, string $new): void
     bms_composer_store_recoveries(array_map(static fn(array $kept): array => ($kept['composer_request_key'] ?? '') === $old ? ['composer_request_key' => $new] + $kept : $kept, bms_composer_recoveries()));
 }
 
+/** The texts kept for this composer, the oldest first. */
+function bms_composer_recoveries_here(string $returnTo, string $replyUri): array
+{
+    return array_values(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => ($kept['user_id'] ?? null) === bms_current_user_id()
+        && ($kept['return_to'] ?? '') === $returnTo
+        && ($kept['activitypub_reply_object_uri'] ?? '') === $replyUri));
+}
+
+/** Whether the save of the kept text $kept was never confirmed, so that it can't be sent again. */
+function bms_composer_unconfirmed(array $kept): bool
+{
+    return ($_SESSION['bms_composer_requests'][(string)($kept['composer_request_key'] ?? '')]['state'] ?? '') === 'working';
+}
+
 /**
  * The oldest text of this composer's that was not posted, or, when each was
  * blank, what the oldest held beside it. One whose save was never confirmed
- * can't be sent again, so it comes after those that can.
+ * comes after those that can be sent. Where it was kept beside another, it is
+ * shown once and then forgotten, unless the page doesn't go out
+ * (bms_put_back_notices()): it would hold the composer, and what waits for
+ * it, for good.
  */
 function bms_composer_recovery(string $returnTo, string $replyUri): array
 {
-    $here = array_values(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => ($kept['user_id'] ?? null) === bms_current_user_id()
-        && ($kept['return_to'] ?? '') === $returnTo
-        && ($kept['activitypub_reply_object_uri'] ?? '') === $replyUri));
+    $here = bms_composer_recoveries_here($returnTo, $replyUri);
     $written = array_values(array_filter($here, static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''));
-    $sendable = array_values(array_filter($written, static fn(array $kept): bool => ($_SESSION['bms_composer_requests'][(string)($kept['composer_request_key'] ?? '')]['state'] ?? '') !== 'working'));
-    return $sendable[0] ?? $written[0] ?? $here[0] ?? [];
+    $sendable = array_values(array_filter($written, static fn(array $kept): bool => !bms_composer_unconfirmed($kept)));
+    $shown = $sendable[0] ?? $written[0] ?? $here[0] ?? [];
+    $key = (string)($shown['composer_request_key'] ?? '');
+    if ($shown !== [] && bms_composer_unconfirmed($shown) && !empty($_SESSION['bms_composer_requests'][$key]['followed'])) {
+        $GLOBALS['bms_taken_notices']['bms_composer_recovery'][] = $shown;
+        bms_composer_store_recoveries(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => ($kept['composer_request_key'] ?? '') !== $key));
+    }
+    return $shown;
 }
 
 function bms_composer_response(bool $ok, string $returnTo, string $message = '', int $status = 422): never
