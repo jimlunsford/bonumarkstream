@@ -50,7 +50,8 @@ function bms_editor_content_hash(array $page): string
  * as it is stored now, or doesn't say, as one opened before an upgrade. One
  * whose own save was the last to change it counts too: a second press of the
  * same button, or one after an answer that never came. Where that save moved
- * the post, as Post Now does, only the same press again does.
+ * the post out of the status the form was opened in, as Post Now does, only
+ * the same press again does.
  */
 function bms_editor_form_is_current(array $page): bool
 {
@@ -64,14 +65,15 @@ function bms_editor_form_is_current(array $page): bool
     if (!is_string($own) || !hash_equals($stored, $own)) {
         return false;
     }
-    $asked = ['publish' => 'published', 'schedule' => 'scheduled', 'draft' => 'draft'][bms_request_text($_POST, 'stream_submit_action')] ?? bms_request_text($_POST, 'type');
-    return $asked === (string)($page['status'] ?? '');
+    $asked = ['publish' => 'published', 'schedule' => 'scheduled', 'draft' => 'draft'][bms_request_text($_POST, 'stream_submit_action')] ?? '';
+    return in_array((string)($page['status'] ?? ''), [$asked, bms_request_text($_POST, 'type')], true);
 }
 
 /**
  * The form being sent is saved, as the post with the id $postId, or a new
  * Page without one. What a refused save kept of it is forgotten, and so that
- * the same form sent again is known, the session keeps the version it made.
+ * the same form sent again is known, the session keeps the version it made,
+ * unless another save has changed the text by now.
  */
 function bms_editor_note_saved(int $postId = 0): void
 {
@@ -80,7 +82,8 @@ function bms_editor_note_saved(int $postId = 0): void
     $stored = $postId > 0 && preg_match('/^[0-9a-f]{16}$/', $key) === 1
         ? bms_find_database_content_by_id($postId, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published'])
         : null;
-    if ($stored !== null) {
+    $text = static fn(string $body): string => trim(str_replace(["\r\n", "\r"], "\n", $body));
+    if ($stored !== null && $text((string)$stored['body']) === $text(bms_request_text($_POST, 'body_markdown'))) {
         $saves = is_array($_SESSION['bms_editor_saves'] ?? null) ? $_SESSION['bms_editor_saves'] : [];
         unset($saves[$key]);
         $_SESSION['bms_editor_saves'] = array_slice($saves + [$key => bms_editor_content_hash($stored)], -20, null, true);

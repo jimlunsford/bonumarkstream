@@ -134,6 +134,10 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await read(), '- oP1Qne\n- two\n\nfour', 'and after Ctrl+Y it is after what was pasted');
     await fill('one\n\ntwo'); await select('p', -1); await key('Enter'); await paste('aa\n\nbb'); await key('Control+Z', 2); await key('Control+Y', 2);
     same(await read(), 'one\n\naa\n\nbb\n\ntwo', 'A new line and a paste, both undone and redone, are both there');
+    await fill('one\n\nsee [the link](/a)'); await select('p', -1); await page.keyboard.type('X'); await select('a', 3); await paste('- a\n- b'); await key('Control+Z');
+    same(await read(), 'oneX\n\nsee [the link](/a)', 'A list pasted into a link is taken back too, and what was typed before stays');
+    await fill('one\n\ntwo'); await select('p[data-md-block="1"]', -1); await page.keyboard.type(' ab'); await key('Shift+ArrowLeft', 3); await key('Delete'); await key('Control+Z');
+    same(await read(), 'one\n\ntwo ab', 'What was typed and deleted comes back');
     await fill('one\n\ntwo'); await select('p[data-md-block="1"]', -1); await paste(' pasted'); await mode('markdown'); await mode('visual'); await page.locator('#visual-editor p').first().click(); await key('Control+Z', 2);
     same(await read(), 'one\n\ntwo pasted', 'Undo stops where Visual mode was opened, and puts nothing in twice');
     await fill('Intro.'); await select('p', -1);

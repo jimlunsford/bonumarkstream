@@ -2559,19 +2559,35 @@
     });
   }
 
-  // What undo and redo can do in each pane since its elements were last put
-  // in all at once: the changes editPane() made (made), a step for each undo
+  // What undo and redo know of each pane since its elements were last put in
+  // all at once: the changes editPane() made (made), a step for each undo
   // that a redo can take back, the last one at the end (undone): the change
-  // it undid, or null where that was the browser's own; and the pane as it
-  // was put in (start). Each change has the two paragraphs it was made
-  // between, with the elements that stood after each of them, and the
-  // selection before it and the caret after it.
+  // it undid, or null where that was the browser's own; and the elements and
+  // texts that were in the pane before (gone). Each change has the two
+  // paragraphs it was made between, with the elements that stood after each
+  // of them, and the selection before it and the caret after it.
   const paneChanges = new WeakMap();
 
-  // Undo stops at the pane as it is now: the browser's steps before it are
-  // of elements that are gone.
+  // The pane has new elements. The browser still has its steps of the ones
+  // before, and an undo can put those back beside the new ones.
   function startPaneHistory(visual) {
-    paneChanges.set(visual, { made: [], undone: [], start: visual.innerHTML });
+    const before = paneChanges.get(visual);
+    const gone = before ? before.gone : new WeakSet();
+    if (before) { before.seen.forEach(function (node) { gone.add(node); }); }
+    paneChanges.set(visual, { made: [], undone: [], seen: new Set(), gone: gone });
+    seePaneNodes(visual);
+  }
+
+  function paneNodes(visual) {
+    const walker = document.createTreeWalker(visual, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) { nodes.push(walker.currentNode); }
+    return nodes;
+  }
+
+  function seePaneNodes(visual) {
+    const changes = paneChanges.get(visual);
+    if (changes) { paneNodes(visual).forEach(function (node) { changes.seen.add(node); }); }
   }
 
   // Selects from one place to another, each a node and an offset, where both
@@ -2602,8 +2618,8 @@
   // made for it, and those with it, so that nothing of the block before or
   // after is taken in. An undo brings them back with the rest, and
   // tidyPaneHistory() takes them out. Where the pane does not come out as
-  // the copy, the copy is put in without the browser's command, and undo
-  // does not know of it.
+  // the copy, the copy is put in without the browser's command, with an undo
+  // of its own (replacePane()).
   function editPane(root, visual, change) {
     const selected = rangeInside(visual);
     const selectedFrom = [selected.startContainer, selected.startOffset];
@@ -2650,7 +2666,9 @@
       })
     };
     visual.focus({ preventScroll: true });
+    if (!paneChanges.has(visual)) { startPaneHistory(visual); }
     placePaneEdges(visual, made);
+    seePaneNodes(visual);
     const selection = window.getSelection();
     const whole = document.createRange();
     whole.setStart(made.edges[0].text, 0);
@@ -2659,12 +2677,11 @@
     selection.addRange(whole);
     const done = html === '' ? document.execCommand('delete') : document.execCommand('insertHTML', false, html);
     if (done && !paneChangeIsBack(made) && paneMarkdown(root, visual) === expected) {
-      if (!paneChanges.has(visual)) { startPaneHistory(visual); }
       paneChanges.get(visual).made.push(made);
     } else {
       if (done) { document.execCommand('undo'); }
-      visual.replaceChildren.apply(visual, Array.from(copy.childNodes));
-      startPaneHistory(visual);
+      made.edges.forEach(function (edge) { edge.element.remove(); });
+      replacePane(visual, Array.from(copy.childNodes), made);
     }
 
     const shown = blocksOf(visual)[caretBlock] || visual;
@@ -2675,6 +2692,32 @@
     window.scrollTo(scrolled[1], scrolled[2]);
     if (caretNode !== visual) { (caretNode.nodeType === Node.TEXT_NODE ? caretNode.parentNode : caretNode).scrollIntoView({ block: 'nearest' }); }
     visual.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  // Puts nodes in the pane in place of all it holds, for change. The elements
+  // that go are kept for undoReplacedPane(): with them back, the browser's
+  // own steps before go on from there.
+  function replacePane(visual, nodes, change) {
+    const changes = paneChanges.get(visual);
+    changes.replaced = { was: Array.from(visual.childNodes), from: change.from, to: change.to, before: changes.replaced || null };
+    paneNodes(visual).forEach(function (node) { changes.gone.add(node); });
+    visual.replaceChildren.apply(visual, nodes);
+    changes.replaced.html = visual.innerHTML;
+  }
+
+  // Takes back a change replacePane() put in, while the pane is as it left
+  // it. Says whether it did.
+  function undoReplacedPane(visual) {
+    const changes = paneChanges.get(visual);
+    const last = changes ? changes.replaced : null;
+    if (!last || visual.innerHTML !== last.html) { return false; }
+    paneNodes(visual).forEach(function (node) { changes.gone.add(node); });
+    visual.replaceChildren.apply(visual, last.was);
+    paneNodes(visual).forEach(function (node) { changes.gone.delete(node); });
+    changes.replaced = last.before;
+    selectInPane(visual, last.from, last.to);
+    visual.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
   }
 
   // The last offset a range can have in node.
@@ -2692,19 +2735,24 @@
   // between, which go again, and selects what the change replaced with them:
   // the selection goes back to what it was before the change. A redo of the
   // change needs the paragraphs where they were, and puts the caret where the
-  // change did. An undo or a redo past the pane as it was put in does
-  // nothing.
+  // change did. What an undo or a redo brings back from before the pane was
+  // put in goes again, so past that they do nothing.
   function tidyPaneHistory(visual, event) {
     const changes = paneChanges.get(visual);
     if (!changes) { return; }
     const last = changes.undone[changes.undone.length - 1];
     if (event.type === 'beforeinput') {
-      if ((event.inputType === 'historyUndo' && visual.innerHTML === changes.start) || (event.inputType === 'historyRedo' && !changes.undone.length)) {
-        event.preventDefault();
-      } else if (event.inputType === 'historyRedo' && last && last.edges.every(function (edge) { return edge.next === null || edge.next.parentNode === visual; })) {
+      const selected = rangeInside(visual);
+      changes.selected = [[selected.startContainer, selected.startOffset], [selected.endContainer, selected.endOffset]];
+      if (event.inputType === 'historyRedo' && last && last.edges.every(function (edge) { return edge.next === null || edge.next.parentNode === visual; })) {
         placePaneEdges(visual, last);
       }
       return;
+    }
+    if (/^history/.test(event.inputType || '')) {
+      const old = paneNodes(visual).filter(function (node) { return changes.gone.has(node); });
+      old.forEach(function (node) { node.remove(); });
+      if (old.length && changes.selected) { selectInPane(visual, changes.selected[0], changes.selected[1]); }
     }
     if (event.inputType === 'historyUndo') {
       const back = changes.made.filter(paneChangeIsBack)[0] || null;
@@ -2722,6 +2770,7 @@
     } else {
       changes.undone = [];
     }
+    seePaneNodes(visual);
   }
 
   // HTML in place of what range holds, with the caret after it. What takes
@@ -3601,6 +3650,9 @@
       if (selectionInside(visual)) { paneCarets.set(visual, window.getSelection().getRangeAt(0).cloneRange()); }
     });
     textarea.addEventListener('focus', function () { fieldsWithCaret.add(textarea); });
+    visual.addEventListener('keydown', function (event) {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && String(event.key).toLowerCase() === 'z' && undoReplacedPane(visual)) { event.preventDefault(); }
+    });
     visual.addEventListener('beforeinput', function (event) { tidyPaneHistory(visual, event); });
     visual.addEventListener('input', function (event) {
       tidyPaneHistory(visual, event);

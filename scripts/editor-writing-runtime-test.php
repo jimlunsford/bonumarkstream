@@ -127,6 +127,11 @@ bts_section('The same form sent twice', static function () use ($site, &$owner, 
         $send($url($id), ['body_markdown' => 'Pressed once.'] + $open);
         $again = $send($url($id), ['body_markdown' => 'Pressed twice.'] + $open);
         bts_check($body($id) === 'Pressed twice.' && !str_contains($again['html'], 'data-editor-changed'), $noun . ': a second press is no change from elsewhere');
+        $send($url($id), ['body_markdown' => 'Pressed once more.', 'stream_submit_action' => 'publish'] + $open);
+        bts_check($body($id) === 'Pressed once more.' && (string)$row($id)['status'] === 'published', $noun . ': another button of the same form does what it says');
+        $send($noun === 'Page' ? '/admin/page-unpublish.php' : '/admin/unpublish.php', ['csrf_token' => $open['csrf_token'], 'post_id' => (string)$id]);
+        $open = $form($url($id));
+        $send($url($id), ['body_markdown' => 'Pressed once.'] + $open);
         $send($url($id), ['body_markdown' => 'From elsewhere.'] + $form($url($id)));
         $again = $send($url($id), ['body_markdown' => 'Pressed a third time.'] + $open);
         bts_check($body($id) === 'From elsewhere.' && str_contains($again['html'], 'data-editor-changed'), $noun . ': one after another editor\'s save is stopped');
