@@ -91,7 +91,7 @@ function bms_answer_profile_form(): ?array
         if ($e instanceof BmsProfilePhotosFull) {
             [$form, $left] = bms_profile_form_with_stored_photos($form);
             $notice .= $left !== '' ? ' The text of the photo it has no room for: ' . $left . '.' : '';
-            unset($_SESSION['bms_profile_kept']);
+            bms_profile_forget_kept_form((int)(bms_current_user()['id'] ?? 0));
         } elseif ($e instanceof BmsProfileChangedElsewhere) {
             $notice .= bms_profile_form_sent_files($form) ? ' A picture has to be chosen again.' : '';
             $form = $e->form();
@@ -100,7 +100,7 @@ function bms_answer_profile_form(): ?array
         }
         return ['notice' => $notice, 'type' => 'error', 'form' => $form];
     }
-    unset($_SESSION['bms_profile_kept']);
+    bms_profile_forget_kept_form((int)(bms_current_user()['id'] ?? 0));
     $_SESSION['bms_account_notice'] = ['message' => implode(' ', ['Profile saved.', ...$leftOut]), 'type' => $leftOut === [] ? 'success' : 'warning'];
     bms_redirect(bms_url_path('account.php?section=profile'));
 }

@@ -442,7 +442,6 @@ function bms_profile_form_to_show(array $user, array $identity, ?array $form = n
             'photos' => bms_profile_safe_photos($identity['profile_photos'], $userId),
             'photo_removals' => [],
         ]), $user, $identity);
-        $form['account'] = bms_profile_form_account_token($userId);
     } else {
         // A photo marked for removal is no row any more: the form names it
         // again beside the rows.
@@ -460,6 +459,7 @@ function bms_profile_form_to_show(array $user, array $identity, ?array $form = n
         }
         $form['photos'] = $rows;
     }
+    $form['account'] = bms_profile_form_account_token($userId);
     $form['max_bytes'] = ['avatar' => bms_profile_image_max_bytes('avatar'), 'cover' => bms_profile_image_max_bytes('cover'), 'photo' => bms_profile_image_max_bytes('photo'), 'form' => max(0, (int)bms_php_ini_bytes((string)ini_get('post_max_size')))];
     $form['link_rows'] = bms_profile_link_form_rows($form['links']);
     $form['featured_rows'] = bms_profile_featured_form_rows($form['featured_items']);
@@ -575,6 +575,14 @@ function bms_profile_form_after_sign_in_ended(array $form): array
         }
     }
     return ['notice' => 'You are signed out, so your Profile was not saved. Your browser\'s Back button may still have what you typed. Sign in again before you save it.', 'type' => 'error', 'form' => null];
+}
+
+/** Forget what bms_profile_kept_form() gives the account $userId, once it is saved. Another account's stays. */
+function bms_profile_forget_kept_form(int $userId): void
+{
+    if (bms_profile_kept_form($userId) !== null) {
+        unset($_SESSION['bms_profile_kept']);
+    }
 }
 
 /** What the account $userId typed in Edit Profile before its sign-in ended, which this session keeps until it is saved, or null. */
