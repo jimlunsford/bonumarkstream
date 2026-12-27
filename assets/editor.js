@@ -197,6 +197,12 @@
   const MD_HEADING_START = new RegExp('^#{1,6}' + MD_SPACE);
   const MD_RULE = new RegExp('^' + MD_SPACE + '*[-*_]{3,}' + MD_SPACE + '*$');
   const MD_QUOTE = new RegExp('^>' + MD_SPACE + '?([^\\n]*)$');
+  // Quotes nest this many levels, and the tables of a text are given this
+  // many empty cells (BMS_MARKDOWN_QUOTE_LEVELS and BMS_MARKDOWN_ADDED_CELLS
+  // in the renderer). Where a level is read, at says how many quotes it is
+  // in (level) and counts the empty cells given so far (cells).
+  const MD_QUOTE_LEVELS = 32;
+  const MD_ADDED_CELLS = 5000;
   const MD_LIST_ITEM = new RegExp('^(' + MD_SPACE + '*)([-*+]|(\\d+)\\.)(' + MD_SPACE + '+)([^\\n]+)$');
   const MD_UL_START = new RegExp('^' + MD_SPACE + '*[-*+]' + MD_SPACE);
   const MD_OL_START = new RegExp('^' + MD_SPACE + '*\\d+\\.' + MD_SPACE);
@@ -398,18 +404,18 @@
       maps.push(map);
       return value;
     });
-    return mdCodeLineRanges(read).map(function (range) {
+    return mdCodeLineRanges(read, { level: 0, cells: 0 }).map(function (range) {
       return [range[0], maps[range[0]][range[1]], maps[range[0]][range[2]]];
     }).filter(function (range) { return range[2] > range[1]; });
   }
 
   // bms_markdown_code_line_ranges(), with the blocks of mdParseBlocks().
-  function mdCodeLineRanges(lines) {
+  function mdCodeLineRanges(lines, at) {
     const ranges = [];
     function spans(pieces) {
       mdSpanRanges(pieces).forEach(function (range) { ranges.push(range); });
     }
-    mdParseBlocks(lines).forEach(function (block) {
+    mdParseBlocks(lines, at).forEach(function (block) {
       if (block.kind === 'code') {
         for (let i = block.start + 1; i < (block.closed ? block.end - 1 : block.end); i += 1) {
           ranges.push([i, 0, lines[i].length]);
@@ -436,7 +442,7 @@
           inner.push(quoted);
           offsets.push(lines[i].length - quoted.length);
         }
-        mdCodeLineRanges(inner).forEach(function (range) {
+        mdCodeLineRanges(inner, { level: at.level + 1, cells: block.cells }).forEach(function (range) {
           ranges.push([block.start + range[0], offsets[range[0]] + range[1], offsets[range[0]] + range[2]]);
         });
       }
@@ -504,8 +510,29 @@
     return mdTrim(line).replace(/^\|+|\|+$/g, '').split('|').map(mdTrim);
   }
 
-  function mdBreaksParagraph(lines, i, next) {
-    return MD_HEADING_START.test(next) || mdTrim(next).indexOf('```') === 0 || next.charAt(0) === '>' ||
+  // bms_table_end()
+  function mdTableEnd(lines, i) {
+    i += 2;
+    while (i < lines.length && mdTrim(lines[i]) !== '' && lines[i].indexOf('|') !== -1) {
+      i += 1;
+    }
+    return i;
+  }
+
+  // bms_table_fits()
+  function mdTableFits(lines, start, end, at) {
+    const columns = mdSplitRow(lines[start]).length;
+    let added = 0;
+    for (let i = start + 2; i < end; i += 1) {
+      added += Math.max(0, columns - mdSplitRow(lines[i]).length);
+    }
+    if (at.cells + added > MD_ADDED_CELLS) { return false; }
+    at.cells += added;
+    return true;
+  }
+
+  function mdBreaksParagraph(lines, i, next, level) {
+    return MD_HEADING_START.test(next) || mdTrim(next).indexOf('```') === 0 || (next.charAt(0) === '>' && (level || 0) < MD_QUOTE_LEVELS) ||
       MD_UL_START.test(next) || MD_OL_START.test(next) || mdIsTableStart(lines, i);
   }
 
@@ -571,8 +598,9 @@
   }
 
   // The blocks of bms_markdown_to_html(), as line ranges: start is the first
-  // line of a block, end the line after its last.
-  function mdParseBlocks(lines) {
+  // line of a block, end the line after its last. A quote has the empty
+  // cells given to the tables before it (cells).
+  function mdParseBlocks(lines, at) {
     const blocks = [];
     const count = lines.length;
     let i = 0;
@@ -605,18 +633,22 @@
         continue;
       }
       if (mdIsTableStart(lines, i)) {
-        i += 2;
-        while (i < count && mdTrim(lines[i]) !== '' && lines[i].indexOf('|') !== -1) {
-          i += 1;
-        }
-        blocks.push({ kind: 'table', start: start, end: i });
+        i = mdTableEnd(lines, i);
+        blocks.push({ kind: mdTableFits(lines, start, i, at) ? 'table' : 'paragraph', start: start, end: i });
         continue;
       }
-      if (MD_QUOTE.test(line)) {
+      if (at.level < MD_QUOTE_LEVELS && MD_QUOTE.test(line)) {
         while (i < count && MD_QUOTE.test(mdRtrim(lines[i]))) {
           i += 1;
         }
-        blocks.push({ kind: 'quote', start: start, end: i });
+        blocks.push({ kind: 'quote', start: start, end: i, cells: at.cells });
+        const quoted = lines.slice(start, i).map(function (quotedLine) { return mdRtrim(quotedLine).match(MD_QUOTE)[1]; });
+        // Its tables count before those after it.
+        if (quoted.some(function (quotedLine) { return quotedLine.indexOf('|') !== -1; })) {
+          const inside = { level: at.level + 1, cells: at.cells };
+          mdParseBlocks(quoted, inside);
+          at.cells = inside.cells;
+        }
         continue;
       }
       if (mdListItem(line)) {
@@ -628,7 +660,7 @@
       i += 1;
       while (i < count) {
         const next = mdRtrim(lines[i]);
-        if (mdTrim(next) === '' || mdBreaksParagraph(lines, i, next)) {
+        if (mdTrim(next) === '' || mdBreaksParagraph(lines, i, next, at.level)) {
           break;
         }
         i += 1;
@@ -663,8 +695,9 @@
   // each line as written in the body, which a line break is read from;
   // content the same line at this level, with its spacing normalized and,
   // in a quote (quoted), its > marker removed.
-  function mdBuildLevel(raw, content, quoted) {
-    const level = { raw: raw, content: content, blocks: mdParseBlocks(content), quoted: quoted === true };
+  function mdBuildLevel(raw, content, quoted, at) {
+    at = at || { level: 0, cells: 0 };
+    const level = { raw: raw, content: content, at: { level: at.level, cells: at.cells }, blocks: mdParseBlocks(content, at), quoted: quoted === true };
     level.parsed = level.blocks.slice();
     level.blocks.forEach(function (block) {
       const line = mdRtrim(content[block.start]);
@@ -695,7 +728,7 @@
         for (let i = block.start; i < block.end; i += 1) {
           inner.push(content[i].match(MD_QUOTE)[1]);
         }
-        block.inner = mdBuildLevel(raw.slice(block.start, block.end), inner, true);
+        block.inner = mdBuildLevel(raw.slice(block.start, block.end), inner, true, { level: level.at.level + 1, cells: block.cells });
       }
     });
     return level;
@@ -2160,7 +2193,7 @@
   function mdKeepsBlocks(level, assembled) {
     const parsed = mdParseBlocks(assembled.lines.map(function (line) {
       return mdNormalizeSpacing(line.content.replace(/\r$/, ''));
-    }));
+    }), { level: level.at.level, cells: level.at.cells });
     return assembled.placed.every(function (place) {
       const block = level.blocks[place.position];
       const shift = place.at - block.start;
