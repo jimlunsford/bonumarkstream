@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/profiles.php';
+require_once __DIR__ . '/throttle.php';
 
 /**
  * The file a Profile image's stored path names, once links are followed:
@@ -398,6 +399,19 @@ function bms_profile_portability_write_zip(string $path, array $payload, array $
     }
 }
 
+/** How many Profile exports an account can download in an hour. */
+const BMS_PROFILE_EXPORTS_AN_HOUR = 10;
+
+/**
+ * The signed-in account's Profile export: its ZIP open for reading
+ * ('file'), its size, and the name to download it by. The ZIP has no name
+ * on the server any more, so it goes with the request, however that ends.
+ * Where a file that is open can't lose its name, as on Windows, it is
+ * deleted when the request ends, which then goes on when the browser has
+ * gone. Each account has BMS_PROFILE_EXPORTS_AN_HOUR.
+ *
+ * @return array{file:resource,size:int,filename:string}
+ */
 function bms_create_current_user_profile_export_zip(): array
 {
     if (!class_exists('ZipArchive')) {
@@ -410,6 +424,28 @@ function bms_create_current_user_profile_export_zip(): array
         throw new RuntimeException('You must be signed in to export a Profile.');
     }
 
+    $place = 0;
+    try {
+        $take = bms_throttle_take('profile_export', [(string)$userId], BMS_PROFILE_EXPORTS_AN_HOUR, 3600);
+        if (!$take['allowed']) {
+            throw new RuntimeException('You have downloaded your Profile ' . BMS_PROFILE_EXPORTS_AN_HOUR . ' times in the last hour. Try again in about ' . bms_profile_wait_label($take['retry_after']) . '.');
+        }
+        $place = $take['id'];
+    } catch (BmsThrottleUnavailableException $e) {
+        // Before migration 0039 has run, an export isn't counted.
+    }
+    try {
+        return bms_open_profile_export_zip($user);
+    } catch (Throwable $e) {
+        // One that wasn't made doesn't count.
+        bms_throttle_release_quietly($place);
+        throw $e;
+    }
+}
+
+/** Make and open the ZIP of bms_create_current_user_profile_export_zip() for the account $user. */
+function bms_open_profile_export_zip(array $user): array
+{
     $identity = bms_profile_identity_to_use($user, 'it was not exported');
     $media = bms_profile_portability_export_media($user, $identity);
     $payload = bms_profile_portability_payload($user, $identity, $media);
@@ -424,18 +460,26 @@ function bms_create_current_user_profile_export_zip(): array
         $username = 'profile';
     }
     $filename = 'bonumark-profile-' . $username . '-' . date('Ymd-His') . '.zip';
-    $path = $tmpDir . '/' . $filename;
+    // Two made in the same second are two files.
+    $path = $tmpDir . '/' . substr($filename, 0, -4) . '-' . bin2hex(random_bytes(4)) . '.zip';
 
     bms_profile_portability_write_zip($path, $payload, $media);
 
-    if (!is_file($path) || filesize($path) < 1) {
+    $size = is_file($path) ? (int)filesize($path) : 0;
+    $file = $size > 0 ? @fopen($path, 'rb') : false;
+    if ($file === false) {
         @unlink($path);
         throw new RuntimeException('Profile export could not be completed.');
     }
+    if (!@unlink($path)) {
+        ignore_user_abort(true);
+        register_shutdown_function(static function () use ($file, $path): void {
+            if (is_resource($file)) {
+                fclose($file);
+            }
+            @unlink($path);
+        });
+    }
 
-    return [
-        'path' => $path,
-        'filename' => $filename,
-        'payload' => $payload,
-    ];
+    return ['file' => $file, 'size' => $size, 'filename' => $filename];
 }

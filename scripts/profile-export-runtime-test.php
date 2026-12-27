@@ -606,6 +606,41 @@ bts_section('A Profile export larger than the memory PHP may use', static functi
     $whole = $zip->open($path, ZipArchive::CHECKCONS) === true && hash('sha256', (string)$zip->getFromName('profile-media/avatar.png')) === hash('sha256', $bytes);
     bts_check($response['status'] === 200 && $whole && (int)bts_header($response, 'Content-Length') === strlen($response['body']), 'With 32 MB of memory for PHP, a Profile ZIP of ' . number_format(strlen($response['body']) / 1048576, 1) . ' MB downloads whole (HTTP ' . $response['status'] . ')');
     bts_check(profile_export_tmp($site) === ['profile-exports' => 'folder'], 'And leaves no file');
+
+    // A browser that goes after the first bytes (Work 85B).
+    $fields = bts_form_fields($page['body'], 'profile-portability-form');
+    foreach (range(1, 3) as $try) {
+        $socket = bts_send($site, '/profile-export.php', $cookies, $fields);
+        fread($socket, 20000);
+        fclose($socket);
+    }
+    // The server answers one request at a time: this one comes after them.
+    bts_request($site, '/account.php?section=profile', $cookies);
+    bts_check_same(profile_export_tmp($site), ['profile-exports' => 'folder'], 'Three downloads that broke off: what is left in _bonumark_stream/tmp/');
+    bts_site_stop($site);
+});
+
+bts_section('Ten Profile exports in an hour', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'accounts' => ['reader' => 'commenter']]);
+    $prefix = bts_site($site)['prefix'];
+    foreach (['owner', 'reader'] as $username) {
+        $cookies = bts_login($site, $username);
+        $fields = bts_form_fields(bts_request($site, '/account.php?section=profile', $cookies)['body'], 'profile-portability-form');
+        // One that can't be made is not counted.
+        $folder = bts_site($site)['root'] . '/_bonumark_stream/tmp/profile-exports';
+        is_dir($folder) && rmdir($folder);
+        file_put_contents($folder, 'x');
+        $answers = [bts_request($site, '/profile-export.php', $cookies, $fields)['status']];
+        unlink($folder);
+        foreach (range(1, 11) as $n) {
+            $answer = bts_request($site, '/profile-export.php', $cookies, $fields);
+            $answers[] = $answer['status'];
+        }
+        bts_check_same($answers, [302, ...array_fill(0, 10, 200), 302], 'One that failed, and eleven of ' . $username . '\'s: the answers');
+        bts_check_same(profile_export_notice(profile_export_follow($site, $cookies, $answer)['body']), 'error: You have downloaded your Profile 10 times in the last hour. Try again in about 60 minutes.', 'What the Profile page says of the last');
+    }
+    bts_pdo()->exec("UPDATE `{$prefix}throttle_hits` SET hit_at = hit_at - INTERVAL 1 HOUR");
+    bts_check_same(bts_request($site, '/profile-export.php', $cookies, $fields)['status'], 200, 'An hour later: the answer');
     bts_site_stop($site);
 });
 
@@ -614,10 +649,13 @@ bts_section('A Profile export whose ZIP cannot be written', static function () u
     $cookies = bts_login($site);
     $folder = bts_site($site)['root'] . '/_bonumark_stream/tmp/profile-exports';
     mkdir($folder, 0755, true);
-    // A folder in the place of every name the ZIP can get in the next minute.
+    // A folder in the place of every name the ZIP can get in the next minute,
+    // on this site, whose ZIPs all end alike (Work 85B gave each its own end).
+    $file = bts_site($site)['root'] . '/_bonumark_stream/app/profile-portability.php';
+    file_put_contents($file, str_replace("bin2hex(random_bytes(4)) . '.zip'", "'taken.zip'", (string)file_get_contents($file), $replaced));
     $taken = [];
     for ($second = -5; $second <= 60; $second++) {
-        $taken[] = $folder . '/bonumark-profile-owner-' . gmdate('Ymd-His', time() + $second) . '.zip';
+        $taken[] = $folder . '/bonumark-profile-owner-' . gmdate('Ymd-His', time() + $second) . ($replaced === 1 ? '-taken' : '') . '.zip';
         mkdir(end($taken), 0755);
     }
     $before = profile_export_tmp($site);

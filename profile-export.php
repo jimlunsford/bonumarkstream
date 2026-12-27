@@ -27,17 +27,15 @@ bms_answer_public_route('profile_export', static function (): void {
         ];
         bms_redirect(bms_url_path('account.php?section=profile'));
     }
-    $path = (string)($export['path'] ?? '');
-    $filename = (string)($export['filename'] ?? 'bonumark-profile.zip');
-
-    // The finished ZIP goes out as it is read, not held back in memory.
+    // The finished ZIP goes out as it is read, not held back in memory. Its
+    // name is gone by then, so a download that breaks off leaves no file.
     if (bms_finish_public_route()) {
         header('Content-Type: application/zip');
-        header('Content-Disposition: attachment; filename="' . str_replace('"', '', $filename) . '"');
-        header('Content-Length: ' . (string)filesize($path));
+        header('Content-Disposition: attachment; filename="' . str_replace('"', '', $export['filename']) . '"');
+        header('Content-Length: ' . $export['size']);
         header('Cache-Control: no-store, private');
         header('X-Content-Type-Options: nosniff');
-        readfile($path);
+        fpassthru($export['file']);
     }
-    @unlink($path);
+    fclose($export['file']);
 });

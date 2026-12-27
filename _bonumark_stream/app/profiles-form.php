@@ -525,6 +525,13 @@ function bms_answer_profile_form(): ?array
     bms_redirect(bms_url_path('account.php?section=profile'));
 }
 
+/** $seconds as a wait to name in a notice: "5 minutes". */
+function bms_profile_wait_label(int $seconds): string
+{
+    $minutes = max(1, (int)ceil($seconds / 60));
+    return $minutes . ($minutes === 1 ? ' minute' : ' minutes');
+}
+
 /** Whether this request's form was larger than PHP's post_max_size, so that PHP dropped it whole. */
 function bms_profile_form_was_too_large(): bool
 {
