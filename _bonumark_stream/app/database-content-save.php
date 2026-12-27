@@ -604,7 +604,9 @@ function bms_import_markdown_last_run(): int
     }
     $statement = bms_db()->prepare('SELECT UNIX_TIMESTAMP(updated_at) FROM ' . bms_table('settings') . ' WHERE setting_key = ?');
     $statement->execute(['database_first_import_complete']);
-    return max(0, (int)$statement->fetchColumn());
+    $ended = (int)$statement->fetchColumn();
+    // Written at that import's end: a file of the same second was there.
+    return $ended > 0 ? $ended + 1 : 0;
 }
 
 /**

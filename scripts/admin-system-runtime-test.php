@@ -474,7 +474,7 @@ bts_expect($countPosts()===$before+2 && str_contains($html,'2 of 52 prepared ite
 $confirm($html,['range_start'=>'3','batch_size'=>'0']);bts_expect($countPosts()===$before+52 && !str_contains($get('import')['body'],'name="preview_token"'),'Final batch commits remainder and clears preview');
 foreach(['remote','skip','import'] as $policy){$response=$stage('media.json',json_encode([['slug'=>'policy-'.$policy,'body'=>'Synthetic ![test](http://127.0.0.1:1/private.png)']]));$confirm($response['body'],['media_policy'=>$policy]);$body=(string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE slug='policy-$policy'")->fetchColumn();
     bts_expect($policy==='skip'?!str_contains($body,'private.png'):str_contains($body,'private.png'),'Media policy '.$policy.' preserves existing behavior');
-    if($policy==='import'){bts_expect(str_contains($get('content')['body'],'Some media could not be imported'),'Partial media failure is reported after content import');}
+    if($policy==='import'){bts_expect(str_contains($get('content')['body'],'media file(s) could not be imported'),'Partial media failure is reported after content import');}
 }
 // Direct private-folder import has no fabricated preview.
 $folderScreen=bms_system_test_screen($get('import-markdown')['body']);

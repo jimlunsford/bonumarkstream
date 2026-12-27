@@ -698,10 +698,10 @@ bms_admin_header('Import', [
         <?php foreach (['failed' => 'not imported', 'renamed' => 'got another address', 'skipped' => 'skipped', 'media' => 'media not copied', 'empty' => 'nothing to show'] as $name => $label): ?>
           <?php if ($results[$name] > 0): ?><a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(1, $name), ENT_QUOTES, 'UTF-8') ?>"<?= $filter === $name ? ' aria-current="true"' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?> (<?= (int)$results[$name] ?>)</a><?php endif; ?>
         <?php endforeach; ?>
-        Clear Preview when you are done.</p>
+        Select Clear Preview when you are done.</p>
     <?php endif; ?>
 
-    <p class="meta">Displaying <?= count($displayItems) ?> of <?= $filter === '' ? $totalItems . ' staged item(s)' : $itemsPage['total'] . ' ' . bms_import_preview_filters()[$filter]['label'] ?><?= $displayItems !== [] && ($itemsPage['pages'] > 1 || $filter !== '') ? ': item ' . $pageFirst . ($pageLast !== $pageFirst ? ' to ' . $pageLast : '') : '' ?>.<?php if ($filter !== ''): ?> <a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(), ENT_QUOTES, 'UTF-8') ?>">Show all items</a><?php endif; ?> <a class="system-text-link" href="#import-confirm">Go to import options</a></p>
+    <p class="meta">Displaying <?= count($displayItems) ?> of <?= $filter === '' ? $totalItems . ' staged item(s)' : $itemsPage['total'] . ' ' . bms_import_preview_filters()[$filter]['label'] ?><?= $displayItems !== [] && ($itemsPage['pages'] > 1 || $filter !== '') ? ': item ' . $pageFirst . ($pageLast !== $pageFirst ? ' to ' . $pageLast : '') : '' ?>.<?php if ($filter !== ''): ?> <a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(), ENT_QUOTES, 'UTF-8') ?>">Show all items</a><?php endif; ?><?php if (!$finished): ?> <a class="system-text-link" href="#import-confirm">Go to import options</a><?php endif; ?></p>
     <div class="import-preview-list">
       <?php foreach ($displayItems as $entry): ?>
         <?php
