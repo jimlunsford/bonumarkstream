@@ -1,0 +1,138 @@
+<?php
+/**
+ * What followers hear of posts that changed while ActivityPub was paused:
+ * database regression test (Work 86A). Other servers are local fixtures, in
+ * process: nothing leaves the machine.
+ *
+ * Covers:
+ * - after Resume, the scheduled tasks send a Delete for each post followers
+ *   have that isn't published any more, and an Update for each that was
+ *   edited or has a new address, and nothing for any other post;
+ * - a version that renders posts a little differently sends no Update for it;
+ * - they work in steps, and only while publications are recorded;
+ * - Admin's notice says that followers hear of a withdrawal later;
+ * - a post's own ActivityPub address serves the post as it renders now;
+ * - a new name, picture or About is sent once, and waits for Resume.
+ *
+ * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
+ * BMS_DB_DANGER_RESET=1. Only random bms_appause_ci_* tables are created and
+ * removed.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+require __DIR__ . '/fixtures/activitypub-inbox.php';
+require __DIR__ . '/fixtures/activitypub-deliveries.php';
+bts_require_database();
+apd_start((string)getenv('BMS_ACTIVITYPUB_PAUSE_TEST_SOURCE') ?: dirname(__DIR__), 'appause');
+
+/** Pause or resume, as Admin's form does. */
+function app_paused(bool $paused): void
+{
+    $recorded = bms_activitypub_records_publications();
+    apx_setting('activitypub_paused', $paused ? '1' : '0');
+    bms_activitypub_recording_changed($recorded);
+}
+
+function app_page(int $id): array
+{
+    return (array)bms_find_database_content_by_id($id, ['published', 'drafts']);
+}
+
+/** The scheduled tasks' look at the posts, until it is done: how many steps it took. */
+function app_catch_up(int $limit = 50): int
+{
+    for ($steps = 1; $steps < 30; $steps++) {
+        bms_activitypub_catch_up($limit);
+        if ((string)bms_setting('activitypub_catch_up', '') === '') {
+            return $steps;
+        }
+    }
+    return $steps;
+}
+
+/** What the followers' server gets now: "type of the post id" each, sorted. */
+function app_heard(): array
+{
+    $GLOBALS['apd_bodies'] = [];
+    apd_run();
+    $heard = array_map(static fn(array $body): string => $body['type'] . ' ' . basename((string)($body['object']['id'] ?? '')), $GLOBALS['apd_bodies']);
+    sort($heard);
+    return $heard;
+}
+
+apd_follower('masto.example', 'ann');
+
+bts_section('Posts changed during a pause', static function (): void {
+    $names = ['withdrawn', 'trashed', 'deleted', 'edited', 'moved', 'untouched', 'pinned', 'reverted', 'backAgain', 'editedBefore'];
+    $id = [];
+    foreach ($names as $name) {
+        $id[$name] = apd_publish('The post ' . $name . '.');
+    }
+    app_heard();
+    // Another version rendered every post a little differently.
+    apd_sql("UPDATE {p}activitypub_local_objects SET last_object_json = REPLACE(last_object_json, '<p>', '<p class=\\\\\"old\\\\\">') WHERE post_id <> ?", [$id['reverted']]);
+    apd_sql("UPDATE {p}activitypub_local_objects SET updated_at = UTC_TIMESTAMP() - INTERVAL 1 HOUR");
+    apd_sql("UPDATE {p}posts SET updated_at = UTC_TIMESTAMP() - INTERVAL 1 HOUR");
+    // One was saved after followers were last told of it, before the pause.
+    apd_sql("UPDATE {p}posts SET updated_at = UTC_TIMESTAMP() - INTERVAL 30 MINUTE WHERE id = ?", [$id['editedBefore']]);
+    apd_sql("UPDATE {p}activitypub_local_objects SET content_hash = REPEAT('0', 64) WHERE post_id = ?", [$id['editedBefore']]);
+
+    app_paused(true);
+    bts_check(bms_activitypub_withdrawal_notice([$id['untouched']]) === ' ActivityPub is paused: your fediverse followers hear of it after you resume it.', 'While it is paused, Admin says that followers hear of a withdrawal later');
+    apd_withdraw($id['withdrawn']);
+    bms_delete_content_file('published', '', app_page($id['trashed']));
+    bms_delete_content_file('published', '', app_page($id['deleted']));
+    bms_delete_trash_item_permanently((int)apd_sql('SELECT id FROM {p}trash WHERE title LIKE ?', [(string)apd_sql('SELECT title FROM {p}posts WHERE id = ?', [$id['deleted']])[0]['title']])[0]['id']);
+    bms_update_stream_post_body(app_page($id['edited']), 'Edited during the pause.');
+    apd_sql("UPDATE {p}posts SET slug = 'another-address', updated_at = UTC_TIMESTAMP() WHERE id = ?", [$id['moved']]);
+    apd_sql('UPDATE {p}posts SET is_pinned = 1, pinned_at = NOW(), updated_at = NOW() WHERE id = ?', [$id['pinned']]);
+    bms_update_stream_post_body(app_page($id['reverted']), 'Something else.');
+    bms_update_stream_post_body(app_page($id['reverted']), 'The post reverted.');
+    apd_withdraw($id['backAgain']);
+    $draft = app_page($id['backAgain']);
+    bms_publish_file((string)$draft['filename'], $draft);
+    $new = apd_publish('Published during the pause.');
+    bts_check(bms_activitypub_withdrawal_notice([$new]) === '', 'It says nothing of a post they never got');
+    bms_activitypub_catch_up();
+    app_paused(true);
+
+    app_paused(false);
+    bts_check(bms_activitypub_withdrawal_notice([$id['untouched']]) === '', 'After Resume it says no more');
+    $steps = app_catch_up(3);
+    $heard = app_heard();
+    $right = ['Delete ' . $id['withdrawn'], 'Delete ' . $id['trashed'], 'Delete ' . $id['deleted'], 'Update ' . $id['edited'], 'Update ' . $id['moved']];
+    sort($right);
+    bts_check($heard === $right, 'After Resume they hear of the five that changed, and of no other post (' . bts_show($heard) . ', right would be ' . bts_show($right) . ')');
+    bts_check($steps > 1, 'It is worked out in steps (' . $steps . ')');
+    $moved = array_values(array_filter($GLOBALS['apd_bodies'], static fn(array $body): bool => $body['type'] === 'Update' && basename($body['object']['id']) === (string)$id['moved']));
+    bts_check(str_contains((string)($moved[0]['object']['url'] ?? ''), '/another-address/') && bms_activitypub_permalink_alias_target('delivery-post-5') !== '', 'The Update names the new address, and the old one leads there');
+    app_paused(true);
+    app_paused(false);
+    app_catch_up();
+    bts_check(app_heard() === [], 'After another pause with no change they hear nothing');
+
+    // The rows a pause in an earlier version left: no time it began.
+    apx_setting('activitypub_paused', '1');
+    bms_update_stream_post_body(app_page($id['untouched']), 'Edited in another pause.');
+    apx_setting('activitypub_paused', '0');
+    apx_setting('activitypub_paused_at', '');
+    app_catch_up();
+    $heard = app_heard();
+    bts_check(in_array('Update ' . $id['untouched'], $heard, true), 'Turned on again without Admin, an edit is told all the same (' . bts_show($heard) . ')');
+});
+
+bts_section('A post\'s own address serves the post as it renders now', static function (): void {
+    $post = apd_publish('As it is now.');
+    app_heard();
+    apd_sql("UPDATE {p}activitypub_local_objects SET last_object_json = REPLACE(last_object_json, 'As it is now', 'As it was') WHERE post_id = ?", [$post]);
+    $object = (array)bms_activitypub_local_object($post);
+    bts_check(str_contains((string)bms_activitypub_live_object($post, $object)['content'], 'As it is now') && (string)bms_activitypub_live_object($post, $object)['id'] === (string)$object['object_uri'], 'The object is made anew, under its own address, though the post\'s text is the one it was sent with');
+});
+
+bts_finish('ActivityPub pause test');

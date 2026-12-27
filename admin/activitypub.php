@@ -30,6 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif (bms_activitypub_enabled() && bms_activitypub_has_federation_history()) {
                 throw new RuntimeException('An established federation identity cannot be disabled as though it were unused. Pause federation instead, or use deliberate permanent deactivation.');
             }
+            $recorded = bms_activitypub_records_publications();
             bms_set_setting('activitypub_follow_policy', $policy);
             bms_set_setting('activitypub_enabled', $enabled ? '1' : '0');
             bms_set_setting('activitypub_paused', $enabled && $paused ? '1' : '0');
@@ -37,6 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($enabled) {
                 bms_set_setting('activitypub_deactivated', '0');
             }
+            bms_activitypub_recording_changed($recorded);
             bms_flash('ActivityPub settings saved.', 'success');
         } elseif ($action === 'permanent_deactivation') {
             $confirmation = trim((string)($_POST['permanent_deactivation_confirmation'] ?? ''));

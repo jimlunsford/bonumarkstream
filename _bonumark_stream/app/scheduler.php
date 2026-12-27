@@ -724,6 +724,16 @@ function bms_scheduled_task_handlers(): array
         );
         if (bms_activitypub_enabled() || bms_activitypub_actor_is_retired()) {
             bms_register_scheduled_task_handler(
+                'activitypub_catch_up',
+                static function (array $context): array {
+                    return bms_activitypub_catch_up();
+                },
+                [
+                    'label' => 'ActivityPub changes during a pause',
+                    'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
+                ]
+            );
+            bms_register_scheduled_task_handler(
                 'activitypub_receipts',
                 static function (array $context): array {
                     $removed = bms_activitypub_prune_inbox_receipts();

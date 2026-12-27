@@ -76,23 +76,16 @@ function bms_activitypub_generation_is_live(int $postId, int $generation): bool
 
 /**
  * The object a live publication generation serves, at its object address
- * and in each Create and Update stored for it: the post's current text. That
- * is the object the generation stored last, with its Create or its latest
- * Update, while it was made from the post's text as it is now. Once the
- * post's text has changed with no Update stored, as when it was edited while
- * ActivityPub was paused, it is the post as it renders now. So an edit
- * withdraws the text it replaced. Null when the post is not published.
+ * and in each Create and Update stored for it: the post as it renders now,
+ * with its text, its address and its pictures' descriptions. So a change
+ * withdraws what it replaced, also one that sent no Update, as while
+ * ActivityPub was paused. Null when the post is not published.
  */
 function bms_activitypub_live_object(int $postId, array $localObject): ?array
 {
     $post = bms_activitypub_find_published_stream_post($postId);
     if (!is_array($post)) {
         return null;
-    }
-    $stored = json_decode((string)($localObject['last_object_json'] ?? ''), true, bms_activitypub_json_max_depth());
-    $current = (string)(bms_publication_state($post)['content_hash'] ?? '');
-    if (is_array($stored) && !array_is_list($stored) && $current !== '' && hash_equals((string)($localObject['content_hash'] ?? ''), $current)) {
-        return $stored;
     }
     $objectUri = trim((string)($localObject['object_uri'] ?? ''));
     $publishedAt = trim((string)($localObject['published_at'] ?? ''));
@@ -607,7 +600,7 @@ function bms_activitypub_store_publication_transition(array $transition): bool
         $updateObject = $pdo->prepare('UPDATE ' . bms_table('activitypub_local_objects') . ' SET content_hash = :content_hash, last_object_json = :object_json, last_human_url = :human_url, transition_sequence = :sequence, published_at = CASE WHEN :published_activity_type = \'Create\' THEN :generation_published_at ELSE published_at END, updated_at = UTC_TIMESTAMP(), deleted_at = CASE WHEN :deleted_activity_type = \'Delete\' THEN UTC_TIMESTAMP() ELSE NULL END WHERE id = :id');
         $updateObject->execute([
             // Of the text the object was made from, which a later change can
-            // have written: bms_activitypub_live_object() goes by it.
+            // have written: bms_activitypub_catch_up() goes by it.
             'content_hash' => (string)($effectiveActivityType !== 'Delete' && is_array($page) ? bms_publication_state($page)['content_hash'] ?? '' : $transition['content_hash'] ?? ''),
             'object_json' => is_string($snapshotJson) ? $snapshotJson : null,
             'human_url' => $humanUrl !== '' ? $humanUrl : null,

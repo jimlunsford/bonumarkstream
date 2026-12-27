@@ -459,6 +459,9 @@ function bms_activitypub_record_publication_transition(array $transition): void
         return;
     }
     if (!bms_activitypub_records_publications()) {
+        if (is_array(bms_activitypub_local_object((int)($transition['post_id'] ?? 0)))) {
+            bms_activitypub_start_catch_up();
+        }
         bms_activitypub_withhold_unrecorded_publication($transition);
         return;
     }
@@ -466,6 +469,115 @@ function bms_activitypub_record_publication_transition(array $transition): void
         return;
     }
     bms_activitypub_record_actionable_publication_transition($transition);
+}
+
+/**
+ * Have the scheduled tasks look at every post followers have, once
+ * ActivityPub records publications again (bms_activitypub_catch_up()). The
+ * setting holds the last local object looked at, and is empty when there is
+ * nothing to do.
+ */
+function bms_activitypub_start_catch_up(): void
+{
+    bms_set_setting('activitypub_catch_up', '0');
+}
+
+/**
+ * Admin turned ActivityPub on or off, or paused or resumed it: $recorded says
+ * whether it recorded publications before. The time a pause began is kept, so
+ * that only posts changed since are looked at after it.
+ */
+function bms_activitypub_recording_changed(bool $recorded): void
+{
+    $records = bms_activitypub_records_publications();
+    if ($recorded && !$records && (string)bms_setting('activitypub_catch_up', '') === '') {
+        bms_set_setting('activitypub_paused_at', gmdate('Y-m-d H:i:s'));
+    } elseif (!$recorded && $records) {
+        bms_activitypub_start_catch_up();
+    }
+}
+
+/**
+ * After a pause, tell followers of the posts they have that changed
+ * meanwhile, at most $limit posts looked at in a run: a Delete for one that
+ * isn't published any more, and an Update for one whose text, pictures or
+ * address was changed. A post published meanwhile is not sent. One that
+ * wasn't changed since the pause began, or since followers were last told, is
+ * passed over, so a version that renders posts a little differently sends
+ * nothing for it.
+ */
+function bms_activitypub_catch_up(int $limit = 50): array
+{
+    $after = (string)bms_setting('activitypub_catch_up', '');
+    if ($after === '' || !bms_activitypub_records_publications()) {
+        return ['ok' => true, 'count' => 0, 'message' => ''];
+    }
+    $limit = max(1, min(500, $limit));
+    $since = (string)bms_setting('activitypub_paused_at', '');
+    $stmt = bms_db()->prepare('SELECT o.id, o.post_id, o.content_hash, o.last_human_url, p.id AS published_id FROM ' . bms_table('activitypub_local_objects') . ' o LEFT JOIN ' . bms_table('posts') . " p ON p.id = o.post_id AND p.post_type = 'stream' AND p.status = 'published'"
+        . ' WHERE o.id > :after AND o.deleted_at IS NULL AND (p.id IS NULL OR (p.updated_at >= o.updated_at AND p.updated_at >= :since)) ORDER BY o.id ASC LIMIT ' . $limit);
+    $stmt->execute(['after' => (int)$after, 'since' => $since !== '' ? $since : '1000-01-01 00:00:00']);
+    $rows = $stmt->fetchAll() ?: [];
+    $told = 0;
+    $failed = str_ends_with($after, '!');
+    foreach ($rows as $row) {
+        try {
+            $told += bms_activitypub_catch_up_post($row) ? 1 : 0;
+        } catch (Throwable $e) {
+            $failed = true;
+            error_log('Bonumark Stream could not tell followers of a post changed during a pause: ' . $e->getMessage());
+        }
+    }
+    if (count($rows) === $limit) {
+        bms_set_setting('activitypub_catch_up', (int)end($rows)['id'] . ($failed ? '!' : ''));
+    } elseif ($failed) {
+        // Those that were told are passed over the next time.
+        bms_activitypub_start_catch_up();
+    } else {
+        bms_set_setting('activitypub_catch_up', '');
+        bms_set_setting('activitypub_paused_at', '');
+    }
+    return ['ok' => !$failed, 'count' => $told, 'message' => ($told > 0 ? 'Followers are told of ' . $told . ' post' . ($told === 1 ? '' : 's') . ' changed while ActivityPub was paused.' : '')
+        . ($failed ? ' A post changed while ActivityPub was paused could not be announced. The next run tries again.' : '')];
+}
+
+/** One post of bms_activitypub_catch_up(): whether an Update or a Delete was recorded for it. */
+function bms_activitypub_catch_up_post(array $row): bool
+{
+    $postId = (int)$row['post_id'];
+    $slug = rawurldecode(basename((string)parse_url((string)$row['last_human_url'], PHP_URL_PATH)));
+    $before = ['post_id' => $postId, 'post_type' => 'stream', 'status' => 'published', 'slug' => $slug, 'content_hash' => (string)$row['content_hash']];
+    $post = $row['published_id'] !== null ? bms_activitypub_find_published_stream_post($postId) : null;
+    if ($post === null) {
+        return bms_activitypub_record_actionable_publication_transition(['event_type' => 'unpublished', 'source' => 'resumed', 'post_id' => $postId, 'post_type' => 'stream', 'slug' => $slug, 'content_hash' => $before['content_hash'], 'before' => $before, 'after' => null]);
+    }
+    $state = (array)bms_publication_state($post);
+    if (hash_equals($before['content_hash'], (string)$state['content_hash']) && ($slug === '' || hash_equals($slug, (string)$state['slug']))) {
+        return false;
+    }
+    // A Publish of a post followers have is an Update, when it differs from
+    // what they were sent (bms_activitypub_store_publication_transition()).
+    return bms_activitypub_record_actionable_publication_transition(['event_type' => 'published', 'source' => 'resumed', 'post_id' => $postId, 'post_type' => 'stream', 'slug' => (string)$state['slug'], 'content_hash' => (string)$state['content_hash'], 'before' => $before, 'after' => $state]);
+}
+
+/**
+ * What Admin adds when posts are moved to Drafts or Trash while ActivityPub is
+ * paused: that followers, who have one of $postIds, hear of it later.
+ *
+ * @param list<int> $postIds
+ */
+function bms_activitypub_withdrawal_notice(array $postIds): string
+{
+    if (bms_activitypub_operational_state() !== 'paused') {
+        return '';
+    }
+    foreach ($postIds as $postId) {
+        $object = bms_activitypub_local_object((int)$postId);
+        if (is_array($object) && trim((string)($object['deleted_at'] ?? '')) === '') {
+            return ' ActivityPub is paused: your fediverse followers hear of it after you resume it.';
+        }
+    }
+    return '';
 }
 
 /**
