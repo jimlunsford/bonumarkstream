@@ -222,7 +222,36 @@ bts_section('A new post doesn\'t wait behind servers that don\'t answer', static
     bms_activitypub_run_publication_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher']);
     $tries = array_column(apd_sql("SELECT attempt_count FROM {p}activitypub_deliveries WHERE inbox_url LIKE 'https://silent.example/%' ORDER BY id"), 'attempt_count');
     $sent = apd_sent();
-    bts_check(count($sent) === 3 && in_array('Create https://masto.example/inbox', array_slice($sent, 0, 2), true) && array_map('intval', $tries) === [2, 1], 'First tries go before one that is tried again, though that one waits longer (' . bts_show($sent) . ')');
+    bts_expect(count($sent) === 3, 'Three are sent');
+    bts_check(in_array('Create https://masto.example/inbox', array_slice($sent, 0, 2), true) && array_map('intval', $tries) === [2, 1], 'First tries go before one that is tried again, though that one waits longer (' . bts_show($sent) . ')');
+});
+
+bts_section('A post that is tried again goes before its edit', static function (): void {
+    apd_clear();
+    apd_follower('masto.example', 'ann');
+    $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503];
+    $post = apd_publish('First.');
+    apd_run();
+    bms_update_stream_post_body((array)bms_find_database_content_by_id($post, ['published']), 'Second.');
+    $GLOBALS['apd_answers'] = [];
+    apd_sent();
+    apd_run();
+    $sent = apd_sent();
+    bts_check($sent === ['Create https://masto.example/inbox', 'Update https://masto.example/inbox'], 'The post, then the edit (' . bts_show($sent) . ')');
+
+    // Waiting actions of the owner's for 3,000 servers.
+    $digits = '(SELECT 0 AS n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9)';
+    foreach (['owner_activity' => 'NULL', 'publication' => '1'] as $type => $event) {
+        apd_sql('DELETE FROM {p}activitypub_deliveries');
+        apd_sql("INSERT INTO {p}activitypub_deliveries (delivery_type, event_id, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, status, available_at, created_at, updated_at) SELECT '{$type}', {$event}, 'https://masto.example/notes/1', 'https://example.test/x', REPEAT('x', 1500), SHA2(k, 256), CONCAT('https://s', k, '.example/inbox'), 'pending', NOW(), NOW(), NOW() FROM (SELECT a.n + 10 * b.n + 100 * c.n + 1000 * d.n AS k FROM {$digits} a, {$digits} b, {$digits} c, {$digits} d) x WHERE k < 3000");
+        $taken = [];
+        $began = microtime(true);
+        for ($next = 0; $next < 5; $next++) {
+            bms_activitypub_claim_next_delivery($type, new BmsActivityPubDeliveryRun(), $taken);
+        }
+        $seconds = (microtime(true) - $began) / 5;
+        bts_check(count(array_unique($taken)) === 5 && $seconds < 0.5, 'With 3,000 waiting, finding the next ' . $type . ' takes ' . round($seconds, 2) . ' s');
+    }
 });
 
 bts_section('Retry All Failed sends what is still right to send', static function (): void {

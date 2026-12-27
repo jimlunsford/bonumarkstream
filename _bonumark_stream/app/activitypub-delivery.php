@@ -1104,9 +1104,27 @@ const BMS_ACTIVITYPUB_DELIVERY_TRIES = 14;
 const BMS_ACTIVITYPUB_UNAUTHORIZED_RETRIES = 5;
 
 /**
+ * The first delivery about the same post, or the same thing the owner acted
+ * on, that still waits to go to the same inbox before $delivery, with is_due,
+ * or null.
+ */
+function bms_activitypub_earlier_delivery(array $delivery): ?array
+{
+    $about = trim((string)($delivery['object_uri'] ?? ''));
+    if ($about === '' || !in_array((string)$delivery['delivery_type'], ['publication', 'owner_activity'], true)) {
+        return null;
+    }
+    $stmt = bms_db()->prepare('SELECT *, available_at <= UTC_TIMESTAMP() AS is_due FROM ' . bms_table('activitypub_deliveries') . " WHERE delivery_type = :delivery_type AND status IN ('pending', 'retry', 'processing') AND inbox_url = :inbox_url AND object_uri = :object_uri AND id < :id ORDER BY id ASC LIMIT 1");
+    $stmt->execute(['delivery_type' => (string)$delivery['delivery_type'], 'inbox_url' => (string)$delivery['inbox_url'], 'object_uri' => $about, 'id' => (int)$delivery['id']]);
+    $earlier = $stmt->fetch();
+    return is_array($earlier) ? $earlier : null;
+}
+
+/**
  * Take the next delivery of $type that is due and count the try: one that was
  * never tried before one that was, so a new post doesn't wait behind servers
- * that don't answer, and then the one that waits longest. Passed over are those in $taken, which this run tried
+ * that don't answer, and then the one that waits longest. What a server is
+ * still to get of one post goes out in the order it was made. Passed over are those in $taken, which this run tried
  * already, and those for a server that didn't answer in this run: they wait
  * for the next. So does an action of the owner's while an earlier one about
  * the same thing waits for the same inbox: a like that was taken back and
@@ -1117,20 +1135,30 @@ const BMS_ACTIVITYPUB_UNAUTHORIZED_RETRIES = 5;
 function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliveryRun $run, array &$taken): ?array
 {
     $table = bms_table('activitypub_deliveries');
-    $inOrder = $type === 'owner_activity' ? ' AND NOT EXISTS (SELECT 1 FROM ' . $table . " w WHERE w.delivery_type = 'owner_activity' AND w.status IN ('pending', 'retry', 'processing') AND w.inbox_url = d.inbox_url AND w.object_uri = d.object_uri AND w.id < d.id)" : '';
+    $held = [];
     while (true) {
         $answering = $run->answeringSql('d.inbox_url');
         $next = bms_db()->prepare('SELECT d.id FROM ' . $table . " d WHERE d.delivery_type = :delivery_type AND d.event_id IS " . ($type === 'publication' ? 'NOT NULL' : 'NULL') . " AND d.status IN ('pending', 'retry') AND d.available_at <= UTC_TIMESTAMP()"
-            . ($taken !== [] ? ' AND d.id NOT IN (' . implode(',', $taken) . ')' : '') . $answering['sql'] . $inOrder . ' ORDER BY (d.attempt_count > 0 OR d.last_attempt_at IS NOT NULL) ASC, d.available_at ASC, d.id ASC LIMIT 1');
+            . ($taken !== [] || $held !== [] ? ' AND d.id NOT IN (' . implode(',', array_merge($taken, $held)) . ')' : '') . $answering['sql'] . ' ORDER BY (d.attempt_count > 0 OR d.last_attempt_at IS NOT NULL) ASC, d.available_at ASC, d.id ASC LIMIT 1');
         $next->execute(['delivery_type' => $type] + $answering['params']);
         $id = (int)$next->fetchColumn();
         if ($id < 1) {
             return null;
         }
-        $taken[] = $id;
         $select = bms_db()->prepare('SELECT * FROM ' . $table . ' WHERE id = :id');
         $select->execute(['id' => $id]);
         $row = $select->fetch();
+        $earlier = is_array($row) ? bms_activitypub_earlier_delivery($row) : null;
+        if ($earlier !== null) {
+            if (!empty($earlier['is_due']) && !in_array((int)$earlier['id'], $taken, true)) {
+                $row = $earlier;
+                $id = (int)$row['id'];
+            } elseif ($type === 'owner_activity') {
+                $held[] = $id;
+                continue;
+            }
+        }
+        $taken[] = $id;
         if (!is_array($row) || $run->heardNothingFrom((string)$row['inbox_url'])) {
             continue;
         }
