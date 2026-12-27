@@ -572,11 +572,18 @@ function bms_stored_document_fields(array $page): array
  * Place and a link preview included, and so does each stored front matter
  * key that bms_build_markdown_document() does not write. The body stays.
  * $prepare, when given, gets the values before the document is built, and
- * returns them.
+ * returns them. A Stream Post that stops being published keeps the time it
+ * showed (bms_published_time_on_site_clock()).
  */
 function bms_stored_content_page_with(array $page, array $changes, string $postType, ?Closure $prepare = null): array
 {
     $postType = $postType === 'page' ? 'page' : 'stream';
+    if ($postType === 'stream' && (string)($page['status'] ?? '') === 'published' && (string)($changes['status'] ?? 'published') !== 'published') {
+        $shown = bms_published_time_on_site_clock($page);
+        if ($shown !== '') {
+            $changes += ['stream_created_at' => $shown];
+        }
+    }
     $fields = array_replace(bms_stored_document_fields($page), $changes, ['content_type' => $postType]);
     if ($prepare !== null) {
         $fields = $prepare($fields);
@@ -603,6 +610,22 @@ function bms_stored_content_page_with(array $page, array $changes, string $postT
         }
     }
     return $updated;
+}
+
+/**
+ * The time the published Stream Post $page shows, on the site's clock, as a
+ * draft's own time is read: its publish time, or the time it was scheduled
+ * for, which are kept in UTC. '' when the time it shows is read on the site's
+ * clock already.
+ */
+function bms_published_time_on_site_clock(array $page): string
+{
+    $time = trim((string)($page['scheduled_at'] ?? $page['front_matter']['scheduled_at'] ?? ''));
+    if ($time === '') {
+        $time = bms_stream_published_at_is_utc($page) ? trim((string)($page['published_at'] ?? '')) : '';
+    }
+    $timestamp = $time !== '' ? bms_parse_timestamp($time, bms_utc_timezone()) : null;
+    return $timestamp !== null ? (new DateTimeImmutable('@' . $timestamp))->setTimezone(bms_site_timezone())->format('Y-m-d H:i:s') : '';
 }
 
 /**
