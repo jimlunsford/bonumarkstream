@@ -958,15 +958,15 @@
     return path && name ? 'bonumark-autosave:' + path + ':' + name : '';
   }
 
-  // Keeps the text in this browser, with the version of the post it edits.
-  // Says whether it could.
-  function keepQuickEditCopy(form, textarea, hashInput) {
+  // Keeps the text in this browser, with the version of the post it edits,
+  // and whether the post has changed since (changed). Says whether it could.
+  function keepQuickEditCopy(form, textarea, hashInput, changed) {
     var key = quickEditCopyKey(form);
     try {
       if (!key) {
         return false;
       }
-      window.localStorage.setItem(key, JSON.stringify({ body: textarea.value, contentHash: hashInput ? hashInput.value : '', savedAt: new Date().toISOString() }));
+      window.localStorage.setItem(key, JSON.stringify({ body: textarea.value, contentHash: hashInput ? hashInput.value : '', changed: changed === true, savedAt: new Date().toISOString() }));
       return true;
     } catch (error) {
       return false;
@@ -995,7 +995,7 @@
     if (!saved || typeof saved.body !== 'string') {
       return null;
     }
-    return { body: saved.body, contentHash: typeof saved.contentHash === 'string' ? saved.contentHash : '' };
+    return { body: saved.body, contentHash: typeof saved.contentHash === 'string' ? saved.contentHash : '', changed: saved.changed === true };
   }
 
   // Asks for the Admin page of the post being edited (admin/quick-edit.php,
@@ -1071,9 +1071,11 @@
       var currentBody = textarea ? textarea.value : '';
       var currentHash = hashInput ? hashInput.value : '';
       // Whether this browser keeps the text: from the save that found the
-      // browser signed out, or the page that put a kept text back, until it
-      // is saved or cancelled.
+      // browser signed out or the post changed, or the page that put a kept
+      // text back, until it is saved or cancelled.
       var keepingCopy = false;
+      // Whether a save found that the post has changed since this page opened.
+      var postChanged = false;
 
       if (!card || !content || !openButton || !textarea) {
         return;
@@ -1135,6 +1137,15 @@
       openButton.addEventListener('click', function (event) {
         event.preventDefault();
         event.stopPropagation();
+        // The box is open already: what is typed in it stays.
+        if (!form.hidden) {
+          var menu = openButton.closest('details');
+          if (menu) {
+            menu.open = false;
+          }
+          textarea.focus();
+          return;
+        }
         openEditor();
       });
 
@@ -1149,7 +1160,7 @@
       textarea.addEventListener('input', function () {
         sizeTextarea();
         if (keepingCopy) {
-          keepQuickEditCopy(form, textarea, hashInput);
+          keepQuickEditCopy(form, textarea, hashInput, postChanged);
         }
       });
       textarea.addEventListener('keydown', function (event) {
@@ -1163,6 +1174,8 @@
       // The text this browser kept while it was signed out goes back into
       // the box, open, with the version of the post it edits: a save is
       // refused, as any Quick edit's is, when the post has changed since.
+      // One kept because the post had changed goes back over the post as
+      // this page shows it, as the owner was told.
       var copyKey = quickEditCopyKey(form);
       var kept = copyKey && !restoredQuickEdits[copyKey] && !insideUserContent(form) ? quickEditCopy(form) : null;
       if (kept && kept.body === currentBody) {
@@ -1170,11 +1183,13 @@
       } else if (kept) {
         restoredQuickEdits[copyKey] = true;
         openEditor(kept.body, false);
-        if (hashInput && kept.contentHash !== '') {
+        if (hashInput && kept.contentHash !== '' && !kept.changed) {
           hashInput.value = kept.contentHash;
         }
         keepingCopy = true;
-        setStatus('Restored the edit you were writing when you were signed out. It has not been saved.', false);
+        setStatus(kept.changed
+          ? 'Your edit is back. It has not been saved. The post changed while you wrote it: Cancel shows the post as it is now, and Save puts your edit over it.'
+          : 'Restored the edit you were writing when you were signed out. It has not been saved.', false);
       }
 
       form.addEventListener('submit', function (event) {
@@ -1216,6 +1231,11 @@
         }).then(function (answer) {
           var response = answer.response;
           var json = answer.json || { ok: false, message: 'Quick edit returned an invalid response.' };
+          if (response.status === 409) {
+            postChanged = true;
+            keepingCopy = keepQuickEditCopy(form, textarea, hashInput, true);
+            throw new Error('This post changed after the page loaded, so your edit was not saved. It is still here' + (keepingCopy ? ', and this browser keeps it. Reload the page: it shows the post as it is now, with your edit in the box.' : '. Copy it before you reload the page.'));
+          }
           if (!response.ok || json.ok !== true) {
             var error = new Error(json.message ? json.message : 'Quick edit could not be saved.');
             error.status = response.status;
