@@ -268,7 +268,8 @@ function bms_manual_migration_protect_secrets(string $root): void
 function bms_manual_migration_finish_site_files(string $root, string $upgradeBackup = ''): void
 {
     require_once $root . '/_bonumark_stream/app/upgrader.php';
-    $siteFiles = bms_upgrade_finish_site_files($upgradeBackup);
+    $siteFiles = bms_upgrade_finish_site_files($upgradeBackup !== '' ? $upgradeBackup : (string)(bms_upgrade_waiting_finish()['backup'] ?? ''));
+    bms_upgrade_clear_waiting_finish();
     echo 'media/.htaccess: ' . (string)($siteFiles['media_rules']['status'] ?? 'unknown') . "\n";
     echo 'assets/themes/.htaccess: ' . (string)($siteFiles['theme_rules']['status'] ?? 'unknown') . "\n";
     foreach (bms_upgrade_finish_site_files_notices($siteFiles) as $notice) {

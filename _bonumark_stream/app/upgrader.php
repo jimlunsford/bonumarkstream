@@ -1658,14 +1658,16 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
         // new code finishes the PHP steps (bms_finish_migration_steps()).
         $ran = bms_run_migrations($historyFromVersion, false);
         bms_upgrade_record_history($historyFromVersion, $packageVersion, $ran, $removed, $historyNote);
-        bms_upgrade_clear_recovery_marker();
-        return [
+        $result = [
             'from' => $historyFromVersion,
             'to' => $packageVersion,
             'backup' => $backupRoot,
             'migrations' => $ran,
             'removed' => $removed,
         ];
+        $result['recorded'] = bms_upgrade_write_waiting_finish($result);
+        bms_upgrade_clear_recovery_marker();
+        return $result;
     } catch (Throwable $e) {
         bms_log_admin_exception('upgrade-install', $e);
         try {
@@ -1757,6 +1759,47 @@ function bms_upgrade_root_rules_are_edited(string $path, array $installed): bool
     $bytes = (string)@file_get_contents($path);
     return !hash_equals((string)($installed['.htaccess'] ?? ''), hash('sha256', $bytes))
         && !in_array(bms_server_rules_root_status($bytes), ['current', 'earlier'], true);
+}
+
+/*
+ * What an upgrade that is complete leaves for the step that finishes it, in
+ * _bonumark_stream/data/upgrade-finish.json: the new release's code runs that
+ * step, and the browser or the terminal that ran the upgrade may be gone by
+ * then. The owner's next Admin page runs it (bms_finish_upgrade_for_owner()),
+ * or scripts/run-migrations.php does.
+ */
+
+function bms_upgrade_waiting_finish_path(): string
+{
+    return bms_root_path('data/upgrade-finish.json');
+}
+
+/** Record that the step waits. False where it can't be recorded: the browser that ran the upgrade goes on to it all the same. */
+function bms_upgrade_write_waiting_finish(array $result): bool
+{
+    try {
+        bms_upgrade_write_file(bms_upgrade_waiting_finish_path(), json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+        return true;
+    } catch (Throwable $e) {
+        bms_log_admin_exception('upgrade-finish-record', $e);
+        return false;
+    }
+}
+
+/** The result of a complete upgrade whose last step has not run, or []. */
+function bms_upgrade_waiting_finish(): array
+{
+    $path = bms_upgrade_waiting_finish_path();
+    $result = is_file($path) ? json_decode((string)@file_get_contents($path), true) : null;
+    return is_array($result) && is_string($result['to'] ?? null) ? $result : [];
+}
+
+function bms_upgrade_clear_waiting_finish(): void
+{
+    $path = bms_upgrade_waiting_finish_path();
+    if (is_file($path)) {
+        @unlink($path);
+    }
 }
 
 /*

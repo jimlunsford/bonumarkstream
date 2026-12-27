@@ -12,9 +12,21 @@ bms_sweep_stale_temporary_files();
 $precheck = null;
 $upgradeRecovery = bms_upgrade_recovery_state_current();
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && !empty($_SESSION['completed_upgrade']) && is_array($_SESSION['completed_upgrade'])) {
-    $completedUpgrade = $_SESSION['completed_upgrade'];
+/** The result of a complete upgrade whose last step is still to run, from this browser or another, or []. */
+function bms_upgrade_page_completed(): array
+{
+    if (!bms_upgrade_finish_is_waiting()) {
+        return [];
+    }
+    $completed = $_SESSION['completed_upgrade'] ?? null;
+    return is_array($completed) && $completed !== [] ? $completed : bms_upgrade_waiting_finish();
+}
+
+$completedUpgrade = bms_upgrade_page_completed();
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && $completedUpgrade !== []) {
     unset($_SESSION['completed_upgrade']);
+    $_SESSION['finished_upgrade'] = (string)@md5_file(bms_upgrade_waiting_finish_path());
+    bms_upgrade_clear_waiting_finish();
 
     // The upgrader ran the SQL migrations. This request runs the upgraded
     // code, and bms_require_login() has finished the PHP steps the upgrader
@@ -62,11 +74,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!empty($_POST['confirm_upgrade'])) {
         $pending = $_SESSION['pending_upgrade'] ?? null;
         if (!is_array($pending) || empty($pending['zip_path']) || !is_file((string)$pending['zip_path'])) {
+            // Run Upgrade was pressed twice: the first press ran it.
+            if ($completedUpgrade !== []) {
+                bms_redirect(bms_admin_url('upgrade.php?post_upgrade=1'));
+            }
+            if (!$upgradeRecovery && bms_request_text($_POST, 'package_version') === bms_version()) {
+                bms_flash('Bonumark Stream v' . bms_version() . ' is installed already. Nothing was changed.', 'info');
+                bms_redirect(bms_admin_url('upgrade.php'));
+            }
             bms_flash('Upgrade confirmation expired. Upload the Bonumark Stream release ZIP again.', 'warning');
             bms_redirect(bms_admin_url('upgrade.php'));
         }
 
-        // The upgrade has the time Admin gives a bulk action.
+        // The upgrade goes on when the browser closes the connection, and has
+        // the time Admin gives a bulk action.
+        ignore_user_abort(true);
         if (function_exists('set_time_limit')) {
             @set_time_limit(240);
         }
@@ -182,7 +204,7 @@ bms_admin_header('Upgrade', [
         <label class="settings-option-card"><input type="checkbox" name="acknowledge_different_package" value="1" form="upgrade-confirm-form"><span class="settings-option-copy"><strong>I understand this is a different package, and I want to resume recovery with it.</strong></span></label>
       </div>
       <?php endif; ?>
-      <form method="post" id="upgrade-confirm-form" class="operations-form-actions upgrade-confirm-actions"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>"><button type="submit" name="confirm_upgrade" value="1" class="danger-button" <?= empty($precheck['backup_ready']) || !$precheckAutomatic ? 'disabled' : '' ?>>Run Upgrade</button><button type="submit" name="cancel_upgrade" value="1" class="secondary-button">Cancel Package</button></form>
+      <form method="post" id="upgrade-confirm-form" class="operations-form-actions upgrade-confirm-actions" data-submit-once><input type="hidden" name="package_version" value="<?= htmlspecialchars((string)$precheck['package_version'], ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>"><button type="submit" name="confirm_upgrade" value="1" class="danger-button" <?= empty($precheck['backup_ready']) || !$precheckAutomatic ? 'disabled' : '' ?>>Run Upgrade</button><button type="submit" name="cancel_upgrade" value="1" class="secondary-button">Cancel Package</button></form>
       <?php $upgradeBlocked = empty($precheck['backup_ready']) || !$precheckAutomatic; ?>
       <p class="field-help <?= $upgradeBlocked ? 'warning-text' : '' ?>"><?= empty($precheck['backup_ready']) ? 'Upgrade is blocked until the backup folder is writable.' : (!$precheckAutomatic ? 'The package is valid, but web-based upgrade is unavailable because PHP cannot safely replace application software. Use the owner-run CLI upgrade as the application owner, or the documented manual/hosting-layer workflow when shell access is unavailable.' : 'A software backup will be created before software files are replaced. The upgrader does not back up the database.') ?></p>
     </section>
