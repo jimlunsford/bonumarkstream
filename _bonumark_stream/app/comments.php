@@ -205,7 +205,8 @@ function bms_create_comment(string $slug, string $body): array
     if ($body === '') {
         throw new RuntimeException('Comment cannot be empty.');
     }
-    if (strlen($body) > 5000) {
+    // Characters, with a line break as one, as the form's own field counts.
+    if (bms_text_length(str_replace(["\r\n", "\r"], "\n", $body)) > 5000) {
         throw new RuntimeException('Comment is too long. Keep it under 5000 characters.');
     }
     $isModerator = bms_current_user_can('manage_comments');

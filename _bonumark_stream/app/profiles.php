@@ -212,6 +212,8 @@ function bms_profile_json_list(mixed $raw): array
  * saved one. Throws when it can't be read: what is shown or saved in its
  * place would be blank. A site whose files are ahead of its migrations may
  * have no table for it yet, and has the Profile the account's row holds.
+ * The links an early version kept in the account's own row count only for an
+ * account without a stored Profile: migration 0015 copied them into it.
  */
 function bms_stored_profile_identity(int $userId, ?array $user = null): array
 {
@@ -225,6 +227,7 @@ function bms_stored_profile_identity(int $userId, ?array $user = null): array
         $stmt->execute(['user_id' => $userId]);
         $row = $stmt->fetch();
         if (is_array($row)) {
+            $user = null;
             $identity['headline'] = trim((string)($row['headline'] ?? ''));
             $identity['about_markdown'] = trim((string)($row['about_markdown'] ?? ''));
             $identity['location'] = trim((string)($row['location'] ?? ''));
@@ -244,7 +247,7 @@ function bms_stored_profile_identity(int $userId, ?array $user = null): array
         }
     }
 
-    if (!$identity['links'] && is_array($user)) {
+    if (is_array($user)) {
         $identity['links'] = bms_profile_social_links_for_user($user);
     }
 
@@ -312,11 +315,15 @@ function bms_profile_identity_save(int $userId, array $identity, array $columns)
     $stmt->execute($values);
 }
 
+/**
+ * $value as a Profile field stores it, refused past $limit characters. A
+ * line break is one character, as the form's own fields count it: a browser
+ * sends each as two, and it is stored as one.
+ */
 function bms_profile_text_with_limit(string $value, int $limit, string $label): string
 {
-    $value = trim($value);
-    $length = function_exists('mb_strlen') ? mb_strlen($value) : strlen($value);
-    if ($length > $limit) {
+    $value = trim(str_replace(["\r\n", "\r"], "\n", $value));
+    if (bms_text_length($value) > $limit) {
         throw new RuntimeException($label . ' is too long. Keep it under ' . $limit . ' characters.');
     }
     return $value;
@@ -382,7 +389,8 @@ function bms_update_current_user_identity(
 
     $displayName = bms_display_name_from_input($displayName);
     $bio = bms_profile_text_with_limit($bio, 1000, 'Profile bio');
-    $website = bms_profile_normalize_public_url($website, 'website URL');
+    // As long as its column takes.
+    $website = bms_profile_normalize_public_url($website, 'website URL', 255);
     $profileVisibility = $profileVisibility === 'private' ? 'private' : 'public';
     $headline = bms_profile_text_with_limit($headline, 180, 'Headline');
     $location = bms_profile_text_with_limit($location, 190, 'Location');

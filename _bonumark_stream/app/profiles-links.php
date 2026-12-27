@@ -7,7 +7,10 @@
 
 require_once __DIR__ . '/profiles.php';
 
-function bms_profile_normalize_public_url(string $url, string $label = 'URL'): string
+/** The most characters the address of a Profile link or of featured work has. */
+const BMS_PROFILE_LINK_LIMIT = 2048;
+
+function bms_profile_normalize_public_url(string $url, string $label = 'URL', int $limit = BMS_PROFILE_LINK_LIMIT): string
 {
     $url = trim($url);
     if ($url === '') {
@@ -15,6 +18,9 @@ function bms_profile_normalize_public_url(string $url, string $label = 'URL'): s
     }
     if (!preg_match('#^https?://#i', $url)) {
         $url = 'https://' . $url;
+    }
+    if (bms_text_length($url) > $limit) {
+        throw new RuntimeException(ucfirst($label) . ' is too long. Keep it under ' . $limit . ' characters.');
     }
     if (!filter_var($url, FILTER_VALIDATE_URL)) {
         throw new RuntimeException('Enter a valid ' . strtolower($label) . ' or leave it blank.');
@@ -63,7 +69,7 @@ function bms_profile_safe_links(array $links): array
         }
         $label = trim((string)($link['label'] ?? ''));
         $url = trim((string)($link['url'] ?? ''));
-        if ($label === '' || $url === '' || !filter_var($url, FILTER_VALIDATE_URL)) {
+        if ($label === '' || $url === '' || bms_text_length($url) > BMS_PROFILE_LINK_LIMIT || !filter_var($url, FILTER_VALIDATE_URL)) {
             continue;
         }
         $scheme = strtolower((string)(parse_url($url, PHP_URL_SCHEME) ?? ''));
@@ -249,7 +255,7 @@ function bms_profile_resolved_featured_items(array $items): array
         $external = false;
 
         if ($type === 'external') {
-            if ($target === '' || !filter_var($target, FILTER_VALIDATE_URL)) {
+            if ($target === '' || bms_text_length($target) > BMS_PROFILE_LINK_LIMIT || !filter_var($target, FILTER_VALIDATE_URL)) {
                 continue;
             }
             $scheme = strtolower((string)(parse_url($target, PHP_URL_SCHEME) ?? ''));

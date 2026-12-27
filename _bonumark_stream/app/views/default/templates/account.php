@@ -128,7 +128,7 @@ $formatDate = static function ($value): string {
                 <label>Short bio<textarea name="bio" rows="4" maxlength="1000" placeholder="A concise public bio."><?= $h((string)($user['bio'] ?? '')) ?></textarea></label>
                 <p class="field-help account-profile-help">The short bio is useful anywhere Bonumark needs a compact description of you.</p>
 
-                <label>Website<input name="website" type="url" value="<?= $h((string)($user['website'] ?? '')) ?>" placeholder="https://example.com" autocomplete="url"></label>
+                <label>Website<input name="website" type="url" value="<?= $h((string)($user['website'] ?? '')) ?>" maxlength="255" placeholder="https://example.com" autocomplete="url"></label>
               </section>
 
               <section class="stream-state-card account-card ledger-panel ledger-account-panel profile-edit-section">
@@ -332,7 +332,7 @@ $formatDate = static function ($value): string {
                           <input name="profile_links[label][]" value="<?= $h((string)($row['label'] ?? '')) ?>" maxlength="60" placeholder="Label">
                         </label>
                         <label>URL
-                          <input name="profile_links[url][]" type="url" value="<?= $h((string)($row['url'] ?? '')) ?>" placeholder="https://example.com">
+                          <input name="profile_links[url][]" type="url" value="<?= $h((string)($row['url'] ?? '')) ?>" maxlength="2048" placeholder="https://example.com">
                         </label>
                         <div class="profile-link-row-actions">
                           <button type="button" class="profile-link-remove" data-profile-link-remove>Remove</button>
@@ -350,7 +350,7 @@ $formatDate = static function ($value): string {
                         <input name="profile_links[label][]" maxlength="60" placeholder="Label">
                       </label>
                       <label>URL
-                        <input name="profile_links[url][]" type="url" placeholder="https://example.com">
+                        <input name="profile_links[url][]" type="url" maxlength="2048" placeholder="https://example.com">
                       </label>
                       <div class="profile-link-row-actions">
                         <button type="button" class="profile-link-remove" data-profile-link-remove>Remove</button>

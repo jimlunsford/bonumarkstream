@@ -1614,6 +1614,13 @@
       ]
     },
     {
+      "name": "Run Edit Profile HTTP regression test",
+      "seconds": {"php81-mysql": 25, "php81-mariadb": 18, "php83-mysql": 25, "php83-mariadb": 18, "php84-mariadb": 20, "php85-mysql": 25},
+      "run": [
+        "php scripts/edit-profile-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run profile image privacy HTTP regression test",
       "seconds": {"php81-mysql": 8, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 8},
       "run": [
