@@ -368,7 +368,8 @@ function bms_media_with_imagick(string $file, callable $work): mixed
     $limits = [];
     $restore = static function () use (&$limits): void {
         foreach ($limits as $type => $bytes) {
-            Imagick::setResourceLimit($type, (int)min($bytes, PHP_INT_MAX));
+            // No limit is a number that, read as a float, is past the largest integer.
+            Imagick::setResourceLimit($type, $bytes < PHP_INT_MAX ? (int)$bytes : PHP_INT_MAX);
         }
         $limits = [];
     };
