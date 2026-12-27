@@ -73,9 +73,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         @set_time_limit(240);
     }
     $bulkAction = (string)($_POST['bulk_action'] ?? '');
-    $allowedBulkActions = ['publish', 'unpublish', 'trash', 'restore', 'delete_permanent'];
+    $allowedBulkActions = ['publish', 'publish_now', 'unpublish', 'trash', 'restore', 'delete_permanent'];
     $selected = bms_content_selected_items();
     $done = 0;
+    $leftScheduled = 0;
     $restored = [];
     $failed = 0;
     $failedReason = '';
@@ -87,11 +88,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     foreach ($selected as $item) {
         try {
-            if ($bulkAction === 'publish' && in_array($item['type'], ['draft', 'scheduled'], true)) {
-                [$page, $file] = bms_content_selected_post($item, ['drafts', 'scheduled']);
-                bms_require_content_file_access($item['type'] === 'scheduled' ? 'scheduled' : 'drafts', $file, 'publish_content');
-                if ($item['post_id'] > 0 && $page === null) {
-                    throw new RuntimeException('Draft or scheduled post not found.');
+            // "Publish selected drafts" takes drafts only: a scheduled post
+            // keeps its time. The Scheduled tab's "Publish selected now"
+            // takes scheduled posts only.
+            if ($bulkAction === 'publish' && $item['type'] === 'scheduled') {
+                $leftScheduled++;
+            } elseif ($bulkAction === 'publish' && $item['type'] === 'draft') {
+                [$page, $file] = bms_content_selected_post($item, ['drafts']);
+                if ($item['post_id'] < 1) {
+                    $page = bms_find_database_content_by_markdown_path('drafts', $file);
+                }
+                // Scheduled since the list was opened.
+                if ($page === null && ($item['post_id'] > 0
+                    ? bms_find_database_content_by_id((int)$item['post_id'], ['scheduled'])
+                    : bms_find_database_content_by_markdown_path('scheduled', $file)) !== null) {
+                    $leftScheduled++;
+                    continue;
+                }
+                bms_require_content_file_access('drafts', $file, 'publish_content');
+                if ($page === null) {
+                    throw new RuntimeException('Draft post not found.');
+                }
+                bms_publish_file($file, $page);
+                $done++;
+            } elseif ($bulkAction === 'publish_now' && $item['type'] === 'scheduled') {
+                [$page, $file] = bms_content_selected_post($item, ['scheduled']);
+                if ($item['post_id'] < 1) {
+                    $page = bms_find_database_content_by_markdown_path('scheduled', $file);
+                }
+                bms_require_content_file_access('scheduled', $file, 'publish_content');
+                if ($page === null) {
+                    throw new RuntimeException('Scheduled post not found.');
                 }
                 bms_publish_file($file, $page);
                 $done++;
@@ -133,9 +160,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $failedText = $failed . ' selected item' . ($failed === 1 ? '' : 's') . ' could not be changed.'
         . ($failedReason !== '' ? ' ' . ($failed === 1 ? '' : 'The first reason: ') . $failedReason : '');
+    $leftText = $leftScheduled > 0
+        ? $leftScheduled . ' scheduled post' . ($leftScheduled === 1 ? ' was left as it is.' : 's were left as they are.')
+        : '';
     if ($done > 0) {
         $label = match ($bulkAction) {
-            'publish' => 'published',
+            'publish', 'publish_now' => 'published',
             'unpublish' => 'moved to drafts',
             'trash' => 'moved to Trash',
             'restore' => 'restored',
@@ -147,12 +177,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($pastSchedule !== '') {
             $message .= ' ' . $pastSchedule;
         }
+        if ($leftText !== '') {
+            $message .= ' ' . $leftText;
+        }
         if ($failed > 0) {
             $message .= ' ' . $failedText;
         }
         bms_flash($message, $failed > 0 || $pastSchedule !== '' ? 'warning' : 'success');
     } elseif ($failed > 0) {
-        bms_flash('Nothing changed. ' . $failedText, 'warning');
+        bms_flash('Nothing changed. ' . $failedText . ($leftText !== '' ? ' ' . $leftText : ''), 'warning');
+    } elseif ($leftText !== '') {
+        bms_flash('Nothing changed. ' . $leftText . ' To publish a scheduled post now, use “Publish selected now” on the Scheduled tab.', 'info');
     } else {
         bms_flash('Nothing changed. Select stream posts first, then choose a bulk action.', 'info');
     }
@@ -274,6 +309,10 @@ bms_admin_header('Content');
           <?php if ($status === 'trash'): ?>
             <option value="restore">Restore selected</option>
             <option value="delete_permanent">Delete selected permanently</option>
+          <?php elseif ($status === 'scheduled'): ?>
+            <option value="publish_now">Publish selected now</option>
+            <option value="unpublish">Move selected published posts to drafts</option>
+            <option value="trash">Move selected to Trash</option>
           <?php else: ?>
             <option value="publish">Publish selected drafts</option>
             <option value="unpublish">Move selected published posts to drafts</option>
