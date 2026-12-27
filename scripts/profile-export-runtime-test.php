@@ -207,7 +207,12 @@ function profile_png(int $width, int $height, array $back, array $front, string 
  */
 function profile_editor(string $site, array &$cookies): array
 {
-    $page = bts_request($site, '/account.php?section=profile', $cookies);
+    return profile_editor_of(bts_request($site, '/account.php?section=profile', $cookies));
+}
+
+/** profile_editor() of a page that was answered. */
+function profile_editor_of(array $page): array
+{
     $xpath = profile_xpath($page['body']);
     $form = $xpath->query('//form[' . profile_class('profile-edit-form') . ']')->item(0);
     if (!$form instanceof DOMElement) {
@@ -332,6 +337,9 @@ function profile_upload_hook(): string
         PHP);
     return $hook;
 }
+
+/** What a refused save adds when a picture came with it (Work 85B). */
+const PROFILE_CHOOSE_AGAIN = ' Nothing was saved, and a picture has to be chosen again.';
 
 /** Whether a save returned to the editor; when it did not, the notes say why. */
 function profile_saved(array $response): bool
@@ -598,6 +606,41 @@ bts_section('A Profile export larger than the memory PHP may use', static functi
     $whole = $zip->open($path, ZipArchive::CHECKCONS) === true && hash('sha256', (string)$zip->getFromName('profile-media/avatar.png')) === hash('sha256', $bytes);
     bts_check($response['status'] === 200 && $whole && (int)bts_header($response, 'Content-Length') === strlen($response['body']), 'With 32 MB of memory for PHP, a Profile ZIP of ' . number_format(strlen($response['body']) / 1048576, 1) . ' MB downloads whole (HTTP ' . $response['status'] . ')');
     bts_check(profile_export_tmp($site) === ['profile-exports' => 'folder'], 'And leaves no file');
+
+    // A browser that goes after the first bytes (Work 85B).
+    $fields = bts_form_fields($page['body'], 'profile-portability-form');
+    foreach (range(1, 3) as $try) {
+        $socket = bts_send($site, '/profile-export.php', $cookies, $fields);
+        fread($socket, 20000);
+        fclose($socket);
+    }
+    // The server answers one request at a time: this one comes after them.
+    bts_request($site, '/account.php?section=profile', $cookies);
+    bts_check_same(profile_export_tmp($site), ['profile-exports' => 'folder'], 'Three downloads that broke off: what is left in _bonumark_stream/tmp/');
+    bts_site_stop($site);
+});
+
+bts_section('Ten Profile exports in an hour', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'accounts' => ['reader' => 'commenter']]);
+    $prefix = bts_site($site)['prefix'];
+    foreach (['owner', 'reader'] as $username) {
+        $cookies = bts_login($site, $username);
+        $fields = bts_form_fields(bts_request($site, '/account.php?section=profile', $cookies)['body'], 'profile-portability-form');
+        // One that can't be made is not counted.
+        $folder = bts_site($site)['root'] . '/_bonumark_stream/tmp/profile-exports';
+        is_dir($folder) && rmdir($folder);
+        file_put_contents($folder, 'x');
+        $answers = [bts_request($site, '/profile-export.php', $cookies, $fields)['status']];
+        unlink($folder);
+        foreach (range(1, 11) as $n) {
+            $answer = bts_request($site, '/profile-export.php', $cookies, $fields);
+            $answers[] = $answer['status'];
+        }
+        bts_check_same($answers, [302, ...array_fill(0, 10, 200), 302], 'One that failed, and eleven of ' . $username . '\'s: the answers');
+        bts_check_same(profile_export_notice(profile_export_follow($site, $cookies, $answer)['body']), 'error: You have downloaded your Profile 10 times in the last hour. Try again in about 60 minutes.', 'What the Profile page says of the last');
+    }
+    bts_pdo()->exec("UPDATE `{$prefix}throttle_hits` SET hit_at = hit_at - INTERVAL 1 HOUR");
+    bts_check_same(bts_request($site, '/profile-export.php', $cookies, $fields)['status'], 200, 'An hour later: the answer');
     bts_site_stop($site);
 });
 
@@ -606,10 +649,13 @@ bts_section('A Profile export whose ZIP cannot be written', static function () u
     $cookies = bts_login($site);
     $folder = bts_site($site)['root'] . '/_bonumark_stream/tmp/profile-exports';
     mkdir($folder, 0755, true);
-    // A folder in the place of every name the ZIP can get in the next minute.
+    // A folder in the place of every name the ZIP can get in the next minute,
+    // on this site, whose ZIPs all end alike (Work 85B gave each its own end).
+    $file = bts_site($site)['root'] . '/_bonumark_stream/app/profile-portability.php';
+    file_put_contents($file, str_replace("bin2hex(random_bytes(4)) . '.zip'", "'taken.zip'", (string)file_get_contents($file), $replaced));
     $taken = [];
     for ($second = -5; $second <= 60; $second++) {
-        $taken[] = $folder . '/bonumark-profile-owner-' . gmdate('Ymd-His', time() + $second) . '.zip';
+        $taken[] = $folder . '/bonumark-profile-owner-' . gmdate('Ymd-His', time() + $second) . ($replaced === 1 ? '-taken' : '') . '.zip';
         mkdir(end($taken), 0755);
     }
     $before = profile_export_tmp($site);
@@ -1208,7 +1254,7 @@ bts_section('Profile picture, cover and photo uploads that are refused', static 
         ['profile_photo_files[0]', ['canal.gif', 'image/gif', profile_image('gif', 320, 240)], [], 'Profile photos must be JPG, PNG, or WebP images.'],
     ] as [$field, $file, $change, $reason]) {
         $notice = profile_upload($imageSite, $imageOwner, $field, $file, $change);
-        bts_check_same($notice, 'error: ' . $reason, 'The answer to ' . $field . ' ' . $file[0] . ($change !== [] ? ' with ' . bts_show($change) : '') . ', ' . strlen($file[2]) . ' bytes,');
+        bts_check_same($notice, 'error: ' . $reason . PROFILE_CHOOSE_AGAIN, 'The answer to ' . $field . ' ' . $file[0] . ($change !== [] ? ' with ' . bts_show($change) : '') . ', ' . strlen($file[2]) . ' bytes,');
     }
     $user = bts_row($imageSite, 'users', 'id = ?', [$imageOwnerId]);
     $profile = profile_row($imageSite, $imageOwnerId);
@@ -1216,7 +1262,7 @@ bts_section('Profile picture, cover and photo uploads that are refused', static 
     foreach (['avatars', 'profile-covers', 'profile-photos', '_generated/avatars', '_generated/profile-covers', '_generated/profile-photos'] as $folder) {
         $files[$folder] = profile_media_files($imageRoot, $folder . '/' . $imageOwnerId);
     }
-    bts_check(($user['avatar_path'] ?? null) === '' && ($profile['cover_image_path'] ?? null) === '' && ($profile['profile_photos_json'] ?? null) === [] && array_filter($files) === [], 'A refused upload stores nothing: no path and no file');
+    bts_check(($user['avatar_path'] ?? null) === '' && $profile === [] && array_filter($files) === [], 'A refused upload stores nothing: no path, no Profile and no file');
 });
 
 bts_section('A profile picture and a cover at their size limits, as stored', static function () use ($imageSite, $imageRoot, &$imageOwner, $imageOwnerId, &$images): void {
@@ -1409,7 +1455,7 @@ bts_section('Upload folders that cannot be created, and deleting an account', st
         $blocked[$field] = profile_upload($imageSite, $writer, $field, ['Writer.png', 'image/png', profile_image('png', 500, 400)]);
         unlink($imageRoot . '/media/' . $folder . '/' . $writerId);
     }
-    bts_check_same($blocked, ['avatar' => 'error: Could not create the profile picture upload folder.', 'cover_image' => 'error: Could not create the profile cover upload folder.', 'profile_photo_files[0]' => 'error: Could not create the Profile photo upload folder.'], 'The answers when the upload folders cannot be created');
+    bts_check_same($blocked, ['avatar' => 'error: Could not create the profile picture upload folder.' . PROFILE_CHOOSE_AGAIN, 'cover_image' => 'error: Could not create the profile cover upload folder.' . PROFILE_CHOOSE_AGAIN, 'profile_photo_files[0]' => 'error: Could not create the Profile photo upload folder.' . PROFILE_CHOOSE_AGAIN], 'The answers when the upload folders cannot be created');
 
     // The writer's picture, cover and photo, then the owner deletes the account.
     $stored = [];
@@ -1577,7 +1623,7 @@ bts_section('A save that fails keeps the image it would replace', static functio
         $pdo->exec('ALTER TABLE `' . $prefix . $table . '` ADD CONSTRAINT `' . $name . '` CHECK (' . $condition . ')');
     }
     try {
-        $refused = 'error: The request could not be completed. Try again or contact the site admin.';
+        $refused = 'error: The request could not be completed. Try again or contact the site admin.' . PROFILE_CHOOSE_AGAIN;
         bts_check_same(profile_upload($imageSite, $imageOwner, 'avatar', ['New.png', 'image/png', profile_image('png', 320, 320)]), $refused, 'A new profile picture the database refuses is answered with the reason');
         bts_check_same($state(), $before, 'A refused profile picture leaves the stored paths, the old picture with its candidates, and no new file');
         // Each refusal is compared with what was there just before it.
@@ -1606,7 +1652,7 @@ bts_section('A save that fails keeps the image it would replace', static functio
 bts_site_stop($imageSite);
 
 // Two browsers save Edit Profile at once. On this site a save waits just
-// before it writes the photos, while the file photos-wait is there, and says
+// before it writes the Profile, while the file photos-wait is there, and says
 // so with the file photos-waiting: the other browser's save runs meanwhile.
 $meetSite = bts_site_start(['source' => $source, 'php_ini' => ['opcache.enable=0'], 'accounts' => ['writer' => 'commenter']]);
 $meetRoot = bts_site($meetSite)['root'];
@@ -1614,7 +1660,7 @@ $file = $meetRoot . '/_bonumark_stream/app/profiles.php';
 $start = "function bms_profile_identity_save(int \$userId, array \$identity, array \$columns): void\n{\n";
 $code = str_replace($start, $start . <<<'PHP'
         $wait = bms_root_path('photos-wait');
-        if ($columns === ['profile_photos_json'] && @unlink($wait)) {
+        if (in_array('profile_photos_json', $columns, true) && @unlink($wait)) {
             touch($wait . 'ing');
             for ($tries = 0; $tries < 1500 && is_file($wait . 'ing'); $tries++) {
                 usleep(20000);
@@ -1631,9 +1677,11 @@ $wait = $meetRoot . '/_bonumark_stream/photos-wait';
  * Save Edit Profile in two browsers, each from a form it opened before
  * either saved. $changes has what each does: 'add' a photo with this text,
  * 'remove' the photo with this text, and 'headline'. The first is about to
- * write its photos when the second is sent, and goes on once the second is
+ * write its Profile when the second is sent, and goes on once the second is
  * answered or waits for it. Returns the two answers' notices, '' for a save
- * that went through.
+ * that went through. A second save that is stopped, since the first changed
+ * more than the photos, is sent again from the page it got (Work 85B): its
+ * notice then follows PROFILE_MEET_NEWER.
  */
 $meet = static function (string $username, array $changes) use ($meetSite, $wait): array {
     $sockets = [];
@@ -1661,6 +1709,7 @@ $meet = static function (string $username, array $changes) use ($meetSite, $wait
         if ($index === 0) {
             touch($wait);
         }
+        $sent[$index] = $files;
         $sockets[$index] = bts_send($meetSite, '/account.php?section=profile', $jars[$index], $fields, $files);
         for ($tries = 0; $index === 0 && $tries < 1000 && !is_file($wait . 'ing'); $tries++) {
             usleep(20000);
@@ -1679,10 +1728,21 @@ $meet = static function (string $username, array $changes) use ($meetSite, $wait
         fwrite(STDOUT, '  The second save ' . ($waits ? 'waits for the first' : 'is answered while the first waits') . "\n");
         unlink($wait . 'ing');
     }
-    return array_map(static function ($socket): string {
+    $notice = static fn(array $answer): string => $answer['status'] === 302 ? '' : ($answer['status'] === 200 ? profile_export_notice($answer['body']) : 'HTTP ' . $answer['status']);
+    $notices = [];
+    foreach ($sockets as $index => $socket) {
         $answer = bts_answer($socket);
-        return $answer['status'] === 302 ? '' : ($answer['status'] === 200 ? profile_export_notice($answer['body']) : 'HTTP ' . $answer['status']);
-    }, $sockets);
+        $notices[$index] = $notice($answer);
+        if (str_starts_with($notices[$index], 'error: Your Profile was changed after this page was opened, so nothing was saved.')) {
+            $editor = profile_editor_of($answer);
+            // A picture is chosen again, in the row that holds its text.
+            $uploads = array_filter($sent[$index], static fn(array $file): bool => $file[2] !== '');
+            $row = array_search($changes[$index]['add'] ?? null, $editor['fields'], true);
+            $uploads = $uploads !== [] && $row !== false ? [str_replace(['profile_photos', '[alt]'], ['profile_photo_files', ''], $row) => reset($uploads)] : [];
+            $notices[$index] = PROFILE_MEET_NEWER . $notice(profile_save($meetSite, $jars[$index], $editor, $editor['fields'], $uploads));
+        }
+    }
+    return $notices;
 };
 $accounts = array_column(bts_pdo()->query('SELECT username, id FROM `' . bts_site($meetSite)['prefix'] . 'users`')->fetchAll(PDO::FETCH_ASSOC), 'id', 'username');
 /** The account's photos by their text, its headline, and whether its folder holds their files and no other. */
@@ -1695,6 +1755,7 @@ $now = static function (string $username) use ($meetSite, $meetRoot, $accounts):
     sort($named);
     return ['photos' => array_column($photos, 'alt'), 'headline' => (string)($row['headline'] ?? ''), 'files' => array_map('basename', $files) === $named ? 'its photos\' own' : bts_show($files)];
 };
+const PROFILE_MEET_NEWER = 'Stopped, then sent again: ';
 const PROFILE_MEET_REFUSED = 'error: Your Profile was saved, but not its photos. A photo was added in another browser meanwhile, and a Profile has up to four. Check the photos here, then make your change again.';
 
 bts_section('A photo added in one browser while another saves Edit Profile', static function () use ($meetSite, $meet, $now, $accounts, $replaced): void {
@@ -1702,15 +1763,15 @@ bts_section('A photo added in one browser while another saves Edit Profile', sta
     // An account without a Profile of its own yet.
     foreach (['writer', 'owner'] as $username) {
         bts_check_same(profile_row($meetSite, (int)$accounts[$username]), [], 'The stored Profile of ' . $username . ' before');
-        bts_check_same($meet($username, [['headline' => 'First'], ['add' => 'Harbor', 'headline' => 'Second']]), ['', ''], 'The other save first: the notices');
+        bts_check_same($meet($username, [['headline' => 'First'], ['add' => 'Harbor', 'headline' => 'Second']]), ['', PROFILE_MEET_NEWER], 'The other save first: the notices');
         bts_check_same($now($username), ['photos' => ['Harbor'], 'headline' => 'Second', 'files' => 'its photos\' own'], 'The Profile then');
-        bts_check_same($meet($username, [['add' => 'Lighthouse', 'headline' => 'Third'], ['headline' => 'Fourth']]), ['', ''], 'The photo first: the notices');
+        bts_check_same($meet($username, [['add' => 'Lighthouse', 'headline' => 'Third'], ['headline' => 'Fourth']]), ['', PROFILE_MEET_NEWER], 'The photo first: the notices');
         bts_check_same($now($username), ['photos' => ['Harbor', 'Lighthouse'], 'headline' => 'Fourth', 'files' => 'its photos\' own'], 'The Profile then');
     }
 });
 
 bts_section('A photo removed in one browser while another saves Edit Profile', static function () use ($meet, $now): void {
-    bts_check_same($meet('owner', [['headline' => 'Fifth'], ['remove' => 'Harbor']]), ['', ''], 'The other save first: the notices');
+    bts_check_same($meet('owner', [['headline' => 'Fifth'], ['remove' => 'Harbor']]), ['', PROFILE_MEET_NEWER], 'The other save first: the notices');
     bts_check_same(array_diff_key($now('owner'), ['headline' => '']), ['photos' => ['Lighthouse'], 'files' => 'its photos\' own'], 'The photos then');
     bts_check_same($meet('owner', [['remove' => 'Lighthouse'], ['add' => 'Quay']]), ['', ''], 'The removal first: the notices');
     bts_check_same(array_diff_key($now('owner'), ['headline' => '']), ['photos' => ['Quay'], 'files' => 'its photos\' own'], 'The photos then');
@@ -1720,7 +1781,7 @@ bts_section('Photos added in two browsers', static function () use ($meet, $now)
     bts_check_same($meet('owner', [['add' => 'Tide'], ['add' => 'Buoy']]), ['', ''], 'Three in all: the notices');
     bts_check_same($now('owner')['photos'], ['Quay', 'Buoy', 'Tide'], 'The photos then, a save\'s own before the other browser\'s');
     foreach ([['Mole', 'Pier'], ['Pier', 'Mole']] as [$first, $second]) {
-        bts_check_same($meet('owner', [['add' => $first, 'headline' => 'Of ' . $first], ['add' => $second, 'headline' => 'Of ' . $second]]), ['', PROFILE_MEET_REFUSED], 'Five in all, ' . $first . ' first: the notices');
+        bts_check_same($meet('owner', [['add' => $first, 'headline' => 'Of ' . $first], ['add' => $second, 'headline' => 'Of ' . $second]]), ['', PROFILE_MEET_NEWER . PROFILE_MEET_REFUSED . ' The text of the photo it has no room for: “' . $second . '”.'], 'Five in all, ' . $first . ' first: the notices');
         bts_check_same($now('owner'), ['photos' => ['Quay', 'Buoy', 'Tide', $first], 'headline' => 'Of ' . $second, 'files' => 'its photos\' own'], 'The Profile then');
         // A photo makes room for the next, also in another browser's save.
         bts_check_same($meet('owner', [['remove' => $first], ['headline' => 'Three again']]), ['', ''], $first . ' removed: the notices');

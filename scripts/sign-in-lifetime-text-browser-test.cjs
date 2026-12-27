@@ -1,6 +1,6 @@
 // Drives a disposable install in Chrome across the end of a sign-in, with
-// text typed in the full editor, the Stream's composer, a comment form and
-// Quick edit, for a browser that is remembered and one that is not. Started by
+// text typed in the full editor, the Stream's composer, a comment form, Edit
+// Profile and Quick edit, for a browser that is remembered and one that is not. Started by
 // scripts/sign-in-lifetime-text-runtime-test.php, which seeds the records
 // and checks the results and the database. Every wait has a time limit, and
 // a wait that runs out says what it was waiting for.
@@ -23,6 +23,8 @@ const shots = process.env.BMS_SIGN_IN_TEXT_SHOTS || '';
 const LIMIT = 15000;
 // How long a sign-in lasts while the test waits one out, in seconds.
 const SHORT = 2;
+// A PNG of 40 by 40 pixels.
+const picture = process.env.BMS_SIGN_IN_TEXT_PICTURE || '';
 const result = {ending: ending === 'cleanup' ? 'cleanup' : 'idle', scenarios: {}};
 
 const within = async (what, promise) => {
@@ -258,6 +260,122 @@ const setLimit = (seconds) => fs.writeFileSync(limitFile, String(seconds));
         await within('the comment to show', page.waitForFunction((text) => (document.querySelector('[data-public-comment-list]') || {textContent: ''}).textContent.indexOf(text) !== -1, text));
         seen.listedAfter = true;
       }
+      await context.close();
+    }
+
+    // Edit Profile, for a commenter: a headline, a link added on the page and
+    // a chosen picture. Remembered; not remembered, signed in again in
+    // another tab; and with another account signed in in the other tab.
+    for (const name of ['profile-remembered', 'profile-not-remembered', 'profile-another-account']) {
+      const seen = result.scenarios[name] = {headline: 'Headline, ' + name};
+      const {context, page} = await open();
+      await signIn(page, 'reader', name === 'profile-remembered');
+      await within('Edit Profile', page.goto(base + '/account.php?section=profile'));
+      // The links an earlier browser saved go first.
+      while (await page.locator('[data-profile-link-row]').count() > 1) { await page.locator('[data-profile-link-remove]').last().click(); }
+      await page.locator('[name=headline]').fill(seen.headline);
+      await page.locator('[name="profile_links[label][]"]').first().fill('First');
+      await page.locator('[name="profile_links[url][]"]').first().fill('https://first.example/');
+      await page.locator('[data-profile-link-add]').click();
+      await page.locator('[data-profile-link-row]').last().locator('input').first().fill(name);
+      await page.locator('[data-profile-link-row]').last().locator('input').last().fill('https://' + name + '.example/');
+      await page.locator('[name=avatar]').setInputFiles({name: 'me.png', mimeType: 'image/png', buffer: Buffer.from(picture, 'base64')});
+      await endSignIn();
+      const save = page.locator('.profile-edit-save button');
+      const press = async (what) => {
+        await page.evaluate(() => { window.beforeSave = true; });
+        await save.click();
+        // A notice of an earlier press is gone by now.
+        const how = await within(what, (async () => {
+          for (;;) {
+            const now = await page.evaluate(() => (!window.beforeSave && document.readyState === 'complete' ? 'left' : (document.querySelector('[data-profile-not-saved]') ? 'message' : ''))).catch(() => '');
+            if (now !== '') { return now; }
+            await sleep(50);
+          }
+        })());
+        return how;
+      };
+      const view = () => page.evaluate(() => ({
+        notice: (document.querySelector('[data-profile-not-saved], .account-notice') || {textContent: ''}).textContent.trim(),
+        headline: (document.querySelector('[name=headline]') || {value: ''}).value,
+        links: Array.from(document.querySelectorAll('[data-profile-link-row] input[name="profile_links[label][]"]')).map((input) => input.value),
+        picture: ((document.querySelector('[name=avatar]') || {}).files || []).length,
+        button: (document.querySelector('.profile-edit-save button') || {textContent: ''}).textContent.trim(),
+      }));
+      if (name === 'profile-another-account') {
+        await context.clearCookies();
+        setLimit(3600);
+        await signInElsewhere(context, 'other');
+      }
+      seen.first = await press('Save Profile after the break');
+      setLimit(3600);
+      seen.after = await view();
+      if (name !== 'profile-remembered') {
+        await shoot(page, name);
+        if (name === 'profile-another-account') { await context.clearCookies(); }
+        await signInElsewhere(context, 'reader');
+        seen.second = await press('Save Profile pressed again');
+        seen.then = await view();
+      }
+      await context.close();
+    }
+
+    // Edit Profile's own check of the pictures' sizes, before the form is
+    // sent: one larger than its field takes, and several that are more
+    // together than a form may be.
+    {
+      const seen = result.scenarios['profile-sizes'] = {};
+      const {context, page} = await open();
+      await signIn(page, 'reader', false);
+      await within('Edit Profile', page.goto(base + '/account.php?section=profile'));
+      const limits = await page.evaluate(() => ({file: Number(document.querySelector('[name=avatar]').dataset.maxBytes), form: Number(document.querySelector('.profile-edit-form').dataset.maxBytes)}));
+      seen.limits = limits;
+      let sent = 0;
+      page.on('request', (request) => { if (request.method() === 'POST' && request.url().includes('/account.php')) { sent += 1; } });
+      await page.locator('[name=headline]').fill('Headline, profile-sizes');
+      const file = (size) => ({name: 'large.png', mimeType: 'image/png', buffer: Buffer.alloc(size, 1)});
+      await page.locator('[name=avatar]').setInputFiles(file(limits.file + 1));
+      seen.message = await page.locator('[name=avatar]').evaluate((input) => input.validationMessage);
+      await page.locator('.profile-edit-save button').click();
+      await sleep(300);
+      seen.sentWithOne = sent;
+      // Each as large as its field takes: more together than the form may be.
+      await page.evaluate((size) => {
+        document.querySelector('.profile-edit-form').dataset.maxBytes = String(size);
+      }, limits.file);
+      await page.locator('[name=avatar]').setInputFiles(file(Math.floor(limits.file * 0.6)));
+      seen.messageAfter = await page.locator('[name=avatar]').evaluate((input) => input.validationMessage);
+      await page.locator('[name=cover_image]').setInputFiles(file(Math.floor(limits.file * 0.6)));
+      await page.locator('.profile-edit-save button').click();
+      await within('the notice', page.locator('[data-profile-not-saved]').waitFor());
+      seen.notice = await page.locator('[data-profile-not-saved]').innerText();
+      seen.headline = await page.locator('[name=headline]').inputValue();
+      seen.sentTogether = sent;
+      await shoot(page, 'profile-sizes');
+      await context.close();
+    }
+
+    // A save of Edit Profile that takes long, stopped with the browser's
+    // Stop: Save Profile works again after a while, and saves what was typed.
+    {
+      const seen = result.scenarios['profile-stopped'] = {};
+      const {context, page} = await open();
+      await signIn(page, 'reader', false);
+      await within('Edit Profile', page.goto(base + '/account.php?section=profile'));
+      await page.locator('[name=headline]').fill('Headline, profile-stopped');
+      let held;
+      const posted = new Promise((resolve) => { held = resolve; });
+      await page.route('**/account.php**', (route) => (route.request().method() === 'POST' ? held() : route.fallback()));
+      const save = page.locator('.profile-edit-save button');
+      await save.click({noWaitAfter: true});
+      await within('the form to be sent', posted);
+      await (await context.newCDPSession(page)).send('Page.stopLoading');
+      seen.sending = [await save.textContent(), await save.isDisabled()];
+      await page.unroute('**/account.php**');
+      await within('Save Profile to work again', page.waitForFunction(() => !document.querySelector('.profile-edit-save button').disabled));
+      seen.stopped = [await save.textContent(), await page.locator('[name=headline]').inputValue()];
+      await within('the second press', Promise.all([page.waitForNavigation(), save.click()]));
+      seen.saved = [await page.locator('.account-notice').first().innerText().catch(() => ''), await page.locator('[name=headline]').inputValue()];
       await context.close();
     }
 

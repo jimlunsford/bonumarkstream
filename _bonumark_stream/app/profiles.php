@@ -1,11 +1,11 @@
 <?php
 /**
  * Profiles: finding a public profile and its address, the author shown
- * with a post, a profile's counts, and its identity: reading it, saving it
- * and changing it from the Account page.
+ * with a post, a profile's counts, and its identity: reading it and saving
+ * it.
  *
- * Images, links, photos, the Account page's activity and the public profile
- * page are in the profiles-*.php files, by topic. This file loads them
+ * Images, links, photos, the Account page's activity, the public profile
+ * page and the Edit Profile form are in the profiles-*.php files, by topic. This file loads them
  * first, so they are all defined before anything else runs, as when they
  * were all in this file.
  */
@@ -15,6 +15,7 @@ require_once __DIR__ . '/profiles-links.php';
 require_once __DIR__ . '/profiles-photos.php';
 require_once __DIR__ . '/profiles-account.php';
 require_once __DIR__ . '/profiles-page.php';
+require_once __DIR__ . '/profiles-form.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/media.php';
@@ -170,11 +171,12 @@ function bms_profile_member_since_label(array $user): string
     if ($raw === '') {
         return '';
     }
-    $time = strtotime($raw);
-    if ($time === false) {
+    // Stored in UTC, and shown on the site's clock, as on the account page.
+    try {
+        return (new DateTimeImmutable($raw, bms_utc_timezone()))->setTimezone(bms_site_timezone())->format('M j, Y');
+    } catch (Throwable $e) {
         return '';
     }
-    return date('M j, Y', $time);
 }
 
 
@@ -212,6 +214,8 @@ function bms_profile_json_list(mixed $raw): array
  * saved one. Throws when it can't be read: what is shown or saved in its
  * place would be blank. A site whose files are ahead of its migrations may
  * have no table for it yet, and has the Profile the account's row holds.
+ * The links an early version kept in the account's own row count only for an
+ * account without a stored Profile: migration 0015 copied them into it.
  */
 function bms_stored_profile_identity(int $userId, ?array $user = null): array
 {
@@ -225,6 +229,7 @@ function bms_stored_profile_identity(int $userId, ?array $user = null): array
         $stmt->execute(['user_id' => $userId]);
         $row = $stmt->fetch();
         if (is_array($row)) {
+            $user = null;
             $identity['headline'] = trim((string)($row['headline'] ?? ''));
             $identity['about_markdown'] = trim((string)($row['about_markdown'] ?? ''));
             $identity['location'] = trim((string)($row['location'] ?? ''));
@@ -244,7 +249,7 @@ function bms_stored_profile_identity(int $userId, ?array $user = null): array
         }
     }
 
-    if (!$identity['links'] && is_array($user)) {
+    if (is_array($user)) {
         $identity['links'] = bms_profile_social_links_for_user($user);
     }
 
@@ -312,35 +317,48 @@ function bms_profile_identity_save(int $userId, array $identity, array $columns)
     $stmt->execute($values);
 }
 
+/**
+ * $value as a Profile field stores it, refused past $limit characters. A
+ * line break is one character, as the form's own fields count it: a browser
+ * sends each as two, and it is stored as one.
+ */
 function bms_profile_text_with_limit(string $value, int $limit, string $label): string
 {
-    $value = trim($value);
-    $length = function_exists('mb_strlen') ? mb_strlen($value) : strlen($value);
-    if ($length > $limit) {
+    $value = trim(str_replace(["\r\n", "\r"], "\n", $value));
+    if (bms_text_length($value) > $limit) {
         throw new RuntimeException($label . ' is too long. Keep it under ' . $limit . ' characters.');
     }
     return $value;
 }
 
-function bms_profile_normalize_interests(string $input): array
+/**
+ * The interests typed in $input, one a line or between commas, each once.
+ * $leftOut gets the ones past the twelfth, which a Profile doesn't store.
+ */
+function bms_profile_normalize_interests(string $input, array &$leftOut = []): array
 {
     $parts = preg_split('/[\r\n,]+/', $input) ?: [];
     $interests = [];
     $seen = [];
 
     foreach ($parts as $part) {
-        $interest = bms_profile_text_with_limit((string)$part, 50, 'Interest');
+        $interest = trim((string)$part);
         if ($interest === '') {
             continue;
+        }
+        // One that is left out can't be too long.
+        if (count($interests) < BMS_PROFILE_INTEREST_LIMIT) {
+            $interest = bms_profile_text_with_limit($interest, 50, 'Interest');
         }
         $key = function_exists('mb_strtolower') ? mb_strtolower($interest) : strtolower($interest);
         if (isset($seen[$key])) {
             continue;
         }
         $seen[$key] = true;
-        $interests[] = $interest;
-        if (count($interests) >= 12) {
-            break;
+        if (count($interests) < BMS_PROFILE_INTEREST_LIMIT) {
+            $interests[] = $interest;
+        } else {
+            $leftOut[] = $interest;
         }
     }
     return $interests;
@@ -356,93 +374,6 @@ function bms_profile_interests_form_value(array $identity): string
         }
     }
     return implode("\n", $items);
-}
-
-function bms_update_current_user_identity(
-    string $displayName,
-    string $bio,
-    string $website,
-    string $profileVisibility,
-    string $headline,
-    string $location,
-    string $aboutMarkdown,
-    string $nowText,
-    array $linksInput,
-    string $interestsInput,
-    array $featuredInput,
-    bool $showPostCount,
-    bool $showCommentCount,
-    bool $showMemberSince
-): array {
-    $current = bms_current_user();
-    $currentId = (int)($current['id'] ?? 0);
-    if ($currentId < 1) {
-        throw new RuntimeException('You must be signed in to edit a profile.');
-    }
-
-    $displayName = bms_display_name_from_input($displayName);
-    $bio = bms_profile_text_with_limit($bio, 1000, 'Profile bio');
-    $website = bms_profile_normalize_public_url($website, 'website URL');
-    $profileVisibility = $profileVisibility === 'private' ? 'private' : 'public';
-    $headline = bms_profile_text_with_limit($headline, 180, 'Headline');
-    $location = bms_profile_text_with_limit($location, 190, 'Location');
-    $aboutMarkdown = bms_profile_text_with_limit($aboutMarkdown, 12000, 'About section');
-    $nowText = bms_profile_text_with_limit($nowText, 800, 'Now section');
-    $links = bms_profile_normalize_links_input($linksInput);
-    $interests = bms_profile_normalize_interests($interestsInput);
-    $featuredItems = bms_profile_normalize_featured_input($featuredInput);
-
-    $pdo = bms_db();
-    $startedTransaction = !$pdo->inTransaction();
-    if ($startedTransaction) {
-        $pdo->beginTransaction();
-    }
-
-    try {
-        $existingIdentity = bms_profile_identity_to_use($current, 'nothing was changed');
-        $listed = bms_sitemap_listed_profile($currentId);
-        $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET display_name = :display_name, bio = :bio, website = :website, profile_visibility = :profile_visibility, updated_at = NOW() WHERE id = :id');
-        $stmt->execute([
-            'display_name' => $displayName,
-            'bio' => $bio,
-            'website' => $website,
-            'profile_visibility' => $profileVisibility,
-            'id' => $currentId,
-        ]);
-        bms_sitemap_profile_changed($currentId, $listed);
-
-        bms_profile_identity_save($currentId, array_replace($existingIdentity, [
-            'headline' => $headline,
-            'about_markdown' => $aboutMarkdown,
-            'location' => $location,
-            'now_text' => $nowText,
-            'links' => $links,
-            'interests' => $interests,
-            'featured_items' => $featuredItems,
-            'show_post_count' => $showPostCount,
-            'show_comment_count' => $showCommentCount,
-            'show_member_since' => $showMemberSince,
-        ]), ['headline', 'about_markdown', 'location', 'now_text', 'links_json', 'interests_json', 'featured_items_json', 'show_post_count', 'show_comment_count', 'show_member_since']);
-
-        if (bms_normalize_role((string)($current['role'] ?? 'commenter')) === 'admin') {
-            bms_set_setting('author_name', $displayName);
-        }
-
-        if ($startedTransaction && $pdo->inTransaction()) {
-            $pdo->commit();
-        }
-    } catch (Throwable $e) {
-        if ($startedTransaction && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $e;
-    }
-
-    $updatedUser = bms_find_user_by_id($currentId) ?? bms_current_user();
-    return [
-        'user' => $updatedUser,
-        'identity' => bms_profile_identity_for_user($currentId, $updatedUser),
-    ];
 }
 
 function bms_public_site_owner_user(): ?array

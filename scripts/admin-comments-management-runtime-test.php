@@ -398,6 +398,36 @@ $seed->execute(['other-post', $posts['other-post'], $createdId, 'Reassignment fi
 $reassignCommentId = (int)$pdo->lastInsertId();
 $response = bts_request($site, $editPath, $owner, ['csrf_token' => $token, 'action' => 'delete_user', 'confirm_username' => 'created', 'reassign_to' => $ownerId]);
 bts_expect($response['status'] === 302 && bms_comments_test_row($pdo, $prefix, 'users', $createdId) === [] && (int)bms_comments_test_row($pdo, $prefix, 'comments', $reassignCommentId)['user_id'] === $ownerId, 'Confirmed account deletion reassigns existing comments before removal');
+// A form that doesn't say what to do with the comments, as one from an
+// earlier version, gives them to the other account, as above. The form asks
+// (Work 85B): for a commenter, Trash is chosen.
+$comments = static function (array $ids) use ($pdo, $prefix): array {
+    return array_map(static function (int $id) use ($pdo, $prefix): array {
+        $row = bms_comments_test_row($pdo, $prefix, 'comments', $id);
+        return [(int)($row['user_id'] ?? 0), $row['status'] ?? ''];
+    }, $ids);
+};
+foreach (['trash' => 'are in Trash, and its other records now belong to', 'reassign' => 'and its other records now belong to'] as $choice => $said) {
+    bts_request($site, '/admin/user-new.php', $owner, ['csrf_token' => $token, 'new_commenter_username' => 'leaving', 'new_commenter_display_name' => 'Leaving Fixture', 'new_commenter_email' => 'leaving@example.test', 'new_commenter_password' => 'temporary-cedar-river-42']);
+    $leavingId = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username='leaving'")->fetchColumn();
+    $leaving = [];
+    foreach (['approved', 'pending', 'trash'] as $status) {
+        $seed->execute(['other-post', $posts['other-post'], $leavingId, 'Words of the one who leaves, ' . $status . '.', $status, '2026-01-01 12:00:00', '2026-01-01 12:00:00', '2026-01-01 12:00:00']);
+        $leaving[] = (int)$pdo->lastInsertId();
+    }
+    $page = bts_request($site, '/admin/user-edit.php?id=' . $leavingId, $owner);
+    $fields = bts_form_fields($page['body'], 'value="delete_user"');
+    bts_expect(($fields['comments_action'] ?? '') === 'trash' && str_contains($page['body'], 'One you restore later shows that account\'s name and picture.'), 'Deleting a commenter offers Trash for its comments, and says whose name one restored later has');
+    bts_expect(str_contains($page['body'], 'Its 2 comments move to Trash.') && str_contains($page['body'], 'Its 2 comments stay on the site under the name of the account chosen in the form'), 'The question counts the comments that aren\'t in Trash already');
+    $response = bts_request($site, '/admin/user-edit.php?id=' . $leavingId, $owner, ['comments_action' => $choice, 'confirm_username' => 'leaving', 'reassign_to' => (string)$ownerId] + $fields);
+    $feedback = bts_request($site, '/admin/users.php', $owner);
+    $name = (string)$pdo->query("SELECT display_name FROM `{$prefix}users` WHERE id=" . $ownerId)->fetchColumn();
+    bts_expect($response['status'] === 302 && bms_comments_test_row($pdo, $prefix, 'users', $leavingId) === [] && str_contains(html_entity_decode($feedback['body'], ENT_QUOTES), 'Account deleted. Its 2 comments ' . $said . ' ' . $name . '.'), 'The account is deleted, and Admin says what became of its comments: ' . $choice);
+    bts_expect($comments($leaving) === array_map(static fn(string $status): array => [$ownerId, $choice === 'trash' ? 'trash' : $status], ['approved', 'pending', 'trash']), 'Its comments, approved, pending and in Trash, are kept under the other account: ' . $choice);
+    $shown = bts_request($site, '/comments.php?slug=other-post', $guest)['body'];
+    bts_expect(str_contains($shown, 'Words of the one who leaves, approved.') === ($choice === 'reassign') && !str_contains($shown, 'leaves, pending'), 'What a visitor reads of them: ' . $choice);
+    $pdo->exec("DELETE FROM `{$prefix}comments` WHERE id IN (" . implode(',', $leaving) . ')');
+}
 $response = bts_request($site, '/admin/user-edit.php?id=' . $ownerId, $owner, ['csrf_token' => $token, 'action' => 'delete_user', 'confirm_username' => 'owner', 'reassign_to' => $commenterId]);
 bts_expect($response['status'] === 302 && bms_comments_test_row($pdo, $prefix, 'users', $ownerId)['role'] === 'admin', 'Sole Admin deletion is rejected by existing editor safeguards');
 

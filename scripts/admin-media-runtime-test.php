@@ -541,4 +541,31 @@ if (function_exists('imagecreatetruecolor') && function_exists('imagepng')) {
     bts_skip('Quick Post photos', 'GD PNG unavailable.');
 }
 
+// A video or audio file says that its place and camera data stay in it, where
+// it is uploaded and in the library, also one that was there before (Work 85B).
+bts_section('What a video or audio file keeps', static function () use ($site, &$owner, $pdo, $prefix): void {
+    $text = static fn(string $html): string => trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES)) ?? '');
+    $files = [
+        'video' => ['film.mp4', 'video/mp4', "\0\0\0\x18ftypmp42\0\0\0\0mp42isom\0\0\0\x10mdat12345678"],
+        'audio file' => ['sound.wav', 'audio/wav', 'RIFF' . pack('V', 44) . 'WAVEfmt ' . pack('VvvVVvv', 16, 1, 1, 8000, 8000, 1, 8) . 'data' . pack('V', 8) . '12345678'],
+    ];
+    foreach ($files as $kind => $file) {
+        $warning = 'This ' . $kind . ' may still say where, when and with what it was recorded, to anyone who downloads it. Only images are cleaned. To take that out, remove it with another program and upload the file again.';
+        $form = bts_form_fields(bts_request($site, '/admin/media-upload.php', $owner)['body'], 'name="media_file"');
+        $answer = bts_request($site, '/admin/media-upload.php', $owner, $form, ['files' => ['media_file' => $file]]);
+        $row = $pdo->query("SELECT * FROM `{$prefix}media` ORDER BY id DESC LIMIT 1")->fetch();
+        bts_check($answer['status'] === 302 && $row['original_filename'] === $file[0] && $row['privacy_status'] === 'not_applicable', 'The ' . $kind . ' is stored, and its record is as before');
+        $page = bts_request($site, '/admin/media-edit.php?id=' . $row['id'], $owner)['body'];
+        bts_check(substr_count($text($page), $warning) === 2 && str_contains($text($page), 'Media uploaded with a randomized filename. ' . $warning), 'After the upload, the notice and the ' . $kind . '\'s own page say what stays in it');
+        // One an earlier version stored, with the note it had.
+        $pdo->prepare("UPDATE `{$prefix}media` SET privacy_status = ?, privacy_note = ? WHERE id = ?")->execute($kind === 'video' ? ['legacy_unchecked', '', $row['id']] : ['not_applicable', 'Filename randomized. Metadata stripping applies to supported image uploads.', $row['id']]);
+        bts_check(str_contains($text(bts_request($site, '/admin/media-edit.php?id=' . $row['id'], $owner)['body']), $warning), 'So does the page of one stored by an earlier version');
+        $library = bts_request($site, '/admin/media.php?s=' . $file[0], $owner)['body'];
+        $card = bms_media_test_xpath($library)->query('//article[@data-media-item]')->item(0);
+        bts_check_same([$card?->getAttribute('data-media-status-label'), $card?->getAttribute('data-media-status-class'), $card?->getAttribute('data-media-note')], ['Metadata warning', 'warning', 'Filename randomized, but ' . ($kind === 'video' ? 'a video' : 'an audio file') . ' keeps what was saved in it, such as the place and the camera or phone. Only images are cleaned.'], 'Its card in the library');
+        $picker = bts_request($site, '/admin/media-picker.php', $owner, ['csrf_token' => $form['csrf_token'], 'action' => 'upload'], ['files' => ['media_file' => $file]]);
+        bts_check_same(json_decode($picker['body'], true)['message'] ?? '', 'Media uploaded. ' . $warning, 'Uploaded in the editor\'s Add Media window: what it says');
+    }
+});
+
 bts_finish('Admin Media runtime regression');

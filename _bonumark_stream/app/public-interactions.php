@@ -47,16 +47,40 @@ function bms_public_interaction_counts_for_slugs(array $slugs): array
         }
         $remote = bms_db()->prepare("SELECT i.target_post_id, i.actor_uri FROM " . bms_table('activitypub_remote_interactions') . " i INNER JOIN " . bms_table('activitypub_local_objects') . " o ON o.post_id = i.target_post_id AND o.publication_generation = i.target_publication_generation AND o.object_uri = i.target_object_uri INNER JOIN " . bms_table('activitypub_remote_actors') . " a ON a.id = i.remote_actor_id WHERE i.target_post_id IN (" . $marks . ") AND i.interaction_type = 'Like' AND i.state = 'active' AND o.deleted_at IS NULL AND a.lifecycle_state = 'active'");
         $remote->execute($params);
-        $blocked = [];
-        foreach ($remote->fetchAll() ?: [] as $reaction) {
-            $actor = (string)$reaction['actor_uri'];
-            $blocked[$actor] ??= bms_activitypub_actor_is_blocked($actor);
-            if (!$blocked[$actor]) {
-                $result[$ids[(int)$reaction['target_post_id']]]['likes']++;
+        $blocks ??= bms_public_interaction_blocks();
+        while (($reaction = $remote->fetch(PDO::FETCH_NUM)) !== false) {
+            if (!bms_public_interaction_actor_is_blocked((string)$reaction[1], $blocks)) {
+                $result[$ids[(int)$reaction[0]]]['likes']++;
             }
         }
     }
     return $result;
+}
+
+/**
+ * The remote accounts and domains the owner has blocked, each as a key: what
+ * bms_activitypub_actor_is_blocked() asks the database for one account, read
+ * once for every Like that is counted.
+ *
+ * @return array{actors:array<string,true>,domains:array<string,true>}
+ */
+function bms_public_interaction_blocks(): array
+{
+    $blocks = ['actors' => [], 'domains' => []];
+    foreach (bms_db()->query('SELECT actor_uri FROM ' . bms_table('activitypub_followers') . " WHERE state = 'blocked'")->fetchAll(PDO::FETCH_COLUMN) as $actor) {
+        $blocks['actors'][bms_text_lower(rtrim((string)$actor))] = true;
+    }
+    foreach (bms_db()->query('SELECT block_type, block_value FROM ' . bms_table('activitypub_blocks') . " WHERE block_type IN ('actor', 'domain')")->fetchAll(PDO::FETCH_NUM) as [$type, $value]) {
+        $blocks[$type === 'domain' ? 'domains' : 'actors'][bms_text_lower(rtrim((string)$value))] = true;
+    }
+    return $blocks;
+}
+
+/** Whether $blocks (bms_public_interaction_blocks()) hold the account $actorUri or its domain, in any letter case, as the database compares them. */
+function bms_public_interaction_actor_is_blocked(string $actorUri, array $blocks): bool
+{
+    return ($blocks['actors'] !== [] && isset($blocks['actors'][bms_text_lower(rtrim($actorUri))]))
+        || ($blocks['domains'] !== [] && isset($blocks['domains'][bms_activitypub_actor_domain($actorUri)]));
 }
 
 function bms_public_interaction_counts_for_slug(string $slug): array

@@ -14,14 +14,18 @@ $postCounts = is_array($data['account_post_counts'] ?? null) ? $data['account_po
 $commentCounts = is_array($data['account_comment_counts'] ?? null) ? $data['account_comment_counts'] : ['approved' => 0, 'pending' => 0, 'total' => 0];
 $recentComments = is_array($data['account_recent_comments'] ?? null) ? $data['account_recent_comments'] : [];
 $recentPosts = is_array($data['account_recent_posts'] ?? null) ? $data['account_recent_posts'] : [];
-$profileIdentity = is_array($data['profile_identity'] ?? null) ? $data['profile_identity'] : [];
-$profileLinkRows = is_array($data['profile_link_rows'] ?? null) ? $data['profile_link_rows'] : [];
-$profileInterestsValue = (string)($data['profile_interests_value'] ?? '');
-$profileFeaturedRows = is_array($data['profile_featured_rows'] ?? null) ? $data['profile_featured_rows'] : [];
+// Edit Profile's fields and rows: the stored Profile's, or what a refused save sent.
+$profileForm = is_array($data['profile_form'] ?? null) ? $data['profile_form'] : [];
+$profileLinkRows = is_array($profileForm['link_rows'] ?? null) ? $profileForm['link_rows'] : [];
+$profileFeaturedRows = is_array($profileForm['featured_rows'] ?? null) ? $profileForm['featured_rows'] : [];
+$profilePhotoRows = is_array($profileForm['photo_rows'] ?? null) ? $profileForm['photo_rows'] : [];
 $profileFeaturedStreamOptions = is_array($data['profile_featured_stream_options'] ?? null) ? $data['profile_featured_stream_options'] : [];
 $profileFeaturedPageOptions = is_array($data['profile_featured_page_options'] ?? null) ? $data['profile_featured_page_options'] : [];
-$profilePhotoRows = is_array($data['profile_photo_rows'] ?? null) ? $data['profile_photo_rows'] : [];
 $h = static fn($value): string => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+// How large each picture may be here, as its field says it, and as the page's script checks it before the form is sent.
+$profileMaxBytes = is_array($profileForm['max_bytes'] ?? null) ? $profileForm['max_bytes'] : [];
+$pictureLimit = static fn(string $kind): string => bms_format_bytes((int)($profileMaxBytes[$kind] ?? 0));
+$pictureLimitAttributes = static fn(string $kind): string => ' data-max-bytes="' . (int)($profileMaxBytes[$kind] ?? 0) . '" data-max-label="' . $h($pictureLimit($kind)) . '"';
 $formatDate = static function ($value): string {
     $value = trim((string)$value);
     if ($value === '') {
@@ -65,6 +69,9 @@ $formatDate = static function ($value): string {
                 <div>
                   <h1>Edit Profile</h1>
                   <p class="meta">Manage the public information and sections shown on your Profile.</p>
+                  <?php if ((string)($data['profile_saved_url'] ?? '') !== ''): ?>
+                    <p class="meta"><a href="<?= $h((string)$data['profile_saved_url']) ?>">Show the saved Profile instead</a></p>
+                  <?php endif; ?>
                 </div>
               </div>
               <div class="stream-card-actions">
@@ -79,9 +86,11 @@ $formatDate = static function ($value): string {
               <p class="meta">It can't be edited or exported until it can. Open this page again in a few minutes.</p>
             </section>
             <?php else: ?>
-            <form method="post" class="account-form profile-edit-form" enctype="multipart/form-data">
+            <form method="post" class="account-form profile-edit-form" enctype="multipart/form-data" data-profile-account="<?= (int)($user['id'] ?? 0) ?>"<?= $pictureLimitAttributes('form') ?>>
               <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
               <input type="hidden" name="action" value="profile">
+              <input type="hidden" name="profile_account" value="<?= $h((string)($profileForm['account'] ?? '')) ?>">
+              <input type="hidden" name="profile_mark" value="<?= $h((string)($profileForm['mark'] ?? '')) ?>">
 
               <section class="stream-state-card account-card ledger-panel ledger-account-panel profile-edit-section">
                 <div class="profile-edit-section-heading">
@@ -96,11 +105,12 @@ $formatDate = static function ($value): string {
                     </div>
                   <?php endif; ?>
                   <label class="profile-file-control"><?= !empty($data['has_profile_cover']) ? 'Change cover image' : 'Cover image' ?>
-                    <input name="cover_image" type="file" accept="image/jpeg,image/png,image/webp">
+                    <input name="cover_image" type="file" accept="image/jpeg,image/png,image/webp"<?= $pictureLimitAttributes('cover') ?>>
                   </label>
-                  <p class="field-help account-profile-help">Recommended size: 1600 × 600 pixels or wider. Upload a JPG, PNG, or WebP image under 6 MB.</p>
+                  <?php if (!empty($profileForm['cover_image_file'])): ?><p class="field-help account-profile-help warning-text">Choose the cover image again: it was not saved.</p><?php endif; ?>
+                  <p class="field-help account-profile-help">Recommended size: 1600 × 600 pixels or wider. Upload a JPG, PNG, or WebP image under <?= $h($pictureLimit('cover')) ?>.</p>
                   <?php if (!empty($data['has_profile_cover'])): ?>
-                    <label class="profile-toggle-line profile-remove-control"><input type="checkbox" name="remove_cover_image" value="1"> <span>Remove cover image</span></label>
+                    <label class="profile-toggle-line profile-remove-control"><input type="checkbox" name="remove_cover_image" value="1"<?= !empty($profileForm['remove_cover_image']) ? ' checked' : '' ?>> <span>Remove cover image</span></label>
                   <?php endif; ?>
                 </div>
 
@@ -109,26 +119,27 @@ $formatDate = static function ($value): string {
                     <div class="stream-card-avatar account-avatar-preview"><?= (string)($data['avatar_markup'] ?? '') ?></div>
                     <div class="profile-avatar-controls">
                       <label class="profile-file-control"><?= !empty($data['has_avatar']) ? 'Change profile picture' : 'Profile picture' ?>
-                        <input name="avatar" type="file" accept="image/jpeg,image/png,image/gif,image/webp">
+                        <input name="avatar" type="file" accept="image/jpeg,image/png,image/gif,image/webp"<?= $pictureLimitAttributes('avatar') ?>>
                       </label>
-                      <p class="field-help account-profile-help">Upload a JPG, PNG, GIF, or WebP image under 4 MB. Square images look best.</p>
+                      <?php if (!empty($profileForm['avatar_file'])): ?><p class="field-help account-profile-help warning-text">Choose the profile picture again: it was not saved.</p><?php endif; ?>
+                      <p class="field-help account-profile-help">Upload a JPG, PNG, GIF, or WebP image under <?= $h($pictureLimit('avatar')) ?>. Square images look best.</p>
                       <?php if (!empty($data['has_avatar'])): ?>
-                        <label class="profile-toggle-line profile-remove-control"><input type="checkbox" name="remove_avatar" value="1"> <span>Remove profile picture</span></label>
+                        <label class="profile-toggle-line profile-remove-control"><input type="checkbox" name="remove_avatar" value="1"<?= !empty($profileForm['remove_avatar']) ? ' checked' : '' ?>> <span>Remove profile picture</span></label>
                       <?php endif; ?>
                     </div>
                   </div>
                 </div>
 
-                <label>Display name<input name="display_name" value="<?= $h((string)($user['display_name'] ?? '')) ?>" autocomplete="name" maxlength="120" required></label>
-                <label>Headline<input name="headline" value="<?= $h((string)($profileIdentity['headline'] ?? '')) ?>" maxlength="180" placeholder="A short line that introduces you."></label>
+                <label>Display name<input name="display_name" value="<?= $h((string)($profileForm['display_name'] ?? '')) ?>" autocomplete="name" maxlength="120" required></label>
+                <label>Headline<input name="headline" value="<?= $h((string)($profileForm['headline'] ?? '')) ?>" maxlength="180" placeholder="A short line that introduces you."></label>
                 <p class="field-help account-profile-help">Keep this short. It should establish who you are before someone reads the rest of the profile.</p>
 
-                <label>Location<input name="location" value="<?= $h((string)($profileIdentity['location'] ?? '')) ?>" maxlength="190" placeholder="City, region, or somewhere broader"></label>
+                <label>Location<input name="location" value="<?= $h((string)($profileForm['location'] ?? '')) ?>" maxlength="190" placeholder="City, region, or somewhere broader"></label>
 
-                <label>Short bio<textarea name="bio" rows="4" maxlength="1000" placeholder="A concise public bio."><?= $h((string)($user['bio'] ?? '')) ?></textarea></label>
+                <label>Short bio<textarea name="bio" rows="4" maxlength="1000" placeholder="A concise public bio."><?= $h((string)($profileForm['bio'] ?? '')) ?></textarea></label>
                 <p class="field-help account-profile-help">The short bio is useful anywhere Bonumark needs a compact description of you.</p>
 
-                <label>Website<input name="website" type="url" value="<?= $h((string)($user['website'] ?? '')) ?>" placeholder="https://example.com" autocomplete="url"></label>
+                <label>Website<input name="website" type="url" value="<?= $h((string)($profileForm['website'] ?? '')) ?>" maxlength="255" placeholder="https://example.com" autocomplete="url"></label>
               </section>
 
               <section class="stream-state-card account-card ledger-panel ledger-account-panel profile-edit-section">
@@ -137,7 +148,7 @@ $formatDate = static function ($value): string {
                   <p class="meta">Use Markdown for a fuller introduction.</p>
                 </div>
                 <label>About
-                  <textarea class="profile-about-textarea" name="about_markdown" rows="9" maxlength="12000" placeholder="Tell people what matters to know about you."><?= $h((string)($profileIdentity['about_markdown'] ?? '')) ?></textarea>
+                  <textarea class="profile-about-textarea" name="about_markdown" rows="9" maxlength="12000" placeholder="Tell people what matters to know about you."><?= $h((string)($profileForm['about_markdown'] ?? '')) ?></textarea>
                 </label>
               </section>
 
@@ -166,6 +177,9 @@ $formatDate = static function ($value): string {
                             <input name="featured_items[title][]" value="<?= $h((string)($row['title'] ?? '')) ?>" maxlength="140" data-profile-featured-title placeholder="Optional for Bonumark content">
                           </label>
                         </div>
+                        <?php if (!empty($row['hidden'])): ?>
+                          <p class="field-help account-profile-help warning-text" data-profile-featured-hidden><?= (string)($row['type'] ?? '') === 'external' ? 'Your Profile leaves this out: its address is too long.' : 'Your Profile leaves this out: there is no published ' . ((string)($row['type'] ?? '') === 'page' ? 'Page' : 'Stream post') . ' at this address now.' ?></p>
+                        <?php endif; ?>
                         <label>Description
                           <textarea name="featured_items[description][]" rows="3" maxlength="320" placeholder="Optional short context for why this matters."><?= $h((string)($row['description'] ?? '')) ?></textarea>
                         </label>
@@ -233,13 +247,18 @@ $formatDate = static function ($value): string {
                 </div>
 
                 <div class="profile-photos-editor" data-profile-photos-editor data-max-photos="4">
-                  <div data-profile-photo-removals></div>
+                  <div data-profile-photo-removals>
+                    <?php foreach ((array)($profileForm['photo_removals'] ?? []) as $path): ?>
+                      <input type="hidden" name="profile_photo_remove_paths[]" value="<?= $h((string)$path) ?>">
+                    <?php endforeach; ?>
+                  </div>
                   <div class="profile-photo-edit-list" data-profile-photo-list>
                     <?php foreach ($profilePhotoRows as $row): ?>
                       <?php $slot = max(0, min(3, (int)($row['slot'] ?? 0))); ?>
                       <div class="profile-photo-edit-row <?= (string)($row['url'] ?? '') !== '' ? 'has-preview' : 'no-preview' ?>" data-profile-photo-row data-profile-photo-slot="<?= $slot ?>"<?= !empty($row['starter']) ? ' data-profile-photo-starter="1"' : '' ?>>
                         <input type="hidden" name="profile_photo_order[]" value="<?= $slot ?>" data-profile-photo-order>
                         <input type="hidden" name="profile_photos[<?= $slot ?>][existing_path]" value="<?= $h((string)($row['path'] ?? '')) ?>" data-profile-photo-existing>
+                        <input type="hidden" name="profile_photos[<?= $slot ?>][mark]" value="<?= $h((string)($row['mark'] ?? '')) ?>">
                         <?php if ((string)($row['url'] ?? '') !== ''): ?>
                           <div class="profile-photo-editor-preview">
                             <img src="<?= $h((string)$row['url']) ?>" alt="<?= $h((string)($row['alt'] ?? 'Current Profile photo')) ?>" loading="lazy" decoding="async">
@@ -247,8 +266,9 @@ $formatDate = static function ($value): string {
                         <?php endif; ?>
                         <div class="profile-photo-edit-fields">
                           <label class="profile-file-control"><?= (string)($row['path'] ?? '') !== '' ? 'Change photo' : 'Photo' ?>
-                            <input name="profile_photo_files[<?= $slot ?>]" type="file" accept="image/jpeg,image/png,image/webp" data-profile-photo-file>
+                            <input name="profile_photo_files[<?= $slot ?>]" type="file" accept="image/jpeg,image/png,image/webp" data-profile-photo-file<?= $pictureLimitAttributes('photo') ?>>
                           </label>
+                          <?php if (!empty($row['file'])): ?><p class="field-help account-profile-help warning-text">Choose this photo again: it was not saved.</p><?php endif; ?>
                           <label>Alt text
                             <input name="profile_photos[<?= $slot ?>][alt]" value="<?= $h((string)($row['alt'] ?? '')) ?>" maxlength="240" placeholder="Describe the photo for people who cannot see it." data-profile-photo-alt>
                           </label>
@@ -279,7 +299,7 @@ $formatDate = static function ($value): string {
                       <input type="hidden" value="" data-profile-photo-existing>
                       <div class="profile-photo-edit-fields">
                         <label class="profile-file-control">Photo
-                          <input type="file" accept="image/jpeg,image/png,image/webp" data-profile-photo-file>
+                          <input type="file" accept="image/jpeg,image/png,image/webp" data-profile-photo-file<?= $pictureLimitAttributes('photo') ?>>
                         </label>
                         <label>Alt text
                           <input maxlength="240" placeholder="Describe the photo for people who cannot see it." data-profile-photo-alt>
@@ -296,7 +316,7 @@ $formatDate = static function ($value): string {
                     </div>
                   </template>
                 </div>
-                <p class="field-help account-profile-help">JPG, PNG, or WebP only. Bonumark applies the configured media upload limit, privacy cleaning, and responsive image generation. Photos stay Profile-only and do not create Stream posts.</p>
+                <p class="field-help account-profile-help">JPG, PNG, or WebP images under <?= $h($pictureLimit('photo')) ?> each. Bonumark applies privacy cleaning and makes the sizes pages need. Photos stay Profile-only and do not create Stream posts.</p>
               </section>
 
               <section class="stream-state-card account-card ledger-panel ledger-account-panel profile-edit-section">
@@ -305,7 +325,7 @@ $formatDate = static function ($value): string {
                   <p class="meta">A small optional snapshot of what has your attention right now.</p>
                 </div>
                 <label>Now
-                  <textarea name="now_text" rows="5" maxlength="800" placeholder="What are you working on, reading, learning, or focused on?"><?= $h((string)($profileIdentity['now_text'] ?? '')) ?></textarea>
+                  <textarea name="now_text" rows="5" maxlength="800" placeholder="What are you working on, reading, learning, or focused on?"><?= $h((string)($profileForm['now_text'] ?? '')) ?></textarea>
                 </label>
               </section>
 
@@ -315,7 +335,7 @@ $formatDate = static function ($value): string {
                   <p class="meta">Add up to 12. Use one interest per line.</p>
                 </div>
                 <label>Interests
-                  <textarea name="interests" rows="7" placeholder="One interest per line"><?= $h($profileInterestsValue) ?></textarea>
+                  <textarea name="interests" rows="7" placeholder="One interest per line"><?= $h((string)($profileForm['interests'] ?? '')) ?></textarea>
                 </label>
               </section>
 
@@ -332,7 +352,7 @@ $formatDate = static function ($value): string {
                           <input name="profile_links[label][]" value="<?= $h((string)($row['label'] ?? '')) ?>" maxlength="60" placeholder="Label">
                         </label>
                         <label>URL
-                          <input name="profile_links[url][]" type="url" value="<?= $h((string)($row['url'] ?? '')) ?>" placeholder="https://example.com">
+                          <input name="profile_links[url][]" type="url" value="<?= $h((string)($row['url'] ?? '')) ?>" maxlength="2048" placeholder="https://example.com">
                         </label>
                         <div class="profile-link-row-actions">
                           <button type="button" class="profile-link-remove" data-profile-link-remove>Remove</button>
@@ -350,7 +370,7 @@ $formatDate = static function ($value): string {
                         <input name="profile_links[label][]" maxlength="60" placeholder="Label">
                       </label>
                       <label>URL
-                        <input name="profile_links[url][]" type="url" placeholder="https://example.com">
+                        <input name="profile_links[url][]" type="url" maxlength="2048" placeholder="https://example.com">
                       </label>
                       <div class="profile-link-row-actions">
                         <button type="button" class="profile-link-remove" data-profile-link-remove>Remove</button>
@@ -368,8 +388,8 @@ $formatDate = static function ($value): string {
 
                 <label>Profile visibility
                   <select name="profile_visibility">
-                    <option value="public"<?= ((string)($user['profile_visibility'] ?? 'public') === 'public') ? ' selected' : '' ?>>Public</option>
-                    <option value="private"<?= ((string)($user['profile_visibility'] ?? 'public') === 'private') ? ' selected' : '' ?>>Private</option>
+                    <option value="public"<?= ((string)($profileForm['profile_visibility'] ?? 'public') === 'public') ? ' selected' : '' ?>>Public</option>
+                    <option value="private"<?= ((string)($profileForm['profile_visibility'] ?? 'public') === 'private') ? ' selected' : '' ?>>Private</option>
                   </select>
                 </label>
                 <p class="field-help account-profile-help">Private profiles stay hidden from public profile pages unless you are signed in as that account or as an admin.</p>
@@ -377,9 +397,9 @@ $formatDate = static function ($value): string {
                 <fieldset class="profile-options-fieldset">
                   <legend>Optional details</legend>
                   <p class="meta">Activity numbers stay secondary and only appear when you choose to show them.</p>
-                  <label class="profile-toggle-line"><input type="checkbox" name="show_post_count" value="1"<?= !empty($profileIdentity['show_post_count']) ? ' checked' : '' ?>> <span>Show published post count</span></label>
-                  <label class="profile-toggle-line"><input type="checkbox" name="show_comment_count" value="1"<?= !empty($profileIdentity['show_comment_count']) ? ' checked' : '' ?>> <span>Show approved comment count</span></label>
-                  <label class="profile-toggle-line"><input type="checkbox" name="show_member_since" value="1"<?= !empty($profileIdentity['show_member_since']) ? ' checked' : '' ?>> <span>Show member-since date</span></label>
+                  <label class="profile-toggle-line"><input type="checkbox" name="show_post_count" value="1"<?= !empty($profileForm['show_post_count']) ? ' checked' : '' ?>> <span>Show published post count</span></label>
+                  <label class="profile-toggle-line"><input type="checkbox" name="show_comment_count" value="1"<?= !empty($profileForm['show_comment_count']) ? ' checked' : '' ?>> <span>Show approved comment count</span></label>
+                  <label class="profile-toggle-line"><input type="checkbox" name="show_member_since" value="1"<?= !empty($profileForm['show_member_since']) ? ' checked' : '' ?>> <span>Show member-since date</span></label>
                 </fieldset>
               </section>
 

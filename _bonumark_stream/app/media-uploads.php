@@ -274,8 +274,12 @@ function bms_media_upload(array $file, string $altText = '', string $caption = '
 
     $imageVariants = [];
     try {
-        $privacy = bms_media_privacy_store_upload($valid, $destination);
-        @chmod($destination, 0644);
+        // One decode serves the cleaned file and its smaller sizes.
+        [$privacy, $imageVariants] = bms_media_decoding_once($destination, static function () use ($valid, $destination, $relative, $generateDerivatives): array {
+            $privacy = bms_media_privacy_store_upload($valid, $destination);
+            @chmod($destination, 0644);
+            return [$privacy, $generateDerivatives && str_starts_with((string)$valid['mime'], 'image/') ? bms_media_generate_upload_derivatives('media/' . $relative) : []];
+        });
         $altText = trim($altText);
         $caption = trim($caption);
         if ($altText === '') {
@@ -293,9 +297,6 @@ function bms_media_upload(array $file, string $altText = '', string $caption = '
             }
         }
 
-        if ($generateDerivatives && str_starts_with((string)$valid['mime'], 'image/')) {
-            $imageVariants = bms_media_generate_upload_derivatives('media/' . $relative);
-        }
         $imageVariantsJson = $imageVariants ? json_encode($imageVariants, JSON_UNESCAPED_SLASHES) : null;
 
         // A file a Remote API token stores records the token in the same

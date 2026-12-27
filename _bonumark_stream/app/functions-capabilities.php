@@ -218,9 +218,226 @@ function bms_media_image_fits_memory(int $width, int $height): bool
 }
 
 /**
+ * The most scans a JPEG has here. Each is a pass over the whole picture: a
+ * progressive photo has about ten, and a small file with hundreds takes
+ * seconds to read.
+ */
+const BMS_MEDIA_JPEG_SCANS = 64;
+
+/** The most pixels, in all its frames together, a moving WebP has for Imagick, which reads every frame also for the first. */
+const BMS_MEDIA_FRAME_PIXELS = 16000000;
+
+/**
+ * How many scans the JPEG at $file has, or 0 when it is none. Counting stops
+ * once there are more than BMS_MEDIA_JPEG_SCANS. What counts is each header
+ * a scan can begin with, wherever in the file it is: its marker, its length
+ * and its number of colours, which have to agree. So no scan is missed for
+ * what stands before it, and in a photo no other bytes look like that.
+ */
+function bms_media_jpeg_scans(string $file): int
+{
+    $handle = @fopen($file, 'rb');
+    $scans = 0;
+    if ($handle !== false && fread($handle, 2) === "\xFF\xD8") {
+        $data = '';
+        while ($scans <= BMS_MEDIA_JPEG_SCANS && ($more = (string)fread($handle, 262144)) !== '') {
+            // With the last bytes of what came before, where a header can begin.
+            $data = substr($data, -4) . $more;
+            $scans += (int)preg_match_all('/\xFF\xDA\x00(?:\x06\x00|\x08\x01|\x0A\x02|\x0C\x03|\x0E\x04)/', $data);
+        }
+    }
+    if ($handle !== false) {
+        fclose($handle);
+    }
+    return $scans;
+}
+
+/**
+ * The frames of the GIF or WebP at $file: how many it has, and the pixels
+ * that are decoded for the first of them ('pixels'): of a GIF that frame's,
+ * which can be larger than the picture says it is, and of a WebP every
+ * frame's, as Imagick reads them all. Counting stops at 20,000. An image of
+ * another kind, or one that can't be read, has one frame of no pixels.
+ *
+ * @return array{count:int,pixels:float}
+ */
+function bms_media_image_frames(string $file): array
+{
+    $frames = ['count' => 0, 'pixels' => 0.0];
+    $handle = @fopen($file, 'rb');
+    $head = $handle !== false ? (string)fread($handle, 13) : '';
+    if (str_starts_with($head, 'GIF8') && strlen($head) === 13) {
+        // As much as a Profile picture has, and some more.
+        $data = (string)fread($handle, 8388608);
+        $end = strlen($data);
+        $at = (ord($head[10]) & 0x80) !== 0 ? 3 << ((ord($head[10]) & 7) + 1) : 0;
+        while ($at < $end && $data[$at] !== ';' && $frames['count'] < 20000) {
+            if ($data[$at] === ',') {
+                if ($at + 10 > $end) {
+                    break;
+                }
+                $size = unpack('v2', $data, $at + 5);
+                if ($frames['count']++ === 0) {
+                    $frames['pixels'] = (float)$size[1] * (float)$size[2];
+                }
+                $flags = ord($data[$at + 9]);
+                $at += 10 + (($flags & 0x80) !== 0 ? 3 << (($flags & 7) + 1) : 0) + 1;
+            } else {
+                $at += 2;
+            }
+            // Its parts, each after a byte that says its length.
+            while ($at < $end && $data[$at] !== "\0") {
+                $at += 1 + ord($data[$at]);
+            }
+            $at++;
+        }
+    } elseif (str_starts_with($head, 'RIFF') && substr($head, 8, 4) === 'WEBP') {
+        fseek($handle, 12);
+        for ($chunks = 0; strlen($chunk = (string)fread($handle, 8)) === 8; $chunks++) {
+            if ($chunks >= 20000) {
+                $frames['pixels'] = INF;
+                break;
+            }
+            $length = unpack('V', $chunk, 4)[1];
+            $next = ftell($handle) + $length + ($length & 1);
+            if (str_starts_with($chunk, 'ANMF') && strlen($frame = (string)fread($handle, 12)) === 12) {
+                // Its place, then its width and height less one, each in three bytes.
+                $size = static fn(int $at): float => (float)unpack('V', substr($frame, $at, 3) . "\0")[1] + 1.0;
+                $frames['count']++;
+                $frames['pixels'] += $size(6) * $size(9);
+            }
+            if (fseek($handle, $next) !== 0) {
+                break;
+            }
+        }
+    }
+    if ($handle !== false) {
+        fclose($handle);
+    }
+    return $frames['count'] > 0 ? $frames : ['count' => 1, 'pixels' => 0.0];
+}
+
+/**
+ * Why the uploaded image at $file, $width × $height, isn't processed here,
+ * in words for whoever uploads it, or '' when it is: it needs more memory
+ * than PHP has left, or it is a JPEG in more scans than
+ * BMS_MEDIA_JPEG_SCANS. The Media Library and Profiles both ask this before
+ * anything decodes the image.
+ */
+function bms_media_image_problem(string $file, int $width, int $height): string
+{
+    if (!bms_media_image_fits_memory($width, $height)) {
+        return bms_media_image_too_large_message($width, $height);
+    }
+    if (bms_media_jpeg_scans($file) > BMS_MEDIA_JPEG_SCANS) {
+        return 'This photo is saved in more than ' . BMS_MEDIA_JPEG_SCANS . ' passes, which take a server too long to read. Open it in a photo app, save it again as a normal JPEG, and upload that.';
+    }
+    return '';
+}
+
+/**
+ * What $work returns for the image at $file, opened by Imagick, or null when
+ * this server has no Imagick or the image takes too much. Imagick reads the
+ * first frame alone, and, as it holds images outside PHP's memory_limit, it
+ * gets a limit of its own: room for the picture three times over, at the 16
+ * bytes a pixel its largest builds take. It may use as much in files, where
+ * Imagick goes on when the server gives it little memory, or has it keep all
+ * but small pictures there. A WebP that moves is read whole for its first
+ * frame, so one with more than BMS_MEDIA_FRAME_PIXELS isn't opened. What the
+ * limits were is put back, also when PHP ends the request meanwhile, as for
+ * its time or its memory: they are the PHP process's, which may serve another
+ * site too.
+ *
+ * It gets no time limit. ImageMagick counts that from the first picture its
+ * process ever read, not from this one, so a PHP worker past it would leave
+ * a photo that has to be turned uncleaned. What bounds the time is the
+ * picture's size, its frames and its scans.
+ */
+function bms_media_with_imagick(string $file, callable $work): mixed
+{
+    if (!class_exists('Imagick') || !bms_media_can_decode($file)) {
+        return null;
+    }
+    $size = @getimagesize($file) ?: [0, 0];
+    $frames = bms_media_image_frames($file);
+    $moving = $frames['count'] > 1 && ($size['mime'] ?? '') === 'image/webp';
+    if ($moving && $frames['pixels'] > BMS_MEDIA_FRAME_PIXELS) {
+        return null;
+    }
+    $room = 67108864 + 48 * max((float)$size[0] * (float)$size[1], $moving ? $frames['pixels'] : 0.0);
+    $limits = [];
+    $restore = static function () use (&$limits): void {
+        foreach ($limits as $type => $bytes) {
+            // No limit is a number that, read as a float, is past the largest integer.
+            Imagick::setResourceLimit($type, $bytes < PHP_INT_MAX ? (int)$bytes : PHP_INT_MAX);
+        }
+        $limits = [];
+    };
+    register_shutdown_function($restore);
+    foreach ([Imagick::RESOURCETYPE_MEMORY, Imagick::RESOURCETYPE_MAP, Imagick::RESOURCETYPE_DISK] as $type) {
+        $limits[$type] = Imagick::getResourceLimit($type);
+        Imagick::setResourceLimit($type, (int)min($room, $limits[$type]));
+    }
+    $image = null;
+    try {
+        $image = new Imagick($file . '[0]');
+        return $work($image);
+    } finally {
+        $image?->clear();
+        $restore();
+    }
+}
+
+/**
+ * What $work returns, while the image at $file, once GD has decoded it, is
+ * kept for the next one that needs it (bms_media_gd_image()): an upload is
+ * cleaned and gets each of its sizes from one decode.
+ */
+function bms_media_decoding_once(string $file, callable $work): mixed
+{
+    if (isset($GLOBALS['bms_media_decoded'])) {
+        return $work();
+    }
+    $GLOBALS['bms_media_decoded'] = ['file' => $file, 'image' => null];
+    try {
+        return $work();
+    } finally {
+        unset($GLOBALS['bms_media_decoded']);
+    }
+}
+
+/** Keep $image as the image at $file, when bms_media_decoding_once() is for that file. */
+function bms_media_keep_decoded(string $file, GdImage $image): void
+{
+    if (($GLOBALS['bms_media_decoded']['file'] ?? null) === $file) {
+        $GLOBALS['bms_media_decoded']['image'] = $image;
+    }
+}
+
+/**
+ * The image at $file, $width × $height, as GD decodes it with $load, such as
+ * imagecreatefromjpeg, or as it was kept (bms_media_decoding_once()). Null
+ * when it doesn't fit the memory PHP has left (bms_media_can_decode()), or
+ * GD can't read it.
+ */
+function bms_media_gd_image(string $file, string $load, int $width = 0, int $height = 0): ?GdImage
+{
+    if (($GLOBALS['bms_media_decoded']['file'] ?? null) === $file && $GLOBALS['bms_media_decoded']['image'] instanceof GdImage) {
+        return $GLOBALS['bms_media_decoded']['image'];
+    }
+    $image = function_exists($load) && bms_media_can_decode($file, $width, $height) ? @$load($file) : null;
+    if (!$image instanceof GdImage) {
+        return null;
+    }
+    bms_media_keep_decoded($file, $image);
+    return $image;
+}
+
+/**
  * Whether the image at $file may be decoded, by GD or by Imagick: whether
  * its size, read by getimagesize() unless given, fits the memory PHP has
- * left. An image whose size cannot be read is left to the decoder.
+ * left, and, for a JPEG, whether it has no more than BMS_MEDIA_JPEG_SCANS.
+ * An image whose size cannot be read is left to the decoder.
  */
 function bms_media_can_decode(string $file, int $width = 0, int $height = 0): bool
 {
@@ -232,7 +449,7 @@ function bms_media_can_decode(string $file, int $width = 0, int $height = 0): bo
         $width = (int)($info[0] ?? 0);
         $height = (int)($info[1] ?? 0);
     }
-    return bms_media_image_fits_memory($width, $height);
+    return bms_media_image_fits_memory($width, $height) && bms_media_jpeg_scans($file) <= BMS_MEDIA_JPEG_SCANS;
 }
 
 /** Why an image $width × $height is refused when it does not fit the memory PHP has left, with the size to resize it to. */

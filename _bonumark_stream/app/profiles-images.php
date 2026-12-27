@@ -28,12 +28,10 @@ function bms_profile_image_kind(string $kind): array
             'widths' => [96, 192],
             'webp' => false,
             'messages' => [
-                'upload_signed_out' => 'You must be signed in to upload a profile picture.',
-                'remove_signed_out' => 'You must be signed in to remove a profile picture.',
                 'failed' => 'Profile picture upload failed. Choose an image and try again.',
                 'type' => 'Profile pictures must be JPG, PNG, GIF, or WebP images.',
                 'empty' => 'The profile picture file was empty.',
-                'too_large' => 'Profile picture is too large. Keep uploads under 4 MB.',
+                'too_large' => 'Profile picture is too large. Keep uploads under %s.',
                 'unreadable' => 'Bonumark Stream could not read the profile picture file.',
                 'invalid' => 'The uploaded profile picture does not appear to be a valid image.',
                 'mismatch' => 'Profile picture type did not match the file extension.',
@@ -58,12 +56,10 @@ function bms_profile_image_kind(string $kind): array
             'needs_size' => true,
             'size_first' => true,
             'messages' => [
-                'upload_signed_out' => 'You must be signed in to upload a cover image.',
-                'remove_signed_out' => 'You must be signed in to remove a cover image.',
                 'failed' => 'Cover image upload failed. Choose an image and try again.',
                 'type' => 'Cover images must be JPG, PNG, or WebP images.',
                 'empty' => 'The cover image file was empty.',
-                'too_large' => 'Cover image is too large. Keep uploads under 6 MB.',
+                'too_large' => 'Cover image is too large. Keep uploads under %s.',
                 'unreadable' => 'Bonumark Stream could not read the cover image file.',
                 'invalid' => 'The uploaded cover does not appear to be a valid image.',
                 'mismatch' => 'Cover image type did not match the file extension.',
@@ -215,11 +211,11 @@ function bms_profile_image_full_copy(string $relative, bool $ensureMissing = tru
  */
 function bms_profile_image_clean_gif(string $source, string $destination): bool
 {
-    if (!function_exists('imagecreatefromgif') || !function_exists('imagegif') || !bms_media_can_decode($source)) {
+    if (!function_exists('imagegif')) {
         return false;
     }
-    $image = @imagecreatefromgif($source);
-    if (!$image instanceof GdImage) {
+    $image = bms_media_gd_image($source, 'imagecreatefromgif');
+    if ($image === null) {
         return false;
     }
     $saved = (bool)@imagegif($image, $destination);
@@ -282,6 +278,33 @@ function bms_profile_image_delete_file(string $path, string $kind, int $userId =
 }
 
 /**
+ * Delete every file in the folders of the account $userId that hold its
+ * pictures, covers and photos and their sizes, for an account that is gone.
+ * A link is removed, and not followed.
+ */
+function bms_profile_image_empty_folders(int $userId): void
+{
+    if ($userId < 1) {
+        return;
+    }
+    foreach (['avatar', 'cover', 'photo'] as $kind) {
+        $folder = bms_profile_image_folder($kind, $userId);
+        foreach ([$folder, 'media/_generated/' . substr($folder, strlen('media/'))] as $relative) {
+            $path = bms_public_path($relative);
+            if (is_link($path) || !is_dir($path)) {
+                continue;
+            }
+            foreach (@scandir($path) ?: [] as $name) {
+                if ($name !== '.' && $name !== '..' && (is_link($path . '/' . $name) || is_file($path . '/' . $name))) {
+                    @unlink($path . '/' . $name);
+                }
+            }
+            @rmdir($path);
+        }
+    }
+}
+
+/**
  * The address pages show a stored cover or photo at, at its own size: its
  * copy (bms_profile_image_full_copy()), never the stored file. '' when it
  * is not one, its file is gone, or no copy can be made.
@@ -304,6 +327,29 @@ function bms_profile_image_stored(string $path, string $kind, int $userId = 0): 
 }
 
 /**
+ * How large a Profile image of $kind may be here, in bytes: its own limit,
+ * the Media Library's for a photo, or PHP's for a file or for a whole form,
+ * whichever is smallest.
+ */
+function bms_profile_image_max_bytes(string $kind): int
+{
+    $limits = [bms_profile_image_kind($kind)['max_bytes'] ?? bms_current_media_upload_limit_bytes()];
+    foreach (['upload_max_filesize', 'post_max_size'] as $setting) {
+        $bytes = bms_php_ini_bytes((string)ini_get($setting));
+        if ($bytes !== null && $bytes > 0) {
+            $limits[] = $bytes;
+        }
+    }
+    return min($limits);
+}
+
+/** Whether PHP refused $file, an entry of $_FILES, for its size. */
+function bms_profile_file_was_too_large(array $file): bool
+{
+    return in_array($file['error'] ?? UPLOAD_ERR_NO_FILE, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true);
+}
+
+/**
  * Check an uploaded profile picture or cover: [] when no file was sent,
  * otherwise its temporary file, type and size. A RuntimeException says why
  * an upload is refused.
@@ -316,6 +362,10 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
         return [];
     }
 
+    $tooLarge = sprintf($messages['too_large'], bms_format_bytes(bms_profile_image_max_bytes($kind)));
+    if (bms_profile_file_was_too_large($file)) {
+        throw new RuntimeException($tooLarge);
+    }
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         throw new RuntimeException($messages['failed']);
     }
@@ -332,7 +382,7 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
         throw new RuntimeException($messages['empty']);
     }
     if ($size > $settings['max_bytes']) {
-        throw new RuntimeException($messages['too_large']);
+        throw new RuntimeException($tooLarge);
     }
 
     $tmp = (string)($file['tmp_name'] ?? '');
@@ -344,8 +394,9 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
     if (!is_array($imageInfo) || empty($imageInfo[0]) || empty($imageInfo[1])) {
         throw new RuntimeException($messages['invalid']);
     }
-    if (!bms_media_image_fits_memory((int)$imageInfo[0], (int)$imageInfo[1])) {
-        throw new RuntimeException(bms_media_image_too_large_message((int)$imageInfo[0], (int)$imageInfo[1]));
+    $problem = bms_media_image_problem($tmp, (int)$imageInfo[0], (int)$imageInfo[1]);
+    if ($problem !== '') {
+        throw new RuntimeException($problem);
     }
 
     $mime = (string)($imageInfo['mime'] ?? '');
@@ -372,6 +423,36 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
 }
 
 /**
+ * Store the checked upload $valid at $destination, the file of the Profile
+ * image $path, cleaned, and make its copy and its sizes, from one decode of
+ * it where GD can read it. Pages show only those, so an image this server
+ * can make none of is refused, such as a moving WebP without Imagick: the
+ * picture it was to replace stays.
+ */
+function bms_profile_image_store_file(array $valid, string $destination, string $path, string $kind, string $notStored): void
+{
+    bms_media_decoding_once($destination, static function () use ($valid, $destination, $path, $kind, $notStored): void {
+        $privacy = bms_media_privacy_store_upload($valid, $destination);
+        if (!is_file($destination)) {
+            throw new RuntimeException($notStored);
+        }
+        @chmod($destination, 0644);
+        if (($privacy['status'] ?? '') === 'cleaned') {
+            // Already cleaned: its copy at its own size is the file itself.
+            bms_profile_image_full_copy($path, true, false);
+        }
+        bms_profile_image_generate_variants($path, $kind);
+        $shown = $kind === 'avatar' ? bms_user_avatar_url(['avatar_path' => $path]) : bms_profile_image_url($path, $kind);
+        if ($shown === '') {
+            $moves = bms_media_image_frames($destination)['count'] > 1;
+            throw new RuntimeException($moves
+                ? 'This server can\'t make a still picture of an image that moves. Save it as a still JPG, PNG or WebP image, and upload that.'
+                : 'This server can\'t make the copy of this image that pages show. Save it as a JPG or PNG image, and upload that.');
+        }
+    });
+}
+
+/**
  * Put a checked profile picture or cover upload in the account's folder, as
  * <avatar|cover>-<date and time>-<8 hex digits>.<type>, cleaned by
  * bms_media_privacy_store_upload(), make its candidates, and return its
@@ -392,15 +473,7 @@ function bms_profile_image_store_upload(array $valid, string $kind, int $userId)
     // cleaned here.
     $path = 'media/' . $relative;
     try {
-        $privacy = bms_media_privacy_store_upload($valid, $destination);
-        if (!is_file($destination)) {
-            throw new RuntimeException($settings['messages']['store']);
-        }
-        @chmod($destination, 0644);
-        if (($privacy['status'] ?? '') === 'cleaned') {
-            bms_profile_image_full_copy($path, true, false);
-        }
-        bms_profile_image_generate_variants($path, $kind);
+        bms_profile_image_store_file($valid, $destination, $path, $kind, $settings['messages']['store']);
     } catch (Throwable $e) {
         if (is_file($destination)) {
             @unlink($destination);
@@ -409,100 +482,6 @@ function bms_profile_image_store_upload(array $valid, string $kind, int $userId)
         throw $e;
     }
     return $path;
-}
-
-/**
- * Store an uploaded profile picture or cover for the signed-in account and
- * save its path, then delete the one it replaces. When the save fails, the
- * new file is deleted and the old file and path stay as they were. Returns
- * the account for a picture, the Profile identity for a cover.
- */
-function bms_update_current_user_profile_image(array $file, string $kind): array
-{
-    $messages = bms_profile_image_kind($kind)['messages'];
-    $current = bms_current_user();
-    $userId = (int)($current['id'] ?? 0);
-    if ($userId < 1) {
-        throw new RuntimeException($messages['upload_signed_out']);
-    }
-
-    $valid = bms_profile_image_validate_upload($file, $kind);
-    if (!$valid) {
-        return $kind === 'avatar' ? $current : bms_profile_identity_for_user($userId, $current);
-    }
-
-    $identity = $kind === 'avatar' ? [] : bms_profile_identity_to_use($current, 'its cover image was not changed');
-    $path = bms_profile_image_store_upload($valid, $kind, $userId);
-    try {
-        if ($kind === 'avatar') {
-            bms_user_avatar_save_path($userId, $path);
-        } else {
-            bms_profile_identity_save($userId, array_replace($identity, ['cover_image_path' => $path]), ['cover_image_path']);
-        }
-    } catch (Throwable $e) {
-        bms_profile_image_delete_file($path, $kind);
-        throw $e;
-    }
-
-    if ($kind === 'avatar') {
-        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
-        return bms_find_user_by_id($userId) ?? bms_current_user();
-    }
-    bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);
-    return bms_profile_identity_for_user($userId, bms_find_user_by_id($userId) ?? $current);
-}
-
-/**
- * Clear the signed-in account's profile picture or cover, then delete its
- * file. Returns the account for a picture, the Profile identity for a
- * cover.
- */
-function bms_remove_current_user_profile_image(string $kind): array
-{
-    $messages = bms_profile_image_kind($kind)['messages'];
-    $current = bms_current_user();
-    $userId = (int)($current['id'] ?? 0);
-    if ($userId < 1) {
-        throw new RuntimeException($messages['remove_signed_out']);
-    }
-
-    if ($kind === 'avatar') {
-        bms_user_avatar_save_path($userId, '');
-        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
-        return bms_find_user_by_id($userId) ?? bms_current_user();
-    }
-
-    $identity = bms_profile_identity_to_use($current, 'its cover image was not removed');
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('user_profiles') . " SET cover_image_path = '', updated_at = NOW() WHERE user_id = :user_id");
-    $stmt->execute(['user_id' => $userId]);
-    bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);
-    return bms_profile_identity_for_user($userId, $current);
-}
-
-/**
- * The profile picture or cover part of a Profile save: remove it when
- * asked, otherwise store the file the request sent for it, if any.
- */
-function bms_apply_current_user_profile_image_from_request(array $files, string $kind, bool $remove = false): array
-{
-    if ($remove) {
-        return bms_remove_current_user_profile_image($kind);
-    }
-
-    $file = $files[bms_profile_image_kind($kind)['field']] ?? null;
-    if (is_array($file) && (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE)) {
-        return bms_update_current_user_profile_image($file, $kind);
-    }
-
-    $current = bms_current_user();
-    return $kind === 'avatar' ? $current : bms_profile_identity_for_user((int)($current['id'] ?? 0), $current);
-}
-
-/** Save an account's profile picture path ('' for none). */
-function bms_user_avatar_save_path(int $userId, string $path): void
-{
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET avatar_path = :avatar_path, updated_at = NOW() WHERE id = :id');
-    $stmt->execute(['avatar_path' => $path, 'id' => $userId]);
 }
 
 function bms_user_avatar_ensure_variant(string $avatarPath, int $targetWidth): string

@@ -1033,6 +1033,13 @@
       ]
     },
     {
+      "name": "Run remote Likes runtime test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 4},
+      "run": [
+        "php scripts/remote-likes-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run member post names HTTP regression test",
       "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 9},
       "run": [
@@ -1620,6 +1627,13 @@
       "seconds": {"php81-mysql": 12, "php81-mariadb": 6, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 10},
       "run": [
         "php scripts/profile-export-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run Edit Profile HTTP regression test",
+      "seconds": {"php81-mysql": 25, "php81-mariadb": 18, "php83-mysql": 25, "php83-mariadb": 18, "php84-mariadb": 20, "php85-mysql": 25},
+      "run": [
+        "php scripts/edit-profile-runtime-test.php"
       ]
     },
     {

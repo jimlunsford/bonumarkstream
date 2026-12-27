@@ -355,22 +355,18 @@ function bms_pwa_render_site_icon_with_gd(array $source, int $size): bool
 function bms_pwa_render_site_icon_with_imagick(array $source, int $size): bool
 {
     $file = (string)($source['file'] ?? '');
-    if (!class_exists('Imagick') || !is_file($file) || !bms_media_can_decode($file, (int)($source['width'] ?? 0), (int)($source['height'] ?? 0))) {
+    if (!is_file($file)) {
         return false;
     }
 
     try {
-        $image = new Imagick((string)$source['file']);
-        if ($image->getNumberImages() > 1) {
-            $image->setIteratorIndex(0);
-        }
-        $image->setImageBackgroundColor(bms_pwa_background_color());
-        $image->cropThumbnailImage($size, $size);
-        $image->setImageFormat('png');
-        echo $image->getImagesBlob();
-        $image->clear();
-        $image->destroy();
-        return true;
+        return bms_media_with_imagick($file, static function (Imagick $image) use ($size): bool {
+            $image->setImageBackgroundColor(bms_pwa_background_color());
+            $image->cropThumbnailImage($size, $size);
+            $image->setImageFormat('png');
+            echo $image->getImagesBlob();
+            return true;
+        }) === true;
     } catch (Throwable $e) {
         return false;
     }

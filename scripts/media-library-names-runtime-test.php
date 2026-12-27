@@ -47,6 +47,10 @@
  *   content naming any file by its upload name. Before migration 0043 adds
  *   the column that records the token, an upload name finds every file.
  *
+ * - A Profile with many pictures: its page looks each name up in the library
+ *   once, and 50 names in all. A name past them shows as it is written, and
+ *   a file named by its /media/ address shows wherever it stands (Work 85B).
+ *
  * BMS_MEDIA_NAMES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -180,6 +184,35 @@ bts_section('Profiles', static function () use ($profile, $paths, $sources): voi
 
     $owner = $profile('owner', "![P](https://cdn.example.org/field-notes.png)");
     bts_check($owner['status'] === 200 && in_array('/' . $paths['notes'], $sources($owner['body']), true), 'The owner\'s About text names a file by its upload name, and the owner\'s profile shows that file (' . bts_show($sources($owner['body'])) . ')');
+});
+
+bts_section('A Profile with many pictures', static function () use ($site, $profile, $paths, $sources): void {
+    $picture = static fn(string $name): string => '![](' . $name . ')';
+    $names = static fn(int $from, int $to): string => implode("\n", array_map(static fn(int $n): string => $picture('none-' . $n . '.png'), range($from, $to)));
+    // The questions to the database that making the page takes.
+    $reads = static fn(string $username): int => (int)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/profiles.php';
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $_SERVER['REQUEST_URI'] = '/profile/' . $arguments[0];
+        $user = bms_find_public_user_by_username($arguments[0]);
+        bms_profile_page_html($user);
+        $count = static fn(): int => (int)bms_db()->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+        $before = $count();
+        bms_profile_page_html($user);
+        bts_out($count() - $before);
+        PHP, [$username]);
+    $profile('commenter', 'No picture.');
+    $without = $reads('commenter');
+    $stored = basename($paths['holiday']);
+    foreach (['one name written 500 times' => [str_repeat($picture('x.png'), 500), 1], '300 names' => [$names(1, 300), 50]] as $what => [$about, $most]) {
+        $page = $profile('commenter', $about);
+        $taken = $reads('commenter') - $without;
+        bts_check($page['status'] === 200 && $taken <= $most && $taken > 0, 'About with ' . $what . ': making the page asks the library ' . $taken . ' times, at most ' . $most);
+        bts_check(count($sources($page['body'])) >= 300, 'and shows every picture as one (' . count($sources($page['body'])) . ')');
+    }
+    // Before and after the fiftieth name.
+    $shown = $sources($profile('commenter', $picture($stored) . "\n" . $names(1, 60) . "\n" . $picture($stored) . "\n" . $picture(basename($paths['notes'])) . "\n" . $picture('/' . $paths['cliff']))['body']);
+    bts_check_same(array_slice($shown, -3), ['/' . $paths['holiday'], basename($paths['notes']), '/' . $paths['cliff']], 'After 60 other names, one looked up before, one not looked up, and a /media/ address: what the last three show');
 });
 
 bts_section('The Remote API', static function () use ($site, $prefix, $paths, $sources): void {

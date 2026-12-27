@@ -424,7 +424,18 @@ function bms_store_user_password(int $userId, string $password, ?int $checkedVer
     }
 }
 
-function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmation): void
+/**
+ * Delete the account $id, once $confirmation is its username. What it owns
+ * goes to the active account $reassignToUserId, or, for 0, to the one signed
+ * in. With $trashComments, its comments move to Trash, kept under that
+ * account; otherwise they stay as they are, under its name. The account's
+ * pictures are deleted with it.
+ *
+ * @return array{comments:int,name:string} How many comments moved to Trash,
+ *     or, without $trashComments, to the other account, without those in
+ *     Trash before, and that account's name.
+ */
+function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmation, bool $trashComments = false): array
 {
     bms_require_capability('manage_users');
     $user = bms_find_user_by_id_any($id);
@@ -452,6 +463,7 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
         throw new RuntimeException('Choose a different account for reassigned content.');
     }
     $reassignTargetId = $currentId > 0 ? $currentId : null;
+    $target = bms_current_user();
     if ($reassignToUserId > 0) {
         $target = bms_find_user_by_id_any($reassignToUserId);
         if (!$target || (string)($target['status'] ?? '') !== 'active') {
@@ -495,7 +507,6 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
             ['posts', 'author_id'],
             ['revisions', 'author_id'],
             ['media', 'uploaded_by'],
-            ['comments', 'user_id'],
             ['trash', 'original_author_id'],
             ['trash', 'deleted_by'],
         ];
@@ -507,6 +518,13 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
                 // Optional/legacy tables or columns should not block deletion cleanup.
             }
         }
+
+        // An account that goes leaves no comment without one.
+        $held = $pdo->prepare('SELECT COUNT(*) FROM ' . bms_table('comments') . " WHERE user_id = :id AND status <> 'trash'");
+        $held->execute(['id' => $id]);
+        $comments = (int)$held->fetchColumn();
+        $stmt = $pdo->prepare('UPDATE ' . bms_table('comments') . ' SET ' . ($trashComments ? "updated_at = IF(status = 'trash', updated_at, NOW()), status = 'trash', " : '') . 'user_id = :target WHERE user_id = :id');
+        $stmt->execute(['target' => $reassignTargetId, 'id' => $id]);
 
         $nullUpdates = [
             ['autosaves', 'user_id'],
@@ -566,5 +584,7 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
         foreach ($profilePhotoPaths as $profilePhotoPath) {
             bms_profile_image_delete_file((string)$profilePhotoPath, 'photo', $id);
         }
+        bms_profile_image_empty_folders($id);
     }
+    return ['comments' => $comments, 'name' => trim((string)($target['display_name'] ?? '')) ?: (string)($target['username'] ?? '')];
 }
