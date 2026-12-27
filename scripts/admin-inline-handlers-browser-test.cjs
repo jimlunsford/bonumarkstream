@@ -74,6 +74,38 @@ const result = {violations: []};
       result.delete_question = question;
       result.delete_declined_kept = new URL(page.url()).pathname.endsWith('/admin/user-edit.php');
     }
+    // Deleting for good asks first, and says how many (Work 85C).
+    const asked = async (address, act) => {
+      await page.goto(base + address);
+      question = '';
+      answer = 'dismiss';
+      await act();
+      await page.waitForTimeout(500);
+      return question;
+    };
+    const deleteFirst = async () => {
+      const menu = page.locator('.content-actions-menu').first();
+      await menu.locator('summary').click();
+      await menu.locator('button', {hasText: 'Delete permanently'}).click();
+    };
+    const bulkDelete = async () => {
+      await page.locator('[data-select-all]').check();
+      await page.locator('#content_bulk_action').selectOption('delete_permanent');
+      await page.locator('#bulk-content-form button[type=submit]').click();
+    };
+    result.trash_one = await asked('/admin/content.php?status=trash', deleteFirst);
+    result.trash_bulk = await asked('/admin/content.php?status=trash', bulkDelete);
+    result.trash_empty = await asked('/admin/content.php?status=trash', () => page.getByRole('button', {name: 'Empty Trash'}).click());
+    result.page_trash_one = await asked('/admin/pages.php?status=trash', deleteFirst);
+    result.page_trash_empty = await asked('/admin/pages.php?status=trash', () => page.getByRole('button', {name: 'Empty Page Trash'}).click());
+    await page.goto(base + '/admin/content.php?status=trash');
+    result.trash_kept = await page.locator('.content-record').count();
+    // Accepted, the bulk delete deletes.
+    await page.locator('[data-select-all]').check();
+    await page.locator('#content_bulk_action').selectOption('delete_permanent');
+    answer = 'accept';
+    await Promise.all([page.waitForNavigation(), page.locator('#bulk-content-form button[type=submit]').click()]);
+    result.trash_after = await page.locator('.content-record').count();
     await context.close();
   } finally {
     await browser.close();

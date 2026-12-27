@@ -553,6 +553,26 @@
     updateLabel();
   }
 
+  // Admin -> Content's bulk form asks before it deletes for good, saying how
+  // many posts are selected.
+  function attachBulkDeleteConfirmation() {
+    const form = document.querySelector('form[data-confirm-delete]');
+    const action = form ? form.querySelector('select[name="bulk_action"]') : null;
+    if (!action) {
+      return;
+    }
+    function update() {
+      const count = document.querySelectorAll('input[name="selected[]"][form="' + form.id + '"]:checked').length;
+      if (action.value === 'delete_permanent' && count > 0) {
+        form.setAttribute('data-confirm', form.getAttribute('data-confirm-delete').replace('{count}', count + (count === 1 ? ' post' : ' posts')));
+      } else {
+        form.removeAttribute('data-confirm');
+      }
+    }
+    // Set just before the shared listener below reads it.
+    form.addEventListener('submit', update, true);
+  }
+
   // A form that needs the owner's confirmation names the question in
   // data-confirm. One listener serves every Admin screen, including forms
   // added after the page loads, and reads the question when the form is
@@ -639,6 +659,7 @@
   }
 
   attachAdminNavigation();
+  attachBulkDeleteConfirmation();
   attachConfirmations();
   attachAutoSubmit();
 

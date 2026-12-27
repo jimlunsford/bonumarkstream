@@ -13,7 +13,8 @@
  * Admin → Analytics changes range when the range menu changes; Deactivate
  * Account in Admin → Accounts asks first and does nothing when declined; the
  * account editor's Delete Account, which no listener served before, asks
- * first; and no screen it opens reports a policy violation.
+ * first; deleting a post or a Page for good asks first, saying how many; and
+ * no screen it opens reports a policy violation.
  *
  * BMS_ADMIN_HANDLERS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. The browser part needs
@@ -108,6 +109,13 @@ bts_section('Every Admin screen', static function () use ($source): void {
     bts_check(count($rendered) >= 45 && $missing === [], 'The owner opens every Admin screen (' . count($rendered) . ' of ' . count($files) . ' files render a screen; the rest only act' . ($missing === [] ? '' : '; not rendered: ' . implode(', ', $missing)) . ')');
     bts_check($found === [], 'No rendered Admin screen carries an inline event handler' . ($found === [] ? '' : ': ' . implode(' | ', $found)));
 
+    // Two posts and a Page in Trash, for the questions before deleting.
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    foreach (['published' => (int)$ids['post'], 'draft' => (int)$ids['post'] + 1] as $type => $postId) {
+        bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'type' => $type, 'post_id' => (string)$postId]);
+    }
+    bts_request($site, '/admin/page-delete.php', $owner, ['csrf_token' => $token, 'type' => 'published', 'post_id' => (string)(int)$ids['page']]);
+
     // Chrome, under the Admin's Content Security Policy.
     if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
         bts_site_stop($site);
@@ -125,6 +133,12 @@ bts_section('Every Admin screen', static function () use ($source): void {
     bts_check(($result['deactivate_question'] ?? '') === 'Deactivate this commenter account?' && !empty($result['deactivate_declined_kept']), 'Deactivate Account asks first, and declining it leaves the account active');
     bts_check(($result['delete_question'] ?? '') !== '' && str_starts_with((string)$result['delete_question'], 'Delete this account?') && !empty($result['delete_declined_kept']), "The account editor's Delete Account asks first, and declining it keeps the account");
     bts_check((string)($reader['status'] ?? '') === 'inactive' && !empty($result['deactivate_accepted']), 'Accepting the Deactivate question deactivates the account (' . ($reader['status'] ?? 'missing') . ')');
+    $stays = ' This cannot be undone. Older versions stay in Admin → Revisions.';
+    foreach ([['trash_one', 'Permanently delete 1 post?', 'Delete permanently'], ['trash_bulk', 'Permanently delete 2 posts?', 'The bulk delete'], ['trash_empty', 'Permanently delete all 2 posts in Trash?', 'Empty Trash'],
+        ['page_trash_one', 'Permanently delete 1 page?', 'A Page\'s Delete permanently'], ['page_trash_empty', 'Permanently delete 1 page in Page Trash?', 'Empty Page Trash']] as [$key, $question, $what]) {
+        bts_check(($result[$key] ?? '') === $question . $stays, $what . ' asks first: ' . bts_show($result[$key] ?? null));
+    }
+    bts_check(($result['trash_kept'] ?? 0) === 2 && ($result['trash_after'] ?? -1) === 0, 'Declining keeps the posts, and accepting deletes them (' . bts_show([$result['trash_kept'] ?? null, $result['trash_after'] ?? null]) . ')');
     $violations = (array)($result['violations'] ?? []);
     bts_check($violations === [], 'Chrome reports no Content Security Policy violation on the screens it opened' . ($violations === [] ? '' : ': ' . implode(' | ', array_slice($violations, 0, 3))));
     bts_remove_tree($report);

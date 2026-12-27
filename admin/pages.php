@@ -100,7 +100,7 @@ bms_admin_header('Pages', [
 </nav>
 
 <?php if ($status === 'trash' && $trash): ?>
-  <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" class="trash-empty-form" aria-describedby="pages-empty-trash-warning">
+  <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" class="trash-empty-form" aria-describedby="pages-empty-trash-warning" data-confirm="Permanently delete <?= count($trash) === 1 ? '1 page' : 'all ' . count($trash) . ' pages' ?> in Page Trash? This cannot be undone. Older versions stay in Admin → Revisions.">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="empty_page_trash" value="1">
     <p id="pages-empty-trash-warning">Permanently delete all <?= count($trash) ?> page<?= count($trash) === 1 ? '' : 's' ?> in Page Trash. This cannot be undone.</p>
@@ -215,7 +215,7 @@ bms_admin_header('Pages', [
                     <input type="hidden" name="trash_id" value="<?= (int)($item['trash_id'] ?? 0) ?>">
                     <button type="submit" class="content-action-button state-link">Restore</button>
                   </form>
-                  <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" aria-describedby="page-delete-warning-<?= (int)($item['trash_id'] ?? 0) ?>">
+                  <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" aria-describedby="page-delete-warning-<?= (int)($item['trash_id'] ?? 0) ?>" data-confirm="Permanently delete 1 page? This cannot be undone. Older versions stay in Admin → Revisions.">
                     <p class="page-action-warning" id="page-delete-warning-<?= (int)($item['trash_id'] ?? 0) ?>">Permanently deletes this Page. This cannot be undone.</p>
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="trash_id" value="<?= (int)($item['trash_id'] ?? 0) ?>">
