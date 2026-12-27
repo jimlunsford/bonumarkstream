@@ -535,6 +535,7 @@ if ($isRepositoryTree) {
         'Run editor server autosave browser regression' => ['browser', 'server autosave'],
         'Run editor recovery differential browser test' => ['browser', 'Editor Recovery against earlier editors'],
         'Run editor fidelity browser regression' => ['browser', 'fidelity'],
+        'Run editor writing HTTP and browser regression' => ['browser', 'what is typed and pasted'],
         'Run plain text from HTML regression test' => ['browser', 'plain text from HTML'],
         'Run sign-in lifetime text browser regression' => ['browser', 'sign-in lifetime text'],
         'Run browser copies of two installs regression' => ['browser', 'browser copies of two installs at one address'],

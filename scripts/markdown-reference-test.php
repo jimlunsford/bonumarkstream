@@ -465,6 +465,12 @@ $claims = [
     'A blank line ends it too, so two quotes with a blank line between them stay two quotes.' => [
         ref_is("> a\n\n> b", "<blockquote><p>a</p></blockquote>\n<blockquote><p>b</p></blockquote>"),
     ],
+    'Quotes nest up to 32 levels.' => [
+        ref_is(str_repeat('> ', 32) . 'x', str_repeat('<blockquote>', 32) . '<p>x</p>' . str_repeat('</blockquote>', 32)),
+    ],
+    'A `>` past the 32nd is text.' => [
+        ref_is(str_repeat('>', 34) . ' x', str_repeat('<blockquote>', 32) . '<p>&gt;&gt; x</p>' . str_repeat('</blockquote>', 32)),
+    ],
     'A `>` with spaces before it is shown as text.' => [
         ref_is(' > x', '<p>&gt; x</p>'),
     ],
@@ -567,6 +573,12 @@ $claims = [
     ],
     'Each row gets as many cells as the header has: missing cells are left empty, and extra cells are dropped.' => [
         ref_is("a | b\n--- | ---\n| c |\nd | e | f", ref_table('<thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>c</td><td></td></tr><tr><td>d</td><td>e</td></tr></tbody>')),
+    ],
+    'The tables of one text are given up to 5,000 of those empty cells.' => [
+        ref_has(implode('|', array_fill(0, 101, 'h')) . "\n---|---\n" . str_repeat("|\n", 50), '<td></td></tr></tbody></table>'),
+    ],
+    'A table that would bring the text past them is shown as its text.' => [
+        ref_is(implode('|', array_fill(0, 5002, 'h')) . "\n---|---\n|", '<p>' . implode('|', array_fill(0, 5002, 'h')) . ' ---|--- |</p>'),
     ],
     'Cells hold emphasis, code, links, and images.' => [
         ref_has("a | b\n--- | ---\n*e* `c` [l](/x) | ![i](/i.png)", '<td><em>e</em> <code>c</code> <a href="/x">l</a></td><td><img src="/i.png"'),
