@@ -89,16 +89,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 function bms_admin_user_count_rows(int $userId): array
 {
-    $counts = ['stream_posts' => 0, 'comments' => 0, 'media' => 0];
+    $counts = ['stream_posts' => 0, 'comments' => 0, 'comments_kept' => 0, 'media' => 0];
     try {
         $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('posts') . ' WHERE author_id = :id');
         $stmt->execute(['id' => $userId]);
         $counts['stream_posts'] = (int)$stmt->fetchColumn();
     } catch (Throwable $e) {}
     try {
-        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('comments') . ' WHERE user_id = :id');
+        $stmt = bms_db()->prepare('SELECT COUNT(*), COUNT(CASE WHEN status <> \'trash\' THEN 1 END) FROM ' . bms_table('comments') . ' WHERE user_id = :id');
         $stmt->execute(['id' => $userId]);
-        $counts['comments'] = (int)$stmt->fetchColumn();
+        [$counts['comments'], $counts['comments_kept']] = array_map('intval', $stmt->fetch(PDO::FETCH_NUM));
     } catch (Throwable $e) {}
     try {
         $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('media') . ' WHERE uploaded_by = :id');
@@ -223,9 +223,11 @@ bms_admin_header('Edit Account', [
     <?php
     // A commenter's comments would go on under another account's name.
     $trashByDefault = bms_normalize_role((string)($user['role'] ?? 'commenter')) !== 'admin';
-    $one = (int)$counts['comments'] === 1;
-    $commentsNamed = $one ? 'Its comment' : 'Its ' . (int)$counts['comments'] . ' comments';
-    $none = (int)$counts['comments'] < 1 ? 'Delete this account? Its records go to the account chosen in the form.' : '';
+    // Those in Trash already stay there, whatever is chosen.
+    $kept = (int)$counts['comments_kept'];
+    $one = $kept === 1;
+    $commentsNamed = $one ? 'Its comment' : 'Its ' . $kept . ' comments';
+    $none = $kept < 1 ? 'Delete this account? Its records go to the account chosen in the form.' : '';
     $commentChoices = [
         'trash' => ['Move them to Trash', $none ?: 'Delete this account? ' . $commentsNamed . ($one ? ' moves' : ' move') . ' to Trash. Its other records go to the account chosen in the form.'],
         'reassign' => ['Give them to the account chosen below', $none ?: 'Delete this account? ' . $commentsNamed . ($one ? ' stays' : ' stay') . ' on the site under the name of the account chosen in the form, which also gets its other records.'],

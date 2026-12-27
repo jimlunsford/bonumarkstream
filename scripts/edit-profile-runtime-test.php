@@ -305,6 +305,11 @@ bts_section('An Edit Profile page left open while the Profile changes', static f
     $before = array_filter(ep_open($site, $alice), static fn(string $name): bool => $name !== 'profile_mark' && !str_ends_with($name, '[mark]'), ARRAY_FILTER_USE_KEY);
     ep_save($site, $phone, array_replace(ep_open($site, $phone), ['headline' => 'Phone']));
     bts_check_same([ep_save($site, $alice, array_replace($before, ['headline' => 'Before the upgrade'])), $stored()[2]], ['', 'Before the upgrade'], 'A form without marks: the notice, and the stored headline');
+
+    // Text typed for a photo another browser has replaced meanwhile.
+    $computer = ep_open($site, $alice);
+    ep_save($site, $phone, ep_open($site, $phone), ['profile_photo_files[0]' => ['r.png', 'image/png', ep_png(310, 200)]]);
+    bts_check_same([ep_save($site, $alice, $computer), ep_save($site, $alice, array_replace($computer, ['profile_photos[0][caption]' => 'For the old photo'])), $stored()[3]], ['', 'warning: Profile saved. A photo was removed or replaced in another browser meanwhile, so this text for it was left out: “Tide”, “For the old photo”.', 'From the computer'], 'A photo replaced on the phone, and the older page saved without and with new text for it: the notices, and the stored caption');
 });
 
 bts_section('What a saved Profile left out', static function () use ($site, $ids, &$alice): void {

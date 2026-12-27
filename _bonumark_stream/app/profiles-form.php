@@ -82,6 +82,13 @@ function bms_profile_form_mark(array $state): string
     return hash('sha256', (string)json_encode($state, JSON_INVALID_UTF8_SUBSTITUTE));
 }
 
+/** The text typed for a photo, its alt text and caption, in quotation marks, or ''. */
+function bms_profile_photo_text_quoted(array $photo): string
+{
+    $text = array_filter([$photo['alt'], $photo['caption']], static fn(string $text): bool => $text !== '');
+    return $text !== [] ? '“' . implode('”, “', $text) . '”' : '';
+}
+
 /** The mark of a stored photo's text, which its row in the form carries. */
 function bms_profile_photo_mark(array $photo): string
 {
@@ -240,9 +247,9 @@ function bms_profile_values_from_form(array $form, array $files, int $userId, ar
         $leftOut[] = 'A Profile has up to ' . BMS_PROFILE_INTEREST_LIMIT . ' interests, so these were left out: ' . implode(', ', $named) . ($more > 0 ? ' and ' . $more . ' more' : '') . '.';
     }
     foreach ($photos as $photo) {
-        $text = array_filter([$photo['alt'], $photo['caption']], static fn(string $text): bool => $text !== '');
-        if ($photo['path'] === '' && $photo['file'] === [] && $text !== []) {
-            $leftOut[] = 'No photo was chosen for this text, so it was left out: “' . implode('”, “', $text) . '”.';
+        $text = bms_profile_photo_text_quoted($photo);
+        if ($photo['path'] === '' && $photo['file'] === [] && $text !== '') {
+            $leftOut[] = 'No photo was chosen for this text, so it was left out: ' . $text . '.';
         }
     }
     return ['account' => $account, 'identity' => $identity, 'photos' => $photos, 'left_out' => $leftOut];
@@ -325,7 +332,7 @@ function bms_save_current_user_profile(array $form, array $files): array
     if (!$before['photos_saved']) {
         throw new BmsProfilePhotosFull('Your Profile was saved, but not its photos. A photo was added in another browser meanwhile, and a Profile has up to four. Check the photos here, then make your change again.');
     }
-    return $values['left_out'];
+    return array_merge($values['left_out'], $before['left_out']);
 }
 
 /**
@@ -360,8 +367,9 @@ function bms_profile_take_picture_places(array $user, int $count): void
  * The write of bms_save_current_user_profile(), inside its transaction: hold
  * the account's row, read the stored Profile, and store $values and the new
  * pictures $new ('avatar', 'cover', and the photos' in $values). Returns the
- * pictures the Profile named before ('pictures') and names now ('now'), and
- * whether its photos were saved ('photos_saved').
+ * pictures the Profile named before ('pictures') and names now ('now'),
+ * whether its photos were saved ('photos_saved'), and, in sentences, the text
+ * typed for a photo the Profile no longer has ('left_out').
  */
 function bms_write_held_profile(array $form, array $values, int $userId, array $new, bool &$written): array
 {
@@ -390,7 +398,15 @@ function bms_write_held_profile(array $form, array $values, int $userId, array $
         $saved['cover_image_path'] = $new['cover'] ?? '';
         $columns[] = 'cover_image_path';
     }
-    $photos = bms_profile_photos_with_rows(bms_profile_safe_photos($identity['profile_photos'], $userId), $values['photos']);
+    $stored = bms_profile_safe_photos($identity['profile_photos'], $userId);
+    $photos = bms_profile_photos_with_rows($stored, $values['photos']);
+    $leftOut = [];
+    foreach ($values['photos'] as $row) {
+        $text = bms_profile_photo_text_quoted($row);
+        if ($text !== '' && !$row['remove'] && $row['upload'] === '' && $row['path'] !== '' && !in_array($row['path'], array_column($stored, 'path'), true) && !in_array($row['mark'], ['', bms_profile_photo_mark($row)], true)) {
+            $leftOut[] = 'A photo was removed or replaced in another browser meanwhile, so this text for it was left out: ' . $text . '.';
+        }
+    }
     $fit = count($photos) <= BMS_PROFILE_PHOTO_LIMIT;
     if ($fit) {
         $saved['profile_photos'] = $photos;
@@ -400,7 +416,7 @@ function bms_write_held_profile(array $form, array $values, int $userId, array $
     if (bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin') {
         bms_set_setting('author_name', $account['display_name']);
     }
-    return ['pictures' => $pictures, 'now' => bms_profile_stored_pictures(array_replace($user, $account), $saved), 'photos_saved' => $fit];
+    return ['pictures' => $pictures, 'now' => bms_profile_stored_pictures(array_replace($user, $account), $saved), 'photos_saved' => $fit, 'left_out' => $leftOut];
 }
 
 /** The stored paths of the picture, the cover and the photos that $user and $identity name. */

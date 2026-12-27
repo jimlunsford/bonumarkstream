@@ -432,8 +432,8 @@ function bms_store_user_password(int $userId, string $password, ?int $checkedVer
  * pictures are deleted with it.
  *
  * @return array{comments:int,name:string} How many comments moved to Trash,
- *     or, without $trashComments, to the other account, and that account's
- *     name.
+ *     or, without $trashComments, to the other account, without those in
+ *     Trash before, and that account's name.
  */
 function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmation, bool $trashComments = false): array
 {
@@ -520,7 +520,7 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
         }
 
         // An account that goes leaves no comment without one.
-        $held = $pdo->prepare('SELECT COUNT(*) FROM ' . bms_table('comments') . ' WHERE user_id = :id' . ($trashComments ? " AND status <> 'trash'" : ''));
+        $held = $pdo->prepare('SELECT COUNT(*) FROM ' . bms_table('comments') . " WHERE user_id = :id AND status <> 'trash'");
         $held->execute(['id' => $id]);
         $comments = (int)$held->fetchColumn();
         $stmt = $pdo->prepare('UPDATE ' . bms_table('comments') . ' SET ' . ($trashComments ? "updated_at = IF(status = 'trash', updated_at, NOW()), status = 'trash', " : '') . 'user_id = :target WHERE user_id = :id');
