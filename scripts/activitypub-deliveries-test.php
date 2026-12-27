@@ -239,18 +239,20 @@ bts_section('A post that is tried again goes before its edit', static function (
     $sent = apd_sent();
     bts_check($sent === ['Create https://masto.example/inbox', 'Update https://masto.example/inbox'], 'The post, then the edit (' . bts_show($sent) . ')');
 
-    // Waiting actions of the owner's for 3,000 servers.
+    // Deliveries waiting for 3,000 servers, among 100,000 that were sent.
     $digits = '(SELECT 0 AS n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9)';
     foreach (['owner_activity' => 'NULL', 'publication' => '1'] as $type => $event) {
         apd_sql('DELETE FROM {p}activitypub_deliveries');
         apd_sql("INSERT INTO {p}activitypub_deliveries (delivery_type, event_id, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, status, available_at, created_at, updated_at) SELECT '{$type}', {$event}, 'https://masto.example/notes/1', 'https://example.test/x', REPEAT('x', 1500), SHA2(k, 256), CONCAT('https://s', k, '.example/inbox'), 'pending', NOW(), NOW(), NOW() FROM (SELECT a.n + 10 * b.n + 100 * c.n + 1000 * d.n AS k FROM {$digits} a, {$digits} b, {$digits} c, {$digits} d) x WHERE k < 3000");
+        apd_sql("INSERT INTO {p}activitypub_deliveries (delivery_type, event_id, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, status, available_at, created_at, updated_at) SELECT '{$type}', {$event}, 'https://masto.example/notes/1', 'https://example.test/x', '{}', SHA2(CONCAT('sent', k), 256), 'https://sent.example/inbox', 'delivered', NOW(), NOW(), NOW() FROM (SELECT a.n + 10 * b.n + 100 * c.n + 1000 * d.n + 10000 * e.n AS k FROM {$digits} a, {$digits} b, {$digits} c, {$digits} d, {$digits} e) x");
+        apd_sql("INSERT INTO {p}activitypub_deliveries (delivery_type, event_id, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, status, available_at, created_at, updated_at) SELECT delivery_type, event_id, object_uri, activity_uri, payload_json, SHA2(CONCAT('late', id), 256), CONCAT(inbox_url, '/late'), 'pending', NOW() - INTERVAL 1 DAY, NOW(), NOW() FROM {p}activitypub_deliveries WHERE status = 'pending' ORDER BY id LIMIT 20");
         $taken = [];
         $began = microtime(true);
         for ($next = 0; $next < 5; $next++) {
             bms_activitypub_claim_next_delivery($type, new BmsActivityPubDeliveryRun(), $taken);
         }
         $seconds = (microtime(true) - $began) / 5;
-        bts_check(count(array_unique($taken)) === 5 && $seconds < 0.5, 'With 3,000 waiting, finding the next ' . $type . ' takes ' . round($seconds, 2) . ' s');
+        bts_check(count(array_unique($taken)) === 5 && $seconds < 0.5, 'With 3,000 waiting and 100,000 sent, finding the next ' . $type . ' takes ' . round($seconds, 2) . ' s');
     }
 });
 

@@ -1109,7 +1109,9 @@ const BMS_ACTIVITYPUB_UNAUTHORIZED_RETRIES = 5;
 /**
  * The first delivery about the same post, or the same thing the owner acted
  * on, that still waits to go to the same inbox before $delivery, with is_due,
- * or null.
+ * or null. The order is by id + 0, so that the database finds the few that
+ * wait by their type and status, and doesn't walk through every delivery that
+ * was sent.
  */
 function bms_activitypub_earlier_delivery(array $delivery): ?array
 {
@@ -1117,7 +1119,7 @@ function bms_activitypub_earlier_delivery(array $delivery): ?array
     if ($about === '' || !in_array((string)$delivery['delivery_type'], ['publication', 'owner_activity'], true)) {
         return null;
     }
-    $stmt = bms_db()->prepare('SELECT *, available_at <= UTC_TIMESTAMP() AS is_due FROM ' . bms_table('activitypub_deliveries') . " WHERE delivery_type = :delivery_type AND status IN ('pending', 'retry', 'processing') AND inbox_url = :inbox_url AND object_uri = :object_uri AND id < :id ORDER BY id ASC LIMIT 1");
+    $stmt = bms_db()->prepare('SELECT *, available_at <= UTC_TIMESTAMP() AS is_due FROM ' . bms_table('activitypub_deliveries') . " WHERE delivery_type = :delivery_type AND status IN ('pending', 'retry', 'processing') AND inbox_url = :inbox_url AND object_uri = :object_uri AND id < :id ORDER BY id + 0 ASC LIMIT 1");
     $stmt->execute(['delivery_type' => (string)$delivery['delivery_type'], 'inbox_url' => (string)$delivery['inbox_url'], 'object_uri' => $about, 'id' => (int)$delivery['id']]);
     $earlier = $stmt->fetch();
     return is_array($earlier) ? $earlier : null;
@@ -1135,14 +1137,13 @@ function bms_activitypub_earlier_delivery(array $delivery): ?array
  *
  * @param list<int> $taken
  */
-function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliveryRun $run, array &$taken): ?array
+function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliveryRun $run, array &$taken, float $seconds = BmsActivityPubDeliveryRun::SECONDS): ?array
 {
     $table = bms_table('activitypub_deliveries');
-    $held = [];
-    while (true) {
+    while ($run->hasTime($seconds)) {
         $answering = $run->answeringSql('d.inbox_url');
         $next = bms_db()->prepare('SELECT d.id FROM ' . $table . " d WHERE d.delivery_type = :delivery_type AND d.event_id IS " . ($type === 'publication' ? 'NOT NULL' : 'NULL') . " AND d.status IN ('pending', 'retry') AND d.available_at <= UTC_TIMESTAMP()"
-            . ($taken !== [] || $held !== [] ? ' AND d.id NOT IN (' . implode(',', array_merge($taken, $held)) . ')' : '') . $answering['sql'] . ' ORDER BY (d.attempt_count > 0 OR d.last_attempt_at IS NOT NULL) ASC, d.available_at ASC, d.id ASC LIMIT 1');
+            . ($taken !== [] ? ' AND d.id NOT IN (' . implode(',', $taken) . ')' : '') . $answering['sql'] . ' ORDER BY (d.attempt_count > 0 OR d.last_attempt_at IS NOT NULL) ASC, d.available_at ASC, d.id ASC LIMIT 1');
         $next->execute(['delivery_type' => $type] + $answering['params']);
         $id = (int)$next->fetchColumn();
         if ($id < 1) {
@@ -1157,7 +1158,7 @@ function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliver
                 $row = $earlier;
                 $id = (int)$row['id'];
             } elseif ($type === 'owner_activity') {
-                $held[] = $id;
+                $taken[] = $id;
                 continue;
             }
         }
@@ -1171,6 +1172,7 @@ function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliver
             return ['status' => 'processing', 'attempt_count' => (int)$row['attempt_count'] + 1] + $row;
         }
     }
+    return null;
 }
 
 /**
@@ -1218,7 +1220,7 @@ function bms_activitypub_run_deliveries(string $type, int $limit, BmsActivityPub
     $delivered = 0;
     $taken = [];
     for ($number = 0; $number < max(1, min(100, $limit)) && $run->hasTime($seconds); $number++) {
-        $row = bms_activitypub_claim_next_delivery($type, $run, $taken);
+        $row = bms_activitypub_claim_next_delivery($type, $run, $taken, $seconds);
         if ($row === null) {
             break;
         }
