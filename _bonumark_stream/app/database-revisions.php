@@ -201,6 +201,18 @@ function bms_revision_page_for_restore(array $revision): array
         }
         $page[$field] = $value;
     }
+    // A save of a published post stores its publish time, kept in UTC, in its
+    // front matter, so a revision can hold it that way. A draft reads it on
+    // the site's clock.
+    $time = trim((string)$page['stream_created_at']);
+    if ($page['post_type'] === 'stream' && $time !== '' && (int)($revision['post_id'] ?? 0) > 0) {
+        $post = bms_db()->prepare('SELECT published_at, scheduled_at FROM ' . bms_table('posts') . ' WHERE id = ?');
+        $post->execute([(int)$revision['post_id']]);
+        $row = $post->fetch() ?: [];
+        if ($time === (string)($row['scheduled_at'] ?? '') || ($time === (string)($row['published_at'] ?? '') && bms_stream_published_at_is_utc($row))) {
+            $page['stream_created_at'] = bms_published_time_on_site_clock(['scheduled_at' => $time]);
+        }
+    }
     return $page;
 }
 

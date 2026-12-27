@@ -411,6 +411,22 @@ foreach (['moved' => '/admin/unpublish.php', 'quick' => '/admin/quick-edit.php']
     $pdo->exec("DELETE FROM `{$prefix}posts` WHERE id = {$id}");
 }
 
+// A save of a published post stores its publish time, in UTC, as its own. The
+// revision Move to Drafts keeps holds that, and restoring it keeps the time
+// the post showed, over the draft and as a new draft.
+bms_upsert_database_content(['slug' => 'saved-since', 'title' => 'Evening saved', 'description' => '', 'body' => 'Evening words.', 'date' => '2026-12-26', 'stream_created_at' => '2026-12-27 02:36:00', 'scheduled_at' => ''], 'published', 'saved-since.md', $ownerId);
+$pdo->prepare("UPDATE `{$prefix}posts` SET published_at = ? WHERE slug = ?")->execute(['2026-12-27 02:36:00', 'saved-since']);
+$id = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug = 'saved-since'")->fetchColumn();
+$madeAt = static fn(int $post): string => (string)(json_decode((string)$pdo->query("SELECT content_front_matter FROM `{$prefix}posts` WHERE id = {$post}")->fetchColumn(), true)['stream_created_at'] ?? '');
+bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id]);
+$revision = (int)$pdo->query("SELECT MAX(id) FROM `{$prefix}revisions` WHERE post_id = {$id}")->fetchColumn();
+bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => $token, 'revision_id' => (string)$revision, 'restore_mode' => 'current']);
+bts_expect($madeAt($id) === '2026-12-26 21:36:00', 'Restore Over Current of the revision Move to Drafts kept holds the time the post showed (' . $madeAt($id) . ')');
+bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => $token, 'revision_id' => (string)$revision]);
+$copy = (int)$pdo->query("SELECT MAX(id) FROM `{$prefix}posts`")->fetchColumn();
+bts_expect($copy !== $id && $madeAt($copy) === '2026-12-26 21:36:00', 'So does Restore as Draft (' . $madeAt($copy) . ')');
+$pdo->exec("DELETE FROM `{$prefix}posts` WHERE id IN ({$id}, {$copy})");
+
 // Each record's screens address its post by id (Work 65F).
 foreach (['draft' => 'alpha', 'scheduled' => 'charlie', 'published' => 'delta'] as $status => $slug) {
     $links = bts_links($pages[$status]);
