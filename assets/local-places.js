@@ -402,7 +402,11 @@
       if (change) {
         change.addEventListener('click', function () {
           if (pickerBody) pickerBody.hidden = false;
-          if (select) select.focus();
+          if (select) {
+            // So that choosing the same place again is a choice too.
+            select.value = '';
+            select.focus();
+          }
         });
       }
       if (remove) {

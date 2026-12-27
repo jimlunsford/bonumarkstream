@@ -61,6 +61,8 @@ const result = {violations: []};
     await page.locator('[data-place-display-mode]').selectOption('city');
     result.copy_city_shown = await shown();
     await page.locator('[data-place-change]').click();
+    // The list shows no place chosen, so choosing the post's own is a change.
+    result.change_value = await page.locator('[data-place-select]').inputValue();
     await page.locator('[data-place-create-open]').click();
     result.heading = await page.locator('.local-places-create-header h3').evaluate((h3) => {
       const style = getComputedStyle(h3);

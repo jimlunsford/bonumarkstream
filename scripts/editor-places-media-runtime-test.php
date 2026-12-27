@@ -74,6 +74,7 @@ bts_section('The Location card, the tiles and the Publish card', static function
         'The editor shows the post\'s own copy of its place, also as Show as changes it: ' . bts_show([$result['copy_shown'] ?? null, $result['copy_city_shown'] ?? null]));
     $saved = (array)json_decode((string)bts_row($site, 'posts', 'id = ?', [(int)$ids['post']])['content_front_matter'], true);
     bts_check(($saved['location_name'] ?? '') === 'Old Diner' && ($saved['location_display_mode'] ?? '') === 'city', 'Saved, the post keeps its copy and shows it the new way: ' . bts_show([$saved['location_name'] ?? null, $saved['location_display_mode'] ?? null]));
+    bts_check(($result['change_value'] ?? null) === '', 'After Change the list has no place chosen, so choosing the post\'s own place again picks it (' . bts_show($result['change_value'] ?? null) . ')');
     bts_check(($result['heading'] ?? '') === '0px 0px 0px 0px', 'The Add a Place heading has no card heading line or margins (' . ($result['heading'] ?? 'none') . ')');
     $tile = ['grid', 'rgb(13, 13, 13)', 'rgb(255, 255, 255)', true, true];
     foreach (['post@1440', 'page@1440', 'post@390', 'page@390'] as $screen) {
