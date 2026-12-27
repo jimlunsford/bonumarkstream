@@ -14,7 +14,13 @@ function bms_profile_metadata_plain_text(string $text, int $limit = 160): string
         return '';
     }
 
-    $text = bms_html_strip_tags(bms_html_block_spaces((string)bms_markdown_to_html($text, false)));
+    return bms_profile_metadata_text_of_html((string)bms_markdown_to_html($text, false), $limit);
+}
+
+/** The text of $html on one line, cut to $limit characters. */
+function bms_profile_metadata_text_of_html(string $html, int $limit = 160): string
+{
+    $text = bms_html_strip_tags(bms_html_block_spaces($html));
     $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '');
     if ($text === '') {
@@ -24,33 +30,40 @@ function bms_profile_metadata_plain_text(string $text, int $limit = 160): string
     return bms_stream_limit_text($text, $limit, '…');
 }
 
+/** How many of the file names in a Profile's text its page looks up in the Media Library. */
+const BMS_PROFILE_NAME_LOOKUPS = 50;
+
 /**
  * What $render returns for text the account $user wrote on its profile. Text
  * of an account other than the owner's, a Commenter's, finds a Media Library
  * file only by the file's stored name or its /media/ address
- * (bms_media_name_rule()).
+ * (bms_media_name_rule()). Of the names in it, each is looked up once, and
+ * BMS_PROFILE_NAME_LOOKUPS in all (bms_media_with_lookup_limit()).
  */
 function bms_profile_render_text(?array $user, callable $render): mixed
 {
-    if ($user === null || bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin') {
-        return $render();
-    }
-    return bms_media_with_stored_names($render);
+    return bms_media_with_lookup_limit(BMS_PROFILE_NAME_LOOKUPS, static function () use ($user, $render): mixed {
+        if ($user === null || bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin') {
+            return $render();
+        }
+        return bms_media_with_stored_names($render);
+    });
 }
 
-function bms_profile_metadata_description(array $user, array $identity): string
+/** The description of a Profile in its head tags. $aboutHtml is its About as the page shows it, when it has been made. */
+function bms_profile_metadata_description(array $user, array $identity, ?string $aboutHtml = null): string
 {
-    return (string)bms_profile_render_text($user, static fn(): string => bms_profile_metadata_text_description($user, $identity));
+    return (string)bms_profile_render_text($user, static fn(): string => bms_profile_metadata_text_description($user, $identity, $aboutHtml));
 }
 
-function bms_profile_metadata_text_description(array $user, array $identity): string
+function bms_profile_metadata_text_description(array $user, array $identity, ?string $aboutHtml = null): string
 {
     $bio = bms_profile_metadata_plain_text((string)($user['bio'] ?? ''), 160);
     if ($bio !== '') {
         return $bio;
     }
 
-    $about = bms_profile_metadata_plain_text((string)($identity['about_markdown'] ?? ''), 160);
+    $about = $aboutHtml !== null ? bms_profile_metadata_text_of_html($aboutHtml, 160) : bms_profile_metadata_plain_text((string)($identity['about_markdown'] ?? ''), 160);
     if ($about !== '') {
         return $about;
     }
@@ -133,9 +146,10 @@ function bms_profile_structured_metadata(array $user, array $identity, array $li
 /**
  * The head tags' data of a Profile. Its link preview image is its cover;
  * without one, the Site identity share image ($shareImage, as
- * bms_site_share_image() gives it); without that, its picture.
+ * bms_site_share_image() gives it); without that, its picture. $description
+ * is bms_profile_metadata_description()'s.
  */
-function bms_profile_metadata_payload(?array $user, array $identity, array $links, array $interests, string $canonical, string $coverUrl = '', array $shareImage = []): array
+function bms_profile_metadata_payload(?array $user, array $identity, array $links, array $interests, string $canonical, string $description, string $coverUrl = '', array $shareImage = []): array
 {
     if (!$user) {
         return [
@@ -147,7 +161,6 @@ function bms_profile_metadata_payload(?array $user, array $identity, array $link
 
     $name = trim((string)($user['display_name'] ?? $user['username'] ?? ''));
     $username = trim((string)($user['username'] ?? ''));
-    $description = bms_profile_metadata_description($user, $identity);
     $visibility = (string)($user['profile_visibility'] ?? 'public') === 'private' ? 'private' : 'public';
     $avatarUrl = bms_site_absolute_url(bms_user_avatar_url($user, 192, true));
     $coverAbsolute = bms_site_absolute_url($coverUrl);
@@ -185,7 +198,11 @@ function bms_profile_page_html(?array $user): string
 
     $identity = $user ? bms_profile_identity_for_user((int)$user['id'], $user) : bms_profile_identity_defaults();
     $aboutMarkdown = trim((string)($identity['about_markdown'] ?? ''));
-    $aboutHtml = $aboutMarkdown !== '' ? (string)bms_profile_render_text($user, static fn(): string => bms_markdown_to_html($aboutMarkdown, false)) : '';
+    // About is made once, for the page and for its description.
+    [$aboutHtml, $metadataDescription] = bms_profile_render_text($user, static function () use ($user, $identity, $aboutMarkdown): array {
+        $aboutHtml = $aboutMarkdown !== '' ? (string)bms_markdown_to_html($aboutMarkdown, false) : '';
+        return [$aboutHtml, $user ? bms_profile_metadata_description($user, $identity, $aboutHtml) : ''];
+    });
     $links = $user ? bms_profile_safe_links(is_array($identity['links'] ?? null) ? $identity['links'] : []) : [];
     $featuredItems = $user ? bms_profile_resolved_featured_items(is_array($identity['featured_items'] ?? null) ? $identity['featured_items'] : []) : [];
     $profilePhotos = $user ? bms_profile_public_photos($identity, (int)$user['id']) : [];
@@ -207,13 +224,12 @@ function bms_profile_page_html(?array $user): string
     $isOwner = $user && (int)($current['id'] ?? 0) > 0 && (int)($current['id'] ?? 0) === (int)($user['id'] ?? 0);
     $coverUrl = $user ? bms_profile_image_url((string)($identity['cover_image_path'] ?? ''), 'cover') : '';
     $canonicalAbsolute = bms_site_absolute_url($canonicalPath);
-    $metadataDescription = $user ? bms_profile_metadata_description($user, $identity) : '';
     $socialTitle = $titleRaw;
     $headlineForMetadata = trim((string)($identity['headline'] ?? ''));
     if ($user && $headlineForMetadata !== '') {
         $socialTitle = bms_seo_join_title_parts([$titleRaw, $headlineForMetadata], 100);
     }
-    $profileMetadata = bms_profile_metadata_payload($user, $identity, $links, $interests, $canonicalAbsolute, $coverUrl, bms_site_share_image());
+    $profileMetadata = bms_profile_metadata_payload($user, $identity, $links, $interests, $canonicalAbsolute, $metadataDescription, $coverUrl, bms_site_share_image());
     $coverMarkup = '';
     $coverPreloadMarkup = '';
     if ($coverUrl !== '') {
