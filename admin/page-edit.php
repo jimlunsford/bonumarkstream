@@ -66,7 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         // The Page as it stood is kept as a revision, as a Stream Post's save keeps one.
         bms_update_existing_page($page, $updatedPage, $targetSection, $newFilename, true);
-        bms_editor_forget_refused();
+        bms_editor_note_saved($postId);
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
         bms_clear_submitted_autosave($file, $postId);
         $folderFile = bms_markdown_folder_file_after_save($page, 'Page');

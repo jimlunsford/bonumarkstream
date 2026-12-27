@@ -47,12 +47,44 @@ function bms_editor_content_hash(array $page): string
 
 /**
  * Whether the form being sent was opened on $page, a Stream Post or a Page
- * as it is stored now, or doesn't say, as one opened before an upgrade.
+ * as it is stored now, or doesn't say, as one opened before an upgrade. One
+ * whose own save was the last to change it counts too: a second press of the
+ * same button, or one after an answer that never came. Where that save moved
+ * the post, as Post Now does, only the same press again does.
  */
 function bms_editor_form_is_current(array $page): bool
 {
     $opened = strtolower(trim(bms_request_text($_POST, 'content_hash')));
-    return $opened === '' || hash_equals(bms_editor_content_hash($page), $opened);
+    $stored = bms_editor_content_hash($page);
+    if ($opened === '' || hash_equals($stored, $opened)) {
+        return true;
+    }
+    $saves = $_SESSION['bms_editor_saves'] ?? null;
+    $own = is_array($saves) ? $saves[bms_request_text($_POST, 'editor_key')] ?? '' : '';
+    if (!is_string($own) || !hash_equals($stored, $own)) {
+        return false;
+    }
+    $asked = ['publish' => 'published', 'schedule' => 'scheduled', 'draft' => 'draft'][bms_request_text($_POST, 'stream_submit_action')] ?? bms_request_text($_POST, 'type');
+    return $asked === (string)($page['status'] ?? '');
+}
+
+/**
+ * The form being sent is saved, as the post with the id $postId, or a new
+ * Page without one. What a refused save kept of it is forgotten, and so that
+ * the same form sent again is known, the session keeps the version it made.
+ */
+function bms_editor_note_saved(int $postId = 0): void
+{
+    bms_editor_forget_refused();
+    $key = bms_request_text($_POST, 'editor_key');
+    $stored = $postId > 0 && preg_match('/^[0-9a-f]{16}$/', $key) === 1
+        ? bms_find_database_content_by_id($postId, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published'])
+        : null;
+    if ($stored !== null) {
+        $saves = is_array($_SESSION['bms_editor_saves'] ?? null) ? $_SESSION['bms_editor_saves'] : [];
+        unset($saves[$key]);
+        $_SESSION['bms_editor_saves'] = array_slice($saves + [$key => bms_editor_content_hash($stored)], -20, null, true);
+    }
 }
 
 /**
@@ -60,7 +92,7 @@ function bms_editor_form_is_current(array $page): bool
  * editor again, holding everything that was typed. The form is kept in the
  * session, up to 8 MB of the newest ones, and the editor's address names it:
  * a reload shows it again and sends nothing. The save that goes through
- * forgets it (bms_editor_forget_refused()).
+ * forgets it (bms_editor_note_saved()).
  *
  * $stored is the post as it is stored now, or null for a new Page. With
  * $changed, it changed since the form was opened: the form then goes on from
@@ -70,7 +102,7 @@ function bms_editor_refuse(string $url, ?array $stored, string $message, string 
 {
     $sent = [];
     foreach ($_POST as $name => $value) {
-        if (is_string($name) && $name !== 'csrf_token' && $name !== 'confirm_slug_change' && (is_string($value) || is_array($value))) {
+        if (is_string($name) && !in_array($name, ['csrf_token', 'confirm_slug_change', 'editor_key'], true) && (is_string($value) || is_array($value))) {
             $sent[$name] = is_array($value) ? array_filter($value, 'is_string') : $value;
         }
     }
@@ -127,7 +159,8 @@ function bms_editor_typed(array $page, string $name, string $stored): string
 function bms_editor_version_inputs(array $page): string
 {
     $input = static fn(string $name, string $value): string => '<input type="hidden" name="' . $name . '" value="' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '">' . "\n";
-    return $input('content_hash', bms_editor_typed($page, 'content_hash', bms_editor_content_hash($page)))
+    return $input('editor_key', bin2hex(random_bytes(8)))
+        . $input('content_hash', bms_editor_typed($page, 'content_hash', bms_editor_content_hash($page)))
         . $input('autosave_saved_at', bms_editor_autosave_saved_at($page));
 }
 

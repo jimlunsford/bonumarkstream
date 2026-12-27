@@ -130,7 +130,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $page = bms_editor_save_held_post($page, 'published', static fn() => bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId), 'bms_editor_form_is_current');
             $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
-            bms_editor_forget_refused();
+            bms_editor_note_saved($postId);
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
             bms_clear_submitted_autosave($file, $postId);
             bms_flash('Updated “' . $updatedPage['title'] . '”. The live stream post is current through dynamic rendering.', 'success');
@@ -141,7 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($targetStatus === 'scheduled') {
             bms_editor_save_held_post($page, 'draft', static fn() => bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc), 'bms_editor_form_is_current');
-            bms_editor_forget_refused();
+            bms_editor_note_saved($postId);
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
             bms_clear_submitted_autosave($file, $postId);
             bms_flash('Scheduled “' . $updatedPage['title'] . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
@@ -149,7 +149,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $page = bms_editor_save_held_post($page, 'draft', static fn() => bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId), 'bms_editor_form_is_current');
         $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
-        bms_editor_forget_refused();
+        bms_editor_note_saved($postId);
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
         bms_clear_submitted_autosave($file, $postId);
         bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft saved.' : 'Draft saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');

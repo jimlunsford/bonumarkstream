@@ -49,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('A page with this slug already exists. Change the slug or edit the existing page.');
         }
         $newPageId = bms_insert_new_page($createdPage, $section, $filename, bms_current_user_id());
-        bms_editor_forget_refused();
+        bms_editor_note_saved();
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         bms_clear_submitted_autosave();
         if ($requestedStatus === 'published') {

@@ -127,12 +127,24 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await read(), 'Saved line. New.\n\n- a\n- b', 'and one Ctrl+Z brings it all back, the unsaved words too');
     await fill('Alpha.'); await select('p', -1); await paste('one'); await paste('\n\ntwo\n\n- x'); await key('Control+Z', 2); await key('Control+Shift+Z', 2);
     same(await read(), 'Alpha.one\n\ntwo\n\n- x', 'Two pastes undone and redone are both there');
+    const four = 'one\n\ntwo\n\nthree\n\nfour';
+    await fill(four); await select('p[data-md-block="1"]', 2); await paste('P1'); await key('Control+Z'); await page.keyboard.type('Q');
+    same(await read(), 'one\n\ntwQo\n\nthree\n\nfour', 'After Ctrl+Z the caret is back where it was, and typing goes on there');
+    await fill('- one\n- two\n\nfour'); await select('li', 1); await paste('P1'); await key('Control+Z'); await key('Control+Y'); await page.keyboard.type('Q');
+    same(await read(), '- oP1Qne\n- two\n\nfour', 'and after Ctrl+Y it is after what was pasted');
+    await fill('one\n\ntwo'); await select('p', -1); await key('Enter'); await paste('aa\n\nbb'); await key('Control+Z', 2); await key('Control+Y', 2);
+    same(await read(), 'one\n\naa\n\nbb\n\ntwo', 'A new line and a paste, both undone and redone, are both there');
+    await fill('one\n\ntwo'); await select('p[data-md-block="1"]', -1); await paste(' pasted'); await mode('markdown'); await mode('visual'); await page.locator('#visual-editor p').first().click(); await key('Control+Z', 2);
+    same(await read(), 'one\n\ntwo pasted', 'Undo stops where Visual mode was opened, and puts nothing in twice');
     await fill('Intro.'); await select('p', -1);
     await paste('First\nSecond\nOne', '<b style="font-weight:normal;" id="docs-internal-guid-x"><p><span>First</span></p><p><span>Second</span></p><ul><li><p><span>One</span></p></li><li><p>Two</p></li></ul></b>');
     same(await read(), 'Intro.\n\nFirst\n\nSecond\n\n- One\n- Two', 'A copy wrapped whole in one element, as Google Docs makes it, keeps its paragraphs and its list');
     await fill('Intro.'); await select('p', -1);
     await paste('x', '<figure><table><tbody><tr><td>Name</td><td>Price</td></tr><tr><td><a href="' + base + '/a">Apple</a></td><td>1</td></tr></tbody></table><figcaption>Fruit</figcaption></figure>');
     same(await read(), 'Intro.\n\n| Name | Price |\n| --- | --- |\n| [Apple](' + base + '/a) | 1 |\n\n*Fruit*', 'A table in a figure is pasted whole, with its caption');
+    await fill('Intro.'); await select('p', -1);
+    await paste('x', '<figure><figure><img src="' + base + '/a.png" alt="a"><figcaption>Inner</figcaption></figure><figcaption>Outer</figcaption></figure>');
+    same(await read(), 'Intro.\n\n![a](' + base + '/a.png)\n\n*Inner*\n\n*Outer*', 'A figure in a figure keeps both captions, each once');
     await fill('See:'); await select('p', -1);
     await page.evaluate(async () => {
       const canvas = document.createElement('canvas');
@@ -235,6 +247,12 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([/page-edit\.php\?id=\d+$/.test(page.url()), await field('#page_slug'), await read()], [true, 'now-it-has-one', 'A long new Page.\n'], 'and is created with a title, its Slug made from it');
   });
 
+  await step('A numbered Slug after a refused save', async () => {
+    await open('/admin/page-edit.php?id=' + ids.numbered); await mode('markdown'); await page.fill('#body_markdown', ''); await save();
+    await page.fill('#page_title', 'Harbor'); await page.locator('#page_title').press('End'); await page.keyboard.type(' two');
+    same(await field('#page_slug'), 'harbor-two', 'A Slug the site numbered still follows its title once a refused save came back');
+  });
+
   await step('New Page after Back', async () => {
     await open('/admin/page-new.php');
     await page.click('[data-screen-controls-toggle]'); await page.click('[data-side-cards-open]'); await page.click('[data-screen-controls-close]');
@@ -289,8 +307,10 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await card.locator('[data-stream-quick-edit-status]', {hasText: 'this browser keeps it'}).first().waitFor();
     await page.reload();
     same(await box.inputValue(), 'A long rewrite.', 'Refused as the post changed, the edit is back after a reload');
+    await box.press('End'); await page.keyboard.type(' More.'); await page.reload();
+    same([await box.inputValue(), (await card.locator('[data-stream-quick-edit-status]').first().textContent()).includes('The post changed while you wrote it')], ['A long rewrite. More.', true], 'and after another, with what was typed since and the right reason');
     await card.locator('[data-stream-quick-edit-save]').first().click();
-    await card.locator('[data-stream-quick-edit-content]', {hasText: 'A long rewrite.'}).first().waitFor();
+    await card.locator('[data-stream-quick-edit-content]', {hasText: 'A long rewrite. More.'}).first().waitFor();
     same(await page.evaluate(() => Object.keys(localStorage).filter((name) => name.includes('quick-edit'))), [], 'and a save then stores it, and the browser keeps it no longer');
   });
 

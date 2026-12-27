@@ -1812,13 +1812,11 @@
       // A figure around a table, a quote, or a list is what it holds; one
       // around media is its first picture, player, or link to one.
       const body = node.cloneNode(true);
-      body.querySelectorAll('figcaption').forEach(function (caption) {
-        if (caption.closest('figure') === body) { caption.remove(); }
-      });
+      const own = Array.from(body.querySelectorAll('figcaption')).filter(function (figcaption) { return figcaption.closest('figure') === body; });
+      own.forEach(function (figcaption) { figcaption.remove(); });
       const media = body.querySelector('p, ul, ol, table, pre, blockquote, figure, h1, h2, h3, h4, h5, h6') ? null : body.querySelector('img, audio, video');
-      const caption = node.querySelector('figcaption');
       const held = media ? mdInline(media.closest('a') || media, true) : mdChildrenMarkdown(body);
-      const captionValue = caption ? mdInlineLine(Array.from(caption.childNodes)).replace(/\*/g, '') : '';
+      const captionValue = own.length ? mdInlineLine(Array.from(own[0].childNodes)).replace(/\*/g, '') : '';
       return [held, captionValue ? '*' + captionValue + '*' : ''].filter(Boolean).join('\n\n');
     }
     return mdChildrenMarkdown(node);
@@ -2290,7 +2288,7 @@
     visual.innerHTML = mdRenderLevel(documentLevel, true);
     mdCaptureSignatures(documentLevel, visual);
     visualDocuments.set(root, documentLevel);
-    paneChanges.delete(visual);
+    startPaneHistory(visual);
     paneCarets.delete(visual);
     clearVisualEdited(root);
   }
@@ -2561,10 +2559,32 @@
     });
   }
 
-  // The changes editPane() made in a pane (made), and those of them undone,
-  // the one undone last at the end. Each has the two paragraphs it was made
-  // between, and the elements that stood after each of them.
+  // What undo and redo can do in each pane since its elements were last put
+  // in all at once: the changes editPane() made (made), a step for each undo
+  // that a redo can take back, the last one at the end (undone): the change
+  // it undid, or null where that was the browser's own; and the pane as it
+  // was put in (start). Each change has the two paragraphs it was made
+  // between, with the elements that stood after each of them, and the
+  // selection before it and the caret after it.
   const paneChanges = new WeakMap();
+
+  // Undo stops at the pane as it is now: the browser's steps before it are
+  // of elements that are gone.
+  function startPaneHistory(visual) {
+    paneChanges.set(visual, { made: [], undone: [], start: visual.innerHTML });
+  }
+
+  // Selects from one place to another, each a node and an offset, where both
+  // are still in the pane.
+  function selectInPane(visual, from, to) {
+    if (![from, to].every(function (place) { return visual.contains(place[0]); })) { return; }
+    const range = document.createRange();
+    range.setStart(from[0], Math.min(from[1], rangeLength(from[0])));
+    range.setEnd(to[0], Math.min(to[1], rangeLength(to[0])));
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
 
   function placePaneEdges(visual, change) {
     change.edges.forEach(function (edge) { visual.insertBefore(edge.element, edge.next); });
@@ -2586,6 +2606,8 @@
   // does not know of it.
   function editPane(root, visual, change) {
     const selected = rangeInside(visual);
+    const selectedFrom = [selected.startContainer, selected.startOffset];
+    const selectedTo = [selected.endContainer, selected.endOffset];
     const copy = visual.cloneNode(true);
     const place = document.createRange();
     place.setStart(nodeAtPath(copy, nodePath(visual, selected.startContainer)), selected.startOffset);
@@ -2620,6 +2642,8 @@
     while (same < before.length - first && same < now.length - first && before[before.length - 1 - same].isEqualNode(now[now.length - 1 - same])) { same += 1; }
     const html = now.slice(first, now.length - same).map(function (node) { return node.outerHTML; }).join('');
     const made = {
+      from: selectedFrom,
+      to: selectedTo,
       edges: [before[first] || null, before[before.length - same] || null].map(function (next) {
         const element = document.createElement('p');
         return { element: element, text: element.appendChild(document.createTextNode('x')), next: next };
@@ -2635,20 +2659,18 @@
     selection.addRange(whole);
     const done = html === '' ? document.execCommand('delete') : document.execCommand('insertHTML', false, html);
     if (done && !paneChangeIsBack(made) && paneMarkdown(root, visual) === expected) {
-      const changes = paneChanges.get(visual) || { made: [], undone: [] };
-      changes.made.push(made);
-      paneChanges.set(visual, changes);
+      if (!paneChanges.has(visual)) { startPaneHistory(visual); }
+      paneChanges.get(visual).made.push(made);
     } else {
       if (done) { document.execCommand('undo'); }
       visual.replaceChildren.apply(visual, Array.from(copy.childNodes));
+      startPaneHistory(visual);
     }
 
     const shown = blocksOf(visual)[caretBlock] || visual;
     caretNode = nodeAtPath(shown, caretPath);
-    const caret = document.createRange();
-    caret.setStart(caretNode, Math.min(caretOffset, rangeLength(caretNode)));
-    selection.removeAllRanges();
-    selection.addRange(caret);
+    made.caret = [caretNode, Math.min(caretOffset, rangeLength(caretNode))];
+    selectInPane(visual, made.caret, made.caret);
     visual.scrollTop = scrolled[0];
     window.scrollTo(scrolled[1], scrolled[2]);
     if (caretNode !== visual) { (caretNode.nodeType === Node.TEXT_NODE ? caretNode.parentNode : caretNode).scrollIntoView({ block: 'nearest' }); }
@@ -2667,29 +2689,38 @@
   }
 
   // An undo of editPane()'s change brings back the paragraphs it was made
-  // between, which go again. A redo of the change needs them where they
-  // were: before any redo, those of the change undone last are put there,
-  // and they go again when the redo was of something else.
+  // between, which go again, and selects what the change replaced with them:
+  // the selection goes back to what it was before the change. A redo of the
+  // change needs the paragraphs where they were, and puts the caret where the
+  // change did. An undo or a redo past the pane as it was put in does
+  // nothing.
   function tidyPaneHistory(visual, event) {
     const changes = paneChanges.get(visual);
     if (!changes) { return; }
     const last = changes.undone[changes.undone.length - 1];
     if (event.type === 'beforeinput') {
-      if (event.inputType === 'historyRedo' && last && last.edges.every(function (edge) { return edge.next === null || edge.next.parentNode === visual; })) {
+      if ((event.inputType === 'historyUndo' && visual.innerHTML === changes.start) || (event.inputType === 'historyRedo' && !changes.undone.length)) {
+        event.preventDefault();
+      } else if (event.inputType === 'historyRedo' && last && last.edges.every(function (edge) { return edge.next === null || edge.next.parentNode === visual; })) {
         placePaneEdges(visual, last);
       }
       return;
     }
-    const back = changes.made.filter(paneChangeIsBack);
-    back.forEach(function (change) {
-      change.edges.forEach(function (edge) { edge.element.remove(); });
-    });
     if (event.inputType === 'historyUndo') {
-      changes.undone = changes.undone.concat(back);
-    } else if (event.inputType !== 'historyRedo') {
-      changes.undone = [];
-    } else if (last && back.indexOf(last) === -1) {
+      const back = changes.made.filter(paneChangeIsBack)[0] || null;
+      if (back) {
+        back.edges.forEach(function (edge) { edge.element.remove(); });
+        selectInPane(visual, back.from, back.to);
+      }
+      changes.undone.push(back);
+    } else if (event.inputType === 'historyRedo') {
       changes.undone.pop();
+      if (last) {
+        last.edges.forEach(function (edge) { if (paneChangeIsBack({ edges: [edge] })) { edge.element.remove(); } });
+        selectInPane(visual, last.caret, last.caret);
+      }
+    } else {
+      changes.undone = [];
     }
   }
 
@@ -4638,7 +4669,8 @@
     // in about-2.
     function readRestoredFields() {
       const slug = followsTitle ? String(slugInput.value || '').trim() : '';
-      if (followsTitle && !userEditedSlug && (slug !== '' || !isNewPage) && slug !== followingSlug() && slug !== slugifyValue(titleInput.value)) {
+      const asSent = !!madeSlugField && !isNewPage && !asStored && slug === initialSlug;
+      if (followsTitle && !userEditedSlug && !asSent && (slug !== '' || !isNewPage) && slug !== followingSlug() && slug !== slugifyValue(titleInput.value)) {
         keepTypedSlug();
       }
       updateSlugPreview();

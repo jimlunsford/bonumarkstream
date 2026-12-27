@@ -55,7 +55,7 @@ $ids = bts_run($site, <<<'PHP'
         $at = $status === 'scheduled' ? gmdate('Y-m-d H:i:00', time() + 3 * 86400) : '';
         $page = bms_parse_markdown_string(bms_build_markdown_document($more + ['title' => ucfirst($slug), 'slug' => $slug, 'status' => $status, 'content_type' => $type, 'date' => date('Y-m-d'), 'stream_created_at' => date('Y-m-d H:i:s'), 'scheduled_at' => $at], $body));
         return match (true) {
-            $type === 'page' => bms_insert_new_page($page, 'pages/drafts', $slug . '.md', $owner),
+            $type === 'page' => bms_insert_new_page($page, $status === 'published' ? 'pages/published' : 'pages/drafts', $slug . '.md', $owner),
             $status === 'scheduled' => bms_schedule_post_page($page, 'scheduled', $slug . '.md', $owner, $at),
             default => bms_upsert_database_content($page, $status === 'published' ? 'published' : 'drafts', $slug . '.md', $owner),
         };
@@ -67,6 +67,8 @@ $ids = bts_run($site, <<<'PHP'
     foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage'] as $name) {
         $ids[$name] = $make('writing-' . strtolower($name), 'draft', 'Some text.', 'page');
     }
+    $make('harbor', 'published', 'Some text.', 'page');
+    $ids['numbered'] = $make('harbor-2', 'draft', 'Some text.', 'page', ['title' => 'Harbor']);
     $ids['card'] = $make('writing-card', 'published', 'See https://example.com/a', 'stream', ['link_preview_url' => 'https://example.com/b', 'link_preview_title' => 'A card']);
     $pdo->exec("UPDATE `{$prefix}posts` SET created_at = created_at - INTERVAL 3 DAY, updated_at = updated_at - INTERVAL 3 DAY");
     bts_out($ids);
@@ -118,6 +120,28 @@ bts_section('A save over a newer version stops', static function () use ($ids, $
     }
 });
 
+bts_section('The same form sent twice', static function () use ($site, &$owner, $ids, $row, $body, $url, $form, $send): void {
+    foreach (['twopost' => 'post', 'twoPage' => 'Page'] as $name => $noun) {
+        $id = $ids[$name];
+        $open = $form($url($id));
+        $send($url($id), ['body_markdown' => 'Pressed once.'] + $open);
+        $again = $send($url($id), ['body_markdown' => 'Pressed twice.'] + $open);
+        bts_check($body($id) === 'Pressed twice.' && !str_contains($again['html'], 'data-editor-changed'), $noun . ': a second press is no change from elsewhere');
+        $send($url($id), ['body_markdown' => 'From elsewhere.'] + $form($url($id)));
+        $again = $send($url($id), ['body_markdown' => 'Pressed a third time.'] + $open);
+        bts_check($body($id) === 'From elsewhere.' && str_contains($again['html'], 'data-editor-changed'), $noun . ': one after another editor\'s save is stopped');
+    }
+    $id = $ids['code'];
+    $open = $form($url($id));
+    $send($url($id), ['stream_submit_action' => 'publish'] + $open);
+    $again = $send($url($id), ['stream_submit_action' => 'publish'] + $open);
+    bts_check((string)$row($id)['status'] === 'published' && !str_contains($again['html'], 'data-editor-changed'), 'Post Now pressed twice publishes, and says no more');
+    $again = $send($url($id), ['body_markdown' => 'A private thought.'] + $open);
+    bts_check($body($id) === 'Some text.' && str_contains($again['html'], 'was published since you opened the editor'), 'Save Draft from that form does not change the post that is out');
+    $send('/admin/unpublish.php', ['csrf_token' => $open['csrf_token'], 'post_id' => (string)$id]);
+    bts_expect((string)$row($id)['status'] === 'draft', 'The post is a draft again');
+});
+
 bts_section('A scheduled post goes out while its editor is open', static function () use ($site, $ids, $row, $body, $url, $form, $send): void {
     $id = $ids['out'];
     $open = $form($url($id));
@@ -166,6 +190,8 @@ bts_section('A refused save keeps what was typed', static function () use ($site
     $typed = ['page_title' => '', 'page_slug' => 'typed-slug', 'page_description' => 'Typed.', 'page_seo_title' => 'Typed too', 'page_date' => '2026-01-05', 'page_robots' => 'noindex,follow', 'body_markdown' => 'Rewritten.'];
     $refused = $send($url($id), $typed + $form($url($id)));
     bts_check($holds($refused['form'], $typed) && str_contains($refused['html'], 'Page title is required.'), 'A Page without a title comes back with every field');
+    $made = $row($id);
+    bts_check(($refused['form']['page_as_made[slug]'] ?? '') === (string)$made['slug'], 'and still says which Slug the site had made');
     $new = $send('/admin/page-new.php', $typed + $form('/admin/page-new.php'));
     bts_check($holds($new['form'], $typed) && str_starts_with($new['to'], '/admin/page-new.php?typed='), 'So does New Page');
     $new = $send('/admin/page-new.php', ['page_title' => 'Taken', 'page_slug' => 'writing-stalepage', 'body_markdown' => ''] + $new['form']);

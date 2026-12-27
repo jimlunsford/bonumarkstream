@@ -1248,6 +1248,7 @@
           hashInput.value = kept.contentHash;
         }
         keepingCopy = true;
+        postChanged = kept.changed;
         setStatus(kept.changed
           ? 'Your edit is back. It has not been saved. The post changed while you wrote it: Cancel shows the post as it is now, and Save puts your edit over it.'
           : 'Restored the edit you were writing when you were signed out. It has not been saved.', false);
