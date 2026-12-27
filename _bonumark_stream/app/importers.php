@@ -267,31 +267,74 @@ function bms_import_earlier_archive_slug(string $slug, array $carried, Closure $
 
 /**
  * The address of the post an earlier import made of $item, whose source names
- * none, or '': $made, or $made-2 and so on, of a post with its text, as
- * plain text, since its images can be copies here, or with its title and the
- * time of day it was made at, $time.
+ * none, or '': $made, or $made with a number. Where the source names a time
+ * and the import keeps it ($preserveDates), the post has that time, and the
+ * item's title or its text: another post with the same words is another
+ * post. Where the time is only a day, or there is none to go by, it has the
+ * item's title, its text and its photos.
  */
-function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, string $time): string
+function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, bool $preserveDates): string
 {
-    $text = bms_stream_clean_text_for_seo($item->body);
-    $timed = $time !== '' && !str_ends_with($time, ' 00:00:00') && !bms_import_title_is_made_up($item->title);
-    for ($number = 1; ; $number++) {
-        $slug = $made . ($number > 1 ? '-' . $number : '');
-        if (!bms_database_slug_exists($slug, '', 'stream')) {
-            return '';
+    $instant = $preserveDates ? bms_portability_utc_from_value($item->metaValue('published_at')) : '';
+    if ($instant > gmdate('Y-m-d H:i:s')) {
+        // A draft doesn't keep a time that is still to come.
+        $instant = '';
+    }
+    $dayOnly = str_ends_with($item->createdAt, ' 00:00:00');
+    $text = static fn(string $body): string => bms_stream_clean_text_for_seo($body);
+    $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') AND (slug = ? OR slug LIKE ?) ORDER BY id");
+    $statement->execute([$made, addcslashes($made, '%_\\') . '-%']);
+    while (is_array($row = $statement->fetch())) {
+        if (preg_match('/^(?:-[0-9]+)?$/D', substr((string)$row['slug'], strlen($made))) !== 1) {
+            continue;
         }
-        foreach (['published', 'draft', 'scheduled'] as $status) {
-            $post = bms_find_database_content_by_slug_status($slug, $status, 'stream');
-            if (!$post) {
+        $post = bms_database_row_to_content_page($row);
+        $sameTitle = trim((string)$post['title']) === trim($item->title);
+        $sameText = $text((string)$post['body']) === $text($item->body);
+        if ($instant !== '') {
+            $sameTime = (string)($post['front_matter']['stream_created_at'] ?? '') === $item->createdAt
+                || str_replace(['T', 'Z'], [' ', ''], bms_portability_published_instant($post)) === $instant;
+            if (!$sameTime) {
                 continue;
             }
-            $sameTitle = trim((string)$post['title']) === trim($item->title);
-            if (bms_stream_clean_text_for_seo((string)$post['body']) === $text && ($text !== '' || $sameTitle)
-                || ($timed && $sameTitle && (string)($post['front_matter']['stream_created_at'] ?? '') === $time)) {
-                return $slug;
+            if (!$dayOnly && ($sameText || ($sameTitle && !bms_import_title_is_made_up($item->title)))) {
+                $statement->closeCursor();
+                return (string)$row['slug'];
             }
         }
+        if ($sameText && ($sameTitle || bms_import_title_is_made_up($item->title)) && bms_import_photo_names($post['body'], $post['media_gallery']) === bms_import_photo_names($item->body, $item->mediaGallery)) {
+            $statement->closeCursor();
+            return (string)$row['slug'];
+        }
     }
+    return '';
+}
+
+/**
+ * The names of the photos in $body and $gallery, each once, in order: the
+ * name a file came with, for one in the Media Library, so a photo and the
+ * copy an import made of it have one name.
+ *
+ * @return list<string>
+ */
+function bms_import_photo_names(string $body, array $gallery): array
+{
+    $addresses = array_map('strval', $gallery);
+    bms_markdown_rewrite_references($body, static function (array $reference) use (&$addresses): ?string {
+        if ($reference['image']) {
+            $addresses[] = (string)$reference['url'];
+        }
+        return null;
+    });
+    $names = [];
+    foreach ($addresses as $address) {
+        $path = bms_portability_media_path_from_url($address);
+        $media = $path !== '' ? bms_media_find_by_public_path($path) : null;
+        $name = (string)($media['original_filename'] ?? '') ?: basename(rawurldecode((string)parse_url($address, PHP_URL_PATH)));
+        $names[bms_slug_text((string)pathinfo($name, PATHINFO_FILENAME))] = true;
+    }
+    ksort($names);
+    return array_map('strval', array_keys($names));
 }
 
 /** The first of $made-2, $made-3 and so on that no post has and no item of the preview brings. */
@@ -364,8 +407,9 @@ function bms_import_item_remote_image_fetches(BMS_ImportItem $item, array $conte
     }
     $contentType = bms_import_normalize_content_type($item->contentType);
     $slug = $contentType === 'page' ? bms_slug_text($item->slug) : bms_slugify($item->slug);
-    if ($slug !== '' && (string)$context['duplicate_policy'] === 'skip' && bms_import_slug_is_taken($slug, $contentType)
-        && ($item->metaValue('slug_made') === '' || $contentType !== 'stream' || bms_import_post_of_made_slug($item->metaValue('slug_made'), $item, !empty($context['preserve_dates']) ? bms_import_normalize_datetime($item->createdAt) : '') !== '')) {
+    $made = $contentType === 'stream' ? $item->metaValue('slug_made') : '';
+    if ($slug !== '' && (string)$context['duplicate_policy'] === 'skip'
+        && ($made !== '' ? bms_import_post_of_made_slug($made, $item, !empty($context['preserve_dates'])) !== '' : bms_import_slug_is_taken($slug, $contentType))) {
         return [];
     }
     $sources = bms_import_item_media_sources($item, $context);
@@ -549,9 +593,15 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     // One this import made, since the source names none: the post that has it
     // is this item from an earlier import, or another one.
     $made = $item->metaValue('slug_made');
-    if ($made !== '' && $duplicatePolicy === 'skip' && $contentType === 'stream' && !bms_stream_slug_is_reserved($made) && bms_import_slug_is_taken($slug, 'stream')) {
-        $earlier = bms_import_post_of_made_slug($made, $item, $preserveDates ? $createdAt : '');
-        $slug = $earlier !== '' ? $earlier : bms_import_free_made_slug($made, (int)($context['preview_id'] ?? 0));
+    // It is looked for under every number, since the item's own can differ
+    // from one file to the next.
+    if ($made !== '' && $duplicatePolicy === 'skip' && $contentType === 'stream' && !bms_stream_slug_is_reserved($made)) {
+        $earlier = bms_import_post_of_made_slug($made, $item, $preserveDates);
+        if ($earlier !== '') {
+            $slug = $earlier;
+        } elseif (bms_import_slug_is_taken($slug, 'stream')) {
+            $slug = bms_import_free_made_slug($made, (int)($context['preview_id'] ?? 0));
+        }
     }
 
     // The Stream archive's own address: no post gets it.

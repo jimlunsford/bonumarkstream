@@ -5,6 +5,12 @@
  * server that doesn't start says what its log holds.
  */
 declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
 require __DIR__ . '/fixtures/disposable-site.php';
 bts_require_database();
 

@@ -241,6 +241,11 @@ bts_section('An emptied post', static function () use ($site, &$owner, $ids, $ro
         bts_check((string)$row($draft)['status'] === 'draft', 'Nor is it sent out by ' . $way);
     }
     bts_check(str_contains(bts_request($site, '/admin/content.php', $owner)['body'], $empty) || str_contains((string)$answers['the editor']['html'], $empty), 'It is told why');
+    // Scheduled by an earlier version, it stays scheduled when its time comes, and is named.
+    bts_run($site, '$pdo->exec("UPDATE `{$prefix}posts` SET status = \'scheduled\', scheduled_at = \'2025-01-01 00:00:00\' WHERE id = ' . $draft . '"); require_once __DIR__ . "/_bonumark_stream/app/scheduler.php"; bms_run_due_scheduled_posts(); bts_out(1);');
+    $skipped = bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/scheduler.php"; bts_out(array_column((array)bms_scheduled_posts_skipped(), "reason", "id"));');
+    bts_check((string)$row($draft)['status'] === 'scheduled' && str_contains((string)($skipped[$draft] ?? ''), 'It holds no text and nothing else to show.'), 'Nor by the scheduled tasks, which say why (' . bts_show($skipped) . ')');
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET status = 'draft', scheduled_at = NULL WHERE id = " . $draft);
     $send($url($ids['card']), ['body_markdown' => ''] + $form($url($ids['card'])));
     bts_check($body($ids['card']) === '' && str_contains((string)$row($ids['card'])['content_front_matter'], 'https://example.com/b'), 'A published post with a link card can be without text, and stays so');
 });

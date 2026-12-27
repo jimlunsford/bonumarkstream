@@ -1839,6 +1839,15 @@ bts_section('Items without an address of their own (Work 86D)', static function 
     importers_import($site, $owner, 'none.json', 'application/json', (string)json_encode($posts), $options);
     importers_import($site, $owner, 'other.json', 'application/json', (string)json_encode([['title' => 'Hello', 'body' => 'A third hello.', 'date' => '2024-05-01T07:10:00Z'], ['body' => 'Another without a title.']]), $options);
     bts_check_same(importers_rows($site, 'content_body'), ['another-without-a-title' => 'Another without a title.', 'hello' => 'Corrected.', 'hello-2' => 'Second hello.', 'hello-3' => 'A third hello.'] + array_diff_key($made, ['hello' => 1, 'hello-2' => 1]), 'A corrected post is known again, and a new post with the same title comes in');
+    // Newer files with the same words on another day, and the older items after the new one.
+    $photo = static fn(string $name, string $date): array => ['title' => 'New photo', 'body' => '', 'featured_media' => 'https://images.example/' . $name . '.jpg', 'date' => $date];
+    $morning = static fn(string $date): array => ['title' => 'Good morning', 'body' => 'Good morning.', 'date' => $date];
+    importers_import($site, $owner, 'older.json', 'application/json', (string)json_encode([$photo('a', '2024-02-01T08:00:00Z'), $morning('2024-06-01T07:00:00Z'), $morning('2024-06-02T07:00:00Z')]), $options);
+    foreach ([1, 2] as $time) {
+        importers_import($site, $owner, 'newer.json', 'application/json', (string)json_encode([$photo('b', '2024-02-09T08:00:00Z'), $photo('a', '2024-02-01T08:00:00Z'), $morning('2024-06-03T07:00:00Z'), $morning('2024-06-02T07:00:00Z'), $morning('2024-06-01T07:00:00Z')]), $options);
+    }
+    $found = bts_pdo()->query('SELECT title, published_at, content_front_matter FROM `' . bts_site($site)['prefix'] . "posts` WHERE title IN ('New photo', 'Good morning') ORDER BY title, published_at")->fetchAll(PDO::FETCH_ASSOC);
+    bts_check_same(array_map(static fn(array $row): string => substr($row['published_at'], 0, 10) . ' ' . basename((string)(json_decode($row['content_front_matter'], true)['featured_media'] ?? '')), $found), ['2024-06-01 ', '2024-06-02 ', '2024-06-03 ', '2024-02-01 a.jpg', '2024-02-09 b.jpg'], 'Posts with the same words on other days are other posts, each there once');
     bts_site_stop($site);
 });
 

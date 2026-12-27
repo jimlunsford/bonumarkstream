@@ -589,12 +589,6 @@ function mdf_revisions(string $site): array
     return array_map('trim', array_column(bts_pdo()->query('SELECT content_body FROM `' . bts_site($site)['prefix'] . 'revisions` ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'content_body'));
 }
 
-/** The files of a content folder were put there $seconds ago, as the server's own time of them can't be set: the last import was that much later. */
-function mdf_later(string $site): void
-{
-    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "settings` SET setting_value = UNIX_TIMESTAMP() + 5 WHERE setting_key = 'markdown_folders_imported_at'");
-}
-
 bts_section('An import loses nothing a post held', static function () use ($source): void {
     $site = bts_site_start(['source' => $source]);
     $owner = bts_login($site);
@@ -662,7 +656,6 @@ bts_section('A file whose post is gone is not new', static function () use ($sou
         mdf_write($site, 'published', $slug . '.md', "---\ntitle: " . ucfirst($slug) . "\nslug: {$slug}\ndate: 2024-08-01\n---\n\nText of {$slug}.\n");
     }
     mdf_import_folders($site, $owner);
-    mdf_later($site);
     foreach (['trashed', 'deleted'] as $slug) {
         $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
         bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'type' => 'published', 'file' => $slug . '.md']);
@@ -672,18 +665,53 @@ bts_section('A file whose post is gone is not new', static function () use ($sou
     $said = mdf_notices(mdf_import_folders($site, $owner));
     $public = array_column(bts_pdo()->query('SELECT slug FROM `' . bts_site($site)['prefix'] . "posts` WHERE status = 'published' ORDER BY slug")->fetchAll(PDO::FETCH_ASSOC), 'slug');
     bts_check_same($public, ['stays'], 'After one post was moved to Trash and one deleted for good, the posts another import leaves published');
-    bts_check(str_contains($said, 'published/deleted.md') && str_contains($said, 'their posts are not on this site any more') && str_contains($said, 'published/trashed.md: The post “Trashed” in Trash has its address.'), 'It names both files, with the reason (' . $said . ')');
-    // As an earlier version left it, which kept no time of the import.
-    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . "settings` WHERE setting_key = 'markdown_folders_imported_at'");
-    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "settings` SET updated_at = DATE_ADD(NOW(), INTERVAL 5 SECOND) WHERE setting_key = 'database_first_import_complete'");
+    bts_check(str_contains($said, 'published/deleted.md') && str_contains($said, 'their posts are not at their addresses any more') && str_contains($said, 'published/trashed.md: The post “Trashed” in Trash has its address.'), 'It names both files, with the reason (' . $said . ')');
+    // The server's own time of a file changes with its rights, or when the site moves.
+    sleep(1);
+    chmod(bts_site($site)['root'] . '/_bonumark_stream/content/published/deleted.md', 0644);
+    mdf_import_folders($site, $owner);
+    bts_check(bts_row($site, 'posts', 'slug = ?', ['deleted']) === [], 'Nor once the rights of its file were changed');
+    // As an earlier version left it, which kept no list of the files.
+    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . "settings` WHERE setting_key = 'markdown_folders_seen'");
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "settings` SET updated_at = NOW() WHERE setting_key = 'database_first_import_complete'");
     mdf_import_folders($site, $owner);
     bts_check(bts_row($site, 'posts', 'slug = ?', ['deleted']) === [], 'So does the first import after an upgrade');
-    // Put in the folder again, it is new.
-    sleep(1);
-    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "settings` SET setting_value = UNIX_TIMESTAMP() - 1 WHERE setting_key = 'markdown_folders_imported_at'");
-    mdf_write($site, 'published', 'deleted.md', "---\ntitle: Deleted\nslug: deleted\ndate: 2024-08-01\n---\n\nPut there again.\n");
+    // With something else in it, it is new.
+    mdf_write($site, 'published', 'deleted.md', "---\ntitle: Deleted\nslug: deleted\ndate: 2024-08-01\n---\n\nWritten again.\n");
     mdf_import_folders($site, $owner);
-    bts_check_same(trim((string)(bts_row($site, 'posts', 'slug = ?', ['deleted'])['content_body'] ?? '')), 'Put there again.', 'A file put in the folder again is imported: its post');
+    bts_check_same(trim((string)(bts_row($site, 'posts', 'slug = ?', ['deleted'])['content_body'] ?? '')), 'Written again.', 'A file that was changed since is imported: its post');
+    // A file left out because a post has its slug is new once that is changed.
+    mdf_write($site, 'drafts', 'stays.md', "---\ntitle: Another\nslug: stays\n---\n\nA draft with a published post's slug.\n");
+    mdf_import_folders($site, $owner);
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET slug = 'stays-elsewhere' WHERE slug = 'stays'");
+    mdf_import_folders($site, $owner);
+    bts_check_same((string)(bts_row($site, 'posts', "slug = 'stays'")['status'] ?? ''), 'draft', 'Left out for its slug, and imported again once the post has another: the status of its own post');
+    bts_site_stop($site);
+});
+
+bts_section('Posts an earlier version made of files it read otherwise', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    $prefix = bts_site($site)['prefix'];
+    mdf_write($site, 'published', 'no-title.md', "Words without a title.\n");
+    mdf_write($site, 'published', 'toml.md', "+++\ntitle = 'Toml'\n+++\n\nWords.\n");
+    mdf_write($site, 'published', 'listed.md', "---\ntitle: Listed\ntags: [a, b]\n---\nWords.\n");
+    // As v0.8.11 stored them.
+    bts_run($site, <<<'PHP'
+        foreach (['no-title', 'toml', 'listed'] as $index => $name) {
+            $page = bms_parse_markdown_string((string)file_get_contents(bms_content_path('published/' . $name . '.md')));
+            $page['slug'] = $page['title'] === 'Untitled' ? 'untitled' . ($index > 0 ? '-' . $index : '') : $page['slug'];
+            bms_upsert_database_content($page, 'published', $name . '.md', 1);
+        }
+        bms_set_setting('database_first_import_complete', '1');
+        bts_out(1);
+        PHP);
+    $posts = static fn(): array => array_column(bts_pdo()->query("SELECT slug, title FROM `{$prefix}posts` ORDER BY id")->fetchAll(PDO::FETCH_ASSOC), 'title', 'slug');
+    $was = $posts();
+    $said = mdf_notices(mdf_import_folders($site, $owner));
+    bts_check($posts() === $was && str_contains($said, '3 file(s) were passed over, because their posts hold the same.'), 'An import knows each file\'s post (' . $said . ')');
+    mdf_import_folders($site, $owner, ['force_import' => '1']);
+    bts_check_same($posts(), ['untitled' => 'no title', 'untitled-1' => 'Toml', 'listed' => 'Listed'], 'With Force, each post is refreshed at its address, and none is made twice');
     bts_site_stop($site);
 });
 
@@ -712,7 +740,7 @@ bts_section('Publishing a draft settles its file', static function () use ($sour
         bts_request($site, $editor, $owner, ['stream_submit_action' => 'schedule', 'stream_scheduled_at' => gmdate('Y-m-d\TH:i', time() + 3600)] + $fields);
     }
     // Scheduled by an earlier version, which left the draft's file.
-    mdf_write($site, 'drafts', 'by-time.md', "---\ntitle: By Time\nslug: by-time\nstatus: draft\ndate: 2024-08-01\n---\n\nText of by-time.\n");
+    mdf_write($site, 'drafts', 'by-time.md', "---\ntitle: By Time\nslug: by-time\nstatus: draft\ndescription: Only in the file\ndate: 2024-08-01\n---\n\nText of by-time.\n");
     bts_pdo()->exec("UPDATE `{$prefix}posts` SET scheduled_at = '2025-01-01 00:00:00' WHERE slug = 'by-time'");
     bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/scheduler.php'; bms_run_due_scheduled_posts(); bts_out(1);");
     $editor = '/admin/quick-edit.php?id=' . $id('by-quick-edit');
@@ -723,6 +751,7 @@ bts_section('Publishing a draft settles its file', static function () use ($sour
     $expected = ['a-page' => 'published', 'by-editor' => 'scheduled', 'by-list' => 'published', 'by-quick-edit' => 'published', 'by-time' => 'published', 'in-bulk' => 'published'];
     bts_check_same($status(), $expected, 'Published from the list, in bulk, by time, by Quick edit, and scheduled in the editor, each post\'s status');
     bts_check_same(array_values(array_map('basename', glob($drafts . '*.md') ?: [])), [], 'The files left in drafts/');
+    bts_check(str_contains((string)@file_get_contents($drafts . 'set-aside/by-time.md'), 'Only in the file'), 'The file of a post that was scheduled is set aside, not deleted: it can hold what the post doesn\'t');
     mdf_import_folders($site, $owner, ['force_import' => '1']);
     bts_check_same($status(), $expected, 'After Force re-import, each post\'s status');
     // A file an earlier version left behind makes no second draft either.
@@ -734,6 +763,9 @@ bts_section('Publishing a draft settles its file', static function () use ($sour
     bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => $token(), 'post_id' => $id('by-list')]);
     mdf_import_folders($site, $owner, ['force_import' => '1']);
     bts_check_same($status()['by-list'], 'draft', 'The status of a post moved back to Drafts, after Force');
+    mdf_write($site, 'published', 'by-list.md', "---\ntitle: By List\nslug: by-list\ndate: 2024-08-01\n---\n\nText of by-list.\n");
+    mdf_import_folders($site, $owner, ['force_import' => '1']);
+    bts_check_same($status()['by-list'], 'draft', 'Its status where an earlier version left its file');
     bts_site_stop($site);
 });
 

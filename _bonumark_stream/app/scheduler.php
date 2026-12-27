@@ -454,6 +454,9 @@ function bms_publish_held_scheduled_post(PDO $pdo, int $id): bool
     if (!is_array($row)) {
         return false;
     }
+    if (bms_document_holds_nothing(bms_database_row_to_content_page($row))) {
+        throw new RuntimeException('It holds no text and nothing else to show. Write its text, or move it to Drafts.');
+    }
     $holder = bms_post_holding_slug((string)($row['slug'] ?? ''), ['published'], 'stream', $id);
     if ($holder !== null) {
         throw new BmsSlugTakenException(bms_scheduled_post_slug_held_reason($holder));
