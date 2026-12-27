@@ -61,7 +61,8 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
         $mediaGallery = bms_normalize_media_gallery($parsed['media_gallery'] ?? [], $featuredMedia);
         $tags = isset($parsed['tags']) && is_array($parsed['tags']) ? $parsed['tags'] : [];
 
-        $result->addItem(bms_import_make_item([
+        $notPublic = bms_import_not_public_reason($frontMatter);
+        $item = bms_import_make_item([
             'title' => $title,
             'slug' => $slug,
             'body' => $body,
@@ -78,10 +79,23 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
             'meta' => [
                 'scheduled_at' => bms_portability_utc_from_value((string)($frontMatter['scheduled_at'] ?? '')),
                 'published_at' => $publishedAt,
+                'source_not_public' => $notPublic !== '' ? '1' : '',
                 'unpublished_draft' => bms_import_markdown_is_unpublished($parsed) ? '1' : '',
                 'remote_api' => bms_content_is_remote_api_post(['front_matter' => $frontMatter]) ? '1' : '',
             ],
-        ]));
+        ]);
+        if ($publishedAt === '' && ($dated = bms_import_markdown_created_raw($parsed)) !== '') {
+            $result->addWarning($name . ': ' . bms_import_date_unread_text($dated));
+        }
+        if ($notPublic !== '') {
+            $item->warnings[] = 'This file ' . $notPublic . '. ' . bms_import_stays_draft_text($item);
+        }
+        if (!empty($parsed['partly'])) {
+            $item->warnings[] = 'Its +++ block has a line that can\'t be read.' . ($notPublic === '' ? ' It imports as a draft, whatever status you choose: check it before you publish it.' : '');
+            $item->meta['source_not_public'] = '1';
+        }
+        $result->addItem($item);
+        $result->addNotPublicWarning();
 
         return $result;
     }

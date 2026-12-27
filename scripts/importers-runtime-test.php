@@ -172,6 +172,18 @@
  * fails leaves its image at its address, with a warning, as before, and an
  * item that fails after its downloads leaves none of their temporary files.
  *
+ * What an import says and keeps (Work 86D). An item its source marks as a
+ * draft, private, scheduled or not published is a draft with every choice of
+ * status, from Generic JSON, Markdown and a Bonumark export; a scheduled post
+ * of an export stays scheduled with Use detected status. A post left without
+ * anything to show is a draft without a text, never "Start writing here.". The
+ * result counts the items that were renamed, skipped and lost media, over all
+ * batches, and the preview stays with a list of each until Clear Preview. An
+ * item without an address of its own is not imported twice. A date in
+ * milliseconds is read, one that can't be read is named, a post whose first
+ * photo is left out names the next, and a place number that leaves no room
+ * for others is replaced.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -567,7 +579,7 @@ bts_section('A time that is still to come, and the address of a private post', s
     bts_check(str_contains($text($preview['body']), '4 WordPress post(s) are not public in WordPress (2 private, 1 draft, 1 scheduled), so they import as drafts, whatever status you choose below, and stay private until you publish them. The address of a private one ' . $check), 'The preview\'s warning says it for the private ones too');
     importers_confirm($site, $owner, $preview, ['target_status' => 'published', 'duplicate_policy' => 'skip']);
     $kept = 'Private WordPress posts keep the address WordPress gave them: check Slug before you publish one.';
-    bts_check(str_contains($text(bts_request($site, '/admin/import.php', $owner)['body']), 'scheduled WordPress posts, were imported as drafts. ' . $kept), 'So does the import\'s result');
+    bts_check(str_contains($text(bts_request($site, '/admin/import.php', $owner)['body']), 'scheduled posts, were imported as drafts. ' . $kept), 'So does the import\'s result');
     // With drafts chosen, as the form opens.
     foreach (['private' => [true, 'So does the result of a private post imported with "Import as drafts"'], 'draft' => [false, 'The result of a draft says nothing of it']] as $status => [$says, $label]) {
         importers_confirm($site, $owner, importers_preview($site, $owner, 'one-' . $status . '.xml', 'text/xml', importers_wxr([['id' => 90, 'title' => 'One ' . $status, 'slug' => 'one-' . $status, 'status' => $status] + $items[0]])), ['target_status' => 'draft', 'duplicate_policy' => 'skip']);
@@ -1663,14 +1675,14 @@ bts_section('The Stream archive\'s own addresses (Work 78)', static function () 
         return html_entity_decode(strip_tags(bts_request($site, '/admin/import-markdown.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
     };
     $said = $folders(true);
-    bts_check_same($slugs(), ['draft stream-2 Folder stream', 'published page-2 Folder page'], 'Markdown Folders files at page and stream get the next free addresses:');
+    bts_check_same($slugs(), ['published page-2 Folder page', 'draft stream-2 Folder stream'], 'Markdown Folders files at page and stream get the next free addresses:');
     bts_check(str_contains($said, 'published/page.md was imported with the slug page-2.') && str_contains($said, 'drafts/stream.md was imported with the slug stream-2.'), 'The result says so');
     $aside = $root . '/_bonumark_stream/content/published/set-aside/page.md';
     clearstatcache();
     bts_check(is_file($aside) && !is_file($root . '/_bonumark_stream/content/published/page.md') && str_contains($said, 'published/set-aside/page.md'), 'Their files are set aside, and the result says where');
     bts_pdo()->exec("UPDATE {$posts} SET content_body = 'Edited by the owner.' WHERE slug = 'page-2'");
     $folders(true);
-    bts_check_same($slugs(), ['draft stream-2 Folder stream', 'published page-2 Folder page'], 'A forced re-import makes no second post:');
+    bts_check_same($slugs(), ['published page-2 Folder page', 'draft stream-2 Folder stream'], 'A forced re-import makes no second post:');
     bts_check((string)(bts_row($site, 'posts', 'slug = ?', ['page-2'])['content_body'] ?? '') === 'Edited by the owner.', 'and the owner\'s edit stays');
 
     // A file at stream takes no address another file names.
@@ -1679,6 +1691,175 @@ bts_section('The Stream archive\'s own addresses (Work 78)', static function () 
     file_put_contents($root . '/_bonumark_stream/content/published/b.md', "---\ntitle: B\nslug: stream-2\ndate: 2024-03-01\n---\nText of b.\n");
     $folders(true);
     bts_check_same($slugs(), ['published stream-3 A', 'published stream-2 B'], 'Two files at stream and stream-2 make two posts:');
+});
+
+/** The posts of a site by slug, each with these columns. */
+function importers_rows(string $site, string $columns = 'status'): array
+{
+    $rows = [];
+    foreach (bts_pdo()->query("SELECT slug, {$columns} FROM `" . bts_site($site)['prefix'] . 'posts` ORDER BY slug')->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $slug = $row['slug'];
+        unset($row['slug']);
+        $rows[$slug] = count($row) === 1 ? trim((string)reset($row)) : array_map(static fn(mixed $value): string => trim((string)$value), $row);
+    }
+    return $rows;
+}
+
+/** A page's text in one line. */
+function importers_text(array $page): string
+{
+    return trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($page['body']), ENT_QUOTES, 'UTF-8')) ?? '');
+}
+
+/** A Bonumark export of the current layout with these files. */
+function importers_export_zip(array $files, string $version = '0.8.11', bool $current = true): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'bms-export-');
+    $zip = new ZipArchive();
+    $zip->open($path, ZipArchive::OVERWRITE);
+    $zip->addFromString('EXPORT.txt', "Bonumark Stream export\nType: full\nVersion: {$version}\n");
+    if ($current) {
+        $zip->addFromString('markdown/manifest.json', '{"format_version": 2, "items": []}');
+    }
+    foreach ($files as $name => $bytes) {
+        $zip->addFromString($name, $bytes);
+    }
+    $zip->close();
+    $bytes = (string)file_get_contents($path);
+    unlink($path);
+    return $bytes;
+}
+
+bts_section('What a source marks as not public (Work 86D)', static function () use ($source): void {
+    $json = (string)json_encode(['posts' => [
+        ['title' => 'J public', 'slug' => 'j-public', 'body' => 'Words.', 'status' => 'published'], ['title' => 'J plain', 'slug' => 'j-plain', 'body' => 'Words.'],
+        ['title' => 'J draft', 'slug' => 'j-draft', 'body' => 'Words.', 'status' => 'draft'], ['title' => 'J private', 'slug' => 'j-private', 'body' => 'Words.', 'status' => 'private'],
+        ['title' => 'J scheduled', 'slug' => 'j-scheduled', 'body' => 'Words.', 'status' => 'scheduled'], ['title' => 'J flag', 'slug' => 'j-flag', 'body' => 'Words.', 'draft' => true],
+        ['title' => 'J unpublished', 'slug' => 'j-unpublished', 'body' => 'Words.', 'published' => false], ['title' => 'J members', 'slug' => 'j-members', 'body' => 'Words.', 'visibility' => 'members'],
+    ]]);
+    $document = static fn(string $slug, string $status, string $more = ''): string => "---\ntitle: \"{$slug}\"\nslug: \"{$slug}\"\nstatus: \"{$status}\"\ncontent_type: \"stream\"\ndate: 2026-01-02\n{$more}---\n\nWords.\n";
+    $export = importers_export_zip(['markdown/posts/drafts/b-draft.md' => $document('b-draft', 'draft'), 'markdown/posts/published/b-public.md' => $document('b-public', 'published'),
+        'markdown/posts/scheduled/b-later.md' => $document('b-later', 'scheduled', "scheduled_at: \"2099-01-03 12:00:00\"\n")]);
+    foreach (['published' => 'draft', 'original' => 'scheduled'] as $choice => $later) {
+        $site = bts_site_start(['source' => $source]);
+        $owner = bts_login($site);
+        $preview = importers_preview($site, $owner, 'marks.json', 'application/json', $json);
+        $said = importers_text($preview);
+        bts_check(str_contains($said, '6 item(s) are drafts, private, scheduled or not published in this file, so they import as drafts') && str_contains($said, 'This record is marked as private. It imports as a draft, whatever status you choose.'), 'The preview counts what isn\'t public in the file, and says so beside each ("' . $choice . '")');
+        importers_confirm($site, $owner, $preview, ['target_status' => $choice, 'duplicate_policy' => 'skip']);
+        importers_import($site, $owner, 'm-draft.md', 'text/markdown', "---\ntitle: M draft\ndraft: true\n---\nWords.\n", ['target_status' => $choice, 'duplicate_policy' => 'skip']);
+        importers_import($site, $owner, 'm-toml.md', 'text/markdown', "+++\ntitle = \"M toml\"\nx = {a = 1}\n+++\nWords.\n", ['target_status' => $choice, 'duplicate_policy' => 'skip']);
+        importers_import($site, $owner, 'export.zip', 'application/zip', $export, ['target_status' => $choice, 'duplicate_policy' => 'skip']);
+        $expected = ['b-draft' => 'draft', 'b-later' => $later, 'b-public' => 'published', 'j-draft' => 'draft', 'j-flag' => 'draft', 'j-members' => 'draft', 'j-plain' => $choice === 'published' ? 'published' : 'draft',
+            'j-private' => 'draft', 'j-public' => 'published', 'j-scheduled' => 'draft', 'j-unpublished' => 'draft', 'm-draft' => 'draft', 'm-toml' => 'draft'];
+        bts_check_same(importers_rows($site), $expected, 'With "' . $choice . '", each item\'s status');
+        bts_site_stop($site);
+    }
+});
+
+bts_section('What an import\'s result says (Work 86D)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC', 'config' => ['remote_media_import_enabled' => '1']]);
+    importers_download_double(bts_site($site)['root']);
+    $owner = bts_login($site);
+    $prefix = bts_site($site)['prefix'];
+    $shown = static fn(): array => (int)bts_pdo()->query("SELECT COUNT(*) FROM `{$prefix}import_previews`")->fetchColumn() > 0 ? ['kept'] : [];
+    importers_import($site, $owner, 'first.json', 'application/json', (string)json_encode(['posts' => [['title' => 'Taken', 'slug' => 'taken', 'body' => 'The first.', 'status' => 'published']]]), ['target_status' => 'published']);
+    bts_check_same($shown(), [], 'After an import where nothing was changed, the preview');
+
+    // In two batches: a slug that is taken, a photo that can't be copied, a post of only that photo, and a private one.
+    $posts = [
+        ['title' => 'Taken', 'slug' => 'taken', 'body' => 'Another.', 'status' => 'published'],
+        ['title' => 'Private', 'slug' => 'private-one', 'body' => 'Words.', 'status' => 'private'],
+        ['title' => 'Photo', 'slug' => 'photo', 'body' => 'Words. ![A](https://images.example/unreachable.png)', 'status' => 'published'],
+        ['title' => 'Fine', 'slug' => 'fine', 'body' => 'Words.', 'status' => 'published'],
+    ];
+    $options = ['target_status' => 'published', 'media_policy' => 'import', 'batch_size' => '3'];
+    importers_confirm($site, $owner, importers_preview($site, $owner, 'four.json', 'application/json', (string)json_encode(['posts' => $posts])), $options);
+    $page = bts_request($site, '/admin/import.php', $owner);
+    $done = importers_confirm($site, $owner, $page, ['range_start' => '4'] + $options);
+    $page = bts_request($site, (string)preg_replace('#^https?://[^/]+#', '', $done['location']), $owner);
+    $said = importers_text($page);
+    bts_check(str_contains($said, 'Import complete. Processed all 4 prepared item(s). Imported 4 item(s). 1 item(s) got another address') && str_contains($said, '1 photo(s) or other media file(s) could not be imported') && str_contains($said, '1 item(s) that were not public in their source'), 'The last message counts what both batches did (' . substr($said, (int)strpos($said, 'Import complete'), 600) . ')');
+    bts_check($shown() === ['kept'] && !str_contains($page['body'], 'id="import-confirm"') && str_contains($said, 'Show: got another address (1) media not copied (1)'), 'The preview stays, with a list of each');
+    $list = importers_text(bts_request($site, '/admin/import.php?items=renamed', $owner));
+    bts_check(str_contains($list, 'Displaying 1 of 1 item(s) that got another address') && str_contains($list, 'Imported with the slug taken-2.'), 'One names the item with another address');
+    $list = importers_text(bts_request($site, '/admin/import.php?items=media', $owner));
+    bts_check(str_contains($list, 'Displaying 1 of 1 item(s) with media that was not copied') && str_contains($list, 'https://images.example/unreachable.png'), 'Another the one whose photo was not copied, with the photo');
+    bts_request($site, '/admin/import.php', $owner, ['csrf_token' => bts_token($page['body']), 'import_action' => 'clear']);
+    bts_check_same($shown(), [], 'After Clear Preview, the preview');
+
+    // Again, skipping duplicates: a skipped item is counted as skipped only.
+    $done = importers_import($site, $owner, 'four.json', 'application/json', (string)json_encode(['posts' => $posts]), ['target_status' => 'published', 'duplicate_policy' => 'skip']);
+    $said = importers_text(bts_request($site, (string)preg_replace('#^https?://[^/]+#', '', $done['location']), $owner));
+    bts_check(str_contains($said, 'Imported 0 item(s). Skipped 4 duplicate item(s).') && !str_contains($said, 'were not public in their source') && str_contains($said, 'Show: skipped (4)'), 'Imported again, every item is counted as skipped, and as nothing else');
+
+    // WordPress: a featured image the file doesn't hold.
+    $wxr = str_replace('</item>', "<wp:postmeta><wp:meta_key>_thumbnail_id</wp:meta_key><wp:meta_value>977</wp:meta_value></wp:postmeta>\n</item>",
+        importers_wxr([['id' => 5, 'title' => 'With a photo', 'slug' => 'with-a-photo', 'body' => 'Words.', 'pubDate' => 'Fri, 01 Mar 2024 18:00:00 +0000', 'post_date' => '2024-03-01 13:00:00', 'post_date_gmt' => '2024-03-01 18:00:00', 'status' => 'publish']]));
+    $preview = importers_preview($site, $owner, 'photo.xml', 'text/xml', $wxr);
+    bts_check(str_contains(importers_text($preview), 'Its featured image is not in this file'), 'The preview says that a featured image is not in a WordPress file');
+    $done = importers_confirm($site, $owner, $preview, ['target_status' => 'published']);
+    $said = importers_text(bts_request($site, (string)preg_replace('#^https?://[^/]+#', '', $done['location']), $owner));
+    bts_check(str_contains($said, '1 photo(s) or other media file(s) could not be imported') && str_contains($said, 'media not copied (1)'), 'So does the result');
+    bts_site_stop($site);
+});
+
+bts_section('A post with nothing to show, and an exported photo left out (Work 86D)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $photo = "---\ntitle: \"%s\"\nslug: \"%s\"\nstatus: \"published\"\ncontent_type: \"stream\"\ndate: 2026-01-02\nfeatured_media: \"media/2026/01/a.jpg\"\nmedia_gallery:\n  - \"media/2026/01/a.jpg\"\n  - \"%s\"\n---\n\n%s";
+    $image = imagecreatetruecolor(64, 48);
+    ob_start();
+    imagejpeg($image);
+    $jpeg = (string)ob_get_clean();
+    $export = importers_export_zip(['markdown/posts/published/only.md' => sprintf($photo, 'Only', 'only', 'media/2026/01/a.jpg', ''), 'markdown/posts/published/words.md' => sprintf($photo, 'Words', 'words', 'media/2026/02/c.jpg', "Words.\n"),
+        'markdown/posts/drafts/line.md' => "---\ntitle: \"Line\"\nslug: \"line\"\nstatus: \"draft\"\ncontent_type: \"stream\"\ndate: 2026-01-02\n---\n\n# Line\n\nStart writing here.\n", 'media/2026/01/a.jpg' => $jpeg]);
+    $done = importers_import($site, $owner, 'export.zip', 'application/zip', $export, ['target_status' => 'original', 'media_policy' => 'skip']);
+    $rows = importers_rows($site, 'status, content_body, content_front_matter');
+    bts_check_same(array_map(static fn(array $row): array => [$row['status'], $row['content_body'], (string)(json_decode($row['content_front_matter'], true)['featured_media'] ?? '')], $rows),
+        ['line' => ['draft', '', ''], 'only' => ['draft', '', ''], 'words' => ['published', 'Words.', 'media/2026/02/c.jpg']], 'With Remove media references, each post\'s status, text and first photo');
+    $said = importers_text(bts_request($site, (string)preg_replace('#^https?://[^/]+#', '', $done['location']), $owner));
+    bts_check(str_contains($said, '2 item(s) hold no text and nothing else to show, so they are drafts: Line, Only.') || str_contains($said, '2 item(s) hold no text and nothing else to show, so they are drafts: Only, Line.'), 'The result names those left with nothing to show');
+    bts_check(importers_export_zip([]) !== '' && !str_contains(importers_export($site, $owner), 'Start writing here.'), 'An export of them doesn\'t hold the line either');
+    bts_site_stop($site);
+});
+
+bts_section('Items without an address of their own (Work 86D)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $posts = [['title' => 'Hello', 'body' => 'First hello.', 'date' => '2024-03-01T07:10:00Z'], ['title' => 'Hello', 'body' => 'Second hello.', 'date' => '2024-03-02T07:10:00Z'], ['body' => 'No title at all here.'], ['title' => '東京', 'body' => '一', 'date' => '2024-03-03'], ['title' => '大阪', 'body' => '二', 'date' => '2024-03-03']];
+    $options = ['target_status' => 'published', 'duplicate_policy' => 'skip'];
+    importers_import($site, $owner, 'none.json', 'application/json', (string)json_encode($posts), $options);
+    $made = importers_rows($site, 'content_body');
+    bts_check_same($made, ['hello' => 'First hello.', 'hello-2' => 'Second hello.', 'no-title-at-all-here' => 'No title at all here.', 'post-2024-03-03' => '一', 'post-2024-03-03-2' => '二'], 'The addresses the import makes');
+    importers_import($site, $owner, 'none.json', 'application/json', (string)json_encode($posts), $options);
+    bts_check_same(importers_rows($site, 'content_body'), $made, 'Imported again with Skip duplicate slugs, the posts');
+    // One corrected in Admin meanwhile, and another file with other posts of these titles.
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET content_body = 'Corrected.' WHERE slug = 'hello'");
+    importers_import($site, $owner, 'none.json', 'application/json', (string)json_encode($posts), $options);
+    importers_import($site, $owner, 'other.json', 'application/json', (string)json_encode([['title' => 'Hello', 'body' => 'A third hello.', 'date' => '2024-05-01T07:10:00Z'], ['body' => 'Another without a title.']]), $options);
+    bts_check_same(importers_rows($site, 'content_body'), ['another-without-a-title' => 'Another without a title.', 'hello' => 'Corrected.', 'hello-2' => 'Second hello.', 'hello-3' => 'A third hello.'] + array_diff_key($made, ['hello' => 1, 'hello-2' => 1]), 'A corrected post is known again, and a new post with the same title comes in');
+    bts_site_stop($site);
+});
+
+bts_section('Dates and place numbers (Work 86D)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $preview = importers_preview($site, $owner, 'dates.json', 'application/json', (string)json_encode([['title' => 'Ms', 'body' => 'Words.', 'date' => 1700000000123], ['title' => 'Words', 'body' => 'Words.', 'date' => 'the other day'], ['title' => 'Digits', 'body' => 'Words.', 'date' => '20240310083000']]));
+    $said = importers_text($preview);
+    bts_check(str_contains($said, '1 JSON record(s) have a date that can\'t be read, so they get the time of the import: #2 (the other day).'), 'The preview names the record whose date can\'t be read');
+    importers_confirm($site, $owner, $preview, ['target_status' => 'published']);
+    $posts = importers_posts($site, ['ms', 'digits']);
+    bts_check_same([$posts['ms']['published'], $posts['digits']['published']], ['2023-11-14 22:13:20', '2024-03-10 08:30:00'], 'A date in milliseconds, and one of fourteen digits');
+
+    $place = static fn(string $slug, string $id): string => "---\ntitle: \"{$slug}\"\nslug: \"{$slug}\"\nstatus: \"published\"\ncontent_type: \"stream\"\ndate: 2026-01-02\nlocation_place_id: \"{$id}\"\nlocation_name: \"Harbor {$slug}\"\nlocation_locality: \"Paoli\"\nlocation_display_mode: \"exact\"\n---\n\nWords.\n";
+    importers_import($site, $owner, 'places.zip', 'application/zip', importers_export_zip(['markdown/posts/published/far.md' => $place('far', '9223372036854775807'), 'markdown/posts/published/near.md' => $place('near', '12')]));
+    $ids = array_map(static fn(string $matter): int => (int)(json_decode($matter, true)['location_place_id'] ?? 0), array_intersect_key(importers_rows($site, 'content_front_matter'), ['far' => 1, 'near' => 1]));
+    $next = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/portability.php'; bts_out(bms_portability_reserve_place_id());");
+    bts_check($ids['near'] === 12 && $ids['far'] > 0 && $ids['far'] < 1000 && $ids['far'] !== 12 && $next > 12 && $next < 1000, 'A place number of 19 digits becomes one of this site\'s, another stays, and the next place added gets a new one (' . bts_show($ids + ['next' => $next]) . ')');
+    $old = importers_text(importers_preview($site, $owner, 'old.zip', 'application/zip', importers_export_zip(['content/published/a.md' => $place('a', '')], '0.8.3', false)));
+    bts_check(str_contains($old, 'It holds no tags of posts that were imported into that site. To bring them along, upgrade that site first, then export it again.'), 'The preview of an export made by an earlier version says that it holds no tags of imported posts');
+    bts_site_stop($site);
 });
 
 bts_finish('Importer test');

@@ -1328,6 +1328,9 @@ function bms_unpublish_file(string $publishedFilename, ?array $page = null): arr
 function bms_move_stream_post(array $page, string $status, string $taken, bool $keepRevision): array
 {
     return bms_change_held_post($page, static function (array $page) use ($status, $taken, $keepRevision): array {
+        if ($status === 'published' && bms_document_holds_nothing($page)) {
+            throw new RuntimeException('Stream post cannot be empty.');
+        }
         $authorId = (int)($page['author_id'] ?? 0) > 0 ? (int)$page['author_id'] : null;
         if ($keepRevision) {
             bms_record_revision_from_page($page, 'published', (string)$page['filename'], $authorId, true);

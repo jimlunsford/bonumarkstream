@@ -57,7 +57,8 @@ function bms_import_normalize_datetime(string $value): string
  * it names none. A value with an offset or zone keeps it, as ISO 8601,
  * RFC 2822, and the Twitter/X archive format do. A value without one, such as
  * a date alone, is read in $zone, this site's timezone unless given. Nine to
- * eleven digits are a Unix timestamp. A date that does not exist, such as
+ * eleven digits are a Unix timestamp, and twelve to fourteen one in
+ * milliseconds. A date that does not exist, such as
  * February 30, names nothing.
  */
 function bms_import_utc_instant(string $value, ?DateTimeZone $zone = null): string
@@ -68,6 +69,9 @@ function bms_import_utc_instant(string $value, ?DateTimeZone $zone = null): stri
     }
     if (preg_match('/^\d{9,11}$/', $value) === 1) {
         $value = '@' . $value;
+    } elseif (preg_match('/^\d{12,14}$/', $value) === 1 && !(strlen($value) === 14 && preg_match('/^(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])/', $value) === 1)) {
+        // Fourteen that start as a date does are one, 20240310083000.
+        $value = '@' . substr($value, 0, -3);
     } elseif (preg_match('/\d{4}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2}/', $value) !== 1) {
         // Relative phrases such as "now" or "next week" are not dates.
         return '';
@@ -207,6 +211,26 @@ function bms_import_not_public_reason(array $marks): string
     return $status === '' || bms_import_normalize_status($status) === 'published' ? '' : 'has the status ' . bms_text_substr($status, 0, 40);
 }
 
+/** Whether $item is a scheduled Stream Post whose source names its time: with Use detected status it stays scheduled. */
+function bms_import_keeps_schedule(BMS_ImportItem $item): bool
+{
+    return $item->status === 'scheduled' && $item->contentType !== 'page' && bms_portability_utc_from_value($item->metaValue('scheduled_at')) !== '';
+}
+
+/** What an import says of the date $raw, which it can't read. */
+function bms_import_date_unread_text(string $raw): string
+{
+    return 'Its date, ' . bms_text_substr($raw, 0, 40) . ', can\'t be read, so it gets the time of the import.';
+}
+
+/** What an import makes of $item, which its source doesn't show to everyone. */
+function bms_import_stays_draft_text(BMS_ImportItem $item): string
+{
+    return bms_import_keeps_schedule($item)
+        ? 'It stays scheduled with Use detected status, and imports as a draft with any other choice.'
+        : 'It imports as a draft, whatever status you choose.';
+}
+
 function bms_import_normalize_status(string $value): string
 {
     $value = strtolower(trim($value));
@@ -252,16 +276,19 @@ function bms_import_make_item(array $data): BMS_ImportItem
     // Without a slug from the source, one is made from the item's title or
     // text. Text with no Latin letter or digit makes none, and every such item
     // would get the same generic slug, so it is named for its date instead.
+    // Whether a post on this site has it is looked up when the item is
+    // written (bms_import_commit_item()): that post can be this item.
     $slugGenerated = !$exact && ($contentType === 'page' ? bms_page_slug_needs_generation($slug) : bms_stream_slug_needs_generation($slug));
     if ($slugGenerated) {
         if ($contentType === 'page') {
             $pageTitle = $title !== '' ? $title : (bms_first_heading($body) ?: 'Untitled Page');
-            if (bms_slug_text($pageTitle) === '') {
-                $slug = bms_page_unique_slug('page-' . $date);
-            }
-        } elseif (bms_stream_slug_text_candidate($body, bms_stream_media_context_from_path($featuredMedia), $title) === '') {
-            $slug = bms_stream_unique_slug('post-' . $date);
+            $slug = bms_slug_text($pageTitle) !== '' ? bms_page_slug_base($pageTitle) : 'page-' . $date;
+        } else {
+            // A title the import made up, "Imported post 3", names no text.
+            $text = bms_stream_made_text(['title' => $title, 'tags' => $tags, 'media_gallery' => $mediaGallery], $body, $featuredMedia);
+            $slug = bms_stream_slug_text_candidate($text, bms_stream_media_context_from_path($featuredMedia), bms_import_title_is_made_up($title) ? '' : $title) ?: 'post-' . $date;
         }
+        $meta['slug_made'] = $slug;
     }
 
     if ($contentType === 'page') {
@@ -323,10 +350,16 @@ function bms_import_make_item(array $data): BMS_ImportItem
     return $item;
 }
 
+/** Whether $title is one an importer gives an item without a title, by its number in the file. */
+function bms_import_title_is_made_up(string $title): bool
+{
+    return preg_match('/^Imported (?:WordPress )?post \d+$/D', trim($title)) === 1;
+}
+
 /**
- * $slug, or the first of $slug-2, $slug-3, ... that is neither taken by an
- * earlier item of the import nor used by content on this site. A Page slug
- * must also differ from every Stream Post slug. $taken lists the earlier
+ * $slug, or the first of $slug-2, $slug-3, ... that no earlier item of the
+ * import has. A Page slug must also differ from every Stream Post slug on this
+ * site. $taken lists the earlier
  * items' slugs, or answers for one slug whether an earlier item has it.
  *
  * @param array<string,true>|Closure(string):bool $taken
@@ -334,10 +367,8 @@ function bms_import_make_item(array $data): BMS_ImportItem
 function bms_import_unique_generated_slug(string $slug, string $contentType, array|Closure $taken): string
 {
     $isTaken = $taken instanceof Closure ? $taken : static fn(string $candidate): bool => isset($taken[$candidate]);
-    // $slug itself is checked against the import only.
     return bms_first_free_slug($slug, static fn(string $candidate): bool => $isTaken($candidate)
-        || ($candidate !== $slug && (bms_database_slug_exists($candidate, '', 'stream')
-            || ($contentType === 'page' && bms_database_slug_exists($candidate, '', 'page')))));
+        || ($contentType === 'page' && bms_database_slug_exists($candidate, '', 'stream')));
 }
 
 function bms_import_preview_is_bonumark_export(array $preview): bool

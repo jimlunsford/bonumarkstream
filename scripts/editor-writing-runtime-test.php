@@ -216,7 +216,7 @@ bts_section('Schedule needs a time', static function () use ($site, &$owner, $id
     bts_check(str_contains((string)$answer['body'], $words) && bts_row($site, 'posts', "content_body LIKE '%From the composer.%'") === [], 'From the composer too: ' . substr((string)$answer['body'], 0, 120));
 });
 
-bts_section('An emptied post', static function () use ($ids, $row, $body, $url, $form, $send): void {
+bts_section('An emptied post', static function () use ($site, &$owner, $ids, $row, $body, $url, $form, $send): void {
     $empty = 'Stream post cannot be empty.';
     $refused = $send($url($ids['emptied']), ['body_markdown' => ''] + $form($url($ids['emptied'])));
     bts_check(str_contains($refused['html'], $empty) && $body($ids['emptied']) === 'Some text.', 'A published post is not emptied');
@@ -228,6 +228,19 @@ bts_section('An emptied post', static function () use ($ids, $row, $body, $url, 
     $send($url($ids['stale']), ['body_markdown' => ''] + $open);
     $again = $send($url($ids['stale']), ['body_markdown' => ''] + $open);
     bts_check(str_contains($body($ids['stale']), 'Start writing here.') && !str_contains($again['html'], 'data-editor-changed'), 'An emptied draft is saved as before, pressed twice too');
+    // The line it was given to start from is no text.
+    $draft = $ids['stale'];
+    $token = static fn(): string => bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    $answers = [
+        'Post Now' => bts_request($site, '/admin/publish.php', $owner, ['csrf_token' => $token(), 'post_id' => (string)$draft, 'type' => 'draft', 'return' => 'content']),
+        'Publish selected drafts' => bts_request($site, '/admin/content.php?status=draft', $owner, ['csrf_token' => $token(), 'bulk_action' => 'publish', 'selected[]' => 'draft|' . $draft]),
+        'Quick edit' => bts_request($site, '/admin/quick-edit.php?id=' . $draft, $owner, ['stream_status' => 'published'] + bts_form_fields(bts_request($site, '/admin/quick-edit.php?id=' . $draft, $owner)['body'], 'name="stream_title"')),
+        'the editor' => $send($url($draft), ['stream_submit_action' => 'publish'] + $form($url($draft))),
+    ];
+    foreach (array_keys($answers) as $way) {
+        bts_check((string)$row($draft)['status'] === 'draft', 'Nor is it sent out by ' . $way);
+    }
+    bts_check(str_contains(bts_request($site, '/admin/content.php', $owner)['body'], $empty) || str_contains((string)$answers['the editor']['html'], $empty), 'It is told why');
     $send($url($ids['card']), ['body_markdown' => ''] + $form($url($ids['card'])));
     bts_check($body($ids['card']) === '' && str_contains((string)$row($ids['card'])['content_front_matter'], 'https://example.com/b'), 'A published post with a link card can be without text, and stays so');
 });

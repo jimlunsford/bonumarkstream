@@ -362,7 +362,8 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         }
 
         $body = $this->htmlToMarkdown($contentHtml);
-        $featuredImage = $this->featuredImageUrl($xmlItem, $attachments);
+        $featuredId = $this->featuredImageId($xmlItem);
+        $featuredImage = $featuredId !== '' ? (string)($attachments[$featuredId] ?? '') : '';
 
         $description = $this->htmlToPlainText(trim($this->childHtml($xmlItem, 'excerpt:encoded')));
         if ($description === '') {
@@ -404,8 +405,12 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             'source' => $source,
             'featured_media' => $featuredImage,
             'tags' => $terms,
-            'meta' => ['published_at' => $dates['published_at'], 'password_protected' => $passwordProtected ? '1' : '', 'source_not_public' => $notPublic ? '1' : '', 'source_private' => $private ? '1' : ''],
+            'meta' => ['published_at' => $dates['published_at'], 'password_protected' => $passwordProtected ? '1' : '', 'source_not_public' => $notPublic ? '1' : '', 'source_private' => $private ? '1' : '',
+                'media_missing' => $featuredId !== '' && $featuredImage === '' ? 'Could not import media: the file doesn\'t hold the featured image (WordPress attachment ' . $featuredId . ').' : ''],
         ]);
+        if ($featuredId !== '' && $featuredImage === '') {
+            $item->warnings[] = 'Its featured image is not in this file: export All content in WordPress to bring it along.';
+        }
 
         if ($notPublic) {
             $item->warnings[] = 'This post is ' . $this->wordPressStatusPhrase($wordPressStatus) . ' in WordPress. It imports as a draft, whatever status you choose.'
@@ -549,8 +554,8 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         return bms_normalize_terms($terms);
     }
 
-    /** @param array<string,string> $attachments attachment URLs by id */
-    private function featuredImageUrl(string $xmlItem, array $attachments): string
+    /** The id of a post's featured image, or ''. */
+    private function featuredImageId(string $xmlItem): string
     {
         $thumbnailId = '';
         $matched = preg_match_all('#<wp:postmeta\b[^>]*>(.*?)</wp:postmeta>#is', $xmlItem, $matches);
@@ -563,7 +568,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
                 }
             }
         }
-        return $thumbnailId !== '' ? (string)($attachments[$thumbnailId] ?? '') : '';
+        return $thumbnailId;
     }
 
     private function htmlToMarkdown(string $html): string

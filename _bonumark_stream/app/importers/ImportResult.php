@@ -39,6 +39,8 @@ class BMS_ImportResult
     private array $slugs = ['stream' => [], 'page' => []];
     private ?BMS_ImportPreviewWriter $writer;
     private int $itemCount = 0;
+    /** @var array{draft:int,scheduled:int} the items their source doesn't show to everyone */
+    private array $notPublic = ['draft' => 0, 'scheduled' => 0];
     private int $mediaCount = 0;
     /** @var list<string> the latest warnings past the first WARNINGS_KEPT */
     private array $warningTail = [];
@@ -59,6 +61,9 @@ class BMS_ImportResult
     {
         $type = $item->contentType === 'page' ? 'page' : 'stream';
         $this->itemCount++;
+        if ($item->metaValue('source_not_public') === '1') {
+            $this->notPublic[bms_import_keeps_schedule($item) ? 'scheduled' : 'draft']++;
+        }
         if ($this->writer !== null) {
             if ($item->slugGenerated) {
                 $writer = $this->writer;
@@ -73,6 +78,17 @@ class BMS_ImportResult
         }
         $this->slugs[$type][$item->slug] = true;
         $this->items[] = $item;
+    }
+
+    /** Say how many of the items added are not public in their source, and what the import makes of them. */
+    public function addNotPublicWarning(): void
+    {
+        if ($this->notPublic['draft'] > 0) {
+            $this->addWarning(number_format($this->notPublic['draft']) . ' item(s) are drafts, private, scheduled or not published in this file, so they import as drafts, whatever status you choose below, and stay private until you publish them.');
+        }
+        if ($this->notPublic['scheduled'] > 0) {
+            $this->addWarning(number_format($this->notPublic['scheduled']) . ' item(s) are scheduled in this file. With Use detected status they stay scheduled; with any other choice they import as drafts.');
+        }
     }
 
     /** How many items have been added. */

@@ -127,6 +127,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                 return $result;
             }
 
+            $result->addNotPublicWarning();
             $stagingToken = bms_import_staging_token();
             $library = $this->prepareMediaLibrary($zip, $root, $referenced, $result);
             $revisionCount = $this->revisionCount($zip, $root);
@@ -135,7 +136,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                 $result->addWarning('Found ' . number_format($revisionCount) . ' revision(s) of Stream Posts and Pages, restored after the posts when the import is confirmed.');
             }
             if ($formatVersion < 2) {
-                $result->addWarning('This export was made by an earlier version. Publication times come from each post\'s saved creation time, and pin state and media library details are not included.');
+                $result->addWarning('This export was made by an earlier version. Publication times come from each post\'s saved creation time, and pin state and media library details are not included. It holds no tags of posts that were imported into that site. To bring them along, upgrade that site first, then export it again.');
             }
         } finally {
             $zip->close();
@@ -215,6 +216,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             'published_at' => bms_portability_utc_from_value((string)($frontMatter['published_at'] ?? '')),
             'is_pinned' => trim((string)($frontMatter['pinned'] ?? '')) === '1' ? '1' : '0',
             'pinned_at' => bms_portability_utc_from_value((string)($frontMatter['pinned_at'] ?? '')),
+            'source_not_public' => $section !== 'published' ? '1' : '',
             // A post the Remote API created stays marked as one.
             'remote_api' => bms_content_is_remote_api_post(['front_matter' => $frontMatter]) ? '1' : '',
         ];

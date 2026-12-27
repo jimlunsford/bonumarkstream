@@ -164,10 +164,15 @@ function bms_import_commit_context(string $targetStatus, bool $preserveDates, st
     ];
 }
 
+/** How an imported item's result starts, or says, that it got another slug, holds nothing, or lost media. The preview's filters look for them. */
+const BMS_IMPORT_RESULT_RENAMED = 'Imported with the slug ';
+const BMS_IMPORT_RESULT_EMPTY = 'It holds no text and nothing else to show, so it is a draft.';
+const BMS_IMPORT_RESULT_MEDIA = 'Some of its media was not copied. ';
+
 /** An empty import summary, as each import step returns it. */
 function bms_import_empty_summary(): array
 {
-    return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'private_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
+    return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'empty_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'private_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
 }
 
 /** Add one item's summary to the summary of its step. */
@@ -260,6 +265,48 @@ function bms_import_earlier_archive_slug(string $slug, array $carried, Closure $
     }
 }
 
+/**
+ * The address of the post an earlier import made of $item, whose source names
+ * none, or '': $made, or $made-2 and so on, of a post with its text, as
+ * plain text, since its images can be copies here, or with its title and the
+ * time of day it was made at, $time.
+ */
+function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, string $time): string
+{
+    $text = bms_stream_clean_text_for_seo($item->body);
+    $timed = $time !== '' && !str_ends_with($time, ' 00:00:00') && !bms_import_title_is_made_up($item->title);
+    for ($number = 1; ; $number++) {
+        $slug = $made . ($number > 1 ? '-' . $number : '');
+        if (!bms_database_slug_exists($slug, '', 'stream')) {
+            return '';
+        }
+        foreach (['published', 'draft', 'scheduled'] as $status) {
+            $post = bms_find_database_content_by_slug_status($slug, $status, 'stream');
+            if (!$post) {
+                continue;
+            }
+            $sameTitle = trim((string)$post['title']) === trim($item->title);
+            if (bms_stream_clean_text_for_seo((string)$post['body']) === $text && ($text !== '' || $sameTitle)
+                || ($timed && $sameTitle && (string)($post['front_matter']['stream_created_at'] ?? '') === $time)) {
+                return $slug;
+            }
+        }
+    }
+}
+
+/** The first of $made-2, $made-3 and so on that no post has and no item of the preview brings. */
+function bms_import_free_made_slug(string $made, int $previewId): string
+{
+    $carried = bms_db()->prepare('SELECT 1 FROM ' . bms_table('import_preview_items') . " WHERE preview_id = ? AND content_type = 'stream' AND slug = ? LIMIT 1");
+    $held = bms_slug_held_by(['stream'], '');
+    return bms_first_free_slug($made, static function (string $candidate) use ($carried, $held, $previewId): bool {
+        $carried->execute([$previewId, $candidate]);
+        $brought = $carried->fetchColumn() !== false;
+        $carried->closeCursor();
+        return $brought || $held($candidate);
+    });
+}
+
 /** Whether the stored post $post holds the text $body, line breaks of any kind aside. A post without text holds none. */
 function bms_import_post_holds(array $post, string $body): bool
 {
@@ -292,6 +339,8 @@ function bms_import_item_media_sources(BMS_ImportItem $item, array $context): ar
         }
         $body = bms_portability_rewrite_media_references($body, $changes['map']);
         $mediaGallery = array_map(static fn($media): string => bms_portability_rewrite_media_value((string)$media, $changes['map']), $mediaGallery);
+        // The first photo that is left, or none.
+        $featuredMedia = (string)($mediaGallery[0] ?? '');
     }
     return ['body' => $body, 'featured' => $featuredMedia, 'gallery' => $mediaGallery];
 }
@@ -315,7 +364,8 @@ function bms_import_item_remote_image_fetches(BMS_ImportItem $item, array $conte
     }
     $contentType = bms_import_normalize_content_type($item->contentType);
     $slug = $contentType === 'page' ? bms_slug_text($item->slug) : bms_slugify($item->slug);
-    if ($slug !== '' && (string)$context['duplicate_policy'] === 'skip' && bms_import_slug_is_taken($slug, $contentType)) {
+    if ($slug !== '' && (string)$context['duplicate_policy'] === 'skip' && bms_import_slug_is_taken($slug, $contentType)
+        && ($item->metaValue('slug_made') === '' || $contentType !== 'stream' || bms_import_post_of_made_slug($item->metaValue('slug_made'), $item, !empty($context['preserve_dates']) ? bms_import_normalize_datetime($item->createdAt) : '') !== '')) {
         return [];
     }
     $sources = bms_import_item_media_sources($item, $context);
@@ -434,11 +484,16 @@ function bms_import_item_made_values(BMS_ImportItem $item, array $fields): array
  * WordPress post, is always written as a draft: Bonumark has no post
  * passwords, so publishing it would show it to everyone. So is an item its
  * source does not show to everyone, such as a private, draft, pending, or
- * scheduled WordPress post, whatever the target status asks for. A draft
- * keeps no time that is still to come: see bms_import_draft_dates().
+ * scheduled one, whatever its format and whatever the target status asks for;
+ * only a scheduled post whose source names its time stays scheduled where its
+ * own status is asked for. A draft keeps no time that is still to come: see
+ * bms_import_draft_dates(). An item
+ * left without anything to show, such as a post of one photo that can't be
+ * copied, is a draft too, and named.
  *
  * Returns what happened, 'imported' or 'skipped' with the post written and a
- * note, and adds to $summary. Throws when the item cannot be written; the
+ * note, and adds to $summary what was written: a skipped item is counted as
+ * skipped only. Throws when the item cannot be written; the
  * caller rolls back what it wrote.
  *
  * @return array{status:string,post_id:int,message:string}
@@ -453,14 +508,17 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     $contentType = bms_import_normalize_content_type($item->contentType);
     $label = $item->title !== '' ? $item->title : $item->slug;
     $status = $targetStatus === 'original' ? bms_import_normalize_status($item->status) : $targetStatus;
+    // The lists of $summary this item is named in, once it is written.
+    $named = [];
+    $details = [];
     if ($item->metaValue('password_protected') === '1') {
         if ($status !== 'draft') {
-            $summary['protected_as_draft'][] = $label;
+            $named[] = 'protected_as_draft';
         }
         $status = 'draft';
-    } elseif ($item->metaValue('source_not_public') === '1') {
+    } elseif ($item->metaValue('source_not_public') === '1' && !($targetStatus === 'original' && $item->status === 'scheduled')) {
         if ($status !== 'draft') {
-            $summary['not_public_as_draft'][] = $label;
+            $named[] = 'not_public_as_draft';
         }
         $status = 'draft';
     }
@@ -471,35 +529,29 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $scheduledAt = bms_portability_utc_from_value($item->metaValue('scheduled_at'));
         $due = $scheduledAt !== '' ? (new DateTimeImmutable($scheduledAt, bms_utc_timezone()))->getTimestamp() : 0;
         if ($scheduledAt === '' || $due <= time()) {
-            $summary['scheduled_as_draft'][] = $label;
-            $summary['details'][] = 'Imported “' . $label . '” as a draft because its scheduled time ' . ($scheduledAt === '' ? 'is missing.' : 'has already passed.');
+            $named[] = 'scheduled_as_draft';
+            $details[] = 'Imported “' . $label . '” as a draft because its scheduled time ' . ($scheduledAt === '' ? 'is missing.' : 'has already passed.');
             $status = 'draft';
             $scheduledAt = '';
         }
     }
-    $section = $status === 'published' ? 'published' : ($status === 'scheduled' ? 'scheduled' : 'drafts');
-    if ($contentType === 'page' && $section === 'scheduled') {
-        $section = 'drafts';
+    if ($contentType === 'page' && $status === 'scheduled') {
         $status = 'draft';
     }
-    $databaseSection = $contentType === 'page' ? 'pages/' . $section : $section;
-    $date = $preserveDates ? bms_import_normalize_date($item->date) : date('Y-m-d');
-    $createdAt = date('Y-m-d H:i:s');
-    if ($preserveDates) {
-        $createdAt = $exact && (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $item->createdAt) === 1 || $item->createdAt === '')
-            ? $item->createdAt
-            : bms_import_normalize_datetime($item->createdAt);
-    }
-    $publishedAt = $preserveDates && $status !== 'scheduled' ? bms_portability_utc_from_value($item->metaValue('published_at')) : '';
-    if ($status === 'draft') {
-        ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt] = bms_import_draft_dates($date, $createdAt, $publishedAt);
-        $publishedAt = $item->metaValue('unpublished_draft') === '1' ? '' : $publishedAt;
-    }
+    ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt] = bms_import_item_dates($item, $status, $preserveDates);
     $slug = $contentType === 'page' ? bms_slug_text($item->slug) : bms_slugify($item->slug);
     if ($slug === '') {
         $slug = $contentType === 'page'
             ? bms_page_unique_slug($item->title !== '' ? $item->title : 'Imported Page')
             : bms_stream_unique_slug(bms_stream_slug_base($item->body, $createdAt, bms_stream_media_context_from_path($item->featuredMedia)));
+    }
+
+    // One this import made, since the source names none: the post that has it
+    // is this item from an earlier import, or another one.
+    $made = $item->metaValue('slug_made');
+    if ($made !== '' && $duplicatePolicy === 'skip' && $contentType === 'stream' && !bms_stream_slug_is_reserved($made) && bms_import_slug_is_taken($slug, 'stream')) {
+        $earlier = bms_import_post_of_made_slug($made, $item, $preserveDates ? $createdAt : '');
+        $slug = $earlier !== '' ? $earlier : bms_import_free_made_slug($made, (int)($context['preview_id'] ?? 0));
     }
 
     // The Stream archive's own address: no post gets it.
@@ -580,7 +632,8 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             if (preg_match('/!\[[^\]]*\]\((' . bms_markdown_address_pattern() . '|[^)\s]+)(?:\s+"[^"]*")?\)/', (string)$mediaResult['body'], $mediaMatch) === 1) {
                 $mediaPath = bms_import_local_url_to_media_path((string)$mediaMatch[1]);
                 $galleryMedia = $mediaPath !== '' ? $mediaPath : (string)$mediaMatch[1];
-            } elseif ($mediaPolicy === 'skip') {
+            } elseif ($mediaPolicy === 'skip' || $isStaged) {
+                // Left out, or a file of the archive that can't be used.
                 $galleryMedia = '';
             }
         }
@@ -610,6 +663,19 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     if ($placeId > 0 && isset($context['place_map'][(string)$placeId])) {
         $carried['location_place_id'] = (string)(int)$context['place_map'][(string)$placeId];
     }
+    // An import never writes the line an emptied draft is given, so what
+    // holds nothing else waits as a draft, and is named.
+    if (bms_document_holds_nothing(['body' => $body, 'featured_media' => $featuredMedia, 'media_gallery' => $mediaGallery] + $carried)) {
+        $body = '';
+        $named[] = 'empty_as_draft';
+        if ($status !== 'draft') {
+            $status = 'draft';
+            $scheduledAt = '';
+            ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt] = bms_import_item_dates($item, $status, $preserveDates);
+        }
+    }
+    $section = $status === 'published' ? 'published' : ($status === 'scheduled' ? 'scheduled' : 'drafts');
+    $databaseSection = $contentType === 'page' ? 'pages/' . $section : $section;
     $exportedScheduledAt = bms_portability_utc_from_value($item->metaValue('scheduled_at'));
     $publishedScheduledAt = $status === 'published' && $contentType === 'stream' && $preserveDates ? $exportedScheduledAt : '';
     $carried['scheduled_at'] = $status === 'scheduled' ? $scheduledAt : $publishedScheduledAt;
@@ -664,7 +730,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $fields = array_replace($fields, bms_import_item_made_values($item, $fields));
     }
 
-    $raw = bms_build_markdown_document($fields, $body);
+    $raw = bms_build_markdown_document($fields, $body, false);
     $page = bms_parse_markdown_string($raw);
     $page['content_type'] = $contentType;
     $page['post_type'] = $contentType;
@@ -728,12 +794,47 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     }
     if ($item->metaValue('source_private') === '1') {
         // Whatever status was chosen: its address is the source's.
-        $summary['private_as_draft'][] = $label;
+        $named[] = 'private_as_draft';
     }
+    foreach ($named as $list) {
+        $summary[$list][] = $label;
+    }
+    // Media the source names and doesn't hold, such as a featured photo.
+    $missing = array_values(array_filter(explode("\n", $item->metaValue('media_missing'))));
+    $summary['media_failed'] += count($missing);
+    $summary['details'] = array_merge($summary['details'], $missing, $details);
     $summary['imported']++;
     $sourceSlug = bms_slug_text($item->slug);
-    $renamed = $sourceSlug !== '' && $slug !== $sourceSlug;
-    return ['status' => 'imported', 'post_id' => $postId, 'message' => $renamed ? 'Imported with the slug ' . $slug . '.' : ''];
+    $lost = array_values(array_filter($summary['details'], static fn(string $detail): bool => str_starts_with($detail, 'Could not import media')));
+    return ['status' => 'imported', 'post_id' => $postId, 'message' => implode(' ', array_filter([
+        $sourceSlug !== '' && $slug !== $sourceSlug ? BMS_IMPORT_RESULT_RENAMED . $slug . '.' : '',
+        in_array('empty_as_draft', $named, true) ? BMS_IMPORT_RESULT_EMPTY : '',
+        $lost !== [] ? BMS_IMPORT_RESULT_MEDIA . implode(' ', array_slice($lost, 0, 5)) : '',
+    ], static fn(string $part): bool => $part !== ''))];
+}
+
+/**
+ * The dates the post of $item is stored with in $status: its date and its
+ * creation time, on this site's clock, and its publication time in UTC, ''
+ * when it keeps none (bms_import_draft_dates()).
+ *
+ * @return array{date:string,created_at:string,published_at:string}
+ */
+function bms_import_item_dates(BMS_ImportItem $item, string $status, bool $preserveDates): array
+{
+    if (!$preserveDates) {
+        $dates = ['date' => date('Y-m-d'), 'created_at' => date('Y-m-d H:i:s'), 'published_at' => ''];
+        return $status === 'draft' ? bms_import_draft_dates(...array_values($dates)) : $dates;
+    }
+    $createdAt = $item->metaValue('exact') === '1' && (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $item->createdAt) === 1 || $item->createdAt === '')
+        ? $item->createdAt
+        : bms_import_normalize_datetime($item->createdAt);
+    $dates = ['date' => bms_import_normalize_date($item->date), 'created_at' => $createdAt, 'published_at' => $status !== 'scheduled' ? bms_portability_utc_from_value($item->metaValue('published_at')) : ''];
+    if ($status === 'draft') {
+        $dates = bms_import_draft_dates(...array_values($dates));
+        $dates['published_at'] = $item->metaValue('unpublished_draft') === '1' ? '' : $dates['published_at'];
+    }
+    return $dates;
 }
 
 /**

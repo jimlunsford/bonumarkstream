@@ -91,10 +91,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $updatedPage['post_id'] = (int)($page['post_id'] ?? $page['id'] ?? 0);
         $updatedPage['id'] = $updatedPage['post_id'];
         // A post that is public, or is to be, needs some text, media, a link
-        // card or a place. An emptied draft keeps a line to start from, but
-        // not for a link card that this save takes off.
+        // card or a place. An emptied draft keeps a line to start from, which
+        // is no text either, but not for a link card that this save takes off.
         $cardGoes = bms_link_preview_from_page($page)['url'] !== '' && bms_link_preview_from_page($updatedPage)['url'] === '';
-        if (($cardGoes || $targetStatus !== 'draft' || $section !== 'drafts') && trim(bms_request_text($_POST, 'body_markdown')) === ''
+        if (($cardGoes || $targetStatus !== 'draft' || $section !== 'drafts') && bms_document_holds_nothing(['body' => bms_request_text($_POST, 'body_markdown')])
             && bms_link_preview_from_page($updatedPage)['url'] === '' && bms_place_from_page($updatedPage) === null
             && bms_normalize_media_gallery($updatedPage['media_gallery'] ?? [], (string)($updatedPage['featured_media'] ?? '')) === []) {
             $refuse('Stream post cannot be empty.');
