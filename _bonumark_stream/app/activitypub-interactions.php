@@ -155,21 +155,36 @@ function bms_activitypub_sanitize_remote_html(string $html, bool $allowEmpty = f
     return ['html' => $safe, 'text' => $text];
 }
 
+/** A field another server sent that is meant to be text, or '' when it is anything else, such as a list. */
+function bms_activitypub_text_field(array $document, string $field): string
+{
+    return is_string($document[$field] ?? null) ? trim($document[$field]) : '';
+}
+
+/**
+ * A time another server gives, in UTC as the database keeps it, or null for
+ * none. A day or a time that doesn't exist is refused, and so is one the
+ * database can't keep: before the year 1000 or after 9999.
+ */
 function bms_activitypub_remote_datetime(mixed $value): ?string
 {
     if (!is_string($value) || trim($value) === '') {
         return null;
     }
     $value = trim($value);
-    if (preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/D', $value) !== 1) {
-        throw new BmsActivityPubSecurityException('A remote timestamp is invalid.', 400);
+    if (preg_match('/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/D', $value, $part) === 1
+        && checkdate((int)$part[2], (int)$part[3], (int)$part[1]) && (int)$part[4] < 24 && (int)$part[5] < 60 && (int)$part[6] <= 60
+        && (int)($part[7] ?? 0) < 24 && (int)($part[8] ?? 0) < 60) {
+        try {
+            $date = (new DateTimeImmutable($value))->setTimezone(new DateTimeZone('UTC'));
+        } catch (Throwable $e) {
+            $date = null;
+        }
+        if ($date !== null && (int)$date->format('Y') >= 1000 && (int)$date->format('Y') <= 9999) {
+            return $date->format('Y-m-d H:i:s');
+        }
     }
-    try {
-        $date = new DateTimeImmutable($value);
-        return $date->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-    } catch (Throwable $e) {
-        throw new BmsActivityPubSecurityException('A remote timestamp is invalid.', 400);
-    }
+    throw new BmsActivityPubSecurityException('A remote timestamp is invalid.', 400);
 }
 
 function bms_activitypub_local_generation_by_uri(string $objectUri): ?array
@@ -331,13 +346,13 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
     $note = $activity['object'] ?? null;
-    if (!is_array($note) || array_is_list($note) || strcasecmp(trim((string)($note['type'] ?? '')), 'Note') !== 0) {
+    if (!is_array($note) || array_is_list($note) || strcasecmp(bms_activitypub_text_field($note, 'type'), 'Note') !== 0) {
         throw new BmsActivityPubSecurityException('Create must contain a remote Note.', 400);
     }
     if (!hash_equals($actorUri, bms_activitypub_note_actor($note))) {
         throw new BmsActivityPubSecurityException('The authenticated actor does not own the remote Note.', 403);
     }
-    $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+    $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
     $inReplyTo = bms_activitypub_identifier_uri(bms_activitypub_target_object_id($note['inReplyTo'] ?? null), false);
     $existing = bms_activitypub_remote_reply_by_uri($objectUri, true);
     if (is_array($existing)) {
@@ -374,13 +389,13 @@ function bms_activitypub_process_reply_update(array $activity, int $receiptId): 
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
     $note = $activity['object'] ?? null;
-    if (!is_array($note) || array_is_list($note) || strcasecmp(trim((string)($note['type'] ?? '')), 'Note') !== 0) {
+    if (!is_array($note) || array_is_list($note) || strcasecmp(bms_activitypub_text_field($note, 'type'), 'Note') !== 0) {
         throw new BmsActivityPubSecurityException('Update must contain a remote Note.', 400);
     }
     if (!hash_equals($actorUri, bms_activitypub_note_actor($note))) {
         throw new BmsActivityPubSecurityException('The authenticated actor does not own the updated Note.', 403);
     }
-    $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+    $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
     $reply = bms_activitypub_remote_reply_by_uri($objectUri, true);
     if (!is_array($reply)) {
         return 'reply_update_unmatched';
@@ -472,7 +487,7 @@ function bms_activitypub_process_interaction_undo(array $activity): ?string
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
     $object = $activity['object'] ?? null;
     $objectUri = bms_activitypub_identifier_uri(bms_activitypub_target_object_id($object), true);
-    $embeddedType = is_array($object) ? trim((string)($object['type'] ?? '')) : '';
+    $embeddedType = is_array($object) ? bms_activitypub_text_field($object, 'type') : '';
     if ($embeddedType !== '' && !in_array($embeddedType, ['Like', 'Announce'], true)) {
         return null;
     }

@@ -69,7 +69,7 @@ function bms_activitypub_actor_reference(mixed $value): string
         return bms_activitypub_identifier_uri($value, false);
     }
     if (is_array($value) && !array_is_list($value)) {
-        return bms_activitypub_identifier_uri((string)($value['id'] ?? ''), false);
+        return bms_activitypub_identifier_uri(bms_activitypub_text_field($value, 'id'), false);
     }
     throw new BmsActivityPubSecurityException('The activity actor is invalid.', 400);
 }
@@ -630,7 +630,7 @@ function bms_activitypub_activity_adds_reply(array $activity): bool
     }
     try {
         $inReplyTo = bms_activitypub_identifier_uri(bms_activitypub_target_object_id($note['inReplyTo'] ?? null), false);
-        $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+        $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
     } catch (BmsActivityPubSecurityException $e) {
         return false;
     }
@@ -701,12 +701,12 @@ function bms_activitypub_activity_adds_followed_note(array $activity): bool
 {
     $note = $activity['object'] ?? null;
     if (trim((string)($activity['type'] ?? '')) !== 'Create' || !is_array($note) || array_is_list($note)
-        || strcasecmp(trim((string)($note['type'] ?? '')), 'Note') !== 0) {
+        || strcasecmp(bms_activitypub_text_field($note, 'type'), 'Note') !== 0) {
         return false;
     }
     try {
         $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
-        $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+        $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
         $noteActor = bms_activitypub_note_actor($note);
         $inReplyTo = bms_activitypub_target_object_id($note['inReplyTo'] ?? null);
         $inReplyTo = $inReplyTo !== '' ? bms_activitypub_identifier_uri($inReplyTo, false) : '';
@@ -852,7 +852,7 @@ function bms_activitypub_target_object_id(mixed $object): string
         return trim($object);
     }
     if (is_array($object) && !array_is_list($object)) {
-        return trim((string)($object['id'] ?? ''));
+        return bms_activitypub_text_field($object, 'id');
     }
     return '';
 }
@@ -1531,10 +1531,11 @@ function bms_activitypub_process_undo(array $activity): string
     if ($followUri === '') {
         throw new BmsActivityPubSecurityException('The Undo object is invalid.', 400);
     }
-    if (is_array($object) && in_array((string)($object['type'] ?? ''), ['Like', 'Announce'], true)) {
+    $objectType = is_array($object) ? bms_activitypub_text_field($object, 'type') : '';
+    if (in_array($objectType, ['Like', 'Announce'], true)) {
         return 'undo_unmatched';
     }
-    if (is_array($object) && strcasecmp((string)($object['type'] ?? ''), 'Follow') !== 0) {
+    if (is_array($object) && strcasecmp($objectType, 'Follow') !== 0) {
         throw new BmsActivityPubSecurityException('Only Undo of Follow is supported.', 400);
     }
     if (is_array($object) && !hash_equals($actorUri, bms_activitypub_actor_reference($object['actor'] ?? null))) {
