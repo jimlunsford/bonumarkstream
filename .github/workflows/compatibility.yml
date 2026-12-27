@@ -21,6 +21,15 @@ on:
 permissions:
   contents: read
 
+# A newer push of a pull request stops the pull request's older run, which
+# would otherwise hold runners for a result nobody reads. Every other run has
+# a group of its own, by its run ID, and is never stopped: a push to main or
+# to a release branch, a manual run, and a pull request whose branch is a
+# release branch.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && format('compatibility-pr-{0}', github.event.pull_request.number) || format('compatibility-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # What a change is compared with: the pull request's base, the branch's
   # previous head for a push, or the default branch for a push that creates

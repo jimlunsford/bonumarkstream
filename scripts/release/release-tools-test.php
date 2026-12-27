@@ -897,6 +897,11 @@ rtt_check(isset($jobs['php-next-lint']) && preg_match('/^\s+run: ' . preg_quote(
 rtt_check(substr_count($workflow . (string)file_get_contents(bmr_root() . '/scripts/release/ci-tests.json'), $linkCheck) === 1,
     'The links are checked in one place');
 
+// Work 85C: a newer push of a pull request stops its older run, and no other
+// run is in a group with another.
+rtt_check(preg_match('/^concurrency:\n  group: \$\{\{ github\.event_name == \'pull_request\' && !startsWith\(github\.head_ref, \'release\/\'\) && format\(\'compatibility-pr-\{0\}\', github\.event\.pull_request\.number\) \|\| format\(\'compatibility-run-\{0\}\', github\.run_id\) \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == \'pull_request\' \}\}$/m', $workflow) === 1,
+    'A newer push of a pull request stops its older run; pushes to main and release branches and manual runs each have a group of their own');
+
 // ---------------------------------------------------------------------------
 // Work 62D: scripts/release/rehearse.php
 // ---------------------------------------------------------------------------
