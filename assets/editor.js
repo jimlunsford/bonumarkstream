@@ -133,8 +133,9 @@
     return cleanMediaLabel(label, fallback).replace(/\\/g, '\\\\').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
   }
 
+  // A caption on one line, without the asterisks that would end its italics.
   function markdownSafeInlineText(value) {
-    return String(value || '').replace(/\r\n?/g, '\n').replace(/[\[\]`*_#>]/g, '').replace(/\s+/g, ' ').trim();
+    return String(value || '').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
   }
 
   function mediaMarkdown(data, overrideLabel, overrideCaption) {
@@ -154,7 +155,7 @@
     const url = cleanUrl(data.url || '#');
     const type = mediaTypeFromMimeOrUrl(data.mime, url);
     const label = cleanMediaLabel(overrideLabel || data.alt || data.label, 'Media');
-    const caption = cleanMediaLabel(overrideCaption || data.caption || '', '');
+    const caption = markdownSafeInlineText(overrideCaption || data.caption || '');
     let html = '';
     if (type === 'image') { html = '<img src="' + escapeHtml(url) + '" alt="' + escapeHtml(label) + '">'; }
     else if (type === 'audio') { html = '<audio controls preload="metadata" src="' + escapeHtml(url) + '" data-media-label="' + escapeHtml('Audio: ' + label) + '"></audio>'; }
