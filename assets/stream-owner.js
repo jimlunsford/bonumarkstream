@@ -603,8 +603,15 @@
         return wrapper;
       }
 
+      var saidTooLarge = false;
+
       function renderSelectedFiles() {
         revokePreviewObjectUrls();
+        var tooLarge = filesTooLarge(selectedFiles, uploadLimit);
+        if (tooLarge || saidTooLarge) {
+          composerNotice(form, tooLarge);
+        }
+        saidTooLarge = tooLarge !== '';
         if (!preview) {
           return;
         }
@@ -620,14 +627,6 @@
           wrapper.appendChild(buildPreviewNode(file, index));
         });
         preview.appendChild(wrapper);
-        var tooLarge = filesTooLarge(selectedFiles, uploadLimit);
-        if (tooLarge) {
-          var note = document.createElement('p');
-          note.className = 'stream-compose-preview-message';
-          note.textContent = tooLarge;
-          preview.appendChild(note);
-          preview.classList.add('has-error');
-        }
         preview.hidden = false;
         preview.classList.add('is-visible');
       }
