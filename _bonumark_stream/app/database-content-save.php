@@ -489,6 +489,7 @@ function bms_import_markdown_post_is(array $post, array $page, bool $datedNow = 
  */
 function bms_import_markdown_draft_reason(array $page, string $publishedAt): string
 {
+    require_once __DIR__ . '/importers.php';
     $reason = bms_import_not_public_reason((array)$page['front_matter']);
     if ($reason !== '') {
         return $reason;
@@ -738,6 +739,7 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
  */
 function bms_import_markdown_file(array $file, array $named, string $cutover, bool $force, int $lastRun, array &$report): int
 {
+    require_once __DIR__ . '/importers.php';
     $page = $file['page'];
     $section = $file['target'];
     $filename = (string)$page['filename'];
