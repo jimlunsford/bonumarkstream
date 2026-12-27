@@ -270,6 +270,14 @@ function bms_activitypub_remote_actor_profile_json(array $profile, int $rowBytes
     return $json;
 }
 
+/** Whether the site has a row for the remote actor, in any state. */
+function bms_activitypub_remote_actor_is_known(string $actorUri): bool
+{
+    $stmt = bms_db()->prepare('SELECT 1 FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
+    $stmt->execute(['actor_uri' => $actorUri]);
+    return $stmt->fetchColumn() !== false;
+}
+
 function bms_activitypub_cached_remote_actor(string $actorUri, bool $allowExpired = false): ?array
 {
     $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
@@ -461,8 +469,11 @@ function bms_activitypub_known_remote_actor(string $actorUri, bool $force = fals
  * stops counting, so ordinary federation from new actors is not limited.
  * Fetches that fail, or whose request does not authenticate, count against
  * the client network (an IPv4 address or an IPv6 /64) and the actor's host
- * within a sliding window. A failed actor fetch is not repeated for a short
- * time. Requests from fresh cached actors never reach these limits.
+ * within a sliding window. For an actor the site has a row for they count
+ * against that actor in place of its host, so what others send never keeps
+ * the site from the accounts it knows there. A failed actor fetch is not
+ * repeated for a short time. Requests from fresh cached actors never reach
+ * these limits.
  *
  * @return array{window_seconds:int,network_failures:int,host_failures:int,failure_cache_seconds:int}
  */
@@ -496,18 +507,54 @@ function bms_activitypub_record_actor_fetch_failure(string $actorUri): void
     bms_throttle_record('activitypub_fetch_failure', [$actorUri], (int)$policy['failure_cache_seconds']);
 }
 
+/** How long all lookups for one inbox request may take together, in seconds. */
+const BMS_ACTIVITYPUB_INBOX_LOOKUP_SECONDS = 5.0;
+
+/**
+ * Take one of the two places for lookups that inbox requests make, and the
+ * one its host has: a server that answers slowly holds up two requests at
+ * most, and the site goes on answering the others. When none is free the
+ * request is refused at once with HTTP 503, and the sender tries again later.
+ * The places are database locks, which end with the request.
+ *
+ * @return list<string> The locks, for bms_activitypub_release_lookup_place().
+ */
+function bms_activitypub_take_lookup_place(string $actorUri): array
+{
+    $pdo = bms_db();
+    $take = static function (string $place) use ($pdo): string {
+        $lock = $pdo->quote('bms_ap_lookup_' . substr(hash('sha256', (string)(bms_db_config()['name'] ?? '') . '|' . bms_table_prefix() . '|' . $place), 0, 32));
+        return (int)$pdo->query('SELECT GET_LOCK(' . $lock . ', 0)')->fetchColumn() === 1 ? $lock : '';
+    };
+    $host = $take('host ' . bms_activitypub_actor_domain($actorUri));
+    $slot = $host !== '' ? ($take('slot 1') ?: $take('slot 2')) : '';
+    if ($slot === '') {
+        bms_activitypub_release_lookup_place([$host]);
+        throw new BmsActivityPubSecurityException('Other remote profiles are being looked up. Try again later.', 503);
+    }
+    return [$host, $slot];
+}
+
+/** @param list<string> $locks */
+function bms_activitypub_release_lookup_place(array $locks): void
+{
+    foreach (array_filter($locks) as $lock) {
+        bms_db()->query('SELECT RELEASE_LOCK(' . $lock . ')')->fetchAll();
+    }
+}
+
 /**
  * Reserve one actor fetch for the client network and for the actor's host,
- * or refuse it. The reservation is written before it is counted, so two
+ * or for the actor itself when the site knows it, or refuse it. The reservation is written before it is counted, so two
  * requests running at once cannot both take the last place.
  *
  * @return list<int> The reservation IDs.
  */
-function bms_activitypub_reserve_actor_discovery(string $actorUri, string $clientAddress): array
+function bms_activitypub_reserve_actor_discovery(string $actorUri, string $clientAddress, bool $known = false): array
 {
     $policy = bms_activitypub_inbox_discovery_policy();
     $network = bms_client_network_key($clientAddress);
-    $host = strtolower(rtrim((string)parse_url($actorUri, PHP_URL_HOST), '.'));
+    $host = $known ? $actorUri : bms_activitypub_actor_domain($actorUri);
     $window = (int)$policy['window_seconds'];
     $id = bms_throttle_record('activitypub_lookup', [$network, $host], $window);
     try {
@@ -702,15 +749,17 @@ function bms_activitypub_result_adds_followed_note(string $resultCode): bool
  * first passes the failure cache and the per-network and per-host limits,
  * and the fetch of an actor the site has no row for first takes a place
  * under the network's limit on new actors (bms_activitypub_take_new_actor_place()).
+ * All fetches for one request end within 5 seconds together, two run at once
+ * for the site, and one for each host (bms_activitypub_take_lookup_place()).
  *
- * @param array{client_address:string,reservations:list<int>,new_actor_places:list<int>} $discovery
+ * @param array{client_address:string,reservations:list<int>,new_actor_places:list<int>,deadline?:float} $discovery
  */
 function bms_activitypub_inbox_remote_actor(string $actorUri, bool $refresh, array &$discovery, ?callable $fetcher = null, ?callable $resolver = null): array
 {
     if (!$refresh) {
         $cached = bms_activitypub_cached_remote_actor($actorUri, false);
         if (is_array($cached)) {
-            bms_activitypub_validate_remote_url($actorUri, $resolver, false);
+            bms_activitypub_validate_remote_url_syntax($actorUri);
             return $cached;
         }
     }
@@ -723,10 +772,19 @@ function bms_activitypub_inbox_remote_actor(string $actorUri, bool $refresh, arr
     if (bms_activitypub_actor_fetch_recently_failed($actorUri)) {
         throw new BmsActivityPubSecurityException('The remote actor could not be fetched recently. Try again later.', 429);
     }
-    if ($lifecycle === false) {
-        $discovery['new_actor_places'][] = bms_activitypub_take_new_actor_place((string)$discovery['client_address']);
+    $deadline = $discovery['deadline'] ??= microtime(true) + BMS_ACTIVITYPUB_INBOX_LOOKUP_SECONDS;
+    $resolver ??= bms_activitypub_timed_resolver($deadline);
+    $fetcher ??= static fn(string $url): array => bms_activitypub_fetch_json($url, null, $resolver, null, $deadline);
+    $place = bms_activitypub_take_lookup_place($actorUri);
+    try {
+        if ($lifecycle === false) {
+            $discovery['new_actor_places'][] = bms_activitypub_take_new_actor_place((string)$discovery['client_address']);
+        }
+        $discovery['reservations'] = array_merge($discovery['reservations'], bms_activitypub_reserve_actor_discovery($actorUri, (string)$discovery['client_address'], $lifecycle !== false));
+    } catch (Throwable $e) {
+        bms_activitypub_release_lookup_place($place);
+        throw $e;
     }
-    $discovery['reservations'] = array_merge($discovery['reservations'], bms_activitypub_reserve_actor_discovery($actorUri, (string)$discovery['client_address']));
     try {
         return bms_activitypub_discover_remote_actor($actorUri, true, $fetcher, $resolver, false);
     } catch (Throwable $e) {
@@ -736,6 +794,8 @@ function bms_activitypub_inbox_remote_actor(string $actorUri, bool $refresh, arr
             error_log('Bonumark Stream could not record a failed ActivityPub actor fetch: ' . $recordError->getMessage());
         }
         throw $e;
+    } finally {
+        bms_activitypub_release_lookup_place($place);
     }
 }
 
@@ -1620,6 +1680,11 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     if (strlen($signatureKeyId) > bms_activitypub_identifier_max_bytes()) {
         throw new BmsActivityPubSecurityException('The ActivityPub identifier is invalid.', 400);
     }
+    // A big server tells every site about each account it deletes. For one
+    // this site doesn't know there is nothing to do, and nothing to look up.
+    if ($type === 'Delete' && hash_equals($actorUri, bms_activitypub_target_object_id($activity['object'] ?? null)) && !bms_activitypub_remote_actor_is_known($actorUri)) {
+        return ['status' => 'ignored', 'result_code' => 'unknown_actor_deleted', 'receipt_id' => 0];
+    }
 
     // The network's places under its inbound limits, per ten minutes and
     // per day, are taken first, so a network past either gets 429 before
@@ -1664,7 +1729,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
             throw new BmsActivityPubSecurityException('The signing key does not belong to the activity actor.', 401);
         }
         try {
-            $verification = bms_activitypub_verify_prepared_http_signature($prepared, (string)$remoteActor['public_key_pem'], $resolver);
+            $verification = bms_activitypub_verify_prepared_http_signature($prepared, (string)$remoteActor['public_key_pem']);
         } catch (BmsActivityPubSecurityException $e) {
             // One bounded refresh handles legitimate rotation of the key material
             // at a stable key ID. Parse, coverage, date, and digest failures never
@@ -1678,7 +1743,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
                 || !hash_equals($actorUri, (string)$remoteActor['key_owner_uri'])) {
                 throw new BmsActivityPubSecurityException('The refreshed signing key does not belong to the activity actor.', 401);
             }
-            $verification = bms_activitypub_verify_prepared_http_signature($prepared, (string)$remoteActor['public_key_pem'], $resolver);
+            $verification = bms_activitypub_verify_prepared_http_signature($prepared, (string)$remoteActor['public_key_pem']);
         }
         bms_activitypub_settle_actor_discovery($discovery['reservations']);
         if (!$remoteActorWasCached) {
