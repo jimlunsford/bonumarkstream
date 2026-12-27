@@ -14,6 +14,8 @@
  *   form's lists is read as text, also where PHP shows its warnings.
  * - A page opened before a newer save stops once: nothing is written, what
  *   was typed stays, and the page says what differs. A second press saves.
+ * - Pictures and covers saved at the same moment leave no file but the ones
+ *   the Profile names, and an account that is deleted leaves none.
  * - The page tells the truth. It gives the smaller of its own limit and the
  *   server's for a picture, and says when a picture or the whole form was
  *   too large. A saved Profile says so, and names what was left out: the
@@ -444,6 +446,59 @@ bts_section('What pages show', static function () use ($site, $pdo, $prefix, $id
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE slug LIKE 'post-%'");
 });
 
+bts_site_stop($site);
+
+// Several PHP processes, so saves run at the same moment.
+putenv('PHP_CLI_SERVER_WORKERS=4');
+$site = bts_site_start(['source' => $source, 'php_ini' => ['opcache.enable=0'], 'accounts' => ['mallory' => 'commenter']]);
+putenv('PHP_CLI_SERVER_WORKERS');
+bts_section('Pictures saved at the same moment', static function () use ($site): void {
+    $root = bts_site($site)['root'];
+    $id = (int)bts_row($site, 'users', "username = 'mallory'")['id'];
+    $files = static function () use ($root, $id): array {
+        clearstatcache(true);
+        $found = [];
+        foreach (['avatars', 'profile-covers', 'profile-photos'] as $folder) {
+            foreach (glob($root . '/media/{,_generated/}' . $folder . '/' . $id . '/*', GLOB_BRACE) ?: [] as $file) {
+                $found[] = substr($file, strlen($root . '/'));
+            }
+        }
+        return $found;
+    };
+    $jars = $forms = [];
+    foreach (range(0, 3) as $browser) {
+        $jars[$browser] = bts_login($site, 'mallory');
+    }
+    foreach (range(1, 3) as $round) {
+        $sockets = [];
+        foreach ($jars as $browser => $jar) {
+            $forms[$browser] = ep_open($site, $jars[$browser]);
+        }
+        foreach ($jars as $browser => $jar) {
+            $sockets[] = bts_send($site, '/account.php?section=profile', $jar, $forms[$browser], ['avatar' => ['p.png', 'image/png', ep_png(300, 300, 40 * $browser)], 'cover_image' => ['c.png', 'image/png', ep_png(700, 300, 40 * $browser)]]);
+        }
+        $answers[] = array_column(array_map('bts_answer', $sockets), 'status');
+    }
+    bts_check_same($answers, array_fill(0, 3, array_fill(0, 4, 302)), 'Three times four saves at once, each with a picture and a cover: the answers');
+    $picture = (string)bts_row($site, 'users', 'id = ?', [$id])['avatar_path'];
+    $cover = (string)bts_row($site, 'user_profiles', 'user_id = ?', [$id], 'user_id')['cover_image_path'];
+    $left = array_values(array_filter($files(), static fn(string $file): bool => !str_contains($file, pathinfo($picture, PATHINFO_FILENAME)) && !str_contains($file, pathinfo($cover, PATHINFO_FILENAME))));
+    bts_check_same([is_file($root . '/' . $picture), is_file($root . '/' . $cover), $left], [true, true, []], 'The Profile\'s picture and cover are there, and other files left of the twelve saves');
+
+    // Files an earlier version left, and a link that leads elsewhere.
+    foreach (['avatars', '_generated/avatars', 'profile-photos'] as $folder) {
+        is_dir($root . '/media/' . $folder . '/' . $id) || mkdir($root . '/media/' . $folder . '/' . $id, 0755, true);
+        file_put_contents($root . '/media/' . $folder . '/' . $id . '/left-over.png', 'x');
+    }
+    is_dir($root . '/media/avatars/999') || mkdir($root . '/media/avatars/999', 0755, true);
+    file_put_contents($root . '/media/avatars/999/another.png', 'x');
+    symlink($root . '/media/avatars/999/another.png', $root . '/media/avatars/' . $id . '/link.png');
+    $owner = bts_login($site);
+    $fields = bts_form_fields(bts_request($site, '/admin/user-edit.php?id=' . $id, $owner)['body'], 'value="delete_user"');
+    $answer = bts_request($site, '/admin/user-edit.php?id=' . $id, $owner, ['confirm_username' => 'mallory'] + $fields);
+    bts_check_same([$answer['status'], bts_row($site, 'users', 'id = ?', [$id]), $files()], [302, [], []], 'The account deleted: the answer, its row, and the files in its picture folders');
+    bts_check(is_file($root . '/media/avatars/999/another.png'), 'A file a link there led to stays');
+});
 bts_site_stop($site);
 
 // A server with PHP's own limits: 2 MB for a file, 8 MB for a form.

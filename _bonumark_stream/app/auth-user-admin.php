@@ -584,6 +584,7 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
         foreach ($profilePhotoPaths as $profilePhotoPath) {
             bms_profile_image_delete_file((string)$profilePhotoPath, 'photo', $id);
         }
+        bms_profile_image_empty_folders($id);
     }
     return ['comments' => $comments, 'name' => trim((string)($target['display_name'] ?? '')) ?: (string)($target['username'] ?? '')];
 }

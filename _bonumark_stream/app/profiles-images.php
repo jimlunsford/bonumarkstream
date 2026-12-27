@@ -278,6 +278,33 @@ function bms_profile_image_delete_file(string $path, string $kind, int $userId =
 }
 
 /**
+ * Delete every file in the folders of the account $userId that hold its
+ * pictures, covers and photos and their sizes, for an account that is gone.
+ * A link is removed, and not followed.
+ */
+function bms_profile_image_empty_folders(int $userId): void
+{
+    if ($userId < 1) {
+        return;
+    }
+    foreach (['avatar', 'cover', 'photo'] as $kind) {
+        $folder = bms_profile_image_folder($kind, $userId);
+        foreach ([$folder, 'media/_generated/' . substr($folder, strlen('media/'))] as $relative) {
+            $path = bms_public_path($relative);
+            if (is_link($path) || !is_dir($path)) {
+                continue;
+            }
+            foreach (@scandir($path) ?: [] as $name) {
+                if ($name !== '.' && $name !== '..' && (is_link($path . '/' . $name) || is_file($path . '/' . $name))) {
+                    @unlink($path . '/' . $name);
+                }
+            }
+            @rmdir($path);
+        }
+    }
+}
+
+/**
  * The address pages show a stored cover or photo at, at its own size: its
  * copy (bms_profile_image_full_copy()), never the stored file. '' when it
  * is not one, its file is gone, or no copy can be made.
