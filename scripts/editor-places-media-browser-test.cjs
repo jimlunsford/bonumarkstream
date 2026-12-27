@@ -29,10 +29,13 @@ const result = {violations: []};
 
     const addPlace = async (name, label) => {
       await page.locator('[data-place-create-open]').click();
+      // The dialog focuses the name a moment after it opens. Typing before
+      // that could be moved into the name from another field.
+      await page.locator('[data-place-new-name]:focus').waitFor();
       await page.locator('[data-place-new-name]').fill(name);
       await page.locator('[data-place-new-public-label]').fill(label);
       await page.locator('[data-place-save]').click();
-      await page.locator('[data-place-selected-primary]', {hasText: name}).waitFor({timeout: 10000});
+      await page.locator('[data-place-selected-primary]:text-is("' + name + '")').waitFor({timeout: 10000});
     };
     const shown = async () => (await page.locator('[data-place-selected-primary]').textContent()) + ' | ' + (await page.locator('[data-place-selected-secondary]').textContent());
     const mode = () => page.locator('[data-place-display-mode]').inputValue();
