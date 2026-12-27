@@ -106,15 +106,19 @@ if (!empty($identity['is_root']) && !$options['allow_root']) {
 // Where an upgrade was stopped while it put its files in place, some of the
 // site's files are the old release's and some the new one's, and may not run
 // together. The rest of them are put in place first, as Admin → Upgrade does.
-if (bms_owner_upgrade_stopped_among_files($root)) {
+if (bms_owner_upgrade_marker($root, 'step') === 'placing') {
     if ($options['check']) {
-        fwrite(STDERR, "An upgrade was stopped while it put its files in place. Run the same package again, without --check: it goes on from there. Nothing was changed.\n");
+        fwrite(STDERR, "An upgrade was stopped while it put its files in place, or is doing so now. If none is running, run the same package again, without --check: it goes on from there. Nothing was changed.\n");
         exit(1);
     }
     define('BMS_UPGRADE_UNDER_WAY_SITE', $root);
     require_once $toolRoot . '/_bonumark_stream/app/upgrade-under-way.php';
-    if (bms_owner_upgrade_stopped_among_files($root)) {
+    if (bms_owner_upgrade_marker($root, 'step') === 'placing') {
         fwrite(STDERR, "An upgrade was stopped while it put its files in place, and this account could not put the rest of them in place. Run this command as the account that owns the application files. If an upgrade is running now, wait until it has finished.\n");
+        exit(1);
+    }
+    if (bms_owner_upgrade_marker($root, 'status') !== 'recovery_required') {
+        fwrite(STDERR, "Another upgrade was running, and has put its files in place. Wait until it has finished, look at Admin > Upgrade, and run this command again if it is still needed.\n");
         exit(1);
     }
     echo "An upgrade was stopped while it put its files in place. The rest of them are in place now.\n";
@@ -294,13 +298,13 @@ TXT;
     exit($status);
 }
 
-/** Whether the marker of a stopped upgrade says that it stopped while it put its files in place. It uses no other file of the site. */
-function bms_owner_upgrade_stopped_among_files(string $root): bool
+/** What the marker of an upgrade that is under way, or was stopped, says of $field, or ''. It uses no other file of the site. */
+function bms_owner_upgrade_marker(string $root, string $field): string
 {
     $marker = $root . '/_bonumark_stream/data/upgrade-recovery.json';
     clearstatcache(true, $marker);
     $state = is_file($marker) ? json_decode((string)@file_get_contents($marker), true) : null;
-    return is_array($state) && ($state['step'] ?? '') === 'placing';
+    return is_array($state) && is_string($state[$field] ?? null) ? $state[$field] : '';
 }
 
 /** @return array{label:string,is_root:bool} */

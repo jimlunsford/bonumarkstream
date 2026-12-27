@@ -2310,17 +2310,18 @@ function bms_upgrade_finish_root_rules(string $backupRoot): array
 }
 
 /**
- * Whether the site's own address answers with anything but a server error,
- * three times in a row a second apart. Any other answer will do: lines in
- * .htaccess may well ask for a password, keep this server's own address out,
- * or send the request elsewhere. So will none: a server that is busy, or
- * can't reach its own address, says nothing about the lines.
+ * Whether the site's own address answers with anything but HTTP 500, what a
+ * server answers when it can't work with .htaccess, three times in a row a
+ * second apart. Any other answer will do: lines there may well ask for a
+ * password, keep this server's own address out, close the site for a while
+ * with a 503, or send the request elsewhere. So will none: a server that is
+ * busy, or can't reach its own address, says nothing about the lines.
  */
 function bms_upgrade_site_answers(): bool
 {
     for ($asked = 1; ; $asked++) {
         $response = bms_readonly_http_probe(rtrim((string)bms_setting_or_config('base_url'), '/') . '/api/v1/status');
-        if ((int)($response['status'] ?? 0) < 500) {
+        if ((int)($response['status'] ?? 0) !== 500) {
             return true;
         }
         if ($asked === 3) {

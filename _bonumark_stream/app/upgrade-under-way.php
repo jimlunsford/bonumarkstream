@@ -85,7 +85,15 @@ if (!defined('BMS_UPGRADE_UNDER_WAY_LOADED')) {
                 unset($state['step'], $state['token']);
                 $state['status'] = 'recovery_required';
                 $temporary = $marker . '.' . bin2hex(random_bytes(8));
-                if (@file_put_contents($temporary, json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") === false || !@rename($temporary, $marker)) {
+                $written = @file_put_contents($temporary, json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n") !== false;
+                // The site's PHP goes on reading it, whichever account this is
+                // and whatever its umask.
+                foreach (['chown' => @fileowner($marker), 'chgrp' => @filegroup($marker), 'chmod' => @fileperms($marker)] as $set => $value) {
+                    if ($written && $value !== false && function_exists($set)) {
+                        @$set($temporary, $set === 'chmod' ? $value & 0777 : $value);
+                    }
+                }
+                if (!$written || !@rename($temporary, $marker)) {
                     @unlink($temporary);
                 }
             }

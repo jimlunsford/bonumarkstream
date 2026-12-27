@@ -35,6 +35,10 @@ function bms_upgrade_page_too_large(): never
 $completedUpgrade = bms_upgrade_page_completed();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && $completedUpgrade !== []) {
     unset($_SESSION['completed_upgrade']);
+    // The upgraders up to v0.8.11 leave no record of the step.
+    if (bms_upgrade_waiting_finish() === []) {
+        bms_upgrade_write_waiting_finish($completedUpgrade);
+    }
     // Where its tries can't be counted, this browser runs the step once.
     $counted = bms_upgrade_try_waiting_finish();
     $record = (string)@md5_file(bms_upgrade_waiting_finish_path());

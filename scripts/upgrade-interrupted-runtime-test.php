@@ -406,8 +406,19 @@ bts_section('The owner-run script after a stop among the files', static function
     $help = array_values(array_filter($waiting, static fn(string $copy): bool => str_ends_with($copy, '-help.php')));
     rename($help[0], $root . '/admin/help.php');
     $check = $helper($package['zip'], '--check');
-    bts_check($stopped && $check['status'] === 1 && str_contains($check['stderr'], 'Run the same package again, without --check: it goes on from there. Nothing was changed.') && count(bui_waiting($root)) === count($waiting) - 1, 'With --check it says that an upgrade was stopped, and changes nothing');
+    bts_check($stopped && $check['status'] === 1 && str_contains($check['stderr'], 'If none is running, run the same package again, without --check: it goes on from there. Nothing was changed.') && count(bui_waiting($root)) === count($waiting) - 1, 'With --check it says that an upgrade was stopped, and changes nothing');
+    // While it waits here, another process holds the lock, as an upgrade that runs does, and then ends.
+    $marker = $root . '/_bonumark_stream/data/upgrade-recovery.json';
+    $holder = proc_open([PHP_BINARY, '-r', '$lock = fopen($argv[1], "r"); flock($lock, LOCK_EX); echo "held\n"; usleep(800000); rename($argv[2], $argv[2] . "-away");', $root . '/_bonumark_stream/tmp/migration.lock', $marker], [1 => ['pipe', 'w']], $pipes);
+    fgets($pipes[1]);
     $run = $helper($package['zip'], '--yes', '--confirm-db-backup');
+    proc_close($holder);
+    rename($marker . '-away', $marker);
+    bts_check($run['status'] === 1 && $run['stdout'] === '' && str_starts_with($run['stderr'], 'Another upgrade was running, and has put its files in place.') && count(bui_waiting($root)) === count($waiting) - 1, 'Run while another upgrade puts its files in place, it waits, says so, and changes nothing');
+    chmod($marker, 0664);
+    $run = bts_capture(array_merge(['sh', '-c', 'umask 077; exec "$0" "$@"', PHP_BINARY, $root . '/scripts/deploy-update.php', '--yes', '--confirm-db-backup'], $allowRoot, [$package['zip']]), null, 300, null, $root);
+    clearstatcache();
+    bts_check((fileperms($marker) & 0777) === 0664, 'The marker it writes keeps its rights, whatever the umask, so Admin goes on reading it');
     bts_check($run['status'] === 1 && $run['stderr'] === '' && str_ends_with($run['stdout'], "The rest of them are in place now.\nRun the same command again to finish the upgrade.\n") && bui_waiting($root) === [] && trim((string)file_get_contents($root . '/VERSION')) === '99.0.65' && (bui_marker($root)['status'] ?? '') === 'recovery_required' && array_unique(bui_pages($site)) === [200],
         'Without it, the rest of the files are put in place, so the site holds one release\'s, and it says to run it again');
     $other = $later('99.0.65', "return ['DO 0'];", false, ['assets/our-name.txt' => "The release's.\n"]);
@@ -470,7 +481,7 @@ bts_site_stop($site);
 bts_section('Finishing an upgrade an earlier version\'s upgrader ran', static function () use ($same, $serverIni, $rules): void {
     $hook = bts_temp_file('hook', '.php');
     // Stands in for a server that can't work with what .htaccess holds.
-    file_put_contents($hook, '<?php $bui = (string)@file_get_contents($_SERVER["DOCUMENT_ROOT"] . "/.htaccess"); if (str_contains($bui, "NeedsAPassword")) { http_response_code(401); exit("Unauthorized"); } if (str_contains($bui, "AnswersLate")) { sleep(5); } if (str_contains($bui, "FailsOnce") && @rmdir($_SERVER["DOCUMENT_ROOT"] . "/fails-once")) { http_response_code(503); exit("Service Unavailable"); } if (str_contains($bui, "BreaksTheSite") || (is_file($_SERVER["DOCUMENT_ROOT"] . "/new-rules-fail") && !str_contains($bui, "sitemap_xsl"))) { http_response_code(500); exit("Internal Server Error"); }');
+    file_put_contents($hook, '<?php $bui = (string)@file_get_contents($_SERVER["DOCUMENT_ROOT"] . "/.htaccess"); if (str_contains($bui, "NeedsAPassword")) { http_response_code(401); exit("Unauthorized"); } if (str_contains($bui, "AnswersLate")) { sleep(5); } if (str_contains($bui, "FailsOnce") && @rmdir($_SERVER["DOCUMENT_ROOT"] . "/fails-once")) { http_response_code(500); exit("Internal Server Error"); } if (str_contains($bui, "ClosedForNow")) { http_response_code(503); exit("Back soon"); } if (str_contains($bui, "BreaksTheSite") || (is_file($_SERVER["DOCUMENT_ROOT"] . "/new-rules-fail") && !str_contains($bui, "sitemap_xsl"))) { http_response_code(500); exit("Internal Server Error"); }');
     $site = bts_site_start(['source' => $same['root'], 'php_ini' => $serverIni, 'request_hook' => $hook]);
     $root = bts_site($site)['root'];
     $upgrades = $root . '/_bonumark_stream/backups/upgrades';
@@ -522,6 +533,8 @@ bts_section('Finishing an upgrade an earlier version\'s upgrader ran', static fu
     mkdir($root . '/fails-once');
     $passing = $finish("FailsOnce\n" . $old);
     bts_check($passing['file'] === "FailsOnce\n" . $rules && !file_exists($root . '/fails-once'), 'And where one answer is an error that passes');
+    $shut = $finish("ClosedForNow\n" . $old);
+    bts_check($shut['file'] === "ClosedForNow\n" . $rules, 'And where they close the site for a while, with a 503');
     $breaks = $finish("BreaksTheSite\n" . $old);
     $guest = [];
     bts_check($breaks['file'] === $rules && str_starts_with($breaks['notices'][0] ?? '', 'With the lines you or your host had added to the main .htaccess, the site stopped answering, so this release\'s file is in place without them.') && bts_request($site, '/', $guest)['status'] === 200,
