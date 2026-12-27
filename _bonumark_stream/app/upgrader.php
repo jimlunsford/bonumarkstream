@@ -93,6 +93,17 @@ function bms_upgrade_find_package_root(string $directory): string
     throw new RuntimeException('This does not look like a Bonumark Stream release package.');
 }
 
+/**
+ * Refuse a ZIP of the source repository, such as the "Source code" ZIP
+ * GitHub offers beside a release: it holds files that no release package has.
+ */
+function bms_upgrade_refuse_repository_zip(ZipArchive $zip): void
+{
+    if (bms_zip_holds_entry($zip, '#^(?:[^/]+/)?(?:BUILDS\.json$|scripts/release/)#')) {
+        throw new RuntimeException('This ZIP holds Bonumark Stream\'s source repository, not a release package. Use the file named bonumark-stream-v….zip.');
+    }
+}
+
 function bms_upgrade_normalize_package_name(string $name): string
 {
     $name = strtolower(trim($name));
@@ -601,7 +612,13 @@ function bms_upgrade_recovery_message(array $recovery): string
         return 'An upgrade was stopped while it changed the database. The new files are in place, and Bonumark will not restore older software over a possibly migrated database. Upload ' . $package . ' again and run it: the database changes it finished are kept, and it goes on from there.';
     }
 
-    return 'A previous upgrade stopped after the database migration phase began. Bonumark kept the newer software files so they remain compatible with the database. Upload and retry ' . $package . ' to resume safely.';
+    return 'A previous upgrade stopped after the database migration phase began. Bonumark kept the newer software files so they remain compatible with the database. Upload and retry ' . $package . ' to resume safely. ' . bms_upgrade_database_cause();
+}
+
+/** What usually stops a database change, and where the server says it, for the message of an upgrade one stopped. */
+function bms_upgrade_database_cause(): string
+{
+    return 'If it stops there again, the reason is in the server\'s PHP error log. The usual one is that the database user in _bonumark_stream/config.php lacks a right: it needs CREATE, ALTER, INDEX and DROP on the site\'s database.';
 }
 
 
@@ -1267,6 +1284,7 @@ function bms_upgrade_inspect_package(string $zipPath): array
     // precheck folder behind. The ZIP itself is the owner's and stays.
     try {
         try {
+            bms_upgrade_refuse_repository_zip($zip);
             $spaceNeeded = bms_upgrade_space_needed($zip, true);
             bms_upgrade_safe_extract($zip, $extractRoot);
         } finally {
@@ -1354,6 +1372,7 @@ function bms_upgrade_precheck_package(string $uploadedPath, string $uploadedName
     // the uploaded ZIP in pending/ nor the precheck folder behind.
     try {
         try {
+            bms_upgrade_refuse_repository_zip($zip);
             bms_upgrade_require_space(bms_upgrade_space_needed($zip, true));
             bms_upgrade_safe_extract($zip, $extractRoot);
         } finally {
@@ -1480,6 +1499,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
         // that one made: the software as it was before either of them.
         $keptBackup = $recovery ? bms_upgrade_whole_backup((string)$recovery['backup_path']) : '';
         try {
+            bms_upgrade_refuse_repository_zip($zip);
             $spaceNeeded = bms_upgrade_space_needed($zip, $keptBackup === '');
             bms_upgrade_require_space($spaceNeeded);
             bms_upgrade_safe_extract($zip, $tmpRoot);
@@ -1676,7 +1696,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
         } catch (Throwable $recoveryError) {
             bms_log_admin_exception('upgrade-recovery-marker', $recoveryError);
         }
-        throw new RuntimeException('Upgrade stopped after the database migration phase began. New software files were kept so they remain compatible with the database. Retry this exact release package using the same upgrade workflow to resume safely.');
+        throw new RuntimeException('Upgrade stopped after the database migration phase began. New software files were kept so they remain compatible with the database. Retry this exact release package using the same upgrade workflow to resume safely. ' . bms_upgrade_database_cause());
     }
 }
 

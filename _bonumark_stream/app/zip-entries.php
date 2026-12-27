@@ -67,6 +67,17 @@ function bms_zip_entry_name_at(ZipArchive $zip, int $index): string
     return is_string($name) ? bms_zip_entry_name(ltrim(trim(str_replace('\\', '/', $name)), '/')) : '';
 }
 
+/** Whether the ZIP holds an entry whose name, as it stands in the ZIP, matches $pattern. */
+function bms_zip_holds_entry(ZipArchive $zip, string $pattern): bool
+{
+    for ($index = 0; $index < $zip->numFiles; $index++) {
+        if (preg_match($pattern, str_replace('\\', '/', (string)$zip->getNameIndex($index))) === 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** The disk space the ZIP's entries take once extracted, by the sizes the ZIP declares, where a file takes whole blocks of $block bytes. */
 function bms_zip_extracted_bytes(ZipArchive $zip, int $block = 4096): int
 {

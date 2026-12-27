@@ -22,6 +22,16 @@ function bms_upgrade_page_completed(): array
     return is_array($completed) && $completed !== [] ? $completed : bms_upgrade_waiting_finish();
 }
 
+/** Say that the ZIP is too large for this server, and how to upgrade with it. */
+function bms_upgrade_page_too_large(): never
+{
+    $limit = bms_release_upload_limit();
+    bms_flash('The ZIP was not uploaded. '
+        . ($limit > 0 ? 'It is larger than this server takes: ' . bms_format_bytes($limit) . '.' : 'PHP takes no uploads on this server.')
+        . ' Ask your host to raise upload_max_filesize and post_max_size in PHP\'s settings, or put the ZIP on the server and run php scripts/deploy-update.php /path/to/release.zip as the account that owns the site\'s files.', 'error');
+    bms_redirect(bms_admin_url('upgrade.php'));
+}
+
 $completedUpgrade = bms_upgrade_page_completed();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && $completedUpgrade !== []) {
     unset($_SESSION['completed_upgrade']);
@@ -63,6 +73,12 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && $c
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // A request larger than PHP's post_max_size arrives with no fields at
+    // all, its request token included.
+    $postLimit = bms_php_ini_bytes(trim((string)ini_get('post_max_size')));
+    if ($_POST === [] && $_FILES === [] && $postLimit > 0 && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $postLimit) {
+        bms_upgrade_page_too_large();
+    }
     bms_verify_csrf();
 
     if (!empty($_POST['cancel_upgrade'])) {
@@ -114,6 +130,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
+    if (in_array($_FILES['upgrade_zip']['error'] ?? null, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+        bms_upgrade_page_too_large();
+    }
     if (empty($_FILES['upgrade_zip']) || $_FILES['upgrade_zip']['error'] !== UPLOAD_ERR_OK) {
         bms_flash('Upload failed. Choose a Bonumark Stream release ZIP and try again.', 'error');
         bms_redirect(bms_admin_url('upgrade.php'));
@@ -127,8 +146,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (($file['size'] ?? 0) > 1024 * 1024 * 20) {
-        bms_flash('Upgrade package is too large. Keep ZIP uploads under 20 MB.', 'error');
-        bms_redirect(bms_admin_url('upgrade.php'));
+        bms_upgrade_page_too_large();
     }
 
     try {
@@ -153,6 +171,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // An upgrade another browser or the owner-run script is running now.
 $upgradeRunning = $upgradeRecovery && $upgradeRecovery['status'] !== 'recovery_required' && bms_upgrade_another_is_running();
+$uploadLimit = bms_release_upload_limit();
+$uploadLimitText = $uploadLimit <= 0
+    ? 'PHP takes no uploads on this server. Put the ZIP on the server and run php scripts/deploy-update.php /path/to/release.zip.'
+    : 'Maximum ' . bms_format_bytes($uploadLimit) . ($uploadLimit < 20 * 1024 * 1024 ? ', this server\'s limit for uploads. A larger ZIP is installed with php scripts/deploy-update.php /path/to/release.zip.' : '.');
 $installedUpgradeCapability = bms_automatic_upgrade_capability();
 
 $upgradeHistory = [];
@@ -183,7 +205,7 @@ bms_admin_header('Upgrade', [
       <div class="operations-panel-heading"><div><h2>1. Upload and check a trusted release ZIP</h2><p class="meta">The package is staged and validated before the Run Upgrade action is available.</p></div><span class="operation-risk-label is-safe">Precheck only</span></div>
       <form method="post" enctype="multipart/form-data" class="operations-workflow-main upgrade-form">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <label class="operations-upload-card" for="upgrade_zip"><strong>Bonumark Stream release ZIP</strong><input id="upgrade_zip" type="file" name="upgrade_zip" accept=".zip,application/zip" required><small class="meta">Maximum 20 MB. Release ZIPs contain executable PHP; upload only a package you created or trust.</small></label>
+        <label class="operations-upload-card" for="upgrade_zip"><strong>Bonumark Stream release ZIP</strong><input id="upgrade_zip" type="file" name="upgrade_zip" accept=".zip,application/zip" required><small class="meta"><?= htmlspecialchars($uploadLimitText, ENT_QUOTES, 'UTF-8') ?> Release ZIPs contain executable PHP; upload only a package you created or trust.</small></label>
         <div class="operations-form-actions"><button type="submit">Upload and Check Package</button></div>
       </form>
     </section>

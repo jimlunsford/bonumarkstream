@@ -228,6 +228,35 @@ function bms_release_custom_theme_path(string $relative, array $files): bool
     return true;
 }
 
+/**
+ * The largest release ZIP Admin → Upgrade takes on this server, in bytes:
+ * 20 MB, or less where PHP's upload_max_filesize or post_max_size is. 0 where
+ * PHP takes no uploads.
+ */
+function bms_release_upload_limit(): int
+{
+    if (!filter_var(ini_get('file_uploads'), FILTER_VALIDATE_BOOLEAN)) {
+        return 0;
+    }
+    $limits = [20 * 1024 * 1024];
+    foreach (['upload_max_filesize', 'post_max_size'] as $setting) {
+        $bytes = bms_php_ini_bytes(trim((string)ini_get($setting)));
+        if ($bytes !== null && $bytes > 0) {
+            $limits[] = $bytes;
+        }
+    }
+    return min($limits);
+}
+
+/**
+ * The upload size a release ZIP needs room in. The packages are just under
+ * 2 MB today and grow with each release.
+ */
+function bms_release_upload_room(): int
+{
+    return 3 * 1024 * 1024;
+}
+
 /** Up to $limit paths for a sentence, and how many more there are: a, b, c and 4 more. */
 function bms_release_file_list(array $paths, int $limit = 5): string
 {
