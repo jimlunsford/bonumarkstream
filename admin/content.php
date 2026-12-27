@@ -107,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 bms_require_content_file_access('drafts', $file, 'publish_content');
                 if ($page === null) {
-                    throw new RuntimeException('Draft post not found.');
+                    throw new RuntimeException('Draft or scheduled post not found.');
                 }
                 bms_publish_file($file, $page);
                 $done++;
