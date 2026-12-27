@@ -65,6 +65,9 @@ $formatDate = static function ($value): string {
                 <div>
                   <h1>Edit Profile</h1>
                   <p class="meta">Manage the public information and sections shown on your Profile.</p>
+                  <?php if ((string)($data['profile_saved_url'] ?? '') !== ''): ?>
+                    <p class="meta"><a href="<?= $h((string)$data['profile_saved_url']) ?>">Show the saved Profile instead</a></p>
+                  <?php endif; ?>
                 </div>
               </div>
               <div class="stream-card-actions">
@@ -79,9 +82,10 @@ $formatDate = static function ($value): string {
               <p class="meta">It can't be edited or exported until it can. Open this page again in a few minutes.</p>
             </section>
             <?php else: ?>
-            <form method="post" class="account-form profile-edit-form" enctype="multipart/form-data">
+            <form method="post" class="account-form profile-edit-form" enctype="multipart/form-data" data-profile-account="<?= (int)($user['id'] ?? 0) ?>">
               <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
               <input type="hidden" name="action" value="profile">
+              <input type="hidden" name="profile_account" value="<?= $h((string)($profileForm['account'] ?? '')) ?>">
               <input type="hidden" name="profile_mark" value="<?= $h((string)($profileForm['mark'] ?? '')) ?>">
 
               <section class="stream-state-card account-card ledger-panel ledger-account-panel profile-edit-section">

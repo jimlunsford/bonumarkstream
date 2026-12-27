@@ -128,11 +128,12 @@ function bms_profile_form_marked_now(array $form, array $account, array $identit
  * its lists is text, blank when it came in another shape. At most eight
  * links, four rows of Featured work and four photos are read, as many as the
  * form has. 'file' says that a picture came with the form, which a page
- * can't show again, and 'mark' which Profile the form was opened with.
+ * can't show again, 'mark' which Profile the form was opened with, and
+ * 'account' whose it is.
  */
 function bms_profile_form_from_request(array $post, array $files): array
 {
-    $form = ['mark' => bms_request_text($post, 'profile_mark')];
+    $form = ['mark' => bms_request_text($post, 'profile_mark'), 'account' => bms_request_text($post, 'profile_account')];
     foreach (['display_name', 'bio', 'website', 'headline', 'location', 'about_markdown', 'now_text', 'interests'] as $name) {
         $form[$name] = bms_request_text($post, $name);
     }
@@ -388,6 +389,7 @@ function bms_profile_form_to_show(array $user, array $identity, ?array $form = n
             'photos' => bms_profile_safe_photos($identity['profile_photos'], $userId),
             'photo_removals' => [],
         ]), $user, $identity);
+        $form['account'] = bms_profile_form_account_token($userId);
     } else {
         // A photo marked for removal is no row any more: the form names it
         // again beside the rows.
@@ -462,7 +464,8 @@ function bms_profile_form_with_stored_photos(array $form): array
  * Answer the Edit Profile form when this request sent it, or null when it
  * sent another. A save that went through goes on to the page as it is now;
  * otherwise what is returned is the notice to show, its type, and the form
- * to show it with.
+ * to show it with. One that says it comes from another site is refused, as
+ * every form is.
  *
  * @return array{notice:string,type:string,form:?array}|null
  */
@@ -471,11 +474,13 @@ function bms_answer_profile_form(): ?array
     if (bms_request_text($_POST, 'action') !== 'profile') {
         return null;
     }
-    bms_verify_csrf();
-    if (!bms_is_logged_in()) {
-        return null;
-    }
     $form = bms_profile_form_from_request($_POST, $_FILES);
+    if (!bms_csrf_token_is_valid() || !bms_is_logged_in()) {
+        if (bms_request_is_cross_site()) {
+            bms_abort_request('Invalid request token.', 403);
+        }
+        return bms_profile_form_after_sign_in_ended($form);
+    }
     try {
         bms_save_current_user_profile($form, $_FILES);
     } catch (Throwable $e) {
@@ -491,5 +496,61 @@ function bms_answer_profile_form(): ?array
         }
         return ['notice' => $notice, 'type' => 'error', 'form' => $form];
     }
+    unset($_SESSION['bms_profile_kept']);
     bms_redirect(bms_url_path('account.php?section=profile'));
+}
+
+/**
+ * What an Edit Profile page says of the account it is for: its id, and a
+ * signature no one else can make (bms_form_token_key()), or '' without a
+ * usable security_salt.
+ */
+function bms_profile_form_account_token(int $userId): string
+{
+    $key = bms_form_token_key();
+    return $key !== '' && $userId > 0 ? $userId . '.' . bms_form_token_signature('edit-profile', $userId, $key) : '';
+}
+
+/** The account whose Edit Profile page $form came from, or 0 when the form doesn't say, as one from an earlier version. */
+function bms_profile_form_account(array $form): int
+{
+    $userId = (int)$form['account'];
+    $token = bms_profile_form_account_token($userId);
+    return $token !== '' && hash_equals($token, $form['account']) ? $userId : 0;
+}
+
+/**
+ * The answer to an Edit Profile form whose sign-in had ended. Nothing is
+ * saved, and what was typed goes only to the account that wrote it. Signed
+ * in as that account again, as by a remembered device, the page shows it,
+ * to be sent again. Signed out, the session keeps it, and Edit Profile shows
+ * it once that account has signed in (bms_profile_kept_form()).
+ */
+function bms_profile_form_after_sign_in_ended(array $form): array
+{
+    http_response_code(403);
+    $account = bms_profile_form_account($form);
+    $choose = bms_profile_form_sent_files($form) ? ' A picture has to be chosen again.' : '';
+    if (bms_is_logged_in()) {
+        if ($account === (int)(bms_current_user()['id'] ?? 0)) {
+            return ['notice' => 'Your sign-in had ended, so nothing was saved. You are signed in again, and what you typed is still here: press Save Profile again.' . $choose, 'type' => 'warning', 'form' => $form];
+        }
+        return ['notice' => 'Nothing was saved: this browser has been signed in again since that page was opened, or is signed in to another account. Your browser\'s Back button may still have what was typed.', 'type' => 'error', 'form' => null];
+    }
+    // As much as a Profile holds, and some more: a session is no place for a larger one.
+    if ($account > 0 && strlen(serialize($form)) <= 262144) {
+        bms_start_secure_session();
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            $_SESSION['bms_profile_kept'] = ['account' => $account, 'form' => $form];
+            return ['notice' => 'You are signed out, so your Profile was not saved. What you typed is kept: sign in again here, and Edit Profile shows it.' . $choose, 'type' => 'warning', 'form' => null];
+        }
+    }
+    return ['notice' => 'You are signed out, so your Profile was not saved. Your browser\'s Back button may still have what you typed. Sign in again before you save it.', 'type' => 'error', 'form' => null];
+}
+
+/** What the account $userId typed in Edit Profile before its sign-in ended, which this session keeps until it is saved, or null. */
+function bms_profile_kept_form(int $userId): ?array
+{
+    $kept = $_SESSION['bms_profile_kept'] ?? null;
+    return is_array($kept) && $userId > 0 && ($kept['account'] ?? null) === $userId && is_array($kept['form'] ?? null) ? $kept['form'] : null;
 }

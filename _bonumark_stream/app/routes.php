@@ -70,8 +70,8 @@ function bms_handle_account_route(): void
     $notice = '';
     $noticeType = 'info';
     $carried = $_SESSION['bms_account_notice'] ?? null;
-    // A page that fails says it itself (bms_public_route_answers()); a HEAD shows it to no one.
-    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'HEAD') {
+    // A page that fails says it itself (bms_public_route_answers()).
+    if (!bms_page_is_shown_to_no_one()) {
         unset($_SESSION['bms_account_notice']);
     }
     if (is_array($carried) && (string)($carried['message'] ?? '') !== '') {
@@ -134,6 +134,8 @@ function bms_handle_account_route(): void
     if ($profileAnswer !== null) {
         ['notice' => $notice, 'type' => $noticeType, 'form' => $profileForm] = $profileAnswer;
         $accountSection = 'profile';
+        // Signing in leads back to it.
+        $returnTo = bms_url_path('account.php?section=profile');
     } elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
             $action = bms_request_text($_POST, 'action');
@@ -265,6 +267,14 @@ function bms_handle_account_route(): void
     // Edit Profile shows the stored Profile, and the account page the counts
     // and the lists: each reads only what it shows.
     $editing = $user && $accountSection === 'profile';
+    $keptForm = $editing && $profileAnswer === null ? bms_profile_kept_form((int)$user['id']) : null;
+    $showKept = $keptForm !== null && bms_request_text($_GET, 'saved') !== '1';
+    if ($showKept) {
+        // Typed before the sign-in ended, and kept until it is saved.
+        $profileForm = $keptForm;
+        $notice = ltrim($notice . ' What you typed before your sign-in ended is back, and not saved yet. Check it, then press Save Profile.' . (bms_profile_form_sent_files($keptForm) ? ' A picture has to be chosen again.' : ''));
+        $noticeType = 'warning';
+    }
     $accountDashboard = $user && !$editing ? bms_account_dashboard_data($user) : [];
     $profileIdentity = bms_profile_identity_defaults();
     $profileUnreadable = false;
@@ -315,6 +325,7 @@ function bms_handle_account_route(): void
         'profile_featured_page_options' => $profileFeaturedOptions['page'] ?? [],
         'profile_cover_url' => $user ? bms_profile_image_url((string)($profileIdentity['cover_image_path'] ?? ''), 'cover') : '',
         'has_profile_cover' => $user ? bms_profile_image_stored((string)($profileIdentity['cover_image_path'] ?? ''), 'cover') : false,
+        'profile_saved_url' => $showKept ? bms_url_path('account.php?section=profile&saved=1') : '',
         'profile_edit_url' => $user ? bms_url_path('account.php?section=profile') : '',
         'profile_export_url' => $user ? bms_url_path('profile-export.php') : '',
         'profile_export_available' => $user ? class_exists('ZipArchive') : false,

@@ -14,6 +14,12 @@
  *   form's lists is read as text, also where PHP shows its warnings.
  * - A page opened before a newer save stops once: nothing is written, what
  *   was typed stays, and the page says what differs. A second press saves.
+ * - A sign-in that ended while the page was open. The form is never answered
+ *   with "Invalid request token.": signed in again, the page shows what was
+ *   typed; signed out, the session keeps it for the account that wrote it,
+ *   and Edit Profile shows it once that account signs in. No other account
+ *   sees it, and a form from another site is refused. (In Chrome, the page
+ *   itself keeps the form: sign-in-lifetime-text-runtime-test.php.)
  * - What pages show. "Joined" is on the site's clock. My stream posts and
  *   its counts leave Pages out, and Featured work goes on suggesting Pages
  *   past 250 newer posts.
@@ -290,6 +296,73 @@ bts_section('An Edit Profile page left open while the Profile changes', static f
     $before = array_filter(ep_open($site, $alice), static fn(string $name): bool => $name !== 'profile_mark' && !str_ends_with($name, '[mark]'), ARRAY_FILTER_USE_KEY);
     ep_save($site, $phone, array_replace(ep_open($site, $phone), ['headline' => 'Phone']));
     bts_check_same([ep_save($site, $alice, array_replace($before, ['headline' => 'Before the upgrade'])), $stored()[2]], ['', 'Before the upgrade'], 'A form without marks: the notice, and the stored headline');
+});
+
+bts_section('A sign-in that ended while Edit Profile was open', static function () use ($site, $pdo, $prefix, $ids): void {
+    $folder = bts_site($site)['root'] . '/sessions';
+    // The sign-in ends as a host's session cleanup ends it.
+    $end = static function (array $jar) use ($folder): void {
+        foreach ($jar as $value) {
+            preg_match('/^[A-Za-z0-9,-]+$/', $value) === 1 && @unlink($folder . '/sess_' . $value);
+        }
+    };
+    $login = static function (string $html): bool { return str_contains($html, 'name="action" value="login"'); };
+    $signIn = static function (array &$jar, array $page, string $username) use ($site): array {
+        $xpath = ep_xpath($page['body']);
+        $form = $xpath->query('//form[.//input[@name="action"][@value="login"]]')->item(0);
+        $value = static fn(string $name): string => (string)$xpath->query('.//input[@name="' . $name . '"]', $form)->item(0)?->getAttribute('value');
+        return bts_request($site, '/account.php', $jar, ['csrf_token' => $value('csrf_token'), 'action' => 'login', 'return_to' => $value('return_to'), 'username' => $username, 'password' => BTS_OWNER_PASSWORD]);
+    };
+    $stored = static fn(): string => (string)(bts_row($site, 'user_profiles', 'user_id = ?', [$ids['alice']], 'user_id')['headline'] ?? '');
+    bts_run($site, '$pdo->exec("DELETE FROM `{$prefix}throttle_hits`");');
+
+    // Signed out.
+    $jar = bts_login($site, 'alice');
+    ep_save($site, $jar, array_replace(ep_open($site, $jar), ['headline' => 'Before']));
+    $fields = ep_rows(array_replace(ep_open($site, $jar), ['headline' => 'Typed for an hour', 'about_markdown' => "One\r\nTwo"]), 'profile_links', [['label' => 'Added', 'url' => 'https://added.example/']]);
+    $end($jar);
+    $answer = ep_send($site, $jar, $fields, ['avatar' => ['p.png', 'image/png', ep_png(200, 200)]]);
+    bts_check_same([$answer['status'], $login($answer['body']), ep_notice($answer['body'])], [403, true, 'warning: You are signed out, so your Profile was not saved. What you typed is kept: sign in again here, and Edit Profile shows it. A picture has to be chosen again.'], 'Save Profile, signed out: the answer, whether it has the sign-in form, and its notice');
+    bts_check(!str_contains($answer['body'], 'Typed for an hour'), 'The sign-in page doesn\'t show what was typed');
+    $wrong = $jar;
+    $other = $signIn($wrong, $answer, 'mallory');
+    $page = bts_request($site, '/account.php?section=profile', $wrong);
+    bts_check($other['status'] === 302 && !str_contains($page['body'], 'Typed for an hour') && !str_contains($page['body'], 'kept'), 'Another account that signs in there doesn\'t see it');
+    $answer = ep_send($site, $jar, $fields);
+    $in = $signIn($jar, $answer, 'alice');
+    bts_check_same([$in['status'], $in['location']], [302, '/account.php?section=profile'], 'Signed in again as the account that wrote it: the answer');
+    $page = bts_request($site, '/account.php?section=profile', $jar);
+    $kept = ep_fields($page['body']) ?? [];
+    bts_check_same([$kept['headline'] ?? '', str_replace("\r\n", "\n", $kept['about_markdown'] ?? ''), $kept['profile_links[label][0]'] ?? '', ep_notice($page['body'])], ['Typed for an hour', "One\nTwo", 'Added', 'warning: What you typed before your sign-in ended is back, and not saved yet. Check it, then press Save Profile.'], 'Edit Profile then shows it');
+    bts_check((ep_fields(bts_request($site, '/account.php?section=profile', $jar)['body']) ?? [])['headline'] === 'Typed for an hour' && (ep_fields(bts_request($site, '/account.php?section=profile&saved=1', $jar)['body']) ?? [])['headline'] === 'Before', 'It is there again when the page is opened again, and the saved Profile is a link away');
+    bts_check_same([ep_save($site, $jar, $kept), $stored(), (ep_open($site, $jar))['headline']], ['', 'Typed for an hour', 'Typed for an hour'], 'Saved: the notice, what is stored, and Edit Profile after it');
+    bts_check(!str_contains(bts_request($site, '/account.php?section=profile', $jar)['body'], 'is back'), 'Once it is saved, nothing is kept');
+
+    // Signed in again by a remembered device.
+    $jar = bts_login($site, 'alice', BTS_OWNER_PASSWORD, ['remember' => true]);
+    $fields = array_replace(ep_open($site, $jar), ['headline' => 'Remembered']);
+    $end(array_diff_key($jar, ['bms_remember' => 1]));
+    $answer = ep_send($site, $jar, $fields);
+    bts_check_same([$answer['status'], ep_notice($answer['body']), (ep_fields($answer['body']) ?? [])['headline'] ?? ''], [403, 'warning: Your sign-in had ended, so nothing was saved. You are signed in again, and what you typed is still here: press Save Profile again.', 'Remembered'], 'With a remembered device: the answer, its notice and the headline in the form');
+    bts_check_same([ep_save($site, $jar, ep_fields($answer['body']) ?? []), $stored()], ['', 'Remembered'], 'Pressed again: the notice, and what is stored');
+
+    // Another account's page, and pages that don't say whose they are.
+    $mallory = bts_login($site, 'mallory');
+    $answer = ep_send($site, $mallory, $fields);
+    bts_check($answer['status'] === 403 && !str_contains($answer['body'], 'Remembered') && str_starts_with(ep_notice($answer['body']), 'error: Nothing was saved: this browser has been signed in again'), 'The page of another account, sent signed in: nothing of it is shown');
+    foreach (['no account' => '', 'an account it made up' => $ids['alice'] . '.' . str_repeat('0', 64), 'another account\'s number' => $ids['mallory'] . strstr($fields['profile_account'], '.')] as $what => $account) {
+        $guest = [];
+        $answer = ep_send($site, $guest, ['profile_account' => $account] + $fields);
+        bts_check($answer['status'] === 403 && str_starts_with(ep_notice($answer['body']), 'error: You are signed out, so your Profile was not saved. Your browser\'s Back button') && $guest === [], 'A page that names ' . $what . ', signed out: it says so, and no session keeps it');
+    }
+    $guest = [];
+    $answer = ep_send($site, $guest, array_replace($fields, ['about_markdown' => str_repeat('a', 300000)]));
+    bts_check($answer['status'] === 403 && $guest === [], 'Far more text than a Profile holds isn\'t kept');
+    foreach ([['Origin: https://other.example'], ['Sec-Fetch-Site: cross-site']] as $headers) {
+        $answer = ep_send($site, $mallory, $fields, [], $headers);
+        bts_check($answer['status'] === 403 && trim($answer['body']) === 'Invalid request token.', 'A form from another site is refused (' . $headers[0] . ')');
+    }
+    bts_check_same($stored(), 'Remembered', 'What is stored after all of these');
 });
 
 bts_section('What pages show', static function () use ($site, $pdo, $prefix, $ids, &$owner, &$mallory, &$guest): void {
