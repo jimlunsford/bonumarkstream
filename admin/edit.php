@@ -40,7 +40,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
 
     // A refused save comes back with everything that was typed.
-    $refuse = static fn(string $message, string $type = 'error'): never => bms_editor_refuse($editUrl, $page, $message, $type);
+    $refuse = static function (string $message, string $type = 'error') use ($editUrl, $page): never {
+        bms_editor_refuse($editUrl, $page, $message, $type);
+    };
     if (!bms_editor_form_is_current($page)) {
         bms_editor_refuse($editUrl, $page, '', 'warning', true);
     }

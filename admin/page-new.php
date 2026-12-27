@@ -24,7 +24,9 @@ $page = [
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
     // A refused save comes back with everything that was typed.
-    $refuse = static fn(string $message): never => bms_editor_refuse(bms_admin_url('page-new.php'), null, $message);
+    $refuse = static function (string $message): never {
+        bms_editor_refuse(bms_admin_url('page-new.php'), null, $message);
+    };
     $submitAction = (string)($_POST['page_submit_action'] ?? $_POST['stream_submit_action'] ?? 'draft');
     $requestedStatus = $submitAction === 'publish' && bms_current_user_can('manage_pages') ? 'published' : 'draft';
     $section = bms_page_status_section($requestedStatus);
