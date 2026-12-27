@@ -15,6 +15,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     bms_redirect($returnTo);
 }
 
+// PHP drops all of a request that is larger than it takes, the form token too.
+if (bms_composer_request_too_large()) {
+    bms_composer_response(false, $returnTo, 'The attached files are too large together. This site takes ' . bms_format_bytes(bms_composer_upload_limit(), 'tenths') . ' in one post. Nothing was posted. Remove one or more, or post them separately.', 413);
+}
+
 bms_verify_csrf();
 
 $hiddenSubmitAction = strtolower(trim((string)($_POST['stream_submit_action'] ?? 'publish')));
@@ -44,6 +49,11 @@ try {
         bms_composer_response(true, $previousResult, 'This submission was already saved.');
     }
     $requestStarted = true;
+    // A line break is one character, as the composer's box counts it. The
+    // browser sends it as two.
+    foreach (['stream_body', 'stream_description'] as $field) {
+        $_POST[$field] = str_replace(["\r\n", "\r"], "\n", bms_request_text($_POST, $field));
+    }
     $body = trim((string)($_POST['stream_body'] ?? ''));
     $bodyLength = bms_text_length($body);
     if ($bodyLength > 5000) {

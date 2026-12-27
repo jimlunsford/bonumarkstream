@@ -271,7 +271,8 @@
     });
   }
 
-  function submitComposer(form, button, readyLabel) {
+  // The composer's own line for what went wrong.
+  function composerNotice(form, text) {
     var notice = form.querySelector('[data-composer-error]');
     if (!notice) {
       notice = document.createElement('p');
@@ -280,7 +281,30 @@
       notice.className = 'stream-compose-notice is-error';
       form.appendChild(notice);
     }
-    notice.textContent = '';
+    notice.textContent = text;
+    return notice;
+  }
+
+  function fileSize(bytes) {
+    return Math.max(0.1, Math.round(bytes / 104857.6) / 10) + ' MB';
+  }
+
+  // What to say of files that together pass what the server takes in one
+  // request, limit bytes (0 for no limit), or ''. The other fields and the
+  // request's own lines need some of it too.
+  function filesTooLarge(files, limit) {
+    var total = files.reduce(function (sum, file) { return sum + (file.size || 0); }, 0);
+    if (!limit || total + 65536 <= limit) {
+      return '';
+    }
+    var names = files.map(function (file) { return file.name + ' (' + fileSize(file.size || 0) + ')'; }).join(', ');
+    return files.length > 1
+      ? 'These files are too large together: ' + names + '. This site takes ' + fileSize(limit) + ' in one post. Remove one or more, or post them separately.'
+      : names + ' is too large. This site takes ' + fileSize(limit) + ' in one post.';
+  }
+
+  function submitComposer(form, button, readyLabel) {
+    var notice = composerNotice(form, '');
     return sendComposer(form).then(function (answer) {
       if (answer.result !== null) {
         return answer;
@@ -427,6 +451,7 @@
 
       var selectedFiles = [];
       var previewObjectUrls = [];
+      var uploadLimit = input ? parseInt(input.getAttribute('data-stream-max-bytes') || '0', 10) || 0 : 0;
 
       function revokePreviewObjectUrls() {
         if (!window.URL || !window.URL.revokeObjectURL) {
@@ -595,6 +620,14 @@
           wrapper.appendChild(buildPreviewNode(file, index));
         });
         preview.appendChild(wrapper);
+        var tooLarge = filesTooLarge(selectedFiles, uploadLimit);
+        if (tooLarge) {
+          var note = document.createElement('p');
+          note.className = 'stream-compose-preview-message';
+          note.textContent = tooLarge;
+          preview.appendChild(note);
+          preview.classList.add('has-error');
+        }
         preview.hidden = false;
         preview.classList.add('is-visible');
       }
@@ -904,6 +937,16 @@
           var activeSubmit = event.submitter && event.submitter.getAttribute ? event.submitter : submit;
           if (!activeSubmit || !activeSubmit.getAttribute) {
             activeSubmit = submit;
+          }
+          // Enter in a field presses the main button.
+          if (activeSubmit && activeSubmit.hasAttribute('data-stream-enter-submit') && submit) {
+            activeSubmit = submit;
+          }
+          var tooLarge = filesTooLarge(selectedFiles, uploadLimit);
+          if (tooLarge) {
+            event.preventDefault();
+            composerNotice(form, tooLarge);
+            return;
           }
           var requestedAction = activeSubmit ? (activeSubmit.getAttribute('data-stream-action') || '') : '';
           if (activeSubmit && activeSubmit.hasAttribute('data-stream-primary-submit') && isScheduling) {

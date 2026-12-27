@@ -280,6 +280,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         'continue_busy_label' => 'Opening editor...',
         'attach_label' => 'Attach media',
         'max_files' => 4,
+        'max_bytes' => bms_composer_upload_limit(),
         'help_text' => 'Attach up to four photos, or one audio, video, or document file. Use Advanced only when you need manual URL or search controls.',
         'timezone_label' => bms_site_timezone_name(),
         'flashes' => $flashes,
