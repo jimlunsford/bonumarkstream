@@ -81,7 +81,7 @@ if ($root === false || !is_dir($root)) {
 }
 $root = rtrim($root, '/\\');
 
-if (!is_file($root . '/_bonumark_stream/config.php') || !is_file($root . '/_bonumark_stream/installed.lock')) {
+if (!is_file($root . '/_bonumark_stream/installed.lock')) {
     fwrite(STDERR, "Target is not an installed Bonumark Stream site: {$root}\n");
     fwrite(STDERR, "For the first upgrade from a release that does not yet contain this helper, extract the new release and pass --site-root=/path/to/live/site.\n");
     exit(1);

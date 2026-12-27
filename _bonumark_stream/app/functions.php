@@ -255,18 +255,28 @@ function bms_config(bool $reload = false): array
         } catch (BmsConfigUnreadable $e) {
             bms_log_sanitized_exception('config.php', $e, 'configuration can\'t be read');
             if (is_file(bms_installed_lock_path())) {
-                if (PHP_SAPI === 'cli') {
-                    set_exception_handler('bms_end_command_without_config');
-                }
-                throw $state['failure'] = $e;
+                bms_fail_without_config($e);
             }
         }
+    } elseif (is_file(bms_installed_lock_path())) {
+        $gone = new BmsConfigUnreadable('The file is not there', bms_config_path(), 0);
+        bms_log_sanitized_exception('config.php', $gone, 'configuration can\'t be read');
+        bms_fail_without_config($gone);
     }
     $timezone = $config['timezone'] ?? 'UTC';
     if (!is_string($timezone) || !@date_default_timezone_set($timezone)) {
         bms_log_config_note('PHP doesn\'t know the timezone', bms_config_path(), 0);
     }
     return $state['config'] = $config;
+}
+
+/** Every caller in this request gets $e: the site is installed, and its config.php can't be read. */
+function bms_fail_without_config(BmsConfigUnreadable $e): never
+{
+    if (PHP_SAPI === 'cli') {
+        set_exception_handler('bms_end_command_without_config');
+    }
+    throw bms_config_state()['failure'] = $e;
 }
 
 /**
