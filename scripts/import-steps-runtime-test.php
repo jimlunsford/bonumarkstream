@@ -412,7 +412,7 @@ bts_section('Previews from earlier versions', static function () use ($source, $
     bts_pdo()->prepare('INSERT INTO `' . $prefix . "import_previews` (token, user_id, format_version, state, filename, importer, item_count, details_json, created_at, updated_at) VALUES (?, (SELECT id FROM `" . $prefix . "users` WHERE username = 'owner'), 0, 'ready', 'old.json', 'Generic JSON', 1, '{}', UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute([$otherToken]);
     $previewId = (int)bts_pdo()->lastInsertId();
     bts_pdo()->prepare('INSERT INTO `' . $prefix . "import_preview_items` (preview_id, position, slug, label, item_json) VALUES (?, 1, 'old-item', 'Old item', '{\"title\":\"Old item\",\"slug\":\"old-item\",\"body\":\"Old.\",\"status\":\"published\"}')")->execute([$previewId]);
-    import_steps_session($site, $cookies, '$_SESSION["bms_import_preview"] = ["token" => $arguments["token"], "format" => 1];', ['token' => $otherToken]);
+    import_steps_session($site, $cookies, '$_SESSION["bms_import_preview"] = ["token" => $arguments["token"], "format" => 2];', ['token' => $otherToken]);
     $page = bts_request($site, '/admin/import.php', $cookies);
     $left = (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . $prefix . 'import_previews`')->fetchColumn() + (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . $prefix . 'import_preview_items`')->fetchColumn();
     bts_check(str_contains(import_steps_notices($page['body']), 'made by an earlier version') && !str_contains($page['body'], 'name="preview_token"') && $left === 0, 'A database preview of an older format is refused and removed');
