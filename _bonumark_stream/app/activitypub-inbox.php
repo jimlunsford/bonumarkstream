@@ -1091,6 +1091,11 @@ function bms_activitypub_follow_response_document(array $follower, string $decis
     ];
 }
 
+/**
+ * Queue the Accept or Reject that tells $follower, its row, of the owner's
+ * decision. It takes the place of the follower's own earlier answer and
+ * touches nobody else's.
+ */
 function bms_activitypub_queue_follow_response(array $follower, string $decision): ?int
 {
     $decision = $decision === 'accepted' ? 'accepted' : 'rejected';
@@ -1109,6 +1114,7 @@ function bms_activitypub_queue_follow_response(array $follower, string $decision
     }
     $activityUri = (string)$document['id'];
     $dedupeKey = hash('sha256', 'follower_response' . "\n" . $activityUri . "\n" . $inboxUrl);
+    $previousUri = (string)($follower['response_activity_uri'] ?? '');
     $stmt = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, status, attempt_count, available_at, last_attempt_at, delivered_at, http_status, last_error, created_at, updated_at) VALUES (:delivery_type, NULL, :activity_uri, :payload_json, :dedupe_key, :inbox_url, :actor_ids, :status, 0, UTC_TIMESTAMP(), NULL, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
     $stmt->execute([
         'delivery_type' => 'follower_response',
@@ -1120,14 +1126,17 @@ function bms_activitypub_queue_follow_response(array $follower, string $decision
         'status' => 'pending',
     ]);
     $inserted = $stmt->rowCount() > 0 ? (int)bms_db()->lastInsertId() : 0;
-    $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_followers') . ' SET response_activity_uri = :activity_uri, updated_at = UTC_TIMESTAMP() WHERE id = :id');
-    $update->execute(['activity_uri' => $activityUri, 'id' => (int)$follower['id']]);
-    // One response per follower waits to be sent: this one. A response the
-    // follower's earlier decision superseded is queued again when the owner
-    // returns to that decision.
-    $revive = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'pending', attempt_count = 0, available_at = UTC_TIMESTAMP(), http_status = NULL, last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE dedupe_key = :dedupe_key AND delivery_type = 'follower_response' AND status = 'superseded'");
+    if ($previousUri !== $activityUri) {
+        // The follower's earlier answer isn't sent any more.
+        bms_activitypub_supersede_responses_of($follower);
+        $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_followers') . ' SET response_activity_uri = :activity_uri, updated_at = UTC_TIMESTAMP() WHERE id = :id');
+        $update->execute(['activity_uri' => $activityUri, 'id' => (int)$follower['id']]);
+    }
+    // An answer that was superseded, or that another one followed, is sent
+    // again when the owner returns to it.
+    $settled = $previousUri !== $activityUri ? "'delivered', 'dead', 'cancelled', 'superseded'" : "'superseded'";
+    $revive = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'pending', attempt_count = 0, available_at = UTC_TIMESTAMP(), delivered_at = NULL, http_status = NULL, last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE dedupe_key = :dedupe_key AND status IN (" . $settled . ')');
     $revive->execute(['dedupe_key' => $dedupeKey]);
-    bms_activitypub_supersede_follower_responses();
     if ($inserted > 0) {
         return $inserted;
     }
@@ -1164,18 +1173,6 @@ function bms_activitypub_tell_follower(array $follower): ?int
         error_log('Bonumark Stream could not queue an answer to a follower: ' . $e->getMessage());
         return null;
     }
-}
-
-/**
- * Supersede every Accept or Reject still waiting to be sent that is no
- * longer its follower's current response: each follower keeps one queued
- * response, the newest. Returns how many were superseded.
- */
-function bms_activitypub_supersede_follower_responses(): int
-{
-    $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " d SET d.status = 'superseded', d.last_error = 'A newer response to the same follower replaced it.', d.updated_at = UTC_TIMESTAMP() WHERE d.delivery_type = 'follower_response' AND d.event_id IS NULL AND d.status IN ('pending', 'retry') AND NOT EXISTS (SELECT 1 FROM " . bms_table('activitypub_followers') . " f WHERE f.response_activity_uri = d.activity_uri)");
-    $stmt->execute();
-    return $stmt->rowCount();
 }
 
 /** How long inbox receipts are kept, in days. */
@@ -1961,7 +1958,6 @@ function bms_activitypub_run_response_deliveries(int $limit = 20, ?callable $tra
         error_log('Bonumark Stream ActivityPub signing identity unavailable: ' . $e->getMessage());
         return ['ok' => false, 'count' => 0, 'message' => 'ActivityPub follower responses are waiting for a usable signing key.'];
     }
-    bms_activitypub_supersede_follower_responses();
     $delivered = bms_activitypub_run_deliveries('follower_response', $limit, $run ?? new BmsActivityPubDeliveryRun(),
         static function (array $row) use ($transport, $resolver): array {
             $outdated = bms_activitypub_outdated_reason($row);

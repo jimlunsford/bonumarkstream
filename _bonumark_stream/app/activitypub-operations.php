@@ -16,6 +16,10 @@ function bms_activitypub_operational_delivery_rows(int $limit = 200, int $offset
     return $rows ? ($rows->fetchAll() ?: []) : [];
 }
 
+/**
+ * The deliveries that need a look, each with its issue_code. No two can be the
+ * same one: dedupe_key is unique.
+ */
 function bms_activitypub_queue_issues(int $limit = 200): array
 {
     $limit = max(1, min(500, $limit));
@@ -29,13 +33,6 @@ function bms_activitypub_queue_issues(int $limit = 200): array
           WHEN d.payload_json IS NULL OR JSON_VALID(d.payload_json) = 0 THEN 'invalid_payload'
           WHEN d.activity_uri IS NULL OR d.activity_uri = '' THEN 'missing_activity_identity'
           WHEN d.inbox_url NOT LIKE 'https://%' THEN 'unsafe_inbox_url'
-          WHEN EXISTS (
-            SELECT 1 FROM " . bms_table('activitypub_deliveries') . " d2
-            WHERE d2.id <> d.id AND d2.delivery_type = d.delivery_type AND d2.inbox_url = d.inbox_url
-              AND ((d.delivery_type = 'publication' AND d2.event_id = d.event_id)
-                OR (d.delivery_type <> 'publication' AND d2.activity_uri = d.activity_uri))
-              AND d2.status IN ('pending', 'retry', 'processing', 'dead')
-          ) THEN 'duplicate_identity_target'
           ELSE NULL
         END AS issue_code
       FROM " . bms_table('activitypub_deliveries') . " d
@@ -218,6 +215,25 @@ function bms_activitypub_reconcile_queue(): array
         }
     }
     return ['recovered' => $recovered, 'cancelled' => $cancelled, 'remaining_issues' => count(bms_activitypub_queue_issues(500))];
+}
+
+/** How long the record of a delivery that was sent, or that was not to be sent any more, is kept, in days. */
+function bms_activitypub_delivery_retention_days(): int
+{
+    return 30;
+}
+
+/**
+ * Remove the records of deliveries that were sent or superseded longer ago
+ * than the retention period, at most $limit in a run, the oldest first. One
+ * that failed or was cancelled stays, and so does one that waits. Returns how
+ * many were removed.
+ */
+function bms_activitypub_prune_deliveries(int $limit = 1000): int
+{
+    $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('activitypub_deliveries') . " WHERE status IN ('delivered', 'superseded') AND updated_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL " . bms_activitypub_delivery_retention_days() . ' DAY) ORDER BY id ASC LIMIT ' . max(1, min(10000, $limit)));
+    $stmt->execute();
+    return $stmt->rowCount();
 }
 
 function bms_activitypub_cleanup_remote_cache(int $limit = 200): array

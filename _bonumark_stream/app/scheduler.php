@@ -764,6 +764,19 @@ function bms_scheduled_task_handlers(): array
                 ]
             );
             bms_register_scheduled_task_handler(
+                'activitypub_delivery_records',
+                static function (array $context): array {
+                    $removed = bms_activitypub_prune_deliveries();
+                    return ['ok' => true, 'count' => $removed, 'message' => $removed > 0
+                        ? 'Removed ' . $removed . ' delivery record' . ($removed === 1 ? '' : 's') . ' settled more than ' . bms_activitypub_delivery_retention_days() . ' days ago.'
+                        : ''];
+                },
+                [
+                    'label' => 'ActivityPub delivery records',
+                    'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
+                ]
+            );
+            bms_register_scheduled_task_handler(
                 'activitypub_remote_actors',
                 static function (array $context): array {
                     $result = bms_activitypub_tidy_remote_actors();

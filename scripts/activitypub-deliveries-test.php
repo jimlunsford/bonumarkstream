@@ -17,6 +17,9 @@
  * - Admin's Retry All Failed sends what is still right to send;
  * - what the owner takes back arrives in order: an action that was never
  *   tried isn't sent, nor is its Undo; one that was is followed by its Undo;
+ * - the records of settled deliveries go after 30 days, what reads them goes
+ *   on working, and Admin's queue checks are quick with 10,000 of them;
+ * - an answer to a follower supersedes only that follower's own earlier one;
  * - while a run waits for a server, the next run does its other tasks, and a
  *   run starts no delivery after 25 seconds.
  *
@@ -293,6 +296,84 @@ bts_section('The owner\'s take-backs arrive in order', static function (): void 
     bms_activitypub_owner_undo_interaction((int)$boost['interaction']['id']);
     apd_run();
     bts_check(apd_sent() === ['Undo https://masto.example/inbox'], 'The Undo of a boost goes to the server that got the boost, and not to the one that never did');
+});
+
+bts_section('Delivery records are kept for 30 days', static function (): void {
+    apd_clear();
+    $ann = apd_follower('masto.example', 'ann');
+    apd_follower('other.example', 'bea');
+    $post = apd_publish('An old post.');
+    apd_run();
+    apd_sent();
+    apd_sql("INSERT INTO {p}activitypub_deliveries (delivery_type, activity_uri, payload_json, dedupe_key, inbox_url, status, available_at, last_error, created_at, updated_at) SELECT 'owner_activity', CONCAT('https://example.test/a/', s), '{}', SHA2(CONCAT(s, a), 256), 'https://masto.example/inbox', s, UTC_TIMESTAMP() - INTERVAL 90 DAY, 'x', UTC_TIMESTAMP() - INTERVAL 90 DAY, UTC_TIMESTAMP() - INTERVAL a DAY FROM (SELECT 'delivered' AS s UNION SELECT 'superseded' UNION SELECT 'dead' UNION SELECT 'cancelled' UNION SELECT 'retry') k, (SELECT 29 AS a UNION SELECT 31) d");
+    apd_sql("UPDATE {p}activitypub_deliveries SET updated_at = UTC_TIMESTAMP() - INTERVAL 31 DAY WHERE inbox_url = 'https://masto.example/inbox' AND delivery_type = 'publication'");
+    $handler = bms_scheduled_task_handlers()['activitypub_delivery_records']['handler'];
+    $result = $handler([]);
+    $left = array_column(apd_sql("SELECT status, COUNT(*) AS n FROM {p}activitypub_deliveries WHERE delivery_type = 'owner_activity' GROUP BY status"), 'n', 'status');
+    ksort($left);
+    bts_check($result['count'] === 3 && $left === ['cancelled' => 2, 'dead' => 2, 'delivered' => 1, 'retry' => 2, 'superseded' => 1], 'Those sent or superseded 31 days ago go, and those that failed, were cancelled or wait stay (' . bts_show([$result, $left]) . ')');
+    apd_sql("DELETE FROM {p}activitypub_deliveries WHERE delivery_type = 'owner_activity'");
+
+    $event = apd_sql('SELECT id FROM {p}activitypub_publication_events ORDER BY id DESC LIMIT 1')[0]['id'];
+    bms_activitypub_update_publication_event_status((int)$event);
+    bts_check((string)apd_sql('SELECT status FROM {p}activitypub_publication_events WHERE id = ?', [$event])[0]['status'] === 'completed' && count(bms_activitypub_publication_delivery_rows()) === 1, 'The post\'s record stays completed, and Admin lists what is left');
+    apd_withdraw($post);
+    apd_run();
+    $sent = apd_sent();
+    sort($sent);
+    bts_check($sent === ['Delete https://masto.example/inbox', 'Delete https://other.example/inbox'], 'A later withdrawal still reaches everyone (' . bts_show($sent) . ')');
+    $like = bms_activitypub_owner_interact('Like', apd_note($ann, 'masto.example', 'ann'), $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver']);
+    apd_run();
+    apd_sql('DELETE FROM {p}activitypub_deliveries');
+    apd_sent();
+    bms_activitypub_owner_undo_interaction((int)$like['interaction']['id']);
+    apd_run();
+    bts_check(apd_sent() === ['Undo https://masto.example/inbox'], 'So does the Undo of an old like');
+});
+
+bts_section('An answer to a follower supersedes only that follower\'s own', static function (): void {
+    apd_clear();
+    foreach (['ann', 'bea'] as $name) {
+        apd_follower('masto.example', $name, '', 'pending');
+    }
+    $id = static fn(string $name): int => (int)apd_sql('SELECT id FROM {p}activitypub_followers WHERE actor_uri = ?', ['https://masto.example/users/' . $name])[0]['id'];
+    // An answer of an earlier version that nobody's row names any more.
+    apd_sql("INSERT INTO {p}activitypub_deliveries (delivery_type, activity_uri, payload_json, dedupe_key, inbox_url, status, available_at, created_at, updated_at) VALUES ('follower_response', 'https://example.test/activitypub/activities/follow-response/9/accept/old', '{\"id\":\"https://example.test/activitypub/activities/follow-response/9/accept/old\",\"type\":\"Accept\"}', SHA2('old', 256), 'https://masto.example/users/old/inbox', 'pending', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+    bms_activitypub_moderate_follower($id('ann'), 'approve');
+    bms_activitypub_moderate_follower($id('bea'), 'approve');
+    bms_activitypub_moderate_follower($id('ann'), 'reject');
+    apd_run();
+    $sent = apd_sent();
+    sort($sent);
+    bts_check($sent === ['Accept https://masto.example/users/bea/inbox', 'Reject https://masto.example/users/ann/inbox'], 'Each gets the newest answer, and one that is nobody\'s any more isn\'t sent (' . bts_show($sent) . ')');
+    bms_activitypub_moderate_follower($id('ann'), 'approve');
+    bms_activitypub_moderate_follower($id('bea'), 'approve');
+    apd_run();
+    bts_check(apd_sent() === ['Accept https://masto.example/users/ann/inbox'], 'Approved again after a Reject, the follower is told so, and one approved twice is told once');
+
+    // 3,000 answers wait for servers that are away.
+    $digits = '(SELECT 0 AS n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9)';
+    apd_sql("INSERT INTO {p}activitypub_followers (remote_actor_id, actor_uri, follow_activity_uri, follow_receipt_id, state, response_activity_uri, followed_at, created_at, updated_at) SELECT 1, CONCAT('https://many.example/', k), CONCAT('https://many.example/f/', k), 1, 'accepted', CONCAT('https://example.test/r/', k), NOW(), NOW(), NOW() FROM (SELECT a.n + 10 * b.n + 100 * c.n + 1000 * d.n AS k FROM {$digits} a, {$digits} b, {$digits} c, {$digits} d) x WHERE k < 3000");
+    apd_sql("INSERT INTO {p}activitypub_deliveries (delivery_type, activity_uri, payload_json, dedupe_key, inbox_url, status, available_at, created_at, updated_at) SELECT 'follower_response', response_activity_uri, REPEAT('x', 1500), SHA2(response_activity_uri, 256), 'https://many.example/inbox', 'retry', NOW(), NOW(), NOW() FROM {p}activitypub_followers WHERE actor_uri LIKE 'https://many.example/%'");
+    $began = microtime(true);
+    bms_activitypub_moderate_follower($id('ann'), 'reject');
+    $seconds = microtime(true) - $began;
+    bts_check($seconds < 0.5 && count(apd_sql("SELECT id FROM {p}activitypub_deliveries WHERE status = 'retry'")) === 3000, 'With 3,000 others waiting, an answer takes ' . round($seconds, 2) . ' s and leaves them waiting');
+});
+
+bts_section('Admin\'s queue checks with 10,000 records', static function (): void {
+    apd_clear();
+    apd_follower('masto.example', 'ann');
+    apd_publish('Copied ten thousand times.');
+    apd_run();
+    $digits = '(SELECT 0 AS n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9)';
+    apd_sql("INSERT INTO {p}activitypub_deliveries (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, status, available_at, created_at, updated_at) SELECT s.delivery_type, s.event_id, s.publication_generation, s.object_uri, s.activity_uri, s.payload_json, SHA2(CONCAT('copy', k), 256), CONCAT('https://s', k, '.example/inbox'), s.recipient_actor_ids_json, IF(k % 3 = 0, 'dead', 'delivered'), NOW(), NOW(), NOW() FROM {p}activitypub_deliveries s, (SELECT a.n + 10 * b.n + 100 * c.n + 1000 * d.n AS k FROM {$digits} a, {$digits} b, {$digits} c, {$digits} d) x WHERE s.delivery_type = 'publication'");
+    $began = microtime(true);
+    $issues = bms_activitypub_queue_issues(500);
+    $seconds = microtime(true) - $began;
+    bts_check($issues === [] && $seconds < 1.0, 'None is a double, and that takes ' . round($seconds, 2) . ' s');
+    apd_sql("UPDATE {p}activitypub_deliveries SET inbox_url = 'http://plain.example/inbox' WHERE status = 'dead' ORDER BY id LIMIT 1");
+    bts_check(array_column(bms_activitypub_queue_issues(), 'issue_code') === ['unsafe_inbox_url'], 'What is wrong with one is still found');
 });
 
 bts_section('Deliveries hold nothing else up', static function (): void {
