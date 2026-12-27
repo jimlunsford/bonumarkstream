@@ -182,7 +182,7 @@ function bms_list_comments_for_slug(string $slug, bool $includeModeration = fals
         return [];
     }
     $where = $includeModeration ? 'c.status IN (\'approved\',\'pending\')' : 'c.status = \'approved\'';
-    $sql = 'SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path FROM ' . bms_table('comments') . ' c INNER JOIN ' . bms_table('users') . ' u ON u.id = c.user_id WHERE c.post_id = :post_id AND ' . $where . ' ORDER BY c.created_at ASC, c.id ASC';
+    $sql = 'SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path, u.status AS user_status FROM ' . bms_table('comments') . ' c INNER JOIN ' . bms_table('users') . ' u ON u.id = c.user_id WHERE c.post_id = :post_id AND ' . $where . ' ORDER BY c.created_at ASC, c.id ASC';
     $stmt = bms_db()->prepare($sql);
     $stmt->execute(['post_id' => (int)$post['id']]);
     return $stmt->fetchAll() ?: [];
@@ -379,7 +379,9 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
         $comments[] = [
             'author_name' => (string)($comment['display_name'] ?? 'Commenter'),
             'username' => (string)($comment['username'] ?? ''),
-            'profile_url' => bms_public_profile_url_for_user($comment),
+            // Only a Profile every visitor can open is linked, as on posts.
+            'profile_url' => (string)($comment['user_status'] ?? '') === 'active' && (string)($comment['profile_visibility'] ?? 'public') === 'public'
+                ? bms_public_profile_url_for_user(['id' => (int)($comment['user_id'] ?? 0)] + $comment) : '',
             'avatar_html' => bms_user_avatar_markup($comment, 'comment-avatar-image', 96, 96, false),
             'body' => (string)($comment['body'] ?? ''),
             'created_at' => (string)($comment['created_at'] ?? ''),

@@ -22,7 +22,11 @@ $slug = (string)($data['slug'] ?? '');
           <div class="comment-avatar"><?= (string)($comment['avatar_html'] ?? '') ?></div>
           <div class="comment-body">
             <div class="comment-meta">
-              <a href="<?= htmlspecialchars((string)($comment['profile_url'] ?? '#'), ENT_QUOTES, 'UTF-8') ?>"><bdi><?= htmlspecialchars((string)($comment['author_name'] ?? 'Commenter'), ENT_QUOTES, 'UTF-8') ?></bdi></a>
+              <?php if ((string)($comment['profile_url'] ?? '') !== ''): ?>
+                <a href="<?= htmlspecialchars((string)$comment['profile_url'], ENT_QUOTES, 'UTF-8') ?>"><bdi><?= htmlspecialchars((string)($comment['author_name'] ?? 'Commenter'), ENT_QUOTES, 'UTF-8') ?></bdi></a>
+              <?php else: ?>
+                <bdi class="comment-author"><?= htmlspecialchars((string)($comment['author_name'] ?? 'Commenter'), ENT_QUOTES, 'UTF-8') ?></bdi>
+              <?php endif; ?>
               <bdi class="comment-identity"><?= htmlspecialchars((string)($comment['identity'] ?? ''), ENT_QUOTES, 'UTF-8') ?></bdi>
               <time datetime="<?= htmlspecialchars((string)($comment['datetime'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string)($comment['date_label'] ?? ''), ENT_QUOTES, 'UTF-8') ?></time>
               <?php if ((string)($comment['source'] ?? 'local') === 'activitypub'): ?><span class="comment-source"><?= htmlspecialchars((string)($comment['source_label'] ?? 'Federated reply'), ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>

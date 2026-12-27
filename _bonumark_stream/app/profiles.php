@@ -170,11 +170,12 @@ function bms_profile_member_since_label(array $user): string
     if ($raw === '') {
         return '';
     }
-    $time = strtotime($raw);
-    if ($time === false) {
+    // Stored in UTC, and shown on the site's clock, as on the account page.
+    try {
+        return (new DateTimeImmutable($raw, bms_utc_timezone()))->setTimezone(bms_site_timezone())->format('M j, Y');
+    } catch (Throwable $e) {
         return '';
     }
-    return date('M j, Y', $time);
 }
 
 

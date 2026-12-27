@@ -8,7 +8,11 @@
  * - a comment made on the Stream Post is stored on the Stream Post, and not
  *   on the Page;
  * - the Stream Post's comments show it;
- * - the Stream Post shows its own author, not the Page's.
+ * - the Stream Post shows its own author, not the Page's;
+ * - a comment has up to 5,000 characters, whatever their script, with a line
+ *   break as one (Work 85B);
+ * - a comment links its writer's name only while a visitor can open the
+ *   Profile: not one that is private or of a deactivated account (Work 85B).
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -63,6 +67,38 @@ bts_section('A comment on the Stream Post is stored on the Stream Post', static 
     bts_check($shown['status'] === 200 && str_contains($shown['body'], 'A comment on the Stream Post.'), 'The Stream Post\'s comments show the comment');
     $post = bts_request($site, '/stream/shared-name/', $visitor);
     bts_check($post['status'] === 200 && (str_contains($post['body'], 'The Stream Post&#039;s text.') || str_contains($post['body'], 'The Stream Post\'s text.')), 'The Stream Post\'s address shows the Stream Post (HTTP ' . $post['status'] . ')');
+});
+
+bts_section('A comment of 5,000 characters', static function () use ($site): void {
+    $reader = bts_login($site, 'reader');
+    $post = static function (string $body) use ($site, &$reader): array {
+        bts_run($site, '$pdo->exec("DELETE FROM `{$prefix}throttle_hits`");');
+        $panel = bts_request($site, '/comments.php?slug=shared-name', $reader);
+        $answer = bts_request($site, '/comments.php', $reader, ['csrf_token' => bts_token($panel['body']), 'slug' => 'shared-name', 'body' => $body]);
+        return [$answer['status'], preg_match('/class="comment-notice">([^<]*)/', $answer['body'], $match) === 1 ? $match[1] : ''];
+    };
+    bts_check_same($post(str_repeat('щ', 5000)), [200, 'Comment posted.'], '5,000 Cyrillic letters: the answer');
+    bts_check_same($post(str_repeat('海', 4000) . str_repeat("\r\na", 500)), [200, 'Comment posted.'], '5,000 characters, 500 line breaks among them: the answer');
+    bts_check_same($post(str_repeat('щ', 5001)), [400, 'Comment is too long. Keep it under 5000 characters.'], '5,001 letters: the answer');
+    bts_check(mb_strlen((string)(bts_row($site, 'comments', 'body LIKE ?', ['щ%'])['body'] ?? '')) === 5000, 'The whole comment is stored');
+});
+
+bts_section('A name on a comment links to a Profile a visitor can open', static function () use ($site): void {
+    $reader = bts_login($site, 'reader');
+    $shown = static function (array $jar) use ($site): array {
+        $panel = bts_request($site, '/comments.php?slug=shared-name', $jar)['body'];
+        $item = preg_match('/<li class="comment-item">(?:(?!<\/li>).)*A comment on the Stream Post\..*?<\/li>/s', $panel, $match) === 1 ? $match[0] : '';
+        $links = bts_links($item);
+        return [(bool)preg_match('/<bdi[^>]*>Reader<\/bdi>/i', $item), $links === [] ? '' : $links[0]['href']];
+    };
+    $set = static fn(string $visibility, string $status): mixed => bts_run($site, '$pdo->prepare("UPDATE `{$prefix}users` SET display_name = \'Reader\', profile_visibility = ?, status = ? WHERE username = \'reader\'")->execute($arguments);', [$visibility, $status]);
+    foreach ([['public', 'active', '/profile/reader'], ['private', 'active', ''], ['public', 'inactive', '']] as [$visibility, $status, $link]) {
+        $set($visibility, $status);
+        bts_check_same($shown([]), [true, $link], 'A ' . $visibility . ' Profile of an account that is ' . $status . ': whether the comment shows the name, and its link');
+        $visitor = [];
+        bts_check_same(bts_request($site, '/profile/reader', $visitor)['status'], $link !== '' ? 200 : 404, 'What that Profile answers a visitor');
+    }
+    $set('public', 'active');
 });
 
 bts_section('The Stream Post shows its own author', static function () use ($site, $ids): void {

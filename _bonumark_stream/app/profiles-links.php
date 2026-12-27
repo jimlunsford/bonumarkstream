@@ -209,8 +209,9 @@ function bms_profile_featured_form_rows(array $identity, int $rowCount = 4): arr
 
 /**
  * The published posts and Pages the Profile form offers for Featured work,
- * each by its address, with the title its own page has. The form stores the
- * address alone: an item's title is what the member types.
+ * the newest $limit of each kind, each by its address, with the title its
+ * own page has. The form stores the address alone: an item's title is what
+ * the member types.
  */
 function bms_profile_featured_content_options(int $limit = 250): array
 {
@@ -221,16 +222,15 @@ function bms_profile_featured_content_options(int $limit = 250): array
     $limit = max(1, min(500, $limit));
     require_once __DIR__ . '/renderer.php';
     try {
-        $stmt = bms_db()->query("SELECT title, slug, post_type, published_at, created_at, scheduled_at, status, content_front_matter, LEFT(content_body, 4000) AS content_body FROM " . bms_table('posts') . " WHERE status = 'published' AND post_type IN ('stream', 'page') ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT " . $limit);
-        foreach (($stmt->fetchAll() ?: []) as $row) {
-            if (!is_array($row)) {
-                continue;
+        $stmt = bms_db()->prepare("SELECT title, slug, post_type, published_at, created_at, scheduled_at, status, content_front_matter, LEFT(content_body, 4000) AS content_body FROM " . bms_table('posts') . " WHERE status = 'published' AND post_type = ? ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT " . $limit);
+        foreach (array_keys($options) as $type) {
+            $stmt->execute([$type]);
+            foreach (($stmt->fetchAll() ?: []) as $row) {
+                $slug = bms_slugify((string)($row['slug'] ?? ''));
+                // The start of a post's text is all its title can come from.
+                $title = $type === 'page' ? trim((string)($row['title'] ?? '')) : bms_stream_public_title(bms_database_row_to_content_page($row));
+                $options[$type][] = ['slug' => $slug, 'title' => $title !== '' ? $title : 'Untitled Page'];
             }
-            $type = (string)($row['post_type'] ?? '') === 'page' ? 'page' : 'stream';
-            $slug = bms_slugify((string)($row['slug'] ?? ''));
-            // The start of a post's text is all its title can come from.
-            $title = $type === 'page' ? trim((string)($row['title'] ?? '')) : bms_stream_public_title(bms_database_row_to_content_page($row));
-            $options[$type][] = ['slug' => $slug, 'title' => $title !== '' ? $title : 'Untitled Page'];
         }
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_profile_featured_content_options', $e);

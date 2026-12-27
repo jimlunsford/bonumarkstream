@@ -7,6 +7,7 @@
 
 require_once __DIR__ . '/profiles.php';
 
+/** How many of the account's Stream Posts are published, drafts, and in all. Pages are not counted. */
 function bms_account_post_counts(int $userId): array
 {
     $counts = ['published' => 0, 'draft' => 0, 'total' => 0];
@@ -14,8 +15,8 @@ function bms_account_post_counts(int $userId): array
         return $counts;
     }
     try {
-        $stmt = bms_db()->prepare('SELECT status, COUNT(*) AS total FROM ' . bms_table('posts') . ' WHERE author_id = :author_id GROUP BY status');
-        $stmt->execute(['author_id' => $userId]);
+        $stmt = bms_db()->prepare('SELECT status, COUNT(*) AS total FROM ' . bms_table('posts') . ' WHERE author_id = :author_id AND post_type = :post_type GROUP BY status');
+        $stmt->execute(['author_id' => $userId, 'post_type' => 'stream']);
         foreach (($stmt->fetchAll() ?: []) as $row) {
             $status = (string)($row['status'] ?? '');
             $total = (int)($row['total'] ?? 0);
@@ -99,6 +100,7 @@ function bms_account_recent_comments(int $userId, int $limit = 10): array
     }
 }
 
+/** The account's latest published and draft Stream Posts, for My stream posts. Pages are not listed. */
 function bms_account_recent_stream_posts(int $userId, int $limit = 6): array
 {
     if ($userId < 1 || !bms_is_installed()) {
@@ -106,8 +108,8 @@ function bms_account_recent_stream_posts(int $userId, int $limit = 6): array
     }
     $limit = max(1, min(20, $limit));
     try {
-        $stmt = bms_db()->prepare('SELECT id, title, slug, status, post_type, description, created_at, updated_at, published_at FROM ' . bms_table('posts') . ' WHERE author_id = :author_id AND status IN (\'published\', \'draft\') ORDER BY updated_at DESC, created_at DESC LIMIT ' . $limit);
-        $stmt->execute(['author_id' => $userId]);
+        $stmt = bms_db()->prepare('SELECT id, title, slug, status, post_type, description, created_at, updated_at, published_at FROM ' . bms_table('posts') . ' WHERE author_id = :author_id AND post_type = :post_type AND status IN (\'published\', \'draft\') ORDER BY updated_at DESC, created_at DESC LIMIT ' . $limit);
+        $stmt->execute(['author_id' => $userId, 'post_type' => 'stream']);
         $items = [];
         foreach (($stmt->fetchAll() ?: []) as $row) {
             if (!is_array($row)) {
