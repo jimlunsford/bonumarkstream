@@ -1103,7 +1103,7 @@ function bms_activitypub_mark_owner_delivery_result(array $delivery, string $sta
     }
 }
 
-function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null, ?callable $fetcher = null, ?BmsActivityPubDeliveryRun $run = null): array
+function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null, ?callable $fetcher = null, ?BmsActivityPubDeliveryRun $run = null, float $seconds = BmsActivityPubDeliveryRun::SECONDS): array
 {
     $retirement = bms_activitypub_actor_retirement();
     $retiredDelivery = is_array($retirement);
@@ -1124,7 +1124,7 @@ function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transp
             }
             return bms_activitypub_deliver_owner_row($row, $key, $transport, $resolver);
         },
-        static fn(array $row) => bms_activitypub_mark_owner_delivery_result($row, ''), $fetcher, $resolver);
+        static fn(array $row) => bms_activitypub_mark_owner_delivery_result($row, ''), $fetcher, $resolver, $seconds);
     if ($retiredDelivery && is_array($retirement)) {
         $pending = bms_db()->prepare("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'actor_delete' AND activity_uri = :activity_uri AND status IN ('pending', 'retry', 'processing')");
         $pending->execute(['activity_uri' => (string)$retirement['delete_activity_uri']]);

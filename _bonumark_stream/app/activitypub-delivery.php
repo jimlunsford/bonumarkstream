@@ -1169,16 +1169,17 @@ function bms_activitypub_store_failed_try(array $delivery, int $status, string $
  * store what came of each. $deliver sends one and returns the answer, or
  * ['superseded' => reason] when it was not to be sent any more; $settled is
  * told of each once its outcome is stored. A server that doesn't answer is
- * not asked again in this run. Returns how many were taken.
+ * not asked again in this run, and no delivery starts once the run is
+ * $seconds old. Returns how many were taken.
  */
-function bms_activitypub_run_deliveries(string $type, int $limit, BmsActivityPubDeliveryRun $run, callable $deliver, callable $settled, ?callable $fetcher = null, ?callable $resolver = null): int
+function bms_activitypub_run_deliveries(string $type, int $limit, BmsActivityPubDeliveryRun $run, callable $deliver, callable $settled, ?callable $fetcher = null, ?callable $resolver = null, float $seconds = BmsActivityPubDeliveryRun::SECONDS): int
 {
     $table = bms_table('activitypub_deliveries');
     $stale = bms_db()->prepare('UPDATE ' . $table . " SET status = 'retry', available_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE delivery_type = :delivery_type AND status = 'processing' AND last_attempt_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)");
     $stale->execute(['delivery_type' => $type]);
     $delivered = 0;
     $taken = [];
-    for ($number = 0; $number < max(1, min(100, $limit)); $number++) {
+    for ($number = 0; $number < max(1, min(100, $limit)) && $run->hasTime($seconds); $number++) {
         $row = bms_activitypub_claim_next_delivery($type, $run, $taken);
         if ($row === null) {
             break;

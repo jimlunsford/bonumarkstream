@@ -1828,7 +1828,7 @@ function bms_activitypub_deliver_response_row(array $delivery, ?callable $transp
     ], $transport, $resolver);
 }
 
-function bms_activitypub_run_response_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null, ?callable $fetcher = null, ?BmsActivityPubDeliveryRun $run = null): array
+function bms_activitypub_run_response_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null, ?callable $fetcher = null, ?BmsActivityPubDeliveryRun $run = null, float $seconds = BmsActivityPubDeliveryRun::SECONDS): array
 {
     if (!bms_activitypub_runs_deliveries()) {
         return ['ok' => true, 'count' => 0, 'message' => 'ActivityPub response delivery is paused or suspended.'];
@@ -1851,7 +1851,7 @@ function bms_activitypub_run_response_deliveries(int $limit = 20, ?callable $tra
             }
             return bms_activitypub_deliver_response_row($row, $transport, $resolver);
         },
-        static fn(array $row) => null, $fetcher, $resolver);
+        static fn(array $row) => null, $fetcher, $resolver, $seconds);
     bms_db()->exec('DELETE FROM ' . bms_table('activitypub_signature_replays') . ' WHERE expires_at < UTC_TIMESTAMP()');
     return ['ok' => true, 'count' => $delivered, 'message' => $delivered > 0 ? 'Delivered ' . $delivered . ' follower response' . ($delivered === 1 ? '' : 's') . '.' : 'No follower responses were delivered.'];
 }

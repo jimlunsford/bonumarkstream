@@ -14,7 +14,9 @@
  * - a shared inbox on another host than the follower's own inbox isn't used;
  * - a delivery is tried for nearly three days, HTTP 401 five more times, and
  *   a server that doesn't answer is asked once in a run;
- * - Admin's Retry All Failed sends what is still right to send.
+ * - Admin's Retry All Failed sends what is still right to send;
+ * - while a run waits for a server, the next run does its other tasks, and a
+ *   run starts no delivery after 25 seconds.
  *
  * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
  * BMS_DB_DANGER_RESET=1. Only random bms_apdeliver_ci_* tables are created
@@ -352,6 +354,30 @@ bts_section('Retry All Failed sends what is still right to send', static functio
     bts_check($sent === ['Create', 'Delete', 'Follow', 'Like'], 'Sent are the post that is there, the withdrawal, the follow and the like that stands (' . bts_show($sent) . ')');
     $old = apd_sql("SELECT last_error FROM {p}activitypub_deliveries WHERE status = 'superseded' ORDER BY id");
     bts_check(array_column($old, 'last_error') === ['Not sent: the post is no longer published.', 'Not sent: it was taken back or answered already.'], 'The post that was withdrawn and the like that was taken back are not, and say why (' . bts_show($old) . ')');
+});
+
+bts_section('Deliveries hold nothing else up', static function (): void {
+    apd_clear();
+    apd_follower('masto.example', 'ann');
+    apd_publish('Waits for its turn.');
+    // Another run is waiting for a server: it holds the deliveries' lock.
+    $lock = bms_scheduled_open_lock(bms_scheduled_deliveries_lock_path());
+    bts_expect(is_resource($lock) && flock($lock, LOCK_EX | LOCK_NB), 'The test holds the deliveries\' lock');
+    $page = bms_parse_markdown_string(bms_build_markdown_document(['title' => 'due', 'slug' => 'due', 'status' => 'scheduled', 'content_type' => 'stream', 'date' => gmdate('Y-m-d'), 'description' => '', 'category' => 'Stream', 'tags' => [], 'stream_created_at' => gmdate('Y-m-d H:i:s')], 'A post that is due.'));
+    $id = bms_schedule_post_page($page, 'scheduled', 'due.md', 1, apd_time(3600));
+    apd_sql('UPDATE {p}posts SET scheduled_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id = ?', [$id]);
+    $run = bms_run_due_tasks('server_cron', true);
+    bts_check($run['ok'] && (string)apd_sql('SELECT status FROM {p}posts WHERE id = ?', [$id])[0]['status'] === 'published', 'A post that is due goes out meanwhile (' . $run['message'] . ')');
+    bts_check(str_contains($run['message'], 'The ActivityPub deliveries of another run are still under way.') && array_unique(apd_deliveries()) === ['Create https://masto.example/inbox pending'], 'It sends nothing itself, and says why');
+    flock($lock, LOCK_UN);
+    fclose($lock);
+
+    $old = new BmsActivityPubDeliveryRun();
+    (function (): void { $this->began -= 25; })->call($old);
+    apd_run($old);
+    bts_check(apd_sent() === [] && count(apd_sql('SELECT id FROM {p}activitypub_deliveries WHERE attempt_count = 0')) === 2, 'A run that is 25 seconds old starts no delivery, and counts no try');
+    apd_run();
+    bts_check(count(apd_sent()) === 2, 'The next one sends them');
 });
 
 bts_finish('ActivityPub deliveries test');
