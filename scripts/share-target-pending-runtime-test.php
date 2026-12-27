@@ -36,8 +36,15 @@
  * - that a signed-in owner's share reaches the composer as before, with no
  *   record kept, and that no share is published or saved as a post;
  * - that a share waits while the composer holds a text that was not posted,
- *   an empty one included, and comes once that text is posted, or in a
- *   composer that does not hold it; and that a reply's composer takes none;
+ *   and comes once that text is posted, however long that takes once the
+ *   composer has said so, or in a composer that does not hold it; that a
+ *   blank one gives way to the share; and that a reply's composer takes none;
+ * - that several shares wait their turn, at most 20 of them, none dropped,
+ *   one a session of an earlier version holds included;
+ * - that two texts that were not posted are both kept, and that another text
+ *   under a key that has saved is not called saved;
+ * - that a page no one sees, as Load More, a form's new token and a HEAD
+ *   ask for, takes neither a notice nor a share;
  * - that the composer asked for its form token (renew=1) takes neither a
  *   waiting share nor a notice, and gives a token and a request key that a
  *   Post accepts, while a composer a page loads takes and shows both, and
@@ -727,6 +734,39 @@ bts_section('A signed-in owner\'s share', static function () use ($context, $pos
     $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
     bts_check($filled['body'] === "Field notes\n\nLow tide at dawn.\n\nhttps://example.com/tide" && $filled['ready'] && !$filled['any_notice'], 'The composer holds what was shared, with no notice of a share sent while signed out');
     bts_check($posts() === $postsBefore, 'No share was published or saved as a post');
+});
+
+bts_section('A page no one sees takes nothing', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $owner = bts_login($site);
+    bts_request($site, '/admin/quick-post.php', $owner, ['stream_submit_action' => 'publish', 'stream_body' => 'Kowalski for the editor'] + bts_form_fields(bts_request($site, '/', $owner)['body'], 'name="stream_body"'));
+    $post = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_request($site, '/', $owner);
+    /** Leave $key with $value in the signed-in session, then ask for $path as $options say; whether the next pages still show it. */
+    $asks = static function (string $key, array $value, string $shows, string $next, string $path, array $options) use ($site, &$owner): bool {
+        share_session_edit($site, $owner, static fn(string $data): string => preg_replace('/' . $key . '\|a:\d+:\{.*?\}\}/s', '', $data) . $key . '|' . serialize($value));
+        bts_request($site, $path, $owner, null, $options);
+        return str_contains(bts_request($site, $next, $owner)['body'], $shows);
+    };
+    $script = ['headers' => ['X-Requested-With: XMLHttpRequest']];
+    $head = ['method' => 'HEAD'];
+    $flash = [['message' => 'A code shown once.', 'type' => 'info']];
+    foreach ([
+        'Load More on the Stream' => ['/stream/?page=2', $script],
+        'Load More in search' => ['/search/?q=Kowalski&page=2', $script],
+        'a form\'s new token, from Quick edit\'s Admin screen' => ['/admin/quick-edit.php?id=' . $post, $script],
+        'a form\'s new token, from the full editor' => ['/admin/edit.php?id=' . $post, $script],
+        'a HEAD of an Admin screen' => ['/admin/index.php', $head],
+        'a HEAD of the composer' => ['/admin/stream-composer.php', $head],
+    ] as $what => [$path, $options]) {
+        bts_check($asks('flash', $flash, 'A code shown once.', '/admin/index.php', $path, $options), 'A notice waits past ' . $what);
+    }
+    bts_check($asks('bms_account_notice', ['message' => 'Your form was taken.', 'type' => 'info'], 'Your form was taken.', '/account/', '/account/', $head), 'The account page\'s notice waits past a HEAD of it');
+    $share($owner, ['title' => '', 'text' => 'Kowalski waiting for a page', 'url' => '']);
+    bts_request($site, '/admin/stream-composer.php', $owner, null, $head);
+    bts_check_same($composer(bts_request($site, '/', $owner)['body'])['body'], 'Kowalski waiting for a page', 'A share waits past a HEAD of the composer');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 
 bts_section('A share no website started', static function () use ($context, $postsBefore): void {

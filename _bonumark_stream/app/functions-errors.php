@@ -412,7 +412,7 @@ function bms_finish_public_route(): bool
     if ($failure === null && !$stopped) {
         // A HEAD shows no page, so what this one took, shared text and
         // notices, waits for a page that is shown.
-        if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD') {
+        if (bms_page_is_shown_to_no_one()) {
             bms_put_back_notices();
         }
         while (ob_get_level() > $route['level'] && @ob_end_flush()) {

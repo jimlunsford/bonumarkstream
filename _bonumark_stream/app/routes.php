@@ -70,7 +70,10 @@ function bms_handle_account_route(): void
     $notice = '';
     $noticeType = 'info';
     $carried = $_SESSION['bms_account_notice'] ?? null;
-    unset($_SESSION['bms_account_notice']);
+    // A page that fails says it itself (bms_public_route_answers()); a HEAD shows it to no one.
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'HEAD') {
+        unset($_SESSION['bms_account_notice']);
+    }
     if (is_array($carried) && (string)($carried['message'] ?? '') !== '') {
         // What became of a form, said on the page the form led to.
         $notice = (string)$carried['message'];

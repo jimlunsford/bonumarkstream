@@ -34,6 +34,12 @@ function bms_get_flash(): array
     return $messages;
 }
 
+/** Whether no one sees this page: a HEAD, or one that a script of the site's asks for to read a part of it, as Load More and a form's new token do. */
+function bms_page_is_shown_to_no_one(): bool
+{
+    return strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD' || strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
+}
+
 /** Keep for the next page what a page took and doesn't show, as when a failure's answer takes its place. */
 function bms_put_back_notices(): void
 {

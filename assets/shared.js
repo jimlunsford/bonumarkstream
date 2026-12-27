@@ -168,7 +168,7 @@
     if (!window.fetch || !window.DOMParser) {
       return Promise.resolve(null);
     }
-    return window.fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then(function (response) {
+    return window.fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
       if (isSignInPage(response)) {
         return '';
       }

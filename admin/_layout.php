@@ -237,6 +237,9 @@ function bms_admin_header(string $title, array $actions = [], string $navigation
         }
         echo '</nav>';
     }
+    if (bms_page_is_shown_to_no_one()) {
+        bms_put_back_notices();
+    }
     ob_end_flush();
 }
 
