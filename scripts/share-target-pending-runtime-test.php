@@ -437,11 +437,37 @@ bts_section('A share waits while the composer holds a text that was not posted',
     $next = $open();
     bts_check($next['body'] === 'Kowalski third share' && $next['ready'] && !$next['waits'], 'Then the composer has the share (' . bts_show($next['body']) . ')');
 
-    // An empty text that was not posted keeps its place too.
+    // A refused Post whose text is blank is no text to post: the share fills the composer.
     bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($next['html'], 'name="stream_body"'));
     $send('Kowalski fourth share');
     $empty = $open();
-    bts_check($empty['body'] === '' && !$empty['ready'] && $empty['waits'], 'An empty text that was not posted keeps its place too (' . bts_show($empty['body']) . ')');
+    bts_check($empty['body'] === 'Kowalski fourth share' && $empty['ready'] && !$empty['waits'], 'After a refused Post without text, the composer has the share (' . bts_show($empty['body']) . ')');
+
+    // Promised to come next, a share waits for it past its 15 minutes.
+    $owner = bts_login($site);
+    $send('Kowalski promised one');
+    $fail($open()['html'], 'Kowalski promised one, edited');
+    $send('Kowalski promised two');
+    bts_check($open()['waits'], 'The composer says the second share comes next');
+    share_age($site, $owner, 1200);
+    $post($open()['html']);
+    $next = $open();
+    bts_check($next['body'] === 'Kowalski promised two', 'Posted twenty minutes later, the share it promised is there (' . bts_show($next['body']) . ')');
+    // One no one was told about waits its 15 minutes and no longer.
+    $send('Kowalski unannounced');
+    share_age($site, $owner, 1200);
+    bts_check($open()['body'] === '', 'A share no one was told about is gone after 15 minutes');
+    // Nor is one that only a page no one sees said would come next.
+    $owner = bts_login($site);
+    $send('Kowalski unseen one');
+    $fail($open()['html'], 'Kowalski unseen one, edited');
+    $send('Kowalski unseen two');
+    bts_request($site, '/', $owner, null, ['method' => 'HEAD']);
+    share_age($site, $owner, 1200);
+    bts_check(!$open()['waits'], 'A HEAD promises nothing: the share that waited past its time is gone');
+    $post($open()['html']);
+    $owner = bts_login($site);
+
     // A text kept from a form the session no longer knows is cleared once
     // it is posted, and the share comes then.
     $owner = bts_login($site);

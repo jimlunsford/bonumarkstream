@@ -43,6 +43,15 @@ function bms_put_back_notices(): void
         }
     }
     $GLOBALS['bms_taken_notices'] = [];
+    // No one was told that a share comes next (bms_share_target_promise_pending()).
+    $request = $GLOBALS['bms_share_promise'] ?? null;
+    if ($request !== null && session_status() === PHP_SESSION_ACTIVE && is_array($_SESSION['bms_share_target_pending'] ?? null)) {
+        foreach ($_SESSION['bms_share_target_pending'] as $index => $share) {
+            if (is_array($share) && ($share['promised'] ?? null) === $request) {
+                unset($_SESSION['bms_share_target_pending'][$index]['promised']);
+            }
+        }
+    }
 }
 
 /**

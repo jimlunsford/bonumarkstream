@@ -662,7 +662,8 @@ function bms_share_target_pending_limit(): int
 
 /**
  * The shares waiting in the session, the oldest first, without those that
- * waited past their time. A session from an earlier version
+ * waited past their time. One the composer said comes next keeps waiting
+ * (bms_share_target_promise_pending()). A session from an earlier version
  * holds one share, not a list.
  *
  * @return list<array<string,mixed>>
@@ -672,12 +673,27 @@ function bms_share_target_pending_shares(): array
     $shares = $_SESSION['bms_share_target_pending'] ?? [];
     $shares = is_array($shares) ? (isset($shares['created_at']) ? [$shares] : array_values(array_filter($shares, 'is_array'))) : [];
     $oldest = time() - bms_share_target_wait_seconds();
-    $shares = array_values(array_filter($shares, static fn(array $share): bool => (int)($share['created_at'] ?? 0) >= $oldest));
+    $shares = array_values(array_filter($shares, static fn(array $share): bool => isset($share['promised']) || (int)($share['created_at'] ?? 0) >= $oldest));
     unset($_SESSION['bms_share_target_pending']);
     if ($shares !== []) {
         $_SESSION['bms_share_target_pending'] = $shares;
     }
     return $shares;
+}
+
+/**
+ * The composer said that what was shared comes next: the waiting shares wait
+ * for it, however long the text before them takes. Each is marked with this
+ * request, so that a page no one sees takes the promise back
+ * (bms_put_back_notices()).
+ */
+function bms_share_target_promise_pending(): void
+{
+    $request = $GLOBALS['bms_share_promise'] ??= bin2hex(random_bytes(8));
+    $shares = array_map(static fn(array $share): array => $share + ['promised' => $request], bms_share_target_pending_shares());
+    if ($shares !== []) {
+        $_SESSION['bms_share_target_pending'] = $shares;
+    }
 }
 
 /** Whether the share the composer gets next was sent while signed out. */

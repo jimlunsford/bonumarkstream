@@ -199,8 +199,9 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     $sharedSignedOut = false;
     if ($replyUri !== '') {
         // Nothing is shared into a reply.
-    } elseif (isset($recovery['stream_body'])) {
+    } elseif (trim((string)($recovery['stream_body'] ?? '')) !== '') {
         if (bms_share_target_pending_shares() !== []) {
+            bms_share_target_promise_pending();
             // A save that could not be confirmed can't be sent again from here.
             $unconfirmed = ($_SESSION['bms_composer_requests'][(string)($recovery['composer_request_key'] ?? '')]['state'] ?? '') === 'working';
             $flashes[] = [
@@ -217,6 +218,9 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         if (!bms_share_target_payload_is_empty($sharedPayload)) {
             $prefillBody = bms_share_target_body_from_payload($sharedPayload);
             $more = count(bms_share_target_pending_shares());
+            if ($more > 0) {
+                bms_share_target_promise_pending();
+            }
             $flashes[] = [
                 'type' => 'success',
                 'message' => 'Shared content is ready. Edit it, then hit Post.' . ($more > 0 ? ' ' . ($more === 1 ? 'Another share is' : $more . ' more shares are') . ' waiting, and ' . ($more === 1 ? 'comes' : 'come') . ' next.' : ''),
@@ -255,7 +259,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         // form token after the browser has been signed in again.
         'composer_endpoint' => bms_admin_url('stream-composer.php'),
         'placeholder' => 'What is happening?',
-        'body_value' => $recovery['stream_body'] ?? $prefillBody,
+        'body_value' => trim((string)($recovery['stream_body'] ?? '')) !== '' ? $recovery['stream_body'] : $prefillBody,
         'shared_notice' => $sharedNotice,
         'request_key' => $requestKey,
         'recovery' => $recovery,
