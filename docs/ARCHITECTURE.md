@@ -231,7 +231,9 @@ Stage 6.5 presents that existing owner-participation state through a private `/f
 
 ## Upgrade boundary
 
-The upgrader treats configuration, the database, media/uploads, backups, data, and custom themes as protected owner data. Package-managed application files and the bundled theme can be replaced by a validated release package.
+The upgrader treats configuration, the database, media/uploads, backups, data, and custom themes as protected owner data. Package-managed application files and the bundled theme can be replaced by a validated release package. What belongs to a release is decided in `_bonumark_stream/app/release-files.php`: the files its manifest lists, and those earlier releases shipped (`bms_release_retired_files()`, to which a release that drops a file adds its path). Any other file in the software's folders is the owner's, and so are the lines above and below Bonumark's rules in the main `.htaccess`, which `server-rules.php` finds by comparing the file with the copies releases shipped.
+
+An upgrade (`upgrader.php`) holds the migration lock from before its first change. It unpacks and checks the package, backs up the software, and copies each changed file beside the one it replaces; then it renames them all into place, the two `VERSION` files last, and runs the migrations. Its marker, `_bonumark_stream/data/upgrade-recovery.json`, holds the package's SHA-256 and the step, so the same package can go on after a stop at any point. While files are being put in place, the first lines of `functions.php`, which every entry point loads before any other application file, answer 503; Admin → Upgrade loads `upgrade-under-way.php` first instead, which waits, or puts the rest of a stopped upgrade's files in place. The upgrader, and the files it loads, can run beside the functions of a site as old as v0.6.0, so they call only functions such a site has.
 
 Supported upgrades begin at v0.5.0. A v0.4.x site upgrades with the manual deployment, which installs every file. Earlier v0.1.x, v0.2.x, and v0.3.x development builds require a fresh install.
 
