@@ -1773,11 +1773,17 @@
       }).map(mdQuoteText).join('\n');
     }
     if (tag === 'figure') {
-      const media = node.querySelector('img, audio, video, a');
+      // A figure around a table, a quote, or a list is what it holds; one
+      // around media is its first picture, player, or link to one.
+      const body = node.cloneNode(true);
+      body.querySelectorAll('figcaption').forEach(function (caption) {
+        if (caption.closest('figure') === body) { caption.remove(); }
+      });
+      const media = body.querySelector('p, ul, ol, table, pre, blockquote, figure, h1, h2, h3, h4, h5, h6') ? null : body.querySelector('img, audio, video');
       const caption = node.querySelector('figcaption');
-      const mediaValue = media ? mdInline(media, true) : mdChildrenMarkdown(node);
-      const captionValue = caption ? mdInlineLine(Array.from(caption.childNodes)) : '';
-      return captionValue ? mediaValue + '\n\n*' + captionValue + '*' : mediaValue;
+      const held = media ? mdInline(media.closest('a') || media, true) : mdChildrenMarkdown(body);
+      const captionValue = caption ? mdInlineLine(Array.from(caption.childNodes)).replace(/\*/g, '') : '';
+      return [held, captionValue ? '*' + captionValue + '*' : ''].filter(Boolean).join('\n\n');
     }
     return mdChildrenMarkdown(node);
   }
