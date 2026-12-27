@@ -159,6 +159,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $headerActions = [bms_editor_screen_controls_action()];
+// The editor goes out whole or not at all: half of it, saved, would drop what the other half held.
+ob_start();
 bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
 ?>
 <section class="editor-panel editor-composer-panel">

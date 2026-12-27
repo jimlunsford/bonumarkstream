@@ -241,11 +241,16 @@ function bms_answer_public_route(string $kind, callable $route): void
         // Given back for the notice, when the page used up PHP's memory.
         'room' => str_repeat("\0", 262144),
     ];
-    ob_start();
     register_shutdown_function('bms_finish_public_route');
     try {
-        // This runs config.php, where an error can stop PHP as well.
-        $installed = bms_is_installed();
+        // This runs config.php, where an error can stop PHP as well. A buffer
+        // it opens, such as one that compresses the page, is under the route's own.
+        try {
+            $installed = bms_is_installed();
+        } finally {
+            $GLOBALS['bms_public_route']['level'] = $level = ob_get_level();
+            ob_start();
+        }
         if ($installed) {
             bms_check_public_route_database($kind);
         }
@@ -412,7 +417,7 @@ function bms_finish_public_route(): bool
     if ($failure === null && !$stopped) {
         // A HEAD shows no page, so what this one took, shared text and
         // notices, waits for a page that is shown.
-        if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD') {
+        if (bms_page_is_shown_to_no_one()) {
             bms_put_back_notices();
         }
         while (ob_get_level() > $route['level'] && @ob_end_flush()) {

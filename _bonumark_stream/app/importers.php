@@ -493,6 +493,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     $publishedAt = $preserveDates && $status !== 'scheduled' ? bms_portability_utc_from_value($item->metaValue('published_at')) : '';
     if ($status === 'draft') {
         ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt] = bms_import_draft_dates($date, $createdAt, $publishedAt);
+        $publishedAt = $item->metaValue('unpublished_draft') === '1' ? '' : $publishedAt;
     }
     $slug = $contentType === 'page' ? bms_slug_text($item->slug) : bms_slugify($item->slug);
     if ($slug === '') {

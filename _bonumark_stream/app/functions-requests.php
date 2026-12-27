@@ -34,6 +34,12 @@ function bms_get_flash(): array
     return $messages;
 }
 
+/** Whether no one sees this page: a HEAD, or one that a script of the site's asks for to read a part of it, as Load More and a form's new token do. */
+function bms_page_is_shown_to_no_one(): bool
+{
+    return strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD' || strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
+}
+
 /** Keep for the next page what a page took and doesn't show, as when a failure's answer takes its place. */
 function bms_put_back_notices(): void
 {
@@ -43,6 +49,15 @@ function bms_put_back_notices(): void
         }
     }
     $GLOBALS['bms_taken_notices'] = [];
+    // No one was told that a share comes next (bms_share_target_promise_pending()).
+    $request = $GLOBALS['bms_share_promise'] ?? null;
+    if ($request !== null && session_status() === PHP_SESSION_ACTIVE && is_array($_SESSION['bms_share_target_pending'] ?? null)) {
+        foreach ($_SESSION['bms_share_target_pending'] as $index => $share) {
+            if (is_array($share) && ($share['promised'] ?? null) === $request) {
+                unset($_SESSION['bms_share_target_pending'][$index]['promised']);
+            }
+        }
+    }
 }
 
 /**

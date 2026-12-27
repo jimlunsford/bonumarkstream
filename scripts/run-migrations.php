@@ -53,10 +53,14 @@ if ((int)$check + (int)$run + (int)$finish !== 1 || (array_key_exists('upgrade-b
     exit(1);
 }
 
-if (!is_file($root . '/_bonumark_stream/config.php') || !is_file($root . '/_bonumark_stream/installed.lock')) {
+if (!is_file($root . '/_bonumark_stream/installed.lock')) {
     fwrite(STDERR, "This helper is for an installed Bonumark Stream site.\n");
     exit(1);
 }
+
+// A config.php that is gone or can't be read is said before anything else,
+// and ends the command (bms_end_command_without_config()).
+bms_config();
 
 try {
     $pdo = bms_db();

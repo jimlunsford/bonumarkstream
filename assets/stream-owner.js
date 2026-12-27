@@ -128,6 +128,37 @@
     return path ? 'bonumark-autosave:' + path + ':' + composerCopyName(form) : '';
   }
 
+  // The texts kept under key, the oldest first. An earlier version kept one,
+  // not a list.
+  function composerCopies(key) {
+    try {
+      var saved = key ? JSON.parse(window.localStorage.getItem(key) || 'null') : null;
+      return (Array.isArray(saved) ? saved : [saved]).filter(function (copy) {
+        return copy && typeof copy.body === 'string' && copy.body !== '';
+      });
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function storeComposerCopies(key, copies) {
+    if (copies.length) {
+      window.localStorage.setItem(key, JSON.stringify(copies));
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  }
+
+  // The copies that are not of this composer's text: each composer knows its
+  // own by the time it was kept (data-composer-copy).
+  function otherComposerCopies(form) {
+    var body = form.querySelector('[data-stream-body]');
+    var own = form.dataset.composerCopy;
+    return composerCopies(composerCopyKey(form)).filter(function (copy) {
+      return !(own && copy.savedAt === own) && !(body && copy.body === body.value);
+    });
+  }
+
   function keepComposerCopy(form) {
     var body = form.querySelector('[data-stream-body]');
     var key = composerCopyKey(form);
@@ -135,45 +166,52 @@
       if (!key || !body || body.value.trim() === '') {
         return false;
       }
-      window.localStorage.setItem(key, JSON.stringify({ body: body.value, savedAt: new Date().toISOString() }));
+      var copy = { body: body.value, savedAt: new Date().toISOString() };
+      storeComposerCopies(key, otherComposerCopies(form).concat([copy]));
+      form.dataset.composerCopy = copy.savedAt;
       return true;
     } catch (error) {
       return false;
     }
   }
 
+  // Deletes this composer's own copy once its text is saved. Another text
+  // the browser keeps stays for the next composer.
   function forgetComposerCopy(form) {
     var key = composerCopyKey(form);
     try {
       if (key) {
-        window.localStorage.removeItem(key);
+        storeComposerCopies(key, otherComposerCopies(form));
       }
     } catch (error) {}
   }
 
   // Puts the text kept while the browser was signed out back in an empty
-  // composer, and says so.
+  // composer, and says so. A composer that holds another text says that one
+  // is kept.
   function restoreComposerCopy(form, textarea) {
     var key = composerCopyKey(form);
-    var saved = null;
     adoptEarlierCopy(key, 'bonumark-autosave:' + composerCopyName(form));
-    try {
-      saved = key ? JSON.parse(window.localStorage.getItem(key) || 'null') : null;
-    } catch (error) {
-      saved = null;
-    }
-    if (!textarea || !saved || typeof saved.body !== 'string' || saved.body === '') {
+    // A composer that the site filled with a kept text has that copy as its own.
+    composerCopies(key).forEach(function (copy) {
+      if (textarea && copy.body === textarea.value) {
+        form.dataset.composerCopy = copy.savedAt;
+      }
+    });
+    var others = otherComposerCopies(form);
+    if (!textarea || !others.length) {
       return;
     }
-    if (textarea.value.trim() !== '') {
-      return;
+    var empty = textarea.value.trim() === '';
+    if (empty) {
+      textarea.value = others[0].body;
+      form.dataset.composerCopy = others[0].savedAt;
     }
-    textarea.value = saved.body;
     var note = document.createElement('p');
     note.className = 'stream-compose-notice is-warning';
     note.setAttribute('role', 'status');
     note.setAttribute('data-composer-restored', '');
-    note.textContent = 'Restored the text you were writing when you were signed out. It has not been posted.';
+    note.textContent = empty ? 'Restored the text you were writing when you were signed out. It has not been posted.' : 'This browser still keeps a text you wrote while you were signed out. It comes back once this one is posted.';
     form.insertBefore(note, form.firstChild);
   }
 

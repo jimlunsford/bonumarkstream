@@ -80,6 +80,7 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
             'meta' => [
                 'scheduled_at' => bms_portability_utc_from_value((string)($frontMatter['scheduled_at'] ?? '')),
                 'published_at' => $publishedAt,
+                'unpublished_draft' => bms_import_markdown_is_unpublished($parsed) ? '1' : '',
                 'remote_api' => bms_content_is_remote_api_post(['front_matter' => $frontMatter]) ? '1' : '',
             ],
         ]));

@@ -401,6 +401,15 @@ bts_section('The mark Restore as Draft adds to an address says nothing of whose 
         $shown = pg_shown($site, $draft, 'kowalskifirm');
         bts_check($shown === [] && pg_page($site, $draft)['slug'] === 'about-' . $times, 'Restored ' . $times . ', changed and published, its first words show nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and it is at /pages/' . pg_page($site, $draft)['slug'] . '/');
     }
+    // A very long address is cut to leave room for the mark, and is still the site's.
+    $long = trim(str_repeat('harbor ', 24));
+    $id = pg_new($site, $owner, ['page_title' => $long]);
+    pg_save($site, $owner, $id, ['body_markdown' => 'Two.']);
+    $draft = pg_restore($site, $owner, $id, $long, 'draft');
+    $slug = pg_page($site, $draft)['slug'];
+    bts_check(strlen(pg_page($site, $id)['slug']) > 165 && preg_match('/^harbor[a-z-]+' . $mark . '$/D', $slug) === 1 && strlen($slug) <= 190, 'A revision of a Page with a very long address is restored as a draft (' . strlen($slug) . ' letters)');
+    pg_save($site, $owner, $draft, ['page_title' => 'Short again']);
+    bts_check_same(pg_page($site, $draft)['slug'], 'short-again', 'Its address follows the next title:');
     // A numbered address counts as without the mark, one that ends in a year too.
     foreach (['numbered by the site' => ['', '/^ferry-times-2' . $mark . '$/D', 'tide-times'], 'that ends in a year' => ['ferry-times-2027', '/^ferry-times-2027' . $mark . '$/D', null], 'the owner typed' => ['harbor-desk', '/^harbor-desk' . $mark . '$/D', null]] as $what => [$typed, $marked, $then]) {
         if ($typed === '') {
@@ -448,6 +457,15 @@ bts_section('An old draft\'s Meta Description follows its text after a restore o
         $shown = pg_shown($site, $id, 'kowalskifirm');
         bts_check($shown === [] && pg_page($site, $id)['description'] === 'Who we are.', 'Changed and published, its first text shows nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and its description is “' . pg_page($site, $id)['description'] . '”');
     }
+    // v0.8.3 read a stored value back only up to a Unicode line separator.
+    $id = pg_new($site, $owner, ['page_title' => 'Line separator', 'body_markdown' => "Kowalskifirm first words\u{2028}second words"]);
+    $front = ['description' => 'Kowalskifirm first words'] + pg_page($site, $id)['front'];
+    bts_pdo()->prepare("UPDATE {$posts} SET description = ?, content_front_matter = ?, created_at = '2026-01-05 10:00:00' WHERE id = ?")
+        ->execute([$front['description'], json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+    $id = $trash($id);
+    pg_save($site, $owner, $id, ['page_title' => 'Then separator', 'body_markdown' => 'Who we are.', 'stream_submit_action' => 'publish']);
+    $shown = pg_shown($site, $id, 'kowalskifirm');
+    bts_check($shown === [] && pg_page($site, $id)['description'] === 'Who we are.', 'A draft of v0.8.3 with a line separator, changed and published, shows its first words nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and its description is “' . pg_page($site, $id)['description'] . '”');
     // One that is not what the site makes of the text is the owner's.
     $id = pg_new($site, $owner, ['page_title' => 'Own quotes', 'body_markdown' => 'He said "no".', 'page_description' => 'He said \\"yes\\".']);
     pg_save($site, $owner, $id, ['body_markdown' => 'Another text.']);

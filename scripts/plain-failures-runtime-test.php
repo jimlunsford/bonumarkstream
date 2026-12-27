@@ -32,7 +32,8 @@
  *
  * The Admin's sign-in, with the account's row held, answers as the account
  * page's form does, and nobody is signed in. The installer offers no setup
- * and writes no setup key on a site whose config.php can't be read. The
+ * and writes no setup key on a site whose config.php can't be read, or is gone
+ * from an installed site. The
  * command-line scripts say it, and exit with a failure.
  *
  * BMS_PLAIN_FAILURES_TEST_SOURCE optionally selects the application tree to
@@ -532,6 +533,17 @@ function pf_check_screens(string $site, string $log): void
         bts_check(count(array_filter($entries, static fn(string $entry): bool => str_contains($entry, $line))) === 4 && count($entries) >= 4 && (!$warned || count($entries) === 8), 'The error log names each of the four once' . ($warned ? ', and has PHP\'s warnings' : '') . ' (' . count($entries) . ' entries' . (count($entries) === 4 ? '' : ': ' . substr(implode(' / ', $entries), 0, 500)) . ')');
         bts_check(pf_holds($logged, [PF_TYPED]) === [], 'It doesn\'t hold what a function was given');
     }
+    // An editor goes out whole or not at all: a save of half of it would drop
+    // what the other half held.
+    foreach (['edit.php' => ['harbor', '<?php bms_stream_revision_fields($page); ?>'], 'page-edit.php' => ['about', '<?php bms_stream_revision_fields($page); ?>']] as $editor => [$slug, $marker]) {
+        $address = '/admin/' . $editor . '?id=' . (int)(bts_row($site, 'posts', 'slug = ?', [$slug])['id'] ?? 0);
+        pf_with_admin_code($site, $editor, $marker, '<?php throw new LogicException("detail for the log"); ?>', static function () use ($site, $owner, $address, $editor): void {
+            $answer = pf_open($site, [[$address, $owner]])[0];
+            $why = pf_wrong($site, $answer, 'admin', 500, PF_NOTICE);
+            bts_check($why === '' && !str_contains($answer['body'], 'id="stream-editor-form"'), 'admin/' . $editor . ' that fails part way answers with the failure page, with no part of the editor' . ($why === '' ? '' : ' (' . $why . ')'));
+        });
+        bts_check(str_contains(pf_open($site, [[$address, $owner]])[0]['body'], 'id="stream-editor-form"'), 'And opens whole otherwise');
+    }
     // What the last screen left for the next page is on the next that goes
     // out: not on one that fails in its header, or, where the host holds
     // the whole page back, after it.
@@ -559,7 +571,7 @@ function pf_check_own_answers(string $site, string $log, bool $compressed): void
 {
     $stored = (string)file_get_contents(bts_site($site)['root'] . '/_bonumark_stream/config.php');
     $with = static fn(string $code): string => "<?php\n" . $code . "\n" . substr($stored, strlen("<?php\n"));
-    $paths = ['/', '/feed.xml', '/admin/login.php', '/install.php', '/manifest.php', '/api/v1/status', '/analytics.php'];
+    $paths = ['/', '/feed.xml', '/sitemap.xml', '/account/', '/admin/login.php', '/install.php', '/manifest.php', '/api/v1/status', '/analytics.php'];
     $paths = array_combine($paths, $paths);
     $wrong = static fn(array $answers, callable $right): array => array_map(static fn(array $answer): string => 'HTTP ' . $answer['status'] . ' ' . substr($answer['body'], 0, 80), array_filter($answers, static fn(array $answer): bool => !$right($answer)));
     $redirect = "header('Location: https://stream.example' . \$_SERVER['REQUEST_URI'], true, 301); exit;";
@@ -808,8 +820,26 @@ bts_section('The installer, on a site whose config.php can\'t be read', static f
     }
     rename($private . '/config.php', $private . '/config.php.away');
     try {
+        @unlink($private . '/setup-key.php');
         $answer = $open();
-        bts_check($answer['status'] === 200 && str_contains($answer['body'], 'name="setup_key"'), 'Without config.php, it asks for the setup key (HTTP ' . $answer['status'] . ')');
+        $why = pf_wrong($site, $answer, 'admin', 500, PF_CONFIG);
+        bts_check($why === '' && !str_contains($answer['body'], '<form') && !is_file($private . '/setup-key.php'), 'With config.php gone, it says it can\'t be read and writes no setup key' . ($why === '' ? '' : ' (' . $why . ')'));
+        foreach (['/' => 'page', '/feed.xml' => 'text', '/admin/' => 'admin', '/admin/login.php' => 'admin', '/api/v1/status' => 'api'] as $path => $kind) {
+            $guest = [];
+            $why = pf_wrong($site, bts_request($site, $path, $guest), $kind, 500, PF_CONFIG);
+            bts_check($why === '', 'With config.php gone, ' . $path . ' says so too' . ($why === '' ? '' : ' (' . $why . ')'));
+        }
+        // Without installed.lock, it is a new site.
+        rename($private . '/installed.lock', $private . '/installed.lock.away');
+        try {
+            $answer = $open();
+            bts_check($answer['status'] === 200 && str_contains($answer['body'], 'name="setup_key"'), 'Without config.php and installed.lock, it asks for the setup key (HTTP ' . $answer['status'] . ')');
+            $guest = [];
+            $answer = bts_request($site, '/', $guest);
+            bts_check($answer['status'] === 302 && str_ends_with($answer['location'], '/install.php'), 'And Home leads there (HTTP ' . $answer['status'] . ')');
+        } finally {
+            rename($private . '/installed.lock.away', $private . '/installed.lock');
+        }
     } finally {
         rename($private . '/config.php.away', $private . '/config.php');
         @unlink($private . '/setup-key.php');
@@ -828,18 +858,27 @@ bts_section('The command-line scripts, on a site whose config.php can\'t be read
     $slips = pf_slips($site);
     // There is no answer to give on the command line.
     $slips['a redirect'] = ["Tr0ubKowalski77\n<?php\nheader('Location: https://stream.example/', true, 301); echo 'Kowalski77'; exit;\n", null];
+    $run = static function (string $slip) use ($root, $commands): void {
+        foreach ($commands as $script => $arguments) {
+            $log = bts_temp_file('command', '.log');
+            $result = bts_capture(array_merge([PHP_BINARY, '-d', 'display_errors=1', '-d', 'log_errors=1', '-d', 'error_log=' . $log, '-d', 'zend.exception_ignore_args=0', $root . '/scripts/' . $script], $arguments), null, 60, null, $root);
+            $said = $result['stdout'] . $result['stderr'];
+            $logged = (string)@file_get_contents($log);
+            $right = $result['status'] !== 0 && str_contains($said, '_bonumark_stream/config.php can\'t be read') && preg_match('/config\.php(?: on line \d+)?$/m', $logged) === 1
+                && pf_holds($said . $logged, array_merge(PF_VALUE, ['Stack trace', 'Fatal error'])) === [];
+            bts_check($right, 'With ' . $slip . ', ' . $script . ' says so and exits with a failure (' . $result['status'] . ($right ? '' : ': ' . substr(trim($said . ' LOG ' . $logged), 0, 500)) . ')');
+        }
+    };
     foreach (['no arrow before the password', 'a comma too many', 'a $x[ in the salt', 'no text at all', 'no <?php', 'an exit', 'a redirect'] as $slip) {
-        pf_with_config($site, $slips[$slip][0], null, static function () use ($root, $commands, $slip): void {
-            foreach ($commands as $script => $arguments) {
-                $log = bts_temp_file('command', '.log');
-                $result = bts_capture(array_merge([PHP_BINARY, '-d', 'display_errors=1', '-d', 'log_errors=1', '-d', 'error_log=' . $log, '-d', 'zend.exception_ignore_args=0', $root . '/scripts/' . $script], $arguments), null, 60, null, $root);
-                $said = $result['stdout'] . $result['stderr'];
-                $logged = (string)@file_get_contents($log);
-                $right = $result['status'] !== 0 && str_contains($said, '_bonumark_stream/config.php can\'t be read') && preg_match('/config\.php(?: on line \d+)?$/m', $logged) === 1
-                    && pf_holds($said . $logged, array_merge(PF_VALUE, ['Stack trace', 'Fatal error'])) === [];
-                bts_check($right, 'With ' . $slip . ', ' . $script . ' says so and exits with a failure (' . $result['status'] . ($right ? '' : ': ' . substr(trim($said . ' LOG ' . $logged), 0, 500)) . ')');
-            }
+        pf_with_config($site, $slips[$slip][0], null, static function () use ($run, $slip): void {
+            $run($slip);
         });
+    }
+    rename($root . '/_bonumark_stream/config.php', $root . '/_bonumark_stream/config.php.away');
+    try {
+        $run('config.php gone');
+    } finally {
+        rename($root . '/_bonumark_stream/config.php.away', $root . '/_bonumark_stream/config.php');
     }
     bts_site_stop($site);
 });

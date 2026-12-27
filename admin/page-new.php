@@ -91,6 +91,8 @@ function bms_page_editor_form(array $page, string $section, string $buttonLabel)
     <?php
 }
 
+// The editor goes out whole or not at all: half of it, saved, would drop what the other half held.
+ob_start();
 bms_admin_header('New Page', [
     ['label' => 'Back to Pages', 'href' => bms_admin_url('pages.php'), 'style' => 'secondary'],
     bms_editor_screen_controls_action('page'),

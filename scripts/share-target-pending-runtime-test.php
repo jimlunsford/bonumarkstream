@@ -36,8 +36,15 @@
  * - that a signed-in owner's share reaches the composer as before, with no
  *   record kept, and that no share is published or saved as a post;
  * - that a share waits while the composer holds a text that was not posted,
- *   an empty one included, and comes once that text is posted, or in a
- *   composer that does not hold it; and that a reply's composer takes none;
+ *   and comes once that text is posted, however long that takes once the
+ *   composer has said so, or in a composer that does not hold it; that a
+ *   blank one gives way to the share; and that a reply's composer takes none;
+ * - that several shares wait their turn, at most 20 of them, none dropped,
+ *   one a session of an earlier version holds included;
+ * - that two texts that were not posted are both kept, and that another text
+ *   under a key that has saved is not called saved;
+ * - that a page no one sees, as Load More, a form's new token and a HEAD
+ *   ask for, takes neither a notice nor a share;
  * - that the composer asked for its form token (renew=1) takes neither a
  *   waiting share nor a notice, and gives a token and a request key that a
  *   Post accepts, while a composer a page loads takes and shows both, and
@@ -64,6 +71,25 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/fixtures/disposable-site.php';
 bts_require_database();
+
+/** Rewrite the data of the session that the browser holding $cookies is signed in by. */
+function share_session_edit(string $site, array $cookies, Closure $edit): void
+{
+    foreach ($cookies as $value) {
+        $session = bts_site($site)['root'] . '/sessions/sess_' . (is_string($value) ? $value : '');
+        if (preg_match('/^[A-Za-z0-9,-]+$/D', (string)$value) === 1 && is_file($session)) {
+            file_put_contents($session, $edit((string)file_get_contents($session)));
+            return;
+        }
+    }
+    throw new RuntimeException('The browser has no session.');
+}
+
+/** Make every share that waits for that browser $seconds older. */
+function share_age(string $site, array $cookies, int $seconds): void
+{
+    share_session_edit($site, $cookies, static fn(string $data): string => (string)preg_replace_callback('/s:10:"created_at";i:(\d+)/', static fn(array $time): string => 's:10:"created_at";i:' . ((int)$time[1] - $seconds), $data));
+}
 
 $pdo = bts_pdo();
 fwrite(STDOUT, 'Runtime: PHP ' . PHP_VERSION . ' / ' . $pdo->getAttribute(PDO::ATTR_SERVER_VERSION) . "\n");
@@ -418,11 +444,37 @@ bts_section('A share waits while the composer holds a text that was not posted',
     $next = $open();
     bts_check($next['body'] === 'Kowalski third share' && $next['ready'] && !$next['waits'], 'Then the composer has the share (' . bts_show($next['body']) . ')');
 
-    // An empty text that was not posted keeps its place too.
+    // A refused Post whose text is blank is no text to post: the share fills the composer.
     bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($next['html'], 'name="stream_body"'));
     $send('Kowalski fourth share');
     $empty = $open();
-    bts_check($empty['body'] === '' && !$empty['ready'] && $empty['waits'], 'An empty text that was not posted keeps its place too (' . bts_show($empty['body']) . ')');
+    bts_check($empty['body'] === 'Kowalski fourth share' && $empty['ready'] && !$empty['waits'], 'After a refused Post without text, the composer has the share (' . bts_show($empty['body']) . ')');
+
+    // Promised to come next, a share waits for it past its 15 minutes.
+    $owner = bts_login($site);
+    $send('Kowalski promised one');
+    $fail($open()['html'], 'Kowalski promised one, edited');
+    $send('Kowalski promised two');
+    bts_check($open()['waits'], 'The composer says the second share comes next');
+    share_age($site, $owner, 1200);
+    $post($open()['html']);
+    $next = $open();
+    bts_check($next['body'] === 'Kowalski promised two', 'Posted twenty minutes later, the share it promised is there (' . bts_show($next['body']) . ')');
+    // One no one was told about waits its 15 minutes and no longer.
+    $send('Kowalski unannounced');
+    share_age($site, $owner, 1200);
+    bts_check($open()['body'] === '', 'A share no one was told about is gone after 15 minutes');
+    // Nor is one that only a page no one sees said would come next.
+    $owner = bts_login($site);
+    $send('Kowalski unseen one');
+    $fail($open()['html'], 'Kowalski unseen one, edited');
+    $send('Kowalski unseen two');
+    bts_request($site, '/', $owner, null, ['method' => 'HEAD']);
+    share_age($site, $owner, 1200);
+    bts_check(!$open()['waits'], 'A HEAD promises nothing: the share that waited past its time is gone');
+    $post($open()['html']);
+    $owner = bts_login($site);
+
     // A text kept from a form the session no longer knows is cleared once
     // it is posted, and the share comes then.
     $owner = bts_login($site);
@@ -450,6 +502,168 @@ bts_section('A share waits while the composer holds a text that was not posted',
         'After a save that was not confirmed, the composer does not say to post it (' . bts_show($unconfirmed['body']) . ')');
     bts_check($open('/')['body'] === 'Kowalski sixth share', 'Home at its own address has the share');
     // The file ends by checking that no share was published.
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+bts_section('Several shares wait their turn', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer, 'rows' => $rows, 'token' => $tokenOf, 'table' => $table] = $context;
+    $calm = static fn() => $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $owner = bts_login($site);
+    $send = static function (string $words) use ($share, &$owner, $calm): array {
+        $calm();
+        return $share($owner, ['title' => '', 'text' => $words, 'url' => '']);
+    };
+    $open = static function () use ($site, &$owner, $composer): array {
+        $html = bts_request($site, '/', $owner)['body'];
+        return $composer($html) + ['html' => $html];
+    };
+    $post = static function (string $html) use ($site, &$owner): void {
+        bts_request($site, '/admin/quick-post.php', $owner, ['stream_submit_action' => 'publish'] + bts_form_fields($html, 'name="stream_body"'));
+    };
+    foreach (['Kowalski turn one', 'Kowalski turn two', 'Kowalski turn two', 'Kowalski turn three'] as $words) {
+        $send($words);
+    }
+    $got = [];
+    $said = [];
+    for ($turn = 0; $turn < 4; $turn++) {
+        $page = $open();
+        $got[] = $page['body'];
+        $said[] = preg_match('/Shared content is ready\.[^<]*/', $page['html'], $match) === 1 ? trim($match[0]) : '';
+        if ($page['body'] !== '') {
+            $post($page['html']);
+        }
+    }
+    bts_check_same($got, ['Kowalski turn one', 'Kowalski turn two', 'Kowalski turn three', ''], 'Three shares, one sent twice, each posted in turn');
+    bts_check_same($said, ['Shared content is ready. Edit it, then hit Post. 2 more shares are waiting, and come next.', 'Shared content is ready. Edit it, then hit Post. Another share is waiting, and comes next.', 'Shared content is ready. Edit it, then hit Post.', ''], 'What the composer says of the ones that wait');
+
+    // One a page gives back goes before those that came since.
+    $send('Kowalski given back');
+    bts_request($site, '/', $owner, null, ['method' => 'HEAD']);
+    $send('Kowalski came since');
+    $first = $open();
+    $post($first['html']);
+    bts_check_same([$first['body'], $open()['body']], ['Kowalski given back', 'Kowalski came since'], 'A share given back comes first');
+
+    // Shared again, the same words wait from then.
+    $send('Kowalski shared twice');
+    share_age($site, $owner, 890);
+    $send('Kowalski shared twice');
+    share_age($site, $owner, 20);
+    $page = $open();
+    bts_check_same($page['body'], 'Kowalski shared twice', 'Shared again before its time ran out, a share waits from then');
+
+    // A session an earlier version left holds one share, not a list.
+    $send('Kowalski old form');
+    share_session_edit($site, $owner, static fn(string $data): string => (string)preg_replace('/bms_share_target_pending\|a:1:\{i:0;(a:\d+:\{.*?\})\}/s', 'bms_share_target_pending|$1', $data));
+    bts_check_same($open()['body'], 'Kowalski old form', 'A share an earlier version kept still arrives');
+
+    // At most 20 wait.
+    $owner = bts_login($site);
+    for ($number = 1; $number <= 20; $number++) {
+        $send('Kowalski queued ' . $number);
+    }
+    $refused = $send('Kowalski queued 21');
+    $home = bts_request($site, '/', $owner)['body'];
+    bts_check($refused['status'] === 302 && str_contains($home, 'This one was not kept: 20 shares are waiting already.'), 'The 21st share is refused, and the owner is told');
+    bts_check(str_contains($home, '19 more shares are waiting') && $composer($home)['body'] === 'Kowalski queued 1', 'None of the 20 is dropped');
+
+    // With 20 waiting, a share held for sign-in is not taken from where it is held.
+    $calm();
+    $phone = [];
+    $token = $tokenOf($share($phone, ['title' => '', 'text' => 'Kowalski held one', 'url' => '']));
+    $owner = $context['signIn']($token)['cookies'];
+    for ($number = 1; $number <= 20; $number++) {
+        $send('Kowalski waiting ' . $number);
+    }
+    $back = bts_request($site, '/admin/share-target.php?pending=' . $token, $owner);
+    bts_check($back['status'] === 429 && str_contains($back['body'], 'This one is not opened yet: 20 shares are waiting already.') && count($rows()) === 1, 'A held share is not opened, and stays held (HTTP ' . $back['status'] . ')');
+    $post($open()['html']);
+    $again = bts_request($site, '/admin/share-target.php?pending=' . $token, $owner);
+    bts_check(str_ends_with($again['location'], '/?bms-shared=1') && $rows() === [], 'With room, the same address opens it (HTTP ' . $again['status'] . ')');
+    $pdo->exec('DELETE FROM `' . $table . '`');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+bts_section('Texts that were not posted are kept until they are', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix] = $context;
+    $owner = bts_login($site);
+    $home = static function () use ($site, &$owner): string {
+        return bts_request($site, '/', $owner)['body'];
+    };
+    $held = static fn(string $html): string => preg_match('#<textarea[^>]*\bname="stream_body"[^>]*>(.*?)</textarea>#s', $html, $match) === 1 ? trim(html_entity_decode($match[1], ENT_QUOTES, 'UTF-8')) : '';
+    $send = static function (string $html, string $text, array $with = []) use ($site, &$owner): array {
+        $answer = bts_request($site, '/admin/quick-post.php', $owner, array_merge(bts_form_fields($html, 'name="stream_body"'), ['stream_submit_action' => 'publish', 'stream_body' => $text], $with), ['headers' => ['Accept: application/json']]);
+        return (array)json_decode($answer['body'], true);
+    };
+    $posted = static fn(string $text): int => count(array_keys(array_map('trim', $pdo->query('SELECT content_body FROM `' . $prefix . 'posts`')->fetchAll(PDO::FETCH_COLUMN)), $text, true));
+    // Refused by an address no post may have.
+    $bad = ['stream_slug' => str_repeat('x', 200)];
+
+    $one = $home();
+    $two = $home();
+    $send($one, 'Kowalski refused first', $bad);
+    $send($two, 'Kowalski refused second', $bad);
+    $shown = [];
+    for ($turn = 0; $turn < 3; $turn++) {
+        $page = $home();
+        $shown[] = $held($page);
+        if ($held($page) !== '') {
+            $send($page, $held($page), ['stream_slug' => '']);
+        }
+    }
+    bts_check_same($shown, ['Kowalski refused first', 'Kowalski refused second', ''], 'Two refused texts are both kept, and each comes once the one before is posted');
+
+    // While a text is kept, each composer of the address has its key.
+    $send($home(), 'Kowalski refused once', $bad);
+    $one = $home();
+    $two = $home();
+    $send($one, 'Kowalski told in one tab', ['stream_slug' => '']);
+    $answer = $send($two, 'Kowalski told in another tab', ['stream_slug' => '']);
+    bts_check(($answer['ok'] ?? null) === false && str_contains((string)($answer['message'] ?? ''), 'Another text was already saved from this form, and this one was not.') && $posted('Kowalski told in another tab') === 0,
+        'Another text under a key that has saved is not called saved (' . bts_show($answer['message'] ?? '') . ')');
+    bts_check_same($held($home()), 'Kowalski told in another tab', 'It stays in the composer');
+    $send($two, 'Kowalski told in another tab', ['stream_slug' => '']);
+    bts_check_same($posted('Kowalski told in another tab'), 1, 'Sent again, it is saved, once');
+    $page = $home();
+    $send($page, 'Kowalski pressed twice');
+    $again = $send($page, 'Kowalski pressed twice', ['link_preview_title' => 'Filled in by the page']);
+    bts_check(($again['ok'] ?? null) === true && $posted('Kowalski pressed twice') === 1, 'One form sent twice is still one post');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+
+    // A save that was never confirmed, and a text refused before or after it.
+    /** Refuse two texts from two composers, the save of $unconfirmed one (0 or 1, or none) left unconfirmed, then share. */
+    $pair = static function (string $name, ?int $unconfirmed) use ($site, &$owner, $pdo, $prefix, $home, $send, $bad, $context): void {
+        $owner = bts_login($site);
+        $composers = [$home(), $home()];
+        foreach ($composers as $number => $composer) {
+            $send($composer, 'Kowalski ' . $name . ' ' . ($number + 1), $bad);
+            if ($unconfirmed === $number) {
+                $key = (string)(bts_form_fields($composer, 'name="stream_body"')['composer_request_key'] ?? '');
+                share_session_edit($site, $owner, static fn(string $data): string => (string)preg_replace('/(s:32:"' . $key . '";a:\d+:\{s:5:"state";)s:5:"ready";/', '$1s:7:"working";', $data));
+            }
+        }
+        $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+        $context['share']($owner, ['title' => '', 'text' => 'Kowalski shared, ' . $name, 'url' => '']);
+    };
+    /** Post the composer as Home shows it, and give what the next one holds. */
+    $next = static function () use ($home, $held, $send): string {
+        $page = $home();
+        $send($page, $held($page), ['stream_slug' => '']);
+        return $held($home());
+    };
+
+    $pair('two refused', null);
+    bts_check(str_contains($home(), 'Post it, and the next one comes up. What you just shared comes after them.'), 'With two texts kept, the composer does not say the share is next');
+    bts_check_same([$next(), $next()], ['Kowalski two refused 2', 'Kowalski shared, two refused'], 'Each is posted, then the share arrives');
+
+    $pair('unconfirmed first', 0);
+    bts_check_same($held($home()), 'Kowalski unconfirmed first 2', 'A text refused after an unconfirmed one is shown');
+    bts_check_same($next(), 'Kowalski shared, unconfirmed first', 'Posted, it leaves the composer to the share');
+
+    $pair('unconfirmed second', 1);
+    $page = $home();
+    bts_check($held($page) === 'Kowalski unconfirmed second 1' && str_contains($page, 'This text was not posted yet. What you just shared is still waiting.'), 'A text refused before an unconfirmed one is shown, and nothing is promised');
+    bts_check_same([$next(), $held($home())], ['Kowalski unconfirmed second 2', 'Kowalski unconfirmed second 2'], 'Then the unconfirmed one stays, to be checked');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 
@@ -564,6 +778,39 @@ bts_section('A signed-in owner\'s share', static function () use ($context, $pos
     $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
     bts_check($filled['body'] === "Field notes\n\nLow tide at dawn.\n\nhttps://example.com/tide" && $filled['ready'] && !$filled['any_notice'], 'The composer holds what was shared, with no notice of a share sent while signed out');
     bts_check($posts() === $postsBefore, 'No share was published or saved as a post');
+});
+
+bts_section('A page no one sees takes nothing', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $owner = bts_login($site);
+    bts_request($site, '/admin/quick-post.php', $owner, ['stream_submit_action' => 'publish', 'stream_body' => 'Kowalski for the editor'] + bts_form_fields(bts_request($site, '/', $owner)['body'], 'name="stream_body"'));
+    $post = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_request($site, '/', $owner);
+    /** Leave $key with $value in the signed-in session, then ask for $path as $options say; whether the next pages still show it. */
+    $asks = static function (string $key, array $value, string $shows, string $next, string $path, array $options) use ($site, &$owner): bool {
+        share_session_edit($site, $owner, static fn(string $data): string => preg_replace('/' . $key . '\|a:\d+:\{.*?\}\}/s', '', $data) . $key . '|' . serialize($value));
+        bts_request($site, $path, $owner, null, $options);
+        return str_contains(bts_request($site, $next, $owner)['body'], $shows);
+    };
+    $script = ['headers' => ['X-Requested-With: XMLHttpRequest']];
+    $head = ['method' => 'HEAD'];
+    $flash = [['message' => 'A code shown once.', 'type' => 'info']];
+    foreach ([
+        'Load More on the Stream' => ['/stream/?page=2', $script],
+        'Load More in search' => ['/search/?q=Kowalski&page=2', $script],
+        'a form\'s new token, from Quick edit\'s Admin screen' => ['/admin/quick-edit.php?id=' . $post, $script],
+        'a form\'s new token, from the full editor' => ['/admin/edit.php?id=' . $post, $script],
+        'a HEAD of an Admin screen' => ['/admin/index.php', $head],
+        'a HEAD of the composer' => ['/admin/stream-composer.php', $head],
+    ] as $what => [$path, $options]) {
+        bts_check($asks('flash', $flash, 'A code shown once.', '/admin/index.php', $path, $options), 'A notice waits past ' . $what);
+    }
+    bts_check($asks('bms_account_notice', ['message' => 'Your form was taken.', 'type' => 'info'], 'Your form was taken.', '/account/', '/account/', $head), 'The account page\'s notice waits past a HEAD of it');
+    $share($owner, ['title' => '', 'text' => 'Kowalski waiting for a page', 'url' => '']);
+    bts_request($site, '/admin/stream-composer.php', $owner, null, $head);
+    bts_check_same($composer(bts_request($site, '/', $owner)['body'])['body'], 'Kowalski waiting for a page', 'A share waits past a HEAD of the composer');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 
 bts_section('A share no website started', static function () use ($context, $postsBefore): void {

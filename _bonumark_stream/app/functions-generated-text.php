@@ -407,7 +407,10 @@ function bms_left_v085_at(): string
  */
 function bms_stream_value_through_v085(string $value): string
 {
-    return trim(trim(bms_front_matter_quote($value), '"\''));
+    // It wrote U+2028 as it was, and read the value back up to there, as to the end of a line.
+    $written = str_replace(["\r\n", "\r", "\n"], ' ', trim($value));
+    $lines = preg_split('/\R/u', $written, 2);
+    return trim(trim(bms_front_matter_quote($lines === false ? $written : $lines[0]), '"\''));
 }
 
 /**
@@ -582,6 +585,12 @@ function bms_slug_to_number(array $page, string $slug): string
         return $slug;
     }
     return in_array($match[1], $bases, true) ? $match[1] : $slug;
+}
+
+/** What Restore as Draft keeps of a long address, so that its mark fits in the 190 letters the posts table holds. */
+function bms_slug_cut_for_mark(string $slug): string
+{
+    return strlen($slug) <= 160 ? $slug : rtrim(substr($slug, 0, 160), '-');
 }
 
 /**
@@ -843,8 +852,13 @@ function bms_slug_typed_from_title(string $title): string
  */
 function bms_page_slug_made_from(array $page): string
 {
-    $slug = bms_slug_without_revision_mark(bms_slugify((string)($page['slug'] ?? '')));
+    $stored = bms_slugify((string)($page['slug'] ?? ''));
+    $slug = bms_slug_without_revision_mark($stored);
     foreach (bms_page_slugs_from_title((string)($page['title'] ?? '')) as $maker => $base) {
+        // Restore as Draft cut a long address to make room for its mark.
+        if ($slug !== $stored && $slug === bms_slug_cut_for_mark($base)) {
+            return $maker;
+        }
         foreach (array_unique([$base, bms_page_slug_beginning($base)]) as $made) {
             if (bms_stream_slug_is_made_of($slug, $made) && ($slug === $made || preg_match('/-\d{4,}$/D', $slug) !== 1)) {
                 return $maker;

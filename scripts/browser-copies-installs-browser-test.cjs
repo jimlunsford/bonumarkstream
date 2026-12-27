@@ -232,6 +232,62 @@ const within = async (what, promise) => {
     await within('the sign-in page of root to finish the sign-out again', page.waitForFunction(() => window.location.hash === ''));
     await point('alias-closed-signed-out', {landedAt: new URL(page.url()).pathname, rootSignedIn: await signedIn('root')});
 
+    // A text the browser keeps stays until it is posted, also when the
+    // composer meanwhile holds another, here one shared from a phone.
+    const root = installs.root.base;
+    const send = async () => {
+      await within('the composer to post', Promise.all([page.waitForNavigation(), page.locator('[data-stream-form] [data-stream-submit]').click()]));
+      await composer().waitFor({state: 'visible'});
+    };
+    const sendSignedOut = async () => {
+      await endSignIn('root');
+      await page.locator('[data-stream-form] [data-stream-submit]').click();
+      await within('the composer to say why it did not post', page.waitForFunction(() => {
+        const notice = document.querySelector('[data-composer-error]');
+        return notice && notice.textContent.trim() !== '';
+      }));
+    };
+    const openComposer = async () => {
+      await within('the Stream with its composer', page.goto(root + '/?compose=1'));
+      await composer().waitFor({state: 'visible'});
+    };
+    const holds = async () => ({
+      composer: await composer().inputValue(),
+      composerNote: (await page.locator('[data-composer-restored]').innerText().catch(() => '')).trim(),
+    });
+    // A share, as a phone's share sheet sends it.
+    const share = (text) => page.request.post(root + '/admin/share-target.php', {form: {title: '', text, url: ''}, maxRedirects: 0});
+
+    await signIn('root');
+    await openComposer();
+    await composer().fill('Written while signed out.');
+    await sendSignedOut();
+    await signIn('root');
+    await share('Shared from the phone.');
+    await openComposer();
+    await point('kept-beside-share', await holds());
+    await send();
+    await point('share-posted', await holds());
+    await composer().fill('Written while signed out, then edited.');
+    await send();
+    await point('kept-posted', await holds());
+
+    await composer().fill('First kept text.');
+    await sendSignedOut();
+    await signIn('root');
+    await share('Second shared text.');
+    await openComposer();
+    await sendSignedOut();
+    await point('two-kept');
+
+    // A script that reads an Admin page for its form token takes no notice.
+    await signIn('root');
+    await openComposer();
+    await share('');
+    await page.evaluate((url) => window.BonumarkShared.adminPageToken(url), root + '/admin/index.php');
+    await within('the Admin after that', page.goto(root + '/admin/index.php'));
+    await point('token-read', {notice: (await page.content()).includes('No shared text or URL was received.')});
+
     await context.close();
   } finally {
     await browser.close();
