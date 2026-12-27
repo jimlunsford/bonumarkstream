@@ -385,6 +385,63 @@ bts_expect(bms_content_test_record_slugs($response['body']) === ['alpha', 'bravo
 $response = bts_request($site, '/admin/content.php?status=unexpected&sort=unexpected', $owner);
 bts_expect(bms_content_test_record_slugs($response['body']) === $expected['all'], 'Unknown status and sort retain safe existing defaults');
 
+// A title that begins with "Stream" is the post's own, unless a version
+// before v0.5.0 made it from the text ("Stream Post: …").
+foreach ([['deck', 'Stream deck, part one', 'The first thing I did was buy a new cable.'], ['made', 'Stream Post: Coffee on the porch', 'Coffee on the porch this morning.']] as [$slug, $title, $body]) {
+    bms_upsert_database_content(['slug' => $slug, 'title' => $title, 'description' => '', 'body' => $body, 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 07:00:00', 'scheduled_at' => ''], 'drafts', $slug . '.md', $ownerId);
+}
+$listed = bts_request($site, '/admin/content.php?status=draft', $owner)['body'];
+bts_expect(str_contains($listed, '>Stream deck, part one</a></h2>') && str_contains($listed, '>Coffee on the porch this morning</a></h2>') && !str_contains($listed, 'Stream Post: Coffee'),
+    'A title that begins with "Stream" is listed as it is, and one an old version made is listed by its text');
+$pdo->exec("DELETE FROM `{$prefix}posts` WHERE slug IN ('deck', 'made')");
+
+// Moved to Drafts, a post keeps the time it showed, on the site's clock,
+// by Move to Drafts and by Quick edit alike.
+foreach (['moved' => '/admin/unpublish.php', 'quick' => '/admin/quick-edit.php'] as $slug => $how) {
+    bms_upsert_database_content(['slug' => $slug, 'title' => 'Evening ' . $slug, 'description' => '', 'body' => 'Evening words.', 'date' => '2026-12-26', 'stream_created_at' => '2026-12-26 21:36:00', 'scheduled_at' => ''], 'published', $slug . '.md', $ownerId);
+    $pdo->prepare("UPDATE `{$prefix}posts` SET published_at = ? WHERE slug = ?")->execute(['2026-12-27 02:36:00', $slug]);
+    $id = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug = " . $pdo->quote($slug))->fetchColumn();
+    $fields = $how === '/admin/unpublish.php' ? ['post_id' => (string)$id]
+        : ['stream_title' => 'Evening quick', 'stream_slug' => 'quick', 'stream_status' => 'draft', 'stream_date' => '2026-12-26'];
+    bts_request($site, $how . ($how === '/admin/quick-edit.php' ? '?id=' . $id : ''), $owner, ['csrf_token' => $token] + $fields);
+    $row = $pdo->query("SELECT status, content_front_matter FROM `{$prefix}posts` WHERE id = {$id}")->fetch(PDO::FETCH_ASSOC);
+    bts_expect($row['status'] === 'draft' && (json_decode((string)$row['content_front_matter'], true)['stream_created_at'] ?? '') === '2026-12-26 21:36:00'
+        && str_contains(bts_request($site, '/admin/content.php?status=draft', $owner)['body'], '<time>Dec 26, 2026 9:36 PM</time>'),
+        'A post published at 9:36 PM and moved to Drafts ' . ($slug === 'moved' ? 'keeps that time' : 'in Quick edit keeps that time') . ' (' . bts_show($row['content_front_matter']) . ')');
+    $pdo->exec("DELETE FROM `{$prefix}posts` WHERE id = {$id}");
+}
+
+// A save of a published post stores its publish time, in UTC, as its own. The
+// revision Move to Drafts keeps holds that, and restoring it keeps the time
+// the post showed, over the draft and as a new draft.
+bms_upsert_database_content(['slug' => 'saved-since', 'title' => 'Evening saved', 'description' => '', 'body' => 'Evening words.', 'date' => '2026-12-26', 'stream_created_at' => '2026-12-27 02:36:00', 'scheduled_at' => ''], 'published', 'saved-since.md', $ownerId);
+$pdo->prepare("UPDATE `{$prefix}posts` SET published_at = ? WHERE slug = ?")->execute(['2026-12-27 02:36:00', 'saved-since']);
+$id = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug = 'saved-since'")->fetchColumn();
+$madeAt = static fn(int $post): string => (string)(json_decode((string)$pdo->query("SELECT content_front_matter FROM `{$prefix}posts` WHERE id = {$post}")->fetchColumn(), true)['stream_created_at'] ?? '');
+bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id]);
+$revision = (int)$pdo->query("SELECT MAX(id) FROM `{$prefix}revisions` WHERE post_id = {$id}")->fetchColumn();
+bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => $token, 'revision_id' => (string)$revision, 'restore_mode' => 'current']);
+bts_expect($madeAt($id) === '2026-12-26 21:36:00', 'Restore Over Current of the revision Move to Drafts kept holds the time the post showed (' . $madeAt($id) . ')');
+bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => $token, 'revision_id' => (string)$revision]);
+$copy = (int)$pdo->query("SELECT MAX(id) FROM `{$prefix}posts`")->fetchColumn();
+bts_expect($copy !== $id && $madeAt($copy) === '2026-12-26 21:36:00', 'So does Restore as Draft (' . $madeAt($copy) . ')');
+$pdo->exec("DELETE FROM `{$prefix}posts` WHERE id IN ({$id}, {$copy})");
+
+// An editor opened on a published post, saved after the post was moved to
+// Drafts elsewhere, is refused. Pressed again, it keeps the time the draft
+// holds.
+bms_upsert_database_content(['slug' => 'left-open', 'title' => 'Evening left open', 'description' => '', 'body' => 'Evening words.', 'date' => '2026-12-26', 'stream_created_at' => '2026-12-27 02:36:00', 'scheduled_at' => ''], 'published', 'left-open.md', $ownerId);
+$pdo->prepare("UPDATE `{$prefix}posts` SET published_at = ? WHERE slug = ?")->execute(['2026-12-27 02:36:00', 'left-open']);
+$id = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug = 'left-open'")->fetchColumn();
+$opened = bts_form_fields(bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'], 'name="body_markdown"');
+bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id]);
+$answer = bts_request($site, '/admin/edit.php?id=' . $id, $owner, ['body_markdown' => 'Typed in the open editor.'] + $opened);
+$back = (string)parse_url((string)$answer['location'], PHP_URL_PATH) . '?' . (string)parse_url((string)$answer['location'], PHP_URL_QUERY);
+bts_request($site, $back, $owner, bts_form_fields(bts_request($site, $back, $owner)['body'], 'name="body_markdown"'));
+bts_expect(str_contains($back, 'typed=') && trim((string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE id = {$id}")->fetchColumn()) === 'Typed in the open editor.' && $madeAt($id) === '2026-12-26 21:36:00',
+    'Sent again after that refusal, the text is saved and the draft keeps its time (' . $madeAt($id) . ')');
+$pdo->exec("DELETE FROM `{$prefix}posts` WHERE id = {$id}");
+
 // Each record's screens address its post by id (Work 65F).
 foreach (['draft' => 'alpha', 'scheduled' => 'charlie', 'published' => 'delta'] as $status => $slug) {
     $links = bts_links($pages[$status]);

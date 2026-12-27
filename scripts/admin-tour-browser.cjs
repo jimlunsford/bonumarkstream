@@ -555,10 +555,6 @@ function forcedTargets() {
               await record(name + '-' + control + '-' + value);
             });
           }
-          await attempt(name + '-sidebar-not-sticky', async () => {
-            await screenControl(() => page.locator('[data-screen-toggle="stickySidebar"]').setChecked(false));
-            await record(name + '-sidebar-not-sticky', {sizes: ['desktop']});
-          });
           await attempt(name + '-screen-reset', async () => {
             await screenControl(() => page.locator('[data-screen-controls-reset]').click());
           });

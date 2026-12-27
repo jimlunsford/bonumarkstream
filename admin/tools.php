@@ -29,7 +29,7 @@ try {
     $taskStatus = [];
 }
 $taskLabel = match ((string)($taskStatus['status'] ?? 'unknown')) {
-    'healthy' => 'Healthy', 'stale' => 'Stale', default => 'Unknown / not yet checked',
+    'healthy' => 'Healthy', 'stale' => 'Stale', 'failed' => 'Needs attention', default => 'Unknown / not yet checked',
 };
 $groups = [
     'Inspect and schedule' => [

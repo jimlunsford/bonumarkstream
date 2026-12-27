@@ -718,6 +718,14 @@
       ]
     },
     {
+      "name": "Run editor places and media browser regression test",
+      "seconds": {"php81-mysql": 30, "php81-mariadb": 25, "php83-mysql": 30, "php83-mariadb": 25, "php84-mariadb": 28, "php85-mysql": 30},
+      "needs": ["chrome"],
+      "run": [
+        "php scripts/editor-places-media-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Trash address HTTP regression test",
       "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 9},
       "run": [

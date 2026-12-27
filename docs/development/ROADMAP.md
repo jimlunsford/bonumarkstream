@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-26.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-27.
 
 ## How To Use This File
 
@@ -22,20 +22,20 @@ Other records:
 
 ## Current State
 
-As of 2026-12-26:
+As of 2026-12-27:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.11 (`7e065e4`), a development build, delivered 2026-12-20. Not a public release. It packages Works 71 to 75.
 - **`main`:** `VERSION` reads 0.8.11.
 - **Next build number:** 0.8.12.
-- **Active Work:** none. The first area, Accounts and Sessions, is done. The second area, Public Pages, Feeds and Search, is reviewed, and Works 76, 77A, 77B, 77C, 78, 81A, 81B, 82, 83 and 84A made its fixes. Work 79 took out the labels above headings, and Work 80 the sitemap's styled page. The area was checked again on 2026-12-25, and Works 81A and 81B are what that asked for, and Works 82 and 83 made the fixes found since. The area was checked once more on 2026-12-26. Works 84A and 84B are the two Works that asked for: 84B keeps text the owner sent from being lost on the way, and fixes what else was known and small. When to build 0.8.12, and a public release, are the owner's call.
+- **Active Work:** none. The first two areas are done: Accounts and Sessions, and Public Pages, Feeds and Search. The ten areas left are reviewed in three waves, and Works 85A, 85B and 85C made the fixes the owner chose from the first: Comments, Likes and Profiles; Editor and Markdown; Media and Outbound Requests; and Posts and Publishing. When to build 0.8.12, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
 **Version:** 0.8.12, not built yet. When to build it is the owner's call. v0.8.11 was delivered as a development build on 2026-12-20 (see [`BUILDS.json`](../../BUILDS.json)); whether a build becomes a public release is the owner's decision.
 
-**Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80, 81A, 81B, 82, 83, 84A and 84B, merged since v0.8.11 (see Done Since v0.8.11), and the Works that follow them.
+**Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80, 81A, 81B, 82, 83, 84A and 84B, merged since v0.8.11 (see Done Since v0.8.11), Works 85A, 85B and 85C, and the Works that follow them.
 
 ### Done Since v0.8.11
 
@@ -56,6 +56,9 @@ These ship in v0.8.12.
 | 83 | [#142](https://github.com/jimlunsford/bonumarkstream/pull/142) | A request that shows no one the composer takes nothing: shared text, and the notices waiting for the composer, stay for a page that is shown when the composer only renews its form token after a refused Post, and on a `HEAD` of a public page |
 | 84A | [#143](https://github.com/jimlunsford/bonumarkstream/pull/143) | A Page or post that was never public goes out with the words it has when it's published, wherever it was stored since: Restore Over Current gives such a Page the address the title it puts back makes, and the mark Restore as Draft adds to an address doesn't make it the owner's; a draft's description follows its text after a restore, Trash or an import too, also in a draft of v0.8.5 or earlier with quotation marks in its text; what the site made of a post follows the text Recovery puts back; an import that renames a draft gives its address the next number; the upgrade notes say to save or close an open Page editor first |
 | 84B | [#144](https://github.com/jimlunsford/bonumarkstream/pull/144) | Several shares wait their turn, up to 20, and one the composer says comes next waits for it; two refused texts are both kept, another text from a form that has saved is not called saved, and a text the browser keeps stays until it is posted; a page no one sees takes no notice or share; with `config.php` gone from an installed site, every address says so, and a buffer it opens stays whole; an editor shows up whole or not at all; a draft that says it is a draft and names no publication time keeps none; Restore as Draft works for a very long address; an old value cut at a line separator follows its post's text |
+| 85A | [#146](https://github.com/jimlunsford/bonumarkstream/pull/146) | The editor and the composer: text a code box shows is saved; Save Draft saves a draft; a save over a newer version stops and keeps what was typed, as a refused save does; a paste keeps its text and Ctrl+Z takes it back; Schedule without a time and an emptied post are refused; lists, figures, captions and media land as written; the kept copy holds a Page's title and Slug; Enter in the composer presses the main button; quotes nest up to 32 levels and a table's empty cells have a limit |
+| 85B | [#147](https://github.com/jimlunsford/bonumarkstream/pull/147) | Profiles, comments and uploads: a refused Save Profile keeps what was typed, and Edit Profile says what it left out; an older page doesn't undo a newer save; deleting an account asks what happens to its comments; a Profile with many pictures loads faster; an export that breaks off leaves no file; image processing has a limit in memory and time; likes from other servers are counted in one step; a video or audio file says its place and camera data stay in it; a cleaned JPEG keeps its colour profile |
+| 85C | [#145](https://github.com/jimlunsford/bonumarkstream/pull/145) | Posts, places, link cards and the rest: a link card keeps the apostrophes in a title, reads pages in other character sets and cut pages, follows up to two redirects and is made only of a page that answers; Publish selected drafts takes drafts only, and the Scheduled tab has Publish selected now; deleting for good asks first; a post keeps its own copy of its place, with a Show as choice, and a new place takes the position of that moment; Scheduled Tasks goes on after a run by another account, names the account for cron, and is Healthy only after a run that succeeded; Move to Drafts keeps the post's time; Compare and View name what else a restore would change; Export says it holds the real name of a place shown by its city or area; the Add Media tiles have one layout and the Publish card covers nothing; the owner-run upgrade stops when `config.php` is gone; a newer push of a pull request stops its older CI run |
 
 ### Done Since v0.8.10
 
@@ -154,7 +157,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 6. **The build, 0.8.9.** Done: delivered on 2026-12-17 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 7. **The backlog decided for 0.8.10.** Done, in Works 69 and 70.
 8. **The build, 0.8.10.** Done: delivered on 2026-12-18 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
-9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, Works 74 and 75 after its first and second rechecks, and its third recheck came back clean, so its reviews are done. Public Pages, Feeds and Search second: reviewed, and its fixes made in Works 76, 77A, 77B, 77C and 78; Work 79 took out the labels above headings, and Work 80 the sitemap's styled page. Its recheck asked for more, which Works 81A and 81B made, then Works 82 and 83. Another recheck asked for Works 84A and 84B, which are done.
+9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time is reviewed, the owner chooses what's fixed, and a check confirms the fixes. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, and done. Public Pages, Feeds and Search second: reviewed, fixed in Works 76, 77A, 77B, 77C and 78 (with Work 79 taking out the labels above headings, and Work 80 the sitemap's styled page), checked again with Works 81A, 81B, 82, 83, 84A and 84B for what that asked, and done. The ten left are reviewed in three waves, side by side. The first wave's fixes are Works 85A, 85B and 85C.
 10. **The build, 0.8.11.** Done: delivered on 2026-12-20 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.

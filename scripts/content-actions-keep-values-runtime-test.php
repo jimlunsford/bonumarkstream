@@ -203,7 +203,21 @@ bts_section('Publish keeps a post\'s place, its link preview and its text', stat
 
     $ids = kv_seed($site, 'publish-scheduled', 'scheduled');
     $before = kv_before($site, $ids);
-    $answer = kv_send($site, '/admin/content.php', ['csrf_token' => $token(), 'bulk_action' => 'publish', 'selected' => array_map(static fn(int $id): string => 'scheduled|' . $id, array_values($ids))], $owner);
+    $pdo = bts_pdo();
+    $table = bts_site($site)['prefix'] . 'posts';
+    $state = static fn(): array => $pdo->query('SELECT id, status, scheduled_at FROM `' . $table . '` WHERE id IN (' . implode(',', array_map('intval', $ids)) . ') ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $waiting = $state();
+    // "Publish selected drafts" takes drafts only, as the All tab offers it,
+    // a draft list opened before the post was scheduled included.
+    foreach (['scheduled', 'draft'] as $listedAs) {
+        $answer = kv_send($site, '/admin/content.php', ['csrf_token' => $token(), 'bulk_action' => 'publish', 'selected' => array_map(static fn(int $id): string => $listedAs . '|' . $id, array_values($ids))], $owner);
+        bts_check(str_contains($answer['notice'], '3 scheduled posts were left as they are.') && str_contains($answer['notice'], 'Publish selected now') && $state() === $waiting,
+            'Publish selected drafts leaves scheduled posts listed as ' . $listedAs . ', and says so (' . $answer['notice'] . ')');
+    }
+    $list = bts_request($site, '/admin/content.php?status=scheduled', $owner)['body'];
+    bts_check(str_contains($list, '<option value="publish_now">Publish selected now</option>') && !str_contains($list, 'Publish selected drafts'),
+        'The Scheduled tab offers Publish selected now');
+    $answer = kv_send($site, '/admin/content.php', ['csrf_token' => $token(), 'bulk_action' => 'publish_now', 'selected' => array_map(static fn(int $id): string => 'scheduled|' . $id, array_values($ids))], $owner);
     bts_check(str_contains($answer['notice'], '3 posts published'), 'Bulk Publish publishes three scheduled posts now (' . $answer['notice'] . ')');
     kv_check_kept($site, 'Bulk Publish of scheduled posts', $before, $ids, 'published');
 });

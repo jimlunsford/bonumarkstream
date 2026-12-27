@@ -99,6 +99,9 @@ function bms_editor_note_saved(int $postId = 0): void
  * a reload shows it again and sends nothing. The save that goes through
  * forgets it (bms_editor_note_saved()).
  *
+ * The hidden time a Stream Post was made (stream_created_at) is left to the
+ * stored post: a post moved to Drafts since holds it on the site's clock.
+ *
  * $stored is the post as it is stored now, or null for a new Page. With
  * $changed, it changed since the form was opened: the form then goes on from
  * it, so that a second save goes over it.
@@ -107,7 +110,7 @@ function bms_editor_refuse(string $url, ?array $stored, string $message, string 
 {
     $sent = [];
     foreach ($_POST as $name => $value) {
-        if (is_string($name) && !in_array($name, ['csrf_token', 'confirm_slug_change', 'editor_key'], true) && (is_string($value) || is_array($value))) {
+        if (is_string($name) && !in_array($name, ['csrf_token', 'confirm_slug_change', 'editor_key', 'stream_created_at'], true) && (is_string($value) || is_array($value))) {
             $sent[$name] = is_array($value) ? array_filter($value, 'is_string') : $value;
         }
     }
@@ -651,7 +654,6 @@ function bms_editor_screen_controls(string $contentType = 'stream', ?bool $revis
             <legend>Editor chrome</legend>
             <label><input type="checkbox" data-screen-toggle="metrics" checked> Show word and character counts</label>
             <label><input type="checkbox" data-screen-toggle="previewTools" checked> Show preview refresh buttons</label>
-            <label><input type="checkbox" data-screen-toggle="stickySidebar" checked> Keep sidebar sticky on desktop</label>
           </fieldset>
 
           <fieldset>

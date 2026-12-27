@@ -200,7 +200,7 @@ $staticReady = $staticRendererReady;
   <div><dt>Full recovery</dt><dd>Keep server backups of the database and the site files, including <code>_bonumark_stream/config.php</code> and <code>media/</code>. Restoring those backups is the only way to recover everything.</dd></div>
 </dl>
 </section>
-<section class="system-section"><h2>Portable content and public-facing outputs</h2><p class="meta">Review the contents before sharing. Markdown includes draft and scheduled content, stored content versions, and media library details such as original file names; public media can include files used by unpublished content.</p>
+<section class="system-section"><h2>Portable content and public-facing outputs</h2><p class="meta">Review the contents before sharing. Markdown includes draft and scheduled content, stored content versions, and media library details such as original file names; public media can include files used by unpublished content. Markdown and Full exports also hold the real name of a place whose post shows only its city or area.</p>
 <div class="system-export-list">
 <?php foreach ([
   'markdown' => ['Markdown', 'Stream Posts and Pages from database records, including drafts and scheduled posts, with front matter, publication times, pin state, media library details, and stored content versions. Media files are not included; use Full to move media too.'],

@@ -13,6 +13,32 @@ function bms_scheduled_tasks_lock_path(): string
     return bms_root_path('tmp/scheduled-tasks.lock');
 }
 
+/**
+ * The lock file at $path, opened, or false. A file another account made, as a
+ * cron run by another account may, is opened for reading, so it does not stop
+ * the site's own runs. Others are opened for writing, which flock() needs on
+ * a network file system.
+ */
+function bms_scheduled_open_lock(string $path): mixed
+{
+    $directory = dirname($path);
+    if (!is_dir($directory)) {
+        @mkdir($directory, 0755, true);
+    }
+    $handle = @fopen($path, 'c');
+    return $handle !== false || !is_file($path) ? $handle : @fopen($path, 'r');
+}
+
+/** The account PHP runs as here, or '' when PHP cannot tell. */
+function bms_scheduled_tasks_php_account(): string
+{
+    if (!function_exists('posix_geteuid') || !function_exists('posix_getpwuid')) {
+        return '';
+    }
+    $account = @posix_getpwuid(posix_geteuid());
+    return is_array($account) ? (string)($account['name'] ?? '') : '';
+}
+
 function bms_scheduled_tasks_allowed_sources(): array
 {
     return ['public_traffic', 'heartbeat', 'admin', 'manual', 'server_cron', 'web_cron'];
@@ -61,10 +87,12 @@ function bms_scheduled_tasks_web_cron_enabled(): bool
 
 function bms_scheduled_tasks_last_run_timestamp(): int
 {
-    if (isset($GLOBALS['bms_scheduled_tasks_last_run_at'])) {
-        return (int)$GLOBALS['bms_scheduled_tasks_last_run_at'];
-    }
-    return max(0, (int)bms_setting('scheduled_tasks_last_run_at', '0'));
+    $last = isset($GLOBALS['bms_scheduled_tasks_last_run_at'])
+        ? (int)$GLOBALS['bms_scheduled_tasks_last_run_at']
+        : max(0, (int)bms_setting('scheduled_tasks_last_run_at', '0'));
+    // One ahead of the clock, as after the server's clock was wrong once,
+    // counts as none, so tasks don't wait for that time to come.
+    return $last > time() + 60 ? 0 : $last;
 }
 
 function bms_scheduled_tasks_mark_last_run(array $result): void
@@ -149,8 +177,14 @@ function bms_scheduled_tasks_status(): array
     if ($lastRunAt > 0) {
         $threshold = max(900, $expectedMinutes * 60 * 3);
         if ($ageSeconds !== null && $ageSeconds <= $threshold) {
-            $status = 'healthy';
-            $message = 'Recent task activity is within the expected interval.';
+            $lastStatus = (string)($GLOBALS['bms_scheduled_tasks_last_status'] ?? bms_setting('scheduled_tasks_last_status', ''));
+            if ($lastStatus === 'completed') {
+                $status = 'healthy';
+                $message = 'Recent task activity is within the expected interval.';
+            } else {
+                $status = 'failed';
+                $message = 'The last run did not succeed.';
+            }
         } else {
             $status = 'stale';
             $message = 'No task run has been recorded within three expected intervals.';
@@ -331,12 +365,7 @@ function bms_run_due_scheduled_posts(int $limit = 20): array
         return ['published' => 0, 'skipped' => 0];
     }
     $limit = max(1, min(50, $limit));
-    $lockPath = bms_scheduled_posts_lock_path();
-    $lockDir = dirname($lockPath);
-    if (!is_dir($lockDir)) {
-        @mkdir($lockDir, 0755, true);
-    }
-    $handle = @fopen($lockPath, 'c');
+    $handle = bms_scheduled_open_lock(bms_scheduled_posts_lock_path());
     if (!$handle) {
         return ['published' => 0, 'skipped' => 0];
     }
@@ -827,18 +856,22 @@ function bms_run_due_tasks(string $source = 'manual', bool $force = false, int $
         }
     }
 
-    $lockPath = bms_scheduled_tasks_lock_path();
-    $lockDir = dirname($lockPath);
-    if (!is_dir($lockDir)) {
-        @mkdir($lockDir, 0755, true);
-    }
-    $handle = @fopen($lockPath, 'c');
+    $handle = bms_scheduled_open_lock(bms_scheduled_tasks_lock_path());
     if (!$handle) {
-        return array_merge($base, [
+        $result = array_merge($base, [
             'ok' => false,
             'status' => 'error',
             'message' => 'Could not create the scheduled-task lock file.',
         ]);
+        // Said on the Scheduled Tasks screen too, where the database can be
+        // written.
+        try {
+            bms_scheduled_tasks_mark_last_run($result);
+            bms_scheduled_tasks_record_history($result);
+        } catch (Throwable $e) {
+            error_log('Bonumark Stream scheduled-task history error: ' . $e->getMessage());
+        }
+        return $result;
     }
     if (!flock($handle, LOCK_EX | LOCK_NB)) {
         fclose($handle);

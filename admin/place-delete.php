@@ -15,8 +15,10 @@ if ($place === null) {
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     bms_verify_csrf();
-    $confirmation = trim((string)($_POST['confirm_name'] ?? ''));
-    if (!hash_equals((string)$place['name'], $confirmation)) {
+    // Both as a place name is stored, so a space nobody sees, in an older
+    // name or in what was typed, does not stop the match.
+    $confirmation = bms_place_clean_text($_POST['confirm_name'] ?? '', 190);
+    if (!hash_equals(bms_place_clean_text($place['name'], 190), $confirmation)) {
         bms_flash('Enter the exact place name to confirm deletion.', 'error');
         bms_redirect(bms_admin_url('place-delete.php?id=' . $id));
     }

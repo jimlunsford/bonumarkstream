@@ -101,6 +101,17 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **PHP's messages stay off the pages where the host keeps `display_errors` on.** The site turns that setting off, and where the host locks it on, a page that met a PHP warning showed PHP's message. Now the site keeps the messages in the error log alone. System Check's **PHP error messages** row still warns: a message PHP gives before the site's code has loaded can show.
 - **A stack trace in PHP's error log no longer holds what a function was given.** It names the functions, the files and the lines, for web requests and for the command line, on every PHP version.
 - **The sitemap is whole on a full disk.** Where the host shows PHP's messages, a sitemap that couldn't be kept started with one, so it wasn't valid.
+- **A link card reads more pages.** A title, description or picture address keeps the apostrophes and quotes inside it; pages written in another character set, and pages cut at the 256 KB the preview reads, keep their title and description. A card follows up to two redirects, such as a short link or an address without its `www`, each checked before it is asked for, and is made only of a page that answers with 200 to 299, so it never says "301 Moved Permanently" or "404 Not Found". Cards already on posts stay as they are.
+- **Publish selected drafts takes drafts only.** It also published scheduled posts selected with it, at once. Now they keep their time, and Admin says how many were left. The Scheduled tab has **Publish selected now** instead.
+- **Deleting for good asks first.** Empty Trash, **Delete permanently** and the bulk delete ask before they delete, for posts and Pages, with how many and that older versions stay in Admin → Revisions.
+- **A title that begins with "Stream" is listed as it is** in Admin → Content, unless a version before v0.5.0 made it from the text.
+- **A post keeps its own copy of its place.** A save took the saved place's new name and city from Local Places. Now it takes a new copy only when you pick a place again, and a **Show as** choice beside the place, in the composer and the editor, sets how this post shows it. A new place gets the position of the moment you save it, and a place name keeps no hidden spaces at its ends.
+- **Scheduled tasks.** A lock file that a run by another account made no longer stops the site's own runs. The screen and [Scheduled Tasks](SCHEDULED-TASKS.md#server-cron) name the account your cron command must run as. **Healthy** is shown only when the last run succeeded, a run that can't start says so there, and a last run stored ahead of the clock counts as none, so scheduled posts don't wait for that time.
+- **Move to Drafts keeps the post's own time.** It stored the publish time, kept in UTC, as the draft's own, which is read on the site's clock. Posts already moved stay as they are.
+- **Compare and View say what else a restore would change:** title, description, photos, link card and place, with the place's name when it would be public again.
+- **Export says what it holds.** Markdown and Full exports hold the real name of a place whose post shows only its city or area.
+- **The Add Media tiles have one layout** in both editors, and **the Publish card scrolls with the page** at every width, so it covers no card below it. The screen option that kept the sidebar's Publish card in place is gone.
+- **The owner-run upgrade stops when `config.php` is gone**, before it changes a file, whatever version the site runs.
 
 ## v0.8.11 development build
 

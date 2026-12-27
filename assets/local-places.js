@@ -36,6 +36,8 @@
       var toggle = form.querySelector('[data-local-places-toggle]');
       var placeId = picker.querySelector('[data-place-id]');
       var modeInput = picker.querySelector('[data-place-display-mode]');
+      var pickedInput = picker.querySelector('[data-place-picked]');
+      var showAs = picker.querySelector('[data-place-show-as]');
       var select = picker.querySelector('[data-place-select]');
       var pickerBody = picker.querySelector('[data-place-picker-body]');
       var selected = picker.querySelector('[data-place-selected]');
@@ -53,11 +55,19 @@
       var createStatus = picker.querySelector('[data-place-create-status]');
       var newName = picker.querySelector('[data-place-new-name]');
       var newPublicLabel = picker.querySelector('[data-place-new-public-label]');
-      var newLatitude = picker.querySelector('[data-place-new-latitude]');
-      var newLongitude = picker.querySelector('[data-place-new-longitude]');
       var nearbyEndpoint = coreEndpoint(picker.getAttribute('data-nearby-endpoint'), ['admin/places-nearby.php']);
       var saveEndpoint = coreEndpoint(picker.getAttribute('data-save-endpoint'), ['admin/places-save.php']);
       var lastFocused = null;
+      // The place attached to the post, as the post holds it: its own copy,
+      // until a place is picked here.
+      var current = selected && selected.hasAttribute('data-place-name') ? {
+        name: selected.getAttribute('data-place-name'),
+        area_label: selected.getAttribute('data-place-area') || '',
+        locality: selected.getAttribute('data-place-locality') || '',
+        region: selected.getAttribute('data-place-region') || '',
+        country: selected.getAttribute('data-place-country') || ''
+      } : null;
+      var saving = false;
 
       var setStatus = shared.setStatus.bind(null, status);
       var setCreateStatus = shared.setStatus.bind(null, createStatus);
@@ -154,6 +164,14 @@
         }, 0);
       }
 
+      function showLabels(place, mode) {
+        var labels = labelsFor(place, mode);
+        if (selectedPrimary) selectedPrimary.textContent = labels.primary;
+        if (selectedSecondary) selectedSecondary.textContent = labels.secondary;
+      }
+
+      // A place picked here: the post takes a new copy of it when saved, and
+      // shows it as the place's own setting says until Show as changes it.
       function setSelected(place, mode) {
         if (!place || !place.id) {
           clearSelected();
@@ -162,9 +180,10 @@
         mode = mode || place.default_display_mode || 'exact';
         if (placeId) placeId.value = String(place.id);
         if (modeInput) modeInput.value = mode;
-        var labels = labelsFor(place, mode);
-        if (selectedPrimary) selectedPrimary.textContent = labels.primary;
-        if (selectedSecondary) selectedSecondary.textContent = labels.secondary;
+        if (pickedInput) pickedInput.value = '1';
+        current = place;
+        showLabels(place, mode);
+        if (showAs) showAs.hidden = false;
         if (selected) selected.classList.add('is-selected');
         if (change) change.hidden = false;
         if (remove) remove.hidden = false;
@@ -182,6 +201,9 @@
       function clearSelected() {
         if (placeId) placeId.value = '';
         if (modeInput) modeInput.value = 'exact';
+        if (pickedInput) pickedInput.value = '0';
+        current = null;
+        if (showAs) showAs.hidden = true;
         if (select) select.value = '';
         if (selectedPrimary) selectedPrimary.textContent = '';
         if (selectedSecondary) selectedSecondary.textContent = '';
@@ -213,12 +235,10 @@
           var latitude = Number(position.coords.latitude);
           var longitude = Number(position.coords.longitude);
           var accuracy = Number(position.coords.accuracy || 0);
-          if (newLatitude) newLatitude.value = latitude.toFixed(7);
-          if (newLongitude) newLongitude.value = longitude.toFixed(7);
           callback(latitude, longitude, accuracy);
         }, function () {
           failed('Location permission was denied or the device could not provide a location.');
-        }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+        }, { enableHighAccuracy: false, timeout: 10000, maximumAge: forCreate ? 0 : 60000 });
       }
 
       function renderNearby(places) {
@@ -284,20 +304,40 @@
         }, false, nearbyReady);
       }
 
+      // A new place gets the position of the moment it is saved.
       function saveCurrentPlace() {
         if (!saveEndpoint || !window.fetch) {
           setStatus('Saving places is unavailable in this browser.', true);
           return;
         }
+        if (saving) {
+          return;
+        }
+        var nameMissing = function () {
+          if (newName && newName.value.trim()) {
+            return false;
+          }
+          setCreateStatus('Enter a place name before saving.', true);
+          if (newName) newName.focus();
+          return true;
+        };
+        if (nameMissing()) {
+          return;
+        }
+        saving = true;
+        if (saveButton) saveButton.disabled = true;
+        var done = function () {
+          saving = false;
+          if (saveButton) saveButton.disabled = false;
+        };
         var saveWithCoordinates = function (latitude, longitude) {
-          var name = newName ? newName.value.trim() : '';
-          var publicLabel = newPublicLabel ? newPublicLabel.value.trim() : '';
-          if (!name) {
-            setCreateStatus('Enter a place name before saving.', true);
-            if (newName) newName.focus();
+          // Closed while the position was found, or the name taken out.
+          if ((createModal && createModal.hidden) || nameMissing()) {
+            done();
             return;
           }
-          if (saveButton) saveButton.disabled = true;
+          var name = newName.value.trim();
+          var publicLabel = newPublicLabel ? newPublicLabel.value.trim() : '';
           setCreateStatus('Saving this place locally…', false);
           var body = new URLSearchParams();
           body.set('csrf_token', shared.csrfToken(form));
@@ -330,20 +370,9 @@
             if (newPublicLabel) newPublicLabel.value = '';
           }).catch(function (error) {
             setCreateStatus(error && error.message ? error.message : 'The place could not be saved.', true);
-          }).finally(function () {
-            if (saveButton) saveButton.disabled = false;
-          });
+          }).finally(done);
         };
-
-        var latitude = newLatitude && newLatitude.value ? parseFloat(newLatitude.value) : NaN;
-        var longitude = newLongitude && newLongitude.value ? parseFloat(newLongitude.value) : NaN;
-        if (!isNaN(latitude) && !isNaN(longitude)) {
-          saveWithCoordinates(latitude, longitude);
-          return;
-        }
-        requestPosition(function (lat, lng) {
-          saveWithCoordinates(lat, lng);
-        }, true);
+        requestPosition(saveWithCoordinates, true, done);
       }
 
       if (toggle) {
@@ -365,10 +394,19 @@
           setStatus('Location attached to this post.', false);
         });
       }
+      if (modeInput) {
+        modeInput.addEventListener('change', function () {
+          if (current) showLabels(current, modeInput.value);
+        });
+      }
       if (change) {
         change.addEventListener('click', function () {
           if (pickerBody) pickerBody.hidden = false;
-          if (select) select.focus();
+          if (select) {
+            // So that choosing the same place again is a choice too.
+            select.value = '';
+            select.focus();
+          }
         });
       }
       if (remove) {

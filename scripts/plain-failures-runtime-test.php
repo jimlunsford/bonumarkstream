@@ -877,6 +877,15 @@ bts_section('The command-line scripts, on a site whose config.php can\'t be read
     rename($root . '/_bonumark_stream/config.php', $root . '/_bonumark_stream/config.php.away');
     try {
         $run('config.php gone');
+        // An older site's code takes a missing config.php for a new site, so
+        // deploy-update.php says it itself, before it loads that code. One
+        // that only says it was loaded stands in for it.
+        $code = (string)file_get_contents($root . '/_bonumark_stream/app/database.php');
+        file_put_contents($root . '/_bonumark_stream/app/database.php', "<?php\necho \"SITE CODE LOADED\\n\"; exit(0);\n");
+        $result = bts_capture([PHP_BINARY, dirname(__DIR__) . '/scripts/deploy-update.php', '--site-root=' . $root, '--allow-root', '--yes', '--confirm-db-backup', $zip], null, 60, null, $root);
+        file_put_contents($root . '/_bonumark_stream/app/database.php', $code);
+        bts_check($result['status'] === 1 && str_contains($result['stderr'], '_bonumark_stream/config.php can\'t be read') && str_contains($result['stderr'], 'Nothing was changed') && !str_contains($result['stdout'], 'SITE CODE LOADED'),
+            'deploy-update.php says config.php is gone before it loads the site\'s code, whatever version the site runs (' . bts_show([$result['status'], trim($result['stdout'] . $result['stderr'])]) . ')');
     } finally {
         rename($root . '/_bonumark_stream/config.php.away', $root . '/_bonumark_stream/config.php');
     }

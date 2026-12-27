@@ -57,7 +57,12 @@ bms_admin_header($title, $isPage ? [
     }
     // Restore is offered only for a revision with something to restore.
     $canRestore = bms_revision_has_content($viewRevision);
+    $viewedPost = $canRestore ? bms_revision_compared_post($viewRevision) : null;
+    if ($viewedPost !== null) {
+        bms_require_content_file_access((string)$viewedPost['section'], (string)$viewedPost['filename'], 'edit_content', $viewedPost);
+    }
   ?>
+  <?= $viewedPost !== null ? bms_revision_other_changes_markup($viewRevision, $viewedPost) : '' ?>
   <section class="panel revision-view-panel">
     <div class="section-header-row">
       <div>

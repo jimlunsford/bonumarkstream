@@ -44,14 +44,20 @@ function bms_place_normalize_category(string $category): string
     return array_key_exists($category, bms_place_categories()) ? $category : 'other';
 }
 
+/**
+ * One line of a place's text: no tags, runs of spaces as one, and no spaces
+ * at its ends, hidden ones included (a no-break or zero-width space).
+ */
 function bms_place_clean_text(mixed $value, int $limit): string
 {
-    $value = trim(bms_html_strip_tags((string)$value));
-    $value = preg_replace('/\s+/u', ' ', $value) ?? $value;
+    $hidden = '[\s\p{Z}\x{200B}\x{2060}\x{FEFF}]';
+    $trim = static fn(string $text): string => preg_replace('/\A' . $hidden . '++|(?<!' . $hidden . ')' . $hidden . '++\z/u', '', $text) ?? trim($text);
+    $value = bms_html_strip_tags((string)$value);
+    $value = $trim(preg_replace('/\s++/u', ' ', $value) ?? $value);
     if (function_exists('mb_substr')) {
-        return bms_text_substr($value, 0, $limit);
+        return $trim(bms_text_substr($value, 0, $limit));
     }
-    return substr($value, 0, $limit);
+    return trim(substr($value, 0, $limit));
 }
 
 function bms_place_coordinate(mixed $value, string $axis): float
@@ -404,45 +410,41 @@ function bms_place_from_page(array $page): ?array
 }
 
 /**
- * The place of the Stream Post the form being sent holds. $stored is the post
- * it edits, as it is stored: a place that is no longer in Local Places stays
- * on the post that has it. A new post has none.
+ * The place of the Stream Post the form being sent holds. A post keeps its own
+ * copy of its place: it takes a new one from Local Places only when the place
+ * was picked in this form (location_place_picked), or is another place than
+ * $stored, the post it edits, has. "Show as" sets how this post shows its
+ * copy. A new post has no $stored.
  */
 function bms_place_request_fields(?array $stored = null): array
 {
     $existing = is_array($stored['front_matter'] ?? null) ? $stored['front_matter'] : [];
     $keys = ['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'];
-    if (array_key_exists('location_control_present', $_POST)) {
-        $placeId = max(0, (int)($_POST['location_place_id'] ?? 0));
-        if ($placeId < 1) {
-            return [];
-        }
-        $place = bms_place_get($placeId);
-        if ($place !== null) {
-            return bms_place_snapshot_fields($place, (string)($_POST['location_display_mode'] ?? ''));
-        }
-        if ((int)($existing['location_place_id'] ?? 0) === $placeId) {
-            $fields = [];
-            foreach ($keys as $key) {
-                $value = trim((string)($existing[$key] ?? ''));
-                if ($value !== '') {
-                    $fields[$key] = $value;
-                }
-            }
-            $fields['location_display_mode'] = bms_place_normalize_display_mode((string)($_POST['location_display_mode'] ?? $fields['location_display_mode'] ?? 'exact'));
-            return $fields;
-        }
-        return [];
-    }
-
-    $fields = [];
+    $kept = [];
     foreach ($keys as $key) {
         $value = trim((string)($existing[$key] ?? ''));
         if ($value !== '') {
-            $fields[$key] = $value;
+            $kept[$key] = $value;
         }
     }
-    return $fields;
+    if (!array_key_exists('location_control_present', $_POST)) {
+        return $kept;
+    }
+    $placeId = max(0, (int)($_POST['location_place_id'] ?? 0));
+    if ($placeId < 1) {
+        return [];
+    }
+    $same = (int)($existing['location_place_id'] ?? 0) === $placeId;
+    $picked = (string)($_POST['location_place_picked'] ?? '') === '1';
+    $place = !$same || $picked ? bms_place_get($placeId) : null;
+    if ($place !== null) {
+        return bms_place_snapshot_fields($place, (string)($_POST['location_display_mode'] ?? ''));
+    }
+    if ($same) {
+        $kept['location_display_mode'] = bms_place_normalize_display_mode((string)($_POST['location_display_mode'] ?? $kept['location_display_mode'] ?? 'exact'));
+        return $kept;
+    }
+    return [];
 }
 
 /**
@@ -466,6 +468,10 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
     $selectedMode = bms_place_normalize_display_mode((string)($selected['default_display_mode'] ?? 'exact'));
     $selectedLabels = $selected ? bms_place_public_labels($selected, $selectedMode) : ['primary' => '', 'secondary' => ''];
     $context = $context === 'front' ? 'front' : 'editor';
+    // A form given back after a refused save keeps that its place was picked in
+    // it: the editor hands over what was sent in $page['typed'].
+    $sent = (array)($page['typed'] ?? $_POST);
+    $picked = $selectedId > 0 && (string)($sent['location_place_picked'] ?? '') === '1' && (int)($sent['location_place_id'] ?? 0) === $selectedId;
     $pickerId = 'local-places-' . $context;
     $dialogTitleId = $pickerId . '-dialog-title';
     $nearbyEndpoint = bms_admin_url('places-nearby.php');
@@ -476,14 +482,14 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
     <div id="<?= htmlspecialchars($pickerId, ENT_QUOTES, 'UTF-8') ?>" class="local-places-picker local-places-picker-<?= htmlspecialchars($context, ENT_QUOTES, 'UTF-8') ?>" data-local-places data-nearby-endpoint="<?= htmlspecialchars($nearbyEndpoint, ENT_QUOTES, 'UTF-8') ?>" data-save-endpoint="<?= htmlspecialchars($saveEndpoint, ENT_QUOTES, 'UTF-8') ?>"<?= $context === 'front' ? ' data-local-places-script="' . htmlspecialchars(bms_asset_url('assets/local-places.js'), ENT_QUOTES, 'UTF-8') . '" hidden' : '' ?>>
       <input type="hidden" name="location_control_present" value="1">
       <input type="hidden" name="location_place_id" value="<?= $selectedId ?>" data-place-id>
-      <input type="hidden" name="location_display_mode" value="<?= htmlspecialchars($selectedMode, ENT_QUOTES, 'UTF-8') ?>" data-place-display-mode>
+      <input type="hidden" name="location_place_picked" value="<?= $picked ? '1' : '0' ?>" data-place-picked>
 
       <?php if ($context === 'editor'): ?>
         <div class="editor-card-heading"><h3>Location</h3></div>
         <p class="field-help">Choose a saved place or find one nearby. Place details are managed under Admin → Local Places.</p>
       <?php endif; ?>
 
-      <div class="local-places-selected<?= $selected ? ' is-selected' : '' ?>" data-place-selected>
+      <div class="local-places-selected<?= $selected ? ' is-selected' : '' ?>" data-place-selected<?php if ($selected): ?> data-place-name="<?= htmlspecialchars((string)$selected['name'], ENT_QUOTES, 'UTF-8') ?>" data-place-area="<?= htmlspecialchars((string)$selected['area_label'], ENT_QUOTES, 'UTF-8') ?>" data-place-locality="<?= htmlspecialchars((string)$selected['locality'], ENT_QUOTES, 'UTF-8') ?>" data-place-region="<?= htmlspecialchars((string)$selected['region'], ENT_QUOTES, 'UTF-8') ?>" data-place-country="<?= htmlspecialchars((string)$selected['country'], ENT_QUOTES, 'UTF-8') ?>"<?php endif; ?>>
         <div class="local-places-selected-copy">
           <strong data-place-selected-primary><?= htmlspecialchars((string)$selectedLabels['primary'], ENT_QUOTES, 'UTF-8') ?></strong>
           <span data-place-selected-secondary><?= htmlspecialchars((string)$selectedLabels['secondary'], ENT_QUOTES, 'UTF-8') ?></span>
@@ -491,6 +497,19 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
         <div class="local-places-selected-actions">
           <button type="button" class="local-places-change" data-place-change<?= $selected ? '' : ' hidden' ?>>Change</button>
           <button type="button" class="local-places-remove" data-place-remove<?= $selected ? '' : ' hidden' ?>>Remove</button>
+        </div>
+      </div>
+
+      <div class="local-places-show-as" data-place-show-as<?= $selected ? '' : ' hidden' ?>>
+        <div class="local-places-controls">
+          <label>
+            <span class="field-label">Show as</span>
+            <select name="location_display_mode" data-place-display-mode>
+              <?php foreach (bms_place_display_modes() as $modeKey => $modeLabel): ?>
+                <option value="<?= htmlspecialchars($modeKey, ENT_QUOTES, 'UTF-8') ?>"<?= $modeKey === $selectedMode ? ' selected' : '' ?>><?= htmlspecialchars($modeLabel, ENT_QUOTES, 'UTF-8') ?></option>
+              <?php endforeach; ?>
+            </select>
+          </label>
         </div>
       </div>
 
@@ -527,8 +546,6 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
           <div class="local-places-create-fields">
             <label><span class="field-label">Place name</span><input type="text" maxlength="190" autocomplete="off" data-place-new-name></label>
             <label><span class="field-label">Public location label <small>optional</small></span><input type="text" maxlength="190" placeholder="Columbus, Indiana" autocomplete="address-level2" data-place-new-public-label></label>
-            <input type="hidden" data-place-new-latitude>
-            <input type="hidden" data-place-new-longitude>
             <p class="field-help">The device location is saved privately so Bonumark Stream can recognize this place nearby later. Only the place name and public label can appear on posts.</p>
             <p class="local-places-create-status field-help" data-place-create-status aria-live="polite"></p>
           </div>

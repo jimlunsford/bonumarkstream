@@ -359,7 +359,6 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         // disclosure fails the Location checks below rather than this page.
         $add('editor-long-location@1440', $long, $desktop, $editor, ['actions' => [['click' => '.editor-location-card [data-side-card-toggle], details.editor-location-card > summary'], ['pause' => 300]]]);
         $add('editor-long-scrolled@1440', $long, $desktop, $editor, ['actions' => [['scroll' => 0, 'y' => 600], ['pause' => 300]]]);
-        $add('editor-long-not-sticky@1440', $long, $desktop, $editor, ['actions' => [$controls, ['click' => '[data-screen-toggle="stickySidebar"]']]]);
         $add('editor-long-single@1440', $long, $desktop, $editor, ['actions' => [$controls, ['select' => '[data-screen-layout]', 'value' => 'single']]]);
         $add('editor@1440', $short, $desktop, $editor);
         $add('editor@900', $short, [900, 900], $editor);
@@ -1031,22 +1030,17 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         $want($problems, (float)$box($rail)['height'] > 900 - 104, 'the rail is only ' . $box($rail)['height'] . 'px tall');
         $check($problems, 'On a desktop the editor\'s metadata rail is not a scroll container of its own, even when it is taller than the window');
         $problems = [];
-        $same($problems, 'editor-long@1440', 'publish', 'position', 'sticky');
-        $same($problems, 'editor-long@1440', 'publish', 'top', '84px');
+        $same($problems, 'editor-long@1440', 'publish', 'position', 'static');
         $cards = $items('editor-long@1440', 'cards');
         $want($problems, count($cards) >= 4, 'the rail holds ' . count($cards) . ' cards');
         foreach ($cards as $card) {
-            $isPublish = str_contains(' ' . ($card['classes'] ?? '') . ' ', ' publish-card ');
-            $want($problems, $isPublish === (($card['values']['position'] ?? '') === 'sticky'), 'side card ' . ($card['text'] ?? '') . ' is ' . ($card['values']['position'] ?? 'missing'));
+            $want($problems, ($card['values']['position'] ?? '') !== 'sticky', 'side card ' . ($card['text'] ?? '') . ' is ' . ($card['values']['position'] ?? 'missing'));
         }
-        $publish = $box($probe('editor-long-scrolled@1440', 'publish'));
-        $want($problems, $near((float)$publish['top'] - (float)$window('editor-long-scrolled@1440')['scrollY'], 84.0), 'scrolled, the Publish card is ' . round((float)$publish['top'] - (float)$window('editor-long-scrolled@1440')['scrollY'], 1) . 'px from the top');
-        $check($problems, 'With the sticky sidebar on, only the Publish card is sticky, and it stays 84px from the top as the page scrolls');
-        $problems = [];
-        $same($problems, 'editor-long-not-sticky@1440', 'publish', 'position', 'static');
         $same($problems, 'editor-long-single@1440', 'publish', 'position', 'static');
         $want($problems, str_contains((string)($probe('editor-long-single@1440', 'form')['attributes']['class'] ?? ''), 'is-single-column-editor'), 'the single column layout did not apply');
-        $check($problems, 'With the sticky sidebar off, or in the single column layout, the Publish card is not sticky');
+        $publish = $box($probe('editor-long-scrolled@1440', 'publish'));
+        $want($problems, (float)$publish['top'] - (float)$window('editor-long-scrolled@1440')['scrollY'] < 0, 'scrolled, the Publish card is still ' . round((float)$publish['top'] - (float)$window('editor-long-scrolled@1440')['scrollY'], 1) . 'px from the top');
+        $check($problems, 'No card in the editor\'s rail stays in place over the others: the Publish card scrolls with the page');
         $locationHeadings = static function (array &$problems, string $page, string $toggle) use ($probe, $items, $css, $visibleItems): void {
             // The toggle sits in the heading: the heading reads Location besides it.
             $headings = $visibleItems($items($page, 'headings'));

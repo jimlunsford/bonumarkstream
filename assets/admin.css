@@ -1938,9 +1938,33 @@ body.bonumark-admin .media-picker-grid {
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
 }
 
+/* One layout for an Add Media tile in both editors: the picture, the name,
+   then its kind and size. A tile is a button, so it outranks the Admin button
+   rules at rest and under the pointer. */
 body.bonumark-admin .media-picker-item {
   align-content: start;
+  background: var(--admin-surface-2);
+  border: 1px solid var(--admin-border);
+  border-radius: 12px;
+  color: var(--admin-text);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  justify-items: stretch;
   min-height: 190px;
+  min-width: 0;
+  text-align: left;
+}
+
+body.bonumark-admin .media-picker-item:hover,
+body.bonumark-admin .media-picker-item:focus-visible {
+  background: var(--admin-surface-raised);
+  border-color: var(--admin-control-outline);
+  color: var(--admin-text);
+}
+
+body.bonumark-admin .media-picker-item[hidden] {
+  display: none;
 }
 
 body.bonumark-admin .media-picker-thumb {
