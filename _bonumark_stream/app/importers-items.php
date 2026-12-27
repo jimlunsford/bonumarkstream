@@ -156,6 +156,20 @@ function bms_import_markdown_published_instant(array $parsed): string
     return $publishedAt !== '' ? $publishedAt : bms_import_utc_instant(bms_import_markdown_created_raw($parsed));
 }
 
+/**
+ * Whether a parsed Markdown file says itself that it is a draft and names no
+ * publication time: its creation time or its date is not one, so the draft
+ * was never public. A file that only has a date, as from another blog, says
+ * nothing of the kind.
+ */
+function bms_import_markdown_is_unpublished(array $parsed): bool
+{
+    $frontMatter = is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [];
+    $says = strtolower(trim(is_scalar($frontMatter['status'] ?? null) ? (string)$frontMatter['status'] : '')) === 'draft'
+        || in_array(strtolower(trim(is_scalar($frontMatter['draft'] ?? null) ? (string)$frontMatter['draft'] : '')), ['true', 'yes', '1'], true);
+    return $says && trim(is_scalar($frontMatter['published_at'] ?? null) ? (string)$frontMatter['published_at'] : '') === '';
+}
+
 function bms_import_normalize_status(string $value): string
 {
     $value = strtolower(trim($value));

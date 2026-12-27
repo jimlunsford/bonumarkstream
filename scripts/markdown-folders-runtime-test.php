@@ -201,7 +201,8 @@ bts_section('Markdown Folders drafts dated ahead', static function () use ($sour
     }
     $expected = [];
     foreach ($files as $slug => [, , $date, $created]) {
-        $expected[$slug] = ['draft', $slug === 'folder-earlier' ? '2024-06-03 15:00:00' : '', $date, $created];
+        // A file that says it is a draft and names no publication time was never public.
+        $expected[$slug] = ['draft', '', $date, $created];
     }
     $stored = static function () use ($site, $files, $clock, $started): array {
         $posts = mdf_posts($site, array_keys($files));
@@ -220,6 +221,10 @@ bts_section('Markdown Folders drafts dated ahead', static function () use ($sour
     bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET published_at = '2031-06-01 00:00:00' WHERE slug IN ('folder-later', 'folder-later-page')");
     mdf_import_folders($site, $owner, ['force_import' => '1']);
     bts_check_same($stored(), $expected, 'Imported again over drafts that had a time still to come, they are stored');
+    // One in the drafts folder that says nothing of its status keeps its date.
+    mdf_write($site, 'drafts', 'folder-dated.md', "---\ntitle: Folder dated\nslug: folder-dated\ndate: 2024-06-05\n---\n\nFrom a blog.\n");
+    mdf_import_folders($site, $owner, ['force_import' => '1']);
+    bts_check_same(mdf_posts($site, ['folder-dated'])['folder-dated']['published'] ?? '(no post)', '2024-06-04 15:00:00', 'A dated file that doesn\'t say it is a draft keeps its publication time');
     // Its first save in Admin puts the file aside: it holds a date the draft
     // doesn't. The file of any other draft is removed.
     foreach (['folder-later' => true, 'folder-planned' => false] as $slug => $kept) {

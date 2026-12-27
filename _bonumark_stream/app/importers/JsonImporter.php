@@ -242,7 +242,10 @@ class BMS_JsonImporter implements BMS_ImporterInterface
             'featured_media' => $featuredMedia,
             'media_gallery' => $mediaGallery,
             'tags' => $tags,
-            'meta' => ['published_at' => $dates['published_at']],
+            'meta' => [
+                'published_at' => $dates['published_at'],
+                'unpublished_draft' => strtolower(trim($status)) === 'draft' && $this->firstString($record, ['date_published', 'published_at']) === '' ? '1' : '',
+            ],
         ]);
     }
 

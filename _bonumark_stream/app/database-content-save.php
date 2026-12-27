@@ -442,12 +442,13 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
             // time, such as 2024-03-10T08:30:00-05:00, by its day.
             $page['date'] = bms_import_normalize_date((string)($page['date'] ?? ''));
             $publishedAt = bms_import_markdown_published_instant($page);
+            $unpublished = bms_content_status_for_section($section) === 'draft' && bms_import_markdown_is_unpublished($page);
             if ($publishedAt > gmdate('Y-m-d H:i:s') && bms_content_status_for_section($section) === 'draft') {
                 ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt] = bms_import_draft_dates($page['date'], (string)($page['stream_created_at'] ?? ''), $publishedAt);
                 $dates = ['date' => $date, 'stream_created_at' => $createdAt];
                 $page = array_replace($page, $dates, ['front_matter' => array_replace($page['front_matter'], $dates)]);
             }
-            $files[] = ['section' => $section, 'page' => $page, 'published_at' => $publishedAt];
+            $files[] = ['section' => $section, 'page' => $page, 'published_at' => $unpublished ? '' : $publishedAt];
         }
     }
     // Let this site read the files' publication times as UTC first; see

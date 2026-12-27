@@ -608,11 +608,22 @@ bts_section('A time that is still to come, and the address of a private post', s
         'summer-fair' => ['', 'today', 'now'],
         'letter-for-later' => ['', 'today', 'now'],
         'boat-trip' => ['', 'today', 'now'],
-        'past-trip' => ['2024-05-06 10:00:00', '2024-05-06', '2024-05-06 03:00:00'],
+        // It says it is a draft, and names no publication time.
+        'past-trip' => ['', '2024-05-06', '2024-05-06 03:00:00'],
         'quay-walk' => ['', 'today', 'now'],
         'harbour-tour' => ['', 'today', 'now'],
         'owner-dated' => ['', '2031-12-24', '2024-07-08 09:00:00'],
     ], 'The publication time, the date and the creation time each post is stored with');
+
+    // A draft keeps no publication time only where its source says it was
+    // never public: a file that only has a date, as from another blog, keeps
+    // it, imported as a draft too.
+    importers_import($site, $owner, 'never-out.md', 'text/markdown', "---\ntitle: Never out\nslug: never-out\ndraft: true\ndate: 2024-03-09\n---\n\nUnwritten.\n");
+    importers_import($site, $owner, 'dated-only.md', 'text/markdown', "---\ntitle: Dated only\nslug: dated-only\ndate: 2024-03-09\n---\n\nFrom a blog.\n", ['target_status' => 'draft']);
+    importers_import($site, $owner, 'was-out.md', 'text/markdown', "---\ntitle: Was out\nslug: was-out\nstatus: published\ndate: 2024-03-09\n---\n\nFrom a blog.\n", ['target_status' => 'draft']);
+    importers_import($site, $owner, 'named.json', 'application/json', (string)json_encode(['posts' => [['title' => 'Named time', 'slug' => 'named-time', 'body' => 'Out once.', 'date_published' => '2024-03-09T10:00:00Z', 'status' => 'draft']]]));
+    $kept = importers_posts($site, ['never-out', 'dated-only', 'was-out', 'named-time']);
+    bts_check_same(array_map(static fn(array $post): bool => $post['published'] !== '', $kept), ['never-out' => false, 'dated-only' => true, 'was-out' => true, 'named-time' => true], 'Which drafts have a publication time');
 
     // Another title and text, then Publish.
     $shown = [];
