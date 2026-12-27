@@ -568,9 +568,11 @@ function pu_check_account(string $site, string $log, array $tables): void
     }, true);
     bts_check($stored() === $before, 'Nothing of the Profile changed');
 
-    // The export with each table away.
+    // The export with each table away. An account can make ten in an hour,
+    // and here it makes one for each table.
     $wrong = [];
     foreach ($tables as $table) {
+        bts_run($site, "\$pdo->exec('DELETE FROM `' . \$prefix . \"throttle_hits` WHERE bucket = 'profile_export'\"); bts_out(true);");
         pu_without($site, $table, static function () use ($site, $table, &$reader, $form, &$wrong): void {
             $answer = bts_request($site, '/profile-export.php', $reader, ['csrf_token' => $form['csrf_token']]);
             $expected = match ($table) {

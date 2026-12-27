@@ -373,6 +373,9 @@ bts_section('A sign-in that ended while Edit Profile was open', static function 
     $other = $signIn($wrong, $answer, 'mallory');
     $page = bts_request($site, '/account.php?section=profile', $wrong);
     bts_check($other['status'] === 302 && !str_contains($page['body'], 'Typed for an hour') && !str_contains($page['body'], 'kept'), 'Another account that signs in there doesn\'t see it');
+    ep_save($site, $wrong, ep_open($site, $wrong));
+    $again = bts_request($site, '/account.php', $wrong, ['csrf_token' => ep_open($site, $wrong)['csrf_token'], 'action' => 'login', 'return_to' => '/account.php?section=profile', 'username' => 'alice', 'password' => BTS_OWNER_PASSWORD]);
+    bts_check_same([$again['status'], (ep_open($site, $wrong))['headline']], [302, 'Typed for an hour'], 'That account saves its own Profile, and the one that wrote it signs in: the answer, and the headline in Edit Profile');
     $answer = ep_send($site, $jar, $fields);
     $in = $signIn($jar, $answer, 'alice');
     bts_check_same([$in['status'], $in['location']], [302, '/account.php?section=profile'], 'Signed in again as the account that wrote it: the answer');
