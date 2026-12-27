@@ -882,7 +882,7 @@ function bms_activitypub_reconcile_delivery_target(array $delivery): ?array
             continue;
         }
         $identity = $type === 'publication' ? (string)(int)$delivery['event_id'] : (string)$delivery['activity_uri'];
-        $insert = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, created_at, updated_at) SELECT delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, \'pending\', 0, UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP() FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = :id');
+        $insert = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, last_attempt_at, created_at, updated_at) SELECT delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, \'pending\', 0, UTC_TIMESTAMP(), last_attempt_at, UTC_TIMESTAMP(), UTC_TIMESTAMP() FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = :id');
         $insert->execute($values + ['dedupe_key' => hash('sha256', $type . "\n" . $identity . "\n" . $target), 'inbox_url' => $target]);
     }
     if ($current === null) {
@@ -1104,8 +1104,9 @@ const BMS_ACTIVITYPUB_DELIVERY_TRIES = 14;
 const BMS_ACTIVITYPUB_UNAUTHORIZED_RETRIES = 5;
 
 /**
- * Take the next delivery of $type that is due, the one that waits longest,
- * and count the try. Passed over are those in $taken, which this run tried
+ * Take the next delivery of $type that is due and count the try: one that was
+ * never tried before one that was, so a new post doesn't wait behind servers
+ * that don't answer, and then the one that waits longest. Passed over are those in $taken, which this run tried
  * already, and those for a server that didn't answer in this run: they wait
  * for the next. So does an action of the owner's while an earlier one about
  * the same thing waits for the same inbox: a like that was taken back and
@@ -1120,7 +1121,7 @@ function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliver
     while (true) {
         $answering = $run->answeringSql('d.inbox_url');
         $next = bms_db()->prepare('SELECT d.id FROM ' . $table . " d WHERE d.delivery_type = :delivery_type AND d.event_id IS " . ($type === 'publication' ? 'NOT NULL' : 'NULL') . " AND d.status IN ('pending', 'retry') AND d.available_at <= UTC_TIMESTAMP()"
-            . ($taken !== [] ? ' AND d.id NOT IN (' . implode(',', $taken) . ')' : '') . $answering['sql'] . $inOrder . ' ORDER BY d.available_at ASC, d.id ASC LIMIT 1');
+            . ($taken !== [] ? ' AND d.id NOT IN (' . implode(',', $taken) . ')' : '') . $answering['sql'] . $inOrder . ' ORDER BY (d.attempt_count > 0 OR d.last_attempt_at IS NOT NULL) ASC, d.available_at ASC, d.id ASC LIMIT 1');
         $next->execute(['delivery_type' => $type] + $answering['params']);
         $id = (int)$next->fetchColumn();
         if ($id < 1) {

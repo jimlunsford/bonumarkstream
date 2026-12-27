@@ -208,6 +208,23 @@ bts_section('A server that doesn\'t answer is asked once in a run', static funct
     bts_check($rows === [1 => 1, 0 => 25] || $rows === [0 => 25, 1 => 1], 'The others count no try, and wait for the next run (' . bts_show($rows) . ')');
 });
 
+bts_section('A new post doesn\'t wait behind servers that don\'t answer', static function (): void {
+    apd_clear();
+    apd_follower('silent.example', 'sam');
+    apd_publish('Waits for a server that is away.');
+    $GLOBALS['apd_answers'] = ['https://silent.example/inbox' => 0];
+    apd_run();
+    apd_follower('masto.example', 'ann');
+    $GLOBALS['apd_answers'] = ['https://silent.example/inbox' => 503];
+    apd_publish('New.');
+    apd_sent();
+    apd_sql("UPDATE {p}activitypub_deliveries SET available_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE attempt_count > 0");
+    bms_activitypub_run_publication_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher']);
+    $tries = array_column(apd_sql("SELECT attempt_count FROM {p}activitypub_deliveries WHERE inbox_url LIKE 'https://silent.example/%' ORDER BY id"), 'attempt_count');
+    $sent = apd_sent();
+    bts_check(count($sent) === 3 && in_array('Create https://masto.example/inbox', array_slice($sent, 0, 2), true) && array_map('intval', $tries) === [2, 1], 'First tries go before one that is tried again, though that one waits longer (' . bts_show($sent) . ')');
+});
+
 bts_section('Retry All Failed sends what is still right to send', static function (): void {
     apd_clear();
     $ann = apd_follower('masto.example', 'ann');
@@ -284,6 +301,22 @@ bts_section('The owner\'s take-backs arrive in order', static function (): void 
         $sent = $types();
         bts_check($early === [] && $sent === ['Undo', $type], 'Made again while the Undo waits, it goes out after the Undo (' . bts_show($sent) . ')');
     }
+
+    // A like whose account moved to another inbox after its first try.
+    apd_clear();
+    $ann = apd_follower('masto.example', 'ann');
+    $GLOBALS['apd_answers']['https://masto.example/inbox'] = 503;
+    $like = bms_activitypub_owner_interact('Like', apd_note($ann, 'masto.example', 'ann'), $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver']);
+    apd_run();
+    apd_sql("UPDATE {p}activitypub_remote_actors SET inbox_url = 'https://moved.example/ann/inbox', shared_inbox_url = NULL WHERE id = ?", [$ann]);
+    apd_sql("UPDATE {p}activitypub_deliveries SET available_at = UTC_TIMESTAMP()");
+    $row = apd_sql("SELECT * FROM {p}activitypub_deliveries WHERE delivery_type = 'owner_activity'")[0];
+    bts_expect(bms_activitypub_reconcile_delivery_target($row) === null, 'The like follows its account to the new inbox');
+    apd_sent();
+    bms_activitypub_owner_undo_interaction((int)$like['interaction']['id']);
+    apd_run();
+    $sent = apd_sent();
+    bts_check($sent === ['Undo https://moved.example/ann/inbox'], 'Taken back before a try there, its Undo is sent, since the first try may have arrived (' . bts_show($sent) . ')');
 
     // A boost that reached one of two servers.
     apd_clear();
@@ -391,6 +424,25 @@ bts_section('Deliveries hold nothing else up', static function (): void {
     bts_check(str_contains($run['message'], 'The ActivityPub deliveries of another run are still under way.') && array_unique(apd_deliveries()) === ['Create https://masto.example/inbox pending'], 'It sends nothing itself, and says why');
     flock($lock, LOCK_UN);
     fclose($lock);
+
+    // The folder can't be written by the account that runs cron, so the
+    // deliveries' lock can't be made: here a folder stands in its place.
+    unlink(bms_scheduled_deliveries_lock_path());
+    mkdir(bms_scheduled_deliveries_lock_path());
+    // None waits: these runs use no stand-ins.
+    apd_sql('DELETE FROM {p}activitypub_deliveries');
+    $taskLock = bms_scheduled_open_lock(bms_scheduled_tasks_lock_path());
+    $ran = bms_run_scheduled_deliveries('server_cron', $taskLock);
+    bts_check(isset($ran['activitypub_publications']) && !isset($ran['activitypub_deliveries']), 'Without a lock file of their own, deliveries run under the tasks\' lock (' . bts_show(array_keys($ran)) . ')');
+    $other = bms_scheduled_open_lock(bms_scheduled_tasks_lock_path());
+    flock($other, LOCK_EX | LOCK_NB);
+    bts_check((bms_run_scheduled_deliveries('server_cron', $taskLock)['activitypub_deliveries']['status'] ?? '') === 'skipped', 'and not beside another run');
+    fclose($other);
+    rmdir(bms_scheduled_deliveries_lock_path());
+    bms_run_due_tasks('public_traffic', true);
+    bts_check(is_file(bms_scheduled_deliveries_lock_path()), 'A visit\'s run makes the lock file for the others');
+    apd_publish('One more.');
+    apd_publish('And another.');
 
     $old = new BmsActivityPubDeliveryRun();
     (function (): void { $this->began -= 25; })->call($old);

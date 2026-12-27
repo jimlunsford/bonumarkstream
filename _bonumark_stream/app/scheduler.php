@@ -856,27 +856,34 @@ function bms_run_registered_scheduled_tasks(string $source, array $context = [],
 
 /**
  * Run the tasks that are deliveries, under their own lock and at most one run
- * at a time. While another run is still sending, this one sends nothing.
+ * at a time. While another run is still sending, this one sends nothing. Every
+ * run makes the lock's file, a visit's too, so that a cron run by another
+ * account, which may not write the folder, finds it. Until it is there, such
+ * a run sends under $tasksLock, the scheduled tasks' own.
+ *
+ * @param resource $tasksLock
  */
-function bms_run_scheduled_deliveries(string $source): array
+function bms_run_scheduled_deliveries(string $source, mixed $tasksLock): array
 {
-    $due = array_filter(bms_scheduled_task_handlers(), static fn(mixed $definition): bool => is_array($definition) && !empty($definition['deliveries']) && in_array($source, (array)$definition['allowed_sources'], true));
-    if ($due === []) {
-        return bms_run_registered_scheduled_tasks($source, [], true);
-    }
-    $handle = bms_scheduled_open_lock(bms_scheduled_deliveries_lock_path());
-    if (!$handle) {
-        return ['activitypub_deliveries' => ['ok' => false, 'status' => 'error', 'count' => 0, 'message' => 'Could not create the lock file of the ActivityPub deliveries.']];
-    }
-    if (!flock($handle, LOCK_EX | LOCK_NB)) {
-        fclose($handle);
-        return ['activitypub_deliveries' => ['ok' => true, 'status' => 'skipped', 'count' => 0, 'message' => 'The ActivityPub deliveries of another run are still under way.']];
-    }
+    $deliveries = array_filter(bms_scheduled_task_handlers(), static fn(mixed $definition): bool => is_array($definition) && !empty($definition['deliveries']));
+    $own = $deliveries !== [] ? bms_scheduled_open_lock(bms_scheduled_deliveries_lock_path()) : false;
     try {
-        return bms_run_registered_scheduled_tasks($source, ['delivery_run' => new BmsActivityPubDeliveryRun()], true);
+        if (array_filter($deliveries, static fn(array $definition): bool => in_array($source, (array)$definition['allowed_sources'], true)) === []) {
+            return bms_run_registered_scheduled_tasks($source, [], true);
+        }
+        $lock = $own ?: $tasksLock;
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
+            return ['activitypub_deliveries' => ['ok' => true, 'status' => 'skipped', 'count' => 0, 'message' => 'The ActivityPub deliveries of another run are still under way.']];
+        }
+        try {
+            return bms_run_registered_scheduled_tasks($source, ['delivery_run' => new BmsActivityPubDeliveryRun()], true);
+        } finally {
+            flock($lock, LOCK_UN);
+        }
     } finally {
-        flock($handle, LOCK_UN);
-        fclose($handle);
+        if ($own) {
+            fclose($own);
+        }
     }
 }
 
@@ -950,7 +957,7 @@ function bms_run_due_tasks(string $source = 'manual', bool $force = false, int $
     try {
         $taskResults = bms_run_registered_scheduled_tasks($source, ['scheduled_post_limit' => $scheduledPostLimit], false);
         flock($handle, LOCK_UN);
-        $taskResults += bms_run_scheduled_deliveries($source);
+        $taskResults += bms_run_scheduled_deliveries($source, $handle);
         $scheduledPosts = is_array($taskResults['scheduled_posts'] ?? null) ? $taskResults['scheduled_posts'] : [];
         $published = max(0, (int)($scheduledPosts['count'] ?? 0));
         $ok = true;
