@@ -52,7 +52,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $followerId = max(0, (int)($_POST['follower_id'] ?? 0));
             $moderation = (string)($_POST['moderation'] ?? '');
             bms_activitypub_moderate_follower($followerId, $moderation);
-            bms_flash('Follower state updated. Any required signed response is queued for the durable task runner.', 'success');
+            bms_flash(strtolower(trim($moderation)) === 'block'
+                ? 'The profile is blocked. Lift the block under Blocks.'
+                : 'Follower state updated. Any required signed response is queued for the durable task runner.', 'success');
         } elseif ($action === 'moderate_reply') {
             $replyId = max(0, (int)($_POST['reply_id'] ?? 0));
             $moderation = (string)($_POST['moderation'] ?? '');
@@ -62,11 +64,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($action === 'block_reply_actor') {
             $actorUri = (string)($_POST['actor_uri'] ?? '');
             bms_activitypub_block_actor($actorUri, 'Blocked from remote reply moderation.');
-            bms_flash('The remote actor is blocked and its visible federation interactions are hidden.', 'success');
+            bms_flash('The profile is blocked, and its replies and likes are hidden. Lift the block under Blocks.', 'success');
         } elseif ($action === 'block_reply_domain') {
             $actorUri = (string)($_POST['actor_uri'] ?? '');
             $domain = bms_activitypub_block_domain_for_actor($actorUri, 'Blocked from remote reply moderation.');
-            bms_flash('The remote domain ' . $domain . ' is blocked and its visible federation interactions are hidden.', 'success');
+            bms_flash('All of ' . $domain . ' is blocked, and the replies and likes from there are hidden. Lift the block under Blocks.', 'success');
+        } elseif ($action === 'unblock') {
+            $value = (string)($_POST['block_value'] ?? '');
+            bms_activitypub_unblock((string)($_POST['block_type'] ?? ''), $value);
+            bms_flash('The block of ' . $value . ' is lifted. Replies it hid wait for your approval again, and likes count again. Followers and follows don’t come back by themselves.', 'success');
         } elseif ($action === 'retry_publication') {
             $deliveryId = max(0, (int)($_POST['delivery_id'] ?? 0));
             if (!bms_activitypub_manual_retry_publication_delivery($deliveryId)) {
@@ -103,8 +109,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_activitypub_follow_remote_actor((string)($_POST['actor_uri'] ?? ''));
             bms_flash('The signed Follow is queued. The relationship remains pending until the remote actor accepts or rejects it.', 'success');
         } elseif ($action === 'unfollow_actor') {
-            bms_activitypub_unfollow_remote_actor(max(0, (int)($_POST['following_id'] ?? 0)));
-            bms_flash('The Following relationship was removed and its exact Undo Follow is queued.', 'success');
+            $result = bms_activitypub_unfollow_remote_actor(max(0, (int)($_POST['following_id'] ?? 0)));
+            bms_flash($result['delivery_id'] !== null ? 'The Following relationship was removed and its exact Undo Follow is queued.' : 'The Following relationship was removed. There is nothing to send to its server.', 'success');
         } else {
             throw new RuntimeException('The ActivityPub action was not recognized.');
         }
@@ -124,17 +130,25 @@ $key = bms_activitypub_active_signing_key(false);
 $keyHealth = bms_activitypub_signing_key_health();
 $keyHistory = bms_activitypub_signing_key_rows();
 $pages = [];
-foreach (['following', 'followers', 'replies', 'deliveries', 'operations'] as $section) {
+foreach (['following', 'followers', 'replies', 'blocks', 'deliveries', 'operations'] as $section) {
     $pages[$section] = ['number' => bms_ap_admin_page_number($_GET[$section . '_page'] ?? 1)];
 }
 $pages['following'] = bms_ap_admin_page(bms_activitypub_following_rows(11, ($pages['following']['number'] - 1) * 10), $pages['following']['number']);
 $pages['followers'] = bms_ap_admin_page(bms_activitypub_follower_rows('', 11, ($pages['followers']['number'] - 1) * 10), $pages['followers']['number']);
 $pages['replies'] = bms_ap_admin_page(bms_activitypub_remote_reply_rows('', 11, ($pages['replies']['number'] - 1) * 10), $pages['replies']['number']);
+$pages['blocks'] = bms_ap_admin_page(bms_activitypub_block_rows(11, ($pages['blocks']['number'] - 1) * 10), $pages['blocks']['number']);
 $pages['deliveries'] = bms_ap_admin_page(bms_activitypub_publication_delivery_rows(11, ($pages['deliveries']['number'] - 1) * 10), $pages['deliveries']['number']);
 $pages['operations'] = bms_ap_admin_page(bms_activitypub_operational_delivery_rows(11, ($pages['operations']['number'] - 1) * 10), $pages['operations']['number']);
 $following = $pages['following']['rows'];
 $followers = $pages['followers']['rows'];
 $remoteReplies = $pages['replies']['rows'];
+$blocks = $pages['blocks']['rows'];
+// What Block asks before it blocks a whole server.
+$domainReach = [];
+foreach ($remoteReplies as $reply) {
+    $domain = bms_activitypub_actor_domain((string)$reply['actor_uri']);
+    $domainReach[$domain] ??= bms_activitypub_domain_block_reach($domain);
+}
 $publicationDeliveries = $pages['deliveries']['rows'];
 $operationalDeliveries = $pages['operations']['rows'];
 $checks = bms_activitypub_system_check_items();

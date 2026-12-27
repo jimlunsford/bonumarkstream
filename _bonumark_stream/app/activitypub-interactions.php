@@ -503,7 +503,7 @@ function bms_activitypub_process_interaction_undo(array $activity): ?string
     if (!hash_equals((string)$ledger['actor_uri'], $actorUri)) {
         throw new BmsActivityPubSecurityException('A remote actor cannot Undo another actor\'s interaction.', 403);
     }
-    if ((string)$ledger['state'] !== 'active' || !hash_equals((string)$ledger['current_activity_uri'], $objectUri) || (string)$ledger['interaction_state'] !== 'active') {
+    if ((string)$ledger['state'] !== 'active' || !hash_equals((string)$ledger['current_activity_uri'], $objectUri) || !in_array((string)$ledger['interaction_state'], ['active', 'blocked'], true)) {
         return strtolower((string)$ledger['activity_type']) . '_undo_inactive';
     }
     $undoUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
@@ -575,20 +575,52 @@ function bms_activitypub_block_target_actor_uri(string $actorUri): string
     return (string)$stored;
 }
 
+/**
+ * Run $work in a transaction, or in the one that is under way: every change it
+ * makes is stored, or none.
+ */
+function bms_activitypub_transaction(callable $work): mixed
+{
+    $pdo = bms_db();
+    if ($pdo->inTransaction()) {
+        return $work();
+    }
+    $pdo->beginTransaction();
+    try {
+        $result = $work();
+        $pdo->commit();
+        return $result;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+function bms_activitypub_store_block(string $type, string $value, string $reason): void
+{
+    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_blocks') . ' (block_type, block_value, reason, created_at, updated_at) VALUES (:block_type, :block_value, :reason, UTC_TIMESTAMP(), UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE reason = VALUES(reason), updated_at = UTC_TIMESTAMP()');
+    $stmt->execute(['block_type' => $type, 'block_value' => $value, 'reason' => bms_activitypub_remote_plain_text($reason, 255)]);
+}
+
+/**
+ * Block one profile, whichever screen the owner blocks it from. Its replies
+ * are hidden and its likes no longer count, it follows no more, and what
+ * waits to be sent to it goes to the others on its server only. A follower's
+ * server is told with a Reject.
+ */
 function bms_activitypub_block_actor(string $actorUri, string $reason = ''): void
 {
     $actorUri = bms_activitypub_block_target_actor_uri($actorUri);
-    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_blocks') . ' (block_type, block_value, reason, created_at, updated_at) VALUES (:block_type, :block_value, :reason, UTC_TIMESTAMP(), UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE reason = VALUES(reason), updated_at = UTC_TIMESTAMP()');
-    $stmt->execute(['block_type' => 'actor', 'block_value' => $actorUri, 'reason' => bms_activitypub_remote_plain_text($reason, 255)]);
-    bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $actorUri]);
-    bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'blocked', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'active'")->execute(['actor_uri' => $actorUri]);
-    bms_db()->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'blocked', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'blocked'")->execute(['actor_uri' => $actorUri]);
-    bms_activitypub_clear_remote_actor_profile($actorUri);
-    if (bms_database_table_exists(bms_db(), bms_table('activitypub_remote_objects'))) {
-        bms_db()->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = UTC_TIMESTAMP(), last_error = 'Actor blocked locally.', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['actor_uri' => $actorUri]);
-        bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'blocked', content_html = '', content_text = '', metadata_json = '{}', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $actorUri]);
-        bms_activitypub_cancel_blocked_owner_deliveries($actorUri, 'Actor blocked locally.');
-    }
+    bms_activitypub_transaction(static function () use ($actorUri, $reason): void {
+        bms_activitypub_store_block('actor', $actorUri, $reason);
+        $follower = bms_activitypub_apply_block($actorUri, 'Actor blocked locally.');
+        if (is_array($follower) && in_array((string)$follower['state'], ['pending', 'accepted'], true)) {
+            bms_activitypub_tell_follower($follower);
+        }
+        bms_activitypub_take_off_deliveries([$actorUri]);
+    });
 }
 
 function bms_activitypub_block_domain_for_actor(string $actorUri, string $reason = ''): string
@@ -598,49 +630,193 @@ function bms_activitypub_block_domain_for_actor(string $actorUri, string $reason
     if ($domain === '') {
         throw new InvalidArgumentException('The remote actor domain is invalid.');
     }
-    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_blocks') . ' (block_type, block_value, reason, created_at, updated_at) VALUES (:block_type, :block_value, :reason, UTC_TIMESTAMP(), UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE reason = VALUES(reason), updated_at = UTC_TIMESTAMP()');
-    $stmt->execute(['block_type' => 'domain', 'block_value' => $domain, 'reason' => bms_activitypub_remote_plain_text($reason, 255)]);
-    $actors = bms_db()->query('SELECT actor_uri FROM ' . bms_table('activitypub_remote_actors'));
-    foreach ($actors ? ($actors->fetchAll(PDO::FETCH_COLUMN) ?: []) : [] as $candidate) {
-        $candidate = (string)$candidate;
-        if (hash_equals($domain, bms_activitypub_actor_domain($candidate))) {
-            bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $candidate]);
-            bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'blocked', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'active'")->execute(['actor_uri' => $candidate]);
-            bms_db()->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'blocked', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'blocked'")->execute(['actor_uri' => $candidate]);
-            bms_activitypub_clear_remote_actor_profile($candidate);
-            if (bms_database_table_exists(bms_db(), bms_table('activitypub_remote_objects'))) {
-                bms_db()->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = UTC_TIMESTAMP(), last_error = 'Domain blocked locally.', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['actor_uri' => $candidate]);
-                bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'blocked', content_html = '', content_text = '', metadata_json = '{}', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $candidate]);
-                bms_activitypub_cancel_blocked_owner_deliveries($candidate, 'Domain blocked locally.');
+    bms_activitypub_transaction(static function () use ($domain, $reason): void {
+        $actorUris = bms_activitypub_actor_uris_on_domain($domain);
+        // A follower an earlier version blocked by itself keeps that block
+        // when this one is lifted.
+        foreach ($actorUris as $candidate) {
+            $blocked = bms_db()->prepare("SELECT 1 FROM " . bms_table('activitypub_followers') . " WHERE actor_uri = :actor_uri AND state = 'blocked' LIMIT 1");
+            $blocked->execute(['actor_uri' => $candidate]);
+            if ($blocked->fetchColumn() !== false && !bms_activitypub_block_exists('domain', $domain)) {
+                bms_activitypub_store_block('actor', $candidate, 'Blocked as a follower.');
             }
         }
-    }
+        bms_activitypub_store_block('domain', $domain, $reason);
+        foreach ($actorUris as $candidate) {
+            bms_activitypub_apply_block($candidate, 'Domain blocked locally.');
+        }
+        bms_activitypub_take_off_deliveries($actorUris);
+    });
     return $domain;
 }
 
-function bms_activitypub_cancel_blocked_owner_deliveries(string $actorUri, string $reason): void
+function bms_activitypub_block_exists(string $type, string $value): bool
 {
-    $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
-    $stmt->execute(['actor_uri' => $actorUri]);
-    $actorId = (int)$stmt->fetchColumn();
-    if ($actorId < 1) {
+    $stmt = bms_db()->prepare('SELECT 1 FROM ' . bms_table('activitypub_blocks') . ' WHERE block_type = :block_type AND block_value = :block_value LIMIT 1');
+    $stmt->execute(['block_type' => $type, 'block_value' => $value]);
+    return $stmt->fetchColumn() !== false;
+}
+
+/**
+ * The remote actors on $domain the site has a row for.
+ *
+ * @return list<string>
+ */
+function bms_activitypub_actor_uris_on_domain(string $domain): array
+{
+    $match = bms_activitypub_domain_actor_match($domain);
+    $stmt = bms_db()->prepare('SELECT a.actor_uri FROM ' . bms_table('activitypub_remote_actors') . ' a WHERE ' . $match['sql'] . ' ORDER BY a.id ASC');
+    $stmt->execute($match['params']);
+    return array_values(array_filter(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []), static fn(string $uri): bool => hash_equals($domain, bms_activitypub_actor_domain($uri))));
+}
+
+/**
+ * What a block does to one profile's rows. A reply hidden by it keeps no
+ * moderator, which tells it from one the owner hid, so Unblock knows which
+ * replies wait for approval again. Returns the follower as it was, or null.
+ */
+function bms_activitypub_apply_block(string $actorUri, string $message): ?array
+{
+    $pdo = bms_db();
+    $actor = ['actor_uri' => $actorUri];
+    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', moderated_at = UTC_TIMESTAMP(), moderator_user_id = NULL, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active' AND moderation_state IN ('approved', 'pending')")->execute($actor);
+    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'blocked', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'active'")->execute($actor);
+    $select = $pdo->prepare('SELECT * FROM ' . bms_table('activitypub_followers') . ' WHERE actor_uri = :actor_uri LIMIT 1 FOR UPDATE');
+    $select->execute($actor);
+    $follower = $select->fetch();
+    if (is_array($follower) && (string)$follower['state'] !== 'blocked') {
+        $pdo->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'blocked', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id")->execute(['id' => (int)$follower['id']]);
+        if ((string)$follower['state'] === 'accepted') {
+            // An Accept that waits isn't sent any more.
+            bms_activitypub_supersede_responses_of($follower);
+        }
+    }
+    bms_activitypub_clear_remote_actor_profile($actorUri);
+    $pdo->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = UTC_TIMESTAMP(), last_error = :message, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute($actor + ['message' => $message]);
+    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'blocked', content_html = '', content_text = '', metadata_json = '{}', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute($actor);
+    return is_array($follower) ? $follower : null;
+}
+
+/**
+ * Take the actors at $actorUris off the posts and the owner's actions that
+ * wait to be sent. A delivery ends only when it was for nobody else. A Delete
+ * still goes to them: it takes back what they have.
+ *
+ * @param list<string> $actorUris
+ */
+function bms_activitypub_take_off_deliveries(array $actorUris): void
+{
+    if ($actorUris === []) {
         return;
     }
-    $message = bms_activitypub_remote_plain_text($reason, 255);
-    $rows = bms_db()->query("SELECT id, activity_uri, recipient_actor_ids_json FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'owner_activity' AND event_id IS NULL AND status IN ('pending', 'retry')");
-    $activityUris = [];
-    foreach ($rows ? ($rows->fetchAll() ?: []) : [] as $row) {
-        $recipientIds = json_decode((string)($row['recipient_actor_ids_json'] ?? '[]'), true);
-        if (!is_array($recipientIds) || !in_array($actorId, array_map('intval', $recipientIds), true)) {
+    $ids = [];
+    foreach (array_chunk($actorUris, 500) as $chunk) {
+        $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')');
+        $stmt->execute($chunk);
+        $ids = array_merge($ids, array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []));
+    }
+    $waiting = bms_db()->query('SELECT d.id, d.delivery_type, d.event_id, d.activity_uri, d.recipient_actor_ids_json, d.last_error FROM ' . bms_table('activitypub_deliveries') . ' d LEFT JOIN ' . bms_table('activitypub_publication_events') . " e ON e.id = d.event_id WHERE d.status IN ('pending', 'retry') AND (d.delivery_type = 'owner_activity' OR (d.delivery_type = 'publication' AND e.event_type IN ('published', 'updated')))");
+    foreach ($waiting ? ($waiting->fetchAll() ?: []) : [] as $delivery) {
+        $recipients = bms_activitypub_delivery_recipient_ids($delivery);
+        $left = array_values(array_diff($recipients, $ids));
+        if (count($left) === count($recipients)) {
             continue;
         }
-        $cancel = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'dead', last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('pending', 'retry')");
-        $cancel->execute(['last_error' => $message, 'id' => (int)$row['id']]);
-        $activityUris[(string)$row['activity_uri']] = true;
+        if ($left === []) {
+            bms_activitypub_supersede_delivery($delivery, BMS_ACTIVITYPUB_RECIPIENT_BLOCKED);
+            continue;
+        }
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET recipient_actor_ids_json = :actor_ids, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('pending', 'retry')")->execute(['actor_ids' => json_encode($left), 'id' => (int)$delivery['id']]);
     }
-    foreach (array_keys($activityUris) as $activityUri) {
-        bms_activitypub_mark_owner_delivery_result(['activity_uri' => $activityUri], 'failed', $message);
+}
+
+/**
+ * The blocks, newest first: each with its block_type, actor or domain, its
+ * block_value and its created_at. A follower an earlier version blocked in
+ * the followers list, which stored no block of its own, is in it too.
+ *
+ * @return list<array<string,string>>
+ */
+function bms_activitypub_block_rows(int $limit = 100, int $offset = 0): array
+{
+    $blocks = bms_table('activitypub_blocks');
+    $stmt = bms_db()->query('SELECT b.block_type, b.block_value, b.created_at FROM ' . $blocks . " b WHERE b.block_type IN ('actor', 'domain')"
+        . " UNION ALL SELECT 'actor', f.actor_uri, COALESCE(f.moderated_at, f.updated_at) FROM " . bms_table('activitypub_followers') . " f WHERE f.state = 'blocked'"
+        . ' AND NOT EXISTS (SELECT 1 FROM ' . $blocks . " a WHERE a.block_type = 'actor' AND a.block_value = f.actor_uri)"
+        . ' AND NOT EXISTS (SELECT 1 FROM ' . $blocks . " d WHERE d.block_type = 'domain' AND (f.actor_uri LIKE CONCAT('https://', d.block_value, '/%') OR f.actor_uri LIKE CONCAT('https://', d.block_value, ':%')))"
+        . ' ORDER BY created_at DESC, block_value ASC LIMIT ' . max(1, min(500, $limit)) . ' OFFSET ' . max(0, $offset));
+    return $stmt ? ($stmt->fetchAll() ?: []) : [];
+}
+
+/**
+ * Lift a block of a profile or of a whole domain. Replies it hid wait for
+ * approval again, and likes count again. Followers and follows don't come
+ * back by themselves. What another block still covers stays as it is.
+ */
+function bms_activitypub_unblock(string $type, string $value): void
+{
+    if (!in_array($type, ['actor', 'domain'], true) || $value === '') {
+        throw new InvalidArgumentException('The block was not recognized.');
     }
+    bms_activitypub_transaction(static function () use ($type, $value): void {
+        $pdo = bms_db();
+        $block = $pdo->prepare('SELECT created_at FROM ' . bms_table('activitypub_blocks') . ' WHERE block_type = :block_type AND block_value = :block_value LIMIT 1 FOR UPDATE');
+        $block->execute(['block_type' => $type, 'block_value' => $value]);
+        $since = (string)$block->fetchColumn();
+        $follower = $pdo->prepare("SELECT moderated_at FROM " . bms_table('activitypub_followers') . " WHERE actor_uri = :actor_uri AND state = 'blocked' LIMIT 1");
+        $follower->execute(['actor_uri' => $value]);
+        $followerSince = (string)$follower->fetchColumn();
+        if ($since === '' && ($type !== 'actor' || $followerSince === '')) {
+            throw new RuntimeException('This block was lifted already.');
+        }
+        $since = $since !== '' ? $since : $followerSince;
+        $pdo->prepare('DELETE FROM ' . bms_table('activitypub_blocks') . ' WHERE block_type = :block_type AND block_value = :block_value')->execute(['block_type' => $type, 'block_value' => $value]);
+        foreach ($type === 'actor' ? [$value] : bms_activitypub_actor_uris_on_domain($value) as $actorUri) {
+            // A profile and its domain can be blocked each by itself.
+            if (bms_activitypub_block_exists('actor', $actorUri) || bms_activitypub_block_exists('domain', bms_activitypub_actor_domain($actorUri))) {
+                continue;
+            }
+            bms_activitypub_lift_block($actorUri, $since);
+        }
+    });
+}
+
+/** Undo for one profile what bms_activitypub_apply_block() did in the block made at $since. */
+function bms_activitypub_lift_block(string $actorUri, string $since): void
+{
+    $pdo = bms_db();
+    $actor = ['actor_uri' => $actorUri];
+    $pdo->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'blocked'")->execute($actor);
+    // Earlier versions left the moderator on a reply a block hid.
+    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'pending', moderated_at = NULL, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active' AND moderation_state = 'hidden' AND (moderator_user_id IS NULL OR moderated_at BETWEEN :since AND DATE_ADD(:until, INTERVAL 1 MINUTE))")->execute($actor + ['since' => $since, 'until' => $since]);
+    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'active', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'blocked'")->execute($actor);
+    // Its cached notes were emptied. One that a like, a boost or a reply of
+    // the owner's names is fetched again when it is used; the others go.
+    $pdo->prepare('DELETE o FROM ' . bms_table('activitypub_remote_objects') . ' o LEFT JOIN ' . bms_table('activitypub_owner_interactions') . ' i ON i.target_object_uri = o.object_uri LEFT JOIN ' . bms_table('activitypub_reply_targets') . " r ON r.remote_object_id = o.id WHERE o.actor_uri = :actor_uri AND o.lifecycle_state = 'blocked' AND i.id IS NULL AND r.post_id IS NULL")->execute($actor);
+    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'active', expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'blocked'")->execute($actor);
+    // So was its profile, which is fetched the next time it is used.
+    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'")->execute($actor);
+}
+
+/**
+ * How many followers, follows and replies a block of $domain touches, for the
+ * question Admin asks first.
+ *
+ * @return array{followers:int,following:int,replies:int}
+ */
+function bms_activitypub_domain_block_reach(string $domain): array
+{
+    $match = bms_activitypub_domain_actor_match($domain);
+    $count = static function (string $table, string $where) use ($match): int {
+        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table($table) . ' a WHERE ' . $match['sql'] . ' AND ' . $where);
+        $stmt->execute($match['params']);
+        return (int)$stmt->fetchColumn();
+    };
+    return [
+        'followers' => $count('activitypub_followers', "a.state IN ('pending', 'accepted')"),
+        'following' => $count('activitypub_following', "a.state IN ('pending', 'accepted')"),
+        'replies' => $count('activitypub_remote_replies', "a.lifecycle_state = 'active' AND a.moderation_state IN ('pending', 'approved')"),
+    ];
 }
 
 /** The addresses that make a Note public, in its to, cc or audience. */

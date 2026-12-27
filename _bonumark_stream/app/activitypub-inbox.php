@@ -270,6 +270,15 @@ function bms_activitypub_remote_actor_profile_json(array $profile, int $rowBytes
     return $json;
 }
 
+/** A remote actor's row as it is stored, however old, or null when there is none or the actor is deleted. */
+function bms_activitypub_stored_remote_actor(string $actorUri): ?array
+{
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_actors') . " WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted' LIMIT 1");
+    $stmt->execute(['actor_uri' => $actorUri]);
+    $actor = $stmt->fetch();
+    return is_array($actor) ? $actor : null;
+}
+
 /** Whether the site has a row for the remote actor, in any state. */
 function bms_activitypub_remote_actor_is_known(string $actorUri): bool
 {
@@ -317,7 +326,7 @@ function bms_activitypub_mark_remote_actor_deleted(string $actorUri, string $rea
     $stmt = $pdo->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = 'deleted', document_json = '{}', last_fetch_status = :http_status, last_fetch_error = :reason, failure_count = failure_count + 1, last_failed_at = UTC_TIMESTAMP(), deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'");
     $stmt->execute(['http_status' => $httpStatus, 'reason' => bms_text_substr($reason, 0, 1000), 'actor_uri' => $actorUri]);
     $changed = $stmt->rowCount() > 0;
-    $pdo->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['actor_uri' => $actorUri]);
+    $pdo->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state NOT IN ('removed', 'blocked')")->execute(['actor_uri' => $actorUri]);
     if (bms_database_table_exists($pdo, bms_table('activitypub_following'))) {
         $pdo->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = COALESCE(removed_at, UTC_TIMESTAMP()), last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['reason' => bms_text_substr($reason, 0, 1000), 'actor_uri' => $actorUri]);
         $pdo->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'deleted', content_html = '', content_text = '', metadata_json = '{}', deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'")->execute(['actor_uri' => $actorUri]);
@@ -951,11 +960,12 @@ function bms_activitypub_result_names_reply_receipt(string $resultCode): bool
 
 /**
  * Once a Create or Update is processed, its receipt keeps its JSON only
- * when a remote reply is now shown from it.
+ * when a remote reply is now shown from it. A blocked actor's Follow, which
+ * nobody answers, keeps none.
  */
 function bms_activitypub_settle_receipt_json(int $receiptId, string $type, string $resultCode): void
 {
-    if (in_array($type, ['Create', 'Update'], true) && !bms_activitypub_result_names_reply_receipt($resultCode)) {
+    if ((in_array($type, ['Create', 'Update'], true) && !bms_activitypub_result_names_reply_receipt($resultCode)) || ($type === 'Follow' && $resultCode === 'blocked_actor')) {
         bms_activitypub_clear_receipt_json($receiptId);
     }
 }
@@ -1019,6 +1029,10 @@ function bms_activitypub_finish_receipt(int $receiptId, string $status, string $
     $stmt->execute(['status' => $status, 'result_code' => bms_text_substr($resultCode, 0, 80), 'id' => $receiptId]);
 }
 
+/**
+ * Store a follower's Follow: a new one waits for approval, or is accepted, as
+ * the policy says. One who asks again stays accepted.
+ */
 function bms_activitypub_upsert_follower(array $activity, array $remoteActor, int $receiptId): array
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
@@ -1029,12 +1043,14 @@ function bms_activitypub_upsert_follower(array $activity, array $remoteActor, in
     // followers' Follows at the same moment would then wait on each other.
     // When two Follows from one follower cross, the one replaced first may
     // keep its JSON until its receipt is removed after 30 days.
-    $earlier = bms_db()->prepare('SELECT follow_receipt_id FROM ' . bms_table('activitypub_followers') . ' WHERE actor_uri = :actor_uri LIMIT 1');
+    $earlier = bms_db()->prepare('SELECT follow_receipt_id, response_activity_uri FROM ' . bms_table('activitypub_followers') . ' WHERE actor_uri = :actor_uri LIMIT 1');
     $earlier->execute(['actor_uri' => $actorUri]);
-    $earlierReceiptId = (int)$earlier->fetchColumn();
+    $earlierFollower = $earlier->fetch() ?: [];
+    $earlierReceiptId = (int)($earlierFollower['follow_receipt_id'] ?? 0);
+    bms_activitypub_supersede_responses_of($earlierFollower);
     $sql = 'INSERT INTO ' . bms_table('activitypub_followers') . ' (remote_actor_id, actor_uri, follow_activity_uri, follow_receipt_id, state, response_activity_uri, followed_at, moderated_at, created_at, updated_at) '
         . 'VALUES (:remote_actor_id, :actor_uri, :follow_activity_uri, :follow_receipt_id, :state, NULL, UTC_TIMESTAMP(), :moderated_at, UTC_TIMESTAMP(), UTC_TIMESTAMP()) '
-        . 'ON DUPLICATE KEY UPDATE remote_actor_id = VALUES(remote_actor_id), follow_activity_uri = VALUES(follow_activity_uri), follow_receipt_id = VALUES(follow_receipt_id), state = IF(state = \'blocked\', \'blocked\', VALUES(state)), response_activity_uri = NULL, followed_at = UTC_TIMESTAMP(), moderated_at = IF(state = \'blocked\', moderated_at, VALUES(moderated_at)), updated_at = UTC_TIMESTAMP()';
+        . 'ON DUPLICATE KEY UPDATE remote_actor_id = VALUES(remote_actor_id), follow_activity_uri = VALUES(follow_activity_uri), follow_receipt_id = VALUES(follow_receipt_id), moderated_at = IF(state IN (\'blocked\', \'accepted\'), moderated_at, VALUES(moderated_at)), state = IF(state IN (\'blocked\', \'accepted\'), state, VALUES(state)), response_activity_uri = NULL, followed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()';
     $stmt = bms_db()->prepare($sql);
     $stmt->execute([
         'remote_actor_id' => (int)$remoteActor['id'],
@@ -1078,7 +1094,7 @@ function bms_activitypub_follow_response_document(array $follower, string $decis
 function bms_activitypub_queue_follow_response(array $follower, string $decision): ?int
 {
     $decision = $decision === 'accepted' ? 'accepted' : 'rejected';
-    $remoteActor = bms_activitypub_cached_remote_actor((string)$follower['actor_uri'], true);
+    $remoteActor = bms_activitypub_stored_remote_actor((string)$follower['actor_uri']);
     if (!is_array($remoteActor)) {
         throw new RuntimeException('The remote actor cache is unavailable for the response delivery.');
     }
@@ -1119,6 +1135,35 @@ function bms_activitypub_queue_follow_response(array $follower, string $decision
     $select->execute(['dedupe_key' => $dedupeKey]);
     $id = $select->fetchColumn();
     return $id !== false ? (int)$id : null;
+}
+
+/**
+ * Supersede the Accept or Reject to $follower that is still waiting to be
+ * sent, before another one takes its place.
+ */
+function bms_activitypub_supersede_responses_of(array $follower): void
+{
+    if (trim((string)($follower['response_activity_uri'] ?? '')) === '') {
+        return;
+    }
+    $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'superseded', last_error = 'A newer response to the same follower replaced it.', updated_at = UTC_TIMESTAMP() WHERE delivery_type = 'follower_response' AND status IN ('pending', 'retry') AND activity_uri = :activity_uri");
+    $stmt->execute(['activity_uri' => (string)$follower['response_activity_uri']]);
+}
+
+/**
+ * Tell a follower's server that it isn't followed any more, with a Reject. The
+ * owner's decision stands whether or not that can be sent.
+ */
+function bms_activitypub_tell_follower(array $follower): ?int
+{
+    try {
+        return bms_activitypub_queue_follow_response($follower, 'rejected');
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        error_log('Bonumark Stream could not queue an answer to a follower: ' . $e->getMessage());
+        return null;
+    }
 }
 
 /**
@@ -1512,10 +1557,6 @@ function bms_activitypub_process_follow(array $activity, array $remoteActor, int
         bms_activitypub_queue_follow_response($follower, 'accepted');
         return 'follow_accepted';
     }
-    if ((string)$follower['state'] === 'blocked') {
-        bms_activitypub_queue_follow_response($follower, 'rejected');
-        return 'follow_blocked';
-    }
     return 'follow_pending';
 }
 
@@ -1555,12 +1596,18 @@ function bms_activitypub_process_follow_response(array $activity, string $type):
     }
     $state = $type === 'Accept' ? 'accepted' : 'rejected';
     $responseUri = bms_activitypub_identifier_uri((string)($activity['id'] ?? ''), true);
-    $stmt = bms_db()->prepare('SELECT f.id FROM ' . bms_table('activitypub_following') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = f.remote_actor_id WHERE f.follow_activity_uri = :follow_activity_uri AND a.actor_uri = :actor_uri LIMIT 1 FOR UPDATE');
+    $stmt = bms_db()->prepare('SELECT f.id, f.state FROM ' . bms_table('activitypub_following') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = f.remote_actor_id WHERE f.follow_activity_uri = :follow_activity_uri AND a.actor_uri = :actor_uri LIMIT 1 FOR UPDATE');
     $stmt->execute(['follow_activity_uri' => $followUri, 'actor_uri' => $actorUri]);
-    $followingId = (int)$stmt->fetchColumn();
-    if ($followingId < 1) {
+    $following = $stmt->fetch();
+    if (!is_array($following)) {
         return 'response_unmatched';
     }
+    // An Accept answers a follow that waits for one, never one the owner ended
+    // or blocked since. A Reject also ends one that was accepted.
+    if (!in_array((string)$following['state'], $type === 'Accept' ? ['pending'] : ['pending', 'accepted'], true)) {
+        return 'response_inactive';
+    }
+    $followingId = (int)$following['id'];
     $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_following') . ' SET state = :state, response_activity_uri = :response_activity_uri, state_changed_at = UTC_TIMESTAMP(), last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id');
     $update->execute(['state' => $state, 'response_activity_uri' => $responseUri, 'id' => $followingId]);
     $log = bms_db()->prepare('UPDATE ' . bms_table('activitypub_follow_log') . ' SET state = :state, response_activity_uri = :response_activity_uri, updated_at = UTC_TIMESTAMP() WHERE following_id = :following_id AND activity_uri = :follow_activity_uri AND activity_type = \'Follow\'');
@@ -1613,7 +1660,7 @@ function bms_activitypub_process_verified_activity(array $activity, array $remot
 {
     $type = trim((string)($activity['type'] ?? ''));
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
-    if (in_array($type, ['Create', 'Update', 'Like', 'Announce'], true) && bms_activitypub_actor_is_blocked($actorUri)) {
+    if (in_array($type, ['Follow', 'Create', 'Update', 'Like', 'Announce'], true) && bms_activitypub_actor_is_blocked($actorUri)) {
         return 'blocked_actor';
     }
     return match ($type) {
@@ -1831,6 +1878,12 @@ function bms_activitypub_collection_actor_uris(string $relationship): array
     return $stmt ? array_values(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: [])) : [];
 }
 
+/**
+ * The owner's decision about a follower. It is stored first, and the
+ * follower's server is told once it can be reached, at the address the site
+ * has. Block is the same block as everywhere (bms_activitypub_block_actor()),
+ * and only Unblock lifts it.
+ */
 function bms_activitypub_moderate_follower(int $followerId, string $action): array
 {
     $action = strtolower(trim($action));
@@ -1841,32 +1894,33 @@ function bms_activitypub_moderate_follower(int $followerId, string $action): arr
         'remove' => 'removed',
         default => throw new InvalidArgumentException('Unsupported follower moderation action.'),
     };
-    $pdo = bms_db();
-    $pdo->beginTransaction();
-    try {
+    return bms_activitypub_transaction(static function () use ($followerId, $state): array {
+        $pdo = bms_db();
         $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('activitypub_followers') . ' WHERE id = :id FOR UPDATE');
         $stmt->execute(['id' => $followerId]);
         $follower = $stmt->fetch();
         if (!is_array($follower)) {
             throw new RuntimeException('The follower relationship was not found.');
         }
+        if ($state === 'blocked') {
+            bms_activitypub_block_actor((string)$follower['actor_uri'], 'Blocked from the followers list.');
+            return ['state' => $state, 'delivery_id' => null];
+        }
+        if (bms_activitypub_actor_is_blocked((string)$follower['actor_uri'])) {
+            throw new RuntimeException('This profile is blocked. Lift the block under Blocks first.');
+        }
+        $before = (string)$follower['state'];
         $update = $pdo->prepare('UPDATE ' . bms_table('activitypub_followers') . ' SET state = :state, moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id');
         $update->execute(['state' => $state, 'id' => $followerId]);
         $follower['state'] = $state;
         $deliveryId = null;
         if ($state === 'accepted') {
             $deliveryId = bms_activitypub_queue_follow_response($follower, 'accepted');
-        } elseif (in_array($state, ['rejected', 'blocked'], true)) {
-            $deliveryId = bms_activitypub_queue_follow_response($follower, 'rejected');
+        } elseif ($state === 'rejected' || in_array($before, ['pending', 'accepted'], true)) {
+            $deliveryId = bms_activitypub_tell_follower($follower);
         }
-        $pdo->commit();
         return ['state' => $state, 'delivery_id' => $deliveryId];
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $e;
-    }
+    });
 }
 
 function bms_activitypub_deliver_response_row(array $delivery, ?callable $transport = null, ?callable $resolver = null): array

@@ -20,6 +20,8 @@ function bms_activitypub_publication_payload_max_bytes(): int
  */
 const BMS_ACTIVITYPUB_POST_NOT_PUBLISHED = 'Not sent: the post is no longer published.';
 const BMS_ACTIVITYPUB_POST_PUBLISHED_ANEW = 'Not sent: the post was withdrawn, then published again as a new one.';
+/** Why a delivery to a profile the owner blocked since is not sent. */
+const BMS_ACTIVITYPUB_RECIPIENT_BLOCKED = 'Not sent: you blocked who it was for.';
 
 function bms_activitypub_find_stream_post(int $postId): ?array
 {
@@ -856,8 +858,16 @@ function bms_activitypub_reconcile_delivery_target(array $delivery): ?array
         }
         return $delivery;
     }
+    // A profile the owner blocked gets nothing new, but what takes something
+    // back, and the answer to its follow.
+    $toBlocked = $type === 'follower_response' || bms_activitypub_delivery_activity_type($delivery) === 'Delete';
+    $blocked = false;
     $groups = [];
     foreach (bms_activitypub_delivery_recipients($delivery) as $actor) {
+        if (!$toBlocked && bms_activitypub_actor_is_blocked((string)$actor['actor_uri'])) {
+            $blocked = true;
+            continue;
+        }
         $target = bms_activitypub_actor_delivery_inbox($actor);
         if (!bms_activitypub_delivery_url_is_structurally_safe($target)) {
             continue;
@@ -883,7 +893,7 @@ function bms_activitypub_reconcile_delivery_target(array $delivery): ?array
         $insert->execute($values + ['dedupe_key' => hash('sha256', $type . "\n" . $identity . "\n" . $target), 'inbox_url' => $target]);
     }
     if ($current === null) {
-        $reason = $groups !== [] ? 'Recipient inbox changed before delivery.' : 'Not sent: nobody it was for is left at this address.';
+        $reason = $groups !== [] ? 'Recipient inbox changed before delivery.' : ($blocked ? BMS_ACTIVITYPUB_RECIPIENT_BLOCKED : 'Not sent: nobody it was for is left at this address.');
         bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'superseded', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE id = :id")->execute(['reason' => $reason, 'id' => (int)$delivery['id']]);
         return null;
     }
