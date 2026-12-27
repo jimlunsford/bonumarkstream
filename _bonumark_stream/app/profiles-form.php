@@ -89,10 +89,11 @@ function bms_profile_photo_text_quoted(array $photo): string
     return $text !== [] ? '“' . implode('”, “', $text) . '”' : '';
 }
 
-/** The mark of a stored photo's text, which its row in the form carries. */
+/** The mark of a stored photo's text, which its row in the form carries. A line break is the same however it was stored. */
 function bms_profile_photo_mark(array $photo): string
 {
-    return substr(hash('sha256', (string)($photo['alt'] ?? '') . "\0" . (string)($photo['caption'] ?? '')), 0, 16);
+    $text = (string)($photo['alt'] ?? '') . "\0" . (string)($photo['caption'] ?? '');
+    return substr(hash('sha256', str_replace(["\r\n", "\r"], "\n", $text)), 0, 16);
 }
 
 /**

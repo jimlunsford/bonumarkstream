@@ -310,6 +310,14 @@ bts_section('An Edit Profile page left open while the Profile changes', static f
     $computer = ep_open($site, $alice);
     ep_save($site, $phone, ep_open($site, $phone), ['profile_photo_files[0]' => ['r.png', 'image/png', ep_png(310, 200)]]);
     bts_check_same([ep_save($site, $alice, $computer), ep_save($site, $alice, array_replace($computer, ['profile_photos[0][caption]' => 'For the old photo'])), $stored()[3]], ['', 'warning: Profile saved. A photo was removed or replaced in another browser meanwhile, so this text for it was left out: “Tide”, “For the old photo”.', 'From the computer'], 'A photo replaced on the phone, and the older page saved without and with new text for it: the notices, and the stored caption');
+
+    // A caption stored with another kind of line break, as an earlier version did, is still the same text.
+    $photos = json_decode((string)bts_row($site, 'user_profiles', 'user_id = ?', [$ids['alice']], 'user_id')['profile_photos_json'], true);
+    $photos[0]['caption'] = "Two\r\nlines";
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'user_profiles` SET profile_photos_json = ? WHERE user_id = ?')->execute([json_encode($photos), $ids['alice']]);
+    $computer = ep_open($site, $alice);
+    ep_save($site, $phone, ep_open($site, $phone), ['profile_photo_files[0]' => ['s.png', 'image/png', ep_png(320, 200)]]);
+    bts_check_same(ep_save($site, $alice, $computer), '', 'A photo with a caption of two lines replaced on the phone, and the older page saved as it was: the notice');
 });
 
 bts_section('What a saved Profile left out', static function () use ($site, $ids, &$alice): void {
