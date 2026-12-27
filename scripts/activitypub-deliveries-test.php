@@ -347,6 +347,19 @@ bts_section('The owner\'s take-backs arrive in order', static function (): void 
     $sent = apd_sent();
     bts_check($sent === ['Undo https://moved.example/ann/inbox'], 'Taken back before a try there, its Undo is sent, since the first try may have arrived (' . bts_show($sent) . ')');
 
+    // The same, moved before its first try, and then a server that is away.
+    apd_clear();
+    $ann = apd_follower('masto.example', 'ann');
+    $like = bms_activitypub_owner_interact('Like', apd_note($ann, 'masto.example', 'ann'), $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver']);
+    apd_sql("UPDATE {p}activitypub_remote_actors SET inbox_url = 'https://moved.example/ann/inbox', shared_inbox_url = NULL WHERE id = ?", [$ann]);
+    $taken = [];
+    $row = (array)bms_activitypub_claim_next_delivery('owner_activity', new BmsActivityPubDeliveryRun(), $taken);
+    bts_expect(bms_activitypub_reconcile_delivery_target($row) === null, 'A like that was never tried follows its account');
+    apd_sent();
+    bms_activitypub_owner_undo_interaction((int)$like['interaction']['id']);
+    apd_run();
+    bts_check(apd_sent() === [], 'Taken back then, neither it nor its Undo is sent');
+
     // A boost that reached one of two servers.
     apd_clear();
     $ann = apd_follower('masto.example', 'ann');

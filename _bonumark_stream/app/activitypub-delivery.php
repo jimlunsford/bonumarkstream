@@ -869,6 +869,9 @@ function bms_activitypub_reconcile_delivery_target(array $delivery): ?array
         $groups[$target]['actor_ids'][] = (int)$actor['id'];
         $groups[$target]['rfc9421'] = $groups[$target]['rfc9421'] && bms_activitypub_actor_advertises_rfc9421($actor);
     }
+    // When it was tried before this run took it: an action that never was
+    // needs no Undo at the new inbox either.
+    $triedAt = trim((string)($delivery['last_attempt_at'] ?? '')) ?: null;
     $current = null;
     foreach ($groups as $target => $group) {
         $target = (string)$target;
@@ -882,8 +885,8 @@ function bms_activitypub_reconcile_delivery_target(array $delivery): ?array
             continue;
         }
         $identity = $type === 'publication' ? (string)(int)$delivery['event_id'] : (string)$delivery['activity_uri'];
-        $insert = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, last_attempt_at, created_at, updated_at) SELECT delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, \'pending\', 0, UTC_TIMESTAMP(), last_attempt_at, UTC_TIMESTAMP(), UTC_TIMESTAMP() FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = :id');
-        $insert->execute($values + ['dedupe_key' => hash('sha256', $type . "\n" . $identity . "\n" . $target), 'inbox_url' => $target]);
+        $insert = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, last_attempt_at, created_at, updated_at) SELECT delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, \'pending\', 0, UTC_TIMESTAMP(), :tried_at, UTC_TIMESTAMP(), UTC_TIMESTAMP() FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = :id');
+        $insert->execute($values + ['dedupe_key' => hash('sha256', $type . "\n" . $identity . "\n" . $target), 'inbox_url' => $target, 'tried_at' => $triedAt]);
     }
     if ($current === null) {
         $reason = $groups !== [] ? 'Recipient inbox changed before delivery.' : ($blocked ? BMS_ACTIVITYPUB_RECIPIENT_BLOCKED : 'Not sent: nobody it was for is left at this address.');
