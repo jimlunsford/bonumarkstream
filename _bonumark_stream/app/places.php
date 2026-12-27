@@ -44,14 +44,20 @@ function bms_place_normalize_category(string $category): string
     return array_key_exists($category, bms_place_categories()) ? $category : 'other';
 }
 
+/**
+ * One line of a place's text: no tags, runs of spaces as one, and no spaces
+ * at its ends, hidden ones included (a no-break or zero-width space).
+ */
 function bms_place_clean_text(mixed $value, int $limit): string
 {
-    $value = trim(bms_html_strip_tags((string)$value));
-    $value = preg_replace('/\s+/u', ' ', $value) ?? $value;
+    $hidden = '[\s\p{Z}\x{200B}\x{2060}\x{FEFF}]';
+    $trim = static fn(string $text): string => preg_replace('/\A' . $hidden . '++|(?<!' . $hidden . ')' . $hidden . '++\z/u', '', $text) ?? trim($text);
+    $value = bms_html_strip_tags((string)$value);
+    $value = $trim(preg_replace('/\s++/u', ' ', $value) ?? $value);
     if (function_exists('mb_substr')) {
-        return bms_text_substr($value, 0, $limit);
+        return $trim(bms_text_substr($value, 0, $limit));
     }
-    return substr($value, 0, $limit);
+    return trim(substr($value, 0, $limit));
 }
 
 function bms_place_coordinate(mixed $value, string $axis): float
@@ -527,8 +533,6 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
           <div class="local-places-create-fields">
             <label><span class="field-label">Place name</span><input type="text" maxlength="190" autocomplete="off" data-place-new-name></label>
             <label><span class="field-label">Public location label <small>optional</small></span><input type="text" maxlength="190" placeholder="Columbus, Indiana" autocomplete="address-level2" data-place-new-public-label></label>
-            <input type="hidden" data-place-new-latitude>
-            <input type="hidden" data-place-new-longitude>
             <p class="field-help">The device location is saved privately so Bonumark Stream can recognize this place nearby later. Only the place name and public label can appear on posts.</p>
             <p class="local-places-create-status field-help" data-place-create-status aria-live="polite"></p>
           </div>

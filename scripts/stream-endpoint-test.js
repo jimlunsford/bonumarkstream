@@ -220,8 +220,6 @@ function composerForm(endpoints, parent = null) {
   picker.children = {
     '[data-place-nearby]': nearby, '[data-place-save]': save,
     '[data-place-new-name]': new FakeElement('input', {}, {value: 'Corner cafe'}),
-    '[data-place-new-latitude]': new FakeElement('input', {}, {value: '39.7684000'}),
-    '[data-place-new-longitude]': new FakeElement('input', {}, {value: '-86.1581000'}),
     '[data-place-status]': new FakeElement('p'), '[data-place-create-status]': new FakeElement('p'),
   };
   form.children = {'[data-stream-body]': textarea, 'input[name="csrf_token"]': csrf, '[data-link-preview]': preview, '[data-local-places]': picker};
@@ -239,8 +237,6 @@ function editorPicker(endpoints, parent = null) {
   picker.children = {
     '[data-place-nearby]': nearby, '[data-place-save]': save,
     '[data-place-new-name]': new FakeElement('input', {}, {value: 'Corner cafe'}),
-    '[data-place-new-latitude]': new FakeElement('input', {}, {value: '39.7684000'}),
-    '[data-place-new-longitude]': new FakeElement('input', {}, {value: '-86.1581000'}),
     '[data-place-status]': new FakeElement('p'), '[data-place-create-status]': new FakeElement('p'),
   };
   form.children = {'input[name="csrf_token"]': csrf};

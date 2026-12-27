@@ -577,6 +577,15 @@ body.bonumark-admin .local-places-create-dialog {
   border-radius: 12px;
 }
 
+/* The Add a Place dialog sits inside the Location card: its heading keeps the
+   dialog's style, not a side card's. */
+body.bonumark-admin .local-places-create-dialog .local-places-create-header h3 {
+  border: 0;
+  display: block;
+  margin: 0;
+  padding: 0;
+}
+
 body.bonumark-admin .editor-location-card .local-places-nearby-result {
   background: var(--admin-surface-2);
   min-height: 44px;
