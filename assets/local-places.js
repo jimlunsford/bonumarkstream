@@ -36,6 +36,8 @@
       var toggle = form.querySelector('[data-local-places-toggle]');
       var placeId = picker.querySelector('[data-place-id]');
       var modeInput = picker.querySelector('[data-place-display-mode]');
+      var pickedInput = picker.querySelector('[data-place-picked]');
+      var showAs = picker.querySelector('[data-place-show-as]');
       var select = picker.querySelector('[data-place-select]');
       var pickerBody = picker.querySelector('[data-place-picker-body]');
       var selected = picker.querySelector('[data-place-selected]');
@@ -56,6 +58,15 @@
       var nearbyEndpoint = coreEndpoint(picker.getAttribute('data-nearby-endpoint'), ['admin/places-nearby.php']);
       var saveEndpoint = coreEndpoint(picker.getAttribute('data-save-endpoint'), ['admin/places-save.php']);
       var lastFocused = null;
+      // The place attached to the post, as the post holds it: its own copy,
+      // until a place is picked here.
+      var current = selected && selected.hasAttribute('data-place-name') ? {
+        name: selected.getAttribute('data-place-name'),
+        area_label: selected.getAttribute('data-place-area') || '',
+        locality: selected.getAttribute('data-place-locality') || '',
+        region: selected.getAttribute('data-place-region') || '',
+        country: selected.getAttribute('data-place-country') || ''
+      } : null;
       var saving = false;
 
       var setStatus = shared.setStatus.bind(null, status);
@@ -153,6 +164,14 @@
         }, 0);
       }
 
+      function showLabels(place, mode) {
+        var labels = labelsFor(place, mode);
+        if (selectedPrimary) selectedPrimary.textContent = labels.primary;
+        if (selectedSecondary) selectedSecondary.textContent = labels.secondary;
+      }
+
+      // A place picked here: the post takes a new copy of it when saved, and
+      // shows it as the place's own setting says until Show as changes it.
       function setSelected(place, mode) {
         if (!place || !place.id) {
           clearSelected();
@@ -161,9 +180,10 @@
         mode = mode || place.default_display_mode || 'exact';
         if (placeId) placeId.value = String(place.id);
         if (modeInput) modeInput.value = mode;
-        var labels = labelsFor(place, mode);
-        if (selectedPrimary) selectedPrimary.textContent = labels.primary;
-        if (selectedSecondary) selectedSecondary.textContent = labels.secondary;
+        if (pickedInput) pickedInput.value = '1';
+        current = place;
+        showLabels(place, mode);
+        if (showAs) showAs.hidden = false;
         if (selected) selected.classList.add('is-selected');
         if (change) change.hidden = false;
         if (remove) remove.hidden = false;
@@ -181,6 +201,9 @@
       function clearSelected() {
         if (placeId) placeId.value = '';
         if (modeInput) modeInput.value = 'exact';
+        if (pickedInput) pickedInput.value = '0';
+        current = null;
+        if (showAs) showAs.hidden = true;
         if (select) select.value = '';
         if (selectedPrimary) selectedPrimary.textContent = '';
         if (selectedSecondary) selectedSecondary.textContent = '';
@@ -369,6 +392,11 @@
           }
           setSelected(place, place.default_display_mode || 'exact');
           setStatus('Location attached to this post.', false);
+        });
+      }
+      if (modeInput) {
+        modeInput.addEventListener('change', function () {
+          if (current) showLabels(current, modeInput.value);
         });
       }
       if (change) {

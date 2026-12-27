@@ -13,6 +13,9 @@
  *   A revision has it as it was, and Link Recovery leaves it alone.
  * - The full editor shows the card, with a way to remove it. A post the card
  *   was all of isn't left empty.
+ * - A post keeps its own copy of its place until a place is picked again, and
+ *   "Show as" changes how that copy shows. A place name keeps no hidden
+ *   spaces (Work 85C).
  *
  * BMS_POST_CARD_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -226,6 +229,42 @@ bts_section('The full editor shows the card, and can remove it', static function
     $id = pc_compose($site, $owner, ['stream_body' => 'A thought.'] + $card, 'publish');
     $answer = pc_quick($site, $owner, $id, '');
     bts_check_same([$answer['status'], pc_post($site, $id)['body'], pc_post($site, $id)['card']], [200, '', PC_URL], 'With a card whose address was never in the text, the text can go:');
+});
+
+bts_section('A post keeps its own copy of its place', static function () use ($site, &$owner): void {
+    $place = static fn(array $fields, int $id = 0): int => (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(\$arguments['fields'], (int)\$arguments['id'])['id']);",
+        ['id' => $id, 'fields' => $fields + ['name' => "Joe's Diner", 'category' => 'bar', 'locality' => 'Columbus', 'region' => 'Indiana', 'latitude' => '39.2', 'longitude' => '-85.9', 'default_display_mode' => 'exact']]);
+    $at = static function (int $id) use ($site): array {
+        $front = (array)json_decode((string)bts_row($site, 'posts', 'id = ?', [$id])['content_front_matter'], true);
+        return [(string)($front['location_name'] ?? ''), (string)($front['location_locality'] ?? ''), (string)($front['location_display_mode'] ?? '')];
+    };
+    $joe = $place([]);
+    $id = pc_compose($site, $owner, ['stream_body' => 'Good pei here.', 'location_place_id' => (string)$joe, 'location_display_mode' => 'exact'], 'publish');
+    bts_check_same($at($id), ["Joe's Diner", 'Columbus', 'exact'], 'A new post takes a copy of its place:');
+    $place(['name' => 'My New Flat', 'locality' => 'Seymour', 'default_display_mode' => 'city'], $joe);
+    pc_save($site, $owner, $id, ['body_markdown' => 'Good pie here.']);
+    bts_check_same($at($id), ["Joe's Diner", 'Columbus', 'exact'], 'The saved place renamed, a save of the post keeps its copy:');
+    // A form opened before the upgrade says nothing of a pick.
+    $form = pc_form($site, $owner, $id);
+    unset($form['location_place_picked']);
+    bts_request($site, '/admin/edit.php?id=' . $id, $owner, array_merge($form, ['body_markdown' => 'Good pie, again.']));
+    bts_check_same($at($id), ["Joe's Diner", 'Columbus', 'exact'], 'So does a form without the pick field:');
+    pc_save($site, $owner, $id, ['location_display_mode' => 'city']);
+    $page = pc_visit($site, $id);
+    bts_check($at($id) === ["Joe's Diner", 'Columbus', 'city'] && str_contains($page, 'Columbus') && !str_contains($page, 'Joe'), 'Show as "City only" changes how this post shows its copy (' . bts_show($at($id)) . ')');
+    bts_check_same(bts_row($site, 'places', 'id = ?', [$joe])['default_display_mode'], 'city', 'The saved place is as it was:');
+    pc_save($site, $owner, $id, ['location_place_picked' => '1', 'location_display_mode' => 'city']);
+    bts_check_same($at($id), ['My New Flat', 'Seymour', 'city'], 'Picked again in the form, the post takes a new copy:');
+    $editor = bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'];
+    bts_check(preg_match('#<select name="location_display_mode"[^>]*>.*?<option value="city" selected>City only</option>#s', $editor) === 1 && str_contains($editor, 'data-place-name="My New Flat"'), 'The editor shows Show as, at the post\'s own setting, beside its place');
+
+    // A place name keeps no hidden spaces at its ends, and an earlier name
+    // with one can still be deleted.
+    $rose = $place(['name' => "\u{200B}Rose Clinic\u{00A0}\u{200B}"]);
+    bts_check_same(bts_row($site, 'places', 'id = ?', [$rose])['name'], 'Rose Clinic', 'A pasted name loses its hidden spaces:');
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'places` SET name = ? WHERE id = ?')->execute(['Rose Clinic ', $rose]);
+    bts_request($site, '/admin/place-delete.php?id=' . $rose, $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/place-delete.php?id=' . $rose, $owner)['body']), 'id' => (string)$rose, 'confirm_name' => 'Rose Clinic']);
+    bts_check((int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'places` WHERE id = ' . $rose)->fetchColumn() === 0, 'Delete Place takes the name as it shows');
 });
 
 bts_finish('Post card and place HTTP regression test');

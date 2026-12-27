@@ -586,6 +586,10 @@ body.bonumark-admin .local-places-create-dialog .local-places-create-header h3 {
   padding: 0;
 }
 
+body.bonumark-admin .editor-location-card .local-places-show-as {
+  margin-top: 8px;
+}
+
 body.bonumark-admin .editor-location-card .local-places-nearby-result {
   background: var(--admin-surface-2);
   min-height: 44px;
