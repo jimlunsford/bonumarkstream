@@ -135,6 +135,7 @@ function bms_profile_generate_modern_variant(string $relative, int $targetWidth,
         @unlink($generatedFile);
         return '';
     }
+    bms_media_keep_colour_profile($sourceFile, $generatedFile);
 
     @chmod($generatedFile, 0644);
     return $generatedRelative;

@@ -130,6 +130,85 @@ function bms_media_apply_gd_orientation(GdImage $image, int $orientation): GdIma
     return $image;
 }
 
+/**
+ * The ICC colour profile of the JPEG at $file, or ''. It says which colours
+ * the pixels' numbers mean, as the Display P3 of many phones does, and holds
+ * nothing of the photo or its maker. Only one for RGB is returned: GD and
+ * Imagick write a cleaned file's pixels as RGB.
+ */
+function bms_media_jpeg_colour_profile(string $file): string
+{
+    $handle = @fopen($file, 'rb');
+    if ($handle === false) {
+        return '';
+    }
+    $parts = [];
+    $count = 0;
+    if (fread($handle, 2) === "\xFF\xD8") {
+        // The segments before the picture's first scan, each a marker and a length.
+        while (strlen($segment = (string)fread($handle, 4)) === 4 && $segment[0] === "\xFF" && $segment[1] !== "\xDA" && ($length = unpack('n', $segment, 2)[1] - 2) >= 0) {
+            if ($segment[1] !== "\xE2" || $length < 15) {
+                fseek($handle, $length, SEEK_CUR);
+                continue;
+            }
+            // A long profile comes in numbered parts.
+            $data = (string)fread($handle, $length);
+            if (str_starts_with($data, "ICC_PROFILE\0") && strlen($data) === $length) {
+                $count = ord($data[13]);
+                $parts[ord($data[12])] = substr($data, 14);
+            }
+        }
+    }
+    fclose($handle);
+    ksort($parts);
+    $profile = implode('', $parts);
+    if ($parts === [] || count($parts) !== $count || strlen($profile) < 128 || strlen($profile) > 1048576 || substr($profile, 36, 4) !== 'acsp' || substr($profile, 16, 4) !== 'RGB ') {
+        return '';
+    }
+    $size = unpack('N', $profile)[1];
+    return $size >= 128 && $size <= strlen($profile) ? substr($profile, 0, $size) : '';
+}
+
+/**
+ * Put the colour profile of the JPEG at $source, if it has one, in the JPEG
+ * or WebP made of it at $destination, which GD writes without one, and
+ * Imagick without anything the photo carried. Nothing else of $source goes
+ * in. A file it can't be put in stays as it is.
+ */
+function bms_media_keep_colour_profile(string $source, string $destination): void
+{
+    $profile = bms_media_jpeg_colour_profile($source);
+    $image = $profile !== '' ? (string)@file_get_contents($destination) : '';
+    $with = '';
+    if (str_starts_with($image, "\xFF\xD8")) {
+        // After the JFIF header, which comes first when there is one.
+        $at = substr($image, 2, 2) === "\xFF\xE0" ? 4 + unpack('n', $image, 4)[1] : 2;
+        $parts = str_split($profile, 65519);
+        $segments = '';
+        foreach ($parts as $index => $part) {
+            $segments .= "\xFF\xE2" . pack('n', strlen($part) + 16) . "ICC_PROFILE\0" . chr($index + 1) . chr(count($parts)) . $part;
+        }
+        $with = bms_media_jpeg_colour_profile($destination) === '' ? substr($image, 0, $at) . $segments . substr($image, $at) : '';
+    } elseif (str_starts_with($image, 'RIFF') && substr($image, 8, 4) === 'WEBP' && in_array($kind = substr($image, 12, 4), ['VP8 ', 'VP8X'], true)) {
+        // The profile is a part of its own, which the extended form names.
+        $size = @getimagesize($destination) ?: [0, 0];
+        $three = static fn(int $value): string => substr(pack('V', $value), 0, 3);
+        $head = $kind === 'VP8X' ? substr($image, 12, 18) : 'VP8X' . pack('V', 10) . "\0\0\0\0" . $three($size[0] - 1) . $three($size[1] - 1);
+        if ($size[0] > 0 && $size[1] > 0 && (ord($head[8]) & 0x20) === 0) {
+            $head[8] = chr(ord($head[8]) | 0x20);
+            $body = 'WEBP' . $head . 'ICCP' . pack('V', strlen($profile)) . $profile . (strlen($profile) % 2 === 1 ? "\0" : '') . substr($image, $kind === 'VP8X' ? 30 : 12);
+            $with = 'RIFF' . pack('V', strlen($body)) . $body;
+        }
+    }
+    if ($with === '') {
+        return;
+    }
+    $temporary = $destination . '.' . bin2hex(random_bytes(4));
+    if (@file_put_contents($temporary, $with) !== strlen($with) || !@rename($temporary, $destination)) {
+        @unlink($temporary);
+    }
+}
+
 function bms_media_privacy_clean_with_gd(string $source, string $destination, string $mime): bool
 {
     $capability = bms_media_resize_capability($mime);
@@ -174,6 +253,7 @@ function bms_media_privacy_clean_with_gd(string $source, string $destination, st
     if (!$saved || !is_file($destination) || filesize($destination) < 1) {
         return false;
     }
+    bms_media_keep_colour_profile($source, $destination);
     // Its smaller sizes are made from what was cleaned.
     bms_media_keep_decoded($destination, $target);
     return true;
@@ -205,7 +285,11 @@ function bms_media_privacy_clean_with_imagick(string $source, string $destinatio
             }
             return (bool)$image->writeImage($destination);
         });
-        return $saved === true && is_file($destination) && filesize($destination) > 0;
+        if ($saved !== true || !is_file($destination) || filesize($destination) < 1) {
+            return false;
+        }
+        bms_media_keep_colour_profile($source, $destination);
+        return true;
     } catch (Throwable $e) {
         return false;
     }

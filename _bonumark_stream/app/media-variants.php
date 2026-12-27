@@ -134,6 +134,7 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
         @unlink($generatedFile);
         return '';
     }
+    bms_media_keep_colour_profile($sourceFile, $generatedFile);
 
     @chmod($generatedFile, 0644);
     return $generatedRelative;
