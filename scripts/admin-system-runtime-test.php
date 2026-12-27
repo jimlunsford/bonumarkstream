@@ -360,6 +360,7 @@ $webCronStates['after']=$webCron($get('scheduled-tasks')['body']);
 bts_check_same($webCronStates,['before'=>[['DISABLED'],['Enable Web Cron and Generate Key']],0=>[['ENABLED'],['Generate New Web Cron Key','Disable Web Cron']],1=>[['ENABLED'],['Generate New Web Cron Key','Disable Web Cron']],'after'=>[['DISABLED'],['Enable Web Cron and Generate Key']]],'Protected web cron shows its state and actions');
 $exportPath=$root.'/admin/export.php';$originalExportSource=(string)file_get_contents($exportPath);
 $html=$get('export')['body'];
+bts_expect(str_contains($html,'Markdown and Full exports also hold the real name of a place whose post shows only its city or area.'),'The Export page says the exports hold a hidden place name');
 bts_expect(!str_contains($html,'Static output unavailable') && preg_match_all('/<button\b[^>]*\sdisabled\b/', $html)===0,'Operational core renderer enables all five export controls');
 // Export as rendered: portable outputs apart from private database packages.
 $exportScreen=bms_system_test_screen($html);$exportGroups=[];$privateKinds=[];
