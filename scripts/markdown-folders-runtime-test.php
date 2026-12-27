@@ -642,9 +642,10 @@ bts_section('An import loses nothing a post held', static function () use ($sour
 
     // Where the revision can't be kept, the post isn't changed.
     mdf_write($site, 'published', 'harbor.md', $file('Harbor', 'harbor', 'A third text.'));
-    bts_pdo()->exec("CREATE TRIGGER `{$prefix}no_revision` BEFORE INSERT ON `{$prefix}revisions` FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'full'");
+    $column = static fn(string $from, string $to) => bts_pdo()->exec("ALTER TABLE `{$prefix}revisions` RENAME COLUMN {$from} TO {$to}");
+    $column('original_filename', 'not_there');
     $said = mdf_notices(mdf_import_folders($site, $owner, ['force_import' => '1']));
-    bts_pdo()->exec("DROP TRIGGER `{$prefix}no_revision`");
+    $column('not_there', 'original_filename');
     bts_check($body('harbor') === 'An old file about another harbor.', 'A post whose revision can\'t be kept stays as it is (' . $said . ')');
     bts_site_stop($site);
 });
