@@ -64,8 +64,8 @@ function iml_small_png(int $width, int $height): string
     return (string)ob_get_clean();
 }
 
-/** A progressive JPEG $width × $height in $scans scans: its last one again and again. */
-function iml_jpeg(int $width, int $height, int $scans): string
+/** A progressive JPEG $width × $height in $scans scans: its last one again and again, after the bytes $before. */
+function iml_jpeg(int $width, int $height, int $scans, string $before = ''): string
 {
     $image = imagecreatetruecolor($width, $height);
     imagefilledellipse($image, intdiv($width, 2), intdiv($height, 2), intdiv($width, 2), intdiv($height, 2), (int)imagecolorallocate($image, 40, 80, 120));
@@ -74,7 +74,7 @@ function iml_jpeg(int $width, int $height, int $scans): string
     imagejpeg($image, null, 80);
     $jpeg = (string)ob_get_clean();
     $last = strrpos($jpeg, "\xFF\xDA");
-    return substr($jpeg, 0, -2) . str_repeat(substr($jpeg, $last, -2), $scans - substr_count($jpeg, "\xFF\xDA")) . "\xFF\xD9";
+    return substr($jpeg, 0, -2) . $before . str_repeat(substr($jpeg, $last, -2), $scans - substr_count($jpeg, "\xFF\xDA")) . "\xFF\xD9";
 }
 
 /** A GIF $side × $side of $frames frames, all alike. */
@@ -242,6 +242,9 @@ bts_section('A JPEG in many scans', static function () use ($site, $prefix): voi
     ];
     // A photo that moves has a film after its end, with bytes of any kind.
     $photo = iml_jpeg(320, 240, 10) . str_repeat("film\xFF\xDA\0\x08", 500);
+    // A marker that has no length: what follows it is read like the rest.
+    $after = iml_jpeg(320, 240, 65, "\xFF\x01");
+    bts_check(@imagecreatefromstring($after) instanceof GdImage && str_contains($send['Edit Profile']($after), $again), 'Sixty-five scans, most of them after a marker that has no length, are refused too');
     foreach ($send as $where => $upload) {
         bts_check_same([$upload(iml_jpeg(320, 240, 64)), str_contains($upload(iml_jpeg(320, 240, 65)), $again), $upload($photo)], ['stored', true, 'stored'], $where . ': 64 scans, whether 65 are refused with the message, and a photo that moves');
     }
@@ -292,6 +295,30 @@ bts_section('Frames', static function () use ($site): void {
     fwrite(STDOUT, '  The GIF of 1,500 frames took ' . $opened['took'] . " MB\n");
     bts_check_same([$opened['size'], $opened['took'] < 100], [[1, 192], true], 'A GIF of 1,500 frames: the frames opened and the width it is resized to, and whether that took under 100 MB');
     bts_check_same([$opened['lower'], $opened['after'], $opened['failed']], [true, true, 'stopped'], 'Imagick\'s limits are lower while it works, but for its time, and as they were after it, also when the work fails');
+    // Where the server gives Imagick less memory than a picture takes, it
+    // goes on in files. And when PHP ends the request meanwhile, here for its
+    // memory, the limits are as they were: read at the very end.
+    $photo = bts_temp_file('frames', '-photo.jpg');
+    $image = imagecreatetruecolor(3000, 2000);
+    imagejpeg($image, $photo, 80);
+    $run = bts_capture([PHP_BINARY, '-d', 'memory_limit=256M', '-d', 'display_errors=0', '-r', <<<'PHP'
+        require $argv[1] . '/_bonumark_stream/app/media.php';
+        Imagick::setResourceLimit(Imagick::RESOURCETYPE_MEMORY, 16 * 1048576);
+        $limits = static fn(): array => array_map(static fn(int $type): string => (string)Imagick::getResourceLimit($type), [Imagick::RESOURCETYPE_MEMORY, Imagick::RESOURCETYPE_MAP, Imagick::RESOURCETYPE_DISK]);
+        $before = $limits();
+        $turned = bms_media_with_imagick($argv[2], static function (Imagick $image): array {
+            $image->rotateImage('black', 90);
+            return [$image->getImageWidth(), $image->getImageHeight()];
+        });
+        bms_media_with_imagick($argv[2], static function () use ($limits, $before, $turned): void {
+            $inside = $limits() !== $before;
+            register_shutdown_function(static function () use ($limits, $before, $turned, $inside): void {
+                echo json_encode([$turned, $inside, $limits() === $before]);
+            });
+            str_repeat('a', 512 * 1048576);
+        });
+        PHP, bts_site($site)['root'], $photo]);
+    bts_check_same(json_decode($run['stdout'], true), [[2000, 3000], true, true], 'With 16 MB of memory for Imagick, a photo of 6 megapixels is turned: its size, whether the limits differ while Imagick works, and whether they are put back when PHP runs out of memory then');
     bts_check_same([$opened['moving'], $opened['large'] ?? null], [1, null], 'A moving WebP is opened at its first frame, and one of 17 megapixels in its frames isn\'t');
 });
 

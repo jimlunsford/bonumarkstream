@@ -227,44 +227,28 @@ const BMS_MEDIA_JPEG_SCANS = 64;
 /** The most pixels, in all its frames together, a moving WebP has for Imagick, which reads every frame also for the first. */
 const BMS_MEDIA_FRAME_PIXELS = 16000000;
 
-/** How many scans the JPEG at $file has, counted up to $most, or 0 when it is none. What follows its end, as in a photo that moves, isn't read. */
-function bms_media_jpeg_scans(string $file, int $most = PHP_INT_MAX): int
+/**
+ * How many scans the JPEG at $file has, or 0 when it is none. Counting stops
+ * once there are more than BMS_MEDIA_JPEG_SCANS. What counts is each header
+ * a scan can begin with, wherever in the file it is: its marker, its length
+ * and its number of colours, which have to agree. So no scan is missed for
+ * what stands before it, and in a photo no other bytes look like that.
+ */
+function bms_media_jpeg_scans(string $file): int
 {
     $handle = @fopen($file, 'rb');
-    if ($handle === false) {
-        return 0;
-    }
     $scans = 0;
-    // What has been read, and how far it has been looked through.
-    $data = (string)fread($handle, 262144);
-    $at = 2;
-    $whole = !str_starts_with($data, "\xFF\xD8");
-    while (!$whole && $scans < $most) {
-        // The next marker. In a scan, 0xFF is a value when 0x00 follows, and
-        // a restart mark when 0xD0 to 0xD7 does.
-        if ($at + 4 > strlen($data) || preg_match('/\xFF[^\x00\xD0-\xD7\xFF]/', $data, $found, PREG_OFFSET_CAPTURE, $at) !== 1 || $found[0][1] + 4 > strlen($data)) {
-            // None here, or not all of it: read on from its first byte, or the last.
-            $from = isset($found[0][1]) ? $found[0][1] : max($at, strlen($data) - 1);
-            $found = [];
-            if ($from > strlen($data)) {
-                fseek($handle, $from - strlen($data), SEEK_CUR);
-            }
-            $more = (string)fread($handle, 262144);
-            $whole = $more === '';
-            $data = substr($data, $from) . $more;
-            $at = 0;
-            continue;
+    if ($handle !== false && fread($handle, 2) === "\xFF\xD8") {
+        $data = '';
+        while ($scans <= BMS_MEDIA_JPEG_SCANS && ($more = (string)fread($handle, 262144)) !== '') {
+            // With the last bytes of what came before, where a header can begin.
+            $data = substr($data, -4) . $more;
+            $scans += (int)preg_match_all('/\xFF\xDA\x00(?:\x06\x00|\x08\x01|\x0A\x02|\x0C\x03|\x0E\x04)/', $data);
         }
-        $marker = ord($found[0][0][1]);
-        if ($marker === 0xD9) {
-            break;
-        }
-        $scans += $marker === 0xDA ? 1 : 0;
-        // Past the segment the marker begins, whose length counts its own two bytes.
-        $at = $found[0][1] + 2 + unpack('n', $data, $found[0][1] + 2)[1];
-        $found = [];
     }
-    fclose($handle);
+    if ($handle !== false) {
+        fclose($handle);
+    }
     return $scans;
 }
 
@@ -345,7 +329,7 @@ function bms_media_image_problem(string $file, int $width, int $height): string
     if (!bms_media_image_fits_memory($width, $height)) {
         return bms_media_image_too_large_message($width, $height);
     }
-    if (bms_media_jpeg_scans($file, BMS_MEDIA_JPEG_SCANS + 1) > BMS_MEDIA_JPEG_SCANS) {
+    if (bms_media_jpeg_scans($file) > BMS_MEDIA_JPEG_SCANS) {
         return 'This photo is saved in more than ' . BMS_MEDIA_JPEG_SCANS . ' passes, which take a server too long to read. Open it in a photo app, save it again as a normal JPEG, and upload that.';
     }
     return '';
@@ -356,9 +340,11 @@ function bms_media_image_problem(string $file, int $width, int $height): string
  * this server has no Imagick or the image takes too much. Imagick reads the
  * first frame alone, and, as it holds images outside PHP's memory_limit, it
  * gets a limit of its own: room for the picture three times over, at the 16
- * bytes a pixel its largest builds take, and no file to go on in. A WebP
- * that moves is read whole for its first frame, so one with more than
- * BMS_MEDIA_FRAME_PIXELS isn't opened. What the limits were is put back:
+ * bytes a pixel its largest builds take. Where the server gives Imagick less
+ * memory than that, what is missing may go to files, as Imagick does it. A
+ * WebP that moves is read whole for its first frame, so one with more than
+ * BMS_MEDIA_FRAME_PIXELS isn't opened. What the limits were is put back,
+ * also when PHP ends the request meanwhile, as for its time or its memory:
  * they are the PHP process's, which may serve another site too.
  *
  * It gets no time limit. ImageMagick counts that from the first picture its
@@ -377,10 +363,21 @@ function bms_media_with_imagick(string $file, callable $work): mixed
     if ($moving && $frames['pixels'] > BMS_MEDIA_FRAME_PIXELS) {
         return null;
     }
+    $room = 67108864 + 48 * max((float)$size[0] * (float)$size[1], $moving ? $frames['pixels'] : 0.0);
     $limits = [];
-    foreach ([Imagick::RESOURCETYPE_MEMORY => (int)(67108864 + 48 * max((float)$size[0] * (float)$size[1], $moving ? $frames['pixels'] : 0.0)), Imagick::RESOURCETYPE_MAP => 0, Imagick::RESOURCETYPE_DISK => 0] as $type => $bytes) {
+    $restore = static function () use (&$limits): void {
+        foreach ($limits as $type => $bytes) {
+            Imagick::setResourceLimit($type, (int)min($bytes, PHP_INT_MAX));
+        }
+        $limits = [];
+    };
+    register_shutdown_function($restore);
+    foreach ([Imagick::RESOURCETYPE_MEMORY, Imagick::RESOURCETYPE_MAP, Imagick::RESOURCETYPE_DISK] as $type) {
         $limits[$type] = Imagick::getResourceLimit($type);
-        Imagick::setResourceLimit($type, (int)min($bytes, $limits[$type]));
+        Imagick::setResourceLimit($type, (int)min($room, $limits[$type]));
+        if ($type === Imagick::RESOURCETYPE_MEMORY) {
+            $room -= min($room, $limits[$type]);
+        }
     }
     $image = null;
     try {
@@ -388,9 +385,7 @@ function bms_media_with_imagick(string $file, callable $work): mixed
         return $work($image);
     } finally {
         $image?->clear();
-        foreach ($limits as $type => $bytes) {
-            Imagick::setResourceLimit($type, (int)min($bytes, PHP_INT_MAX));
-        }
+        $restore();
     }
 }
 
@@ -455,7 +450,7 @@ function bms_media_can_decode(string $file, int $width = 0, int $height = 0): bo
         $width = (int)($info[0] ?? 0);
         $height = (int)($info[1] ?? 0);
     }
-    return bms_media_image_fits_memory($width, $height) && bms_media_jpeg_scans($file, BMS_MEDIA_JPEG_SCANS + 1) <= BMS_MEDIA_JPEG_SCANS;
+    return bms_media_image_fits_memory($width, $height) && bms_media_jpeg_scans($file) <= BMS_MEDIA_JPEG_SCANS;
 }
 
 /** Why an image $width × $height is refused when it does not fit the memory PHP has left, with the size to resize it to. */
