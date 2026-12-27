@@ -1839,6 +1839,16 @@ bts_section('Items without an address of their own (Work 86D)', static function 
     importers_import($site, $owner, 'none.json', 'application/json', (string)json_encode($posts), $options);
     importers_import($site, $owner, 'other.json', 'application/json', (string)json_encode([['title' => 'Hello', 'body' => 'A third hello.', 'date' => '2024-05-01T07:10:00Z'], ['body' => 'Another without a title.']]), $options);
     bts_check_same(importers_rows($site, 'content_body'), ['another-without-a-title' => 'Another without a title.', 'hello' => 'Corrected.', 'hello-2' => 'Second hello.', 'hello-3' => 'A third hello.'] + array_diff_key($made, ['hello' => 1, 'hello-2' => 1]), 'A corrected post is known again, and a new post with the same title comes in');
+    // Items of one file with the same words or the same time are all imported.
+    $alike = [['title' => 'Note', 'body' => 'One.', 'date' => '2024-07-01T07:00:00Z'], ['title' => 'Note', 'body' => 'Two.', 'date' => '2024-07-01T07:00:00Z'], ['title' => 'Note', 'body' => 'Two.', 'date' => '2024-07-02T07:00:00Z'],
+        ['title' => 'Trip', 'body' => 'Trip.', 'featured_media' => 'https://images.example/a.jpg', 'date' => '2024-07-01T07:00:00Z'], ['title' => 'Trip', 'body' => 'Trip.', 'featured_media' => 'https://images.example/b.jpg', 'date' => '2024-07-01T07:00:00Z']];
+    $alikeCount = static fn(): int => (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . "posts` WHERE title IN ('Note', 'Trip')")->fetchColumn();
+    foreach (['First' => 5, 'Again' => 5] as $time => $expected) {
+        importers_import($site, $owner, 'alike.json', 'application/json', (string)json_encode($alike), $options);
+        bts_check_same($alikeCount(), $expected, $time . ', the posts five items that are alike make');
+    }
+    importers_import($site, $owner, 'undated.json', 'application/json', (string)json_encode(array_fill(0, 3, ['title' => 'Undated', 'body' => 'The same words.'])), $options);
+    bts_check_same(count(array_filter(array_keys(importers_rows($site)), static fn(string $slug): bool => str_starts_with($slug, 'undated'))), 3, 'The posts three equal items without a time make');
     // Newer files with the same words on another day, and the older items after the new one.
     $photo = static fn(string $name, string $date): array => ['title' => 'New photo', 'body' => '', 'featured_media' => 'https://images.example/' . $name . '.jpg', 'date' => $date];
     $morning = static fn(string $date): array => ['title' => 'Good morning', 'body' => 'Good morning.', 'date' => $date];

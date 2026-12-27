@@ -38,7 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_flash(count($report['held']) . ' file(s) were left out, because a post has their address and holds something else: ' . $posts($report['held'], ' and ') . '.' . $more($report['held']) . ' To replace what those posts hold with their files, select Force re-import.', 'warning');
         }
         if (!empty($report['gone'])) {
-            bms_flash(count($report['gone']) . ' file(s) were left out, because they were imported before and their posts are not at their addresses any more, as when you deleted one: ' . implode(', ', array_slice($report['gone'], 0, 10)) . '.' . $more($report['gone']) . ' To import one again, change its file, or select Force re-import.', 'info');
+            bms_flash(count($report['gone']) . ' file(s) were left out, because they were in the folder before and no post has their addresses any more, as when you deleted one: ' . implode(', ', array_slice($report['gone'], 0, 10)) . '.' . $more($report['gone']) . ' To import one again, change its file, or select Force re-import.', 'info');
         }
         if (!empty($report['refused'])) {
             $refused = [];

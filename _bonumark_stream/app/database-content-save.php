@@ -554,7 +554,7 @@ function bms_import_markdown_give_addresses(array $files): array
         $earlier->closeCursor();
         $before = $files[$index]['earlier'];
         // Its own by its title, or as an earlier version read the file.
-        $asBefore = is_array($post) && $before !== null && (string)$post['title'] === (string)$before['title'] && trim((string)$post['body']) === trim((string)$before['body']);
+        $asBefore = is_array($post) && $before !== null && (!$files[$index]['own'] || !isset($before['front_matter']['slug'])) && (string)$post['title'] === (string)$before['title'] && trim((string)$post['body']) === trim((string)$before['body']);
         if (is_array($post) && ($asBefore || (string)$post['title'] === (string)$page['title'])
             && ($asBefore || (string)$post['slug'] === $slug || !$files[$index]['own'] || $wanted[$type][$slug] > 1 || bms_import_markdown_post_at($slug, 'published', $type) !== null)) {
             $files[$index]['slug'] = (string)$post['slug'];
@@ -813,6 +813,12 @@ function bms_import_markdown_file(array $file, array $named, string $cutover, bo
     $isPost = static fn(array $post): bool => bms_import_markdown_post_is($post, $page, $file['dated_now']) || ($file['earlier'] !== null && bms_import_markdown_post_is($post, $file['earlier']));
     $isText = static fn(array $post): bool => bms_markdown_file_text_is($page, $post) || ($file['earlier'] !== null && bms_markdown_file_text_is($file['earlier'], $post));
     $usesSlug = static fn(array $post): string => ucfirst(bms_import_markdown_post_label($post)) . ' already uses its slug. Change that ' . ($postType === 'page' ? 'Page' : 'post') . '\'s slug or this file\'s slug first.';
+    if ($elsewhere && $status === 'published' && (string)$post['status'] === 'draft' && $isText($post)) {
+        // Such as a post moved back to Drafts: only the owner publishes it.
+        $report['refused'][$source] = ucfirst(bms_import_markdown_post_label($post)) . ' holds its text. Publish that draft in Admin.';
+        $known[$source] = $mark;
+        return 0;
+    }
     if (!$force) {
         if ($post !== null) {
             if ($isPost($post) || ($elsewhere && $isText($post))) {

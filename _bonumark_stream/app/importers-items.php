@@ -362,13 +362,25 @@ function bms_import_title_is_made_up(string $title): bool
  * site. $taken lists the earlier
  * items' slugs, or answers for one slug whether an earlier item has it.
  *
+ * $next, by address, is the number to go on from: the ones before it are
+ * taken, so many items with the same words don't each try them all.
+ *
  * @param array<string,true>|Closure(string):bool $taken
+ * @param array<string,int> $next
  */
-function bms_import_unique_generated_slug(string $slug, string $contentType, array|Closure $taken): string
+function bms_import_unique_generated_slug(string $slug, string $contentType, array|Closure $taken, array &$next = []): string
 {
     $isTaken = $taken instanceof Closure ? $taken : static fn(string $candidate): bool => isset($taken[$candidate]);
-    return bms_first_free_slug($slug, static fn(string $candidate): bool => $isTaken($candidate)
-        || ($contentType === 'page' && bms_database_slug_exists($candidate, '', 'stream')));
+    $key = $contentType . ' ' . $slug;
+    $number = $next[$key] ?? 1;
+    do {
+        $candidate = $slug . ($number > 1 ? '-' . $number : '');
+        $number++;
+    } while ($isTaken($candidate) || ($contentType === 'page' && bms_database_slug_exists($candidate, '', 'stream')));
+    if ($number > 2) {
+        $next[$key] = $number;
+    }
+    return $candidate;
 }
 
 function bms_import_preview_is_bonumark_export(array $preview): bool

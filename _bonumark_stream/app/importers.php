@@ -267,47 +267,55 @@ function bms_import_earlier_archive_slug(string $slug, array $carried, Closure $
 
 /**
  * The address of the post an earlier import made of $item, whose source names
- * none, or '': $made, or $made with a number. Where the source names a time
- * and the import keeps it ($preserveDates), the post has that time, and the
- * item's title or its text: another post with the same words is another
- * post. Where the time is only a day, or there is none to go by, it has the
- * item's title, its text and its photos.
+ * none, or '': $made, or $made with a number. A post this import wrote is
+ * another item's. The post has the item's title, text and photos, and its
+ * time where the source names one and the import keeps it. Where the time
+ * says more than a day, and no other item of the preview has it at this
+ * address, the title or the text is enough: the owner changed the other.
  */
-function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, bool $preserveDates): string
+function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, array $context): string
 {
-    $instant = $preserveDates ? bms_portability_utc_from_value($item->metaValue('published_at')) : '';
+    $previewId = (int)($context['preview_id'] ?? 0);
+    $instant = !empty($context['preserve_dates']) ? bms_portability_utc_from_value($item->metaValue('published_at')) : '';
     if ($instant > gmdate('Y-m-d H:i:s')) {
         // A draft doesn't keep a time that is still to come.
         $instant = '';
     }
-    $dayOnly = str_ends_with($item->createdAt, ' 00:00:00');
-    $text = static fn(string $body): string => bms_stream_clean_text_for_seo($body);
-    $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') AND (slug = ? OR slug LIKE ?) ORDER BY id");
-    $statement->execute([$made, addcslashes($made, '%_\\') . '-%']);
+    $like = addcslashes($made, '%_\\') . '-%';
+    $madeAt = '%"stream_created_at":"' . addcslashes($item->createdAt, '%_\\') . '"%';
+    $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . " AS post WHERE post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') AND (slug = ? OR slug LIKE ?)"
+        . ' AND NOT EXISTS (SELECT 1 FROM ' . bms_table('import_preview_items') . ' AS written WHERE written.preview_id = ? AND written.post_id = post.id)'
+        . ($instant !== '' ? ' AND (published_at = ? OR content_front_matter LIKE ?)' : '') . ' ORDER BY id');
+    $statement->execute(array_merge([$made, $like, $previewId], $instant !== '' ? [$instant, $madeAt] : []));
+    $madeUp = bms_import_title_is_made_up($item->title);
+    $text = bms_stream_clean_text_for_seo($item->body);
+    $photos = [bms_import_photo_names($item->body, $item->mediaGallery)];
+    if (($context['media_policy'] ?? '') === 'skip') {
+        // Without its photos, as this choice stores it.
+        $photos[] = [];
+    }
+    $changed = '';
     while (is_array($row = $statement->fetch())) {
         if (preg_match('/^(?:-[0-9]+)?$/D', substr((string)$row['slug'], strlen($made))) !== 1) {
             continue;
         }
         $post = bms_database_row_to_content_page($row);
         $sameTitle = trim((string)$post['title']) === trim($item->title);
-        $sameText = $text((string)$post['body']) === $text($item->body);
-        if ($instant !== '') {
-            $sameTime = (string)($post['front_matter']['stream_created_at'] ?? '') === $item->createdAt
-                || str_replace(['T', 'Z'], [' ', ''], bms_portability_published_instant($post)) === $instant;
-            if (!$sameTime) {
-                continue;
-            }
-            if (!$dayOnly && ($sameText || ($sameTitle && !bms_import_title_is_made_up($item->title)))) {
-                $statement->closeCursor();
-                return (string)$row['slug'];
-            }
-        }
-        if ($sameText && ($sameTitle || bms_import_title_is_made_up($item->title)) && bms_import_photo_names($post['body'], $post['media_gallery']) === bms_import_photo_names($item->body, $item->mediaGallery)) {
+        $sameText = bms_stream_clean_text_for_seo((string)$post['body']) === $text;
+        if ($sameText && ($sameTitle || $madeUp) && in_array(bms_import_photo_names((string)$post['body'], $post['media_gallery']), $photos, true)) {
             $statement->closeCursor();
             return (string)$row['slug'];
         }
+        if ($changed === '' && ($sameText || ($sameTitle && !$madeUp))) {
+            $changed = (string)$row['slug'];
+        }
     }
-    return '';
+    if ($changed === '' || $instant === '' || str_ends_with($item->createdAt, ' 00:00:00')) {
+        return '';
+    }
+    $others = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('import_preview_items') . " WHERE preview_id = ? AND content_type = 'stream' AND (slug = ? OR slug LIKE ?) AND item_json LIKE ?");
+    $others->execute([$previewId, $made, $like, '%"created_at":"' . addcslashes($item->createdAt, '%_\\') . '"%']);
+    return (int)$others->fetchColumn() > 1 ? '' : $changed;
 }
 
 /**
@@ -409,7 +417,7 @@ function bms_import_item_remote_image_fetches(BMS_ImportItem $item, array $conte
     $slug = $contentType === 'page' ? bms_slug_text($item->slug) : bms_slugify($item->slug);
     $made = $contentType === 'stream' ? $item->metaValue('slug_made') : '';
     if ($slug !== '' && (string)$context['duplicate_policy'] === 'skip'
-        && ($made !== '' ? bms_import_post_of_made_slug($made, $item, !empty($context['preserve_dates'])) !== '' : bms_import_slug_is_taken($slug, $contentType))) {
+        && ($made !== '' ? bms_import_post_of_made_slug($made, $item, $context) !== '' : bms_import_slug_is_taken($slug, $contentType))) {
         return [];
     }
     $sources = bms_import_item_media_sources($item, $context);
@@ -596,7 +604,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     // It is looked for under every number, since the item's own can differ
     // from one file to the next.
     if ($made !== '' && $duplicatePolicy === 'skip' && $contentType === 'stream' && !bms_stream_slug_is_reserved($made)) {
-        $earlier = bms_import_post_of_made_slug($made, $item, $preserveDates);
+        $earlier = bms_import_post_of_made_slug($made, $item, $context);
         if ($earlier !== '') {
             $slug = $earlier;
         } elseif (bms_import_slug_is_taken($slug, 'stream')) {

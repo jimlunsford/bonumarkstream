@@ -665,7 +665,7 @@ bts_section('A file whose post is gone is not new', static function () use ($sou
     $said = mdf_notices(mdf_import_folders($site, $owner));
     $public = array_column(bts_pdo()->query('SELECT slug FROM `' . bts_site($site)['prefix'] . "posts` WHERE status = 'published' ORDER BY slug")->fetchAll(PDO::FETCH_ASSOC), 'slug');
     bts_check_same($public, ['stays'], 'After one post was moved to Trash and one deleted for good, the posts another import leaves published');
-    bts_check(str_contains($said, 'published/deleted.md') && str_contains($said, 'their posts are not at their addresses any more') && str_contains($said, 'published/trashed.md: The post “Trashed” in Trash has its address.'), 'It names both files, with the reason (' . $said . ')');
+    bts_check(str_contains($said, 'published/deleted.md') && str_contains($said, 'no post has their addresses any more') && str_contains($said, 'published/trashed.md: The post “Trashed” in Trash has its address.'), 'It names both files, with the reason (' . $said . ')');
     // The server's own time of a file changes with its rights, or when the site moves.
     sleep(1);
     chmod(bts_site($site)['root'] . '/_bonumark_stream/content/published/deleted.md', 0644);

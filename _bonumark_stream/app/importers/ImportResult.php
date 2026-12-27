@@ -39,6 +39,8 @@ class BMS_ImportResult
     private array $slugs = ['stream' => [], 'page' => []];
     private ?BMS_ImportPreviewWriter $writer;
     private int $itemCount = 0;
+    /** @var array<string,int> for bms_import_unique_generated_slug() */
+    private array $nextNumbers = [];
     /** @var array{draft:int,scheduled:int} the items their source doesn't show to everyone */
     private array $notPublic = ['draft' => 0, 'scheduled' => 0];
     private int $mediaCount = 0;
@@ -67,14 +69,14 @@ class BMS_ImportResult
         if ($this->writer !== null) {
             if ($item->slugGenerated) {
                 $writer = $this->writer;
-                $item->slug = bms_import_unique_generated_slug($item->slug, $type, static fn(string $candidate): bool => $writer->slugTaken($candidate, $type));
+                $item->slug = bms_import_unique_generated_slug($item->slug, $type, static fn(string $candidate): bool => $writer->slugTaken($candidate, $type), $this->nextNumbers);
             }
             $this->writer->addItem($item);
             return;
         }
         if ($item->slugGenerated) {
             $taken = $type === 'page' ? $this->slugs['page'] + $this->slugs['stream'] : $this->slugs['stream'];
-            $item->slug = bms_import_unique_generated_slug($item->slug, $type, $taken);
+            $item->slug = bms_import_unique_generated_slug($item->slug, $type, $taken, $this->nextNumbers);
         }
         $this->slugs[$type][$item->slug] = true;
         $this->items[] = $item;
