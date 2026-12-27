@@ -514,51 +514,6 @@ function bms_profile_form_with_stored_photos(array $form): array
     return [bms_profile_form_marked_now(array_replace($form, ['photos' => $rows]), $user, $identity), implode(', ', $left)];
 }
 
-/**
- * Answer the Edit Profile form when this request sent it, or null when it
- * sent another. A save that went through goes on to the page as it is now;
- * otherwise what is returned is the notice to show, its type, and the form
- * to show it with. One that says it comes from another site is refused, as
- * every form is.
- *
- * @return array{notice:string,type:string,form:?array}|null
- */
-function bms_answer_profile_form(): ?array
-{
-    if (bms_request_text($_GET, 'section') === 'profile' && bms_profile_form_was_too_large()) {
-        http_response_code(413);
-        return ['notice' => 'This form was too large for this server, so nothing was saved: it was ' . bms_format_bytes((int)$_SERVER['CONTENT_LENGTH'], 'tenths') . ' with its pictures, and the server takes ' . bms_format_bytes((int)bms_php_ini_bytes((string)ini_get('post_max_size')), 'tenths') . ' at once. Choose smaller pictures, or save them one at a time. Your browser\'s Back button may still have what you typed.', 'type' => 'error', 'form' => null];
-    }
-    if (bms_request_text($_POST, 'action') !== 'profile') {
-        return null;
-    }
-    $form = bms_profile_form_from_request($_POST, $_FILES);
-    if (!bms_csrf_token_is_valid() || !bms_is_logged_in()) {
-        if (bms_request_is_cross_site()) {
-            bms_abort_request('Invalid request token.', 403);
-        }
-        return bms_profile_form_after_sign_in_ended($form);
-    }
-    try {
-        $leftOut = bms_save_current_user_profile($form, $_FILES);
-    } catch (Throwable $e) {
-        $notice = bms_public_safe_exception_notice($e);
-        if ($e instanceof BmsProfilePhotosFull) {
-            [$form, $left] = bms_profile_form_with_stored_photos($form);
-            $notice .= $left !== '' ? ' The text of the photo it has no room for: ' . $left . '.' : '';
-        } elseif ($e instanceof BmsProfileChangedElsewhere) {
-            $notice .= bms_profile_form_sent_files($form) ? ' A picture has to be chosen again.' : '';
-            $form = $e->form();
-        } elseif (bms_profile_form_sent_files($form)) {
-            $notice .= BMS_PROFILE_CHOOSE_AGAIN;
-        }
-        return ['notice' => $notice, 'type' => 'error', 'form' => $form];
-    }
-    unset($_SESSION['bms_profile_kept']);
-    $_SESSION['bms_account_notice'] = ['message' => implode(' ', ['Profile saved.', ...$leftOut]), 'type' => $leftOut === [] ? 'success' : 'warning'];
-    bms_redirect(bms_url_path('account.php?section=profile'));
-}
-
 /** $seconds as a wait to name in a notice: "5 minutes". */
 function bms_profile_wait_label(int $seconds): string
 {

@@ -444,7 +444,8 @@ function bms_profile_image_store_file(array $valid, string $destination, string 
         bms_profile_image_generate_variants($path, $kind);
         $shown = $kind === 'avatar' ? bms_user_avatar_url(['avatar_path' => $path]) : bms_profile_image_url($path, $kind);
         if ($shown === '') {
-            throw new RuntimeException(bms_media_image_frames($destination)['count'] > 1
+            $moves = bms_media_image_frames($destination)['count'] > 1;
+            throw new RuntimeException($moves
                 ? 'This server can\'t make a still picture of an image that moves. Save it as a still JPG, PNG or WebP image, and upload that.'
                 : 'This server can\'t make the copy of this image that pages show. Save it as a JPG or PNG image, and upload that.');
         }
