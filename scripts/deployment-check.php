@@ -96,6 +96,10 @@ if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         }
         $actual = hash_file('sha256', $path);
         if (!is_string($actual) || !hash_equals($expected, strtolower($actual))) {
+            if ($relative === '.htaccess' && bms_deployment_root_rules_status($root) === 'own_lines') {
+                $notes[] = "The main .htaccess holds this release's rules, with lines of your own above or below them, which upgrades keep.";
+                continue;
+            }
             $failures[] = 'Package-managed file hash mismatch: ' . $relative . bms_deployment_folder_rules_repair($root, $relative, $repair);
         }
     }
@@ -205,6 +209,15 @@ function bms_deployment_own_file(string $root, string $relative): bool
         require_once $root . '/_bonumark_stream/app/release-files.php';
     }
     return preg_match('#^(?:admin|api|assets|docs|scripts)/#', $relative) === 1 && !in_array($relative, bms_release_retired_files(), true);
+}
+
+/** What the main .htaccess holds (bms_server_rules_root_status()), or '' where this process's code can't tell. */
+function bms_deployment_root_rules_status(string $root): string
+{
+    if (!function_exists('bms_server_rules_files')) {
+        require_once $root . '/_bonumark_stream/app/server-rules.php';
+    }
+    return function_exists('bms_server_rules_root_status') ? bms_server_rules_root_status((string)@file_get_contents($root . '/.htaccess')) : '';
 }
 
 /**

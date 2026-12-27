@@ -1618,8 +1618,9 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
         }
         if ($recoveryResume) {
             // An upgrade that went on from another puts back what both
-            // changed.
-            $touched = array_keys($software);
+            // changed. Lines the owner added to .htaccess since stay.
+            $edited = bms_upgrade_root_rules_are_edited($publicRoot . '/.htaccess', $installed);
+            $touched = array_values(array_diff(array_keys($software), $edited ? ['.htaccess'] : []));
             $removed = bms_upgrade_files_below($backupRoot . '/_removed-software');
         }
         $back = bms_upgrade_put_back($touched, $removed, $backupRoot, $publicRoot);
@@ -1717,6 +1718,11 @@ function bms_upgrade_whole_backup(string $path): string
  * unpacked package. Returns the copies, as path => where the copy is, in the
  * order they are to be put in place.
  *
+ * The main .htaccess is left out where the site's holds lines of the owner's
+ * or the host's: the site goes on with it until the step that finishes the
+ * upgrade has brought the new rules and those lines together, so it's never
+ * without them.
+ *
  * @param array<string,string> $software
  * @param array<string,string> $installed
  * @return array<string,string>
@@ -1730,7 +1736,7 @@ function bms_upgrade_stage_software(string $packageRoot, string $publicRoot, arr
         clearstatcache(true, $path);
         if (!is_file($path)) {
             $new[] = $relative;
-        } elseif (!hash_equals($sha256, (string)@hash_file('sha256', $path))) {
+        } elseif (!hash_equals($sha256, (string)@hash_file('sha256', $path)) && ($relative !== '.htaccess' || !bms_upgrade_root_rules_are_edited($path, $installed))) {
             $changed[] = $relative;
         }
     }
@@ -1743,6 +1749,14 @@ function bms_upgrade_stage_software(string $packageRoot, string $publicRoot, arr
         }
     }
     return $staged;
+}
+
+/** Whether the main .htaccess at $path is neither the copy the installed release shipped nor another release's. */
+function bms_upgrade_root_rules_are_edited(string $path, array $installed): bool
+{
+    $bytes = (string)@file_get_contents($path);
+    return !hash_equals((string)($installed['.htaccess'] ?? ''), hash('sha256', $bytes))
+        && !in_array(bms_server_rules_root_status($bytes), ['current', 'earlier'], true);
 }
 
 /*
@@ -1759,8 +1773,9 @@ function bms_upgrade_stage_software(string $packageRoot, string $publicRoot, arr
  * next to an older site's functions.
  *
  * So this step also mends what an earlier version's upgrader does, on the
- * way to this release already: it puts back the owner's own files in the
- * software folders, from the backup that upgrader made.
+ * way to this release already: it puts back the lines the owner or the host
+ * had added to the main .htaccess, and the owner's own files in the
+ * software folders, both from the backup that upgrader made.
  */
 
 /**
@@ -2029,6 +2044,84 @@ function bms_upgrade_install_missing_root_files(): array
 }
 
 /**
+ * Bring this release's rules to the main .htaccess, and keep the lines the
+ * owner or the host added above or below Bonumark Stream's own, such as a
+ * redirect to https or the PHP version a hosting panel sets.
+ *
+ * The upgraders up to v0.8.11 replaced the file, so the one with those lines
+ * is in the backup they made; later ones leave a file with such lines in
+ * place, for this step. A line changed inside Bonumark Stream's rules is not
+ * put back: the result names it. Once the file is written, the site's own
+ * address is asked: where the site answered before and doesn't now, this
+ * release's file goes in alone, and where that fails too, the file as it was.
+ *
+ * Only after an upgrade, whose backup is given. System Check says when the
+ * file is not this release's otherwise.
+ *
+ * @return array{status:string, above:int, below:int, added:list<string>, removed:list<string>, backup:string}
+ *   status: current, updated, own_lines, unrecognised, release_only,
+ *   as_it_was, not_writable or skipped
+ */
+function bms_upgrade_finish_root_rules(string $backupRoot): array
+{
+    $result = ['status' => 'skipped', 'above' => 0, 'below' => 0, 'added' => [], 'removed' => [], 'backup' => ''];
+    $backup = bms_upgrade_finish_backup_root($backupRoot, false);
+    $path = bms_server_rules_target('.htaccess');
+    $rules = (string)@file_get_contents(bms_root_path('app/server-rules/root.htaccess'));
+    // Next to an older site's functions the new release's own process, which
+    // follows, does it.
+    if ($backup === '' || $rules === '' || !is_file($path) || is_link($path) || !function_exists('bms_probe_public_url_mode')) {
+        return $result;
+    }
+    $result['backup'] = basename($backup);
+    $now = (string)@file_get_contents($path);
+    $status = bms_server_rules_root_status($now);
+    $file = $now;
+    if ($status === 'current') {
+        // The upgrader put this release's file there. What it replaced is in
+        // the backup.
+        $file = is_file($backup . '/.htaccess') ? (string)@file_get_contents($backup . '/.htaccess') : '';
+        if ($file === '' || in_array(bms_server_rules_root_status($file), ['current', 'earlier'], true)) {
+            return ['status' => 'current'] + $result;
+        }
+    } elseif ($status === 'edited' && $now !== (string)@file_get_contents($backup . '/.htaccess')) {
+        // Edited since the backup was made: this one is kept as well.
+        if (is_file($backup . '/.htaccess')) {
+            bms_upgrade_copy_recursive($backup . '/.htaccess', $backup . '/.htaccess.earlier');
+        }
+        bms_upgrade_write_file($backup . '/.htaccess', $now);
+    }
+
+    $shipped = (string)@file_get_contents($backup . '/_bonumark_stream/app/server-rules/root.htaccess');
+    $found = bms_server_rules_find_closest($file, array_merge($shipped !== '' ? [$shipped] : [], array_reverse(array_values(bms_server_rules_earlier_root_copies())), [$rules]));
+    $lines = static fn(string $text): int => count(array_filter(explode("\n", $text), static fn(string $line): bool => trim($line) !== ''));
+    $wanted = $rules;
+    $status = 'unrecognised';
+    if ($found !== null) {
+        $wanted = bms_server_rules_with_own_lines($rules, $found['above'], $found['below']);
+        $result = ['above' => $lines($found['above']), 'below' => $lines($found['below']), 'added' => $found['added'], 'removed' => $found['removed']] + $result;
+        $status = $result['above'] + $result['below'] > 0 ? 'own_lines' : 'updated';
+    }
+    if ($wanted === $now) {
+        return ['status' => $status] + $result;
+    }
+
+    try {
+        $answered = bms_probe_public_url_mode()['status'] !== 'fail';
+        foreach ([$status => $wanted, 'release_only' => $rules, 'as_it_was' => $now] as $status => $bytes) {
+            bms_upgrade_write_file($path, $bytes);
+            if (!$answered || $bytes === $now || bms_probe_public_url_mode()['status'] !== 'fail') {
+                break;
+            }
+        }
+    } catch (Throwable $e) {
+        bms_log_admin_exception('upgrade-root-rules', $e);
+        $status = 'not_writable';
+    }
+    return ['status' => $status] + $result;
+}
+
+/**
  * Put back the owner's own files that an earlier version's upgrader took out
  * of the public software folders, from the backup it kept them in: those that
  * neither the release it replaced nor an earlier one had shipped. Later
@@ -2173,15 +2266,17 @@ function bms_upgrade_prune_backups(array $keep = []): array
  * assets/themes/.htaccess to this release's copy unless the owner edited
  * them, install any other server rules file missing from the site, install
  * the root files an earlier upgrader does not (bms_upgrade_late_root_files())
- * where the site has none, put back the owner's own files an
+ * where the site has none, bring the main .htaccess to this release's rules
+ * with the owner's lines around them, put back the owner's own files an
  * earlier upgrader removed, remove repository files that release packages no
  * longer include, and keep only the newest upgrade backups.
  *
- * @return array{media_rules:array{status:string,backup:string}, theme_rules:array{status:string,backup:string}, own_files:array{restored:list<string>,failed:list<string>,kept:list<string>}, server_rules:array{installed:list<string>,failed:array<string,string>}, root_files:array{installed:list<string>,failed:array<string,string>}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
+ * @return array{media_rules:array{status:string,backup:string}, theme_rules:array{status:string,backup:string}, root_rules:array<string,mixed>, own_files:array{restored:list<string>,failed:list<string>,kept:list<string>}, server_rules:array{installed:list<string>,failed:array<string,string>}, root_files:array{installed:list<string>,failed:array<string,string>}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
  */
 function bms_upgrade_finish_site_files(string $backupRoot = ''): array
 {
     $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'theme_rules' => ['status' => 'unavailable', 'backup' => ''], 'server_rules' => ['installed' => [], 'failed' => []], 'root_files' => ['installed' => [], 'failed' => []], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => ''], 'backups' => ['removed' => [], 'failed' => []]];
+    $result['root_rules'] = ['status' => 'skipped'];
     $result['own_files'] = ['restored' => [], 'failed' => [], 'kept' => []];
     $upgradeBackup = $backupRoot;
     foreach (['media_rules' => 'media/.htaccess', 'theme_rules' => 'assets/themes/.htaccess'] as $key => $relative) {
@@ -2209,6 +2304,12 @@ function bms_upgrade_finish_site_files(string $backupRoot = ''): array
                 $result['root_files']['failed'][$relative] = 'not_writable';
             }
         }
+    }
+    try {
+        $result['root_rules'] = bms_upgrade_finish_root_rules($backupRoot);
+    } catch (Throwable $e) {
+        bms_log_admin_exception('upgrade-root-rules', $e);
+        $result['root_rules'] = ['status' => 'not_writable', 'backup' => basename($backupRoot)];
     }
     try {
         // System Check and the deployment check name the files that are kept;
@@ -2267,6 +2368,7 @@ function bms_upgrade_finish_site_files_notices(array $result): array
                 break;
         }
     }
+    $notices = array_merge($notices, bms_upgrade_finish_root_rules_notices((array)($result['root_rules'] ?? [])));
     $kept = array_values((array)($result['own_files']['kept'] ?? []));
     $failed = array_values((array)($result['own_files']['failed'] ?? []));
     if ($kept !== []) {
@@ -2307,6 +2409,46 @@ function bms_upgrade_finish_site_files_notices(array $result): array
     }
     if ($failedBackups !== []) {
         $notices[] = ['type' => 'warning', 'message' => 'Could not remove ' . count($failedBackups) . ' older upgrade backup' . (count($failedBackups) === 1 ? '' : 's') . ' from _bonumark_stream/backups/upgrades/: ' . implode(', ', $failedBackups) . '. Delete ' . (count($failedBackups) === 1 ? 'it' : 'them') . ' by hand when no longer needed.'];
+    }
+    return $notices;
+}
+
+/** The owner-facing notices for what became of the main .htaccess (bms_upgrade_finish_root_rules()). */
+function bms_upgrade_finish_root_rules_notices(array $rules): array
+{
+    $notices = [];
+    $was = 'The file as it was is .htaccess in _bonumark_stream/backups/upgrades/' . (string)($rules['backup'] ?? '') . '.';
+    $where = ' Put lines of your own above or below Bonumark Stream\'s rules, where upgrades keep them.';
+    switch ((string)($rules['status'] ?? '')) {
+        case 'own_lines':
+            $parts = array_filter([
+                (int)$rules['above'] > 0 ? (int)$rules['above'] . ' above' : '',
+                (int)$rules['below'] > 0 ? (int)$rules['below'] . ' below' : '',
+            ]);
+            $one = (int)$rules['above'] + (int)$rules['below'] === 1;
+            $notices[] = ['type' => 'success', 'message' => 'Kept the line' . ($one ? '' : 's') . ' you or your host added to the main .htaccess: ' . implode(' and ', $parts) . ' Bonumark Stream\'s own rules, which are this release\'s.'];
+            break;
+        case 'unrecognised':
+            $notices[] = ['type' => 'warning', 'message' => 'The main .htaccess was changed so much that your lines could not be told from Bonumark Stream\'s rules, so this release\'s file replaced it. ' . $was . $where];
+            break;
+        case 'release_only':
+            $notices[] = ['type' => 'warning', 'message' => 'With the lines you or your host had added to the main .htaccess, the site stopped answering, so this release\'s file is in place without them. ' . $was . $where];
+            break;
+        case 'as_it_was':
+            $notices[] = ['type' => 'warning', 'message' => 'With this release\'s rules in the main .htaccess the site stopped answering, so the file as it was before is back. Compare it with _bonumark_stream/app/server-rules/root.htaccess, and add the rules it lacks.'];
+            break;
+        case 'not_writable':
+            $notices[] = ['type' => 'warning', 'message' => 'The main .htaccess could not be written, so check it: it should hold the rules in _bonumark_stream/app/server-rules/root.htaccess, with your own lines above or below them. ' . $was];
+            break;
+    }
+    if (in_array((string)($rules['status'] ?? ''), ['own_lines', 'updated'], true)) {
+        $quote = static fn(array $lines): string => implode(' | ', array_slice($lines, 0, 5)) . (count($lines) > 5 ? ' and ' . (count($lines) - 5) . ' more' : '');
+        if (($rules['added'] ?? []) !== []) {
+            $notices[] = ['type' => 'warning', 'message' => 'Lines changed inside Bonumark Stream\'s own rules in the main .htaccess were not put back: ' . $quote($rules['added']) . '. ' . $was . $where];
+        }
+        if (($rules['removed'] ?? []) !== []) {
+            $notices[] = ['type' => 'warning', 'message' => 'Lines that had been taken out of Bonumark Stream\'s own rules in the main .htaccess are back: ' . $quote($rules['removed']) . '. ' . $was];
+        }
     }
     return $notices;
 }

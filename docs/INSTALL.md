@@ -121,6 +121,20 @@ The package also ships `media/.htaccess` and `assets/themes/.htaccess`. On Apach
 
 On Apache, `api/v1/media/.htaccess` turns off the trailing-slash redirect for that folder only, so `POST /api/v1/media` reaches the Remote API instead of being redirected to `/api/v1/media/`. Like the `DirectoryIndex` line in the root `.htaccess`, `DirectorySlash` needs `AllowOverride Indexes` (or `All`) for the site's folder, so it adds no requirement: without that permission the root `.htaccess` already fails with HTTP 500. Nginx does not need it.
 
+### Your own lines in `.htaccess`
+
+On Apache and LiteSpeed, you and your hosting panel can add lines to the main `.htaccess`, in the site's folder: a redirect to `https`, the PHP version cPanel sets, an old address that moved. Put them above Bonumark Stream's rules, which begin with `Options -Indexes`, or below them, after the last `</IfModule>`. An upgrade replaces the rules between with the new release's and keeps your lines where they are, and says so. A redirect goes above the rules, so that it comes before Bonumark Stream takes the address:
+
+```apache
+RewriteEngine On
+RewriteCond %{HTTPS} off
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+```
+
+A line changed or added inside Bonumark Stream's rules is not kept: Admin names it after the upgrade, and the file as it was is in the upgrade's backup, in `_bonumark_stream/backups/upgrades/`. After an upgrade changed the file, it asks the site's own address whether it still answers. Where it doesn't, the release's file goes in without your lines, and Admin says so.
+
+A [manual deployment](server/MANUAL-DEPLOYMENT.md) copies the release's file over yours: keep a copy of your lines, and add them again after it.
+
 ## Mail and Sendmail
 
 Mail delivery is configured in **Admin → Settings → Mail**. When the Sendmail transport is selected, Bonumark runs the program named by `mail_sendmail_path` in `_bonumark_stream/config.php`. The installer writes the default:
@@ -207,7 +221,7 @@ The installer stores the site's address with the scheme it was opened with, so a
 1. Behind a proxy that ends HTTPS, make sure Bonumark sees it: see [HTTPS behind a proxy](#https-behind-a-proxy).
 2. Sign in to Admin over HTTPS at the site's own host, such as `https://example.com/admin/`. From then on, every account link the site emails says `https`, whatever scheme the request that asked for it used: password resets, verification, email changes, and the account address in the email about a change. Keep HTTPS working at that host from then on.
 3. In **Admin → Settings → General**, change the site's address to `https`, with your current password. Only its scheme changes. Canonical and share addresses, the feeds, the sitemap and `robots.txt` then say `https`. Feed readers may show existing posts as new once, because the feeds use a post's full address as its ID. ActivityPub, which needs an `https` address, can be turned on after.
-4. Have the web server send visitors from `http://` to `https://`, so the addresses people already have keep working.
+4. Have the web server send visitors from `http://` to `https://`, so the addresses people already have keep working. In the site's main `.htaccess`, put the lines for it above Bonumark Stream's own rules or below them, as described in [Your own lines in `.htaccess`](#your-own-lines-in-htaccess).
 
 Until step 3, General and System Check's **HTTPS** row say that the site's address still says `http`. After it, an `http://` address of the site in a post or its media still counts as the site's own.
 

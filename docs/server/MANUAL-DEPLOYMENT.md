@@ -72,7 +72,7 @@ rsync -avc \
 
 Each exclusion starts with `/`, which anchors it at the top of the release folder. Without it, rsync leaves out every folder of that name at any depth: `media/` would also leave out `api/v1/media/`, which is package code that every deployment needs.
 
-Do **not** add `--delete` at the site root. A blind delete can remove custom themes or other owner data. After the overlay, `scripts/deployment-check.php` detects obsolete package-managed files that remain from older releases while preserving runtime data and custom themes. Remove only the exact obsolete paths it reports, after confirming your backup.
+Do **not** add `--delete` at the site root. A blind delete can remove custom themes or other owner data. After the overlay, `scripts/deployment-check.php` names obsolete package-managed files that remain from older releases, and, as a note, files of your own in the release's folders, while preserving runtime data and custom themes. Remove only the exact obsolete paths it reports, after confirming your backup.
 
 The repository-only `.github/` directory is not required on a deployed web root and is excluded in the shell examples above. Release packages already leave out every repository-only path, the paths the repository's `.gitattributes` marks `export-ignore`, `.github/` among them; the `.github/` exclusion remains for older packages.
 
@@ -83,6 +83,8 @@ cp /path/to/extracted/bonumark-stream-vX.Y.Z/media/.htaccess /path/to/live/site/
 ```
 
 The overlay copies `assets/themes/.htaccess`, the theme folder's rules, with the other package files. If you edited it, keep your copy before the overlay and compare it with this release's afterwards; System Check reports an edited copy under **Theme folder rules**.
+
+The overlay also copies the main `.htaccess`, over any lines you or your hosting panel added to it, such as a redirect to `https` or the PHP version cPanel sets. Copy your lines out before the overlay, and put them back above or below Bonumark Stream's rules after it. Admin → Upgrade and the owner-run helper keep them by themselves. See [Your own lines in `.htaccess`](../INSTALL.md#your-own-lines-in-htaccess).
 
 Nginx does not read `.htaccess`. Nginx sites apply the same protection through the `/media/` and `/assets/themes/` locations in `docs/server/bonumark-stream-nginx.conf`.
 

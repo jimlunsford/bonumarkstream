@@ -235,3 +235,184 @@ function bms_server_rules_list(array $paths): string
     $last = array_pop($paths);
     return $paths === [] ? (string)$last : implode(', ', $paths) . ' and ' . $last;
 }
+
+/*
+ * The site's main .htaccess.
+ *
+ * Owners and hosting panels add lines of their own to it, such as a redirect
+ * to https or the PHP version cPanel sets, above or below Bonumark Stream's
+ * rules. An upgrade brings this release's rules and puts those lines back
+ * around them (bms_upgrade_finish_root_rules()).
+ */
+
+/**
+ * The text of the main .htaccess each earlier release shipped, by the version
+ * that brought it, oldest first. When a release changes the file, the copy
+ * the releases before it shipped goes into app/server-rules/earlier/.
+ *
+ * @return array<string,string>
+ */
+function bms_server_rules_earlier_root_copies(): array
+{
+    $copies = [];
+    foreach (glob(__DIR__ . '/server-rules/earlier/root-v*.htaccess') ?: [] as $file) {
+        $bytes = @file_get_contents($file);
+        if (is_string($bytes) && $bytes !== '') {
+            $copies[substr(basename($file, '.htaccess'), strlen('root-v'))] = $bytes;
+        }
+    }
+    uksort($copies, 'version_compare');
+    return $copies;
+}
+
+/**
+ * Find a release's rules in a .htaccess file, and what else the file holds.
+ *
+ * The lines of $rules are aligned, as a whole, with the stretch of the file
+ * that differs least from them, so a line of the owner's that also occurs in
+ * the rules, such as RewriteEngine On, stays the owner's. Spaces around a
+ * line and line endings don't count. Null when more than a quarter of the
+ * rules is changed, or when what is left above and below them opens a
+ * section it doesn't close: nothing in the file can be called above or below
+ * the rules then.
+ *
+ * @return array{above:string, below:string, added:list<string>, removed:list<string>}|null
+ *   above and below hold the bytes of the file outside that stretch; added
+ *   and removed the lines changed inside it, blank ones left out
+ */
+function bms_server_rules_find(string $file, string $rules): ?array
+{
+    $split = static fn(string $text): array => $text === '' ? [] : (preg_split('/(?<=\n)/', $text, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+    $lines = $split($file);
+    $have = array_map('trim', $lines);
+    $want = array_map('trim', $split(trim($rules)));
+    $rows = count($have);
+    $columns = count($want);
+    if ($columns === 0 || $rows === 0 || $rows > 5000) {
+        return null;
+    }
+    // $cost[$i][$j]: the fewest lines added or removed to make the first $j
+    // lines of the rules out of lines that end at line $i of the file,
+    // wherever they start.
+    $cost = [range(0, $columns)];
+    for ($i = 1; $i <= $rows; $i++) {
+        $cost[$i] = [0];
+        for ($j = 1; $j <= $columns; $j++) {
+            $cost[$i][$j] = min(
+                $cost[$i - 1][$j] + 1,
+                $cost[$i][$j - 1] + 1,
+                $have[$i - 1] === $want[$j - 1] ? $cost[$i - 1][$j - 1] : PHP_INT_MAX
+            );
+        }
+    }
+    $end = 0;
+    for ($i = 1; $i <= $rows; $i++) {
+        if ($cost[$i][$columns] < $cost[$end][$columns]) {
+            $end = $i;
+        }
+    }
+    if ($cost[$end][$columns] * 4 > $columns) {
+        return null;
+    }
+    $added = [];
+    $removed = [];
+    for ($i = $end, $j = $columns; $j > 0;) {
+        if ($i > 0 && $have[$i - 1] === $want[$j - 1] && $cost[$i][$j] === $cost[$i - 1][$j - 1]) {
+            $i--;
+            $j--;
+        } elseif ($i > 0 && $cost[$i][$j] === $cost[$i - 1][$j] + 1) {
+            $i--;
+            $added[] = $have[$i];
+        } else {
+            $j--;
+            $removed[] = $want[$j];
+        }
+    }
+    $above = implode('', array_slice($lines, 0, $i));
+    $below = implode('', array_slice($lines, $end));
+    if (!bms_server_rules_sections_closed($above . "\n" . $below)) {
+        return null;
+    }
+    $said = static fn(array $list): array => array_values(array_filter(array_reverse($list), static fn(string $line): bool => $line !== ''));
+    return [
+        'above' => $above,
+        'below' => $below,
+        'added' => $said($added),
+        'removed' => $said($removed),
+    ];
+}
+
+/** Whether every section $rules opens, such as <IfModule>, is closed in it, in order. */
+function bms_server_rules_sections_closed(string $rules): bool
+{
+    $open = [];
+    preg_match_all('/^[ \t]*<(\/?)([A-Za-z]+)/m', $rules, $tags, PREG_SET_ORDER);
+    foreach ($tags as [, $closes, $name]) {
+        if ($closes === '') {
+            $open[] = strtolower($name);
+        } elseif (array_pop($open) !== strtolower($name)) {
+            return false;
+        }
+    }
+    return $open === [];
+}
+
+/**
+ * bms_server_rules_find() with the release whose rules the file holds: of
+ * $rules, the one with the fewest changed lines, the first of them where
+ * several have as few.
+ *
+ * @param array<int|string,string> $rules
+ */
+function bms_server_rules_find_closest(string $file, array $rules): ?array
+{
+    $closest = null;
+    foreach ($rules as $text) {
+        $found = bms_server_rules_find($file, $text);
+        if ($found !== null && ($closest === null || count($found['added']) + count($found['removed']) < count($closest['added']) + count($closest['removed']))) {
+            $closest = $found;
+        }
+    }
+    return $closest;
+}
+
+/**
+ * What the main .htaccess holds, given its bytes:
+ *   current    this release's rules, line for line, and nothing else
+ *   own_lines  this release's rules whole, with other lines above or below
+ *   earlier    an earlier release's file, unchanged
+ *   edited     anything else
+ *   unavailable when this release's copy is missing
+ */
+function bms_server_rules_root_status(string $bytes): string
+{
+    $rules = (string)@file_get_contents(__DIR__ . '/server-rules/root.htaccess');
+    if ($rules === '') {
+        return 'unavailable';
+    }
+    $found = bms_server_rules_find($bytes, $rules);
+    if ($found !== null && $found['added'] === [] && $found['removed'] === []) {
+        return trim($found['above'] . $found['below']) === '' ? 'current' : 'own_lines';
+    }
+    return bms_server_rules_is_release_copy($bytes, bms_server_rules_earlier_root_copies()) ? 'earlier' : 'edited';
+}
+
+/** Whether $bytes is one of $copies, unchanged but for line endings and spaces at the ends of lines. */
+function bms_server_rules_is_release_copy(string $bytes, array $copies): bool
+{
+    $plain = static fn(string $text): string => trim((string)preg_replace('/[ \t\r]+$/m', '', $text));
+    foreach ($copies as $copy) {
+        if ($plain($bytes) === $plain($copy)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** $rules with the lines bms_server_rules_find() found above and below them, each on lines of their own. */
+function bms_server_rules_with_own_lines(string $rules, string $above, string $below): string
+{
+    $above = trim($above) === '' ? '' : (str_ends_with($above, "\n") ? $above : $above . "\n");
+    $below = trim($below) === '' ? '' : $below;
+    return $above . (str_ends_with($rules, "\n") ? $rules : $rules . "\n") . $below;
+}
