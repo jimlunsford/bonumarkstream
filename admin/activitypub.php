@@ -78,6 +78,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('The delivery is not eligible for safe retry.');
             }
             bms_flash('The delivery was queued for retry.', 'success');
+        } elseif ($action === 'retry_failed') {
+            $result = bms_activitypub_retry_failed_deliveries();
+            $message = $result['queued'] . ' failed ' . ($result['queued'] === 1 ? 'delivery was' : 'deliveries were') . ' queued to be sent again.';
+            if ($result['outdated'] > 0) {
+                $message .= ' ' . $result['outdated'] . ' ' . ($result['outdated'] === 1 ? 'is' : 'are') . ' out of date and not sent.';
+            }
+            if ($result['left'] > 0) {
+                $message .= ' ' . $result['left'] . ' ' . ($result['left'] === 1 ? 'stays' : 'stay') . ' failed.';
+            }
+            bms_flash($message, $result['queued'] > 0 ? 'success' : 'warning');
         } elseif ($action === 'cancel_delivery') {
             if (!bms_activitypub_cancel_delivery(max(0, (int)($_POST['delivery_id'] ?? 0)))) {
                 throw new RuntimeException('The delivery is not eligible for permanent cancellation.');

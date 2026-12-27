@@ -1023,7 +1023,9 @@ function bms_activitypub_queue_follow_response(array $follower, string $decision
         throw new RuntimeException('The remote actor cache is unavailable for the response delivery.');
     }
     $inboxUrl = bms_activitypub_actor_delivery_inbox($remoteActor);
-    bms_activitypub_validate_remote_url($inboxUrl, null, false);
+    // The address is checked again, its server's name included, before the
+    // response is sent. That server can be away now.
+    bms_activitypub_validate_remote_url_syntax($inboxUrl);
     $document = bms_activitypub_follow_response_document($follower, $decision);
     $payload = json_encode($document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if (!is_string($payload)) {
@@ -1031,13 +1033,14 @@ function bms_activitypub_queue_follow_response(array $follower, string $decision
     }
     $activityUri = (string)$document['id'];
     $dedupeKey = hash('sha256', 'follower_response' . "\n" . $activityUri . "\n" . $inboxUrl);
-    $stmt = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, activity_uri, payload_json, dedupe_key, inbox_url, status, attempt_count, available_at, last_attempt_at, delivered_at, http_status, last_error, created_at, updated_at) VALUES (:delivery_type, NULL, :activity_uri, :payload_json, :dedupe_key, :inbox_url, :status, 0, UTC_TIMESTAMP(), NULL, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
+    $stmt = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, status, attempt_count, available_at, last_attempt_at, delivered_at, http_status, last_error, created_at, updated_at) VALUES (:delivery_type, NULL, :activity_uri, :payload_json, :dedupe_key, :inbox_url, :actor_ids, :status, 0, UTC_TIMESTAMP(), NULL, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
     $stmt->execute([
         'delivery_type' => 'follower_response',
         'activity_uri' => $activityUri,
         'payload_json' => $payload,
         'dedupe_key' => $dedupeKey,
         'inbox_url' => $inboxUrl,
+        'actor_ids' => json_encode([(int)$remoteActor['id']]),
         'status' => 'pending',
     ]);
     $inserted = $stmt->rowCount() > 0 ? (int)bms_db()->lastInsertId() : 0;
@@ -1825,7 +1828,7 @@ function bms_activitypub_deliver_response_row(array $delivery, ?callable $transp
     ], $transport, $resolver);
 }
 
-function bms_activitypub_run_response_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null): array
+function bms_activitypub_run_response_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null, ?callable $fetcher = null, ?BmsActivityPubDeliveryRun $run = null): array
 {
     if (!bms_activitypub_runs_deliveries()) {
         return ['ok' => true, 'count' => 0, 'message' => 'ActivityPub response delivery is paused or suspended.'];
@@ -1838,44 +1841,17 @@ function bms_activitypub_run_response_deliveries(int $limit = 20, ?callable $tra
         error_log('Bonumark Stream ActivityPub signing identity unavailable: ' . $e->getMessage());
         return ['ok' => false, 'count' => 0, 'message' => 'ActivityPub follower responses are waiting for a usable signing key.'];
     }
-    $limit = max(1, min(100, $limit));
-    bms_db()->exec("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', available_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE delivery_type = 'follower_response' AND event_id IS NULL AND status = 'processing' AND last_attempt_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)");
     bms_activitypub_supersede_follower_responses();
-    $stmt = bms_db()->query("SELECT * FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'follower_response' AND event_id IS NULL AND status IN ('pending', 'retry') AND available_at <= UTC_TIMESTAMP() ORDER BY available_at ASC, id ASC LIMIT " . $limit);
-    $rows = $stmt ? ($stmt->fetchAll() ?: []) : [];
-    $delivered = 0;
-    foreach ($rows as $row) {
-        $claim = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'processing', attempt_count = attempt_count + 1, last_attempt_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'follower_response' AND event_id IS NULL AND status IN ('pending', 'retry')");
-        $claim->execute(['id' => (int)$row['id']]);
-        if ($claim->rowCount() < 1) {
-            continue;
-        }
-        $row['attempt_count'] = (int)$row['attempt_count'] + 1;
-        try {
-            $response = bms_activitypub_deliver_response_row($row, $transport, $resolver);
-            $status = (int)($response['status'] ?? 0);
-            if ($status >= 200 && $status < 300) {
-                $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'delivered', delivered_at = UTC_TIMESTAMP(), http_status = :http_status, last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id");
-                $update->execute(['http_status' => $status, 'id' => (int)$row['id']]);
-                $delivered++;
-                continue;
+    $delivered = bms_activitypub_run_deliveries('follower_response', $limit, $run ?? new BmsActivityPubDeliveryRun(),
+        static function (array $row) use ($transport, $resolver): array {
+            $outdated = bms_activitypub_outdated_reason($row);
+            if ($outdated !== '') {
+                bms_activitypub_supersede_delivery($row, $outdated);
+                return ['superseded' => $outdated];
             }
-            throw new BmsActivityPubSecurityException('The remote inbox returned HTTP ' . $status . '.', $status >= 400 && $status <= 599 ? $status : 502);
-        } catch (Throwable $e) {
-            $attempts = (int)$row['attempt_count'];
-            $statusCode = $e instanceof BmsActivityPubSecurityException ? $e->httpStatus() : 0;
-            $permanent = $attempts >= 8 || in_array($statusCode, [400, 401, 403, 404, 405, 410, 413, 415, 422], true);
-            $delay = min(86400, 60 * (2 ** min(10, max(0, $attempts - 1))));
-            $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . (int)$delay . " SECOND), http_status = :http_status, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id");
-            $update->execute([
-                'status' => $permanent ? 'dead' : 'retry',
-                'http_status' => $statusCode > 0 ? $statusCode : null,
-                // Only a message Bonumark wrote is kept for Admin to show.
-                'last_error' => bms_text_substr(bms_failure_message($e, 'The follower response could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-follower-response'), 0, 1000),
-                'id' => (int)$row['id'],
-            ]);
-        }
-    }
+            return bms_activitypub_deliver_response_row($row, $transport, $resolver);
+        },
+        static fn(array $row) => null, $fetcher, $resolver);
     bms_db()->exec('DELETE FROM ' . bms_table('activitypub_signature_replays') . ' WHERE expires_at < UTC_TIMESTAMP()');
     return ['ok' => true, 'count' => $delivered, 'message' => $delivered > 0 ? 'Delivered ' . $delivered . ' follower response' . ($delivered === 1 ? '' : 's') . '.' : 'No follower responses were delivered.'];
 }

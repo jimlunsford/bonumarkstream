@@ -119,16 +119,51 @@ function bms_activitypub_retry_delivery(int $deliveryId): bool
     if (!bms_activitypub_validate_delivery_for_retry($row)) {
         return false;
     }
-    if ($type === 'publication') {
-        bms_activitypub_require_sendable_delivery($deliveryId);
-    }
+    bms_activitypub_require_sendable_delivery($deliveryId);
     $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', attempt_count = 0, available_at = UTC_TIMESTAMP(), last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('dead', 'retry')");
     $update->execute(['id' => $deliveryId]);
-    if ($update->rowCount() === 1) {
-        bms_activitypub_sync_delivery_parent($row);
-        return true;
+    if ($update->rowCount() !== 1) {
+        return false;
     }
-    return false;
+    if ($type === 'owner_activity') {
+        // A follow whose request failed waits for its answer again.
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_following') . " SET state = 'pending', last_error = NULL, state_changed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE follow_activity_uri = :activity_uri AND state = 'failed'")->execute(['activity_uri' => (string)$row['activity_uri']]);
+    }
+    bms_activitypub_sync_delivery_parent($row);
+    return true;
+}
+
+/**
+ * Send every failed delivery again that is still right to send, each as
+ * bms_activitypub_retry_delivery() does, for up to $seconds. One that is out
+ * of date is superseded instead.
+ *
+ * @return array{queued:int,outdated:int,left:int}
+ */
+function bms_activitypub_retry_failed_deliveries(float $seconds = 15.0): array
+{
+    $ends = microtime(true) + $seconds;
+    $queued = 0;
+    $outdated = 0;
+    $last = 0;
+    $next = bms_db()->prepare('SELECT id FROM ' . bms_table('activitypub_deliveries') . " WHERE status = 'dead' AND id > :last ORDER BY id ASC LIMIT 1");
+    while (microtime(true) < $ends) {
+        $next->execute(['last' => $last]);
+        $last = (int)$next->fetchColumn();
+        if ($last < 1) {
+            break;
+        }
+        try {
+            $queued += bms_activitypub_retry_delivery($last) ? 1 : 0;
+        } catch (RuntimeException $e) {
+            if ($e instanceof PDOException) {
+                throw $e;
+            }
+            $outdated++;
+        }
+    }
+    $left = bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_deliveries') . " WHERE status = 'dead'");
+    return ['queued' => $queued, 'outdated' => $outdated, 'left' => $left ? (int)$left->fetchColumn() : 0];
 }
 
 function bms_activitypub_cancel_delivery(int $deliveryId): bool

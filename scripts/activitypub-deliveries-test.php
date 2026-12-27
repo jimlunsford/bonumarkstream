@@ -11,7 +11,10 @@
  *   profile is fetched before a delivery, the scheduled tasks fetch old ones
  *   apart, and an inbox that is gone makes the site look at each profile of
  *   its own;
- * - a shared inbox on another host than the follower's own inbox isn't used.
+ * - a shared inbox on another host than the follower's own inbox isn't used;
+ * - a delivery is tried for nearly three days, HTTP 401 five more times, and
+ *   a server that doesn't answer is asked once in a run;
+ * - Admin's Retry All Failed sends what is still right to send.
  *
  * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
  * BMS_DB_DANGER_RESET=1. Only random bms_apdeliver_ci_* tables are created
@@ -102,6 +105,17 @@ function apd_run(?BmsActivityPubDeliveryRun $run = null): void
     $run ??= new BmsActivityPubDeliveryRun();
     bms_activitypub_run_owner_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher'], $run);
     bms_activitypub_run_publication_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher'], $run);
+    bms_activitypub_run_response_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher'], $run);
+}
+
+/** A note of the account at https://$host/users/$name in the site's cache. Returns its address. */
+function apd_note(int $actorId, string $host, string $name): string
+{
+    static $number = 0;
+    $uri = "https://{$host}/notes/" . ++$number;
+    apd_insert('activitypub_remote_objects', ['remote_actor_id' => $actorId, 'actor_uri' => "https://{$host}/users/{$name}", 'object_uri' => $uri, 'object_type' => 'Note', 'content_html' => '<p>Hi</p>', 'content_text' => 'Hi', 'content_hash' => hash('sha256', 'Hi'),
+        'metadata_json' => '{}', 'lifecycle_state' => 'active', 'fetched_at' => apd_time(0), 'expires_at' => apd_time(3600), 'created_at' => apd_time(0), 'updated_at' => apd_time(0)]);
+    return $uri;
 }
 
 /** Start again with no followers and no deliveries. */
@@ -241,6 +255,103 @@ bts_section('A shared inbox on another host is not used', static function (): vo
     $sent = apd_sent();
     sort($sent);
     bts_check($sent === ['Create https://evil.example/users/x/inbox', 'Create https://masto.example/inbox'], 'One queued before for both is sent to each server (' . bts_show($sent) . ')');
+});
+
+bts_section('A delivery is tried for nearly three days', static function (): void {
+    apd_clear();
+    $ann = apd_follower('masto.example', 'ann');
+    apd_sql('UPDATE {p}activitypub_remote_actors SET expires_at = UTC_TIMESTAMP() + INTERVAL 1 HOUR');
+    $tries = static function (int $most): array {
+        $waits = [];
+        while (count($waits) < $most) {
+            apd_run();
+            $row = apd_sql('SELECT status, attempt_count, TIMESTAMPDIFF(MINUTE, last_attempt_at, available_at) AS minutes, last_error FROM {p}activitypub_deliveries ORDER BY id DESC LIMIT 1')[0];
+            $waits[] = (int)$row['minutes'];
+            if ($row['status'] !== 'retry') {
+                break;
+            }
+        }
+        return [$row, $waits];
+    };
+    $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503, 'https://masto.example/users/ann/inbox' => 503];
+    apd_publish('While the server is away.');
+    [$row, $waits] = $tries(20);
+    bts_check($row['status'] === 'dead' && (int)$row['attempt_count'] === 14 && $waits === [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 1024, 1024, 1024], 'A post for a server that is away is tried 14 times, over ' . round(array_sum(array_slice($waits, 0, 13)) / 1440, 1) . ' days');
+
+    apd_publish('Refused.');
+    [$row] = $tries(3);
+    bts_expect($row['status'] === 'retry', 'Another one waits after three tries');
+    $GLOBALS['apd_answers']['https://masto.example/inbox'] = 401;
+    [$row, $waits] = $tries(20);
+    bts_check($row['status'] === 'dead' && count($waits) === 6 && $row['last_error'] === 'The remote inbox returned HTTP 401, 6 times in a row.', 'HTTP 401 is tried five more times, however often it was tried before (' . count($waits) . ', "' . $row['last_error'] . '")');
+
+    // The same for the owner's actions and for answers to follows.
+    foreach (['a like' => 503, 'a like that is refused' => 401] as $what => $status) {
+        apd_sql('DELETE FROM {p}activitypub_deliveries');
+        $GLOBALS['apd_answers']['https://masto.example/inbox'] = $status;
+        bms_activitypub_owner_interact('Like', apd_note($ann, 'masto.example', 'ann'), $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver']);
+        [$row, $waits] = $tries(20);
+        bts_check($row['status'] === 'dead' && count($waits) === ($status === 401 ? 6 : 14), 'So is ' . $what . ' (' . count($waits) . ' tries)');
+    }
+    $follower = (array)apd_sql('SELECT * FROM {p}activitypub_followers')[0];
+    foreach ([503 => 14, 401 => 6] as $status => $expected) {
+        apd_sql('DELETE FROM {p}activitypub_deliveries');
+        $GLOBALS['apd_answers']['https://masto.example/inbox'] = $status;
+        bms_activitypub_queue_follow_response($follower, 'accepted');
+        [$row, $waits] = $tries(20);
+        bts_check($row['status'] === 'dead' && count($waits) === $expected, 'And an answer to a follow, after HTTP ' . $status . ' (' . count($waits) . ' tries)');
+    }
+});
+
+bts_section('A server that doesn\'t answer is asked once in a run', static function (): void {
+    apd_clear();
+    apd_follower('silent.example', 'sam');
+    apd_follower('silent.example', 'sue', '');
+    $GLOBALS['apd_answers'] = ['https://silent.example/inbox' => 0, 'https://silent.example/users/sue/inbox' => 0];
+    for ($post = 0; $post < 12; $post++) {
+        apd_publish('Waiting ' . $post);
+    }
+    apd_follower('masto.example', 'ann');
+    apd_publish('The one post Ann gets.');
+    apd_sql("UPDATE {p}activitypub_deliveries SET available_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE inbox_url LIKE 'https://silent.example/%'");
+    bms_activitypub_run_publication_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher']);
+    $sent = apd_sent();
+    bts_check(count($sent) === 2 && $sent[1] === 'Create https://masto.example/inbox', 'With 26 deliveries for it waiting first, a run asks it once and goes on to the next server (' . bts_show($sent) . ')');
+    $rows = array_count_values(array_column(apd_sql("SELECT attempt_count FROM {p}activitypub_deliveries WHERE inbox_url LIKE 'https://silent.example/%'"), 'attempt_count'));
+    bts_check($rows === [1 => 1, 0 => 25] || $rows === [0 => 25, 1 => 1], 'The others count no try, and wait for the next run (' . bts_show($rows) . ')');
+});
+
+bts_section('Retry All Failed sends what is still right to send', static function (): void {
+    apd_clear();
+    $ann = apd_follower('masto.example', 'ann');
+    $withdrawn = apd_publish('Taken back while it waited.');
+    $kept = apd_publish('Still there.');
+    apd_run();
+    apd_sent();
+    apd_sql("UPDATE {p}activitypub_deliveries SET status = 'dead', attempt_count = 14");
+    apd_withdraw($withdrawn);
+    $taken = apd_note($ann, 'masto.example', 'ann');
+    $interact = static fn(string $note): array => bms_activitypub_owner_interact('Like', $note, $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver']);
+    $like = $interact($taken);
+    $interact(apd_note($ann, 'masto.example', 'ann'));
+    apd_sql("UPDATE {p}activitypub_owner_interactions SET state = 'undone' WHERE id = ?", [$like['interaction']['id']]);
+    $follow = bms_activitypub_follow_remote_actor('https://masto.example/users/ann', $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver']);
+    $GLOBALS['apd_answers']['https://masto.example/inbox'] = 400;
+    apd_run();
+    apd_sent();
+    $state = static fn(): string => (string)apd_sql('SELECT state FROM {p}activitypub_following WHERE id = ?', [$follow['following']['id']])[0]['state'];
+    apd_sql("UPDATE {p}activitypub_deliveries SET status = 'dead'");
+    bts_expect($state() === 'failed', 'A follow whose request is refused has failed');
+    $GLOBALS['apd_answers'] = [];
+    $result = bms_activitypub_retry_failed_deliveries();
+    bts_check($result === ['queued' => 4, 'outdated' => 2, 'left' => 0], 'Of six that failed, four are queued, and two are out of date (' . bts_show($result) . ')');
+    bts_check($state() === 'pending', 'The follow waits for its answer again');
+    apd_run();
+    $sent = array_map(static fn(string $line): string => strtok($line, ' '), apd_sent());
+    sort($sent);
+    bts_check($sent === ['Create', 'Delete', 'Follow', 'Like'], 'Sent are the post that is there, the withdrawal, the follow and the like that stands (' . bts_show($sent) . ')');
+    $old = apd_sql("SELECT last_error FROM {p}activitypub_deliveries WHERE status = 'superseded' ORDER BY id");
+    bts_check(array_column($old, 'last_error') === ['Not sent: the post is no longer published.', 'Not sent: it was taken back or answered already.'], 'The post that was withdrawn and the like that was taken back are not, and say why (' . bts_show($old) . ')');
 });
 
 bts_finish('ActivityPub deliveries test');

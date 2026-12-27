@@ -1035,26 +1035,43 @@ function bms_activitypub_deliver_owner_row(array $delivery, array $key, ?callabl
     return $response;
 }
 
-function bms_activitypub_owner_delivery_has_blocked_actor(array $delivery): bool
+/** The type of the activity a delivery sends. */
+function bms_activitypub_delivery_activity_type(array $delivery): string
 {
-    $actorIds = json_decode((string)($delivery['recipient_actor_ids_json'] ?? '[]'), true);
-    $actorIds = is_array($actorIds) ? array_values(array_unique(array_filter(array_map('intval', $actorIds)))) : [];
-    if ($actorIds === []) {
-        return true;
+    $document = json_decode((string)($delivery['payload_json'] ?? ''), true, bms_activitypub_json_max_depth());
+    return is_array($document) ? (string)($document['type'] ?? '') : '';
+}
+
+/**
+ * Why a delivery of one of the owner's actions, or of an answer to a
+ * follower, is not to be sent any more, or '' when it still is:
+ * - a Follow, a Like or an Announce that was taken back or answered since;
+ * - an Undo of something the owner did again since;
+ * - an Accept or a Reject that isn't the follower's current answer.
+ */
+function bms_activitypub_outdated_reason(array $delivery): string
+{
+    $row = static function (string $sql) use ($delivery): bool {
+        $stmt = bms_db()->prepare($sql . ' LIMIT 1');
+        $stmt->execute(['activity_uri' => (string)$delivery['activity_uri']]);
+        return $stmt->fetchColumn() !== false;
+    };
+    $type = bms_activitypub_delivery_activity_type($delivery);
+    if ((string)$delivery['delivery_type'] === 'follower_response') {
+        $current = $row('SELECT 1 FROM ' . bms_table('activitypub_followers') . ' WHERE response_activity_uri = :activity_uri AND state ' . ($type === 'Accept' ? "= 'accepted'" : "<> 'accepted'"));
+        return $current ? '' : 'Not sent: a newer answer to the same follower replaced it.';
     }
-    $placeholders = implode(',', array_fill(0, count($actorIds), '?'));
-    $stmt = bms_db()->prepare('SELECT actor_uri FROM ' . bms_table('activitypub_remote_actors') . ' WHERE id IN (' . $placeholders . ')');
-    $stmt->execute($actorIds);
-    $actorUris = $stmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
-    if (count($actorUris) !== count($actorIds)) {
-        return true;
+    if ((string)$delivery['delivery_type'] !== 'owner_activity') {
+        return '';
     }
-    foreach ($actorUris as $actorUri) {
-        if (bms_activitypub_actor_is_blocked((string)$actorUri)) {
-            return true;
-        }
-    }
-    return false;
+    $current = match ($type) {
+        'Follow' => $row('SELECT 1 FROM ' . bms_table('activitypub_following') . " WHERE follow_activity_uri = :activity_uri AND state IN ('pending', 'failed')"),
+        'Like', 'Announce' => $row('SELECT 1 FROM ' . bms_table('activitypub_owner_interactions') . " WHERE current_activity_uri = :activity_uri AND state = 'active'"),
+        'Undo' => $row('SELECT 1 FROM ' . bms_table('activitypub_owner_action_log') . ' l INNER JOIN ' . bms_table('activitypub_owner_interactions') . " i ON i.id = l.owner_interaction_id AND i.current_activity_uri = l.object_activity_uri WHERE l.activity_uri = :activity_uri AND i.state <> 'active'")
+            || $row('SELECT 1 FROM ' . bms_table('activitypub_follow_log') . ' l INNER JOIN ' . bms_table('activitypub_following') . " f ON f.id = l.following_id AND f.follow_activity_uri = l.object_activity_uri WHERE l.activity_uri = :activity_uri AND f.state NOT IN ('pending', 'accepted')"),
+        default => true,
+    };
+    return $current ? '' : ($type === 'Undo' ? 'Not sent: you did this again since.' : 'Not sent: it was taken back or answered already.');
 }
 
 function bms_activitypub_mark_owner_delivery_result(array $delivery, string $state, string $error = ''): void
@@ -1088,7 +1105,6 @@ function bms_activitypub_mark_owner_delivery_result(array $delivery, string $sta
 
 function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null, ?callable $fetcher = null, ?BmsActivityPubDeliveryRun $run = null): array
 {
-    $run ??= new BmsActivityPubDeliveryRun();
     $retirement = bms_activitypub_actor_retirement();
     $retiredDelivery = is_array($retirement);
     if (!bms_activitypub_runs_deliveries() && !$retiredDelivery) {
@@ -1098,68 +1114,17 @@ function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transp
     if (!is_array($key)) {
         return ['ok' => false, 'count' => 0, 'message' => 'Owner activities are waiting for an active signing key.'];
     }
-    $limit = max(1, min(100, $limit));
-    $deliveryType = $retiredDelivery ? 'actor_delete' : 'owner_activity';
-    bms_db()->exec("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', available_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE delivery_type = '" . $deliveryType . "' AND event_id IS NULL AND status = 'processing' AND last_attempt_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)");
-    $stmt = bms_db()->query("SELECT * FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = '" . $deliveryType . "' AND event_id IS NULL AND status IN ('pending', 'retry') AND available_at <= UTC_TIMESTAMP() ORDER BY available_at, id LIMIT " . $limit);
-    $rows = $stmt ? ($stmt->fetchAll() ?: []) : [];
-    $delivered = 0;
-    foreach ($rows as $row) {
-        $claim = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'processing', attempt_count = attempt_count + 1, last_attempt_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = :delivery_type AND status IN ('pending', 'retry')");
-        $claim->execute(['id' => (int)$row['id'], 'delivery_type' => $deliveryType]);
-        if ($claim->rowCount() < 1) {
-            continue;
-        }
-        $row['attempt_count'] = (int)$row['attempt_count'] + 1;
-        if (!$retiredDelivery && bms_activitypub_owner_delivery_has_blocked_actor($row)) {
-            $error = 'The owner activity recipient is blocked or unavailable.';
-            $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'dead', last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'processing'");
-            $update->execute(['last_error' => $error, 'id' => (int)$row['id']]);
-            bms_activitypub_mark_owner_delivery_result($row, 'failed', $error);
-            continue;
-        }
-        try {
-            $reconciled = $retiredDelivery ? $row : bms_activitypub_reconcile_delivery_target($row);
-            if ($reconciled === null) {
-                bms_activitypub_mark_owner_delivery_result($row, 'superseded');
-                continue;
+    $delivered = bms_activitypub_run_deliveries($retiredDelivery ? 'actor_delete' : 'owner_activity', $limit, $run ?? new BmsActivityPubDeliveryRun(),
+        static function (array $row) use ($key, $transport, $resolver): array {
+            // A take-back that waits is sent whatever came after it.
+            $outdated = bms_activitypub_delivery_activity_type($row) !== 'Undo' ? bms_activitypub_outdated_reason($row) : '';
+            if ($outdated !== '') {
+                bms_activitypub_supersede_delivery($row, $outdated);
+                return ['superseded' => $outdated];
             }
-            $row = $reconciled;
-            $response = bms_activitypub_deliver_owner_row($row, $key, $transport, $resolver);
-            $status = (int)($response['status'] ?? 0);
-            if ($status >= 200 && $status < 300) {
-                $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'delivered', delivered_at = UTC_TIMESTAMP(), http_status = :http_status, last_error = NULL, signature_mode = CASE WHEN :fallback = 'legacy' THEN 'legacy' ELSE signature_mode END, updated_at = UTC_TIMESTAMP() WHERE id = :id");
-                $update->execute(['http_status' => $status, 'fallback' => (string)($response['signature_fallback'] ?? ''), 'id' => (int)$row['id']]);
-                bms_activitypub_note_reached_recipients($row);
-                bms_activitypub_mark_owner_delivery_result($row, 'delivered');
-                $delivered++;
-                continue;
-            }
-            $transient = $status === 0 || in_array($status, [408, 425, 429], true) || $status >= 500;
-            if (!$retiredDelivery && in_array($status, [404, 410], true)) {
-                $transient = bms_activitypub_check_gone_inbox($row, $run, $fetcher, $resolver) !== 'final';
-            }
-            $permanent = !$transient || (int)$row['attempt_count'] >= 8;
-            $delay = min(86400, 60 * (2 ** min(10, max(0, (int)$row['attempt_count'] - 1))));
-            $error = 'The remote inbox returned HTTP ' . $status . '.';
-            $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . $delay . " SECOND), http_status = :http_status, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id");
-            $update->execute(['status' => $permanent ? 'dead' : 'retry', 'http_status' => $status ?: null, 'last_error' => $error, 'id' => (int)$row['id']]);
-            if ($permanent) {
-                bms_activitypub_mark_owner_delivery_result($row, 'failed', $error);
-            }
-        } catch (Throwable $e) {
-            $permanent = (int)$row['attempt_count'] >= 8;
-            $delay = min(86400, 60 * (2 ** min(10, max(0, (int)$row['attempt_count'] - 1))));
-            // Only a message Bonumark wrote is kept for Admin to show; the
-            // detail of anything else goes to the error log.
-            $error = bms_text_substr(bms_failure_message($e, 'The activity could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-owner-delivery'), 0, 1000);
-            $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . $delay . " SECOND), http_status = NULL, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id");
-            $update->execute(['status' => $permanent ? 'dead' : 'retry', 'last_error' => $error, 'id' => (int)$row['id']]);
-            if ($permanent) {
-                bms_activitypub_mark_owner_delivery_result($row, 'failed', $error);
-            }
-        }
-    }
+            return bms_activitypub_deliver_owner_row($row, $key, $transport, $resolver);
+        },
+        static fn(array $row) => bms_activitypub_mark_owner_delivery_result($row, ''), $fetcher, $resolver);
     if ($retiredDelivery && is_array($retirement)) {
         $pending = bms_db()->prepare("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'actor_delete' AND activity_uri = :activity_uri AND status IN ('pending', 'retry', 'processing')");
         $pending->execute(['activity_uri' => (string)$retirement['delete_activity_uri']]);

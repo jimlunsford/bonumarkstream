@@ -73,8 +73,10 @@ foreach (['delivered','dead'] as $unrelatedStatus) {
     }
     ap_check(str_contains($html,'14 deliveries are retrying or failed. 6 queue issue(s).'),'Global counts remain independent of healthy delivery page');
     ap_check($x->query('//section[@id="ap-operations"]/parent::details[@open]')->length===1,'Mixed failed summary opens diagnostics');
+    ap_check($x->query('//section[@id="ap-operations"]//form[input[@value="retry_failed"]]//button[text()="Retry All Failed"]')->length===1,'Failed deliveries can all be sent again with one button');
     ap_check($x->query('//section[@id="ap-deliveries"]//article[contains(@class,"ap-record-failed")]')->length===0,'Healthy delivery rows retain healthy styling');
 }
+ap_check(!str_contains(ap_render(),'value="retry_failed"'),'With none failed, there is no such button');
 ap_check(!str_contains(ap_render(false,true),'name="permanent_deactivation_confirmation"'),'Retired identity cannot be deactivated again');
 ap_check(bms_ap_admin_page_number(-1)===1 && bms_ap_admin_page_number(9999999)===100000,'Page inputs are bounded');
 $pages=['deliveries'=>bms_ap_admin_page(range(1,11),2),'following'=>bms_ap_admin_page([],3)];
