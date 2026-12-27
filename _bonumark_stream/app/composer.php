@@ -16,6 +16,19 @@ function bms_composer_request_key(): string
     return $key;
 }
 
+/** The largest request PHP takes, in bytes (post_max_size), or 0 without a limit. */
+function bms_composer_upload_limit(): int
+{
+    return max(0, (int)bms_php_ini_bytes(trim((string)ini_get('post_max_size'))));
+}
+
+/** Whether PHP dropped this request's fields and files because it was larger than that. */
+function bms_composer_request_too_large(): bool
+{
+    $limit = bms_composer_upload_limit();
+    return $_POST === [] && $_FILES === [] && $limit > 0 && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $limit;
+}
+
 /**
  * What the owner wrote and attached in a composer, so that a form sent twice
  * is told from another text under the same key. What the page fills in by

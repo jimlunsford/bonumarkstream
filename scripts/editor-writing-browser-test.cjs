@@ -1,0 +1,349 @@
+// Writes in the editor, the composer and Quick edit of a disposable install
+// in Chrome, with key presses, clicks and the clipboard, and checks what each
+// keeps. Started by scripts/editor-writing-runtime-test.php.
+//
+//   node editor-writing-browser-test.cjs <base URL> <JSON arguments> <report directory>
+//
+// Arguments: password; ids, the posts and Pages by name; photos, two files
+// that together pass what the server takes. Writes results.json: checks, each
+// [passed, label, what was seen], and errors.
+const {chromium} = require('playwright-core');
+const fs = require('fs');
+const path = require('path');
+
+const [base, rawArguments, out] = process.argv.slice(2);
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
+  throw Error('A disposable loopback install is required.');
+}
+const {password, ids, photos} = JSON.parse(rawArguments);
+const result = {checks: [], errors: []};
+const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen) === JSON.stringify(expected), label, JSON.stringify(seen)]);
+
+(async () => {
+  const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
+  const signIn = async (page) => {
+    await page.goto(base + '/admin/login.php');
+    await page.fill('[name=username]', 'owner');
+    await page.fill('[name=password]', password);
+    await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').first().click()]);
+  };
+  const newContext = async () => {
+    const context = await browser.newContext({viewport: {width: 1440, height: 900}});
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: base});
+    await context.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    page.on('dialog', (dialog) => dialog.accept());
+    page.on('pageerror', (error) => result.errors.push(page.url() + ': ' + error.message));
+    await signIn(page);
+    return {context, page};
+  };
+  const {context, page} = await newContext();
+  const step = async (label, callback) => {
+    process.stdout.write(new Date().toISOString() + ' ' + label + '\n');
+    try {
+      await callback();
+    } catch (error) {
+      result.errors.push(label + ': ' + String(error.message || error).split('\n')[0]);
+    }
+  };
+  const open = async (url, on = page) => {
+    await on.goto(base + url);
+    await on.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+  };
+  const mode = (name, on = page) => on.click('#editor-tab-' + name);
+  const fill = async (markdown) => {
+    await mode('markdown');
+    await page.fill('#body_markdown', markdown);
+    await mode('visual');
+  };
+  const read = async (on = page) => {
+    await mode('markdown', on);
+    return on.inputValue('#body_markdown');
+  };
+  const save = (selector = '.publish-main-button', on = page) => Promise.all([on.waitForNavigation(), on.locator(selector).first().click()]);
+  const key = (name, times = 1) => Array.from({length: times}).reduce((done) => done.then(() => page.keyboard.press(name)), Promise.resolve());
+  const notices = async (on = page) => (await on.locator('.flash').allTextContents()).join(' ').replace(/\s+/g, ' ').trim();
+  const field = (selector, on = page) => on.inputValue(selector);
+  // The caret at offset in the first text under selector, -1 for its end; with
+  // toSelector, a selection up to toOffset there.
+  const select = (selector, offset, toSelector, toOffset) => page.evaluate(([from, at, to, end]) => {
+    const visual = document.querySelector('#visual-editor');
+    const point = (selector, offset) => {
+      const node = document.createTreeWalker(visual.querySelector(selector), NodeFilter.SHOW_TEXT).nextNode();
+      return [node, offset < 0 ? node.length : offset];
+    };
+    visual.focus();
+    const range = document.createRange();
+    range.setStart(...point(from, at));
+    range.setEnd(...point(to || from, to ? end : at));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }, [selector, offset, toSelector, toOffset]);
+  const paste = async (text, html) => {
+    await page.evaluate(async ([text, html]) => {
+      const parts = {'text/plain': new Blob([text], {type: 'text/plain'})};
+      if (html) { parts['text/html'] = new Blob([html], {type: 'text/html'}); }
+      await navigator.clipboard.write([new ClipboardItem(parts)]);
+    }, [text, html || '']);
+    await page.keyboard.press('Control+V');
+  };
+
+  await step('Text a code box shows', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const boxed = 'Run:\n\n```sh\nls\ncd x\n```\n\nThen **read** it.\n\nEnd.';
+    const after = 'p[data-md-block="2"]';
+    const joined = 'Run:\n\n```sh\nls\ncd xThen read it.\n```\n\nEnd.';
+    await fill(boxed); await select(after, 0); await key('Backspace');
+    same(await read(), joined, 'Backspace at the start of the paragraph after a code box: the box, its language and lines, holds the paragraph');
+    await fill(boxed); await select('pre code', -1); await key('Delete');
+    same(await read(), joined, 'Delete at the end of the code does the same');
+    await fill(boxed); await select('pre code', 4, after, 5); await page.keyboard.type('Z');
+    same(await read(), 'Run:\n\n```sh\nls\ncZread it.\n```\n\nEnd.', 'Typing over a selection that runs out of the code keeps what is left of the paragraph');
+    await fill(boxed); await select('pre code', -1); await key('Enter'); await page.keyboard.type('new');
+    same(await read(), boxed.replace('cd x', 'cd x\nnew'), 'A line added in the box is one line');
+    await fill('Run:\n\n```\nls\n```\n\nThen.'); await select(after, 0); await key('Backspace'); await save();
+    same(await read(), 'Run:\n\n```\nlsThen.\n```\n', 'The save stores what the box shows');
+  });
+
+  await step('Pastes', async () => {
+    await open('/admin/edit.php?id=' + ids.paste);
+    const code = 'if x:\n    find . -name "*.log" -newer __pycache__\n\n\tend';
+    await fill('A\n\n```sh\nls\n```\n\nB'); await select('pre code', 0, 'pre code', -1); await paste(code);
+    same(await read(), 'A\n\n```sh\n' + code + '\n```\n\nB', 'A paste in a code box keeps its indentation, blank lines and underscores');
+    await fill('A\n\n```sh\nls\n```\n\nB'); await select('pre code', 0, 'pre code', -1); await paste(code); await key('Control+Z');
+    same(await read(), 'A\n\n```sh\nls\n```\n\nB', 'One Ctrl+Z brings back the code it replaced');
+    await fill('See `the x` cat'); await select('code', 4); await paste('__b__ *c*');
+    same(await read(), 'See `the __b__ *c*x` cat', 'A paste in a code span goes in as it is');
+    await fill('See the cat today.'); await select('p', 8); await paste('big ');
+    same(await read(), 'See the big cat today.', 'A paste of one line keeps the space after it');
+    await fill('See the'); await select('p', -1); await paste(' big '); await page.keyboard.type('dog');
+    same(await read(), 'See the big dog', 'And at the end of a paragraph, the space at either end');
+    await fill('Alpha.'); await select('p', -1); await page.keyboard.type(' Typed.'); await paste('PASTED'); await key('Control+Z');
+    same(await read(), 'Alpha. Typed.', 'Ctrl+Z after a paste takes the paste back and leaves what was typed before');
+    await fill('Saved line.\n\n- a\n- b'); await select('p', -1); await page.keyboard.type(' New.'); await key('Control+A'); await paste('oops');
+    same(await read(), 'oops', 'A paste over everything replaces it');
+    await fill('Saved line.\n\n- a\n- b'); await select('p', -1); await page.keyboard.type(' New.'); await key('Control+A'); await paste('oops'); await key('Control+Z');
+    same(await read(), 'Saved line. New.\n\n- a\n- b', 'and one Ctrl+Z brings it all back, the unsaved words too');
+    await fill('Alpha.'); await select('p', -1); await paste('one'); await paste('\n\ntwo\n\n- x'); await key('Control+Z', 2); await key('Control+Shift+Z', 2);
+    same(await read(), 'Alpha.one\n\ntwo\n\n- x', 'Two pastes undone and redone are both there');
+    const four = 'one\n\ntwo\n\nthree\n\nfour';
+    await fill(four); await select('p[data-md-block="1"]', 2); await paste('P1'); await key('Control+Z'); await page.keyboard.type('Q');
+    same(await read(), 'one\n\ntwQo\n\nthree\n\nfour', 'After Ctrl+Z the caret is back where it was, and typing goes on there');
+    await fill('- one\n- two\n\nfour'); await select('li', 1); await paste('P1'); await key('Control+Z'); await key('Control+Y'); await page.keyboard.type('Q');
+    same(await read(), '- oP1Qne\n- two\n\nfour', 'and after Ctrl+Y it is after what was pasted');
+    await fill('one\n\ntwo'); await select('p', -1); await key('Enter'); await paste('aa\n\nbb'); await key('Control+Z', 2); await key('Control+Y', 2);
+    same(await read(), 'one\n\naa\n\nbb\n\ntwo', 'A new line and a paste, both undone and redone, are both there');
+    await fill('one\n\nsee [the link](/a)'); await select('p', -1); await page.keyboard.type('X'); await select('a', 3); await paste('- a\n- b'); await key('Control+Z');
+    same(await read(), 'oneX\n\nsee [the link](/a)', 'A list pasted into a link is taken back too, and what was typed before stays');
+    await fill('one\n\ntwo'); await select('p[data-md-block="1"]', -1); await page.keyboard.type(' ab'); await key('Shift+ArrowLeft', 3); await key('Delete'); await key('Control+Z');
+    same(await read(), 'one\n\ntwo ab', 'What was typed and deleted comes back');
+    await fill('one\n\ntwo'); await select('p[data-md-block="1"]', -1); await paste(' pasted'); await mode('markdown'); await mode('visual'); await page.locator('#visual-editor p').first().click(); await key('Control+Z', 2);
+    same(await read(), 'one\n\ntwo pasted', 'Undo stops where Visual mode was opened, and puts nothing in twice');
+    await fill('Intro.'); await select('p', -1);
+    await paste('First\nSecond\nOne', '<b style="font-weight:normal;" id="docs-internal-guid-x"><p><span>First</span></p><p><span>Second</span></p><ul><li><p><span>One</span></p></li><li><p>Two</p></li></ul></b>');
+    same(await read(), 'Intro.\n\nFirst\n\nSecond\n\n- One\n- Two', 'A copy wrapped whole in one element, as Google Docs makes it, keeps its paragraphs and its list');
+    await fill('Intro.'); await select('p', -1);
+    await paste('x', '<figure><table><tbody><tr><td>Name</td><td>Price</td></tr><tr><td><a href="' + base + '/a">Apple</a></td><td>1</td></tr></tbody></table><figcaption>Fruit</figcaption></figure>');
+    same(await read(), 'Intro.\n\n| Name | Price |\n| --- | --- |\n| [Apple](' + base + '/a) | 1 |\n\n*Fruit*', 'A table in a figure is pasted whole, with its caption');
+    await fill('Intro.'); await select('p', -1);
+    await paste('x', '<figure><figure><img src="' + base + '/a.png" alt="a"><figcaption>Inner</figcaption></figure><figcaption>Outer</figcaption></figure>');
+    same(await read(), 'Intro.\n\n![a](' + base + '/a.png)\n\n*Inner*\n\n*Outer*', 'A figure in a figure keeps both captions, each once');
+    await fill('See:'); await select('p', -1);
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      const picture = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      await navigator.clipboard.write([new ClipboardItem({'image/png': picture})]);
+    });
+    await key('Control+V');
+    await page.locator('[data-editor-save-state]', {hasText: 'Use Add Media'}).waitFor();
+    same(await read(), 'See:', 'A picture on the clipboard is refused, with a word on Add Media');
+  });
+
+  await step('Bullets and Numbers', async () => {
+    await fill('alpha\n\nbeta'); await select('p', 2); await page.click('[data-command="insertUnorderedList"]');
+    same(await read(), '- alpha\n\nbeta', 'Bullets on a paragraph that was there makes a list');
+    await fill('alpha **x**\n\nbeta\n\nc'); await select('p', 0, 'p[data-md-block="1"]', -1); await page.click('[data-command="insertOrderedList"]');
+    same(await read(), '1. alpha **x**\n2. beta\n\nc', 'Numbers on two makes a list of two');
+  });
+
+  await step('Media and rules', async () => {
+    const add = async (alt, caption) => {
+      await page.click('[data-editor-toolbar]:not([hidden]) [data-open-media-picker]');
+      await page.click('#media-tab-upload');
+      await page.setInputFiles('#media_quick_file', photos[0]);
+      await page.click('#media_quick_alt'); await page.keyboard.type(alt);
+      if (caption) { await page.click('#media_quick_caption'); await page.keyboard.type(caption); }
+      await page.click('[data-media-upload-insert]');
+      await page.waitForFunction(() => document.querySelector('[data-media-picker]').hidden);
+    };
+    const shown = async () => (await read()).replace(/\/media\/[^)]*/g, 'x');
+    await fill('First.\n\nSecond.'); await select('p[data-md-block="1"]', -1); await add('alt', 'By @jim_l, shot *#3* [x]');
+    same(await shown(), 'First.\n\nSecond.\n\n![alt](x)\n\n*By @jim_l, shot #3 [x]*', 'Media goes where the caret was, whatever was typed in the window, and its caption keeps its characters');
+    await fill('First.\n\nSecond.'); await select('p[data-md-block="1"]', 0); await add('alt'); await key('Control+Z');
+    same(await shown(), 'First.\n\nSecond.', 'Ctrl+Z takes it out');
+    const atTop = async (text) => { await mode('markdown'); await page.fill('#body_markdown', text); await page.click('#body_markdown'); await key('Control+Home'); };
+    await atTop('First.\n\nSecond.'); await add('alt');
+    same(await shown(), '![alt](x)\n\nFirst.\n\nSecond.', 'In the Markdown field, at the very top too');
+    await atTop('First.\n\nSecond.'); await key('Shift+ArrowRight', 6); await page.click('[data-markdown-command="rule"]');
+    same(await read(), '---\n\nSecond.', 'A rule replaces a selection from the top, and nothing is copied');
+    await atTop('First.\nSecond.'); await key('ArrowDown'); await key('Home'); await page.click('[data-markdown-command="rule"]');
+    same(await read(), 'First.\n\n---\n\nSecond.', 'A rule gets its blank line');
+    await fill('Saved.'); await save();
+    const state = () => page.textContent('[data-editor-save-state]');
+    await page.click('[data-screen-controls-toggle]'); await page.click('[data-side-cards-open]'); await page.click('[data-screen-controls-close]');
+    await page.click('[data-open-media-picker][data-media-picker-mode="gallery"]'); await page.click('#media-tab-library'); await page.locator('[data-insert-media]').first().click();
+    same(await state(), 'Unsaved changes.', 'A photo added to the gallery is an unsaved change');
+  });
+
+  // A button whose save was stopped by an ended sign-in, then another.
+  for (const [label, url, first, status] of [
+    ['a draft: Post Now, then Save Draft', '/admin/edit.php?id=' + ids.intent, 'button[value="publish"]', 'Draft'],
+    ['a draft Page: Publish Page, then Save Draft', '/admin/page-edit.php?id=' + ids.intentPage, 'button[value="publish"]', 'Draft'],
+    ['a draft: Schedule, then Save Draft', '/admin/edit.php?id=' + ids.intent, '.schedule-submit-button', 'Draft'],
+    ['a scheduled post: Cancel Schedule, then Save Scheduled Post', '/admin/edit.php?id=' + ids.intentScheduled, '.publish-primary-actions button[value="draft"]', 'Scheduled'],
+  ]) {
+    await step('Signed out: ' + label, async () => {
+      const own = await newContext();
+      await open(url, own.page);
+      if (first === '.schedule-submit-button') {
+        await own.page.click('.schedule-disclosure summary');
+        await own.page.fill('#stream_scheduled_at', new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 16));
+      }
+      await own.context.clearCookies();
+      await own.page.locator('.publish-card ' + first).first().click();
+      await own.page.locator('[data-editor-save-state]', {hasText: 'You are signed out'}).waitFor();
+      const other = await own.context.newPage();
+      await signIn(other);
+      await own.page.bringToFront();
+      await save('.publish-main-button', own.page);
+      same((await own.page.textContent('.publish-status-badge')).trim(), status, 'Stopped, signed in again: ' + label + ': the second button is what happens');
+      await own.context.close();
+    });
+  }
+
+  await step('One post in two editors', async () => {
+    const newer = await context.newPage();
+    for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
+      const url = '/admin/' + script + '.php?id=' + ids['two' + name];
+      const title = name === 'post' ? '#stream_title' : '#page_title';
+      await open(url); await open(url, newer);
+      await mode('markdown', newer); await newer.fill('#body_markdown', 'From the newer tab.'); await save('.publish-main-button', newer);
+      await mode('markdown'); await page.fill('#body_markdown', 'From the older tab.'); await page.fill(title, 'Older title'); await save();
+      same([(await page.textContent('[data-editor-changed]')).includes('changed elsewhere since you opened the editor'), await field('#body_markdown'), await field(title)], [true, 'From the older tab.', 'Older title'], name + ': the older editor is told, and has what was typed');
+      same(await page.locator('[data-autosave-banner]').isVisible(), false, name + ': and it offers no other copy over it');
+      await page.reload(); await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+      same([await field('#body_markdown'), await page.textContent('[data-editor-save-state]')], ['From the older tab.', 'Not saved. Your changes are here.'], name + ': after a reload too');
+      await open(url, newer);
+      same(await read(newer), 'From the newer tab.\n', name + ': the stored version is the newer one');
+      await save();
+      same([await page.locator('[data-editor-changed]').count(), await read(), /typed=/.test(page.url())], [0, 'From the older tab.\n', false], name + ': a second press saves over it');
+    }
+    await newer.close();
+  });
+
+  await step('A refused save', async () => {
+    await open('/admin/page-new.php'); await mode('markdown'); await page.fill('#body_markdown', 'A long new Page.');
+    await page.evaluate(() => { document.querySelector('#page_description').value = 'Typed.'; });
+    await save();
+    same([await notices(), await field('#body_markdown'), await field('#page_description')], ['!Needs attentionPage title is required.', 'A long new Page.', 'Typed.'], 'New Page without a title comes back with the text and the description');
+    await page.fill('#page_title', 'Now It Has One'); await save();
+    same([/page-edit\.php\?id=\d+$/.test(page.url()), await field('#page_slug'), await read()], [true, 'now-it-has-one', 'A long new Page.\n'], 'and is created with a title, its Slug made from it');
+  });
+
+  await step('A numbered Slug after a refused save', async () => {
+    await open('/admin/page-edit.php?id=' + ids.numbered); await mode('markdown'); await page.fill('#body_markdown', ''); await save();
+    await page.fill('#page_title', 'Harbor'); await page.locator('#page_title').press('End'); await page.keyboard.type(' two');
+    same(await field('#page_slug'), 'harbor-two', 'A Slug the site numbered still follows its title once a refused save came back');
+  });
+
+  await step('New Page after Back', async () => {
+    await open('/admin/page-new.php');
+    await page.click('[data-screen-controls-toggle]'); await page.click('[data-side-cards-open]'); await page.click('[data-screen-controls-close]');
+    await page.fill('#page_title', 'First name'); await page.fill('#page_slug', 'my-own');
+    await page.goto(base + '/admin/pages.php'); await page.goBack();
+    await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+    same(await field('#page_slug'), 'my-own', 'The browser puts the Slug back');
+    await page.click('#page_title'); await key('End'); await page.keyboard.type(' again');
+    same(await field('#page_slug'), 'my-own', 'and it counts as typed: the title no longer writes over it');
+    await open('/admin/page-new.php'); await page.fill('#page_title', 'Plain name');
+    await page.goto(base + '/admin/pages.php'); await page.goBack();
+    await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+    await page.click('#page_title'); await key('End'); await page.keyboard.type(' two');
+    same(await field('#page_slug'), 'plain-name-two', 'One made from the title still follows it');
+  });
+
+  await step('The kept copy', async () => {
+    // What the browser keeps before a save, stopped here by a sign-in that ended.
+    const own = await newContext();
+    await open('/admin/page-edit.php?id=' + ids.keptPage, own.page);
+    await own.page.click('[data-screen-controls-toggle]'); await own.page.click('[data-side-cards-open]'); await own.page.click('[data-screen-controls-close]');
+    await own.page.fill('#page_title', 'Kept title'); await own.page.fill('#page_slug', 'kept-slug');
+    await mode('markdown', own.page); await own.page.fill('#body_markdown', 'Kept text.');
+    await own.context.clearCookies(); await own.page.locator('.publish-main-button').first().click();
+    await own.page.locator('[data-editor-save-state]', {hasText: 'You are signed out'}).waitFor();
+    await signIn(own.page); await open('/admin/page-edit.php?id=' + ids.keptPage, own.page);
+    await own.page.click('[data-autosave-restore]');
+    same([await field('#page_title', own.page), await field('#page_slug', own.page), await read(own.page)], ['Kept title', 'kept-slug', 'Kept text.'], "A Page's copy brings back its title and Slug with its text");
+    const offered = async (savedAt) => {
+      await own.page.evaluate(([key, savedAt]) => {
+        const created = document.querySelector('#stream-editor-form').getAttribute('data-editor-post-created');
+        localStorage.setItem(key, JSON.stringify({markdown: 'Another text.', savedAt: savedAt, postCreated: created}));
+      }, [await own.page.getAttribute('input[name="autosave_key"]', 'value'), savedAt]);
+      await own.page.goto('about:blank'); await open('/admin/page-edit.php?id=' + ids.keptPage, own.page);
+      await own.page.waitForLoadState('networkidle');
+      return own.page.locator('[data-autosave-banner]').isVisible();
+    };
+    same([await offered(new Date(Date.now() - 4 * 86400000).toISOString()), await offered(new Date().toISOString())], [false, true], 'A copy older than the last save is not offered, and a newer one is');
+    await own.context.close();
+  });
+
+  const menu = (card, action) => card.locator('details summary').first().click().then(() => card.locator(action).first().click());
+  await step('Quick edit', async () => {
+    await page.goto(base + '/stream/writing-quick/');
+    const card = page.locator('[data-stream-card]').first();
+    const box = card.locator('[data-stream-quick-edit-textarea]').first();
+    await menu(card, '[data-stream-quick-edit-open]'); await box.fill('A long rewrite.'); await menu(card, '[data-stream-quick-edit-open]');
+    same([await box.inputValue(), await box.evaluate((node) => document.activeElement === node)], ['A long rewrite.', true], 'Chosen again with the box open, Quick edit keeps what was typed and moves the focus to it');
+    const other = await context.newPage();
+    await open('/admin/edit.php?id=' + ids.quick, other); await mode('markdown', other); await other.fill('#body_markdown', 'From elsewhere.'); await save('.publish-main-button', other); await other.close();
+    await card.locator('[data-stream-quick-edit-save]').first().click();
+    await card.locator('[data-stream-quick-edit-status]', {hasText: 'this browser keeps it'}).first().waitFor();
+    await page.reload();
+    same(await box.inputValue(), 'A long rewrite.', 'Refused as the post changed, the edit is back after a reload');
+    await box.press('End'); await page.keyboard.type(' More.'); await page.reload();
+    same([await box.inputValue(), (await card.locator('[data-stream-quick-edit-status]').first().textContent()).includes('The post changed while you wrote it')], ['A long rewrite. More.', true], 'and after another, with what was typed since and the right reason');
+    await card.locator('[data-stream-quick-edit-save]').first().click();
+    await card.locator('[data-stream-quick-edit-content]', {hasText: 'A long rewrite. More.'}).first().waitFor();
+    same(await page.evaluate(() => Object.keys(localStorage).filter((name) => name.includes('quick-edit'))), [], 'and a save then stores it, and the browser keeps it no longer');
+  });
+
+  await step('The composer', async () => {
+    const compose = async (text) => { await page.goto(base + '/'); await page.locator('[data-stream-body]').first().fill(text); };
+    const said = () => page.locator('.stream-compose-notice, .stream-public-notices').allTextContents().then((all) => all.join(' ').replace(/\s+/g, ' ').trim());
+    await compose('Posted with Enter.');
+    await page.locator('[data-stream-more-menu] summary').first().click(); await page.locator('[data-stream-advanced-toggle]').first().click();
+    await Promise.all([page.waitForNavigation(), page.locator('#stream_title_front').press('Enter')]);
+    same((await said()).includes('Posted to the stream.'), true, 'Enter in an Advanced field posts');
+    await compose('For next week.');
+    await page.locator('[data-stream-schedule-toggle]').first().click();
+    await page.locator('[data-stream-scheduled-at]').first().fill(new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 16));
+    await Promise.all([page.waitForNavigation(), page.locator('[data-stream-scheduled-at]').first().press('Enter')]);
+    same((await said()).includes('Stream post scheduled for'), true, 'Enter in the schedule time schedules');
+    const asked = [];
+    page.on('request', (request) => { if (request.url().includes('link-preview.php')) { asked.push(new URLSearchParams(request.postData() || '').get('url')); } });
+    await compose("Read https://127.0.0.1/wiki/Bit_(horse)'s_day, today");
+    await page.waitForRequest((request) => request.url().includes('link-preview.php'));
+    same(asked, ["https://127.0.0.1/wiki/Bit_(horse)'s_day"], "A link's address keeps its brackets and apostrophe");
+    await compose('Two photos.');
+    let sent = 0;
+    page.on('request', (request) => { sent += request.url().includes('quick-post.php') ? 1 : 0; });
+    await page.locator('[data-stream-file]').first().setInputFiles(photos);
+    await page.locator('[data-stream-primary-submit]').first().click();
+    const large = await page.locator('[data-composer-error]').first().textContent();
+    same([/^These files are too large together: \S+ \([\d.]+ MB\), \S+ \([\d.]+ MB\)\. This site takes 1 MB in one post\./.test(large), sent, await page.locator('[data-stream-body]').first().inputValue()], [true, 0, 'Two photos.'], 'Photos too large together are named before they are sent: ' + large);
+  });
+
+  await browser.close();
+  fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(result));
+})().catch((error) => { console.error(error); process.exitCode = 1; });

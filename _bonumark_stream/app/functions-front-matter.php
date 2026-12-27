@@ -410,9 +410,11 @@ function bms_build_markdown_document(array $fields, string $body): string
 
     $body = str_replace(["\r\n", "\r"], "\n", trim($body));
     if ($body === '') {
+        // Media, a place or a link card is a Stream Post without any text.
         $hasStreamMedia = $contentType === 'stream' && trim((string)($fields['featured_media'] ?? '')) !== '';
-        $hasStreamLocation = $contentType === 'stream' && (int)($fields['location_place_id'] ?? 0) > 0;
-        if (!$hasStreamMedia && !$hasStreamLocation) {
+        $hasStreamLocation = $contentType === 'stream' && ((int)($fields['location_place_id'] ?? 0) > 0 || trim((string)($fields['location_name'] ?? '') . (string)($fields['location_locality'] ?? '')) !== '');
+        $hasStreamCard = $contentType === 'stream' && trim((string)($fields['link_preview_url'] ?? '')) !== '';
+        if (!$hasStreamMedia && !$hasStreamLocation && !$hasStreamCard) {
             $body = '# ' . $title . "\n\nStart writing here.";
         }
     }

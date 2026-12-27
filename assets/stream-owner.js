@@ -271,7 +271,8 @@
     });
   }
 
-  function submitComposer(form, button, readyLabel) {
+  // The composer's own line for what went wrong.
+  function composerNotice(form, text) {
     var notice = form.querySelector('[data-composer-error]');
     if (!notice) {
       notice = document.createElement('p');
@@ -280,7 +281,30 @@
       notice.className = 'stream-compose-notice is-error';
       form.appendChild(notice);
     }
-    notice.textContent = '';
+    notice.textContent = text;
+    return notice;
+  }
+
+  function fileSize(bytes) {
+    return Math.max(0.1, Math.round(bytes / 104857.6) / 10) + ' MB';
+  }
+
+  // What to say of files that together pass what the server takes in one
+  // request, limit bytes (0 for no limit), or ''. The other fields and the
+  // request's own lines need some of it too.
+  function filesTooLarge(files, limit) {
+    var total = files.reduce(function (sum, file) { return sum + (file.size || 0); }, 0);
+    if (!limit || total + 65536 <= limit) {
+      return '';
+    }
+    var names = files.map(function (file) { return file.name + ' (' + fileSize(file.size || 0) + ')'; }).join(', ');
+    return files.length > 1
+      ? 'These files are too large together: ' + names + '. This site takes ' + fileSize(limit) + ' in one post. Remove one or more, or post them separately.'
+      : names + ' is too large. This site takes ' + fileSize(limit) + ' in one post.';
+  }
+
+  function submitComposer(form, button, readyLabel) {
+    var notice = composerNotice(form, '');
     return sendComposer(form).then(function (answer) {
       if (answer.result !== null) {
         return answer;
@@ -427,6 +451,7 @@
 
       var selectedFiles = [];
       var previewObjectUrls = [];
+      var uploadLimit = input ? parseInt(input.getAttribute('data-stream-max-bytes') || '0', 10) || 0 : 0;
 
       function revokePreviewObjectUrls() {
         if (!window.URL || !window.URL.revokeObjectURL) {
@@ -578,8 +603,15 @@
         return wrapper;
       }
 
+      var saidTooLarge = false;
+
       function renderSelectedFiles() {
         revokePreviewObjectUrls();
+        var tooLarge = filesTooLarge(selectedFiles, uploadLimit);
+        if (tooLarge || saidTooLarge) {
+          composerNotice(form, tooLarge);
+        }
+        saidTooLarge = tooLarge !== '';
         if (!preview) {
           return;
         }
@@ -620,12 +652,31 @@
         renderSelectedFiles();
       }
 
+      // The first address in the text, as bms_link_preview_first_url() finds
+      // it: a bracket belongs to it while its pair does, as in
+      // /wiki/Bit_(horse), and an apostrophe inside it does too. Punctuation
+      // after it does not.
       function firstUrl(text) {
-        var match = String(text || '').match(/\bhttps?:\/\/[^\s<>()\[\]{}"']+/i);
+        var match = String(text || '').match(/\bhttps?:\/\/[^\s<>"]+/i);
         if (!match) {
           return '';
         }
-        return match[0].replace(/[\.,;:!?]+$/g, '');
+        var url = match[0];
+        var pairs = { '(': ')', '[': ']', '{': '}' };
+        var open = [];
+        var end = 0;
+        for (; end < url.length; end += 1) {
+          var character = url.charAt(end);
+          if (pairs[character]) {
+            open.push([end, pairs[character]]);
+          } else if (character === ')' || character === ']' || character === '}') {
+            if (!open.length || open[open.length - 1][1] !== character) {
+              break;
+            }
+            open.pop();
+          }
+        }
+        return url.slice(0, open.length ? open[0][0] : end).replace(/[.,;:!?']+$/, '');
       }
 
       function setLinkPreviewFields(previewData, enabled) {
@@ -886,6 +937,16 @@
           if (!activeSubmit || !activeSubmit.getAttribute) {
             activeSubmit = submit;
           }
+          // Enter in a field presses the main button.
+          if (activeSubmit && activeSubmit.hasAttribute('data-stream-enter-submit') && submit) {
+            activeSubmit = submit;
+          }
+          var tooLarge = filesTooLarge(selectedFiles, uploadLimit);
+          if (tooLarge) {
+            event.preventDefault();
+            composerNotice(form, tooLarge);
+            return;
+          }
           var requestedAction = activeSubmit ? (activeSubmit.getAttribute('data-stream-action') || '') : '';
           if (activeSubmit && activeSubmit.hasAttribute('data-stream-primary-submit') && isScheduling) {
             requestedAction = 'schedule';
@@ -958,15 +1019,15 @@
     return path && name ? 'bonumark-autosave:' + path + ':' + name : '';
   }
 
-  // Keeps the text in this browser, with the version of the post it edits.
-  // Says whether it could.
-  function keepQuickEditCopy(form, textarea, hashInput) {
+  // Keeps the text in this browser, with the version of the post it edits,
+  // and whether the post has changed since (changed). Says whether it could.
+  function keepQuickEditCopy(form, textarea, hashInput, changed) {
     var key = quickEditCopyKey(form);
     try {
       if (!key) {
         return false;
       }
-      window.localStorage.setItem(key, JSON.stringify({ body: textarea.value, contentHash: hashInput ? hashInput.value : '', savedAt: new Date().toISOString() }));
+      window.localStorage.setItem(key, JSON.stringify({ body: textarea.value, contentHash: hashInput ? hashInput.value : '', changed: changed === true, savedAt: new Date().toISOString() }));
       return true;
     } catch (error) {
       return false;
@@ -995,7 +1056,7 @@
     if (!saved || typeof saved.body !== 'string') {
       return null;
     }
-    return { body: saved.body, contentHash: typeof saved.contentHash === 'string' ? saved.contentHash : '' };
+    return { body: saved.body, contentHash: typeof saved.contentHash === 'string' ? saved.contentHash : '', changed: saved.changed === true };
   }
 
   // Asks for the Admin page of the post being edited (admin/quick-edit.php,
@@ -1071,9 +1132,11 @@
       var currentBody = textarea ? textarea.value : '';
       var currentHash = hashInput ? hashInput.value : '';
       // Whether this browser keeps the text: from the save that found the
-      // browser signed out, or the page that put a kept text back, until it
-      // is saved or cancelled.
+      // browser signed out or the post changed, or the page that put a kept
+      // text back, until it is saved or cancelled.
       var keepingCopy = false;
+      // Whether a save found that the post has changed since this page opened.
+      var postChanged = false;
 
       if (!card || !content || !openButton || !textarea) {
         return;
@@ -1135,6 +1198,15 @@
       openButton.addEventListener('click', function (event) {
         event.preventDefault();
         event.stopPropagation();
+        // The box is open already: what is typed in it stays.
+        if (!form.hidden) {
+          var menu = openButton.closest('details');
+          if (menu) {
+            menu.open = false;
+          }
+          textarea.focus();
+          return;
+        }
         openEditor();
       });
 
@@ -1149,7 +1221,7 @@
       textarea.addEventListener('input', function () {
         sizeTextarea();
         if (keepingCopy) {
-          keepQuickEditCopy(form, textarea, hashInput);
+          keepQuickEditCopy(form, textarea, hashInput, postChanged);
         }
       });
       textarea.addEventListener('keydown', function (event) {
@@ -1163,6 +1235,8 @@
       // The text this browser kept while it was signed out goes back into
       // the box, open, with the version of the post it edits: a save is
       // refused, as any Quick edit's is, when the post has changed since.
+      // One kept because the post had changed goes back over the post as
+      // this page shows it, as the owner was told.
       var copyKey = quickEditCopyKey(form);
       var kept = copyKey && !restoredQuickEdits[copyKey] && !insideUserContent(form) ? quickEditCopy(form) : null;
       if (kept && kept.body === currentBody) {
@@ -1170,11 +1244,14 @@
       } else if (kept) {
         restoredQuickEdits[copyKey] = true;
         openEditor(kept.body, false);
-        if (hashInput && kept.contentHash !== '') {
+        if (hashInput && kept.contentHash !== '' && !kept.changed) {
           hashInput.value = kept.contentHash;
         }
         keepingCopy = true;
-        setStatus('Restored the edit you were writing when you were signed out. It has not been saved.', false);
+        postChanged = kept.changed;
+        setStatus(kept.changed
+          ? 'Your edit is back. It has not been saved. The post changed while you wrote it: Cancel shows the post as it is now, and Save puts your edit over it.'
+          : 'Restored the edit you were writing when you were signed out. It has not been saved.', false);
       }
 
       form.addEventListener('submit', function (event) {
@@ -1216,6 +1293,11 @@
         }).then(function (answer) {
           var response = answer.response;
           var json = answer.json || { ok: false, message: 'Quick edit returned an invalid response.' };
+          if (response.status === 409) {
+            postChanged = true;
+            keepingCopy = keepQuickEditCopy(form, textarea, hashInput, true);
+            throw new Error('This post changed after the page loaded, so your edit was not saved. It is still here' + (keepingCopy ? ', and this browser keeps it. Reload the page: it shows the post as it is now, with your edit in the box.' : '. Copy it before you reload the page.'));
+          }
           if (!response.ok || json.ok !== true) {
             var error = new Error(json.message ? json.message : 'Quick edit could not be saved.');
             error.status = response.status;

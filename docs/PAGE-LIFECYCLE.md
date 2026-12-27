@@ -23,7 +23,8 @@ The Page editor, and its preview, build the Page to store with `bms_page_prepare
 - What earlier versions made counts too: a Meta Description with the backslashes v0.8.5 and earlier stored before each quote, whenever the Page is dated, since Trash and Restore as Draft date it anew; a Slug with the number it got when others had the ones before it, up to `-999`; one with the mark Restore as Draft adds, `-revision-<date>-<time>`, once or more, which is read as without it, so `about-2-revision-…` is the site's and `budget-2027-revision-…` the owner's; and one the editor made of a title with an `&`.
 - The Slug follows only while the Page was never public (`bms_post_was_public()`): it isn't out, it keeps no time it was published at, and no published revision is its own, or that of a Page that is gone and had its address. When that can't be read, the address stays.
 - The form sends what the site had made as it opened (`page_as_made`), so a tab left open doesn't turn the site's words into the owner's. In the editor, Slug and the address follow the title as it is typed, until the owner types in Slug. A menu link to a Page whose address changes is named after the save.
-- The editor's autosave copies are kept under the Page's id, so they stay with a draft whose address changes.
+- The editor's autosave copies are kept under the Page's id, so they stay with a draft whose address changes. They hold its title and, where the owner typed it, its Slug.
+- A save over a version newer than the one the editor was opened on is refused, and a refused save comes back with what was typed (see [Architecture](ARCHITECTURE.md)).
 - New Page, an import and Publish in the Pages list store the values they are given. Restore Over Current does too, but for the Slug: see [Keeping revisions](#keeping-revisions).
 
 ## Restoring a Page from Trash

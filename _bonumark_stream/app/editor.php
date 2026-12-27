@@ -19,13 +19,187 @@ function bms_editor_autosave_key(int $postId): string
     return 'bonumark-autosave:' . bms_editor_request_path_for_autosave() . ':post:' . $postId;
 }
 
-function bms_editor_autosave_saved_at(?string $path = null): string
+/**
+ * When the text of $page, a Stream Post or a Page as it is stored, was last
+ * saved, in UTC: the editor offers a kept copy only when it is newer. That
+ * is when the newest revision with another text was kept, or when the post
+ * was made. Its updated_at does not say it: publishing, a schedule that ran
+ * and a pin move that one, and none of them makes a copy older.
+ */
+function bms_editor_autosave_saved_at(array $page): string
 {
-    if (!$path || !is_file($path)) {
-        return '';
+    $saved = (string)($page['created_at'] ?? '');
+    try {
+        $statement = bms_db()->prepare('SELECT MAX(created_at) FROM ' . bms_table('revisions') . " WHERE post_id = ? AND CAST(TRIM(BOTH '\n' FROM content_body) AS BINARY) <> CAST(? AS BINARY)");
+        $statement->execute([(int)($page['post_id'] ?? 0), trim((string)($page['body'] ?? ''), "\n")]);
+        $saved = max($saved, (string)$statement->fetchColumn());
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_editor_autosave_saved_at', $e, true);
     }
-    $timestamp = filemtime($path);
-    return $timestamp ? date('c', $timestamp) : '';
+    return $saved !== '' ? str_replace(' ', 'T', $saved) . 'Z' : '';
+}
+
+/** The hash of $page, as it is stored, that its editor's form sends back: its content and its status, as Quick edit's. */
+function bms_editor_content_hash(array $page): string
+{
+    return hash('sha256', (string)($page['raw'] ?? bms_database_content_raw($page)));
+}
+
+/**
+ * Whether the form being sent was opened on $page, a Stream Post or a Page
+ * as it is stored now, or doesn't say, as one opened before an upgrade. One
+ * whose own save was the last to change it counts too: a second press of the
+ * same button, or one after an answer that never came. Where that save moved
+ * the post out of the status the form was opened in, as Post Now does, only
+ * the same press again does.
+ */
+function bms_editor_form_is_current(array $page): bool
+{
+    $opened = strtolower(trim(bms_request_text($_POST, 'content_hash')));
+    $stored = bms_editor_content_hash($page);
+    if ($opened === '' || hash_equals($stored, $opened)) {
+        return true;
+    }
+    $saves = $_SESSION['bms_editor_saves'] ?? null;
+    $own = is_array($saves) ? $saves[bms_request_text($_POST, 'editor_key')] ?? '' : '';
+    if (!is_string($own) || !hash_equals($stored, $own)) {
+        return false;
+    }
+    $asked = ['publish' => 'published', 'schedule' => 'scheduled', 'draft' => 'draft'][bms_request_text($_POST, 'stream_submit_action')] ?? '';
+    return in_array((string)($page['status'] ?? ''), [$asked, bms_request_text($_POST, 'type')], true);
+}
+
+/**
+ * The form being sent is saved, as the post with the id $postId, or a new
+ * Page without one. What a refused save kept of it is forgotten, and so that
+ * the same form sent again is known, the session keeps the version it made,
+ * unless another save has changed the text by now.
+ */
+function bms_editor_note_saved(int $postId = 0): void
+{
+    bms_editor_forget_refused();
+    $key = bms_request_text($_POST, 'editor_key');
+    $stored = $postId > 0 && preg_match('/^[0-9a-f]{16}$/', $key) === 1
+        ? bms_find_database_content_by_id($postId, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published'])
+        : null;
+    $text = static fn(string $body): string => trim(str_replace(["\r\n", "\r"], "\n", $body));
+    $sent = $text(bms_request_text($_POST, 'body_markdown'));
+    // An emptied draft is stored with a line to start from.
+    if ($stored !== null && ($sent === '' || $text((string)$stored['body']) === $sent)) {
+        $saves = is_array($_SESSION['bms_editor_saves'] ?? null) ? $_SESSION['bms_editor_saves'] : [];
+        unset($saves[$key]);
+        $_SESSION['bms_editor_saves'] = array_slice($saves + [$key => bms_editor_content_hash($stored)], -20, null, true);
+    }
+}
+
+/**
+ * Answer a save the editor's form asked for and that was refused: with the
+ * editor again, holding everything that was typed. The form is kept in the
+ * session, up to 8 MB of the newest ones, and the editor's address names it:
+ * a reload shows it again and sends nothing. The save that goes through
+ * forgets it (bms_editor_note_saved()).
+ *
+ * $stored is the post as it is stored now, or null for a new Page. With
+ * $changed, it changed since the form was opened: the form then goes on from
+ * it, so that a second save goes over it.
+ */
+function bms_editor_refuse(string $url, ?array $stored, string $message, string $type = 'error', bool $changed = false): never
+{
+    $sent = [];
+    foreach ($_POST as $name => $value) {
+        if (is_string($name) && !in_array($name, ['csrf_token', 'confirm_slug_change', 'editor_key'], true) && (is_string($value) || is_array($value))) {
+            $sent[$name] = is_array($value) ? array_filter($value, 'is_string') : $value;
+        }
+    }
+    $isStream = $stored !== null && (string)($stored['post_type'] ?? 'stream') === 'stream';
+    if ($isStream && isset($sent['location_control_present'])) {
+        $sent['place'] = bms_place_request_fields($stored);
+    }
+    if ($changed) {
+        $sent['content_hash'] = bms_editor_content_hash($stored);
+    }
+    bms_editor_forget_refused();
+    $kept = is_array($_SESSION['bms_refused_editors'] ?? null) ? $_SESSION['bms_refused_editors'] : [];
+    $key = bin2hex(random_bytes(8));
+    $kept[$key] = ['user_id' => bms_current_user_id(), 'post_id' => (int)($stored['post_id'] ?? 0), 'changed' => $changed, 'sent' => $sent];
+    while (count($kept) > 1 && strlen(serialize($kept)) > 8 * 1024 * 1024) {
+        array_shift($kept);
+    }
+    $_SESSION['bms_refused_editors'] = $kept;
+    if ($message !== '') {
+        bms_flash($message, $type);
+    }
+    bms_redirect($url . (str_contains($url, '?') ? '&' : '?') . 'typed=' . $key);
+}
+
+/** Forget the refused form the editor's address names, once what it holds is saved. */
+function bms_editor_forget_refused(): void
+{
+    unset($_SESSION['bms_refused_editors'][bms_request_text($_GET, 'typed')]);
+}
+
+/**
+ * $page with what the refused form that the editor's address names held for
+ * it, in 'typed', by the name of each field; or $page as it is.
+ */
+function bms_editor_with_refused(array $page): array
+{
+    $kept = $_SESSION['bms_refused_editors'][bms_request_text($_GET, 'typed')] ?? null;
+    if (!is_array($kept) || ($kept['user_id'] ?? null) !== bms_current_user_id() || (int)($kept['post_id'] ?? 0) !== (int)($page['post_id'] ?? 0)) {
+        return $page;
+    }
+    $page['typed'] = (array)($kept['sent'] ?? []);
+    $page['typed_over_change'] = !empty($kept['changed']);
+    return $page;
+}
+
+/** What the refused form held in the field $name, or $stored where there is none. */
+function bms_editor_typed(array $page, string $name, string $stored): string
+{
+    $typed = $page['typed'][$name] ?? null;
+    return is_string($typed) ? $typed : $stored;
+}
+
+/** The form fields that say which version of $page the editor was opened on. */
+function bms_editor_version_inputs(array $page): string
+{
+    $input = static fn(string $name, string $value): string => '<input type="hidden" name="' . $name . '" value="' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '">' . "\n";
+    return $input('editor_key', bin2hex(random_bytes(8)))
+        . $input('content_hash', bms_editor_typed($page, 'content_hash', bms_editor_content_hash($page)))
+        . $input('autosave_saved_at', bms_editor_autosave_saved_at($page));
+}
+
+/**
+ * What the owner reads above the editor when the post or Page changed
+ * elsewhere since it was opened: that nothing was saved, where the stored
+ * version is, and what a second save does.
+ */
+function bms_editor_changed_notice(array $page, string $saveLabel): void
+{
+    if (empty($page['typed_over_change'])) {
+        return;
+    }
+    $noun = (string)($page['post_type'] ?? 'stream') === 'page' ? 'Page' : 'post';
+    $status = (string)($page['status'] ?? 'draft');
+    $opened = bms_editor_typed($page, 'type', $status);
+    $what = 'This ' . $noun . ' changed elsewhere since you opened the editor.';
+    if ($opened !== $status) {
+        $what = $status === 'published'
+            ? 'This ' . $noun . ' was published since you opened the editor' . ($opened === 'scheduled' ? ', as it was scheduled' : '') . '.'
+            : 'This ' . $noun . ' is ' . ($status === 'scheduled' ? 'scheduled' : 'a draft') . ' now. It was ' . ($opened === 'draft' ? 'a draft' : $opened) . ' when you opened the editor.';
+    }
+    ?>
+    <div class="notice-stack">
+      <div class="flash notice warning" role="alert" data-editor-changed>
+        <span class="notice-icon" aria-hidden="true">!</span>
+        <div class="notice-copy">
+          <strong><?= htmlspecialchars($what, ENT_QUOTES, 'UTF-8') ?></strong>
+          <p>Nothing was saved. What you typed is still here. <a href="<?= htmlspecialchars(bms_admin_url('preview.php?id=' . (int)$page['post_id'] . '&frame=1'), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">See the stored version</a>.</p>
+          <p>Press <?= htmlspecialchars($saveLabel, ENT_QUOTES, 'UTF-8') ?> to save yours over it<?= $status === 'published' ? '. It goes live at once' : '' ?>. The other version stays in Revisions.</p>
+        </div>
+      </div>
+    </div>
+    <?php
 }
 
 function bms_editor_media_payload(array $media): array
@@ -182,6 +356,10 @@ function bms_editor_media_picker_markup(): void
 
 function bms_stream_field_value(array $page, string $key, string $default = ''): string
 {
+    $typed = $page['typed'][in_array($key, ['featured_media'], true) ? $key : 'stream_' . preg_replace('/^stream_/', '', $key)] ?? null;
+    if (is_string($typed)) {
+        return $typed;
+    }
     $value = $page[$key] ?? ($page['front_matter'][$key] ?? $default);
     if (is_array($value)) {
         $value = implode(', ', $value);
@@ -204,7 +382,7 @@ function bms_stream_title_fields(array $page): void
 
 function bms_stream_url_fields(array $page, string $section = 'drafts'): void
 {
-    $slug = bms_stream_field_value($page, 'slug', '');
+    $slug = (string)($page['slug'] ?? '');
     $cleanSlug = $slug !== '' ? bms_slugify($slug) : 'generated-on-save';
     $displaySlug = $cleanSlug !== '' ? $cleanSlug : 'generated-on-save';
     $relativeBase = rtrim(bms_url_path('stream'), '/') . '/';
@@ -239,7 +417,7 @@ function bms_stream_url_fields(array $page, string $section = 'drafts'): void
       <p class="field-help permalink-status-help" data-permalink-status-help><?= htmlspecialchars($urlHelp, ENT_QUOTES, 'UTF-8') ?></p>
 
       <label for="stream_slug">Slug</label>
-      <input class="editor-slug-input" type="text" id="stream_slug" name="stream_slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated on save" data-original-slug="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" data-is-published="<?= $isPublished ? '1' : '0' ?>"<?= $hiddenPlace !== '' ? ' aria-describedby="stream-slug-hidden-place"' : '' ?>>
+      <input class="editor-slug-input" type="text" id="stream_slug" name="stream_slug" value="<?= htmlspecialchars(bms_stream_field_value($page, 'slug'), ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated on save" data-original-slug="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" data-is-published="<?= $isPublished ? '1' : '0' ?>"<?= $hiddenPlace !== '' ? ' aria-describedby="stream-slug-hidden-place"' : '' ?>>
       <p class="field-help">The slug controls the public Stream Post URL. Leave blank to generate a clean URL from the title, first heading, post text, or attached media.</p>
       <?php if ($hiddenPlace !== ''): ?>
         <div class="slug-change-warning" id="stream-slug-hidden-place">
@@ -332,8 +510,8 @@ function bms_stream_revision_fields(array $page): void
 
 function bms_stream_editor_gallery_items(array $page): array
 {
-    $featured = (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? '');
-    $raw = $page['media_gallery'] ?? $page['front_matter']['media_gallery'] ?? [];
+    $featured = (string)($page['typed']['featured_media'] ?? $page['featured_media'] ?? $page['front_matter']['featured_media'] ?? '');
+    $raw = isset($page['typed']) ? $page['typed']['media_gallery'] ?? [] : $page['media_gallery'] ?? $page['front_matter']['media_gallery'] ?? [];
     $paths = bms_normalize_media_gallery($raw, $featured);
     $items = [];
     foreach ($paths as $path) {
@@ -382,7 +560,7 @@ function bms_stream_link_card_fields(array $page): void
       <h3>Link Card</h3>
       <?php if ($card['title'] !== ''): ?><p class="editor-link-card-title"><?= htmlspecialchars($card['title'], ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
       <p class="editor-link-card-address"><?= htmlspecialchars($card['url'], ENT_QUOTES, 'UTF-8') ?></p>
-      <label class="checkbox-line"><input type="checkbox" name="link_preview_remove" value="1" aria-describedby="link-preview-remove-help"> Remove this link card</label>
+      <label class="checkbox-line"><input type="checkbox" name="link_preview_remove" value="1"<?= bms_editor_typed($page, 'link_preview_remove', '') === '1' ? ' checked' : '' ?> aria-describedby="link-preview-remove-help"> Remove this link card</label>
       <p class="field-help" id="link-preview-remove-help">Saving takes it off the post. It also goes when you take its link out of the text.</p>
     </section>
     <?php
@@ -506,10 +684,11 @@ function bms_editor_screen_controls(string $contentType = 'stream', ?bool $revis
 function bms_stream_schedule_fields(array $page = [], array $options = []): void
 {
     $scheduledAt = (string)($page['scheduled_at'] ?? ($page['front_matter']['scheduled_at'] ?? ''));
-    $inputValue = bms_utc_to_scheduled_input($scheduledAt);
+    $storedInput = bms_utc_to_scheduled_input($scheduledAt);
+    $inputValue = bms_editor_typed($page, 'stream_scheduled_at', $storedInput);
     $timezone = bms_site_timezone_name();
     $isScheduled = !empty($options['is_scheduled']);
-    $open = !empty($options['open']);
+    $open = !empty($options['open']) || $inputValue !== $storedInput || bms_editor_typed($page, 'stream_submit_action', '') === 'schedule';
     $summaryLabel = (string)($options['summary_label'] ?? ($isScheduled ? 'Reschedule' : 'Schedule for later'));
     $submitLabel = (string)($options['submit_label'] ?? ($isScheduled ? 'Reschedule' : 'Schedule'));
     $scheduledLabel = '';
@@ -691,6 +870,7 @@ function bms_editor_mobile_action_bar(string $section, string $buttonLabel, arra
 function bms_dual_editor(string $bodyMarkdown, array $page = []): void
 {
     $defaultMode = bms_default_editor_mode();
+    $bodyMarkdown = bms_editor_typed($page, 'body_markdown', $bodyMarkdown);
     $initialHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html($bodyMarkdown, false));
     ?>
     <div class="dual-editor" data-bonumark-editor data-autosave-enabled="<?= bms_autosave_enabled() ? '1' : '0' ?>" data-autosave-url="<?= htmlspecialchars(bms_admin_url('autosave.php'), ENT_QUOTES, 'UTF-8') ?>" data-default-mode="<?= htmlspecialchars($defaultMode, ENT_QUOTES, 'UTF-8') ?>">
@@ -823,6 +1003,9 @@ function bms_editor_script_tag(): void
 
 function bms_page_field_value(array $page, string $key, string $default = ''): string
 {
+    if (is_string($page['typed']['page_' . $key] ?? null)) {
+        return $page['typed']['page_' . $key];
+    }
     $value = $page[$key] ?? ($page['front_matter'][$key] ?? $default);
     if (is_array($value)) {
         return implode(', ', array_map('strval', $value));
@@ -843,7 +1026,7 @@ function bms_page_title_fields(array $page): void
 
 function bms_page_url_fields(array $page, string $section = 'pages/drafts'): void
 {
-    $slug = bms_page_field_value($page, 'slug', '');
+    $slug = (string)($page['slug'] ?? '');
     $published = $section === 'pages/published';
     $hasSavedSlug = $slug !== '' && !bms_page_slug_needs_generation($slug);
     $previewSlug = $hasSavedSlug ? $slug : 'generated-on-save';
@@ -860,7 +1043,7 @@ function bms_page_url_fields(array $page, string $section = 'pages/drafts'): voi
         <code data-page-permalink-preview data-page-permalink-base="<?= htmlspecialchars($relativeBase, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($relativeUrl, ENT_QUOTES, 'UTF-8') ?></code>
       </div>
       <label for="page_slug">Slug</label>
-      <input type="text" id="page_slug" name="page_slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" maxlength="190" placeholder="about" data-page-slug-input data-original-slug="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" data-is-published="<?= $published ? '1' : '0' ?>">
+      <input type="text" id="page_slug" name="page_slug" value="<?= htmlspecialchars(bms_page_field_value($page, 'slug'), ENT_QUOTES, 'UTF-8') ?>" maxlength="190" placeholder="about" data-page-slug-input data-original-slug="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" data-is-published="<?= $published ? '1' : '0' ?>">
       <p class="field-help">Leave blank to generate the slug from the page title.<?= $hasSavedSlug && bms_page_slug_follows_title($page) ? ' This one follows the title until the Page is published. Type your own to keep it.' : '' ?></p>
       <label for="page_final_url"><?= htmlspecialchars($urlLabel, ENT_QUOTES, 'UTF-8') ?></label>
       <div class="permalink-copy-row">
@@ -909,6 +1092,9 @@ function bms_stream_location_fields(array $page = []): void
 {
     echo '<section class="side-card editor-secondary-card editor-location-card" data-editor-card="location" data-editor-default-collapsed="1" aria-label="Location">';
     echo '<h3>Location</h3>';
+    if (isset($page['typed']['place'])) {
+        $page = $page['typed']['place'] + array_fill_keys(['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'], '') + $page;
+    }
     echo bms_place_picker_markup($page, 'editor');
     echo '</section>';
 }

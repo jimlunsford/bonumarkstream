@@ -1,4 +1,14 @@
 <?php
+/** Quotes nest this many levels. A ">" past them is text. */
+const BMS_MARKDOWN_QUOTE_LEVELS = 32;
+
+/**
+ * The empty cells the tables of one text can be given, where their rows are
+ * shorter than their first. A table that would bring it past them is shown
+ * as its text: a few thousand characters could make millions of cells.
+ */
+const BMS_MARKDOWN_ADDED_CELLS = 5000;
+
 function bms_markdown_normalize_public_spacing(string $text, string $space = ' '): string
 {
     return str_replace(["\xC2\xA0", '&nbsp;', '&#160;', '&#xA0;', '&#xa0;'], $space, $text);
@@ -40,11 +50,12 @@ function bms_markdown_outside_code(string $text, array $code, callable $pass): s
  * and of the text between the backticks of each code span, split at line
  * breaks, in order. The blocks are read from the lines with each
  * non-breaking space a space, as the renderer reads them, and without the
- * level-1 heading $stripFirstH1 leaves out.
+ * level-1 heading $stripFirstH1 leaves out. $level is how many quotes the
+ * text is in, and $cells the empty cells given to the tables before it.
  *
  * @return list<array{0: int, 1: int}>
  */
-function bms_markdown_code_ranges(string $markdown, bool $stripFirstH1 = false): array
+function bms_markdown_code_ranges(string $markdown, bool $stripFirstH1 = false, int $level = 0, int $cells = 0): array
 {
     if (!str_contains($markdown, '`')) {
         return [];
@@ -64,7 +75,7 @@ function bms_markdown_code_ranges(string $markdown, bool $stripFirstH1 = false):
         $first = substr_count($m[0], "\n");
     }
     $ranges = [];
-    foreach (bms_markdown_code_line_ranges(array_slice($read, $first)) as [$line, $from, $to]) {
+    foreach (bms_markdown_code_line_ranges(array_slice($read, $first), $level, $cells) as [$line, $from, $to]) {
         $line += $first;
         $start = $starts[$line] + ($maps[$line] === null ? $from : $maps[$line][$from]);
         $end = $starts[$line] + ($maps[$line] === null ? $to : $maps[$line][$to]);
@@ -107,12 +118,13 @@ function bms_markdown_spacing_map(string $line): array
  * step: [line, start, end] for each line inside a code fence and for each
  * line's part of the text of a code span. A heading, a list item, and a
  * table cell are one piece of inline text each, and a paragraph is one
- * over its lines; a quote is read again without its > markers.
+ * over its lines; a quote is read again without its > markers. $level and
+ * $cells are as for bms_markdown_code_ranges(); $cells counts on.
  *
  * @param list<string> $lines
  * @return list<array{0: int, 1: int, 2: int}>
  */
-function bms_markdown_code_line_ranges(array $lines): array
+function bms_markdown_code_line_ranges(array $lines, int $level, int &$cells): array
 {
     $ranges = [];
     $count = count($lines);
@@ -142,12 +154,14 @@ function bms_markdown_code_line_ranges(array $lines): array
             continue;
         }
         if (bms_is_table_start($lines, $i)) {
-            $rows = [$i];
-            $i += 2;
-            while ($i < $count && trim($lines[$i]) !== '' && str_contains($lines[$i], '|')) {
-                $rows[] = $i;
-                $i++;
+            $end = bms_table_end($lines, $i);
+            $rows = [$i, ...($end > $i + 2 ? range($i + 2, $end - 1) : [])];
+            if (!bms_table_fits($lines, $i, $end, $cells)) {
+                array_push($ranges, ...bms_markdown_span_ranges(array_slice($lines, $i, $end - $i, true)));
+                $i = $end;
+                continue;
             }
+            $i = $end;
             // Each cell is read apart, so a code span never runs past a |.
             foreach ($rows as $row) {
                 $from = 0;
@@ -160,7 +174,7 @@ function bms_markdown_code_line_ranges(array $lines): array
             }
             continue;
         }
-        if (preg_match('/^>\s?(.*)$/', $line) === 1) {
+        if ($level < BMS_MARKDOWN_QUOTE_LEVELS && preg_match('/^>\s?(.*)$/', $line) === 1) {
             $first = $i;
             $inner = [];
             $offsets = [];
@@ -169,7 +183,7 @@ function bms_markdown_code_line_ranges(array $lines): array
                 $offsets[] = $m[1][1];
                 $i++;
             }
-            foreach (bms_markdown_code_line_ranges($inner) as [$index, $start, $end]) {
+            foreach (bms_markdown_code_line_ranges($inner, $level + 1, $cells) as [$index, $start, $end]) {
                 $ranges[] = [$first + $index, $offsets[$index] + $start, $offsets[$index] + $end];
             }
             continue;
@@ -191,7 +205,7 @@ function bms_markdown_code_line_ranges(array $lines): array
                 $i++;
                 break;
             }
-            if (preg_match('/^(#{1,6})\s+/', $next) || preg_match('/^```/', trim($next)) || preg_match('/^>\s?/', $next) || preg_match('/^\s*[-*+]\s+/', $next) || preg_match('/^\s*\d+\.\s+/', $next) || bms_is_table_start($lines, $i)) {
+            if (preg_match('/^(#{1,6})\s+/', $next) || preg_match('/^```/', trim($next)) || ($level < BMS_MARKDOWN_QUOTE_LEVELS && preg_match('/^>\s?/', $next)) || preg_match('/^\s*[-*+]\s+/', $next) || preg_match('/^\s*\d+\.\s+/', $next) || bms_is_table_start($lines, $i)) {
                 break;
             }
             $paragraph[$i] = $lines[$i];
@@ -252,13 +266,15 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
  * $headings holds the headings of the whole text, quotes included
  * (bms_markdown_heading()). The outermost call starts it, passes it to the
  * quotes inside, and writes out the headings it held back once it has them
- * all (bms_markdown_heading_ids_out()).
+ * all (bms_markdown_heading_ids_out()). It counts for the whole text in the
+ * same way the empty cells given to its tables, in 'cells'. $level is how
+ * many quotes the text is in.
  */
-function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted, ?string $written = null, ?array &$headings = null): string
+function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted, ?string $written = null, ?array &$headings = null, int $level = 0): string
 {
     $outermost = $headings === null;
     if ($outermost) {
-        $headings = ['ids' => [], 'held' => [], 'nonce' => ''];
+        $headings = ['ids' => [], 'held' => [], 'nonce' => '', 'cells' => 0];
     }
     $markdown = str_replace(["\r\n", "\r"], "\n", $markdown);
     // Every rule reads a non-breaking space as a space but a line break,
@@ -268,7 +284,7 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
     // same lines. Code is left as typed (Work 66D): both passes skip the
     // lines of fenced code and the text of code spans, which are at the
     // same places in both.
-    $code = bms_markdown_code_ranges($markdown, $stripFirstH1);
+    $code = bms_markdown_code_ranges($markdown, $stripFirstH1, $level, $headings['cells']);
     $written = explode("\n", bms_markdown_outside_code($written ?? $markdown, $code, static fn(string $text): string => bms_markdown_normalize_imported_html_images(bms_markdown_normalize_public_spacing($text, "\t"))));
     $markdown = bms_markdown_outside_code($markdown, $code, static fn(string $text): string => bms_markdown_normalize_imported_html_images(bms_markdown_normalize_public_spacing($text)));
 
@@ -323,13 +339,17 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
         }
 
         if (bms_is_table_start($lines, $i)) {
-            [$tableHtml, $next] = bms_parse_table($lines, $i);
-            $html[] = $tableHtml;
-            $i = $next;
+            $end = bms_table_end($lines, $i);
+            if (bms_table_fits($lines, $i, $end, $headings['cells'])) {
+                $html[] = bms_parse_table($lines, $i)[0];
+            } else {
+                $html[] = '<p>' . bms_inline_markdown(bms_markdown_paragraph_text(array_slice($lines, $i, $end - $i), array_slice($written, $i, $end - $i))) . '</p>';
+            }
+            $i = $end;
             continue;
         }
 
-        if (preg_match('/^>\s?(.*)$/', $line)) {
+        if ($level < BMS_MARKDOWN_QUOTE_LEVELS && preg_match('/^>\s?(.*)$/', $line)) {
             $quote = [];
             $quoteWritten = [];
             while ($i < $count && preg_match('/^>\s?(.*)$/', $lines[$i], $m)) {
@@ -337,7 +357,7 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
                 $quoteWritten[] = preg_replace('/^>\s?/', '', $written[$i], 1) ?? '';
                 $i++;
             }
-            $html[] = '<blockquote>' . bms_markdown_render(implode("\n", $quote), false, true, implode("\n", $quoteWritten), $headings) . '</blockquote>';
+            $html[] = '<blockquote>' . bms_markdown_render(implode("\n", $quote), false, true, implode("\n", $quoteWritten), $headings, $level + 1) . '</blockquote>';
             continue;
         }
 
@@ -356,7 +376,7 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
                 $i++;
                 break;
             }
-            if (preg_match('/^(#{1,6})\s+/', $next) || preg_match('/^```/', trim($next)) || preg_match('/^>\s?/', $next) || preg_match('/^\s*[-*+]\s+/', $next) || preg_match('/^\s*\d+\.\s+/', $next) || bms_is_table_start($lines, $i)) {
+            if (preg_match('/^(#{1,6})\s+/', $next) || preg_match('/^```/', trim($next)) || ($level < BMS_MARKDOWN_QUOTE_LEVELS && preg_match('/^>\s?/', $next)) || preg_match('/^\s*[-*+]\s+/', $next) || preg_match('/^\s*\d+\.\s+/', $next) || bms_is_table_start($lines, $i)) {
                 break;
             }
             $paragraph[] = $lines[$i];
@@ -1501,6 +1521,37 @@ function bms_is_table_start(array $lines, int $i): bool
     return str_contains($lines[$i], '|') && preg_match('/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/', $lines[$i + 1]);
 }
 
+/** The line after the last row of the table that starts at line $i. */
+function bms_table_end(array $lines, int $i): int
+{
+    $count = count($lines);
+    $i += 2;
+    while ($i < $count && trim($lines[$i]) !== '' && str_contains($lines[$i], '|')) {
+        $i++;
+    }
+    return $i;
+}
+
+/**
+ * Whether the table on the lines from $start to $end is shown as one: with
+ * the empty cells its short rows are given, the text has no more of them
+ * than BMS_MARKDOWN_ADDED_CELLS. $cells counts those of the text so far, and
+ * the table's when it is.
+ */
+function bms_table_fits(array $lines, int $start, int $end, int &$cells): bool
+{
+    $columns = count(bms_split_table_row($lines[$start]));
+    $added = 0;
+    for ($i = $start + 2; $i < $end; $i++) {
+        $added += max(0, $columns - count(bms_split_table_row($lines[$i])));
+    }
+    if ($cells + $added > BMS_MARKDOWN_ADDED_CELLS) {
+        return false;
+    }
+    $cells += $added;
+    return true;
+}
+
 function bms_parse_table(array $lines, int $i): array
 {
     $headers = bms_split_table_row($lines[$i]);
@@ -1520,8 +1571,8 @@ function bms_parse_table(array $lines, int $i): array
     foreach ($rows as $row) {
         $html .= '<tr>';
         foreach ($headers as $index => $_) {
-            $cell = $row[$index] ?? '';
-            $html .= '<td>' . bms_inline_markdown(trim($cell)) . '</td>';
+            $cell = trim($row[$index] ?? '');
+            $html .= '<td>' . ($cell === '' ? '' : bms_inline_markdown($cell)) . '</td>';
         }
         $html .= '</tr>';
     }

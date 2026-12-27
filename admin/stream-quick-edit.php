@@ -46,7 +46,7 @@ try {
     if ($expectedHash !== '' && !hash_equals($currentHash, $expectedHash)) {
         bms_stream_quick_edit_json([
             'ok' => false,
-            'message' => 'This post changed after the page loaded. Reload the stream before saving your edit.',
+            'message' => 'This post changed after the page loaded, so your edit was not saved. Copy it before you reload the page.',
         ], 409);
     }
 
@@ -70,7 +70,7 @@ try {
     // not written.
     $page = bms_change_held_post($page, static function (array $held) use ($body, $expectedHash): array {
         if ($expectedHash !== '' && !hash_equals(hash('sha256', (string)$held['raw']), $expectedHash)) {
-            throw new BmsStreamPostChanged('This post changed after the page loaded. Reload the stream before saving your edit.');
+            throw new BmsStreamPostChanged('This post changed after the page loaded, so your edit was not saved. Copy it before you reload the page.');
         }
         return bms_stream_quick_edit_post($held, $body);
     });
