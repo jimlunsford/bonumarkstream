@@ -80,6 +80,7 @@ function bms_profile_photo_form_rows(array $photos, int $userId): array
             'alt' => (string)($photo['alt'] ?? ''),
             'caption' => (string)($photo['caption'] ?? ''),
             'file' => !empty($photo['file']),
+            'mark' => (string)($photo['mark'] ?? ''),
             'starter' => false,
         ];
     }
@@ -92,6 +93,7 @@ function bms_profile_photo_form_rows(array $photos, int $userId): array
             'alt' => '',
             'caption' => '',
             'file' => false,
+            'mark' => '',
             'starter' => $slot > 0,
         ];
     }
@@ -174,7 +176,7 @@ function bms_profile_photo_rows_from_form(array $form, array $files, int $userId
     $rows = [];
     foreach ($form['photos'] as $slot => $photo) {
         $path = bms_profile_image_stored_path($photo['path'], 'photo', $userId);
-        $row = ['path' => $path, 'remove' => $path !== '' && ($photo['remove'] || in_array($path, $removals, true)), 'file' => [], 'upload' => '', 'alt' => '', 'caption' => ''];
+        $row = ['path' => $path, 'remove' => $path !== '' && ($photo['remove'] || in_array($path, $removals, true)), 'file' => [], 'upload' => '', 'alt' => '', 'caption' => '', 'mark' => $photo['mark']];
         if (!$row['remove']) {
             $row['alt'] = bms_profile_text_with_limit($photo['alt'], 240, 'Profile photo alt text');
             $row['caption'] = bms_profile_text_with_limit($photo['caption'], 500, 'Profile photo caption');
@@ -184,7 +186,7 @@ function bms_profile_photo_rows_from_form(array $form, array $files, int $userId
     }
     foreach ($removals as $path) {
         if ($path !== '' && !in_array($path, array_column($rows, 'path'), true)) {
-            $rows[] = ['path' => $path, 'remove' => true, 'file' => [], 'upload' => '', 'alt' => '', 'caption' => ''];
+            $rows[] = ['path' => $path, 'remove' => true, 'file' => [], 'upload' => '', 'alt' => '', 'caption' => '', 'mark' => ''];
         }
     }
     return $rows;

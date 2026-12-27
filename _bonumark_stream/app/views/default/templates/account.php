@@ -82,6 +82,7 @@ $formatDate = static function ($value): string {
             <form method="post" class="account-form profile-edit-form" enctype="multipart/form-data">
               <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
               <input type="hidden" name="action" value="profile">
+              <input type="hidden" name="profile_mark" value="<?= $h((string)($profileForm['mark'] ?? '')) ?>">
 
               <section class="stream-state-card account-card ledger-panel ledger-account-panel profile-edit-section">
                 <div class="profile-edit-section-heading">
@@ -246,6 +247,7 @@ $formatDate = static function ($value): string {
                       <div class="profile-photo-edit-row <?= (string)($row['url'] ?? '') !== '' ? 'has-preview' : 'no-preview' ?>" data-profile-photo-row data-profile-photo-slot="<?= $slot ?>"<?= !empty($row['starter']) ? ' data-profile-photo-starter="1"' : '' ?>>
                         <input type="hidden" name="profile_photo_order[]" value="<?= $slot ?>" data-profile-photo-order>
                         <input type="hidden" name="profile_photos[<?= $slot ?>][existing_path]" value="<?= $h((string)($row['path'] ?? '')) ?>" data-profile-photo-existing>
+                        <input type="hidden" name="profile_photos[<?= $slot ?>][mark]" value="<?= $h((string)($row['mark'] ?? '')) ?>">
                         <?php if ((string)($row['url'] ?? '') !== ''): ?>
                           <div class="profile-photo-editor-preview">
                             <img src="<?= $h((string)$row['url']) ?>" alt="<?= $h((string)($row['alt'] ?? 'Current Profile photo')) ?>" loading="lazy" decoding="async">

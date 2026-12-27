@@ -12,6 +12,8 @@
  *   photos' text and Featured work added on the page. A picture that came
  *   with it has to be chosen again, and nothing was saved. Each item of the
  *   form's lists is read as text, also where PHP shows its warnings.
+ * - A page opened before a newer save stops once: nothing is written, what
+ *   was typed stays, and the page says what differs. A second press saves.
  * - What pages show. "Joined" is on the site's clock. My stream posts and
  *   its counts leave Pages out, and Featured work goes on suggesting Pages
  *   past 250 newer posts.
@@ -241,6 +243,53 @@ bts_section('A refused save keeps what was typed', static function () use ($site
         $answer = ep_send($site, $alice, $fields);
         bts_check_same([ep_notice($answer['body']), (ep_fields($answer['body']) ?? [])['about_markdown'] ?? ''], ['error: ' . $reason, $fields['about_markdown']], ucfirst($what) . ': the notice, and About');
     }
+});
+
+bts_section('An Edit Profile page left open while the Profile changes', static function () use ($site, $ids, &$alice): void {
+    $stored = static function () use ($site, $ids): array {
+        $user = bts_row($site, 'users', 'id = ?', [$ids['alice']]);
+        $profile = bts_row($site, 'user_profiles', 'user_id = ?', [$ids['alice']], 'user_id');
+        return [$user['profile_visibility'], $profile['about_markdown'], $profile['headline'], implode('|', array_column(json_decode((string)$profile['profile_photos_json'], true), 'caption'))];
+    };
+    $newer = static fn(string $differs): string => 'error: Your Profile was changed elsewhere after this page was opened, so nothing was saved. What you typed is still here. Press Save Profile again to put it over the newer Profile, which differs in: ' . $differs . '.';
+    ep_save($site, $alice, array_replace(ep_open($site, $alice), ['profile_visibility' => 'public', 'about_markdown' => 'Old', 'headline' => 'Old', 'interests' => 'Tea', 'profile_photos[0][caption]' => 'Old']));
+    $phone = bts_login($site, 'alice');
+    $computer = ep_open($site, $alice);
+    bts_check_same(ep_save($site, $phone, array_replace(ep_open($site, $phone), ['profile_visibility' => 'private', 'about_markdown' => 'New'])), '', 'A new About and Private, set on the phone: the notice');
+
+    $sent = array_replace($computer, ['headline' => 'From the computer']);
+    // Refused for another reason first: the page still knows what it was opened with.
+    $answer = ep_send($site, $alice, array_replace($sent, ['interests' => str_repeat('x', 51)]));
+    bts_check_same(ep_notice($answer['body']), 'error: Interest is too long. Keep it under 50 characters.', 'The computer\'s older page with an interest too long: the notice');
+    $answer = ep_send($site, $alice, array_replace(ep_fields($answer['body']) ?? [], ['interests' => 'Tea']));
+    bts_check_same([$answer['status'], ep_notice($answer['body'])], [200, $newer('Headline, About, Profile visibility')], 'Its save of a headline: the answer');
+    bts_check_same($stored(), ['private', 'New', 'Old', 'Old'], 'What is stored');
+    $again = ep_fields($answer['body']) ?? [];
+    bts_check_same([$again['headline'] ?? '', $again['about_markdown'] ?? '', $again['profile_visibility'] ?? ''], ['From the computer', 'Old', 'public'], 'What the page shows');
+    bts_check_same(ep_save($site, $alice, $again), '', 'Save Profile pressed again: the notice');
+    bts_check_same($stored(), ['public', 'Old', 'From the computer', 'Old'], 'What is stored then');
+
+    // The same save sent twice, and one that changes nothing the other did.
+    $twice = array_replace(ep_open($site, $alice), ['headline' => 'Twice']);
+    bts_check_same([ep_save($site, $alice, $twice), ep_save($site, $alice, $twice)], ['', ''], 'One save sent twice: the notices');
+    // Changed once more while the page that was stopped is open.
+    $computer = ep_open($site, $alice);
+    ep_save($site, $phone, array_replace(ep_open($site, $phone), ['headline' => 'Third']));
+    $answer = ep_send($site, $alice, array_replace($computer, ['headline' => 'Fourth']));
+    ep_save($site, $phone, array_replace(ep_open($site, $phone), ['about_markdown' => 'Newer still']));
+    bts_check_same(ep_save($site, $alice, ep_fields($answer['body']) ?? []), $newer('Headline, About'), 'Changed again before the second press: the notice');
+
+    // A photo's text.
+    $computer = ep_open($site, $alice);
+    ep_save($site, $phone, array_replace(ep_open($site, $phone), ['profile_photos[0][caption]' => 'From the phone']));
+    $answer = ep_send($site, $alice, array_replace($computer, ['profile_photos[0][caption]' => 'From the computer']));
+    bts_check_same([ep_notice($answer['body']), $stored()[3]], [$newer('the text of a photo'), 'From the phone'], 'A photo\'s caption changed in both: the notice, and the stored one');
+    bts_check_same([ep_save($site, $alice, ep_fields($answer['body']) ?? []), $stored()[3]], ['', 'From the computer'], 'Pressed again: the notice, and the stored one');
+
+    // A page from before the upgrade carries no marks.
+    $before = array_filter(ep_open($site, $alice), static fn(string $name): bool => $name !== 'profile_mark' && !str_ends_with($name, '[mark]'), ARRAY_FILTER_USE_KEY);
+    ep_save($site, $phone, array_replace(ep_open($site, $phone), ['headline' => 'Phone']));
+    bts_check_same([ep_save($site, $alice, array_replace($before, ['headline' => 'Before the upgrade'])), $stored()[2]], ['', 'Before the upgrade'], 'A form without marks: the notice, and the stored headline');
 });
 
 bts_section('What pages show', static function () use ($site, $pdo, $prefix, $ids, &$owner, &$mallory, &$guest): void {

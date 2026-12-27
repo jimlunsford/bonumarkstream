@@ -207,7 +207,12 @@ function profile_png(int $width, int $height, array $back, array $front, string 
  */
 function profile_editor(string $site, array &$cookies): array
 {
-    $page = bts_request($site, '/account.php?section=profile', $cookies);
+    return profile_editor_of(bts_request($site, '/account.php?section=profile', $cookies));
+}
+
+/** profile_editor() of a page that was answered. */
+function profile_editor_of(array $page): array
+{
     $xpath = profile_xpath($page['body']);
     $form = $xpath->query('//form[' . profile_class('profile-edit-form') . ']')->item(0);
     if (!$form instanceof DOMElement) {
@@ -1634,9 +1639,11 @@ $wait = $meetRoot . '/_bonumark_stream/photos-wait';
  * Save Edit Profile in two browsers, each from a form it opened before
  * either saved. $changes has what each does: 'add' a photo with this text,
  * 'remove' the photo with this text, and 'headline'. The first is about to
- * write its photos when the second is sent, and goes on once the second is
+ * write its Profile when the second is sent, and goes on once the second is
  * answered or waits for it. Returns the two answers' notices, '' for a save
- * that went through.
+ * that went through. A second save that is stopped, since the first changed
+ * more than the photos, is sent again from the page it got (Work 85B): its
+ * notice then follows PROFILE_MEET_NEWER.
  */
 $meet = static function (string $username, array $changes) use ($meetSite, $wait): array {
     $sockets = [];
@@ -1664,6 +1671,7 @@ $meet = static function (string $username, array $changes) use ($meetSite, $wait
         if ($index === 0) {
             touch($wait);
         }
+        $sent[$index] = $files;
         $sockets[$index] = bts_send($meetSite, '/account.php?section=profile', $jars[$index], $fields, $files);
         for ($tries = 0; $index === 0 && $tries < 1000 && !is_file($wait . 'ing'); $tries++) {
             usleep(20000);
@@ -1682,10 +1690,21 @@ $meet = static function (string $username, array $changes) use ($meetSite, $wait
         fwrite(STDOUT, '  The second save ' . ($waits ? 'waits for the first' : 'is answered while the first waits') . "\n");
         unlink($wait . 'ing');
     }
-    return array_map(static function ($socket): string {
+    $notice = static fn(array $answer): string => $answer['status'] === 302 ? '' : ($answer['status'] === 200 ? profile_export_notice($answer['body']) : 'HTTP ' . $answer['status']);
+    $notices = [];
+    foreach ($sockets as $index => $socket) {
         $answer = bts_answer($socket);
-        return $answer['status'] === 302 ? '' : ($answer['status'] === 200 ? profile_export_notice($answer['body']) : 'HTTP ' . $answer['status']);
-    }, $sockets);
+        $notices[$index] = $notice($answer);
+        if (str_starts_with($notices[$index], 'error: Your Profile was changed elsewhere after this page was opened, so nothing was saved.')) {
+            $editor = profile_editor_of($answer);
+            // A picture is chosen again, in the row that holds its text.
+            $uploads = array_filter($sent[$index], static fn(array $file): bool => $file[2] !== '');
+            $row = array_search($changes[$index]['add'] ?? null, $editor['fields'], true);
+            $uploads = $uploads !== [] && $row !== false ? [str_replace(['profile_photos', '[alt]'], ['profile_photo_files', ''], $row) => reset($uploads)] : [];
+            $notices[$index] = PROFILE_MEET_NEWER . $notice(profile_save($meetSite, $jars[$index], $editor, $editor['fields'], $uploads));
+        }
+    }
+    return $notices;
 };
 $accounts = array_column(bts_pdo()->query('SELECT username, id FROM `' . bts_site($meetSite)['prefix'] . 'users`')->fetchAll(PDO::FETCH_ASSOC), 'id', 'username');
 /** The account's photos by their text, its headline, and whether its folder holds their files and no other. */
@@ -1698,6 +1717,7 @@ $now = static function (string $username) use ($meetSite, $meetRoot, $accounts):
     sort($named);
     return ['photos' => array_column($photos, 'alt'), 'headline' => (string)($row['headline'] ?? ''), 'files' => array_map('basename', $files) === $named ? 'its photos\' own' : bts_show($files)];
 };
+const PROFILE_MEET_NEWER = 'Stopped, then sent again: ';
 const PROFILE_MEET_REFUSED = 'error: Your Profile was saved, but not its photos. A photo was added in another browser meanwhile, and a Profile has up to four. Check the photos here, then make your change again.';
 
 bts_section('A photo added in one browser while another saves Edit Profile', static function () use ($meetSite, $meet, $now, $accounts, $replaced): void {
@@ -1705,15 +1725,15 @@ bts_section('A photo added in one browser while another saves Edit Profile', sta
     // An account without a Profile of its own yet.
     foreach (['writer', 'owner'] as $username) {
         bts_check_same(profile_row($meetSite, (int)$accounts[$username]), [], 'The stored Profile of ' . $username . ' before');
-        bts_check_same($meet($username, [['headline' => 'First'], ['add' => 'Harbor', 'headline' => 'Second']]), ['', ''], 'The other save first: the notices');
+        bts_check_same($meet($username, [['headline' => 'First'], ['add' => 'Harbor', 'headline' => 'Second']]), ['', PROFILE_MEET_NEWER], 'The other save first: the notices');
         bts_check_same($now($username), ['photos' => ['Harbor'], 'headline' => 'Second', 'files' => 'its photos\' own'], 'The Profile then');
-        bts_check_same($meet($username, [['add' => 'Lighthouse', 'headline' => 'Third'], ['headline' => 'Fourth']]), ['', ''], 'The photo first: the notices');
+        bts_check_same($meet($username, [['add' => 'Lighthouse', 'headline' => 'Third'], ['headline' => 'Fourth']]), ['', PROFILE_MEET_NEWER], 'The photo first: the notices');
         bts_check_same($now($username), ['photos' => ['Harbor', 'Lighthouse'], 'headline' => 'Fourth', 'files' => 'its photos\' own'], 'The Profile then');
     }
 });
 
 bts_section('A photo removed in one browser while another saves Edit Profile', static function () use ($meet, $now): void {
-    bts_check_same($meet('owner', [['headline' => 'Fifth'], ['remove' => 'Harbor']]), ['', ''], 'The other save first: the notices');
+    bts_check_same($meet('owner', [['headline' => 'Fifth'], ['remove' => 'Harbor']]), ['', PROFILE_MEET_NEWER], 'The other save first: the notices');
     bts_check_same(array_diff_key($now('owner'), ['headline' => '']), ['photos' => ['Lighthouse'], 'files' => 'its photos\' own'], 'The photos then');
     bts_check_same($meet('owner', [['remove' => 'Lighthouse'], ['add' => 'Quay']]), ['', ''], 'The removal first: the notices');
     bts_check_same(array_diff_key($now('owner'), ['headline' => '']), ['photos' => ['Quay'], 'files' => 'its photos\' own'], 'The photos then');
@@ -1723,7 +1743,7 @@ bts_section('Photos added in two browsers', static function () use ($meet, $now)
     bts_check_same($meet('owner', [['add' => 'Tide'], ['add' => 'Buoy']]), ['', ''], 'Three in all: the notices');
     bts_check_same($now('owner')['photos'], ['Quay', 'Buoy', 'Tide'], 'The photos then, a save\'s own before the other browser\'s');
     foreach ([['Mole', 'Pier'], ['Pier', 'Mole']] as [$first, $second]) {
-        bts_check_same($meet('owner', [['add' => $first, 'headline' => 'Of ' . $first], ['add' => $second, 'headline' => 'Of ' . $second]]), ['', PROFILE_MEET_REFUSED . ' The text of the photo it has no room for: “' . $second . '”.'], 'Five in all, ' . $first . ' first: the notices');
+        bts_check_same($meet('owner', [['add' => $first, 'headline' => 'Of ' . $first], ['add' => $second, 'headline' => 'Of ' . $second]]), ['', PROFILE_MEET_NEWER . PROFILE_MEET_REFUSED . ' The text of the photo it has no room for: “' . $second . '”.'], 'Five in all, ' . $first . ' first: the notices');
         bts_check_same($now('owner'), ['photos' => ['Quay', 'Buoy', 'Tide', $first], 'headline' => 'Of ' . $second, 'files' => 'its photos\' own'], 'The Profile then');
         // A photo makes room for the next, also in another browser's save.
         bts_check_same($meet('owner', [['remove' => $first], ['headline' => 'Three again']]), ['', ''], $first . ' removed: the notices');

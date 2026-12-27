@@ -26,15 +26,113 @@ final class BmsProfilePhotosFull extends RuntimeException
 }
 
 /**
+ * A save that wrote nothing, since the Profile changed after its form was
+ * opened. form() is the form to show: what was sent, with the marks of the
+ * Profile as it is now, so that the next save is stored.
+ */
+final class BmsProfileChangedElsewhere extends RuntimeException
+{
+    public function __construct(string $message, private array $form)
+    {
+        parent::__construct($message);
+    }
+
+    public function form(): array
+    {
+        return $this->form;
+    }
+}
+
+/**
+ * What Edit Profile writes of a Profile, by the names its page has for it,
+ * from the columns of the account's own row in $account and from $identity
+ * (bms_profile_identity_for_user()). The pictures are left out: the form
+ * changes only those it names.
+ */
+function bms_profile_form_state(array $account, array $identity): array
+{
+    $text = static fn(mixed $value): string => str_replace(["\r\n", "\r"], "\n", trim((string)$value));
+    $rows = static fn(mixed $list, array $columns): string => (string)json_encode(array_map(
+        static fn(mixed $row): array => array_map(static fn(string $column): string => is_array($row) ? $text($row[$column] ?? '') : '', $columns),
+        is_array($list) ? array_values($list) : []
+    ), JSON_INVALID_UTF8_SUBSTITUTE);
+    return [
+        'Display name' => $text($account['display_name'] ?? ''),
+        'Headline' => $text($identity['headline'] ?? ''),
+        'Location' => $text($identity['location'] ?? ''),
+        'Short bio' => $text($account['bio'] ?? ''),
+        'Website' => $text($account['website'] ?? ''),
+        'About' => $text($identity['about_markdown'] ?? ''),
+        'Featured work' => $rows($identity['featured_items'] ?? [], ['type', 'target', 'title', 'description']),
+        'Now' => $text($identity['now_text'] ?? ''),
+        'Interests' => implode("\n", array_map($text, is_array($identity['interests'] ?? null) ? array_values($identity['interests']) : [])),
+        'Links' => $rows($identity['links'] ?? [], ['label', 'url']),
+        'Profile visibility' => (string)($account['profile_visibility'] ?? 'public') === 'private' ? 'private' : 'public',
+        'Optional details' => implode(' ', array_map(static fn(string $name): string => empty($identity[$name]) ? '0' : '1', ['show_post_count', 'show_comment_count', 'show_member_since'])),
+    ];
+}
+
+/** The mark of the Profile $state is of (bms_profile_form_state()), which a form carries from when it is opened. */
+function bms_profile_form_mark(array $state): string
+{
+    return hash('sha256', (string)json_encode($state, JSON_INVALID_UTF8_SUBSTITUTE));
+}
+
+/** The mark of a stored photo's text, which its row in the form carries. */
+function bms_profile_photo_mark(array $photo): string
+{
+    return substr(hash('sha256', (string)($photo['alt'] ?? '') . "\0" . (string)($photo['caption'] ?? '')), 0, 16);
+}
+
+/**
+ * Throw BmsProfileChangedElsewhere when saving $values, from $form, would
+ * put something back that changed since the form was opened: the Profile,
+ * now $account and $identity, isn't the one the form's mark is of, and
+ * differs from what the form would write, or a photo's text does. A photo
+ * added or removed meanwhile is no such change: both stay
+ * (bms_profile_photos_with_rows()). A form without marks, from a page of an
+ * earlier version, is saved as it is.
+ */
+function bms_profile_form_check_marks(array $form, array $values, array $account, array $identity): void
+{
+    $state = bms_profile_form_state($account, $identity);
+    $mark = bms_profile_form_mark($state);
+    $differs = $form['mark'] !== '' && $form['mark'] !== $mark
+        ? array_keys(array_diff_assoc($state, bms_profile_form_state($values['account'], $values['identity'])))
+        : [];
+    $photos = array_column(bms_profile_safe_photos($identity['profile_photos'], (int)($account['id'] ?? 0)), null, 'path');
+    foreach ($values['photos'] as $row) {
+        $photo = $photos[$row['path']] ?? null;
+        if ($photo !== null && !$row['remove'] && $row['mark'] !== '' && $row['mark'] !== bms_profile_photo_mark($photo) && [$row['alt'], $row['caption']] !== [$photo['alt'], $photo['caption']]) {
+            $differs[] = 'the text of a photo';
+        }
+    }
+    if ($differs !== []) {
+        throw new BmsProfileChangedElsewhere('Your Profile was changed elsewhere after this page was opened, so nothing was saved. What you typed is still here. Press Save Profile again to put it over the newer Profile, which differs in: ' . implode(', ', array_unique($differs)) . '.', bms_profile_form_marked_now($form, $account, $identity));
+    }
+}
+
+/** $form with the marks of the Profile as it is now, $account and $identity. */
+function bms_profile_form_marked_now(array $form, array $account, array $identity): array
+{
+    $form['mark'] = bms_profile_form_mark(bms_profile_form_state($account, $identity));
+    $photos = array_column(bms_profile_safe_photos($identity['profile_photos'], (int)($account['id'] ?? 0)), null, 'path');
+    foreach ($form['photos'] as $slot => $photo) {
+        $form['photos'][$slot]['mark'] = isset($photos[$photo['path']]) ? bms_profile_photo_mark($photos[$photo['path']]) : '';
+    }
+    return $form;
+}
+
+/**
  * What the Edit Profile form sent, as typed: each field and each item of
  * its lists is text, blank when it came in another shape. At most eight
  * links, four rows of Featured work and four photos are read, as many as the
  * form has. 'file' says that a picture came with the form, which a page
- * can't show again.
+ * can't show again, and 'mark' which Profile the form was opened with.
  */
 function bms_profile_form_from_request(array $post, array $files): array
 {
-    $form = [];
+    $form = ['mark' => bms_request_text($post, 'profile_mark')];
     foreach (['display_name', 'bio', 'website', 'headline', 'location', 'about_markdown', 'now_text', 'interests'] as $name) {
         $form[$name] = bms_request_text($post, $name);
     }
@@ -58,6 +156,7 @@ function bms_profile_form_from_request(array $post, array $files): array
             'path' => bms_request_text($row, 'existing_path'),
             'alt' => bms_request_text($row, 'alt'),
             'caption' => bms_request_text($row, 'caption'),
+            'mark' => bms_request_text($row, 'mark'),
             'remove' => !empty($row['remove']),
             'file' => bms_profile_file_was_sent(bms_profile_photo_file_for_slot($files, (int)$slot)),
         ];
@@ -135,7 +234,9 @@ function bms_profile_values_from_form(array $form, array $files, int $userId): a
  * Everything is checked first, and the pictures are processed and stored,
  * before anything is written. Then the account's row is held, as a Profile
  * can have none of its own yet, the stored Profile is read again, and all of
- * it is written in one transaction: a save that is refused changes nothing.
+ * it is written in one transaction: a save that is refused changes nothing,
+ * as one from a page opened before a newer save is, the first time
+ * (BmsProfileChangedElsewhere).
  * The exception is a photo another browser added since the form was opened:
  * it stays, and when the two together are more than four, the rest is saved
  * and no photo changes (BmsProfilePhotosFull). A picture, cover or photo the
@@ -150,8 +251,9 @@ function bms_save_current_user_profile(array $form, array $files): void
         throw new RuntimeException('You must be signed in to edit a profile.');
     }
 
-    bms_profile_identity_to_use($current, 'nothing was changed');
+    $stored = bms_profile_identity_to_use($current, 'nothing was changed');
     $values = bms_profile_values_from_form($form, $files, $userId);
+    bms_profile_form_check_marks($form, $values, $current, $stored);
     $uploads = [];
     foreach (['avatar' => 'remove_avatar', 'cover' => 'remove_cover_image'] as $kind => $remove) {
         $file = $files[bms_profile_image_kind($kind)['field']] ?? null;
@@ -216,6 +318,7 @@ function bms_write_held_profile(array $form, array $values, int $userId, array $
         throw new RuntimeException('You must be signed in to edit a profile.');
     }
     $identity = bms_profile_identity_to_use($user, 'nothing was changed');
+    bms_profile_form_check_marks($form, $values, $user, $identity);
     $pictures = bms_profile_stored_pictures($user, $identity);
 
     $account = $values['account'];
@@ -276,7 +379,7 @@ function bms_profile_form_to_show(array $user, array $identity, ?array $form = n
 {
     $userId = (int)($user['id'] ?? 0);
     if ($form === null) {
-        $form = array_replace($identity, [
+        $form = bms_profile_form_marked_now(array_replace($identity, [
             'display_name' => (string)($user['display_name'] ?? ''),
             'bio' => (string)($user['bio'] ?? ''),
             'website' => (string)($user['website'] ?? ''),
@@ -284,7 +387,7 @@ function bms_profile_form_to_show(array $user, array $identity, ?array $form = n
             'interests' => bms_profile_interests_form_value($identity),
             'photos' => bms_profile_safe_photos($identity['profile_photos'], $userId),
             'photo_removals' => [],
-        ]);
+        ]), $user, $identity);
     } else {
         // A photo marked for removal is no row any more: the form names it
         // again beside the rows.
@@ -321,7 +424,8 @@ function bms_profile_form_with_stored_photos(array $form): array
 {
     $user = bms_current_user();
     $userId = (int)($user['id'] ?? 0);
-    $stored = array_column(bms_profile_safe_photos(bms_profile_identity_for_user($userId, $user)['profile_photos'], $userId), null, 'path');
+    $identity = bms_profile_identity_for_user($userId, $user);
+    $stored = array_column(bms_profile_safe_photos($identity['profile_photos'], $userId), null, 'path');
     $rows = [];
     $new = [];
     foreach ($form['photos'] as $photo) {
@@ -351,7 +455,7 @@ function bms_profile_form_with_stored_photos(array $form): array
             }
         }
     }
-    return [array_replace($form, ['photos' => $rows]), implode(', ', $left)];
+    return [bms_profile_form_marked_now(array_replace($form, ['photos' => $rows]), $user, $identity), implode(', ', $left)];
 }
 
 /**
@@ -379,6 +483,9 @@ function bms_answer_profile_form(): ?array
         if ($e instanceof BmsProfilePhotosFull) {
             [$form, $left] = bms_profile_form_with_stored_photos($form);
             $notice .= $left !== '' ? ' The text of the photo it has no room for: ' . $left . '.' : '';
+        } elseif ($e instanceof BmsProfileChangedElsewhere) {
+            $notice .= bms_profile_form_sent_files($form) ? ' A picture has to be chosen again.' : '';
+            $form = $e->form();
         } elseif (bms_profile_form_sent_files($form)) {
             $notice .= BMS_PROFILE_CHOOSE_AGAIN;
         }
