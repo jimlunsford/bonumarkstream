@@ -296,9 +296,11 @@ bts_section('Frames', static function () use ($site): void {
     bts_check_same([$opened['size'], $opened['took'] < 100], [[1, 192], true], 'A GIF of 1,500 frames: the frames opened and the width it is resized to, and whether that took under 100 MB');
     bts_check_same([$opened['lower'], $opened['after'], $opened['failed']], [true, true, 'stopped'], 'Imagick\'s limits are lower while it works, but for its time, and as they were after it, also when the work fails');
     // Where the server gives Imagick less memory than a picture takes, or has
-    // it keep all but small pictures in files, it goes on there. And when PHP
-    // ends the request meanwhile, here for its memory, the limits are as they
-    // were: read at the very end.
+    // it keep all but small pictures in files, it goes on there. And when the
+    // request ends meanwhile, as it does past its time, the limits are as they
+    // were: read at the very end. Nothing after the call runs then, a finally
+    // block neither. Some builds of PHP end the whole process when memory runs
+    // out, so that isn't how it ends here.
     $photo = bts_temp_file('frames', '-photo.jpg');
     $image = imagecreatetruecolor(3000, 2000);
     imagejpeg($image, $photo, 80);
@@ -321,13 +323,13 @@ bts_section('Frames', static function () use ($site): void {
             register_shutdown_function(static function () use ($limits, $before, $turned, $small, $inside): void {
                 echo json_encode([$turned, $small, $inside, $limits() === $before]);
             });
-            str_repeat('a', 512 * 1048576);
+            exit;
         });
         PHP, bts_site($site)['root'], $photo, $files['many.gif']]);
     if (!is_array(json_decode($run['stdout'], true))) {
         fwrite(STDOUT, '  It ended with status ' . bts_show($run['status']) . ' and said: ' . trim(substr($run['stdout'] . "\n" . $run['stderr'], 0, 2000)) . "\n");
     }
-    bts_check_same(json_decode($run['stdout'], true), [[2000, 3000], 500, true, true], 'With 16 MB of memory for Imagick, a photo of 6 megapixels is turned: its size, the width of a GIF that has to be kept in files, whether the limits differ while Imagick works, and whether they are put back when PHP runs out of memory then');
+    bts_check_same(json_decode($run['stdout'], true), [[2000, 3000], 500, true, true], 'With 16 MB of memory for Imagick, a photo of 6 megapixels is turned: its size, the width of a GIF that has to be kept in files, whether the limits differ while Imagick works, and whether they are put back when the request ends then');
     bts_check_same([$opened['moving'], $opened['large'] ?? null], [1, null], 'A moving WebP is opened at its first frame, and one of 17 megapixels in its frames isn\'t');
 });
 
