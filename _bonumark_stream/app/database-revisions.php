@@ -455,6 +455,100 @@ function bms_restore_revision_as_draft(int $id): array
     return $restored + ['filename' => $filename];
 }
 
+/**
+ * The post $revision belongs to, whatever its address is now, or, for one kept
+ * without its post's id, the post of its type at its address, published first.
+ */
+function bms_revision_compared_post(array $revision): ?array
+{
+    if ((int)($revision['post_id'] ?? 0) > 0) {
+        return bms_revision_current_post($revision);
+    }
+    foreach (['published', 'draft'] as $status) {
+        $post = bms_find_database_content_by_slug_status(bms_slugify((string)$revision['slug']), $status, bms_revision_post_type($revision));
+        if ($post) {
+            return $post;
+        }
+    }
+    return null;
+}
+
+/**
+ * What Restore Over Current of $revision would change in $post beside its
+ * text: its title and description and, for a Stream Post, its photos, link
+ * card and place. Each is [label, as it is now, as the revision has it,
+ * a note or ''], and only those that differ are listed. The note says when
+ * the place's name would be public again.
+ *
+ * @return list<array{0:string,1:string,2:string,3:string}>
+ */
+function bms_revision_other_changes(array $revision, array $post): array
+{
+    require_once __DIR__ . '/places.php';
+    $then = bms_stored_document_fields(bms_revision_page_for_restore($revision));
+    $now = bms_stored_document_fields($post);
+    $text = static fn(array $fields, string $key): string => trim((string)($fields[$key] ?? ''));
+    $changes = [];
+    foreach (['title' => 'Title', 'description' => 'Description'] as $key => $label) {
+        if ($text($then, $key) !== $text($now, $key)) {
+            $changes[] = [$label, $text($now, $key) ?: 'none', $text($then, $key) ?: 'none', ''];
+        }
+    }
+    if (bms_revision_post_type($revision) === 'page') {
+        return $changes;
+    }
+
+    $photos = static fn(array $fields): array => bms_normalize_media_gallery($fields['media_gallery'] ?? [], (string)($fields['featured_media'] ?? ''));
+    if ($photos($then) !== $photos($now)) {
+        $named = static fn(array $list): string => $list === [] ? 'none' : implode(', ', array_map('basename', $list));
+        $changes[] = ['Photos', $named($photos($now)), $named($photos($then)), ''];
+    }
+
+    $card = static fn(array $fields): array => array_map(static fn(string $key): string => $text($fields, 'link_preview_' . $key), ['url', 'title', 'description', 'image', 'site_name']);
+    if ($card($then) !== $card($now)) {
+        $named = static fn(array $of): string => $of[0] === '' ? 'none' : trim($of[1] . ' (' . $of[0] . ')');
+        $changes[] = ['Link card', $named($card($now)), $named($card($then)), ''];
+    }
+
+    $place = static fn(array $fields): array => array_map(static fn(string $key): string => $text($fields, 'location_' . $key), ['place_id', 'name', 'category', 'area', 'locality', 'region', 'country', 'display_mode']);
+    if ($place($then) !== $place($now)) {
+        $view = static fn(array $fields): ?array => bms_place_location_view_data(['front_matter' => $fields]);
+        $named = static function (?array $view): string {
+            return $view === null ? 'no place' : trim($view['primary'] . ($view['secondary'] !== '' ? ', ' . $view['secondary'] : ''));
+        };
+        $thenView = $view($then);
+        $nowView = $view($now);
+        $name = $text($then, 'location_name');
+        $note = '';
+        if ($thenView !== null && $thenView['display_mode'] === 'exact' && $name !== ''
+            && !($nowView !== null && $nowView['display_mode'] === 'exact' && $nowView['primary'] === $thenView['primary'])) {
+            $note = (string)($post['status'] ?? '') === 'published'
+                ? 'The place’s name, ' . $name . ', would be public again.'
+                : 'The place’s name, ' . $name . ', would be public once the post is published.';
+        }
+        $now3 = $named($nowView);
+        $then3 = $named($thenView);
+        $changes[] = ['Place', $now3, $then3 === $now3 ? $then3 . ' (other saved details)' : $then3, $note];
+    }
+    return $changes;
+}
+
+/** bms_revision_other_changes() as the panel Compare and View show above the text, or ''. */
+function bms_revision_other_changes_markup(array $revision, ?array $post): string
+{
+    $changes = $post === null ? [] : bms_revision_other_changes($revision, $post);
+    if ($changes === []) {
+        return '';
+    }
+    $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+    $rows = '';
+    foreach ($changes as [$label, $now, $then, $note]) {
+        $rows .= '<div><dt>' . $escape($label) . '</dt><dd>Now: ' . $escape($now) . '<br>This revision: ' . $escape($then)
+            . ($note !== '' ? '<br><strong>' . $escape($note) . '</strong>' : '') . '</dd></div>';
+    }
+    return '<section class="panel revision-changes-panel"><h2>Restore Over Current would also change</h2><dl class="settings-fact-list">' . $rows . '</dl></section>';
+}
+
 /** When the post $revision was kept of was made, in UTC, or, when that is gone or newer, the revision itself. */
 function bms_revision_made_at(array $revision): string
 {

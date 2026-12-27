@@ -99,19 +99,12 @@ if ($revisionSource === '') {
 }
 $currentSource = '';
 $currentLabel = '';
-$slug = bms_slugify((string)$revision['slug']);
 $postType = bms_revision_post_type($revision);
 $revisionPostId = (int)($revision['post_id'] ?? 0);
 // The current post is the one the revision belongs to, whatever its slug is
 // now. A revision kept without its post's id is compared with the post of
 // its type with its slug, published first.
-$currentPost = $revisionPostId > 0 ? bms_revision_current_post($revision) : null;
-foreach ($revisionPostId > 0 ? [] : ['published', 'draft'] as $status) {
-    $currentPost = bms_find_database_content_by_slug_status($slug, $status, $postType);
-    if ($currentPost) {
-        break;
-    }
-}
+$currentPost = bms_revision_compared_post($revision);
 if ($currentPost) {
     bms_require_content_file_access((string)$currentPost['section'], (string)$currentPost['filename'], 'edit_content', $currentPost);
     $currentSource = (string)($currentPost['body'] ?? '');
@@ -128,6 +121,7 @@ bms_admin_header('Compare Revision', [
 ], $postType === 'page' ? 'page-edit.php' : '');
 ?>
 <section class="panel page-intro-panel"><h2><?= htmlspecialchars((string)($revision['title'] ?: $revision['slug']), ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Revision from <?= htmlspecialchars(bms_format_stored_datetime((string)$revision['created_at']), ENT_QUOTES, 'UTF-8') ?> compared to <?= htmlspecialchars($currentLabel !== '' ? $currentLabel : 'current content not found', ENT_QUOTES, 'UTF-8') ?>.</p></section>
+<?= bms_revision_has_content($revision) ? bms_revision_other_changes_markup($revision, $currentPost) : '' ?>
 <section class="panel revision-diff-panel">
   <?php if ($revisionSource === '' || $currentSource === ''): ?><div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p>One side of the comparison is missing. The available content is shown below.</p></div></div></div><?php endif; ?>
   <?php if (!$matched): ?><div class="notice-stack"><div class="flash notice info" role="status"><span class="notice-icon" aria-hidden="true">i</span><div class="notice-copy"><strong>Note</strong><p>These versions differ in too many lines to match them one by one. The lines they start and end with are shown as unchanged, and the lines between them as removed and then added.</p></div></div></div><?php endif; ?>

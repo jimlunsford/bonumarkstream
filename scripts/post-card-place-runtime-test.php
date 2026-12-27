@@ -267,4 +267,24 @@ bts_section('A post keeps its own copy of its place', static function () use ($s
     bts_check((int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'places` WHERE id = ' . $rose)->fetchColumn() === 0, 'Delete Place takes the name as it shows');
 });
 
+bts_section('Compare and View name what else a restore would change', static function () use ($site, &$owner): void {
+    $place = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(['name' => 'Rose Clinic', 'category' => 'healthcare', 'locality' => 'Columbus', 'region' => 'Indiana', 'latitude' => '39.2', 'longitude' => '-85.9', 'default_display_mode' => 'exact'])['id']);");
+    $id = pc_compose($site, $owner, ['stream_body' => 'Waiting.', 'stream_title' => 'Before', 'location_place_id' => (string)$place, 'location_display_mode' => 'exact'] + pc_card('https://example.com/clinic', 'Clinic card'), 'publish');
+    pc_save($site, $owner, $id, ['location_display_mode' => 'city', 'stream_title' => 'After', 'link_preview_remove' => '1']);
+    $revision = (string)bts_row($site, 'revisions', 'post_id = ?', [$id], 'id DESC')['id'];
+    foreach (['Compare' => '/admin/compare-revision.php?id=' . $revision, 'View' => '/admin/revisions.php?post_id=' . $id . '&view=' . $revision] as $screen => $address) {
+        $html = bts_request($site, $address, $owner)['body'];
+        $panel = preg_match('#<section class="panel revision-changes-panel">.*?</section>#s', $html, $m) === 1 ? html_entity_decode(strip_tags(str_replace(['<br>', '</dt>', '</div>'], ' ', $m[0])), ENT_QUOTES, 'UTF-8') : '';
+        bts_check(str_contains($panel, 'Title Now: After This revision: Before') && str_contains($panel, 'Link card Now: none This revision: Clinic card (https://example.com/clinic)')
+            && str_contains($panel, 'Place Now: Columbus, Indiana This revision: Rose Clinic, Columbus, Indiana') && str_contains($panel, 'The place’s name, Rose Clinic, would be public again.')
+            && strpos($html, 'revision-changes-panel') < strpos($html, $screen === 'Compare' ? 'revision-diff-panel' : 'revision-source-view'),
+            $screen . ' names the title, card and place, and the name that would be public again, above the text (' . bts_show($panel) . ')');
+    }
+    // A revision that differs in none of them lists nothing.
+    $id = pc_compose($site, $owner, ['stream_body' => 'One.', 'stream_title' => 'Same', 'stream_description' => 'Kept.', 'stream_seo_title' => 'Kept'], 'publish');
+    pc_save($site, $owner, $id, ['body_markdown' => 'Two.']);
+    $revision = (string)bts_row($site, 'revisions', 'post_id = ?', [$id], 'id DESC')['id'];
+    bts_check(!str_contains(bts_request($site, '/admin/compare-revision.php?id=' . $revision, $owner)['body'], 'revision-changes-panel'), 'A revision that differs only in its text lists nothing else');
+});
+
 bts_finish('Post card and place HTTP regression test');
