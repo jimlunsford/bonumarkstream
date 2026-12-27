@@ -8,6 +8,23 @@
  * anything else runs, as when they were all in this file.
  */
 
+// While an upgrade puts its files in place, which takes a moment, some are the
+// old release's and some the new one's. Every page waits then, before anything
+// else is loaded: this answer needs no other file. The upgrader's marker says
+// so (upgrader.php). Admin → Upgrade never waits here (upgrade-under-way.php),
+// and nothing does for a marker older than ten minutes: a stopped upgrade must
+// not keep a working site shut.
+if (PHP_SAPI !== 'cli' && !defined('BMS_UPGRADE_UNDER_WAY_LOADED')
+    && is_file(dirname(__DIR__) . '/data/upgrade-recovery.json')
+    && abs(time() - (int)@filemtime(dirname(__DIR__) . '/data/upgrade-recovery.json')) < 600
+    && preg_match('/"step":\s*"placing"/', (string)@file_get_contents(dirname(__DIR__) . '/data/upgrade-recovery.json')) === 1) {
+    http_response_code(503);
+    header('Retry-After: 30');
+    header('Cache-Control: no-store');
+    header('Content-Type: text/html; charset=UTF-8');
+    exit('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Back in a moment</title><h1>Back in a moment</h1><p>This site is being updated. Try again in a minute.</p></html>');
+}
+
 // A web request never shows PHP's own error messages to visitors, whatever
 // the host's display_errors: they can name files and queries. The error log
 // keeps them. The command line keeps its own setting.

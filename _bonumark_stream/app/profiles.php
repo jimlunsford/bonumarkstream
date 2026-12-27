@@ -9,6 +9,8 @@
  * first, so they are all defined before anything else runs, as when they
  * were all in this file.
  */
+// First, so that a page waits while an upgrade puts its files in place.
+require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/profiles-images.php';
 require_once __DIR__ . '/profiles-image-markup.php';
 require_once __DIR__ . '/profiles-links.php';

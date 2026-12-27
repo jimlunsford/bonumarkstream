@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../_bonumark_stream/app/upgrade-under-way.php';
 require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/renderer.php';
 require_once __DIR__ . '/../_bonumark_stream/app/upgrader.php';
