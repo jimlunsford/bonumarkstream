@@ -85,6 +85,7 @@ bts_section('Browser copies of two installs at one address', static function () 
             bts_out(['postId' => (int)$pdo->lastInsertId(), 'cookie' => bms_session_cookie_name(), 'cookiePath' => bms_session_cookie_path()]);
             PHP, ['name' => $name]) + ['base' => bts_site($site)['base']];
     }
+    bts_run($site = $root, "bms_set_setting('pwa_enabled', '1');\nbms_set_setting('pwa_share_target_enabled', '1');\nbts_out(true);");
     bts_check($installs['root']['postId'] === $installs['blog']['postId'] && $installs['root']['cookie'] !== $installs['blog']['cookie'], 'Each install has a post of the same id (' . $installs['root']['postId'] . ') and its own sign-in cookie (' . $installs['root']['cookie'] . ', ' . $installs['blog']['cookie'] . ')');
 
     // One server answers for both: /blog and below from the /blog install,
@@ -115,7 +116,7 @@ bts_section('Browser copies of two installs at one address', static function () 
     @unlink(bts_site($root)['docroot'] . '/alias');
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $points = is_array($result['points'] ?? null) ? $result['points'] : [];
-    $expected = ['signed-in', 'composers-kept', 'quick-edits-kept', 'root-restored', 'blog-restored', 'blog-signed-out', 'root-signed-out', 'root-after-earlier-copies', 'blog-after-earlier-copies', 'alias-kept', 'alias-signed-out', 'alias-open-signed-out', 'alias-closed-signed-out'];
+    $expected = ['signed-in', 'composers-kept', 'quick-edits-kept', 'root-restored', 'blog-restored', 'blog-signed-out', 'root-signed-out', 'root-after-earlier-copies', 'blog-after-earlier-copies', 'alias-kept', 'alias-signed-out', 'alias-open-signed-out', 'alias-closed-signed-out', 'kept-beside-share', 'share-posted', 'kept-posted', 'two-kept', 'token-read'];
     if (!bts_check($run['status'] === 0 && array_keys($points) === $expected, 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 240 seconds' : '') . ' (' . implode(', ', array_keys($points)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
@@ -214,6 +215,14 @@ bts_section('Browser copies of two installs at one address', static function () 
     foreach ($expected as $point) {
         bts_check(($points[$point]['local']['another-application:setting'] ?? null) === 'keep me', 'At ' . $point . ', another application\'s key is untouched');
     }
+
+    // Kept texts beside others.
+    $seen = static fn(string $point): array => [(string)($points[$point]['composer'] ?? '(missing)'), (string)($points[$point]['composerNote'] ?? '(missing)')];
+    bts_check_same($seen('kept-beside-share'), ['Shared from the phone.', 'This browser still keeps a text you wrote while you were signed out. It comes back once this one is posted.'], 'A composer holding a share says that a kept text waits');
+    bts_check($seen('share-posted')[0] === 'Written while signed out.' && $holds($copies('share-posted'), $keys['root composer'], 'Written while signed out.'), 'Posting the share keeps the other text, which comes back ("' . $seen('share-posted')[0] . '")');
+    bts_check($seen('kept-posted')[0] === '' && !isset($copies('kept-posted')[$keys['root composer']]), 'Once it is posted, edited, its copy is gone (' . $show($copies('kept-posted')) . ')');
+    bts_check($holds($copies('two-kept'), $keys['root composer'], 'First kept text.') && $holds($copies('two-kept'), $keys['root composer'], 'Second shared text.'), 'A second kept text joins the first (' . ($copies('two-kept')[$keys['root composer']] ?? 'none') . ')');
+    bts_check(($points['token-read']['notice'] ?? false) === true, 'A notice waits past a script that reads an Admin page for its form token');
 
     $pageErrors = array_values(array_filter(explode("\n", (string)@file_get_contents($log)), static fn(string $line): bool => str_starts_with($line, 'PAGE ERROR')));
     bts_check($pageErrors === [], 'No page reported a script error (' . ($pageErrors === [] ? 'none' : implode(' | ', $pageErrors)) . ')');
