@@ -4330,11 +4330,16 @@
         field.addEventListener('input', markDirty);
         field.addEventListener('change', markDirty);
       });
-      showSaveState(autosaveEnabled ? 'Autosave ready. No unsaved changes.' : 'No unsaved changes.', 'ready');
-      if (autosaveEnabled) {
-        offerNewestCopy();
-        setInterval(runAutosave, 30000);
+      // A save that was refused comes back with what was typed, which is
+      // newer than any copy kept of it.
+      if (form.hasAttribute('data-editor-unsaved')) {
+        dirty = true;
+        showSaveState('Not saved. Your changes are here.', 'dirty');
+      } else {
+        showSaveState(autosaveEnabled ? 'Autosave ready. No unsaved changes.' : 'No unsaved changes.', 'ready');
+        if (autosaveEnabled) { offerNewestCopy(); }
       }
+      if (autosaveEnabled) { setInterval(runAutosave, 30000); }
       // The button a save was started with. A browser that does not name it
       // in the submit event gets it from the press itself.
       let pressedButton = null;

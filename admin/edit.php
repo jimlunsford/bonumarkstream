@@ -8,9 +8,10 @@ bms_require_login();
 
 // The editor's address names the post by its id (Work 65F). Its form also
 // sends the status it was opened in: a post that has left that status since
-// is not found, as a file in another section was not. An address with the
-// section and the file still opens the post, and a form from such a page is
-// still accepted.
+// is not found, as a file in another section was not, unless the form says
+// which version it was opened on: then the owner is told what happened to it
+// (bms_editor_refuse()). An address with the section and the file still opens
+// the post, and a form from such a page is still accepted.
 $postId = bms_request_content_id($_GET);
 $requestedType = $_GET['type'] ?? ($_POST['type'] ?? null);
 $type = $requestedType ?? 'draft';
@@ -18,7 +19,8 @@ $type = in_array($type, ['draft', 'published', 'scheduled'], true) ? $type : 'dr
 $file = basename($_GET['file'] ?? ($_POST['file'] ?? ''));
 $section = $type === 'published' ? 'published' : ($type === 'scheduled' ? 'scheduled' : 'drafts');
 
-$page = bms_admin_request_content($postId, $requestedType !== null ? [$section] : ['drafts', 'published', 'scheduled'], $section, $file);
+$anyStatus = $requestedType === null || bms_request_text($_POST, 'content_hash') !== '';
+$page = bms_admin_request_content($postId, $anyStatus ? ['drafts', 'published', 'scheduled'] : [$section], $section, $file);
 if (!$page) {
     bms_admin_error_page('Stream post not found', 'The requested Stream Post could not be found.', 404);
 }
@@ -33,10 +35,15 @@ $originalAuthorId = bms_content_author_id_for_file($section, $file);
 if ($originalAuthorId === null && (int)($page['author_id'] ?? 0) > 0) {
     $originalAuthorId = (int)$page['author_id'];
 }
-$path = (string)($page['path'] ?? '');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
+
+    // A refused save comes back with everything that was typed.
+    $refuse = static fn(string $message, string $type = 'error'): never => bms_editor_refuse($editUrl, $page, $message, $type);
+    if (!bms_editor_form_is_current($page)) {
+        bms_editor_refuse($editUrl, $page, '', 'warning', true);
+    }
 
     $submitAction = (string)($_POST['stream_submit_action'] ?? 'save');
     $targetStatus = $section === 'published' ? 'published' : ($section === 'scheduled' ? 'scheduled' : 'draft');
@@ -58,38 +65,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (Throwable $e) {
             bms_log_admin_exception('edit', $e);
 
-            bms_admin_flash_exception($e, 'Scheduling failed. Please try again.');
-            bms_redirect($editUrl);
+            $refuse(bms_admin_exception_message($e, 'Scheduling failed. Please try again.'));
         }
     }
     $targetSection = $targetStatus === 'published' ? 'published' : ($targetStatus === 'scheduled' ? 'scheduled' : 'drafts');
     $slugProblem = bms_stream_typed_slug_problem(bms_request_text($_POST, 'stream_slug'), (string)($page['slug'] ?? ''));
     if ($slugProblem !== '') {
-        bms_flash($slugProblem, 'error');
-        bms_redirect($editUrl);
+        $refuse($slugProblem);
     }
     $raw = bms_build_markdown_from_request($targetStatus, (string)($page['slug'] ?? ''), $page);
     $raw = str_replace(["\r\n", "\r"], "\n", $raw);
 
     if (trim($raw) === '') {
-        bms_flash('Stream post cannot be empty.', 'error');
-        bms_redirect($editUrl);
+        $refuse('Stream post cannot be empty.');
     }
 
     if (strlen($raw) > 1024 * 1024 * 2) {
-        bms_flash('Stream post is too large. Keep files under 2 MB.', 'error');
-        bms_redirect($editUrl);
+        $refuse('Stream post is too large. Keep files under 2 MB.');
     }
 
     try {
         $updatedPage = bms_parse_markdown_string($raw);
         $updatedPage['post_id'] = (int)($page['post_id'] ?? $page['id'] ?? 0);
         $updatedPage['id'] = $updatedPage['post_id'];
-        // The link card this save takes off can be all that is left of the post.
-        if (bms_link_preview_from_page($page)['url'] !== '' && bms_link_preview_from_page($updatedPage)['url'] === '' && trim(bms_request_text($_POST, 'body_markdown')) === ''
-            && bms_normalize_media_gallery($updatedPage['media_gallery'] ?? [], (string)($updatedPage['featured_media'] ?? '')) === [] && bms_place_from_page($updatedPage) === null) {
-            bms_flash('Stream post cannot be empty.', 'error');
-            bms_redirect($editUrl);
+        // A post that is public, or is to be, needs some text, media, a link
+        // card or a place. An emptied draft keeps a line to start from, but
+        // not for a link card that this save takes off.
+        $cardGoes = bms_link_preview_from_page($page)['url'] !== '' && bms_link_preview_from_page($updatedPage)['url'] === '';
+        if (($cardGoes || $targetStatus !== 'draft' || $section !== 'drafts') && trim(bms_request_text($_POST, 'body_markdown')) === ''
+            && bms_link_preview_from_page($updatedPage)['url'] === '' && bms_place_from_page($updatedPage) === null
+            && bms_normalize_media_gallery($updatedPage['media_gallery'] ?? [], (string)($updatedPage['featured_media'] ?? '')) === []) {
+            $refuse('Stream post cannot be empty.');
         }
         $newFilename = $updatedPage['slug'] . '.md';
         $oldSlug = bms_slugify((string)($page['slug'] ?? pathinfo($file, PATHINFO_FILENAME)));
@@ -98,15 +104,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $sameRecord = $newSlug === $oldSlug;
         $targetStatus = $targetStatus ?? ($section === 'published' ? 'published' : ($section === 'scheduled' ? 'scheduled' : 'draft'));
         if (!$sameRecord && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'stream')) {
-            bms_flash('Another ' . ($targetStatus === 'published' ? 'published stream post' : ($targetStatus === 'scheduled' ? 'scheduled stream post' : 'draft')) . ' already uses this slug.', 'error');
-            bms_redirect($editUrl);
+            $refuse('Another ' . ($targetStatus === 'published' ? 'published stream post' : ($targetStatus === 'scheduled' ? 'scheduled stream post' : 'draft')) . ' already uses this slug.');
         }
 
         if (!$sameRecord) {
             foreach (['draft', 'published', 'scheduled'] as $conflictStatus) {
                 if ($conflictStatus !== $targetStatus && bms_find_database_content_by_slug_status($newSlug, $conflictStatus, 'stream')) {
-                    bms_flash('Another stream post already uses this slug. Change the slug or edit the existing post.', 'error');
-                    bms_redirect($editUrl);
+                    $refuse('Another stream post already uses this slug. Change the slug or edit the existing post.');
                 }
             }
         }
@@ -115,17 +119,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // published post's, is refused with a message that names that post.
         $holder = $targetStatus !== $type ? bms_stream_slug_blocker($newSlug, $targetStatus, $postId) : null;
         if ($holder !== null) {
-            bms_flash(bms_stream_slug_blocker_message($holder), 'error');
-            bms_redirect($editUrl);
+            $refuse(bms_stream_slug_blocker_message($holder));
         }
 
         if ($targetStatus === 'published') {
             if ($section === 'published' && $oldSlug !== $newSlug && empty($_POST['confirm_slug_change'])) {
-                bms_flash('Confirm the live URL change before saving this published Stream Post.', 'warning');
-                bms_redirect($editUrl);
+                $refuse('Confirm the live URL change before saving this published Stream Post.', 'warning');
             }
-            $page = bms_editor_save_held_post($page, 'published', static fn() => bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId));
+            $page = bms_editor_save_held_post($page, 'published', static fn() => bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId), 'bms_editor_form_is_current');
             $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
+            bms_editor_forget_refused();
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
             bms_clear_submitted_autosave($file, $postId);
             bms_flash('Updated “' . $updatedPage['title'] . '”. The live stream post is current through dynamic rendering.', 'success');
@@ -135,14 +138,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect($editUrl);
         }
         if ($targetStatus === 'scheduled') {
-            bms_editor_save_held_post($page, 'draft', static fn() => bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc));
+            bms_editor_save_held_post($page, 'draft', static fn() => bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc), 'bms_editor_form_is_current');
+            bms_editor_forget_refused();
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
             bms_clear_submitted_autosave($file, $postId);
             bms_flash('Scheduled “' . $updatedPage['title'] . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
             bms_redirect($editUrl);
         }
-        $page = bms_editor_save_held_post($page, 'draft', static fn() => bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId));
+        $page = bms_editor_save_held_post($page, 'draft', static fn() => bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId), 'bms_editor_form_is_current');
         $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
+        bms_editor_forget_refused();
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
         bms_clear_submitted_autosave($file, $postId);
         bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft saved.' : 'Draft saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');
@@ -153,27 +158,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('edit', $e);
 
-        bms_admin_flash_exception($e, 'Save failed. Please try again.');
-        bms_redirect($editUrl);
+        // Another action changed the post at the same moment.
+        $now = $e instanceof BmsStreamPostChanged ? bms_find_database_content_by_id($postId, ['drafts', 'published', 'scheduled']) : null;
+        if ($now !== null && bms_request_text($_POST, 'content_hash') !== '') {
+            bms_editor_refuse($editUrl, $now, '', 'warning', true);
+        }
+        $refuse(bms_admin_exception_message($e, 'Save failed. Please try again.'));
     }
 }
+
+$page = bms_editor_with_refused($page);
+$saveLabel = $section === 'published' ? 'Update Post' : ($section === 'scheduled' ? 'Save Scheduled Post' : 'Save Draft');
 
 $headerActions = [bms_editor_screen_controls_action()];
 // The editor goes out whole or not at all: half of it, saved, would drop what the other half held.
 ob_start();
 bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
+bms_editor_changed_notice($page, $saveLabel);
 ?>
 <section class="editor-panel editor-composer-panel">
   <div class="composer-top-row" aria-label="Editor options">
     <p class="editor-page-helper"><span class="editor-page-helper-pill"><?= $section === 'published' ? 'Published' : ($section === 'scheduled' ? 'Scheduled' : 'Draft') ?></span> Editing database content record: <code><?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?></code></p>
   </div>
 
-  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>" data-editor-post-created="<?= htmlspecialchars((string)($page['created_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>" data-editor-post-created="<?= htmlspecialchars((string)($page['created_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"<?= isset($page['typed']) ? ' data-editor-unsaved' : '' ?>>
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="post_id" value="<?= $postId ?>">
     <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key($postId), ENT_QUOTES, 'UTF-8') ?>">
-    <input type="hidden" name="autosave_saved_at" value="<?= htmlspecialchars(bms_editor_autosave_saved_at($path), ENT_QUOTES, 'UTF-8') ?>">
+    <?= bms_editor_version_inputs($page) ?>
     <?= bms_stream_as_made_inputs($page) ?>
     <div class="editor-workspace">
       <div class="editor-primary-column">
@@ -181,7 +194,7 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
         <?php bms_dual_editor($page['body'], $page); ?>
       </div>
       <aside class="editor-sidebar-column">
-        <?php bms_publish_sidebar($section, $section === 'published' ? 'Update Post' : ($section === 'scheduled' ? 'Save Scheduled Post' : 'Save Draft'), $section === 'published' ? 'Updates the live database source immediately.' : ($section === 'scheduled' ? 'Keeps this post scheduled. You can reschedule, publish now, or cancel back to draft.' : 'Saves the draft in the database. Publish and trash actions are available here after the draft is saved.'), [
+        <?php bms_publish_sidebar($section, $saveLabel, $section === 'published' ? 'Updates the live database source immediately.' : ($section === 'scheduled' ? 'Keeps this post scheduled. You can reschedule, publish now, or cancel back to draft.' : 'Saves the draft in the database. Publish and trash actions are available here after the draft is saved.'), [
             'mode' => 'edit',
             'file' => $file,
             'page' => $page,

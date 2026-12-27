@@ -23,6 +23,8 @@ $page = [
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
+    // A refused save comes back with everything that was typed.
+    $refuse = static fn(string $message): never => bms_editor_refuse(bms_admin_url('page-new.php'), null, $message);
     $submitAction = (string)($_POST['page_submit_action'] ?? $_POST['stream_submit_action'] ?? 'draft');
     $requestedStatus = $submitAction === 'publish' && bms_current_user_can('manage_pages') ? 'published' : 'draft';
     $section = bms_page_status_section($requestedStatus);
@@ -30,16 +32,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $raw = str_replace(["\r\n", "\r"], "\n", $raw);
     $body = trim((string)($_POST['body_markdown'] ?? ''));
     if (trim((string)($_POST['page_title'] ?? '')) === '') {
-        bms_flash('Page title is required.', 'error');
-        bms_redirect(bms_admin_url('page-new.php'));
+        $refuse('Page title is required.');
     }
     if ($body === '') {
-        bms_flash('Page body cannot be empty.', 'error');
-        bms_redirect(bms_admin_url('page-new.php'));
+        $refuse('Page body cannot be empty.');
     }
     if (strlen($raw) > 1024 * 1024 * 2) {
-        bms_flash('Page is too large. Keep files under 2 MB.', 'error');
-        bms_redirect(bms_admin_url('page-new.php'));
+        $refuse('Page is too large. Keep files under 2 MB.');
     }
     try {
         $createdPage = bms_parse_markdown_string($raw);
@@ -48,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('A page with this slug already exists. Change the slug or edit the existing page.');
         }
         $newPageId = bms_insert_new_page($createdPage, $section, $filename, bms_current_user_id());
+        bms_editor_forget_refused();
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         bms_clear_submitted_autosave();
         if ($requestedStatus === 'published') {
@@ -59,21 +59,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('page-new', $e);
 
-        bms_admin_flash_exception($e, 'Page creation failed. Please try again.');
+        $refuse(bms_admin_exception_message($e, 'Page creation failed. Please try again.'));
     }
 }
+$page = bms_editor_with_refused($page);
 
 function bms_page_editor_form(array $page, string $section, string $buttonLabel): void
 {
     ?>
     <section class="editor-panel editor-composer-panel">
-      <form id="stream-editor-form" method="post" class="editor-form editor-layout-form">
+      <form id="stream-editor-form" method="post" class="editor-form editor-layout-form"<?= isset($page['typed']) ? ' data-editor-unsaved' : '' ?>>
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="content_kind" value="page">
         <div class="editor-workspace">
           <div class="editor-primary-column">
             <?php bms_page_title_fields($page); ?>
-            <?php bms_dual_editor((string)($page['body'] ?? '')); ?>
+            <?php bms_dual_editor((string)($page['body'] ?? ''), $page); ?>
           </div>
           <aside class="editor-sidebar-column">
             <?php bms_publish_sidebar($section, $buttonLabel, '', ['mode' => 'new', 'content_type' => 'page']); ?>
