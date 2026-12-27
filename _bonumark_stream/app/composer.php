@@ -43,9 +43,7 @@ function bms_composer_complete_request(string $key, string $returnTo): void
 {
     $_SESSION['bms_composer_requests'][$key]['state'] = 'complete';
     $_SESSION['bms_composer_requests'][$key]['return_to'] = $returnTo;
-    if (($_SESSION['bms_composer_recovery']['composer_request_key'] ?? '') === $key) {
-        unset($_SESSION['bms_composer_recovery']);
-    }
+    bms_composer_store_recoveries(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => ($kept['composer_request_key'] ?? '') !== $key));
 }
 
 function bms_composer_preserve_request(string $key, array $input, bool $safeToRetry): void
@@ -64,18 +62,47 @@ function bms_composer_preserve_request(string $key, array $input, bool $safeToRe
             $recovery[$field] = $input[$field];
         }
     }
-    $_SESSION['bms_composer_recovery'] = $recovery;
+    // A text refused again keeps its place; a new one waits after the others.
+    $kept = bms_composer_recoveries();
+    $place = array_search($key, array_column($kept, 'composer_request_key'), true);
+    if ($place === false) {
+        $kept[] = $recovery;
+    } else {
+        $kept[$place] = $recovery;
+    }
+    bms_composer_store_recoveries(array_slice($kept, -10));
 }
 
+/** The texts that were not posted, the oldest first. A session from an earlier version holds one, not a list. */
+function bms_composer_recoveries(): array
+{
+    $kept = $_SESSION['bms_composer_recovery'] ?? [];
+    $kept = is_array($kept) ? $kept : [];
+    return isset($kept['composer_request_key']) ? [$kept] : array_values(array_filter($kept, 'is_array'));
+}
+
+function bms_composer_store_recoveries(array $recoveries): void
+{
+    unset($_SESSION['bms_composer_recovery']);
+    if ($recoveries !== []) {
+        $_SESSION['bms_composer_recovery'] = array_values($recoveries);
+    }
+}
+
+/** The kept text goes by the new key, so that posting it clears it. */
+function bms_composer_rekey_recovery(string $old, string $new): void
+{
+    bms_composer_store_recoveries(array_map(static fn(array $kept): array => ($kept['composer_request_key'] ?? '') === $old ? ['composer_request_key' => $new] + $kept : $kept, bms_composer_recoveries()));
+}
+
+/** The oldest text of this composer's that was not posted, or, when each was blank, what the oldest held beside it. */
 function bms_composer_recovery(string $returnTo, string $replyUri): array
 {
-    $recovery = $_SESSION['bms_composer_recovery'] ?? [];
-    if (($recovery['user_id'] ?? null) !== bms_current_user_id()
-        || ($recovery['return_to'] ?? '') !== $returnTo
-        || ($recovery['activitypub_reply_object_uri'] ?? '') !== $replyUri) {
-        return [];
-    }
-    return $recovery;
+    $here = array_values(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => ($kept['user_id'] ?? null) === bms_current_user_id()
+        && ($kept['return_to'] ?? '') === $returnTo
+        && ($kept['activitypub_reply_object_uri'] ?? '') === $replyUri));
+    $written = array_values(array_filter($here, static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''));
+    return $written[0] ?? $here[0] ?? [];
 }
 
 function bms_composer_response(bool $ok, string $returnTo, string $message = '', int $status = 422): never

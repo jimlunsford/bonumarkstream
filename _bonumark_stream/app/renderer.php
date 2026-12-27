@@ -234,7 +234,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         $requestKey = bms_composer_request_key();
         // The kept text goes by the new key, so that posting it clears it.
         if ($recovery !== []) {
-            $_SESSION['bms_composer_recovery']['composer_request_key'] = $requestKey;
+            bms_composer_rekey_recovery((string)($recovery['composer_request_key'] ?? ''), $requestKey);
         }
     }
     // A share sent while signed out says so above the text it fills in.
