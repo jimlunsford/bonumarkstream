@@ -1479,7 +1479,9 @@
     const marker = 'https://bonumark.invalid/link-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
     const selection = window.getSelection();
     if (!selection || !selection.rangeCount || selection.isCollapsed || !selectionInside(visual)) {
-      insertHtmlAtSelection('<a' + mdAttr('href', marker) + '>' + escapeHtml(target) + '</a>', visual);
+      editPane(visual.closest('[data-bonumark-editor]'), visual, function (pane, range) {
+        insertHtmlAt(range, '<a' + mdAttr('href', marker) + '>' + escapeHtml(target) + '</a>');
+      });
     } else {
       document.execCommand('createLink', false, marker);
     }
@@ -2255,6 +2257,8 @@
     visual.innerHTML = mdRenderLevel(documentLevel, true);
     mdCaptureSignatures(documentLevel, visual);
     visualDocuments.set(root, documentLevel);
+    paneChanges.delete(visual);
+    paneCarets.delete(visual);
     clearVisualEdited(root);
   }
 
@@ -2465,77 +2469,271 @@
     return !!anchor && !!focus && container.contains(anchor) && container.contains(focus);
   }
 
-  function moveCaretToEnd(container) {
-    if (!container) { return; }
-    container.focus();
+  // The numbers of the children that lead from root to node, and the node
+  // that such a path leads to, or the nearest there is.
+  function nodePath(root, node) {
+    const path = [];
+    for (; node && node !== root; node = node.parentNode) {
+      path.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node));
+    }
+    return path;
+  }
+
+  function nodeAtPath(root, path) {
+    return path.reduce(function (node, index) {
+      return node.childNodes[Math.min(index, node.childNodes.length - 1)] || node;
+    }, root);
+  }
+
+  // The selection inside container, or its end when the selection is
+  // elsewhere, as a range.
+  function rangeInside(container) {
     const selection = window.getSelection();
+    if (selectionInside(container)) { return selection.getRangeAt(0); }
     const range = document.createRange();
     range.selectNodeContents(container);
     range.collapse(false);
-    selection.removeAllRanges();
-    selection.addRange(range);
+    return range;
   }
 
-  function insertHtmlAtSelection(html, container) {
-    if (container && !selectionInside(container)) {
-      moveCaretToEnd(container);
+  // The Markdown the pane's elements in container stand for.
+  function paneMarkdown(root, container) {
+    const documentLevel = visualDocuments.get(root);
+    return documentLevel ? mdMergeVisual(documentLevel, container) : htmlToMarkdown(container.innerHTML);
+  }
+
+  // Leaves a changed copy of the pane as the browser keeps one it changed
+  // itself: with text of its own in a paragraph, and without the blocks a
+  // selection emptied, but for the one the caret is in, or the white space
+  // between two blocks.
+  function tidyPaneCopy(copy, caretNode) {
+    let paragraph = null;
+    [copy].concat(Array.from(copy.querySelectorAll('blockquote, .editor-protected-block'))).forEach(function (holder) {
+      Array.from(holder.childNodes).forEach(function (node) {
+        const beside = [node.previousSibling, node.nextSibling].filter(Boolean);
+        if (node.nodeType === Node.TEXT_NODE && mdNodeIsEmpty(node) && beside.every(mdIsBlockNode)) { node.remove(); }
+      });
+    });
+    Array.from(copy.childNodes).forEach(function (node) {
+      if (mdIsBlockNode(node)) {
+        paragraph = null;
+        if (node.textContent === '' && mdNodeIsEmpty(node) && !node.querySelector('br') && !node.contains(caretNode)) { node.remove(); }
+        return;
+      }
+      if (!paragraph) {
+        paragraph = document.createElement('p');
+        copy.insertBefore(paragraph, node);
+      }
+      paragraph.appendChild(node);
+    });
+  }
+
+  // The changes editPane() made in a pane (made), and those of them undone,
+  // the one undone last at the end. Each has the two paragraphs it was made
+  // between, and the elements that stood after each of them.
+  const paneChanges = new WeakMap();
+
+  function placePaneEdges(visual, change) {
+    change.edges.forEach(function (edge) { visual.insertBefore(edge.element, edge.next); });
+  }
+
+  // Changes the Visual pane so that the browser's undo takes the change back
+  // whole, and keeps what was typed before it. change gets a copy of the
+  // pane and the selection in that copy, as a range, and leaves the range
+  // where the caret goes. The blocks that differ in the copy then take the
+  // place of the pane's in one editing command of the browser's: put in at
+  // the caret alone, the browser would join them to the text around it its
+  // own way.
+  //
+  // For the same reason the command replaces what is between two paragraphs
+  // made for it, and those with it, so that nothing of the block before or
+  // after is taken in. An undo brings them back with the rest, and
+  // tidyPaneHistory() takes them out. Where the pane does not come out as
+  // the copy, the copy is put in without the browser's command, and undo
+  // does not know of it.
+  function editPane(root, visual, change) {
+    const selected = rangeInside(visual);
+    const copy = visual.cloneNode(true);
+    const place = document.createRange();
+    place.setStart(nodeAtPath(copy, nodePath(visual, selected.startContainer)), selected.startOffset);
+    place.setEnd(nodeAtPath(copy, nodePath(visual, selected.endContainer)), selected.endOffset);
+    change(copy, place);
+    let caretNode = place.startContainer;
+    let caretOffset = place.startOffset;
+    while (caretNode === copy && caretOffset > 0) {
+      caretNode = copy.childNodes[caretOffset - 1];
+      caretOffset = rangeLength(caretNode);
     }
+    tidyPaneCopy(copy, caretNode);
+    place.setStart(caretNode, Math.min(caretOffset, rangeLength(caretNode)));
+    place.collapse(true);
+    copy.normalize();
+    // Where the caret goes: the block it is in, counted without the white
+    // space between blocks, and the way there from that block.
+    const blocksOf = function (pane) {
+      return Array.from(pane.childNodes).filter(function (node) { return node.nodeType !== Node.TEXT_NODE || !mdNodeIsEmpty(node); });
+    };
+    const now = blocksOf(copy);
+    const caretBlock = now.findIndex(function (node) { return node.contains(place.startContainer); });
+    const caretPath = caretBlock === -1 ? [] : nodePath(now[caretBlock], place.startContainer);
+    caretOffset = place.startOffset;
+    const expected = paneMarkdown(root, copy);
+    const scrolled = [visual.scrollTop, window.scrollX, window.scrollY];
+
+    const before = blocksOf(visual);
+    let first = 0;
+    while (first < before.length && first < now.length && before[first].isEqualNode(now[first])) { first += 1; }
+    let same = 0;
+    while (same < before.length - first && same < now.length - first && before[before.length - 1 - same].isEqualNode(now[now.length - 1 - same])) { same += 1; }
+    const html = now.slice(first, now.length - same).map(function (node) { return node.outerHTML; }).join('');
+    const made = {
+      edges: [before[first] || null, before[before.length - same] || null].map(function (next) {
+        const element = document.createElement('p');
+        return { element: element, text: element.appendChild(document.createTextNode('x')), next: next };
+      })
+    };
+    visual.focus({ preventScroll: true });
+    placePaneEdges(visual, made);
     const selection = window.getSelection();
-    if (!selection || !selection.rangeCount) {
-      document.execCommand('insertHTML', false, html);
+    const whole = document.createRange();
+    whole.setStart(made.edges[0].text, 0);
+    whole.setEnd(made.edges[1].text, 1);
+    selection.removeAllRanges();
+    selection.addRange(whole);
+    const done = html === '' ? document.execCommand('delete') : document.execCommand('insertHTML', false, html);
+    if (done && !paneChangeIsBack(made) && paneMarkdown(root, visual) === expected) {
+      const changes = paneChanges.get(visual) || { made: [], undone: [] };
+      changes.made.push(made);
+      paneChanges.set(visual, changes);
+    } else {
+      if (done) { document.execCommand('undo'); }
+      visual.replaceChildren.apply(visual, Array.from(copy.childNodes));
+    }
+
+    const shown = blocksOf(visual)[caretBlock] || visual;
+    caretNode = nodeAtPath(shown, caretPath);
+    const caret = document.createRange();
+    caret.setStart(caretNode, Math.min(caretOffset, rangeLength(caretNode)));
+    selection.removeAllRanges();
+    selection.addRange(caret);
+    visual.scrollTop = scrolled[0];
+    window.scrollTo(scrolled[1], scrolled[2]);
+    if (caretNode !== visual) { (caretNode.nodeType === Node.TEXT_NODE ? caretNode.parentNode : caretNode).scrollIntoView({ block: 'nearest' }); }
+    visual.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  // The last offset a range can have in node.
+  function rangeLength(node) {
+    return node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length;
+  }
+
+  // Whether the paragraphs a change was made between are in the pane. The
+  // browser can keep one for text of the owner's: then its own text is gone.
+  function paneChangeIsBack(change) {
+    return change.edges.some(function (edge) { return edge.text.isConnected && edge.text.data === 'x'; });
+  }
+
+  // An undo of editPane()'s change brings back the paragraphs it was made
+  // between, which go again. A redo of the change needs them where they
+  // were: before any redo, those of the change undone last are put there,
+  // and they go again when the redo was of something else.
+  function tidyPaneHistory(visual, event) {
+    const changes = paneChanges.get(visual);
+    if (!changes) { return; }
+    const last = changes.undone[changes.undone.length - 1];
+    if (event.type === 'beforeinput') {
+      if (event.inputType === 'historyRedo' && last && last.edges.every(function (edge) { return edge.next === null || edge.next.parentNode === visual; })) {
+        placePaneEdges(visual, last);
+      }
       return;
     }
-    const range = selection.getRangeAt(0);
+    const back = changes.made.filter(paneChangeIsBack);
+    back.forEach(function (change) {
+      change.edges.forEach(function (edge) { edge.element.remove(); });
+    });
+    if (event.inputType === 'historyUndo') {
+      changes.undone = changes.undone.concat(back);
+    } else if (event.inputType !== 'historyRedo') {
+      changes.undone = [];
+    } else if (last && back.indexOf(last) === -1) {
+      changes.undone.pop();
+    }
+  }
+
+  // HTML in place of what range holds, with the caret after it. What takes
+  // the place of the text of several table cells goes in the first of them.
+  function insertHtmlAt(range, html) {
+    const from = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentNode;
+    const cell = from ? from.closest('td, th') : null;
     range.deleteContents();
-    const holder = document.createElement('div');
-    holder.innerHTML = html;
-    const fragment = document.createDocumentFragment();
-    let node;
-    let lastNode = null;
-    while ((node = holder.firstChild)) {
-      lastNode = fragment.appendChild(node);
+    if (cell && /^(table|thead|tbody|tfoot|tr)$/i.test(range.startContainer.nodeName)) {
+      range.selectNodeContents(cell);
+      range.collapse(false);
     }
-    range.insertNode(fragment);
-    if (lastNode) {
-      range.setStartAfter(lastNode);
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const last = template.content.lastChild;
+    range.insertNode(template.content);
+    if (last) {
+      range.setStartAfter(last);
       range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
     }
+  }
+
+  // The code box or the code span node is in, or null.
+  function codeAround(node, container) {
+    let found = null;
+    for (; node && node !== container; node = node.parentNode) {
+      if (node.nodeType === Node.ELEMENT_NODE && /^(pre|code)$/i.test(node.tagName)) { found = node; }
+    }
+    return found;
+  }
+
+  // Text as it is, in place of what range holds, in the code box or code
+  // span box the range starts in. A code span is on one line.
+  function insertCodeText(range, box, text) {
+    range.deleteContents();
+    if (!box.contains(range.startContainer)) {
+      range.selectNodeContents(box.querySelector('code') || box);
+      range.collapse(false);
+    }
+    const node = document.createTextNode(/^pre$/i.test(box.tagName) ? text : text.replace(/\n/g, ' '));
+    range.insertNode(node);
+    range.setStart(node, node.length);
+    range.collapse(true);
   }
 
   // The blocks the Visual pane splits to take pasted blocks: the paragraph
   // or heading the caret is in.
   const PASTE_SPLIT_TAGS = /^(p|h[1-6])$/i;
 
-  // Pasted HTML, at the selection in the Visual pane. A lone paragraph goes
-  // in at the caret, as text of the paragraph it is pasted into. Other
+  // Pasted HTML, in place of what range holds in the pane, container. A lone
+  // paragraph goes in at the caret, as text of the paragraph it is pasted
+  // into. Other
   // blocks (a list, a code block, a table, a quote, several paragraphs)
   // never go inside a paragraph or heading: it is split at the caret, and
   // the pasted blocks go between its halves. A half with no text is not
   // kept, so pasting at the start or end of a paragraph adds no empty one.
-  function insertPastedHtml(html, container) {
+  function insertPastedHtml(range, html, container) {
     const template = document.createElement('template');
     template.innerHTML = html;
     const nodes = Array.from(template.content.childNodes).filter(function (node) {
       return !(node.nodeType === Node.TEXT_NODE && (node.nodeValue || '').trim() === '');
     });
     if (nodes.length === 1 && nodes[0].nodeType === Node.ELEMENT_NODE && nodes[0].tagName.toLowerCase() === 'p') {
-      insertHtmlAtSelection(nodes[0].innerHTML, container);
+      insertHtmlAt(range, nodes[0].innerHTML);
       return;
     }
-    const selection = window.getSelection();
-    if (!nodes.some(mdIsBlockNode) || !selection || !selection.rangeCount || !selectionInside(container)) {
-      insertHtmlAtSelection(html, container);
+    if (!nodes.some(mdIsBlockNode)) {
+      insertHtmlAt(range, html);
       return;
     }
-    const range = selection.getRangeAt(0);
     let block = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentNode;
     while (block && block !== container && !(block.nodeType === Node.ELEMENT_NODE && PASTE_SPLIT_TAGS.test(block.tagName))) {
       block = block.parentNode;
     }
     if (!block || block === container) {
-      insertHtmlAtSelection(html, container);
+      insertHtmlAt(range, html);
       return;
     }
     range.deleteContents();
@@ -2567,30 +2765,59 @@
     } else {
       block.replaceWith.apply(block, nodes);
     }
-    const caret = document.createRange();
     if (caretIn) {
-      caret.selectNodeContents(caretIn);
-      caret.collapse(true);
+      range.selectNodeContents(caretIn);
+      range.collapse(true);
     } else {
       const last = nodes[nodes.length - 1];
       if (last.nodeType === Node.ELEMENT_NODE && !/^(hr|img|audio|video)$/i.test(last.tagName)) {
-        caret.selectNodeContents(last);
-        caret.collapse(false);
+        range.selectNodeContents(last);
+        range.collapse(false);
       } else {
-        caret.setStartAfter(last);
-        caret.collapse(true);
+        range.setStartAfter(last);
+        range.collapse(true);
       }
     }
-    selection.removeAllRanges();
-    selection.addRange(caret);
   }
 
-  function insertTextIntoTextarea(textarea, text) {
-    const start = textarea.selectionStart || textarea.value.length;
-    const end = textarea.selectionEnd || textarea.value.length;
-    const before = textarea.value.slice(0, start);
-    const after = textarea.value.slice(end);
-    const prefix = before && !before.endsWith('\n') ? '\n\n' : '';
+  // Where the caret was last in each Visual pane, and the Markdown fields
+  // the owner has been in: focus that has gone elsewhere since, as to the
+  // Add Media window, does not move where media and rules go.
+  const paneCarets = new WeakMap();
+  const fieldsWithCaret = new WeakSet();
+
+  // Focuses the pane with the caret where it was. Where it has not been in
+  // the pane yet, it goes to the end with atEnd, or where the browser puts it.
+  function focusPane(visual, atEnd) {
+    const inside = selectionInside(visual);
+    const caret = inside ? null : paneCarets.get(visual);
+    visual.focus();
+    if (inside || (!caret && !atEnd)) { return; }
+    const range = caret || document.createRange();
+    if (!caret) {
+      range.selectNodeContents(visual);
+      range.collapse(false);
+    }
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  // Text on lines of its own at the caret of the Markdown field, or at its
+  // end where the owner has not been in it. alone keeps a blank line before
+  // it as well.
+  function insertTextIntoTextarea(textarea, text, alone) {
+    const range = fieldsWithCaret.has(textarea) || textarea.selectionEnd > 0
+      ? selectedRange(textarea)
+      : { start: textarea.value.length, end: textarea.value.length };
+    const before = textarea.value.slice(0, range.start);
+    const after = textarea.value.slice(range.end);
+    let prefix = '';
+    if (before && !before.endsWith('\n')) {
+      prefix = '\n\n';
+    } else if (alone && before.trim() !== '' && !/\n[ \t]*\n$/.test(before)) {
+      prefix = '\n';
+    }
     const suffix = after && !after.startsWith('\n') ? '\n\n' : '';
     textarea.value = before + prefix + text + suffix + after;
     const cursor = (before + prefix + text).length;
@@ -2639,6 +2866,10 @@
   function applyMarkdownCommand(root, command, value) {
     const textarea = root.querySelector('#body_markdown');
     if (!textarea) { return; }
+    if (command === 'rule') {
+      insertTextIntoTextarea(textarea, '---', true);
+      return;
+    }
     textarea.focus();
 
     if (command === 'heading') {
@@ -2682,10 +2913,6 @@
       } else {
         wrapTextareaSelection(textarea, '`', '`', 'code');
       }
-      return;
-    }
-    if (command === 'rule') {
-      insertTextIntoTextarea(textarea, '---');
     }
   }
 
@@ -2720,9 +2947,16 @@
     }
 
     if (visual) {
-      visual.focus();
-      insertHtmlAtSelection(mediaHtml(data, overrideLabel, overrideCaption), visual);
-      visual.dispatchEvent(new Event('input', { bubbles: true }));
+      focusPane(visual, true);
+      editPane(root, visual, function (pane, range) {
+        // Media goes after a code box, not in its code.
+        const box = codeAround(range.startContainer, pane);
+        if (box && /^pre$/i.test(box.tagName)) {
+          range.setStartAfter(box);
+          range.collapse(true);
+        }
+        insertPastedHtml(range, mediaHtml(data, overrideLabel, overrideCaption), pane);
+      });
       updateEditorMetrics(root);
       scheduleComposerViewportFill(root);
       return;
@@ -3253,7 +3487,7 @@
     if (!visual) {
       return;
     }
-    visual.focus();
+    focusPane(visual);
 
     if (command === 'createLink') {
       const target = linkButtonTarget(window.prompt('Enter the link URL'));
@@ -3279,6 +3513,14 @@
     visual.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  // A note for the owner in the editor's status line.
+  function showEditorNote(root, text) {
+    const line = root.querySelector('[data-editor-save-state]');
+    if (!line) { return; }
+    line.textContent = text;
+    line.setAttribute('data-save-state', 'warning');
+  }
+
   function attachEditor(root) {
     const textarea = root.querySelector('#body_markdown');
     const visual = root.querySelector('#visual-editor');
@@ -3288,7 +3530,13 @@
 
     // Typing, toolbar commands, pasting, dropping, and media insertion all
     // fire input on the Visual pane. Re-rendering it from Markdown does not.
-    visual.addEventListener('input', function () {
+    document.addEventListener('selectionchange', function () {
+      if (selectionInside(visual)) { paneCarets.set(visual, window.getSelection().getRangeAt(0).cloneRange()); }
+    });
+    textarea.addEventListener('focus', function () { fieldsWithCaret.add(textarea); });
+    visual.addEventListener('beforeinput', function (event) { tidyPaneHistory(visual, event); });
+    visual.addEventListener('input', function (event) {
+      tidyPaneHistory(visual, event);
       markVisualEdited(root);
     });
 
@@ -3555,23 +3803,45 @@
       }
     }
 
+    // In a code box or a code span, the clipboard's text goes in as it is.
+    // Elsewhere the clipboard's HTML, or else its text read as Markdown,
+    // goes in as the pane shows it, and a text of one line keeps the space
+    // at either end of it.
     visual.addEventListener('paste', function (event) {
       const clipboard = event.clipboardData || window.clipboardData;
       if (!clipboard) { return; }
       const html = clipboard.getData('text/html');
-      const text = clipboard.getData('text/plain');
+      const text = String(clipboard.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+      const noAddress = html !== '' && holdsOnlyUnusablePictures(html);
+      const picture = noAddress || Array.from(clipboard.items || []).some(function (item) { return item.kind === 'file' && /^image\//i.test(item.type); });
+      const markdown = html && !noAddress ? htmlToMarkdown(html) : '';
+      const box = selectionInside(visual) ? codeAround(rangeInside(visual).startContainer, visual) : null;
+      const code = box ? text || markdown : '';
       let cleanHtml = '';
-      if (html) {
-        const markdown = htmlToMarkdown(html);
+      if (!box) {
         cleanHtml = markdown ? markdownToHtml(markdown) : '';
+        if (!cleanHtml && text) { cleanHtml = markdownToHtml(text); }
+        if (text.indexOf('\n') === -1 && cleanHtml.indexOf('<p>') === 0 && cleanHtml.lastIndexOf('<p>') === 0 && cleanHtml.slice(-4) === '</p>') {
+          cleanHtml = '<p>' + (/^[ \t]/.test(text) ? '&nbsp;' : '') + cleanHtml.slice(3, -4) + (/[ \t]$/.test(text) ? '&nbsp;' : '') + '</p>';
+        }
       }
-      if (!cleanHtml && text) {
-        cleanHtml = markdownToHtml(String(text).replace(/\r\n?/g, '\n'));
+      if (!cleanHtml && !code) {
+        // The browser would put the picture itself in the text, where the
+        // page does not show it.
+        if (picture) {
+          event.preventDefault();
+          showEditorNote(root, 'That picture was not pasted. Use Add Media to upload it and put it here.');
+        }
+        return;
       }
-      if (!cleanHtml) { return; }
       event.preventDefault();
-      insertPastedHtml(cleanHtml, visual);
-      visual.dispatchEvent(new Event('input', { bubbles: true }));
+      editPane(root, visual, function (pane, range) {
+        if (box) {
+          insertCodeText(range, codeAround(range.startContainer, pane), code);
+        } else {
+          insertPastedHtml(range, cleanHtml, pane);
+        }
+      });
       updateEditorMetrics(root);
       scheduleComposerViewportFill(root);
     });
