@@ -620,12 +620,31 @@
         renderSelectedFiles();
       }
 
+      // The first address in the text, as bms_link_preview_first_url() finds
+      // it: a bracket belongs to it while its pair does, as in
+      // /wiki/Bit_(horse), and an apostrophe inside it does too. Punctuation
+      // after it does not.
       function firstUrl(text) {
-        var match = String(text || '').match(/\bhttps?:\/\/[^\s<>()\[\]{}"']+/i);
+        var match = String(text || '').match(/\bhttps?:\/\/[^\s<>"]+/i);
         if (!match) {
           return '';
         }
-        return match[0].replace(/[\.,;:!?]+$/g, '');
+        var url = match[0];
+        var pairs = { '(': ')', '[': ']', '{': '}' };
+        var open = [];
+        var end = 0;
+        for (; end < url.length; end += 1) {
+          var character = url.charAt(end);
+          if (pairs[character]) {
+            open.push([end, pairs[character]]);
+          } else if (character === ')' || character === ']' || character === '}') {
+            if (!open.length || open[open.length - 1][1] !== character) {
+              break;
+            }
+            open.pop();
+          }
+        }
+        return url.slice(0, open.length ? open[0][0] : end).replace(/[.,;:!?']+$/, '');
       }
 
       function setLinkPreviewFields(previewData, enabled) {
