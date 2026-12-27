@@ -56,6 +56,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             bms_flash(implode(' ', $given) . $more($report['renamed']), 'info');
         }
+        if (!empty($report['addressed'])) {
+            bms_flash(count($report['addressed']) . ' file(s) have the address of another file, so their posts got others: ' . $posts($report['addressed'], ' the slug ') . '.' . $more($report['addressed']), 'info');
+        }
+        if (!empty($report['drafted'])) {
+            bms_flash(count($report['drafted']) . ' file(s) in a published/ folder came in as drafts: ' . $posts($report['drafted'], ' ') . '.' . $more($report['drafted']), 'info');
+        }
+        if (!empty($report['undated'])) {
+            bms_flash(count($report['undated']) . ' file(s) name a date that can\'t be read, and were dated today: ' . implode(', ', array_slice($report['undated'], 0, 10)) . '.' . $more($report['undated']), 'warning');
+        }
         if (!empty($report['converted'])) {
             bms_flash(count($report['converted']) . ' file(s) were not UTF-8. They were read as Windows-1252 (Latin-1) and converted to UTF-8; check their accented letters and punctuation: ' . implode(', ', array_slice(array_keys($report['converted']), 0, 10)) . '.' . $more($report['converted']), 'warning');
         }
@@ -78,7 +87,7 @@ bms_admin_header('Import Markdown', [
   <p class="system-intro">Advanced migration from private Markdown folders directly into database records.</p>
   <div class="system-warning"><strong>This operation writes immediately.</strong><p>There is no preview or dry run here. For an ordinary uploaded file, use <a href="<?= htmlspecialchars(bms_admin_url('import.php'), ENT_QUOTES, 'UTF-8') ?>">Import</a> to stage and review content first.</p></div>
   <?php $markdownFolders = []; foreach (array_keys(bms_markdown_folder_sections()) as $section) { $markdownFolders[$section] = '<code>' . htmlspecialchars($section . '/', ENT_QUOTES, 'UTF-8') . '</code>'; } ?>
-  <dl class="system-facts"><div><dt>Source</dt><dd>Trusted <code>.md</code> files placed with FTP or SFTP in <code>_bonumark_stream/content/</code>: <?= $markdownFolders['drafts'] ?> and <?= $markdownFolders['published'] ?> for Stream Posts, <?= $markdownFolders['pages/drafts'] ?> and <?= $markdownFolders['pages/published'] ?> for Pages. A file in <code>drafts/</code> imports as a draft; one in <code>published/</code> is published.</dd></div><div><dt>Destination</dt><dd>Database content records. The database remains the runtime source of truth.</dd></div><div><dt>Normal import</dt><dd>Imports the files that are new. A file whose post holds the same is passed over, and one whose address a post has with something else is left out and named.</dd></div></dl>
+  <dl class="system-facts"><div><dt>Source</dt><dd>Trusted <code>.md</code> files placed with FTP or SFTP in <code>_bonumark_stream/content/</code>: <?= $markdownFolders['drafts'] ?> and <?= $markdownFolders['published'] ?> for Stream Posts, <?= $markdownFolders['pages/drafts'] ?> and <?= $markdownFolders['pages/published'] ?> for Pages. A file in <code>drafts/</code> imports as a draft; one in <code>published/</code> is published, unless it says that it isn’t public, such as <code>draft: true</code>, or has a date still to come.</dd></div><div><dt>Destination</dt><dd>Database content records. The database remains the runtime source of truth.</dd></div><div><dt>Normal import</dt><dd>Imports the files that are new. A file whose post holds the same is passed over, and one whose address a post has with something else is left out and named.</dd></div></dl>
   <section class="system-section"><h2>Import private folders</h2>
     <form method="post" class="system-form">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">

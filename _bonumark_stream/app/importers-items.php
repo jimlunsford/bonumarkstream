@@ -170,6 +170,43 @@ function bms_import_markdown_is_unpublished(array $parsed): bool
     return $says && trim(is_scalar($frontMatter['published_at'] ?? null) ? (string)$frontMatter['published_at'] : '') === '';
 }
 
+/**
+ * What $marks, the values a source gives an item by their names, say that
+ * keeps it from being public, as in "is marked as a draft", or '' when they
+ * say nothing of the kind: a status that isn't a published one, draft: true,
+ * private: true, published: false, or a visibility that isn't public. Every
+ * format reads them the same way, so an item its source doesn't show to
+ * everyone is a draft here, whatever status the owner chooses.
+ */
+function bms_import_not_public_reason(array $marks): string
+{
+    $values = [];
+    foreach ($marks as $name => $value) {
+        if (is_scalar($value)) {
+            $text = is_bool($value) ? ($value ? 'true' : 'false') : strtolower(trim((string)$value));
+            // A note after the value, as in "draft: true # not yet".
+            $values[strtolower((string)$name)] = trim((string)preg_replace('/\s+#.*$/s', '', $text), " \t\"'");
+        }
+    }
+    $is = static fn(string $name, array $words): bool => in_array($values[$name] ?? '', $words, true);
+    $yes = ['true', 'yes', 'on', '1'];
+    $no = ['false', 'no', 'off', '0'];
+    $status = $values['status'] ?? '';
+    if ($is('draft', $yes) || $is('is_draft', $yes) || in_array($status, ['draft', 'drafts', 'auto-draft'], true)) {
+        return 'is marked as a draft';
+    }
+    if ($is('private', $yes) || $is('is_private', $yes) || $status === 'private' || !in_array($values['visibility'] ?? '', ['', 'public'], true)) {
+        return 'is marked as private';
+    }
+    if (in_array($status, ['scheduled', 'schedule', 'future'], true)) {
+        return 'is marked as scheduled';
+    }
+    if ($is('published', $no) || $is('is_published', $no)) {
+        return 'is marked as not published';
+    }
+    return $status === '' || bms_import_normalize_status($status) === 'published' ? '' : 'has the status ' . bms_text_substr($status, 0, 40);
+}
+
 function bms_import_normalize_status(string $value): string
 {
     $value = strtolower(trim($value));

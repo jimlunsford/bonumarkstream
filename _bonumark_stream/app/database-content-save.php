@@ -76,6 +76,14 @@ function bms_markdown_folder_file_after_save(array $original, string $noun): ?ar
         // No folder holds scheduled posts: the file of one is the draft's it was.
         $path = bms_content_path('drafts/' . basename((string)($original['filename'] ?? '')));
     }
+    if (($path === '' || !is_file($path)) && (string)($original['status'] ?? '') !== 'published') {
+        // One in published/ that says it is a draft came in as one.
+        $folder = (string)($original['post_type'] ?? 'stream') === 'page' ? 'pages/published/' : 'published/';
+        $path = bms_content_path($folder . basename((string)($original['filename'] ?? '')));
+        if (!is_file($path) || bms_import_markdown_draft_reason_of($path) === '') {
+            return null;
+        }
+    }
     if ($path === '' || !is_file($path)) {
         return null;
     }
@@ -473,6 +481,108 @@ function bms_import_markdown_post_is(array $post, array $page, bool $datedNow = 
         && (string)$post['description'] === (string)$page['description'];
 }
 
+/**
+ * Why the parsed file $page, in a published/ folder, comes in as a draft, or
+ * '': it says it isn't public (bms_import_not_public_reason()), its time
+ * $publishedAt is still to come, its "+++" block isn't read whole, or it
+ * holds nothing to publish.
+ */
+function bms_import_markdown_draft_reason(array $page, string $publishedAt): string
+{
+    $reason = bms_import_not_public_reason((array)$page['front_matter']);
+    if ($reason !== '') {
+        return $reason;
+    }
+    if ($publishedAt > gmdate('Y-m-d H:i:s')) {
+        return 'has a date that is still to come';
+    }
+    if (!empty($page['partly'])) {
+        return 'has a line in its +++ block that Bonumark Stream can\'t read';
+    }
+    return bms_document_holds_nothing($page) ? 'has no text and nothing else to show' : '';
+}
+
+/** bms_import_markdown_draft_reason() of the file at $path, or '' when it can't be read. */
+function bms_import_markdown_draft_reason_of(string $path): string
+{
+    require_once __DIR__ . '/importers.php';
+    try {
+        $page = bms_parse_markdown_file($path);
+        return bms_import_markdown_draft_reason($page, bms_import_markdown_published_instant($page));
+    } catch (Throwable $e) {
+        return '';
+    }
+}
+
+/**
+ * Give each of the $files its address, 'slug': the one it names or its title
+ * makes, unless another file of this import has that one. Then its name makes
+ * it, or else the next free number does, and 'given' is true. A file in
+ * drafts/ and one in published/ with one name or one text are the same post,
+ * and keep one address. The published files come first. A file without
+ * an address of its own whose post, from an earlier import, got such a one
+ * keeps it, whichever files are there this time. The post knows its file by
+ * its path until it is saved in Admin.
+ *
+ * @param list<array{section:string,target:string,page:array}> $files
+ */
+function bms_import_markdown_give_addresses(array $files): array
+{
+    $earlier = bms_db()->prepare('SELECT slug, title FROM ' . bms_table('posts') . " WHERE markdown_path = ? AND post_type = ? AND status IN ('published', 'draft', 'scheduled') ORDER BY id LIMIT 1");
+    $wanted = [];
+    foreach ($files as $index => $file) {
+        $page = $file['page'];
+        $type = bms_content_type_for_section($file['target']);
+        $base = (string)preg_replace('/\.md$/i', '', (string)$page['filename']);
+        $names = array_values(array_filter([bms_slug_text(bms_markdown_file_name_parts($base)['title']), bms_slug_text($base)], static fn(string $slug): bool => $slug !== ''));
+        $own = bms_slug_text((string)($page['front_matter']['slug'] ?? ''));
+        $slug = $own !== '' ? $own : (bms_slug_text((string)$page['title']) ?: ($names[0] ?? ($type === 'page' ? 'page-' : 'post-') . $page['date']));
+        $files[$index] += ['slug' => $slug, 'given' => false, 'names' => $names, 'type' => $type, 'own' => $own !== ''];
+        $wanted[$type][$slug] = ($wanted[$type][$slug] ?? 0) + 1;
+    }
+    // The published ones first, each folder's by name.
+    $order = array_keys($files);
+    usort($order, static fn(int $a, int $b): int => [str_ends_with($files[$a]['target'], 'drafts'), $files[$a]['page']['filename']] <=> [str_ends_with($files[$b]['target'], 'drafts'), $files[$b]['page']['filename']]);
+    $taken = [];
+    $waiting = [];
+    foreach ($order as $index) {
+        ['type' => $type, 'slug' => $slug, 'page' => $page] = $files[$index];
+        if ($type === 'stream' && bms_stream_slug_is_reserved($slug)) {
+            // The Stream archive's own: bms_import_markdown_file() gives another.
+            continue;
+        }
+        $earlier->execute(['content/' . $files[$index]['target'] . '/' . $page['filename'], $type]);
+        $post = $earlier->fetch();
+        $earlier->closeCursor();
+        if (is_array($post) && (string)$post['title'] === (string)$page['title']
+            && ((string)$post['slug'] === $slug || !$files[$index]['own'] || $wanted[$type][$slug] > 1 || bms_import_markdown_post_at($slug, 'published', $type) !== null)) {
+            $files[$index]['slug'] = (string)$post['slug'];
+            $taken[$type][(string)$post['slug']] ??= $index;
+        } else {
+            $waiting[] = $index;
+        }
+    }
+    foreach ($waiting as $index) {
+        ['type' => $type, 'slug' => $slug, 'page' => $page, 'names' => $names] = $files[$index];
+        $first = $taken[$type][$slug] ?? null;
+        if ($first !== null && $files[$first]['target'] !== $files[$index]['target']
+            && ($files[$first]['page']['filename'] === $page['filename'] || bms_markdown_file_text_is($files[$first]['page'], $page))) {
+            continue;
+        }
+        if ($first !== null) {
+            $free = static function (string $candidate) use (&$taken, $type, $page): bool {
+                $post = isset($taken[$type][$candidate]) ? null : bms_import_markdown_post_at($candidate, 'published', $type);
+                return !isset($taken[$type][$candidate]) && !($type === 'stream' && bms_stream_slug_is_reserved($candidate)) && ($post === null || bms_markdown_file_text_is($page, $post));
+            };
+            $files[$index]['given'] = true;
+            $files[$index]['slug'] = array_values(array_filter($names, $free))[0] ?? bms_first_free_slug($slug, static fn(string $candidate): bool => !$free($candidate));
+        }
+        $taken[$type][$files[$index]['slug']] = $index;
+    }
+    usort($files, static fn(array $a, array $b): int => str_ends_with($a['target'], 'drafts') <=> str_ends_with($b['target'], 'drafts'));
+    return $files;
+}
+
 /** What a message calls the item $post: "the draft “A name”". */
 function bms_import_markdown_post_label(array $post): string
 {
@@ -520,6 +630,11 @@ function bms_import_markdown_last_run(): int
  * still to come (bms_import_draft_dates()). A file that names no time is
  * published at the time of the import.
  *
+ * A file in published/ that says it isn't public comes in as a draft
+ * (bms_import_markdown_draft_reason()). Files with one address get one each
+ * (bms_import_markdown_give_addresses()). A file the site can't store is left
+ * out with the reason, as an uploaded one is, and the rest come in.
+ *
  * Returns how many posts were written. $report says the rest, by
  * section/filename: 'refused' each file left out with the reason; 'held' each
  * left out for the post it would replace, with that post's label; 'gone' the files whose posts aren't on the site any more; 'replaced' each
@@ -527,12 +642,15 @@ function bms_import_markdown_last_run(): int
  * 'times_approximate' each whose time could not be stored exactly on this
  * site; 'renamed' each Stream Post file whose own address the Stream archive
  * keeps (bms_stream_slug_is_reserved()), with the address its post got and
- * where the file was set aside ('' when it couldn't be); and 'converted' each
- * file converted to UTF-8 (bms_list_import_markdown_files()).
+ * where the file was set aside ('' when it couldn't be); 'addressed' each file
+ * whose post got another address than its own, with that address; 'drafted'
+ * each in published/ that came in as a draft, with the reason; 'undated' the
+ * files with a date that can't be read; and 'converted' each file converted
+ * to UTF-8 (bms_list_import_markdown_files()).
  */
 function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false, ?array &$report = null): int
 {
-    $report = ['times_approximate' => [], 'refused' => [], 'converted' => [], 'renamed' => [], 'held' => [], 'gone' => [], 'replaced' => [], 'same' => 0];
+    $report = ['times_approximate' => [], 'refused' => [], 'converted' => [], 'renamed' => [], 'held' => [], 'gone' => [], 'replaced' => [], 'addressed' => [], 'drafted' => [], 'undated' => [], 'same' => 0];
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         return 0;
     }
@@ -546,36 +664,59 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
         $report['refused'] += $notes['refused'];
         $report['converted'] += $notes['converted'];
         foreach ($pages as $page) {
+            $source = $section . '/' . $page['filename'];
+            $dated = bms_import_markdown_created_raw($page);
             // The date is stored as an uploaded file's is: a date with a
             // time, such as 2024-03-10T08:30:00-05:00, by its day.
             $page['date'] = bms_import_normalize_date((string)($page['date'] ?? ''));
             $publishedAt = bms_import_markdown_published_instant($page);
-            $unpublished = bms_content_status_for_section($section) === 'draft' && bms_import_markdown_is_unpublished($page);
-            $datedNow = $publishedAt > gmdate('Y-m-d H:i:s') && bms_content_status_for_section($section) === 'draft';
+            if (bms_document_holds_nothing($page)) {
+                // A line an emptied draft was given is no text.
+                $page['body'] = '';
+            }
+            $problems = bms_import_item_problems(new BMS_ImportItem((string)$page['title'], (string)($page['front_matter']['slug'] ?? ''), (string)$page['body'], $page['date'], '', (string)$page['description'], 'draft', '', '', $page['tags'], [], bms_content_type_for_section($section)), strlen((string)$page['raw']) * 2);
+            if ($problems !== []) {
+                $report['refused'][$source] = implode(' ', $problems);
+                continue;
+            }
+            if ($publishedAt === '' && $dated !== '') {
+                $report['undated'][] = $source;
+            }
+            $reason = bms_content_status_for_section($section) === 'published' ? bms_import_markdown_draft_reason($page, $publishedAt) : '';
+            $target = $reason !== '' ? str_replace('published', 'drafts', $section) : $section;
+            $unpublished = bms_content_status_for_section($target) === 'draft' && bms_import_markdown_is_unpublished($page);
+            $datedNow = $publishedAt > gmdate('Y-m-d H:i:s') && bms_content_status_for_section($target) === 'draft';
             if ($datedNow) {
                 ['date' => $date, 'created_at' => $createdAt, 'published_at' => $publishedAt] = bms_import_draft_dates($page['date'], (string)($page['stream_created_at'] ?? ''), $publishedAt);
                 $dates = ['date' => $date, 'stream_created_at' => $createdAt];
                 $page = array_replace($page, $dates, ['front_matter' => array_replace($page['front_matter'], $dates)]);
             }
-            $files[] = ['section' => $section, 'page' => $page, 'published_at' => $unpublished ? '' : $publishedAt, 'dated_now' => $datedNow];
+            $files[] = ['section' => $section, 'target' => $target, 'draft_reason' => $reason, 'page' => $page, 'published_at' => $unpublished ? '' : $publishedAt, 'dated_now' => $datedNow];
         }
     }
     // Let this site read the files' publication times as UTC first; see
     // bms_portability_prepare_publication_cutover().
     $instants = array_values(array_filter(array_column($files, 'published_at')));
     $cutover = $instants !== [] ? bms_portability_prepare_publication_cutover($instants) : '';
-    // The addresses the Stream Post files name. A file that gets another
-    // than its own is given none of them, so it takes no other file's post.
+    $files = bms_import_markdown_give_addresses($files);
+    // The addresses of the Stream Post files. One whose own the Stream
+    // archive keeps is given none of them, so it takes no other file's post.
     $named = [];
     foreach ($files as $file) {
-        if (!str_starts_with($file['section'], 'pages/')) {
-            $named[bms_slugify((string)($file['page']['slug'] ?? ''))] = true;
+        if ($file['type'] === 'stream') {
+            $named[$file['slug']] = true;
         }
     }
     $count = bms_publication_import($federate, static function () use ($files, $named, $cutover, $force, $lastRun, &$report): int {
         $written = [];
         foreach ($files as $file) {
-            $postId = bms_import_markdown_file($file, $named, $cutover, $force, $lastRun, $report);
+            try {
+                $postId = bms_import_markdown_file($file, $named, $cutover, $force, $lastRun, $report);
+            } catch (Throwable $e) {
+                bms_log_sanitized_exception('import-markdown', $e, 'file left out');
+                $report['refused'][$file['section'] . '/' . $file['page']['filename']] = bms_import_failure_reason($e);
+                continue;
+            }
             if ($postId > 0) {
                 $written[$postId] = true;
             }
@@ -592,19 +733,23 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
  * Import one file of bms_import_markdown_content_to_database(), and add to
  * its $report. Returns the id of the post written, or 0 when none was.
  *
- * @param array{section:string,page:array,published_at:string,dated_now:bool} $file
+ * @param array{section:string,target:string,draft_reason:string,page:array,published_at:string,dated_now:bool,slug:string,given:bool,type:string} $file
  * @param array<string,true> $named the addresses the import's Stream Post files name
  */
 function bms_import_markdown_file(array $file, array $named, string $cutover, bool $force, int $lastRun, array &$report): int
 {
     $page = $file['page'];
-    $section = $file['section'];
-    $filename = (string)($page['filename'] ?? ((string)($page['slug'] ?? 'content') . '.md'));
-    $source = $section . '/' . $filename;
-    $postType = bms_content_type_for_section($section);
+    $section = $file['target'];
+    $filename = (string)$page['filename'];
+    $source = $file['section'] . '/' . $filename;
+    $postType = $file['type'];
     $status = bms_content_status_for_section($section);
-    $slug = bms_slugify((string)($page['slug'] ?? pathinfo($filename, PATHINFO_FILENAME)));
+    $slug = $file['slug'];
     $moved = '';
+    $page['slug'] = $slug;
+    if (isset($page['front_matter']['slug']) && bms_slug_text((string)$page['front_matter']['slug']) !== $slug) {
+        $page['front_matter']['slug'] = $slug;
+    }
     if ($postType === 'stream' && bms_stream_slug_is_reserved($slug) && !bms_find_database_content_by_slug_status($slug, $status, 'stream')) {
         // The Stream archive's own address: the post gets another, as
         // when another post has it. A file whose text a numbered post
@@ -694,7 +839,13 @@ function bms_import_markdown_file(array $file, array $named, string $cutover, bo
         $report['replaced'][$source] = $replaced;
     }
     if (!$exact) {
-        $report['times_approximate'][] = $section . '/' . $filename;
+        $report['times_approximate'][] = $source;
+    }
+    if ($file['given']) {
+        $report['addressed'][$source] = $slug;
+    }
+    if ($file['draft_reason'] !== '') {
+        $report['drafted'][$source] = $file['draft_reason'];
     }
     if ($moved !== '') {
         // Its file names an address the post doesn't have, so a later

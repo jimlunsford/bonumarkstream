@@ -62,6 +62,15 @@
  * or several, and a scheduled post that goes out settle the post's file, so
  * Force makes no second draft of a post.
  *
+ * Files as other programs write them (Work 86D). Files with one title, or
+ * none, each make a post, at the address their names make where another file
+ * has theirs, and keep it in later imports. A file in published/ that says it
+ * isn't public, or whose date is still to come, comes in as a draft and is
+ * named. A file the site can't store is left out and named, and the rest come
+ * in. Lists on one line, quotation marks, values on several lines, a date in
+ * the file's name and Hugo's "+++" block are read. A file without a text has
+ * none: its settings block is never shown.
+ *
  * A first line with spaces before its # shows (Work 65D). Markdown Folders
  * keeps a file's text as written, so a Stream Post and a Page whose first
  * line is "  # ..." are stored with those spaces. That line shows as text,
@@ -607,7 +616,7 @@ bts_section('An import loses nothing a post held', static function () use ($sour
     mdf_write($site, 'published', 'second.md', $file('Second', 'second', 'Another tpyo.'));
     $said = mdf_notices(mdf_import_folders($site, $owner));
     bts_check($body('harbor') === 'My own words about the harbor.' && $body('about', 'page') === 'My own Page.', 'An import leaves both as they are');
-    bts_check(str_contains($said, '2 file(s) were left out, because a post has their address and holds something else: published/harbor.md and the published post “') && str_contains($said, 'pages/published/about.md and the published Page “About”'), 'It names both files, each with what has its address (' . $said . ')');
+    bts_check(str_contains($said, '2 file(s) were left out, because a post has their address and holds something else: ') && str_contains($said, 'published/harbor.md and the published post “My own words') && str_contains($said, 'pages/published/about.md and the published Page “About”'), 'It names both files, each with what has its address (' . $said . ')');
 
     // A new file later needs no Force, and a file whose post holds the same is passed over.
     mdf_write($site, 'published', 'later.md', $file('Later', 'later', 'A file added later.'));
@@ -725,6 +734,99 @@ bts_section('Publishing a draft settles its file', static function () use ($sour
     bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => $token(), 'post_id' => $id('by-list')]);
     mdf_import_folders($site, $owner, ['force_import' => '1']);
     bts_check_same($status()['by-list'], 'draft', 'The status of a post moved back to Drafts, after Force');
+    bts_site_stop($site);
+});
+
+bts_section('Files with one title or none', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    $posts = static function () use ($site): array {
+        return array_map('trim', array_column(bts_pdo()->query("SELECT CONCAT(post_type, ' ', slug) AS address, content_body FROM `" . bts_site($site)['prefix'] . 'posts` ORDER BY address')->fetchAll(PDO::FETCH_ASSOC), 'content_body', 'address'));
+    };
+    mdf_write($site, 'published', '2024-01-01-weekly.md', "---\ntitle: Weekly notes\n---\nWeek one.\n");
+    mdf_write($site, 'published', '2024-01-08-weekly.md', "---\ntitle: Weekly notes\n---\nWeek two.\n");
+    mdf_write($site, 'published', '2024-01-15-weekly.md', "---\ntitle: Weekly notes\n---\nWeek three.\n");
+    mdf_write($site, 'published', 'Morning walk.md', "Morning words.\n");
+    mdf_write($site, 'published', 'evening_walk.md', "Evening words.\n");
+    mdf_write($site, 'published', 'one.md', "---\ntitle: One\nslug: shared\n---\nShared one.\n");
+    mdf_write($site, 'published', 'two.md', "---\ntitle: Two\nslug: shared\n---\nShared two.\n");
+    mdf_write($site, 'pages/published', 'first.md', "---\ntitle: A Page\n---\nPage one.\n");
+    mdf_write($site, 'pages/published', 'second.md', "---\ntitle: A Page\n---\nPage two.\n");
+    mdf_write($site, 'published', '東京.md', "---\ntitle: 東京\ndate: 2024-02-01\n---\nTokyo.\n");
+    mdf_write($site, 'published', '大阪.md', "---\ntitle: 大阪\ndate: 2024-02-01\n---\nOsaka.\n");
+    $said = mdf_notices(mdf_import_folders($site, $owner));
+    $made = $posts();
+    $expected = ['page a-page' => 'Page one.', 'page second' => 'Page two.', 'stream 2024-01-08-weekly' => 'Week three.', 'stream evening-walk' => 'Evening words.', 'stream morning-walk' => 'Morning words.',
+        'stream post-2024-02-01' => 'Osaka.', 'stream post-2024-02-01-2' => 'Tokyo.', 'stream shared' => 'Shared one.', 'stream two' => 'Shared two.', 'stream weekly' => 'Week two.', 'stream weekly-notes' => 'Week one.'];
+    $texts = array_values($made);
+    sort($texts);
+    $wanted = array_values($expected);
+    sort($wanted);
+    bts_check_same($texts, $wanted, 'The texts of the posts eleven files make');
+    bts_check_same([$made['stream weekly-notes'] ?? '', $made['stream weekly'] ?? '', $made['stream shared'] ?? '', $made['stream two'] ?? '', $made['page a-page'] ?? '', $made['page second'] ?? '', $made['stream morning-walk'] ?? ''], ['Week one.', 'Week two.', 'Shared one.', 'Shared two.', 'Page one.', 'Page two.', 'Morning words.'], 'The first file has the address its title makes, another the one its name makes: their texts');
+    bts_check((string)bts_row($site, 'posts', 'slug = ?', ['morning-walk'])['title'] === 'Morning walk' && (string)bts_row($site, 'posts', 'slug = ?', ['evening-walk'])['title'] === 'evening walk', 'A file without a title has its name as its title');
+    bts_check(str_contains($said, 'Imported or refreshed 11 content record(s).') && str_contains($said, 'have the address of another file') && str_contains($said, 'published/two.md the slug two'), 'The result counts the posts, and names those with another address (' . $said . ')');
+
+    // Again, with one file fewer: each file still finds its own post.
+    unlink(bts_site($site)['root'] . '/_bonumark_stream/content/published/2024-01-01-weekly.md');
+    unlink(bts_site($site)['root'] . '/_bonumark_stream/content/published/one.md');
+    $said = mdf_notices(mdf_import_folders($site, $owner));
+    bts_check($posts() === $made && str_contains($said, '9 file(s) were passed over'), 'Imported again without two of them, the others are passed over (' . $said . ')');
+    mdf_import_folders($site, $owner, ['force_import' => '1']);
+    bts_check($posts() === $made && mdf_revisions($site) === [], 'So are they with Force: no post holds another one\'s text');
+    bts_site_stop($site);
+});
+
+bts_section('A published file that is not public, and a bad one', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/Indianapolis']);
+    $owner = bts_login($site);
+    $files = [
+        'jekyll' => "---\ntitle: Jekyll\npublished: false\ndate: 2024-03-01\n---\nWords.\n", 'hugo' => "---\ntitle: Hugo\ndraft: true # not yet\n---\nWords.\n", 'private' => "---\ntitle: Private\nstatus: private\n---\nWords.\n",
+        'planned' => "---\ntitle: Planned\ndate: 2099-01-01\n---\nWords.\n", 'toml' => "+++\ntitle = \"Toml\"\ndraft = true\n+++\nWords.\n", 'odd-toml' => "+++\ntitle = \"Odd toml\"\nauthor = {name = \"A\"}\n+++\nWords.\n", 'empty' => "---\ntitle: Empty\n---\n",
+        'public' => "---\ntitle: Public\nstatus: published\npublished: 2024-03-01\n---\nWords.\n", 'plain' => "---\ntitle: Plain\n---\nWords.\n",
+        'long' => "---\ntitle: " . str_repeat('Long ', 60) . "\n---\nWords.\n", 'no-day' => "---\ntitle: No day\ndate: 2024-02-30\n---\nWords.\n", 'zz-last' => "---\ntitle: Zz last\n---\nWords.\n",
+    ];
+    foreach ($files as $name => $text) {
+        mdf_write($site, 'published', $name . '.md', $text);
+    }
+    $said = mdf_notices(mdf_import_folders($site, $owner));
+    $status = array_column(bts_pdo()->query('SELECT slug, status FROM `' . bts_site($site)['prefix'] . 'posts` ORDER BY slug')->fetchAll(PDO::FETCH_ASSOC), 'status', 'slug');
+    bts_check_same($status, ['empty' => 'draft', 'hugo' => 'draft', 'jekyll' => 'draft', 'odd-toml' => 'draft', 'plain' => 'published', 'planned' => 'draft', 'private' => 'draft', 'public' => 'published', 'toml' => 'draft', 'zz-last' => 'published'], 'The status each file in published/ is imported with');
+    bts_check(str_contains($said, '7 file(s) in a published/ folder came in as drafts:') && str_contains($said, 'published/jekyll.md is marked as not published') && str_contains($said, 'published/planned.md has a date that is still to come') && str_contains($said, 'published/odd-toml.md has a line in its +++ block'), 'Each draft is named with the reason (' . $said . ')');
+    bts_check(str_contains($said, '2 file(s) were not imported.') && str_contains($said, 'published/long.md: Its title is 299 characters long.') && str_contains($said, 'published/no-day.md: Its date, 2024-02-30, is not a calendar date.'), 'Each file that can\'t be stored is named with the reason');
+    $visitor = [];
+    bts_check(!str_contains(bts_request($site, '/', $visitor)['body'], '/stream/planned/') && bts_request($site, '/stream/hugo/', $visitor)['status'] === 404, 'A visitor finds none of the drafts');
+    mdf_import_folders($site, $owner, ['force_import' => '1']);
+    bts_check_same(array_column(bts_pdo()->query('SELECT slug, status FROM `' . bts_site($site)['prefix'] . 'posts` ORDER BY slug')->fetchAll(PDO::FETCH_ASSOC), 'status', 'slug'), $status, 'With Force, the statuses');
+    // Published in Admin, such a draft's file is settled too.
+    bts_request($site, '/admin/publish.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/content.php', $owner)['body']), 'post_id' => (string)bts_row($site, 'posts', 'slug = ?', ['hugo'])['id'], 'type' => 'draft', 'return' => 'content']);
+    mdf_import_folders($site, $owner, ['force_import' => '1']);
+    bts_check((string)bts_row($site, 'posts', 'slug = ?', ['hugo'])['status'] === 'published' && !is_file(bts_site($site)['root'] . '/_bonumark_stream/content/published/hugo.md'), 'A draft from published/ that is published in Admin stays published, and its file is settled');
+    bts_site_stop($site);
+});
+
+bts_section('Settings blocks as other programs write them', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    mdf_write($site, 'published', '2023-02-02-by-name.md', "---\ntitle: She said \"hi\"\ntags: [travel, \"photos, old\", 'it''s']\ndescription: >\n  Folded words\n  over lines\n---\nWords.\n");
+    mdf_write($site, 'published', 'quoted.md', "---\ntitle: 'Quoted'\ntags:\n  - \"'quoted'\"\n  - He said \"hi\"\ncategory: [News]\n---\nWords.\n");
+    mdf_write($site, 'published', 'toml.md', "+++\ntitle = 'Toml'\ndate = 2024-03-10T08:30:00-05:00\ntags = [\"a\", \"b\"]\n[params]\nx = 1\n+++\n\nToml words.\n");
+    mdf_write($site, 'published', 'photo.md', "---\ntitle: Photo\nfeatured_media: media/2024/01/a.jpg\nlocation_name: \"A secret place\"\nlocation_locality: \"Paoli\"\nlocation_display_mode: city\n---\n");
+    mdf_import_folders($site, $owner);
+    $row = static fn(string $slug): array => bts_row($site, 'posts', 'slug = ?', [$slug]);
+    $tags = static fn(string $slug): array => array_column(bts_pdo()->query('SELECT t.name FROM `' . bts_site($site)['prefix'] . 'post_terms` pt JOIN `' . bts_site($site)['prefix'] . "terms` t ON t.id = pt.term_id WHERE t.term_type = 'tag' AND pt.post_id = " . (int)$row($slug)['id'] . ' ORDER BY t.id')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    bts_check_same([(string)$row('she-said-hi')['title'], $tags('she-said-hi'), (string)$row('she-said-hi')['description'], (string)$row('she-said-hi')['published_at']], ['She said "hi"', ['travel', 'photos, old', "it's"], 'Folded words over lines', '2023-02-02 00:00:00'], 'A Jekyll file\'s title, tags, description and time');
+    bts_check_same([(string)$row('quoted')['title'], $tags('quoted')], ['Quoted', ["'quoted'", 'He said "hi"']], 'Quotation marks in a title and in tags');
+    bts_check_same([trim((string)$row('toml')['content_body']), $tags('toml'), (string)$row('toml')['published_at'], (string)$row('toml')['status']], ['Toml words.', ['a', 'b'], '2024-03-10 13:30:00', 'published'], 'A Hugo file\'s text, tags, time and status');
+    bts_check_same(trim((string)$row('photo')['content_body']), '', 'The text of a file that has only a settings block');
+    $visitor = [];
+    $page = bts_request($site, '/stream/photo/', $visitor);
+    bts_check($page['status'] === 200 && !str_contains($page['body'], 'A secret place'), 'Its page doesn\'t show the place it hides');
+
+    // The same file, uploaded alone.
+    $preview = mdf_preview($site, $owner, 'alone.md', 'text/markdown', "---\ntitle: Alone\nfeatured_media: media/2024/01/a.jpg\nlocation_name: \"A secret place\"\nlocation_locality: \"Paoli\"\nlocation_display_mode: city\n---\n");
+    mdf_confirm($site, $owner, $preview);
+    bts_check_same(trim((string)$row('alone')['content_body']), '', 'Uploaded alone, its text');
     bts_site_stop($site);
 });
 
