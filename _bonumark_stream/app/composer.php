@@ -88,22 +88,20 @@ function bms_composer_preserve_request(string $key, array $input, bool $safeToRe
         }
     }
     // A text refused again keeps its place; a new one waits after the others.
+    // One of this composer's whose save was never confirmed, which may be
+    // posted and can't be sent again, gives way to a new one, so that it
+    // doesn't hold the composer for good.
     $kept = bms_composer_recoveries();
     $place = array_search($key, array_column($kept, 'composer_request_key'), true);
     if ($place === false) {
+        $kept = array_values(array_filter($kept, static fn(array $other): bool => !bms_composer_unconfirmed($other)
+            || ($other['return_to'] ?? '') !== ($recovery['return_to'] ?? '')
+            || ($other['activitypub_reply_object_uri'] ?? '') !== ($recovery['activitypub_reply_object_uri'] ?? '')));
         $kept[] = $recovery;
     } else {
         $kept[$place] = $recovery;
     }
     bms_composer_store_recoveries(array_slice($kept, -10));
-    // With another text kept for the same composer, one whose save was never
-    // confirmed doesn't hold that composer for good (bms_composer_recovery()).
-    $here = bms_composer_recoveries_here((string)($recovery['return_to'] ?? ''), (string)($recovery['activitypub_reply_object_uri'] ?? ''));
-    foreach (count($here) > 1 ? $here : [] as $other) {
-        if (isset($_SESSION['bms_composer_requests'][$other['composer_request_key'] ?? ''])) {
-            $_SESSION['bms_composer_requests'][$other['composer_request_key']]['followed'] = true;
-        }
-    }
 }
 
 /** The texts that were not posted, the oldest first. A session from an earlier version holds one, not a list. */
@@ -145,23 +143,14 @@ function bms_composer_unconfirmed(array $kept): bool
 /**
  * The oldest text of this composer's that was not posted, or, when each was
  * blank, what the oldest held beside it. One whose save was never confirmed
- * comes after those that can be sent. Where it was kept beside another, it is
- * shown once and then forgotten, unless the page doesn't go out
- * (bms_put_back_notices()): it would hold the composer, and what waits for
- * it, for good.
+ * comes after those that can be sent.
  */
 function bms_composer_recovery(string $returnTo, string $replyUri): array
 {
     $here = bms_composer_recoveries_here($returnTo, $replyUri);
     $written = array_values(array_filter($here, static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''));
     $sendable = array_values(array_filter($written, static fn(array $kept): bool => !bms_composer_unconfirmed($kept)));
-    $shown = $sendable[0] ?? $written[0] ?? $here[0] ?? [];
-    $key = (string)($shown['composer_request_key'] ?? '');
-    if ($shown !== [] && bms_composer_unconfirmed($shown) && !empty($_SESSION['bms_composer_requests'][$key]['followed'])) {
-        $GLOBALS['bms_taken_notices']['bms_composer_recovery'][] = $shown;
-        bms_composer_store_recoveries(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => ($kept['composer_request_key'] ?? '') !== $key));
-    }
-    return $shown;
+    return $sendable[0] ?? $written[0] ?? $here[0] ?? [];
 }
 
 function bms_composer_response(bool $ok, string $returnTo, string $message = '', int $status = 422): never

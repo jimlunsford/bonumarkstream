@@ -203,16 +203,20 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         if (bms_share_target_pending_shares() !== []) {
             bms_share_target_promise_pending();
             // Other texts that weren't posted come before what was shared.
-            $others = array_filter(bms_composer_recoveries_here(bms_stream_safe_return_url($returnSource), $replyUri), static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''
-                && ($kept['composer_request_key'] ?? '') !== ($recovery['composer_request_key'] ?? ''));
+            $others = array_values(array_filter(bms_composer_recoveries_here(bms_stream_safe_return_url($returnSource), $replyUri), static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''
+                && ($kept['composer_request_key'] ?? '') !== ($recovery['composer_request_key'] ?? '')));
+            $waits = 'This text was not posted yet. Post it, and what you just shared comes next.';
+            if (bms_composer_unconfirmed($recovery)) {
+                // A save that could not be confirmed can't be sent again from here.
+                $waits = 'This text may not have been posted. Check your Stream and Drafts. What you just shared is still waiting.';
+            } elseif (array_filter($others, 'bms_composer_unconfirmed') !== []) {
+                $waits = 'This text was not posted yet. What you just shared is still waiting.';
+            } elseif ($others !== []) {
+                $waits = 'This text was not posted yet. Post it, and the next one comes up. What you just shared comes after them.';
+            }
             $flashes[] = [
                 'type' => 'warning',
-                // A save that could not be confirmed can't be sent again from here.
-                'message' => bms_composer_unconfirmed($recovery)
-                    ? 'This text may not have been posted. Check your Stream and Drafts. What you just shared is still waiting.'
-                    : ($others === []
-                        ? 'This text was not posted yet. Post it, and what you just shared comes next.'
-                        : 'This text was not posted yet. Post it, and the next one comes up. What you just shared comes after them.'),
+                'message' => $waits,
                 'class' => 'is-warning',
             ];
         }
