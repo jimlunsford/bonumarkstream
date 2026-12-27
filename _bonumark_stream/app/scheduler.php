@@ -14,9 +14,10 @@ function bms_scheduled_tasks_lock_path(): string
 }
 
 /**
- * The lock file at $path, opened, or false. One that is there is opened for
- * reading, which is all flock() needs, so a file another account made, as a
- * cron run by another account may, does not stop the site's own runs.
+ * The lock file at $path, opened, or false. A file another account made, as a
+ * cron run by another account may, is opened for reading, so it does not stop
+ * the site's own runs. Others are opened for writing, which flock() needs on
+ * a network file system.
  */
 function bms_scheduled_open_lock(string $path): mixed
 {
@@ -24,7 +25,8 @@ function bms_scheduled_open_lock(string $path): mixed
     if (!is_dir($directory)) {
         @mkdir($directory, 0755, true);
     }
-    return @fopen($path, is_file($path) ? 'r' : 'c');
+    $handle = @fopen($path, 'c');
+    return $handle !== false || !is_file($path) ? $handle : @fopen($path, 'r');
 }
 
 /** The account PHP runs as here, or '' when PHP cannot tell. */

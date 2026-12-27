@@ -343,6 +343,9 @@ $post('scheduled-tasks',['scheduled_tasks_action'=>'run_now']);
 bts_expect($setting('scheduled_tasks_last_status')==='completed','A lock file that can only be read does not stop a run');
 chmod($lock,0644);
 require_once $root . '/_bonumark_stream/app/scheduler.php';
+// The site's own lock file is opened for writing, which flock() needs on a network file system.
+$own=$root.'/_bonumark_stream/tmp/lock-probe';touch($own);$handle=bms_scheduled_open_lock($own);
+bts_expect(is_resource($handle) && stream_get_meta_data($handle)['mode']==='c','A lock file the site can write is opened for writing');fclose($handle);unlink($own);
 $keys=[];
 $webCron=static function(string $html):array{$screen=bms_system_test_screen($html);$section=bms_system_test_section($screen,'Protected web cron');return $section===null?[]:[bms_system_test_texts($screen,'./div/span',$section),bms_system_test_texts($screen,'.//button',$section)];};
 $webCronStates=['before'=>$webCron($get('scheduled-tasks')['body'])];
