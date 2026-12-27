@@ -1600,9 +1600,21 @@
     return copy.outerHTML;
   }
 
+  // The text of a code box, read as it shows. The browser can put text in
+  // the box beside its code element, as when a paragraph is joined to it:
+  // that text is code too, and a picture or a player joined with it is
+  // written as its Markdown.
   function mdCodeText(pre) {
     const code = pre.querySelector('code') || pre;
     let text = '';
+    function anyTextAfter(node) {
+      for (let at = node; at !== pre; at = at.parentNode) {
+        for (let next = at.nextSibling; next; next = next.nextSibling) {
+          if (!mdNodeIsEmpty(next)) { return true; }
+        }
+      }
+      return false;
+    }
     function walk(node) {
       const children = Array.from(node.childNodes);
       children.forEach(function (child, index) {
@@ -1614,7 +1626,12 @@
         const tag = child.tagName.toLowerCase();
         if (tag === 'br') {
           // The line break a browser keeps at the end of an edited block only holds a caret.
-          if (node !== code || index !== children.length - 1) { text += '\n'; }
+          const holdsCaret = index === children.length - 1 && (node === code || node === pre) && !anyTextAfter(child);
+          if (!holdsCaret) { text += '\n'; }
+          return;
+        }
+        if (/^(img|audio|video)$/.test(tag)) {
+          text += mdInline(child, true);
           return;
         }
         if (/^(div|p|li|tr)$/.test(tag) && text !== '' && text.slice(-1) !== '\n') { text += '\n'; }
@@ -1622,7 +1639,7 @@
         walk(child);
       });
     }
-    walk(code);
+    walk(pre);
     return text.replace(/\u00A0/g, ' ');
   }
 
