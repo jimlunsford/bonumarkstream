@@ -533,6 +533,17 @@ function pf_check_screens(string $site, string $log): void
         bts_check(count(array_filter($entries, static fn(string $entry): bool => str_contains($entry, $line))) === 4 && count($entries) >= 4 && (!$warned || count($entries) === 8), 'The error log names each of the four once' . ($warned ? ', and has PHP\'s warnings' : '') . ' (' . count($entries) . ' entries' . (count($entries) === 4 ? '' : ': ' . substr(implode(' / ', $entries), 0, 500)) . ')');
         bts_check(pf_holds($logged, [PF_TYPED]) === [], 'It doesn\'t hold what a function was given');
     }
+    // An editor goes out whole or not at all: a save of half of it would drop
+    // what the other half held.
+    foreach (['edit.php' => ['harbor', '<?php bms_stream_revision_fields($page); ?>'], 'page-edit.php' => ['about', '<?php bms_stream_revision_fields($page); ?>']] as $editor => [$slug, $marker]) {
+        $address = '/admin/' . $editor . '?id=' . (int)(bts_row($site, 'posts', 'slug = ?', [$slug])['id'] ?? 0);
+        pf_with_admin_code($site, $editor, $marker, '<?php throw new LogicException("detail for the log"); ?>', static function () use ($site, $owner, $address, $editor): void {
+            $answer = pf_open($site, [[$address, $owner]])[0];
+            $why = pf_wrong($site, $answer, 'admin', 500, PF_NOTICE);
+            bts_check($why === '' && !str_contains($answer['body'], 'id="stream-editor-form"'), 'admin/' . $editor . ' that fails part way answers with the failure page, with no part of the editor' . ($why === '' ? '' : ' (' . $why . ')'));
+        });
+        bts_check(str_contains(pf_open($site, [[$address, $owner]])[0]['body'], 'id="stream-editor-form"'), 'And opens whole otherwise');
+    }
     // What the last screen left for the next page is on the next that goes
     // out: not on one that fails in its header, or, where the host holds
     // the whole page back, after it.
@@ -560,7 +571,7 @@ function pf_check_own_answers(string $site, string $log, bool $compressed): void
 {
     $stored = (string)file_get_contents(bts_site($site)['root'] . '/_bonumark_stream/config.php');
     $with = static fn(string $code): string => "<?php\n" . $code . "\n" . substr($stored, strlen("<?php\n"));
-    $paths = ['/', '/feed.xml', '/admin/login.php', '/install.php', '/manifest.php', '/api/v1/status', '/analytics.php'];
+    $paths = ['/', '/feed.xml', '/sitemap.xml', '/account/', '/admin/login.php', '/install.php', '/manifest.php', '/api/v1/status', '/analytics.php'];
     $paths = array_combine($paths, $paths);
     $wrong = static fn(array $answers, callable $right): array => array_map(static fn(array $answer): string => 'HTTP ' . $answer['status'] . ' ' . substr($answer['body'], 0, 80), array_filter($answers, static fn(array $answer): bool => !$right($answer)));
     $redirect = "header('Location: https://stream.example' . \$_SERVER['REQUEST_URI'], true, 301); exit;";

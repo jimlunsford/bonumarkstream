@@ -86,6 +86,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+// The editor goes out whole or not at all: half of it, saved, would drop what the other half held.
+ob_start();
 bms_admin_header('Edit Page', [
     ['label' => 'Back to Pages', 'href' => bms_admin_url('pages.php'), 'style' => 'secondary'],
     bms_editor_screen_controls_action('page', true),
