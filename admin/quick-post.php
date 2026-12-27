@@ -124,6 +124,9 @@ try {
     $scheduledAtUtc = null;
     if ($targetStatus === 'scheduled') {
         $scheduledAtUtc = bms_scheduled_input_to_utc((string)($_POST['stream_scheduled_at'] ?? ''));
+        if ($scheduledAtUtc === null) {
+            throw new RuntimeException('Choose a future scheduled publish time.');
+        }
     }
 
     $fields = [
