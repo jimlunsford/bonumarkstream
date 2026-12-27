@@ -90,13 +90,10 @@ function bms_profile_generate_modern_variant(string $relative, int $targetWidth,
 
     $capability = bms_media_resize_capability($mime);
     if ($capability
-        && function_exists((string)($capability['load'] ?? ''))
         && function_exists('imagewebp')
-        && function_exists('imagecreatetruecolor')
-        && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
-        $load = (string)$capability['load'];
-        $source = @$load($sourceFile);
-        if ($source) {
+        && function_exists('imagecreatetruecolor')) {
+        $source = bms_media_gd_image($sourceFile, (string)$capability['load'], $sourceWidth, $sourceHeight);
+        if ($source !== null) {
             $target = imagecreatetruecolor($targetWidth, $targetHeight);
             if ($target) {
                 if ($mime === 'image/png') {
@@ -115,23 +112,19 @@ function bms_profile_generate_modern_variant(string $relative, int $targetWidth,
         }
     }
 
-    if (!$saved && class_exists('Imagick') && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
+    if (!$saved && class_exists('Imagick')) {
         try {
             $formats = method_exists('Imagick', 'queryFormats') ? Imagick::queryFormats('WEBP') : [];
             if ($formats) {
-                $image = new Imagick($sourceFile);
-                if ($image->getNumberImages() > 1) {
-                    $image->setIteratorIndex(0);
-                }
-                $image->resizeImage($targetWidth, $targetHeight, Imagick::FILTER_LANCZOS, 1, true);
-                $image->setImageFormat('webp');
-                $image->setImageCompressionQuality($quality);
-                if (method_exists($image, 'stripImage')) {
-                    $image->stripImage();
-                }
-                $saved = (bool)$image->writeImage($generatedFile);
-                $image->clear();
-                $image->destroy();
+                $saved = bms_media_with_imagick($sourceFile, static function (Imagick $image) use ($targetWidth, $targetHeight, $quality, $generatedFile): bool {
+                    $image->resizeImage($targetWidth, $targetHeight, Imagick::FILTER_LANCZOS, 1, true);
+                    $image->setImageFormat('webp');
+                    $image->setImageCompressionQuality($quality);
+                    if (method_exists($image, 'stripImage')) {
+                        $image->stripImage();
+                    }
+                    return (bool)$image->writeImage($generatedFile);
+                }) === true;
             }
         } catch (Throwable $e) {
             $saved = false;

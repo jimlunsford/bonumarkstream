@@ -133,12 +133,12 @@ function bms_media_apply_gd_orientation(GdImage $image, int $orientation): GdIma
 function bms_media_privacy_clean_with_gd(string $source, string $destination, string $mime): bool
 {
     $capability = bms_media_resize_capability($mime);
-    if (!$capability || !function_exists((string)$capability['load']) || !function_exists((string)$capability['save']) || !function_exists('imagecreatetruecolor') || !bms_media_can_decode($source)) {
+    if (!$capability || !function_exists((string)$capability['save']) || !function_exists('imagecreatetruecolor')) {
         return false;
     }
 
-    $image = @$capability['load']($source);
-    if (!$image instanceof GdImage) {
+    $image = bms_media_gd_image($source, (string)$capability['load']);
+    if ($image === null) {
         return false;
     }
 
@@ -169,47 +169,43 @@ function bms_media_privacy_clean_with_gd(string $source, string $destination, st
     }
 
     imagecopy($target, $image, 0, 0, 0, 0, $width, $height);
-    $saved = (bool)@$capability['save']($target, $destination, (int)$capability['quality']);
-    unset($target);
     unset($image);
-
-    return $saved && is_file($destination) && filesize($destination) > 0;
+    $saved = (bool)@$capability['save']($target, $destination, (int)$capability['quality']);
+    if (!$saved || !is_file($destination) || filesize($destination) < 1) {
+        return false;
+    }
+    // Its smaller sizes are made from what was cleaned.
+    bms_media_keep_decoded($destination, $target);
+    return true;
 }
 
 function bms_media_privacy_clean_with_imagick(string $source, string $destination, string $mime): bool
 {
-    if (!class_exists('Imagick') || !bms_media_can_decode($source)) {
+    $type = match ($mime) {
+        'image/jpeg', 'image/pjpeg' => 'jpeg',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+        default => '',
+    };
+    if ($type === '') {
         return false;
     }
 
     try {
-        $image = new Imagick($source);
-        if ($image->getNumberImages() > 1) {
-            $image->setIteratorIndex(0);
-        }
-        if (method_exists($image, 'autoOrient')) {
-            $image->autoOrient();
-        } elseif (method_exists($image, 'autoOrientImage')) {
-            $image->autoOrientImage();
-        }
-        $image->stripImage();
-        if ($mime === 'image/jpeg' || $mime === 'image/pjpeg') {
-            $image->setImageFormat('jpeg');
-            $image->setImageCompressionQuality(86);
-        } elseif ($mime === 'image/png') {
-            $image->setImageFormat('png');
-        } elseif ($mime === 'image/webp') {
-            $image->setImageFormat('webp');
-            $image->setImageCompressionQuality(86);
-        } else {
-            $image->clear();
-            $image->destroy();
-            return false;
-        }
-        $saved = (bool)$image->writeImage($destination);
-        $image->clear();
-        $image->destroy();
-        return $saved && is_file($destination) && filesize($destination) > 0;
+        $saved = bms_media_with_imagick($source, static function (Imagick $image) use ($type, $destination): bool {
+            if (method_exists($image, 'autoOrient')) {
+                $image->autoOrient();
+            } elseif (method_exists($image, 'autoOrientImage')) {
+                $image->autoOrientImage();
+            }
+            $image->stripImage();
+            $image->setImageFormat($type);
+            if ($type !== 'png') {
+                $image->setImageCompressionQuality(86);
+            }
+            return (bool)$image->writeImage($destination);
+        });
+        return $saved === true && is_file($destination) && filesize($destination) > 0;
     } catch (Throwable $e) {
         return false;
     }

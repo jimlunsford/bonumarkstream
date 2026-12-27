@@ -211,11 +211,11 @@ function bms_profile_image_full_copy(string $relative, bool $ensureMissing = tru
  */
 function bms_profile_image_clean_gif(string $source, string $destination): bool
 {
-    if (!function_exists('imagecreatefromgif') || !function_exists('imagegif') || !bms_media_can_decode($source)) {
+    if (!function_exists('imagegif')) {
         return false;
     }
-    $image = @imagecreatefromgif($source);
-    if (!$image instanceof GdImage) {
+    $image = bms_media_gd_image($source, 'imagecreatefromgif');
+    if ($image === null) {
         return false;
     }
     $saved = (bool)@imagegif($image, $destination);
@@ -394,8 +394,9 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
     if (!is_array($imageInfo) || empty($imageInfo[0]) || empty($imageInfo[1])) {
         throw new RuntimeException($messages['invalid']);
     }
-    if (!bms_media_image_fits_memory((int)$imageInfo[0], (int)$imageInfo[1])) {
-        throw new RuntimeException(bms_media_image_too_large_message((int)$imageInfo[0], (int)$imageInfo[1]));
+    $problem = bms_media_image_problem($tmp, (int)$imageInfo[0], (int)$imageInfo[1]);
+    if ($problem !== '') {
+        throw new RuntimeException($problem);
     }
 
     $mime = (string)($imageInfo['mime'] ?? '');
@@ -422,6 +423,27 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
 }
 
 /**
+ * Store the checked upload $valid at $destination, the file of the Profile
+ * image $path, cleaned, and make its copy and its sizes, from one decode of
+ * it where GD can read it.
+ */
+function bms_profile_image_store_file(array $valid, string $destination, string $path, string $kind, string $notStored): void
+{
+    bms_media_decoding_once($destination, static function () use ($valid, $destination, $path, $kind, $notStored): void {
+        $privacy = bms_media_privacy_store_upload($valid, $destination);
+        if (!is_file($destination)) {
+            throw new RuntimeException($notStored);
+        }
+        @chmod($destination, 0644);
+        if (($privacy['status'] ?? '') === 'cleaned') {
+            // Already cleaned: its copy at its own size is the file itself.
+            bms_profile_image_full_copy($path, true, false);
+        }
+        bms_profile_image_generate_variants($path, $kind);
+    });
+}
+
+/**
  * Put a checked profile picture or cover upload in the account's folder, as
  * <avatar|cover>-<date and time>-<8 hex digits>.<type>, cleaned by
  * bms_media_privacy_store_upload(), make its candidates, and return its
@@ -442,15 +464,7 @@ function bms_profile_image_store_upload(array $valid, string $kind, int $userId)
     // cleaned here.
     $path = 'media/' . $relative;
     try {
-        $privacy = bms_media_privacy_store_upload($valid, $destination);
-        if (!is_file($destination)) {
-            throw new RuntimeException($settings['messages']['store']);
-        }
-        @chmod($destination, 0644);
-        if (($privacy['status'] ?? '') === 'cleaned') {
-            bms_profile_image_full_copy($path, true, false);
-        }
-        bms_profile_image_generate_variants($path, $kind);
+        bms_profile_image_store_file($valid, $destination, $path, $kind, $settings['messages']['store']);
     } catch (Throwable $e) {
         if (is_file($destination)) {
             @unlink($destination);

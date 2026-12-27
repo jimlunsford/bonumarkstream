@@ -18,6 +18,19 @@
  * - A cover that size, stored before, is not decoded when its Profile is
  *   shown: the page answers, and no smaller copy is made of it.
  *
+ * And what else image processing takes (Work 85B):
+ *
+ * - A JPEG in 64 scans is stored, and one in 65 is refused, by Edit Profile,
+ *   Media Library and the Remote API, with a message to save it again. What
+ *   follows a photo's end, as in one that moves, isn't counted.
+ * - The frames of a GIF and a WebP are counted. Imagick, where PHP has it,
+ *   reads only the first, so a small GIF of 1,500 frames takes little
+ *   memory, and its limits are as they were afterwards. A moving WebP with
+ *   too many pixels isn't opened.
+ * - An upload's sizes are made from one decode.
+ * - A commenter stores 20 pictures on their Profile in an hour, and the
+ *   owner any number.
+ *
  * BMS_IMAGE_MEMORY_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -49,6 +62,45 @@ function iml_small_png(int $width, int $height): string
     ob_start();
     imagepng($image);
     return (string)ob_get_clean();
+}
+
+/** A progressive JPEG $width × $height in $scans scans: its last one again and again. */
+function iml_jpeg(int $width, int $height, int $scans): string
+{
+    $image = imagecreatetruecolor($width, $height);
+    imagefilledellipse($image, intdiv($width, 2), intdiv($height, 2), intdiv($width, 2), intdiv($height, 2), (int)imagecolorallocate($image, 40, 80, 120));
+    imageinterlace($image, true);
+    ob_start();
+    imagejpeg($image, null, 80);
+    $jpeg = (string)ob_get_clean();
+    $last = strrpos($jpeg, "\xFF\xDA");
+    return substr($jpeg, 0, -2) . str_repeat(substr($jpeg, $last, -2), $scans - substr_count($jpeg, "\xFF\xDA")) . "\xFF\xD9";
+}
+
+/** A GIF $side × $side of $frames frames, all alike. */
+function iml_gif(int $side, int $frames): string
+{
+    $image = imagecreate($side, $side);
+    imagecolorallocate($image, 40, 80, 120);
+    ob_start();
+    imagegif($image);
+    $gif = (string)ob_get_clean();
+    $at = 13 + ((ord($gif[10]) & 0x80) !== 0 ? 3 << ((ord($gif[10]) & 7) + 1) : 0);
+    return substr($gif, 0, $at) . str_repeat(substr($gif, $at, -1), $frames) . ';';
+}
+
+/** A moving WebP $side × $side of $frames frames, all alike. */
+function iml_webp(int $side, int $frames): string
+{
+    $image = imagecreatetruecolor($side, $side);
+    ob_start();
+    imagewebp($image, null, 50);
+    $still = substr((string)ob_get_clean(), 12);
+    $three = static fn(int $value): string => substr(pack('V', $value), 0, 3);
+    $chunk = static fn(string $name, string $data): string => $name . pack('V', strlen($data)) . $data . (strlen($data) % 2 === 1 ? "\0" : '');
+    $frame = $chunk('ANMF', $three(0) . $three(0) . $three($side - 1) . $three($side - 1) . $three(100) . "\0" . $still);
+    $body = 'WEBP' . $chunk('VP8X', "\x02\0\0\0" . $three($side - 1) . $three($side - 1)) . $chunk('ANIM', "\0\0\0\0\0\0") . str_repeat($frame, $frames);
+    return 'RIFF' . pack('V', strlen($body)) . $body;
 }
 
 /** Every file under media/, as paths from it. @return list<string> */
@@ -160,6 +212,131 @@ bts_section('A cover stored before', static function () use ($site, $root, $larg
     $copies = glob($root . '/media/_generated/profile-covers/' . $ownerId . '/cover-20240101000000-0f0e0d0c-*') ?: [];
     bts_check($response['status'] === 200 && str_contains($response['body'], '</html>'), 'The owner\'s Profile answers (HTTP ' . $response['status'] . ')');
     bts_check($copies === [], 'No copy of the cover is made: it is not decoded (' . bts_show(array_map('basename', $copies)) . ')');
+});
+
+bts_section('A JPEG in many scans', static function () use ($site, $prefix): void {
+    $pdo = bts_pdo();
+    $again = 'This photo is saved in more than 64 passes, which take a server too long to read. Open it in a photo app, save it again as a normal JPEG, and upload that.';
+    $token = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        bts_out((string)(bms_api_create_token('Scans', ['status:read', 'media:upload'], null, (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn())['plain_token'] ?? ''));
+        PHP);
+    $owner = bts_login($site);
+    $send = [
+        'Edit Profile' => static function (string $jpeg) use ($site): string {
+            $jar = bts_login($site, 'commenter');
+            $fields = array_filter(bts_form_fields(preg_replace('#<template.*?</template>#s', '', bts_request($site, '/account.php?section=profile', $jar)['body']) ?? '', 'profile-edit-form'), static fn(string $name): bool => !str_ends_with($name, '[]'), ARRAY_FILTER_USE_KEY);
+            $answer = bts_request($site, '/account.php?section=profile', $jar, $fields, ['files' => ['avatar' => ['p.jpg', 'image/jpeg', $jpeg]]]);
+            return $answer['status'] === 302 ? 'stored' : html_entity_decode($answer['body'], ENT_QUOTES);
+        },
+        'Media Library' => static function (string $jpeg) use ($site, &$owner): string {
+            $fields = bts_form_fields(bts_request($site, '/admin/media-upload.php', $owner)['body'], 'name="media_file"');
+            $answer = bts_request($site, '/admin/media-upload.php', $owner, $fields, ['files' => ['media_file' => ['p.jpg', 'image/jpeg', $jpeg]]]);
+            return $answer['status'] === 302 ? 'stored' : html_entity_decode($answer['body'], ENT_QUOTES);
+        },
+        'the Remote API' => static function (string $jpeg) use ($site, $token): string {
+            $jar = [];
+            $answer = bts_request($site, '/api/v1/media.php', $jar, null, ['method' => 'POST', 'body' => (string)json_encode(['filename' => 'p.jpg', 'content_base64' => base64_encode($jpeg)]), 'headers' => ['Authorization: Bearer ' . $token, 'Content-Type: application/json']]);
+            return in_array($answer['status'], [200, 201], true) ? 'stored' : (string)(json_decode($answer['body'], true)['error']['message'] ?? $answer['body']);
+        },
+    ];
+    // A photo that moves has a film after its end, with bytes of any kind.
+    $photo = iml_jpeg(320, 240, 10) . str_repeat("film\xFF\xDA\0\x08", 500);
+    foreach ($send as $where => $upload) {
+        bts_check_same([$upload(iml_jpeg(320, 240, 64)), str_contains($upload(iml_jpeg(320, 240, 65)), $again), $upload($photo)], ['stored', true, 'stored'], $where . ': 64 scans, whether 65 are refused with the message, and a photo that moves');
+    }
+});
+
+bts_section('Frames', static function () use ($site): void {
+    $files = [];
+    foreach (['still.gif' => iml_gif(60, 1), 'moving.gif' => iml_gif(60, 7), 'moving.webp' => iml_webp(60, 5), 'large.webp' => iml_webp(1000, 17), 'still.png' => iml_small_png(60, 60), 'many.gif' => iml_gif(500, 1500)] as $name => $bytes) {
+        $files[$name] = bts_temp_file('frames', '-' . $name);
+        file_put_contents($files[$name], $bytes);
+    }
+    $seen = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        $seen = [];
+        foreach ($arguments as $name => $file) {
+            $frames = bms_media_image_frames($file);
+            $seen[$name] = [$frames['count'], (int)$frames['pixels']];
+        }
+        bts_out($seen);
+        PHP, $files);
+    bts_check_same($seen, ['still.gif' => [1, 3600], 'moving.gif' => [7, 3600], 'moving.webp' => [5, 18000], 'large.webp' => [17, 17000000], 'still.png' => [1, 0], 'many.gif' => [1500, 250000]], 'The frames of each, and the pixels decoded for the first');
+    if (!class_exists('Imagick')) {
+        bts_skip('Imagick opens the first frame alone', 'this PHP has no Imagick');
+        return;
+    }
+    $opened = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        $limits = static fn(): array => array_map(static fn(int $type): string => (string)Imagick::getResourceLimit($type), [Imagick::RESOURCETYPE_MEMORY, Imagick::RESOURCETYPE_MAP, Imagick::RESOURCETYPE_DISK, Imagick::RESOURCETYPE_TIME]);
+        $peak = static fn(): int => preg_match('/VmHWM:\s+(\d+)/', (string)@file_get_contents('/proc/self/status'), $match) === 1 ? intdiv((int)$match[1], 1024) : 0;
+        $before = $limits();
+        $was = $peak();
+        $inside = [];
+        $size = bms_media_with_imagick($arguments['many.gif'], static function (Imagick $image) use ($limits, &$inside): array {
+            $inside = $limits();
+            $image->resizeImage(192, 192, Imagick::FILTER_LANCZOS, 1, true);
+            return [$image->getNumberImages(), $image->getImageWidth()];
+        });
+        $took = $peak() - $was;
+        $failed = '';
+        try {
+            bms_media_with_imagick($arguments['moving.gif'], static fn(Imagick $image): mixed => throw new RuntimeException('stopped'));
+        } catch (RuntimeException $e) {
+            $failed = $e->getMessage();
+        }
+        bts_out(['size' => $size, 'took' => $took, 'lower' => $inside !== $before && (float)$inside[0] <= (float)$before[0] && $inside[2] === '0' && $inside[3] === $before[3], 'after' => $limits() === $before, 'failed' => $failed,
+            'moving' => bms_media_with_imagick($arguments['moving.webp'], static fn(Imagick $image): int => $image->getNumberImages()), 'large' => bms_media_with_imagick($arguments['large.webp'], static fn(Imagick $image): int => $image->getNumberImages())]);
+        PHP, $files);
+    fwrite(STDOUT, '  The GIF of 1,500 frames took ' . $opened['took'] . " MB\n");
+    bts_check_same([$opened['size'], $opened['took'] < 100], [[1, 192], true], 'A GIF of 1,500 frames: the frames opened and the width it is resized to, and whether that took under 100 MB');
+    bts_check_same([$opened['lower'], $opened['after'], $opened['failed']], [true, true, 'stopped'], 'Imagick\'s limits are lower while it works, but for its time, and as they were after it, also when the work fails');
+    bts_check_same([$opened['moving'], $opened['large'] ?? null], [1, null], 'A moving WebP is opened at its first frame, and one of 17 megapixels in its frames isn\'t');
+});
+
+bts_section('One decode for an upload', static function () use ($site): void {
+    $file = bts_temp_file('once', '.png');
+    file_put_contents($file, iml_small_png(900, 600));
+    $once = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        $file = $arguments[0];
+        $clean = __DIR__ . '/media/once.png';
+        $same = bms_media_decoding_once($clean, static function () use ($file, $clean): array {
+            $cleaned = bms_media_privacy_clean_with_gd($file, $clean, 'image/png');
+            $first = bms_media_gd_image($clean, 'imagecreatefrompng');
+            // Another file is decoded each time, and doesn't take its place.
+            $other = bms_media_gd_image($file, 'imagecreatefrompng') !== bms_media_gd_image($file, 'imagecreatefrompng');
+            return [$cleaned, $first !== null && $first === bms_media_gd_image($clean, 'imagecreatefrompng'), $other];
+        });
+        $after = bms_media_gd_image($clean, 'imagecreatefrompng') !== bms_media_gd_image($clean, 'imagecreatefrompng');
+        unlink($clean);
+        bts_out([...$same, $after]);
+        PHP, [$file]);
+    bts_check_same($once, [true, true, true, true], 'The upload is cleaned, its sizes get the image it was cleaned to, another file is decoded by itself, and nothing is kept afterwards');
+});
+
+bts_section('Twenty pictures in an hour', static function () use ($site, $prefix): void {
+    bts_pdo()->exec("DELETE FROM `{$prefix}throttle_hits`");
+    $save = static function (array &$jar, int $photos) use ($site): string {
+        $html = preg_replace('#<template.*?</template>#s', '', bts_request($site, '/account.php?section=profile', $jar)['body']) ?? '';
+        $fields = array_filter(bts_form_fields($html, 'profile-edit-form'), static fn(string $name): bool => !str_ends_with($name, '[]') && !str_starts_with($name, 'profile_photos'), ARRAY_FILTER_USE_KEY);
+        $files = ['avatar' => ['p.png', 'image/png', iml_small_png(40, 40)], 'cover_image' => ['c.png', 'image/png', iml_small_png(60, 40)]];
+        $answer = bts_request($site, '/account.php?section=profile', $jar, $fields, ['files' => array_slice($files, 0, $photos)]);
+        return $answer['status'] === 302 ? 'saved' : (preg_match('/account-notice-error">([^<]*)/', $answer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES) : 'HTTP ' . $answer['status']);
+    };
+    $commenter = bts_login($site, 'commenter');
+    $answers = [];
+    foreach ([2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 1, 0] as $count) {
+        $answers[] = $save($commenter, $count);
+    }
+    $refused = 'A Profile takes up to 20 pictures in an hour. Try again in about 60 minutes, or save the rest without a picture now. Nothing was saved, and a picture has to be chosen again.';
+    bts_check_same(array_slice($answers, 0, 10), array_fill(0, 10, 'saved'), 'Nineteen pictures of a commenter: the answers');
+    bts_check_same(array_slice($answers, 10), [$refused, 'saved', $refused, 'saved'], 'Then two at once, one, one more, and a save without any');
+    $owner = bts_login($site);
+    bts_check_same(array_unique(array_map(static fn(int $n): string => $save($owner, 2), range(1, 12))), ['saved'], 'Twenty-four pictures of the owner: the answers');
+    bts_pdo()->exec("UPDATE `{$prefix}throttle_hits` SET hit_at = hit_at - INTERVAL 1 HOUR");
+    bts_check_same($save($commenter, 2), 'saved', 'An hour later: the answer to the commenter');
 });
 
 bts_finish('Image memory limit test');

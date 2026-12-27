@@ -471,6 +471,8 @@ bts_section('Pictures saved at the same moment', static function () use ($site):
     }
     foreach (range(1, 3) as $round) {
         $sockets = [];
+        // More pictures than a commenter has in an hour.
+        bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'throttle_hits`');
         foreach ($jars as $browser => $jar) {
             $forms[$browser] = ep_open($site, $jars[$browser]);
         }

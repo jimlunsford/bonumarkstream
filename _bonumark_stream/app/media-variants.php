@@ -84,10 +84,9 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
     $saved = false;
 
     $capability = bms_media_resize_capability($mime);
-    if ($capability && function_exists($capability['load']) && function_exists($capability['save']) && function_exists('imagecreatetruecolor')
-        && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
-        $source = @$capability['load']($sourceFile);
-        if ($source) {
+    if ($capability && function_exists($capability['save']) && function_exists('imagecreatetruecolor')) {
+        $source = bms_media_gd_image($sourceFile, $capability['load'], $sourceWidth, $sourceHeight);
+        if ($source !== null) {
             $target = imagecreatetruecolor($targetWidth, $targetHeight);
             if ($target) {
                 if (in_array($mime, ['image/png', 'image/webp'], true)) {
@@ -106,30 +105,26 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
         }
     }
 
-    if (!$saved && class_exists('Imagick') && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
+    if (!$saved) {
         try {
-            $image = new Imagick($sourceFile);
-            if ($image->getNumberImages() > 1) {
-                $image->setIteratorIndex(0);
-            }
-            $image->resizeImage($targetWidth, $targetHeight, Imagick::FILTER_LANCZOS, 1, true);
-            if ($mime === 'image/jpeg' || $mime === 'image/pjpeg') {
-                $image->setImageCompressionQuality(82);
-                $image->setImageFormat('jpeg');
-            } elseif ($mime === 'image/webp') {
-                $image->setImageCompressionQuality(82);
-                $image->setImageFormat('webp');
-            } elseif ($mime === 'image/png') {
-                $image->setImageFormat('png');
-            }
-            // A smaller size carries no location or camera data, as one GD
-            // makes does not.
-            if (method_exists($image, 'stripImage')) {
-                $image->stripImage();
-            }
-            $saved = (bool)$image->writeImage($generatedFile);
-            $image->clear();
-            $image->destroy();
+            $saved = bms_media_with_imagick($sourceFile, static function (Imagick $image) use ($mime, $targetWidth, $targetHeight, $generatedFile): bool {
+                $image->resizeImage($targetWidth, $targetHeight, Imagick::FILTER_LANCZOS, 1, true);
+                if ($mime === 'image/jpeg' || $mime === 'image/pjpeg') {
+                    $image->setImageCompressionQuality(82);
+                    $image->setImageFormat('jpeg');
+                } elseif ($mime === 'image/webp') {
+                    $image->setImageCompressionQuality(82);
+                    $image->setImageFormat('webp');
+                } elseif ($mime === 'image/png') {
+                    $image->setImageFormat('png');
+                }
+                // A smaller size carries no location or camera data, as one GD
+                // makes does not.
+                if (method_exists($image, 'stripImage')) {
+                    $image->stripImage();
+                }
+                return (bool)$image->writeImage($generatedFile);
+            }) === true;
         } catch (Throwable $e) {
             $saved = false;
         }
@@ -202,23 +197,24 @@ function bms_media_generate_upload_derivatives(string $publicPath): array
         return [];
     }
 
-    $variants = [];
-    foreach (bms_media_upload_derivative_widths() as $label => $targetWidth) {
-        $targetWidth = (int)$targetWidth;
-        if ($targetWidth < 1 || $targetWidth >= $sourceWidth) {
-            continue;
+    return bms_media_decoding_once((string)$dimensions['file'], static function () use ($relative, $dimensions, $sourceWidth): array {
+        $variants = [];
+        foreach (bms_media_upload_derivative_widths() as $label => $targetWidth) {
+            $targetWidth = (int)$targetWidth;
+            if ($targetWidth < 1 || $targetWidth >= $sourceWidth) {
+                continue;
+            }
+            $generated = bms_media_generate_responsive_variant($relative, $targetWidth, $dimensions);
+            if ($generated === '') {
+                continue;
+            }
+            $metadata = bms_media_variant_metadata($generated);
+            if ($metadata) {
+                $variants[(string)$label] = $metadata;
+            }
         }
-        $generated = bms_media_generate_responsive_variant($relative, $targetWidth, $dimensions);
-        if ($generated === '') {
-            continue;
-        }
-        $metadata = bms_media_variant_metadata($generated);
-        if ($metadata) {
-            $variants[(string)$label] = $metadata;
-        }
-    }
-
-    return $variants;
+        return $variants;
+    });
 }
 
 function bms_media_derivative_environment(string $mime = ''): array

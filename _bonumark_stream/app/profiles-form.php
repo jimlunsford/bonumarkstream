@@ -7,6 +7,7 @@
  */
 
 require_once __DIR__ . '/profiles.php';
+require_once __DIR__ . '/throttle.php';
 
 /** The interests a Profile has at most. */
 const BMS_PROFILE_INTEREST_LIMIT = 12;
@@ -16,6 +17,9 @@ const BMS_PROFILE_CHOOSE_AGAIN = ' Nothing was saved, and a picture has to be ch
 
 /** The photos a Profile has at most. */
 const BMS_PROFILE_PHOTO_LIMIT = 4;
+
+/** How many pictures an account other than the owner's can store on its Profile in an hour. */
+const BMS_PROFILE_PICTURES_AN_HOUR = 20;
 
 /**
  * A save that stored the Profile but not its photos: with one added in
@@ -286,6 +290,8 @@ function bms_save_current_user_profile(array $form, array $files): array
         }
     }
 
+    bms_profile_take_picture_places($current, count($uploads));
+
     $new = [];
     $written = false;
     try {
@@ -320,6 +326,34 @@ function bms_save_current_user_profile(array $form, array $files): array
         throw new BmsProfilePhotosFull('Your Profile was saved, but not its photos. A photo was added in another browser meanwhile, and a Profile has up to four. Check the photos here, then make your change again.');
     }
     return $values['left_out'];
+}
+
+/**
+ * Take a place for each of $count pictures $user is about to store, of the
+ * BMS_PROFILE_PICTURES_AN_HOUR an account other than the owner's has, or
+ * refuse them all. They are taken before a picture is processed, which is
+ * what the limit is for, and stay taken when the save is refused after it.
+ */
+function bms_profile_take_picture_places(array $user, int $count): void
+{
+    if ($count < 1 || bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin') {
+        return;
+    }
+    $taken = [];
+    try {
+        for ($picture = 0; $picture < $count; $picture++) {
+            $take = bms_throttle_take('profile_picture', [(string)(int)$user['id']], BMS_PROFILE_PICTURES_AN_HOUR, 3600);
+            if (!$take['allowed']) {
+                array_map('bms_throttle_release_quietly', $taken);
+                throw new RuntimeException('A Profile takes up to ' . BMS_PROFILE_PICTURES_AN_HOUR . ' pictures in an hour. Try again in about ' . bms_profile_wait_label($take['retry_after']) . ', or save the rest without a picture now.');
+            }
+            $taken[] = $take['id'];
+        }
+    } catch (BmsThrottleUnavailableException $e) {
+        array_map('bms_throttle_release_quietly', $taken);
+        bms_log_sanitized_exception('profile-pictures', $e);
+        throw new RuntimeException('Pictures can\'t be saved right now. Try again in a few minutes, or save the rest without a picture now.');
+    }
 }
 
 /**

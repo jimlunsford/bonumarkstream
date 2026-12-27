@@ -149,14 +149,8 @@ function bms_profile_photo_store_upload(array $valid, int $userId): string
     }
 
     try {
-        $privacy = bms_media_privacy_store_upload($valid, $destination);
-        @chmod($destination, 0644);
         $publicPath = 'media/' . $relativeWithinMedia;
-        if (($privacy['status'] ?? '') === 'cleaned') {
-            // Already cleaned: its copy at its own size is the file itself.
-            bms_profile_image_full_copy($publicPath, true, false);
-        }
-        bms_profile_image_generate_variants($publicPath, 'photo');
+        bms_profile_image_store_file($valid, $destination, $publicPath, 'photo', 'Could not store the Profile photo.');
         return $publicPath;
     } catch (Throwable $e) {
         if (is_file($destination)) {
