@@ -3960,32 +3960,25 @@
         offerNewestCopy();
         setInterval(runAutosave, 30000);
       }
-      function editorSubmitButtons() {
-        const buttons = Array.prototype.slice.call(form.querySelectorAll('button[type="submit"][name="stream_submit_action"]'));
-        if (form.id) {
-          document.querySelectorAll('button[type="submit"][form="' + form.id + '"][name="stream_submit_action"]').forEach(function (button) {
-            if (buttons.indexOf(button) === -1) { buttons.push(button); }
-          });
-        }
-        return buttons;
-      }
-      editorSubmitButtons().forEach(function (button) {
-        button.addEventListener('click', function (event) {
-          form.setAttribute('data-last-stream-submit-action', button.value || '');
-          const ownsButton = button.form === form || (form.id && button.getAttribute('form') === form.id);
-          if (!ownsButton) {
-            event.preventDefault();
-            const existing = form.querySelector('input[type="hidden"][name="stream_submit_action"][data-submit-intent]');
-            const intent = existing || document.createElement('input');
-            intent.type = 'hidden';
-            intent.name = 'stream_submit_action';
-            intent.value = button.value || '';
-            intent.setAttribute('data-submit-intent', '1');
-            if (!existing) { form.appendChild(intent); }
-            if (form.requestSubmit) { form.requestSubmit(); } else { form.submit(); }
-          }
-        });
+      // The button a save was started with. A browser that does not name it
+      // in the submit event gets it from the press itself.
+      let pressedButton = null;
+      document.querySelectorAll('button[type="submit"]').forEach(function (button) {
+        if (button.form !== form) { return; }
+        button.addEventListener('click', function () { pressedButton = button; });
       });
+      // The action of a save sent without its button, in a hidden field. One
+      // left by an earlier save is taken out first.
+      function setSubmitIntent(button) {
+        form.querySelectorAll('input[data-submit-intent]').forEach(function (field) { field.remove(); });
+        if (!button || !button.name) { return; }
+        const intent = document.createElement('input');
+        intent.type = 'hidden';
+        intent.name = button.name;
+        intent.value = button.value || '';
+        intent.setAttribute('data-submit-intent', '1');
+        form.appendChild(intent);
+      }
       // A save first asks the server whether the browser is still signed in
       // (checkSignIn()), with a copy of the post kept in this browser: sent
       // after the sign-in has ended, the save would leave this page for the
@@ -4004,29 +3997,17 @@
           signInChecked = false;
           return;
         }
-        if (owned && owned.name) {
-          const intent = document.createElement('input');
-          intent.type = 'hidden';
-          intent.name = owned.name;
-          intent.value = owned.value || '';
-          form.appendChild(intent);
-        }
+        setSubmitIntent(owned);
         dirty = false;
         showSaveState('Submitting saved changes...', 'saving');
         form.submit();
       }
       form.addEventListener('submit', function (event) {
-        const submitter = event.submitter || document.activeElement;
-        const fallbackAction = form.getAttribute('data-last-stream-submit-action') || '';
-        if (fallbackAction && (!submitter || submitter.name !== 'stream_submit_action')) {
-          const existing = form.querySelector('input[type="hidden"][name="stream_submit_action"][data-submit-intent]');
-          const intent = existing || document.createElement('input');
-          intent.type = 'hidden';
-          intent.name = 'stream_submit_action';
-          intent.value = fallbackAction;
-          intent.setAttribute('data-submit-intent', '1');
-          if (!existing) { form.appendChild(intent); }
-        }
+        // Only the button pressed now counts: one whose save was stopped is
+        // forgotten.
+        const submitter = event.submitter || pressedButton;
+        pressedButton = null;
+        setSubmitIntent(event.submitter ? null : submitter);
         const isPreviewSubmit = !!(submitter && submitter.hasAttribute && submitter.hasAttribute('data-public-preview-submit'));
         syncVisualToMarkdown(root);
         if (isPreviewSubmit) {
@@ -4046,7 +4027,7 @@
               showSignedOut(keptCopy);
               return;
             }
-            sendCheckedSave(event.submitter || null);
+            sendCheckedSave(submitter);
           });
           return;
         }
