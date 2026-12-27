@@ -385,6 +385,16 @@ bts_expect(bms_content_test_record_slugs($response['body']) === ['alpha', 'bravo
 $response = bts_request($site, '/admin/content.php?status=unexpected&sort=unexpected', $owner);
 bts_expect(bms_content_test_record_slugs($response['body']) === $expected['all'], 'Unknown status and sort retain safe existing defaults');
 
+// A title that begins with "Stream" is the post's own, unless a version
+// before v0.5.0 made it from the text ("Stream Post: …").
+foreach ([['deck', 'Stream deck, part one', 'The first thing I did was buy a new cable.'], ['made', 'Stream Post: Coffee on the porch', 'Coffee on the porch this morning.']] as [$slug, $title, $body]) {
+    bms_upsert_database_content(['slug' => $slug, 'title' => $title, 'description' => '', 'body' => $body, 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 07:00:00', 'scheduled_at' => ''], 'drafts', $slug . '.md', $ownerId);
+}
+$listed = bts_request($site, '/admin/content.php?status=draft', $owner)['body'];
+bts_expect(str_contains($listed, '>Stream deck, part one</a></h2>') && str_contains($listed, '>Coffee on the porch this morning</a></h2>') && !str_contains($listed, 'Stream Post: Coffee'),
+    'A title that begins with "Stream" is listed as it is, and one an old version made is listed by its text');
+$pdo->exec("DELETE FROM `{$prefix}posts` WHERE slug IN ('deck', 'made')");
+
 // Each record's screens address its post by id (Work 65F).
 foreach (['draft' => 'alpha', 'scheduled' => 'charlie', 'published' => 'delta'] as $status => $slug) {
     $links = bts_links($pages[$status]);
