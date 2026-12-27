@@ -544,6 +544,14 @@ bts_section('Several shares wait their turn', static function () use ($context):
     $post($first['html']);
     bts_check_same([$first['body'], $open()['body']], ['Kowalski given back', 'Kowalski came since'], 'A share given back comes first');
 
+    // Shared again, the same words wait from then.
+    $send('Kowalski shared twice');
+    share_age($site, $owner, 890);
+    $send('Kowalski shared twice');
+    share_age($site, $owner, 20);
+    $page = $open();
+    bts_check_same($page['body'], 'Kowalski shared twice', 'Shared again before its time ran out, a share waits from then');
+
     // A session an earlier version left holds one share, not a list.
     $send('Kowalski old form');
     share_session_edit($site, $owner, static fn(string $data): string => (string)preg_replace('/bms_share_target_pending\|a:1:\{i:0;(a:\d+:\{.*?\})\}/s', 'bms_share_target_pending|$1', $data));
@@ -621,6 +629,7 @@ bts_section('Texts that were not posted are kept until they are', static functio
     $again = $send($page, 'Kowalski pressed twice', ['link_preview_title' => 'Filled in by the page']);
     bts_check(($again['ok'] ?? null) === true && $posted('Kowalski pressed twice') === 1, 'One form sent twice is still one post');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+
 });
 
 bts_section('A request that shows no one the composer takes nothing', static function () use ($context): void {

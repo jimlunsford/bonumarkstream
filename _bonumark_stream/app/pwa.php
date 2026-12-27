@@ -642,8 +642,12 @@ function bms_share_target_store_pending(array $payload, bool $sentSignedOut = fa
 {
     $shares = bms_share_target_pending_shares();
     $share = array_map('strval', array_replace(['title' => '', 'text' => '', 'url' => ''], array_intersect_key($payload, ['title' => 1, 'text' => 1, 'url' => 1])));
-    foreach ($shares as $waiting) {
+    foreach ($shares as $place => $waiting) {
         if (array_intersect_key($waiting, $share) === $share) {
+            // Shared again, it waits from now, in its own turn.
+            $shares[$place]['created_at'] = time();
+            $shares[$place]['sent_signed_out'] = $sentSignedOut || ($waiting['sent_signed_out'] ?? false) === true;
+            $_SESSION['bms_share_target_pending'] = $shares;
             return true;
         }
     }
