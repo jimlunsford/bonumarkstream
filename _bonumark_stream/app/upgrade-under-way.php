@@ -13,6 +13,10 @@
  * upload the same package again to finish. The marker names that set of copies
  * by its token, and only once every one of them was made and checked, so no
  * other copy is ever put in place here.
+ *
+ * scripts/deploy-update.php loads it too, to put the rest of such a set in
+ * place, and names the site in BMS_UPGRADE_UNDER_WAY_SITE first. On the
+ * command line it does nothing otherwise.
  */
 
 declare(strict_types=1);
@@ -21,7 +25,7 @@ if (!defined('BMS_UPGRADE_UNDER_WAY_LOADED')) {
     define('BMS_UPGRADE_UNDER_WAY_LOADED', true);
 
     (static function (): void {
-        $private = dirname(__DIR__);
+        $private = defined('BMS_UPGRADE_UNDER_WAY_SITE') ? BMS_UPGRADE_UNDER_WAY_SITE . '/_bonumark_stream' : dirname(__DIR__);
         $marker = $private . '/data/upgrade-recovery.json';
         // What the marker says while files are being replaced, or null.
         $replacing = static function () use ($marker): ?array {
@@ -29,7 +33,7 @@ if (!defined('BMS_UPGRADE_UNDER_WAY_LOADED')) {
             $state = is_file($marker) ? json_decode((string)@file_get_contents($marker), true) : null;
             return is_array($state) && in_array($state['step'] ?? '', ['placing', 'putting_back'], true) ? $state : null;
         };
-        if (PHP_SAPI === 'cli' || $replacing() === null) {
+        if ((PHP_SAPI === 'cli' && !defined('BMS_UPGRADE_UNDER_WAY_SITE')) || $replacing() === null) {
             return;
         }
 
@@ -43,6 +47,8 @@ if (!defined('BMS_UPGRADE_UNDER_WAY_LOADED')) {
             }
             usleep(100000);
         }
+        // The upgrade may have finished just before the lock was free.
+        $state = $replacing();
         $token = (string)($state['token'] ?? '');
         if ($state !== null && $lock !== false && $state['step'] === 'placing' && preg_match('/^[a-f0-9]{16}$/', $token) === 1) {
             // It was stopped. The copies are named .bms-upgrade-, the token, a
@@ -88,7 +94,7 @@ if (!defined('BMS_UPGRADE_UNDER_WAY_LOADED')) {
             flock($lock, LOCK_UN);
             fclose($lock);
         }
-        if ($waited > 0 && !headers_sent()) {
+        if ($waited > 0 && PHP_SAPI !== 'cli' && !headers_sent()) {
             // This request may have begun on the old files.
             header('Location: ' . (string)strtok((string)($_SERVER['REQUEST_URI'] ?? ''), "\r\n"), true, 303);
             exit;

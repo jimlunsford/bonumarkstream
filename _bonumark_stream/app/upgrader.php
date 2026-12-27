@@ -1583,6 +1583,8 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
             $ownBackup = true;
             $softwareItems = bms_upgrade_software_items($packageRoot);
             bms_upgrade_make_backup($softwareItems, $software, $backupRoot, $publicRoot, $historyFromVersion, $packageVersion);
+        } else {
+            bms_upgrade_add_to_backup($software, $backupRoot, $publicRoot);
         }
 
         // Which files the installed release shipped is in the backup's
@@ -1802,12 +1804,31 @@ function bms_upgrade_make_backup(array $softwareItems, array $software, string $
 {
     $ownFiles = bms_upgrade_own_files($publicRoot, bms_release_manifest_files($publicRoot . '/_bonumark_stream/RELEASE-MANIFEST.json'), $software);
     bms_upgrade_backup_existing($softwareItems, $backupRoot, $publicRoot, $ownFiles);
+    if ($ownFiles !== []) {
+        bms_upgrade_write_file($backupRoot . '/own-files.json', json_encode($ownFiles, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) . "\n");
+    }
     bms_upgrade_write_file($backupRoot . '/UPGRADE.txt', "Bonumark Stream upgrade\n" .
         "From: {$fromVersion}\n" .
         "To: {$toVersion}\n" .
         "Date: " . gmdate('c') . "\n" .
         "This folder holds the software as it was before that upgrade. Files the upgrade removed are in _removed-software/ too.\n" .
-        "Not in it, since upgrades leave them in place: _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, and files in the software's folders that no release shipped.\n");
+        "Not in it, since upgrades leave them in place: _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, and files in the software's folders that no release shipped" . ($ownFiles !== [] ? ', which own-files.json names' : '') . ".\n");
+}
+
+/**
+ * An upgrade that goes on from a stopped one keeps its backup, which left out
+ * the owner's own files but for names the package that made it brings. Where
+ * this package, whose files are $software, brings the name of another of
+ * them, that one is backed up now.
+ */
+function bms_upgrade_add_to_backup(array $software, string $backupRoot, string $publicRoot): void
+{
+    $ownFiles = is_file($backupRoot . '/own-files.json') ? json_decode((string)@file_get_contents($backupRoot . '/own-files.json'), true) : null;
+    foreach (is_array($ownFiles) ? $ownFiles : [] as $relative) {
+        if (is_string($relative) && isset($software[$relative]) && is_file($publicRoot . '/' . $relative) && !file_exists($backupRoot . '/' . $relative)) {
+            bms_upgrade_replace_file($publicRoot . '/' . $relative, $backupRoot . '/' . $relative);
+        }
+    }
 }
 
 /** The upgrade backup at $path when it is one, and whole, or ''. */
@@ -1900,18 +1921,22 @@ function bms_upgrade_waiting_finish(): array
 /**
  * Count a try of the step before it runs. The record stays until the step is
  * done, so that one that is stopped runs again, but for its third try: a step
- * that fails each time must not keep the owner out of Admin.
+ * that fails each time must not keep the owner out of Admin. False when the
+ * record is there and can't be changed.
  */
-function bms_upgrade_try_waiting_finish(): void
+function bms_upgrade_try_waiting_finish(): bool
 {
     $result = bms_upgrade_waiting_finish();
     if ($result === []) {
-        return;
+        return true;
     }
     $result['tries'] = (int)($result['tries'] ?? 0) + 1;
-    if ($result['tries'] >= 3 || !bms_upgrade_write_waiting_finish($result)) {
-        bms_upgrade_clear_waiting_finish();
+    if ($result['tries'] < 3 && bms_upgrade_write_waiting_finish($result)) {
+        return true;
     }
+    bms_upgrade_clear_waiting_finish();
+    clearstatcache(true, bms_upgrade_waiting_finish_path());
+    return !is_file(bms_upgrade_waiting_finish_path());
 }
 
 function bms_upgrade_clear_waiting_finish(): void
@@ -2285,15 +2310,24 @@ function bms_upgrade_finish_root_rules(string $backupRoot): array
 }
 
 /**
- * Whether the site's own address answers. Any answer but a server error is
- * one: lines in .htaccess may well ask for a password, keep this server's own
- * address out, or send the request elsewhere.
+ * Whether the site's own address answers with anything but a server error,
+ * three times in a row a second apart. Any other answer will do: lines in
+ * .htaccess may well ask for a password, keep this server's own address out,
+ * or send the request elsewhere. So will none: a server that is busy, or
+ * can't reach its own address, says nothing about the lines.
  */
 function bms_upgrade_site_answers(): bool
 {
-    $response = bms_readonly_http_probe(rtrim((string)bms_setting_or_config('base_url'), '/') . '/api/v1/status');
-    $status = (int)($response['status'] ?? 0);
-    return $status > 0 && $status < 500;
+    for ($asked = 1; ; $asked++) {
+        $response = bms_readonly_http_probe(rtrim((string)bms_setting_or_config('base_url'), '/') . '/api/v1/status');
+        if ((int)($response['status'] ?? 0) < 500) {
+            return true;
+        }
+        if ($asked === 3) {
+            return false;
+        }
+        sleep(1);
+    }
 }
 
 /**

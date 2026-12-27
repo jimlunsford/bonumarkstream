@@ -97,6 +97,34 @@ if (!is_file($root . '/_bonumark_stream/config.php')) {
     exit(1);
 }
 
+$identity = bms_owner_upgrade_identity();
+if (!empty($identity['is_root']) && !$options['allow_root']) {
+    fwrite(STDERR, "Refusing to run as root by default. Run the upgrade as the application owner. If root execution is intentional, rerun with --allow-root.\n");
+    exit(1);
+}
+
+// Where an upgrade was stopped while it put its files in place, some of the
+// site's files are the old release's and some the new one's, and may not run
+// together. The rest of them are put in place first, as Admin → Upgrade does.
+if (bms_owner_upgrade_stopped_among_files($root)) {
+    if ($options['check']) {
+        fwrite(STDERR, "An upgrade was stopped while it put its files in place. Run the same package again, without --check: it goes on from there. Nothing was changed.\n");
+        exit(1);
+    }
+    define('BMS_UPGRADE_UNDER_WAY_SITE', $root);
+    require_once $toolRoot . '/_bonumark_stream/app/upgrade-under-way.php';
+    if (bms_owner_upgrade_stopped_among_files($root)) {
+        fwrite(STDERR, "An upgrade was stopped while it put its files in place, and this account could not put the rest of them in place. Run this command as the account that owns the application files. If an upgrade is running now, wait until it has finished.\n");
+        exit(1);
+    }
+    echo "An upgrade was stopped while it put its files in place. The rest of them are in place now.\n";
+    if ($toolRoot === $root) {
+        // This script, already loaded, may be the old release's.
+        echo "Run the same command again to finish the upgrade.\n";
+        exit(1);
+    }
+}
+
 // Load the target installation's runtime/database functions first. When this
 // helper is being run from an extracted newer release, the shared upgrade
 // engine then operates on the target site's config, paths, database, and data.
@@ -110,12 +138,6 @@ bms_config();
 $zipPath = realpath($zipArgument);
 if ($zipPath === false || !is_file($zipPath) || !is_readable($zipPath)) {
     fwrite(STDERR, "Release ZIP is missing or not readable: {$zipArgument}\n");
-    exit(1);
-}
-
-$identity = bms_owner_upgrade_identity();
-if (!empty($identity['is_root']) && !$options['allow_root']) {
-    fwrite(STDERR, "Refusing to run as root by default. Run the upgrade as the application owner. If root execution is intentional, rerun with --allow-root.\n");
     exit(1);
 }
 
@@ -270,6 +292,15 @@ The helper never invokes sudo or elevates privileges. Run it as the operating-sy
 TXT;
     fwrite($status === 0 ? STDOUT : STDERR, $message);
     exit($status);
+}
+
+/** Whether the marker of a stopped upgrade says that it stopped while it put its files in place. It uses no other file of the site. */
+function bms_owner_upgrade_stopped_among_files(string $root): bool
+{
+    $marker = $root . '/_bonumark_stream/data/upgrade-recovery.json';
+    clearstatcache(true, $marker);
+    $state = is_file($marker) ? json_decode((string)@file_get_contents($marker), true) : null;
+    return is_array($state) && ($state['step'] ?? '') === 'placing';
 }
 
 /** @return array{label:string,is_root:bool} */

@@ -35,8 +35,12 @@ function bms_upgrade_page_too_large(): never
 $completedUpgrade = bms_upgrade_page_completed();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && $completedUpgrade !== []) {
     unset($_SESSION['completed_upgrade']);
-    bms_upgrade_try_waiting_finish();
-    $_SESSION['finished_upgrade'] = (string)@md5_file(bms_upgrade_waiting_finish_path());
+    // Where its tries can't be counted, this browser runs the step once.
+    $counted = bms_upgrade_try_waiting_finish();
+    $record = (string)@md5_file(bms_upgrade_waiting_finish_path());
+    if (!$counted) {
+        $_SESSION['finished_upgrade'] = $record;
+    }
 
     // The upgrader ran the SQL migrations. This request runs the upgraded
     // code, and bms_require_login() has finished the PHP steps the upgrader
@@ -68,6 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && $c
     foreach (bms_upgrade_finish_site_files_notices(bms_upgrade_finish_site_files((string)($completedUpgrade['backup'] ?? ''))) as $notice) {
         bms_flash($notice['message'], $notice['type']);
     }
+    $_SESSION['finished_upgrade'] = $record;
     bms_upgrade_clear_waiting_finish();
 
     bms_redirect(bms_admin_url());
