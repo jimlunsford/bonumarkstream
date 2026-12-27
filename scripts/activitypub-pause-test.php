@@ -135,4 +135,53 @@ bts_section('A post\'s own address serves the post as it renders now', static fu
     bts_check(str_contains((string)bms_activitypub_live_object($post, $object)['content'], 'As it is now') && (string)bms_activitypub_live_object($post, $object)['id'] === (string)$object['object_uri'], 'The object is made anew, under its own address, though the post\'s text is the one it was sent with');
 });
 
+bts_section('A change of the owner\'s profile', static function (): void {
+    apd_sql('DELETE FROM {p}activitypub_deliveries');
+    apd_follower('other.example', 'bea');
+    $name = static fn(string $name): int => apd_sql('UPDATE {p}users SET display_name = ? WHERE id = 1', [$name]);
+    $told = static function (): array {
+        bms_activitypub_announce_actor();
+        $GLOBALS['apd_bodies'] = [];
+        apd_run();
+        return array_map(static fn(array $body): string => $body['type'] . ' ' . ($body['object']['name'] ?? '?'), $GLOBALS['apd_bodies']);
+    };
+    $name('Before');
+    bts_check($told() === [], 'The first time it is only remembered');
+    bts_check($told() === [], 'With no change nothing is sent');
+    $name('Jo');
+    $sent = $told();
+    $body = $GLOBALS['apd_bodies'][0] ?? [];
+    bts_check($sent === ['Update Jo', 'Update Jo'], 'A new name is sent to each follower\'s server (' . bts_show($sent) . ')');
+    bts_check(($body['object']['id'] ?? '') === 'https://example.test/activitypub/actor' && str_starts_with((string)($body['id'] ?? ''), 'https://example.test/activitypub/actor#updates/') && isset($body['object']['publicKey'], $body['object']['inbox']), 'as an Update of the whole account');
+    bts_check($told() === [], 'and once');
+    bms_activitypub_create_signing_key();
+    bts_check($told() === [], 'A new key alone sends none');
+
+    app_paused(true);
+    $name('Josephine');
+    bts_check($told() === [], 'While ActivityPub is paused a new name waits');
+    app_paused(false);
+    bts_check($told() === ['Update Josephine', 'Update Josephine'], 'After Resume it is sent');
+
+    $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503];
+    $name('One');
+    $told();
+    $name('Two');
+    $told();
+    $GLOBALS['apd_answers'] = [];
+    $sent = $told();
+    bts_check($sent === ['Update Two'], 'A server that was away gets the newest only (' . bts_show($sent) . ')');
+
+    $name('Three');
+    apx_setting('base_url', 'https://moved.test');
+    bts_check($told() === [], 'Under a new address it is remembered again, and not sent');
+    apx_setting('base_url', 'https://example.test');
+    $told();
+    apd_sql("UPDATE {p}users SET profile_visibility = 'private' WHERE id = 1");
+    bts_check($told() === [], 'A private Profile is not sent');
+    apd_sql("UPDATE {p}users SET profile_visibility = 'public', avatar_path = 'media/profiles/1/avatar/avatar-missing.jpg' WHERE id = 1");
+    $name('Four');
+    bts_check($told() === [], 'Nor is one whose picture can\'t be read here, which would take it away elsewhere');
+});
+
 bts_finish('ActivityPub pause test');

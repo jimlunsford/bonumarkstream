@@ -71,7 +71,7 @@ function bms_activitypub_validate_delivery_for_retry(array $row): bool
             && hash_equals((string)$event['payload_json'], (string)$row['payload_json']);
     }
     $allowed = $type === 'follower_response' ? ['Accept', 'Reject'] : ($type === 'actor_delete' ? ['Delete'] : ['Follow', 'Undo', 'Like', 'Announce']);
-    if (!in_array((string)($document['type'] ?? ''), $allowed, true)) {
+    if (!in_array((string)($document['type'] ?? ''), $allowed, true) && !($type === 'owner_activity' && bms_activitypub_is_actor_update($document))) {
         return false;
     }
     if ($type === 'actor_delete') {

@@ -55,12 +55,17 @@ function bms_activitypub_actor_delete_document(string $activityUri, ?string $bas
     ];
 }
 
-function bms_activitypub_queue_actor_delete(array $document, array $targets): int
+/**
+ * Queue an activity about the owner's own account for $targets, the
+ * followers' inboxes: its end, as actor_delete, or a change of it, as
+ * owner_activity. Returns how many deliveries were queued.
+ */
+function bms_activitypub_queue_actor_activity(string $deliveryType, array $document, array $targets): int
 {
     $activityUri = bms_activitypub_identifier_uri((string)($document['id'] ?? ''), true);
     $payload = json_encode($document, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     if (!is_string($payload) || strlen($payload) > bms_activitypub_publication_payload_max_bytes()) {
-        throw new RuntimeException('The Actor Delete activity could not be encoded safely.');
+        throw new RuntimeException('The activity about the owner\'s account could not be encoded safely.');
     }
     $count = 0;
     foreach ($targets as $target) {
@@ -71,10 +76,10 @@ function bms_activitypub_queue_actor_delete(array $document, array $targets): in
         $actorIds = array_values(array_unique(array_filter(array_map('intval', (array)($target['actor_ids'] ?? [])))));
         sort($actorIds, SORT_NUMERIC);
         $actorJson = json_encode($actorIds, JSON_UNESCAPED_SLASHES);
-        $dedupeKey = hash('sha256', "actor_delete\n" . $activityUri . "\n" . $inboxUrl);
-        $stmt = bms_db()->prepare("INSERT IGNORE INTO " . bms_table('activitypub_deliveries') . " (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, last_attempt_at, delivered_at, http_status, last_error, created_at, updated_at) VALUES ('actor_delete', NULL, NULL, :object_uri, :activity_uri, :payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, 'pending', 0, UTC_TIMESTAMP(), NULL, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+        $dedupeKey = hash('sha256', $deliveryType . "\n" . $activityUri . "\n" . $inboxUrl);
+        $stmt = bms_db()->prepare("INSERT IGNORE INTO " . bms_table('activitypub_deliveries') . " (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, last_attempt_at, delivered_at, http_status, last_error, created_at, updated_at) VALUES (:delivery_type, NULL, NULL, :object_uri, :activity_uri, :payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, 'pending', 0, UTC_TIMESTAMP(), NULL, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())");
         $stmt->execute([
-            'object_uri' => bms_activitypub_actor_url(), 'activity_uri' => $activityUri,
+            'delivery_type' => $deliveryType, 'object_uri' => bms_activitypub_actor_url(), 'activity_uri' => $activityUri,
             'payload_json' => $payload, 'dedupe_key' => $dedupeKey, 'inbox_url' => $inboxUrl,
             'actor_ids' => is_string($actorJson) ? $actorJson : '[]',
             'signature_mode' => !empty($target['rfc9421']) ? 'rfc9421' : 'legacy',
@@ -82,6 +87,72 @@ function bms_activitypub_queue_actor_delete(array $document, array $targets): in
         $count += $stmt->rowCount() > 0 ? 1 : 0;
     }
     return $count;
+}
+
+/**
+ * The owner's account as other servers get it at its address, or null when it
+ * can't be told here just now: the Profile is private or can't be read, or
+ * its pictures can't, as in a cron run by an account that may not.
+ */
+function bms_activitypub_current_actor_document(): ?array
+{
+    require_once __DIR__ . '/profiles.php';
+    $owner = bms_activitypub_public_owner_user();
+    if (!is_array($owner)) {
+        return null;
+    }
+    $identity = bms_stored_profile_identity((int)$owner['id'], $owner);
+    $document = bms_activitypub_actor_document($owner, $identity, bms_activitypub_active_signing_key(false), trim((string)bms_setting_or_config('base_url')));
+    foreach (['icon' => $owner['avatar_path'] ?? '', 'image' => $identity['cover_image_path'] ?? ''] as $field => $stored) {
+        if (trim((string)$stored) !== '' && !isset($document[$field])) {
+            return null;
+        }
+    }
+    return $document;
+}
+
+/**
+ * Send followers one Update of the owner's account when it isn't what they
+ * were last told: a new name, picture or About. A new key alone sends none,
+ * since other servers fetch that when they need it. The setting
+ * activitypub_actor_told keeps a hash of the rest, with the account's address.
+ * The first time it is only remembered, and so it is under a new address.
+ * While ActivityPub is paused nothing is compared, so a change waits. An
+ * Update that still waits to be sent gives way to a newer one.
+ */
+function bms_activitypub_announce_actor(): array
+{
+    $nothing = ['ok' => true, 'count' => 0, 'message' => ''];
+    $document = bms_activitypub_records_publications() ? bms_activitypub_current_actor_document() : null;
+    if ($document === null) {
+        return $nothing;
+    }
+    $actorUri = (string)$document['id'];
+    $current = ['actor' => $actorUri, 'hash' => hash('sha256', (string)json_encode(array_diff_key($document, ['publicKey' => true, '@context' => true]), JSON_INVALID_UTF8_SUBSTITUTE))];
+    $told = json_decode((string)bms_setting('activitypub_actor_told', ''), true);
+    if ($told === $current) {
+        return $nothing;
+    }
+    $queued = bms_activitypub_transaction(static function () use ($document, $actorUri, $current, $told): int {
+        bms_set_setting('activitypub_actor_told', (string)json_encode($current, JSON_UNESCAPED_SLASHES));
+        if (!is_array($told) || ($told['actor'] ?? '') !== $actorUri) {
+            return 0;
+        }
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = 'superseded', last_error = 'Not sent: a newer change of your profile replaced it.', updated_at = UTC_TIMESTAMP() WHERE delivery_type = 'owner_activity' AND object_uri = :actor_uri AND status IN ('pending', 'retry', 'dead') AND activity_uri LIKE :updates")
+            ->execute(['actor_uri' => $actorUri, 'updates' => addcslashes($actorUri, '\\%_') . '#updates/%']);
+        // The id is a part of the account's own address, which serves the
+        // account as it is.
+        return bms_activitypub_queue_actor_activity('owner_activity', [
+            '@context' => $document['@context'],
+            'id' => $actorUri . '#updates/' . gmdate('YmdHis') . '-' . bin2hex(random_bytes(4)),
+            'type' => 'Update',
+            'actor' => $actorUri,
+            'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+            'cc' => [bms_activitypub_followers_url()],
+            'object' => array_diff_key($document, ['@context' => true]),
+        ], bms_activitypub_publication_targets());
+    });
+    return ['ok' => true, 'count' => $queued, 'message' => $queued > 0 ? 'Followers are told of the change of your profile.' : ''];
 }
 
 function bms_activitypub_permanently_deactivate(): array
@@ -110,7 +181,7 @@ function bms_activitypub_permanently_deactivate(): array
     try {
         $insert = $pdo->prepare("INSERT INTO " . bms_table('activitypub_local_actor_lifecycle') . " (actor_uri, lifecycle_state, delete_activity_uri, delete_payload_json, retired_at, delivery_completed_at, created_at, updated_at) VALUES (:actor_uri, 'retired', :activity_uri, :payload_json, UTC_TIMESTAMP(), NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())");
         $insert->execute(['actor_uri' => $actorUri, 'activity_uri' => $activityUri, 'payload_json' => $payload]);
-        bms_activitypub_queue_actor_delete($document, $targets);
+        bms_activitypub_queue_actor_activity('actor_delete', $document, $targets);
         $cancel = $pdo->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'cancelled', last_error = 'Cancelled by permanent local actor retirement.', updated_at = UTC_TIMESTAMP() WHERE status IN ('pending', 'retry', 'processing') AND activity_uri <> :activity_uri");
         $cancel->execute(['activity_uri' => $activityUri]);
         $pdo->exec("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE state <> 'removed'");
@@ -1025,7 +1096,8 @@ function bms_activitypub_deliver_owner_row(array $delivery, array $key, ?callabl
     $payload = (string)($delivery['payload_json'] ?? '');
     $document = bms_activitypub_decode_json_document($payload, bms_activitypub_publication_payload_max_bytes());
     $allowedTypes = $deliveryType === 'actor_delete' ? ['Delete'] : ['Follow', 'Undo', 'Like', 'Announce'];
-    if (!in_array((string)($document['type'] ?? ''), $allowedTypes, true)) {
+    $ofActor = $deliveryType === 'owner_activity' && bms_activitypub_is_actor_update($document);
+    if (!in_array((string)($document['type'] ?? ''), $allowedTypes, true) && !$ofActor) {
         throw new RuntimeException('The owner activity type is not deliverable.');
     }
     if (!hash_equals((string)($document['id'] ?? ''), (string)$delivery['activity_uri'])) {
@@ -1057,6 +1129,12 @@ function bms_activitypub_deliver_owner_row(array $delivery, array $key, ?callabl
         $response['signature_fallback'] = 'legacy';
     }
     return $response;
+}
+
+/** Whether $document is an Update of the owner's own account (bms_activitypub_announce_actor()). */
+function bms_activitypub_is_actor_update(array $document): bool
+{
+    return ($document['type'] ?? '') === 'Update' && is_array($document['object'] ?? null) && ($document['object']['id'] ?? '') === bms_activitypub_actor_url();
 }
 
 /** The type of the activity a delivery sends. */

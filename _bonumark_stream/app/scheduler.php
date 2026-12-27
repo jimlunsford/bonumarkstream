@@ -734,6 +734,16 @@ function bms_scheduled_task_handlers(): array
                 ]
             );
             bms_register_scheduled_task_handler(
+                'activitypub_profile',
+                static function (array $context): array {
+                    return bms_activitypub_announce_actor();
+                },
+                [
+                    'label' => 'ActivityPub profile changes',
+                    'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
+                ]
+            );
+            bms_register_scheduled_task_handler(
                 'activitypub_receipts',
                 static function (array $context): array {
                     $removed = bms_activitypub_prune_inbox_receipts();
