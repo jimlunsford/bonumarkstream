@@ -22,6 +22,10 @@ $profilePhotoRows = is_array($profileForm['photo_rows'] ?? null) ? $profileForm[
 $profileFeaturedStreamOptions = is_array($data['profile_featured_stream_options'] ?? null) ? $data['profile_featured_stream_options'] : [];
 $profileFeaturedPageOptions = is_array($data['profile_featured_page_options'] ?? null) ? $data['profile_featured_page_options'] : [];
 $h = static fn($value): string => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+// How large each picture may be here, as its field says it, and as the page's script checks it before the form is sent.
+$profileMaxBytes = is_array($profileForm['max_bytes'] ?? null) ? $profileForm['max_bytes'] : [];
+$pictureLimit = static fn(string $kind): string => bms_format_bytes((int)($profileMaxBytes[$kind] ?? 0));
+$pictureLimitAttributes = static fn(string $kind): string => ' data-max-bytes="' . (int)($profileMaxBytes[$kind] ?? 0) . '" data-max-label="' . $h($pictureLimit($kind)) . '"';
 $formatDate = static function ($value): string {
     $value = trim((string)$value);
     if ($value === '') {
@@ -82,7 +86,7 @@ $formatDate = static function ($value): string {
               <p class="meta">It can't be edited or exported until it can. Open this page again in a few minutes.</p>
             </section>
             <?php else: ?>
-            <form method="post" class="account-form profile-edit-form" enctype="multipart/form-data" data-profile-account="<?= (int)($user['id'] ?? 0) ?>">
+            <form method="post" class="account-form profile-edit-form" enctype="multipart/form-data" data-profile-account="<?= (int)($user['id'] ?? 0) ?>"<?= $pictureLimitAttributes('form') ?>>
               <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
               <input type="hidden" name="action" value="profile">
               <input type="hidden" name="profile_account" value="<?= $h((string)($profileForm['account'] ?? '')) ?>">
@@ -101,10 +105,10 @@ $formatDate = static function ($value): string {
                     </div>
                   <?php endif; ?>
                   <label class="profile-file-control"><?= !empty($data['has_profile_cover']) ? 'Change cover image' : 'Cover image' ?>
-                    <input name="cover_image" type="file" accept="image/jpeg,image/png,image/webp">
+                    <input name="cover_image" type="file" accept="image/jpeg,image/png,image/webp"<?= $pictureLimitAttributes('cover') ?>>
                   </label>
                   <?php if (!empty($profileForm['cover_image_file'])): ?><p class="field-help account-profile-help warning-text">Choose the cover image again: it was not saved.</p><?php endif; ?>
-                  <p class="field-help account-profile-help">Recommended size: 1600 × 600 pixels or wider. Upload a JPG, PNG, or WebP image under 6 MB.</p>
+                  <p class="field-help account-profile-help">Recommended size: 1600 × 600 pixels or wider. Upload a JPG, PNG, or WebP image under <?= $h($pictureLimit('cover')) ?>.</p>
                   <?php if (!empty($data['has_profile_cover'])): ?>
                     <label class="profile-toggle-line profile-remove-control"><input type="checkbox" name="remove_cover_image" value="1"<?= !empty($profileForm['remove_cover_image']) ? ' checked' : '' ?>> <span>Remove cover image</span></label>
                   <?php endif; ?>
@@ -115,10 +119,10 @@ $formatDate = static function ($value): string {
                     <div class="stream-card-avatar account-avatar-preview"><?= (string)($data['avatar_markup'] ?? '') ?></div>
                     <div class="profile-avatar-controls">
                       <label class="profile-file-control"><?= !empty($data['has_avatar']) ? 'Change profile picture' : 'Profile picture' ?>
-                        <input name="avatar" type="file" accept="image/jpeg,image/png,image/gif,image/webp">
+                        <input name="avatar" type="file" accept="image/jpeg,image/png,image/gif,image/webp"<?= $pictureLimitAttributes('avatar') ?>>
                       </label>
                       <?php if (!empty($profileForm['avatar_file'])): ?><p class="field-help account-profile-help warning-text">Choose the profile picture again: it was not saved.</p><?php endif; ?>
-                      <p class="field-help account-profile-help">Upload a JPG, PNG, GIF, or WebP image under 4 MB. Square images look best.</p>
+                      <p class="field-help account-profile-help">Upload a JPG, PNG, GIF, or WebP image under <?= $h($pictureLimit('avatar')) ?>. Square images look best.</p>
                       <?php if (!empty($data['has_avatar'])): ?>
                         <label class="profile-toggle-line profile-remove-control"><input type="checkbox" name="remove_avatar" value="1"<?= !empty($profileForm['remove_avatar']) ? ' checked' : '' ?>> <span>Remove profile picture</span></label>
                       <?php endif; ?>
@@ -173,6 +177,9 @@ $formatDate = static function ($value): string {
                             <input name="featured_items[title][]" value="<?= $h((string)($row['title'] ?? '')) ?>" maxlength="140" data-profile-featured-title placeholder="Optional for Bonumark content">
                           </label>
                         </div>
+                        <?php if (!empty($row['hidden'])): ?>
+                          <p class="field-help account-profile-help warning-text" data-profile-featured-hidden><?= (string)($row['type'] ?? '') === 'external' ? 'Your Profile leaves this out: its address is too long.' : 'Your Profile leaves this out: there is no published ' . ((string)($row['type'] ?? '') === 'page' ? 'Page' : 'Stream post') . ' at this address now.' ?></p>
+                        <?php endif; ?>
                         <label>Description
                           <textarea name="featured_items[description][]" rows="3" maxlength="320" placeholder="Optional short context for why this matters."><?= $h((string)($row['description'] ?? '')) ?></textarea>
                         </label>
@@ -259,7 +266,7 @@ $formatDate = static function ($value): string {
                         <?php endif; ?>
                         <div class="profile-photo-edit-fields">
                           <label class="profile-file-control"><?= (string)($row['path'] ?? '') !== '' ? 'Change photo' : 'Photo' ?>
-                            <input name="profile_photo_files[<?= $slot ?>]" type="file" accept="image/jpeg,image/png,image/webp" data-profile-photo-file>
+                            <input name="profile_photo_files[<?= $slot ?>]" type="file" accept="image/jpeg,image/png,image/webp" data-profile-photo-file<?= $pictureLimitAttributes('photo') ?>>
                           </label>
                           <?php if (!empty($row['file'])): ?><p class="field-help account-profile-help warning-text">Choose this photo again: it was not saved.</p><?php endif; ?>
                           <label>Alt text
@@ -292,7 +299,7 @@ $formatDate = static function ($value): string {
                       <input type="hidden" value="" data-profile-photo-existing>
                       <div class="profile-photo-edit-fields">
                         <label class="profile-file-control">Photo
-                          <input type="file" accept="image/jpeg,image/png,image/webp" data-profile-photo-file>
+                          <input type="file" accept="image/jpeg,image/png,image/webp" data-profile-photo-file<?= $pictureLimitAttributes('photo') ?>>
                         </label>
                         <label>Alt text
                           <input maxlength="240" placeholder="Describe the photo for people who cannot see it." data-profile-photo-alt>
@@ -309,7 +316,7 @@ $formatDate = static function ($value): string {
                     </div>
                   </template>
                 </div>
-                <p class="field-help account-profile-help">JPG, PNG, or WebP only. Bonumark applies the configured media upload limit, privacy cleaning, and responsive image generation. Photos stay Profile-only and do not create Stream posts.</p>
+                <p class="field-help account-profile-help">JPG, PNG, or WebP images under <?= $h($pictureLimit('photo')) ?> each. Bonumark applies privacy cleaning and makes the sizes pages need. Photos stay Profile-only and do not create Stream posts.</p>
               </section>
 
               <section class="stream-state-card account-card ledger-panel ledger-account-panel profile-edit-section">

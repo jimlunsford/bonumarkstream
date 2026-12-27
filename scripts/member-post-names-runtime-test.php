@@ -159,6 +159,8 @@ bts_section('Featured work never shows an Internal title', static function () us
     }
     bts_check(str_contains($profile, 'About the harbor') && stripos($profile, 'kowalskifirm') === false, 'It names a Page by its title, and holds no Internal title');
     $featured['title'][0] = 'My favorite';
+    // From the page as it is now: one opened before the first save is stopped once.
+    $fields['profile_mark'] = bts_token(bts_request($site, '/account.php?section=profile', $reader)['body'], '', 'profile_mark');
     bts_request($site, '/account.php?section=profile', $reader, $fields + ['featured_items' => $featured]);
     bts_check(str_contains($shown(), 'My favorite') && !str_contains($shown(), 'Notes on spring'), 'A title the member typed is shown as typed');
 });

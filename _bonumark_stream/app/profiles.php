@@ -331,25 +331,34 @@ function bms_profile_text_with_limit(string $value, int $limit, string $label): 
     return $value;
 }
 
-function bms_profile_normalize_interests(string $input): array
+/**
+ * The interests typed in $input, one a line or between commas, each once.
+ * $leftOut gets the ones past the twelfth, which a Profile doesn't store.
+ */
+function bms_profile_normalize_interests(string $input, array &$leftOut = []): array
 {
     $parts = preg_split('/[\r\n,]+/', $input) ?: [];
     $interests = [];
     $seen = [];
 
     foreach ($parts as $part) {
-        $interest = bms_profile_text_with_limit((string)$part, 50, 'Interest');
+        $interest = trim((string)$part);
         if ($interest === '') {
             continue;
+        }
+        // One that is left out can't be too long.
+        if (count($interests) < BMS_PROFILE_INTEREST_LIMIT) {
+            $interest = bms_profile_text_with_limit($interest, 50, 'Interest');
         }
         $key = function_exists('mb_strtolower') ? mb_strtolower($interest) : strtolower($interest);
         if (isset($seen[$key])) {
             continue;
         }
         $seen[$key] = true;
-        $interests[] = $interest;
-        if (count($interests) >= 12) {
-            break;
+        if (count($interests) < BMS_PROFILE_INTEREST_LIMIT) {
+            $interests[] = $interest;
+        } else {
+            $leftOut[] = $interest;
         }
     }
     return $interests;

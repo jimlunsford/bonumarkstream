@@ -118,6 +118,9 @@ function bms_profile_photo_file_for_slot(array $files, int $slot): array
 /** Check an uploaded Profile photo, as bms_media_validate_upload() does. A RuntimeException says why it is refused. */
 function bms_profile_photo_validate_upload(array $file): array
 {
+    if (bms_profile_file_was_too_large($file)) {
+        throw new RuntimeException('Profile photo is too large. Keep uploads under ' . bms_format_bytes(bms_profile_image_max_bytes('photo')) . '.');
+    }
     $valid = bms_media_validate_upload($file);
     $allowed = bms_profile_image_kind('photo')['extensions'];
     if (!isset($allowed[strtolower((string)$valid['extension'])]) || !in_array(strtolower((string)$valid['mime']), array_values($allowed), true)) {

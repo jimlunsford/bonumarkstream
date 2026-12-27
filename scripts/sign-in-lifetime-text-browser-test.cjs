@@ -320,6 +320,41 @@ const setLimit = (seconds) => fs.writeFileSync(limitFile, String(seconds));
       await context.close();
     }
 
+    // Edit Profile's own check of the pictures' sizes, before the form is
+    // sent: one larger than its field takes, and several that are more
+    // together than a form may be.
+    {
+      const seen = result.scenarios['profile-sizes'] = {};
+      const {context, page} = await open();
+      await signIn(page, 'reader', false);
+      await within('Edit Profile', page.goto(base + '/account.php?section=profile'));
+      const limits = await page.evaluate(() => ({file: Number(document.querySelector('[name=avatar]').dataset.maxBytes), form: Number(document.querySelector('.profile-edit-form').dataset.maxBytes)}));
+      seen.limits = limits;
+      let sent = 0;
+      page.on('request', (request) => { if (request.method() === 'POST' && request.url().includes('/account.php')) { sent += 1; } });
+      await page.locator('[name=headline]').fill('Headline, profile-sizes');
+      const file = (size) => ({name: 'large.png', mimeType: 'image/png', buffer: Buffer.alloc(size, 1)});
+      await page.locator('[name=avatar]').setInputFiles(file(limits.file + 1));
+      seen.message = await page.locator('[name=avatar]').evaluate((input) => input.validationMessage);
+      await page.locator('.profile-edit-save button').click();
+      await sleep(300);
+      seen.sentWithOne = sent;
+      // Each as large as its field takes: more together than the form may be.
+      await page.evaluate((size) => {
+        document.querySelector('.profile-edit-form').dataset.maxBytes = String(size);
+      }, limits.file);
+      await page.locator('[name=avatar]').setInputFiles(file(Math.floor(limits.file * 0.6)));
+      seen.messageAfter = await page.locator('[name=avatar]').evaluate((input) => input.validationMessage);
+      await page.locator('[name=cover_image]').setInputFiles(file(Math.floor(limits.file * 0.6)));
+      await page.locator('.profile-edit-save button').click();
+      await within('the notice', page.locator('[data-profile-not-saved]').waitFor());
+      seen.notice = await page.locator('[data-profile-not-saved]').innerText();
+      seen.headline = await page.locator('[name=headline]').inputValue();
+      seen.sentTogether = sent;
+      await shoot(page, 'profile-sizes');
+      await context.close();
+    }
+
     // Quick edit, on a post's own page: the page has no composer, so nothing
     // on it keeps a sign-in going. Remembered; not remembered, signed in
     // again in another tab; not remembered, the page reloaded; not

@@ -31,7 +31,7 @@ function bms_profile_image_kind(string $kind): array
                 'failed' => 'Profile picture upload failed. Choose an image and try again.',
                 'type' => 'Profile pictures must be JPG, PNG, GIF, or WebP images.',
                 'empty' => 'The profile picture file was empty.',
-                'too_large' => 'Profile picture is too large. Keep uploads under 4 MB.',
+                'too_large' => 'Profile picture is too large. Keep uploads under %s.',
                 'unreadable' => 'Bonumark Stream could not read the profile picture file.',
                 'invalid' => 'The uploaded profile picture does not appear to be a valid image.',
                 'mismatch' => 'Profile picture type did not match the file extension.',
@@ -59,7 +59,7 @@ function bms_profile_image_kind(string $kind): array
                 'failed' => 'Cover image upload failed. Choose an image and try again.',
                 'type' => 'Cover images must be JPG, PNG, or WebP images.',
                 'empty' => 'The cover image file was empty.',
-                'too_large' => 'Cover image is too large. Keep uploads under 6 MB.',
+                'too_large' => 'Cover image is too large. Keep uploads under %s.',
                 'unreadable' => 'Bonumark Stream could not read the cover image file.',
                 'invalid' => 'The uploaded cover does not appear to be a valid image.',
                 'mismatch' => 'Cover image type did not match the file extension.',
@@ -300,6 +300,29 @@ function bms_profile_image_stored(string $path, string $kind, int $userId = 0): 
 }
 
 /**
+ * How large a Profile image of $kind may be here, in bytes: its own limit,
+ * the Media Library's for a photo, or PHP's for a file or for a whole form,
+ * whichever is smallest.
+ */
+function bms_profile_image_max_bytes(string $kind): int
+{
+    $limits = [bms_profile_image_kind($kind)['max_bytes'] ?? bms_current_media_upload_limit_bytes()];
+    foreach (['upload_max_filesize', 'post_max_size'] as $setting) {
+        $bytes = bms_php_ini_bytes((string)ini_get($setting));
+        if ($bytes !== null && $bytes > 0) {
+            $limits[] = $bytes;
+        }
+    }
+    return min($limits);
+}
+
+/** Whether PHP refused $file, an entry of $_FILES, for its size. */
+function bms_profile_file_was_too_large(array $file): bool
+{
+    return in_array($file['error'] ?? UPLOAD_ERR_NO_FILE, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true);
+}
+
+/**
  * Check an uploaded profile picture or cover: [] when no file was sent,
  * otherwise its temporary file, type and size. A RuntimeException says why
  * an upload is refused.
@@ -312,6 +335,10 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
         return [];
     }
 
+    $tooLarge = sprintf($messages['too_large'], bms_format_bytes(bms_profile_image_max_bytes($kind)));
+    if (bms_profile_file_was_too_large($file)) {
+        throw new RuntimeException($tooLarge);
+    }
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         throw new RuntimeException($messages['failed']);
     }
@@ -328,7 +355,7 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
         throw new RuntimeException($messages['empty']);
     }
     if ($size > $settings['max_bytes']) {
-        throw new RuntimeException($messages['too_large']);
+        throw new RuntimeException($tooLarge);
     }
 
     $tmp = (string)($file['tmp_name'] ?? '');

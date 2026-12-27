@@ -490,6 +490,11 @@
         return;
       }
       removeNotice();
+      var limit = parseInt(form.getAttribute('data-max-bytes') || '0', 10);
+      if (limit > 0 && formSize(form) > limit) {
+        stay('The pictures you chose are too large together for this server, which takes ' + form.getAttribute('data-max-label') + ' at once, so your Profile was not saved. Everything you typed is still here. Choose smaller pictures, or save them one at a time.');
+        return;
+      }
       setSending(true);
       var answer = window.fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
         return response.ok ? response.text() : '';
@@ -521,7 +526,48 @@
     });
   }
 
+  // A picture larger than its field takes is named as soon as it is chosen,
+  // and the browser doesn't send the form with it: PHP would drop the
+  // picture, or, past its limit for a whole form, all that was typed.
+  function setupProfilePictureSizes() {
+    var form = document.querySelector('.profile-edit-form[data-profile-account]');
+    if (!form || form.dataset.profileSizesInitialized === '1') {
+      return;
+    }
+    form.dataset.profileSizesInitialized = '1';
+    form.addEventListener('change', function (event) {
+      var input = event.target;
+      if (!input || input.type !== 'file' || !input.setCustomValidity) {
+        return;
+      }
+      var limit = parseInt(input.getAttribute('data-max-bytes') || '0', 10);
+      var file = input.files && input.files[0];
+      var tooLarge = !!file && limit > 0 && file.size > limit;
+      input.setCustomValidity(tooLarge ? 'This picture is too large. Choose one under ' + input.getAttribute('data-max-label') + '.' : '');
+      if (tooLarge) {
+        input.reportValidity();
+      }
+    });
+  }
+
+  // About how large the form is as it is sent, in bytes.
+  function formSize(form) {
+    var size = 0;
+    Array.prototype.forEach.call(form.elements, function (field) {
+      if (field.type === 'file') {
+        Array.prototype.forEach.call(field.files || [], function (file) { size += file.size; });
+      } else if (field.name) {
+        // Text can take up to four bytes a character.
+        size += String(field.value || '').length * 4;
+      }
+      // Its name and the lines around it.
+      size += 300;
+    });
+    return size;
+  }
+
   function setupProfileEditors() {
+    setupProfilePictureSizes();
     setupProfileSave();
     setupProfileEditor(document);
     setupProfileFeaturedEditor(document);

@@ -135,10 +135,18 @@ function bms_profile_featured_internal_content(string $type, string $target): ?a
     return null;
 }
 
-/** The Featured work of the form's rows ('type', 'target', 'title', 'description'), checked. An empty row is none. */
-function bms_profile_normalize_featured_input(array $rows): array
+/**
+ * The Featured work of the form's rows ('type', 'target', 'title',
+ * 'description'), checked. An empty row is none. The address of an item that
+ * is in $stored, the Profile's Featured work so far, isn't checked again: a
+ * post or a Page that isn't published any more, or not at that address,
+ * stays, and the Profile leaves it out until it is
+ * (bms_profile_resolved_featured_items()).
+ */
+function bms_profile_normalize_featured_input(array $rows, array $stored = []): array
 {
     $items = [];
+    $known = array_map(static fn(mixed $item): string => is_array($item) ? bms_profile_featured_type((string)($item['type'] ?? '')) . ' ' . trim((string)($item['target'] ?? '')) : '', $stored);
     foreach ($rows as $row) {
         $type = bms_profile_featured_type($row['type']);
         $targetRaw = trim($row['target']);
@@ -156,11 +164,10 @@ function bms_profile_normalize_featured_input(array $rows): array
             if ($title === '') {
                 throw new RuntimeException('External featured links need a title.');
             }
-            $target = bms_profile_normalize_public_url($targetRaw, 'featured link URL');
+            $target = in_array($type . ' ' . $targetRaw, $known, true) ? $targetRaw : bms_profile_normalize_public_url($targetRaw, 'featured link URL');
         } else {
             $target = bms_slugify($targetRaw);
-            $content = bms_profile_featured_internal_content($type, $target);
-            if (!$content) {
+            if (!in_array($type . ' ' . $target, $known, true) && !bms_profile_featured_internal_content($type, $target)) {
                 throw new RuntimeException($type === 'page' ? 'Choose a published Page for featured work.' : 'Choose a published Stream post for featured work.');
             }
         }
@@ -176,7 +183,7 @@ function bms_profile_normalize_featured_input(array $rows): array
     return $items;
 }
 
-/** The rows of the Featured work $items in the Edit Profile form: at least one. */
+/** The rows of the Featured work $items in the Edit Profile form: at least one. 'hidden' says that the Profile doesn't show an item. */
 function bms_profile_featured_form_rows(array $items): array
 {
     $rows = [];
@@ -191,10 +198,11 @@ function bms_profile_featured_form_rows(array $items): array
         if ($target === '' && $title === '' && $description === '') {
             continue;
         }
-        $rows[] = compact('type', 'target', 'title', 'description');
+        $hidden = $type === 'external' ? bms_text_length($target) > BMS_PROFILE_LINK_LIMIT : $target !== '' && !bms_profile_featured_internal_content($type, $target);
+        $rows[] = compact('type', 'target', 'title', 'description', 'hidden');
     }
     if ($rows === []) {
-        $rows[] = ['type' => 'external', 'target' => '', 'title' => '', 'description' => ''];
+        $rows[] = ['type' => 'external', 'target' => '', 'title' => '', 'description' => '', 'hidden' => false];
     }
     return $rows;
 }

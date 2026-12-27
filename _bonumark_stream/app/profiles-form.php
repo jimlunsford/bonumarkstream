@@ -108,7 +108,7 @@ function bms_profile_form_check_marks(array $form, array $values, array $account
         }
     }
     if ($differs !== []) {
-        throw new BmsProfileChangedElsewhere('Your Profile was changed elsewhere after this page was opened, so nothing was saved. What you typed is still here. Press Save Profile again to put it over the newer Profile, which differs in: ' . implode(', ', array_unique($differs)) . '.', bms_profile_form_marked_now($form, $account, $identity));
+        throw new BmsProfileChangedElsewhere('Your Profile was changed after this page was opened, so nothing was saved. What you typed is still here. Press Save Profile again to put it over the newer Profile, which differs in: ' . implode(', ', array_unique($differs)) . '.', bms_profile_form_marked_now($form, $account, $identity));
     }
 }
 
@@ -201,11 +201,13 @@ function bms_profile_form_sent_files(array $form): bool
 /**
  * What a save of $form writes: 'account', the columns of the account's own
  * row; 'identity', as bms_profile_identity_for_user() returns it, without
- * the pictures; and 'photos', its rows of photos. Throws, with the reason to
- * show, when a field isn't as it must be.
+ * the pictures; and 'photos', its rows of photos. 'left_out' says what it
+ * doesn't write of what was typed. $stored is the Profile as it is stored.
+ * Throws, with the reason to show, when a field isn't as it must be.
  */
-function bms_profile_values_from_form(array $form, array $files, int $userId): array
+function bms_profile_values_from_form(array $form, array $files, int $userId, array $stored): array
 {
+    $interests = [];
     $account = [
         'display_name' => bms_display_name_from_input($form['display_name']),
         'bio' => bms_profile_text_with_limit($form['bio'], 1000, 'Profile bio'),
@@ -219,13 +221,27 @@ function bms_profile_values_from_form(array $form, array $files, int $userId): a
         'about_markdown' => bms_profile_text_with_limit($form['about_markdown'], 12000, 'About section'),
         'now_text' => bms_profile_text_with_limit($form['now_text'], 800, 'Now section'),
         'links' => bms_profile_normalize_links_input($form['links']),
-        'interests' => bms_profile_normalize_interests($form['interests']),
-        'featured_items' => bms_profile_normalize_featured_input($form['featured_items']),
+        'interests' => bms_profile_normalize_interests($form['interests'], $interests),
+        'featured_items' => bms_profile_normalize_featured_input($form['featured_items'], is_array($stored['featured_items'] ?? null) ? $stored['featured_items'] : []),
         'show_post_count' => $form['show_post_count'],
         'show_comment_count' => $form['show_comment_count'],
         'show_member_since' => $form['show_member_since'],
     ];
-    return ['account' => $account, 'identity' => $identity, 'photos' => bms_profile_photo_rows_from_form($form, $files, $userId)];
+    $photos = bms_profile_photo_rows_from_form($form, $files, $userId);
+
+    $leftOut = [];
+    if ($interests !== []) {
+        $named = array_map(static fn(string $interest): string => bms_stream_limit_text($interest, 60, '…'), array_slice($interests, 0, 20));
+        $more = count($interests) - count($named);
+        $leftOut[] = 'A Profile has up to ' . BMS_PROFILE_INTEREST_LIMIT . ' interests, so these were left out: ' . implode(', ', $named) . ($more > 0 ? ' and ' . $more . ' more' : '') . '.';
+    }
+    foreach ($photos as $photo) {
+        $text = array_filter([$photo['alt'], $photo['caption']], static fn(string $text): bool => $text !== '');
+        if ($photo['path'] === '' && $photo['file'] === [] && $text !== []) {
+            $leftOut[] = 'No photo was chosen for this text, so it was left out: “' . implode('”, “', $text) . '”.';
+        }
+    }
+    return ['account' => $account, 'identity' => $identity, 'photos' => $photos, 'left_out' => $leftOut];
 }
 
 /**
@@ -243,8 +259,10 @@ function bms_profile_values_from_form(array $form, array $files, int $userId): a
  * and no photo changes (BmsProfilePhotosFull). A picture, cover or photo the
  * save replaces is the one stored once the row is held, and goes when the
  * save is stored. A new file goes when it isn't.
+ *
+ * @return list<string> What was typed and not saved, each said in a sentence.
  */
-function bms_save_current_user_profile(array $form, array $files): void
+function bms_save_current_user_profile(array $form, array $files): array
 {
     $current = bms_current_user();
     $userId = (int)($current['id'] ?? 0);
@@ -253,7 +271,7 @@ function bms_save_current_user_profile(array $form, array $files): void
     }
 
     $stored = bms_profile_identity_to_use($current, 'nothing was changed');
-    $values = bms_profile_values_from_form($form, $files, $userId);
+    $values = bms_profile_values_from_form($form, $files, $userId, $stored);
     bms_profile_form_check_marks($form, $values, $current, $stored);
     $uploads = [];
     foreach (['avatar' => 'remove_avatar', 'cover' => 'remove_cover_image'] as $kind => $remove) {
@@ -301,6 +319,7 @@ function bms_save_current_user_profile(array $form, array $files): void
     if (!$before['photos_saved']) {
         throw new BmsProfilePhotosFull('Your Profile was saved, but not its photos. A photo was added in another browser meanwhile, and a Profile has up to four. Check the photos here, then make your change again.');
     }
+    return $values['left_out'];
 }
 
 /**
@@ -407,6 +426,7 @@ function bms_profile_form_to_show(array $user, array $identity, ?array $form = n
         }
         $form['photos'] = $rows;
     }
+    $form['max_bytes'] = ['avatar' => bms_profile_image_max_bytes('avatar'), 'cover' => bms_profile_image_max_bytes('cover'), 'photo' => bms_profile_image_max_bytes('photo'), 'form' => max(0, (int)bms_php_ini_bytes((string)ini_get('post_max_size')))];
     $form['link_rows'] = bms_profile_link_form_rows($form['links']);
     $form['featured_rows'] = bms_profile_featured_form_rows($form['featured_items']);
     $form['photo_rows'] = bms_profile_photo_form_rows($form['photos'], $userId);
@@ -471,6 +491,10 @@ function bms_profile_form_with_stored_photos(array $form): array
  */
 function bms_answer_profile_form(): ?array
 {
+    if (bms_request_text($_GET, 'section') === 'profile' && bms_profile_form_was_too_large()) {
+        http_response_code(413);
+        return ['notice' => 'This form was too large for this server, so nothing was saved: it was ' . bms_format_bytes((int)$_SERVER['CONTENT_LENGTH'], 'tenths') . ' with its pictures, and the server takes ' . bms_format_bytes((int)bms_php_ini_bytes((string)ini_get('post_max_size')), 'tenths') . ' at once. Choose smaller pictures, or save them one at a time. Your browser\'s Back button may still have what you typed.', 'type' => 'error', 'form' => null];
+    }
     if (bms_request_text($_POST, 'action') !== 'profile') {
         return null;
     }
@@ -482,7 +506,7 @@ function bms_answer_profile_form(): ?array
         return bms_profile_form_after_sign_in_ended($form);
     }
     try {
-        bms_save_current_user_profile($form, $_FILES);
+        $leftOut = bms_save_current_user_profile($form, $_FILES);
     } catch (Throwable $e) {
         $notice = bms_public_safe_exception_notice($e);
         if ($e instanceof BmsProfilePhotosFull) {
@@ -497,7 +521,15 @@ function bms_answer_profile_form(): ?array
         return ['notice' => $notice, 'type' => 'error', 'form' => $form];
     }
     unset($_SESSION['bms_profile_kept']);
+    $_SESSION['bms_account_notice'] = ['message' => implode(' ', ['Profile saved.', ...$leftOut]), 'type' => $leftOut === [] ? 'success' : 'warning'];
     bms_redirect(bms_url_path('account.php?section=profile'));
+}
+
+/** Whether this request's form was larger than PHP's post_max_size, so that PHP dropped it whole. */
+function bms_profile_form_was_too_large(): bool
+{
+    $limit = bms_php_ini_bytes((string)ini_get('post_max_size'));
+    return $_POST === [] && $_FILES === [] && $limit !== null && $limit > 0 && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $limit;
 }
 
 /**
@@ -514,7 +546,8 @@ function bms_profile_form_account_token(int $userId): string
 /** The account whose Edit Profile page $form came from, or 0 when the form doesn't say, as one from an earlier version. */
 function bms_profile_form_account(array $form): int
 {
-    $userId = (int)$form['account'];
+    // Only the digits before the dot: "3.8e2…" read as a number is 380.
+    $userId = (int)explode('.', $form['account'])[0];
     $token = bms_profile_form_account_token($userId);
     return $token !== '' && hash_equals($token, $form['account']) ? $userId : 0;
 }

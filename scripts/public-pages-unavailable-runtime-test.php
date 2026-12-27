@@ -558,7 +558,8 @@ function pu_check_account(string $site, string $log, array $tables): void
     pu_without($site, 'user_profiles', static function () use ($site, $post, &$reader, $form, $open): void {
         $answer = $post($reader, ['section' => 'profile', 'display_name' => 'Another name', 'headline' => 'Another headline'] + $form);
         bts_check_same(pu_said($answer), 'Your Profile can\'t be read right now, so nothing was changed. Try again in a few minutes.', 'A save of Edit Profile while the stored Profile can\'t be read says');
-        bts_check($answer['status'] === 200 && !str_contains($answer['body'], 'name="headline"') && str_contains(html_entity_decode($answer['body'], ENT_QUOTES, 'UTF-8'), 'Your Profile can\'t be read right now</h2>') && pu_detail($site, $answer['body']) === [], 'Its page has no Edit Profile form, and says why (HTTP ' . $answer['status'] . ')');
+        $shown = $answer['status'] === 200 && str_contains($answer['body'], 'name="headline"') ? bts_form_fields($answer['body'], 'name="headline"') : [];
+        bts_check_same([$shown['display_name'] ?? '', $shown['headline'] ?? '', pu_detail($site, $answer['body'])], ['Another name', 'Another headline', []], 'Its page keeps what was typed, to be sent again');
         $answer = bts_request($site, '/profile-export.php', $reader, ['csrf_token' => $form['csrf_token']]);
         bts_check($answer['status'] === 302, 'A Profile export then leads back to Edit Profile (HTTP ' . $answer['status'] . ')');
         $answer = $open('a commenter, on Edit Profile');

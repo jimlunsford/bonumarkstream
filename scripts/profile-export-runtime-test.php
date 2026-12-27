@@ -1695,7 +1695,7 @@ $meet = static function (string $username, array $changes) use ($meetSite, $wait
     foreach ($sockets as $index => $socket) {
         $answer = bts_answer($socket);
         $notices[$index] = $notice($answer);
-        if (str_starts_with($notices[$index], 'error: Your Profile was changed elsewhere after this page was opened, so nothing was saved.')) {
+        if (str_starts_with($notices[$index], 'error: Your Profile was changed after this page was opened, so nothing was saved.')) {
             $editor = profile_editor_of($answer);
             // A picture is chosen again, in the row that holds its text.
             $uploads = array_filter($sent[$index], static fn(array $file): bool => $file[2] !== '');

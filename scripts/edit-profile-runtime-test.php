@@ -14,6 +14,12 @@
  *   form's lists is read as text, also where PHP shows its warnings.
  * - A page opened before a newer save stops once: nothing is written, what
  *   was typed stays, and the page says what differs. A second press saves.
+ * - The page tells the truth. It gives the smaller of its own limit and the
+ *   server's for a picture, and says when a picture or the whole form was
+ *   too large. A saved Profile says so, and names what was left out: the
+ *   interests past the twelfth, and text without a photo. Featured work that
+ *   isn't public any more is marked, and never keeps the rest from being
+ *   saved.
  * - A sign-in that ended while the page was open. The form is never answered
  *   with "Invalid request token.": signed in again, the page shows what was
  *   typed; signed out, the session keeps it for the account that wrote it,
@@ -117,12 +123,13 @@ function ep_send(string $site, array &$jar, array $fields, array $files = [], ar
     return bts_request($site, '/account.php?section=profile', $jar, $fields, ['files' => $files + ['avatar' => ['', 'application/octet-stream', '']], 'timeout' => 120, 'headers' => $headers]);
 }
 
-/** Save $fields: '' when the save went through, or the notice the page answers with. */
+/** Save $fields: '' when the save went through with "Profile saved.", or the notice the page answers with. */
 function ep_save(string $site, array &$jar, array $fields, array $files = []): string
 {
     $answer = ep_send($site, $jar, $fields, $files);
     if ($answer['status'] === 302) {
-        return '';
+        $notice = ep_notice(bts_request($site, '/account.php?section=profile', $jar)['body']);
+        return $notice === 'success: Profile saved.' ? '' : $notice;
     }
     return ep_notice($answer['body']) ?: 'HTTP ' . $answer['status'] . ': ' . substr(trim(strip_tags($answer['body'])), 0, 80);
 }
@@ -232,7 +239,7 @@ bts_section('A refused save keeps what was typed', static function () use ($site
 
     // Sent again with the interest put right, and no picture chosen again.
     $again = array_replace(ep_fields($answer['body']) ?? [], ['interests' => 'Tea']);
-    bts_check_same(ep_save($site, $alice, $again), '', 'Put right and saved: the notice');
+    bts_check_same(ep_save($site, $alice, $again), 'warning: Profile saved. No photo was chosen for this text, so it was left out: “A new photo\'s text”.', 'Put right and saved: the notice');
     $user = bts_row($site, 'users', 'id = ?', [$ids['alice']]);
     $profile = bts_row($site, 'user_profiles', 'user_id = ?', [$ids['alice']], 'user_id');
     bts_check_same([$user['display_name'], $user['bio'], $user['profile_visibility'], $profile['about_markdown'], count(json_decode($profile['links_json'], true)), count(json_decode($profile['featured_items_json'], true)), array_column(json_decode($profile['profile_photos_json'], true), 'caption', 'path'), $profile['cover_image_path']],
@@ -257,7 +264,7 @@ bts_section('An Edit Profile page left open while the Profile changes', static f
         $profile = bts_row($site, 'user_profiles', 'user_id = ?', [$ids['alice']], 'user_id');
         return [$user['profile_visibility'], $profile['about_markdown'], $profile['headline'], implode('|', array_column(json_decode((string)$profile['profile_photos_json'], true), 'caption'))];
     };
-    $newer = static fn(string $differs): string => 'error: Your Profile was changed elsewhere after this page was opened, so nothing was saved. What you typed is still here. Press Save Profile again to put it over the newer Profile, which differs in: ' . $differs . '.';
+    $newer = static fn(string $differs): string => 'error: Your Profile was changed after this page was opened, so nothing was saved. What you typed is still here. Press Save Profile again to put it over the newer Profile, which differs in: ' . $differs . '.';
     ep_save($site, $alice, array_replace(ep_open($site, $alice), ['profile_visibility' => 'public', 'about_markdown' => 'Old', 'headline' => 'Old', 'interests' => 'Tea', 'profile_photos[0][caption]' => 'Old']));
     $phone = bts_login($site, 'alice');
     $computer = ep_open($site, $alice);
@@ -296,6 +303,42 @@ bts_section('An Edit Profile page left open while the Profile changes', static f
     $before = array_filter(ep_open($site, $alice), static fn(string $name): bool => $name !== 'profile_mark' && !str_ends_with($name, '[mark]'), ARRAY_FILTER_USE_KEY);
     ep_save($site, $phone, array_replace(ep_open($site, $phone), ['headline' => 'Phone']));
     bts_check_same([ep_save($site, $alice, array_replace($before, ['headline' => 'Before the upgrade'])), $stored()[2]], ['', 'Before the upgrade'], 'A form without marks: the notice, and the stored headline');
+});
+
+bts_section('What a saved Profile left out', static function () use ($site, $ids, &$alice): void {
+    $interests = array_map(static fn(int $n): string => 'Interest ' . $n, range(1, 15));
+    $fields = ep_open($site, $alice);
+    $row = max(array_map(static fn(string $name): int => preg_match('/^profile_photos\[(\d)\]/', $name, $match) === 1 ? (int)$match[1] : 0, array_keys($fields)));
+    $notice = ep_save($site, $alice, array_replace($fields, ['interests' => implode("\r\n", $interests) . "\r\n" . str_repeat('y', 70), "profile_photos[$row][alt]" => 'A quay', "profile_photos[$row][caption]" => 'At <dawn>']));
+    bts_check_same($notice, 'warning: Profile saved. A Profile has up to 12 interests, so these were left out: Interest 13, Interest 14, Interest 15, ' . str_repeat('y', 59) . '…. No photo was chosen for this text, so it was left out: “A quay”, “At <dawn>”.', '16 interests, and a caption without a photo: the notice');
+    bts_check_same(json_decode((string)bts_row($site, 'user_profiles', 'user_id = ?', [$ids['alice']], 'user_id')['interests_json'], true), array_slice($interests, 0, 12), 'The interests stored');
+    bts_check_same([ep_save($site, $alice, ep_open($site, $alice)), ep_notice(bts_request($site, '/account.php?section=profile', $alice)['body'])], ['', ''], 'Saved with nothing left out: the notice is "Profile saved." alone, and is said once');
+});
+
+bts_section('Featured work that isn\'t public any more', static function () use ($site, $pdo, $prefix, $ids, &$alice, &$guest): void {
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        bms_upsert_database_content(['slug' => 'field-notes', 'title' => 'Field notes', 'description' => '', 'body' => 'Notes.', 'date' => '2026-01-02', 'stream_created_at' => '2026-01-02 10:00:00'], 'published', 'field-notes.md', $arguments[0]);
+        PHP, [$ids['owner']]);
+    $post = static fn(string $set): int|false => $pdo->exec('UPDATE `' . $prefix . 'posts` SET ' . $set . " WHERE title = 'Field notes'");
+    $featured = [['type' => 'stream', 'target' => 'field-notes', 'title' => 'My notes', 'description' => ''], ['type' => 'external', 'target' => 'https://work.example/', 'title' => 'Work', 'description' => '']];
+    bts_check_same(ep_save($site, $alice, ep_rows(ep_open($site, $alice), 'featured_items', $featured)), '', 'A post and a link featured: the notice');
+    $marked = static fn(string $html): array => array_map(static fn(DOMElement $note): string => trim($note->textContent), iterator_to_array(ep_xpath($html)->query('//form//*[@data-profile-featured-hidden]')));
+    bts_check_same($marked(bts_request($site, '/account.php?section=profile', $alice)['body']), [], 'While the post is published, the marks in the form');
+    $post("status = 'draft'");
+    $page = bts_request($site, '/account.php?section=profile', $alice)['body'];
+    bts_check_same($marked($page), ['Your Profile leaves this out: there is no published Stream post at this address now.'], 'Moved to Drafts: the marks in the form');
+    $fields = array_replace(ep_fields($page) ?? [], ['about_markdown' => 'About, changed', 'featured_items[title][0]' => 'My older notes']);
+    bts_check_same([ep_save($site, $alice, $fields), bts_row($site, 'user_profiles', 'user_id = ?', [$ids['alice']], 'user_id')['about_markdown']], ['', 'About, changed'], 'About changed, and the item\'s title: the notice, and About as stored');
+    bts_check_same(array_column((array)json_decode((string)bts_row($site, 'user_profiles', 'user_id = ?', [$ids['alice']], 'user_id')['featured_items_json'], true), 'title'), ['My older notes', 'Work'], 'The Featured work stored');
+    $profile = bts_request($site, '/profile/alice', $alice)['body'];
+    bts_check(!str_contains($profile, 'My older notes') && str_contains($profile, 'https://work.example/'), 'The Profile leaves the draft out');
+    bts_check_same(ep_save($site, $alice, array_replace($fields, ['featured_items[target][0]' => 'another-one'])), 'error: Choose a published Stream post for featured work.', 'Another post that isn\'t there, in its place: the notice');
+    $post("status = 'published', slug = 'field-notes-2'");
+    bts_check_same(ep_save($site, $alice, array_replace(ep_open($site, $alice), ['about_markdown' => 'Again'])), '', 'Published under another slug: the notice of a change to About');
+    $post("slug = 'field-notes'");
+    bts_check(str_contains(bts_request($site, '/profile/alice', $alice)['body'], 'My older notes'), 'Back at its address, the Profile shows it');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE title = 'Field notes'");
 });
 
 bts_section('A sign-in that ended while Edit Profile was open', static function () use ($site, $pdo, $prefix, $ids): void {
@@ -363,6 +406,15 @@ bts_section('A sign-in that ended while Edit Profile was open', static function 
         bts_check($answer['status'] === 403 && trim($answer['body']) === 'Invalid request token.', 'A form from another site is refused (' . $headers[0] . ')');
     }
     bts_check_same($stored(), 'Remembered', 'What is stored after all of these');
+    // Whatever the account's signature begins with.
+    bts_check(bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/profiles.php';
+        $read = [];
+        foreach (range(1, 400) as $id) {
+            $read[] = bms_profile_form_account(['account' => bms_profile_form_account_token($id)]) === $id;
+        }
+        bts_out(!in_array(false, $read, true));
+        PHP) === true, 'A page\'s account is read from it for each of 400 accounts');
 });
 
 bts_section('What pages show', static function () use ($site, $pdo, $prefix, $ids, &$owner, &$mallory, &$guest): void {
@@ -392,6 +444,36 @@ bts_section('What pages show', static function () use ($site, $pdo, $prefix, $id
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE slug LIKE 'post-%'");
 });
 
+bts_site_stop($site);
+
+// A server with PHP's own limits: 2 MB for a file, 8 MB for a form.
+$site = bts_site_start(['source' => $source, 'php_ini' => ['opcache.enable=0', 'upload_max_filesize=2M', 'post_max_size=8M'], 'accounts' => ['mallory' => 'commenter']]);
+bts_section('Pictures larger than the server takes', static function () use ($site): void {
+    $mallory = bts_login($site, 'mallory');
+    // PNG images whose files are as large as asked, in a chunk no one reads.
+    $image = static function (int $bytes): string {
+        $png = ep_png(300, 200);
+        $data = str_repeat('x', $bytes - strlen($png) - 12);
+        return substr($png, 0, -12) . pack('N', strlen($data)) . 'prVt' . $data . pack('N', crc32('prVt' . $data)) . substr($png, -12);
+    };
+    $xpath = ep_xpath(bts_request($site, '/account.php?section=profile', $mallory)['body']);
+    $limits = [];
+    foreach (['cover_image', 'avatar', 'profile_photo_files[0]'] as $name) {
+        $input = $xpath->query('//form//input[@name="' . $name . '"]')->item(0);
+        $limits[$name] = $input instanceof DOMElement ? [$input->getAttribute('data-max-bytes'), $input->getAttribute('data-max-label')] : [];
+    }
+    bts_check_same($limits, ['cover_image' => ['2097152', '2 MB'], 'avatar' => ['2097152', '2 MB'], 'profile_photo_files[0]' => ['2097152', '2 MB']], 'The limits the fields give');
+    $help = trim(preg_replace('/\s+/', ' ', (string)$xpath->query('//form')->item(0)?->textContent) ?? '');
+    bts_check(substr_count($help, 'under 2 MB') === 3 && !str_contains($help, 'under 4 MB') && !str_contains($help, 'under 6 MB'), 'The text under each names 2 MB');
+    foreach (['avatar' => 'Profile picture', 'cover_image' => 'Cover image', 'profile_photo_files[0]' => 'Profile photo'] as $name => $what) {
+        $answer = ep_send($site, $mallory, array_replace(ep_open($site, $mallory), ['headline' => 'Typed']), [$name => ['big.png', 'image/png', $image(3 * 1048576)]]);
+        bts_check_same([ep_notice($answer['body']), (ep_fields($answer['body']) ?? [])['headline'] ?? ''], ['error: ' . $what . ' is too large. Keep uploads under 2 MB.' . EP_CHOOSE_AGAIN, 'Typed'], $what . ' of 3 MB: the notice, and the headline');
+    }
+    $answer = ep_send($site, $mallory, ep_open($site, $mallory), ['avatar' => ['big.png', 'image/png', $image(3 * 1048576)], 'cover_image' => ['big.png', 'image/png', $image(6 * 1048576)]]);
+    bts_check_same($answer['status'], 413, 'A form of 9 MB: the status');
+    bts_check(preg_match('/^error: This form was too large for this server, so nothing was saved: it was 9(\.\d)? MB with its pictures, and the server takes 8 MB at once\. Choose smaller pictures, or save them one at a time\./', ep_notice($answer['body'])) === 1 && ep_fields($answer['body']) !== null, 'It says how large the form was and what the server takes, on Edit Profile (' . ep_notice($answer['body']) . ')');
+    bts_check_same(ep_save($site, $mallory, ep_open($site, $mallory), ['avatar' => ['small.png', 'image/png', $image(1900000)]]), '', 'A picture of 1.9 MB: the notice');
+});
 bts_site_stop($site);
 
 // PHP's own messages go in a log of their own, on a second site.
