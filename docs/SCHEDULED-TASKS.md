@@ -30,6 +30,8 @@ Use the schedule and command shown in **Admin → System → Scheduled tasks**. 
 
 Use a one-minute interval when scheduled posts need to publish as close as possible to their selected time. Five minutes is a practical default. Fifteen minutes is often enough for future continuity or reminder-style features.
 
+Run the command as the account the site's PHP runs as, such as the account a hosting panel gives the site; **Admin → System → Scheduled tasks** names it where PHP can tell. The command throws its output away, so when another account can't read `config.php`, it fails without a word and nothing reaches the history. A lock file another account made is only read, so a run by `root` doesn't stop the site's own runs. A run that can't start says so on the Scheduled Tasks screen when it can reach the database.
+
 The script is CLI-only. A browser request to `scripts/run-scheduled-tasks.php` is refused, and the scripts folder is protected by its own server rules.
 
 Some hosts require a full PHP binary path, such as `/usr/local/bin/php` or `/opt/cpanel/ea-php82/root/usr/bin/php`. Use the PHP path shown by your host if `php` alone does not work.
@@ -72,7 +74,7 @@ The Scheduled Tasks screen records:
 
 Traffic and heartbeat checks update health without filling the history table with constant background entries.
 
-A runner is marked as needing attention when no successful task activity has been recorded within three expected intervals, with a minimum 15-minute threshold. This is a health signal, not proof that host cron is configured. Confirm the execution source shown on the page.
+A runner is **Healthy** only when its last run succeeded within three expected intervals, with a minimum 15-minute threshold. It is marked as needing attention when the last run did not succeed, and as stale when none is that recent. A run stored with a time ahead of the server's clock counts as none, so tasks don't wait for that time to come. This is a health signal, not proof that host cron is configured. Confirm the execution source shown on the page.
 
 ## Security
 

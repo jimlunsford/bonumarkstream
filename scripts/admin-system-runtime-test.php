@@ -303,11 +303,21 @@ foreach ([1,5,15,30,60,7] as $interval) {
 }
 $post('scheduled-tasks',['scheduled_tasks_action'=>'save_settings','scheduled_tasks_expected_interval_minutes'=>'5']);
 bts_expect($setting('scheduled_tasks_public_traffic_enabled')==='0' && $setting('scheduled_tasks_heartbeat_enabled')==='0','Unchecked fallbacks save as disabled');
+$set('scheduled_tasks_last_status','completed');
 foreach (['healthy'=>time(),'stale'=>time()-7200,'unknown'=>0] as $state=>$last) {
     $set('scheduled_tasks_last_run_at',(string)$last);
     $html=$get('scheduled-tasks')['body'];
     bts_expect(str_contains($html,match($state){'healthy'=>'Healthy','stale'=>'Stale',default=>'Not checked yet'}),'Runner '.$state.' remains distinct');
 }
+// A failed run is not Healthy, and one stored ahead of the clock counts as none.
+$set('scheduled_tasks_last_run_at',(string)time());$set('scheduled_tasks_last_status','error');
+$html=$get('scheduled-tasks')['body'];
+bts_expect(str_contains($html,'Needs attention') && !str_contains($html,'>Healthy<'),'A failed last run needs attention');
+$set('scheduled_tasks_last_status','completed');$set('scheduled_tasks_last_run_at',(string)(time()+2592000));
+$html=$get('scheduled-tasks')['body'];
+bts_expect(str_contains($html,'Not checked yet') && !str_contains($html,'>Healthy<'),'A last run a month ahead counts as none');
+$account=function_exists('posix_geteuid') ? (string)(posix_getpwuid(posix_geteuid())['name'] ?? '') : '';
+bts_expect(str_contains($html,'Run it as the account') && ($account === '' || str_contains($html,'<code>'.$account.'</code>')),'The screen names the account the cron command runs as');
 foreach (['server_cron'=>'Server cron','public_traffic'=>'Public traffic','heartbeat'=>'Browser heartbeat','web_cron'=>'Web cron','manual'=>'Manual run'] as $sourceLabel=>$label) {
     $set('scheduled_tasks_last_run_at',(string)time());$set('scheduled_tasks_last_source',$sourceLabel);
     bts_expect(str_contains($get('scheduled-tasks')['body'],$label),'Runner source: '.$label);
@@ -325,7 +335,13 @@ bts_check(bms_system_test_nodes($tasksScreen,'.//table')===[],'Scheduled Tasks s
 // Force a safe runner failure without changing code, then restore the isolated path.
 $lock=$root.'/_bonumark_stream/tmp/scheduled-tasks.lock';if(is_file($lock)){unlink($lock);}mkdir($lock);
 $post('scheduled-tasks',['scheduled_tasks_action'=>'run_now']);$html=$get('scheduled-tasks')['body'];rmdir($lock);
-bts_expect(str_contains($html,'Could not create the scheduled-task lock file.'),'Manual runner failure is reported honestly');
+bts_expect(str_contains($html,'Could not create the scheduled-task lock file.') && str_contains($html,'Needs attention'),'Manual runner failure is reported honestly');
+bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}scheduled_task_runs` WHERE status='error' AND details='Could not create the scheduled-task lock file.'")->fetchColumn()===1,'A run that could not start is in the history');
+// A lock file another account made, which this one can only read.
+if(is_file($lock)){unlink($lock);}touch($lock);chmod($lock,0444);
+$post('scheduled-tasks',['scheduled_tasks_action'=>'run_now']);
+bts_expect($setting('scheduled_tasks_last_status')==='completed','A lock file that can only be read does not stop a run');
+chmod($lock,0644);
 require_once $root . '/_bonumark_stream/app/scheduler.php';
 $keys=[];
 $webCron=static function(string $html):array{$screen=bms_system_test_screen($html);$section=bms_system_test_section($screen,'Protected web cron');return $section===null?[]:[bms_system_test_texts($screen,'./div/span',$section),bms_system_test_texts($screen,'.//button',$section)];};
