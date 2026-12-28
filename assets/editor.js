@@ -3219,6 +3219,14 @@
     const range = rangeInside(visual);
     const at = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
     if (!range.collapsed || at.closest('blockquote, h1, h2, h3, h4, h5, h6, th, pre, code, a')) { return; }
+    // Right before code, the HTML would go into it.
+    let before = range.startContainer;
+    if (before.nodeType !== Node.TEXT_NODE) { before = before.childNodes[range.startOffset - 1] || before; }
+    if (before.nodeType !== Node.TEXT_NODE || before !== range.startContainer || range.startOffset === before.length) {
+      while (!before.nextSibling && before !== visual && !mdIsBlockNode(before.parentElement)) { before = before.parentElement; }
+      const next = before.nextSibling;
+      if (next && next.nodeType === Node.ELEMENT_NODE && (next.tagName === 'CODE' || next.querySelector('code'))) { return; }
+    }
     const style = getComputedStyle(at);
     const bold = document.queryCommandState('bold');
     const italic = document.queryCommandState('italic');

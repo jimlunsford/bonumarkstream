@@ -232,6 +232,9 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await key('Control+b'); await key('Control+i'); await page.keyboard.type(' one');
     for (let i = 0; i < 12 && await page.evaluate(() => document.querySelector('#visual-editor').textContent.trim() !== 'say'); i += 1) { await key('Control+z'); }
     same(await read(), 'say', 'Undo takes back what was typed in bold and italics');
+    // Right before code, what is typed stays out of it.
+    await fill('some `code words` b'); await select('p', -1); await key('Control+b'); await key('Control+i'); await page.keyboard.type('aabb');
+    same(await read(), 'some ***aabb***`code words` b', 'Typed in bold and italics right before code, it stays out of the code');
     // A selection with italics in it, made bold and then not, is as it was: Chrome leaves a style that says bold on the italics.
     await fill('some *it* words'); await page.click('#visual-editor'); await key('Control+a'); await key('Control+b'); await key('Control+a'); await key('Control+b');
     same([(await shown()).replace(/ /g, ''), await read()], ['someiitiwords', 'some *it* words'], 'Bold switched off for a selection with italics in it goes');
