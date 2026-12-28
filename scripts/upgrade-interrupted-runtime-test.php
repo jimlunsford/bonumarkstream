@@ -30,6 +30,9 @@
  * - Run Upgrade sent twice, and a browser that is gone before the answer, both
  *   end with the finishing step run and the owner told.
  *
+ * - The backup holds what the releases shipped behind a link to a folder, and
+ *   nothing else such a link leads to, the site itself included (Work 87).
+ *
  * Then: the finishing step with the backup an earlier version's upgrader
  * made, for each main .htaccess a release shipped; a site that stops
  * answering with the owner's lines, and with the new rules; the rights of new
@@ -427,6 +430,53 @@ bts_section('The owner-run script after a stop among the files', static function
     bts_check($run['status'] === 0 && $whole($other) === [] && count($made) === 1, 'Run again, here with another package of that version, it finishes the upgrade with the backup the first attempt made' . ($run['status'] === 0 ? '' : ': ' . substr($run['stdout'] . $run['stderr'], -400)));
     bts_check((string)file_get_contents($root . '/assets/our-name.txt') === "The release's.\n" && (string)@file_get_contents($root . '/_bonumark_stream/backups/upgrades/' . $made[0] . '/assets/our-name.txt') === "The owner's.\n", 'The owner\'s file whose name only that package brings is in the backup');
     unlink($root . '/assets/our-name.txt');
+});
+
+bts_section('Links to folders in the software\'s folders', static function () use ($site, $root, $later, &$owner, $whole, $backups): void {
+    $allowRoot = function_exists('posix_geteuid') && posix_geteuid() === 0 ? ['--allow-root'] : [];
+    $away = bts_temp_dir('links');
+    mkdir($away . '/films/deep', 0755, true);
+    file_put_contents($away . '/films/big.bin', str_repeat('x', 300000));
+    file_put_contents($away . '/films/deep/more.bin', 'x');
+    // The owner's own: a link to films, one to the site itself, and one in a folder of the owner's.
+    symlink($away . '/films', $root . '/assets/films');
+    symlink($root, $root . '/docs/site');
+    mkdir($root . '/assets/mine');
+    symlink($root . '/assets', $root . '/assets/mine/up');
+    // A folder releases ship, moved away with a link in its place, and things of the owner's in it.
+    rename($root . '/docs/server', $away . '/server');
+    symlink($away . '/server', $root . '/docs/server');
+    file_put_contents($away . '/server/our-own.bin', str_repeat('y', 300000));
+    symlink($away, $away . '/server/back');
+    $shipped = array_map('basename', array_filter(glob($away . '/server/*') ?: [], 'is_file'));
+    $shipped = array_values(array_diff($shipped, ['our-own.bin']));
+    sort($shipped);
+    $links = ['assets/films', 'docs/site', 'assets/mine/up', 'docs/server'];
+    foreach (['Admin → Upgrade' => '99.0.66', 'The owner-run script' => '99.0.67'] as $way => $number) {
+        $before = $backups();
+        $package = $later($number);
+        if ($way === 'Admin → Upgrade') {
+            $said = implode(' ', bui_upgrade($site, $owner, $package['zip']));
+        } else {
+            $run = bts_capture(array_merge([PHP_BINARY, $root . '/scripts/deploy-update.php', '--yes', '--confirm-db-backup'], $allowRoot, [$package['zip']]), null, 300, null, $root);
+            $said = $run['stdout'] . $run['stderr'];
+        }
+        $made = array_values(array_diff($backups(), $before));
+        $backup = $root . '/_bonumark_stream/backups/upgrades/' . ($made[0] ?? 'none');
+        bts_check(count($made) === 1 && $whole($package) === [], $way . ' upgrades a site with links to folders in it' . ($whole($package) === [] ? '' : ': ' . substr($said, -400)));
+        $kept = array_map('basename', glob($backup . '/docs/server/*') ?: []);
+        sort($kept);
+        bts_check($kept === $shipped && $shipped !== [] && !is_link($backup . '/docs/server'), 'Its backup holds the files the release ships behind such a link, and no others (' . bts_show($kept) . ')');
+        bts_check(!file_exists($backup . '/assets/films') && !file_exists($backup . '/docs/site') && !file_exists($backup . '/assets/mine') && is_file($backup . '/docs/ARCHITECTURE.md') && is_file($backup . '/assets/style.css'), 'It holds nothing of what the owner\'s own links lead to');
+        bts_check(array_filter($links, static fn(string $link): bool => !is_link($root . '/' . $link)) === [] && is_file($away . '/films/big.bin') && is_file($away . '/server/our-own.bin'), 'The links and what they lead to stay');
+    }
+    foreach (['assets/films', 'docs/site', 'assets/mine/up', 'docs/server'] as $link) {
+        unlink($root . '/' . $link);
+    }
+    rmdir($root . '/assets/mine');
+    unlink($away . '/server/back');
+    unlink($away . '/server/our-own.bin');
+    rename($away . '/server', $root . '/docs/server');
 });
 
 bts_section('A strict umask, and what is in an upgrade\'s way', static function () use ($site, $root, $later, $whole): void {
