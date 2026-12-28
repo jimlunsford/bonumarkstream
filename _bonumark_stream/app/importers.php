@@ -272,7 +272,9 @@ function bms_import_earlier_archive_slug(string $slug, array $carried, Closure $
  * another item's. The post has the item's title, text and photos, and its
  * time where the source names one and the import keeps it. Where the time
  * says more than a day, and no other item of the preview has it at this
- * address, the title or the text is enough: the owner changed the other.
+ * address, the title or the text is enough: the owner changed the other. The
+ * text is the same too when it reads alike (bms_import_draft_reads_as()): an
+ * earlier version may have read its bold, italics, or code another way.
  */
 function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, array $context): string
 {
@@ -308,9 +310,11 @@ function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, array 
             return (string)$row['slug'];
         }
         // A draft has no publication time: the second its source says it was
-        // made stands for it. A later version may read its text another way.
-        $sameMoment = $instant === '' && $sameTitle && (string)($post['stream_created_at'] ?? '') === $item->createdAt && bms_import_draft_reads_as($post, $item);
-        if ($changed === '' && ($instant !== '' ? $sameText || ($sameTitle && !$madeUp) : $sameMoment)) {
+        // made stands for it. A later version may read its text another way,
+        // so a text is the same when most of its words are, and with it the
+        // title of a published post can be another.
+        $readsAlike = ($instant !== '' || ($sameTitle && (string)($post['stream_created_at'] ?? '') === $item->createdAt)) && bms_import_draft_reads_as($post, $item);
+        if ($changed === '' && ($instant !== '' ? $sameText || ($sameTitle && !$madeUp) || $readsAlike : $readsAlike)) {
             $changed = (string)$row['slug'];
         }
     }
@@ -354,7 +358,7 @@ function bms_import_draft_made_then(BMS_ImportItem $item, int $previewId, string
 }
 
 /**
- * Whether the draft $post reads as $item does, though a version of the
+ * Whether the post $post reads as $item does, though a version of the
  * import may have read it another way: more than half the words of the
  * shorter are in the other. Addresses, pictures, and shortcodes are not
  * words. Where one of the two has none, as a [gallery] an earlier version

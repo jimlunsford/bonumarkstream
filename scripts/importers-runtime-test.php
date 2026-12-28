@@ -2048,6 +2048,22 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET slug = 'gallery-ids-61', content_body = '[gallery ids=\"61\"]' WHERE content_body LIKE '%Boats at dawn%'");
     importers_import($site, $owner, 'captioned.xml', 'text/xml', $captioned, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote']);
     bts_check_same(count(importers_rows($site)), count($rows) + 4, 'A gallery an earlier version kept as a shortcode isn\'t added again');
+
+    // A published post without an address of its own, whose title the owner changed and whose text an earlier version read without its bold and code (Work 88B).
+    $record = static fn(string $title, string $body, string $date = '2024-05-06T07:08:09Z'): array => ['title' => $title, 'body' => $body, 'date' => $date, 'status' => 'published'];
+    $again = static function (array $records) use ($site, &$owner): int {
+        $before = count(importers_rows($site));
+        importers_import($site, $owner, 'again.json', 'application/json', (string)json_encode($records), ['target_status' => 'original', 'duplicate_policy' => 'skip']);
+        return count(importers_rows($site)) - $before;
+    };
+    $first = $record('Harbor walk', 'We <b>walked</b> to the <code>old_pier</code> and back before the rain.');
+    bts_check_same($again([$first]), 1, 'A JSON item without an address comes in');
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET title = 'My own title', content_body = 'We walked to the old_pier and back before the rain.' WHERE slug = 'harbor-walk'");
+    bts_check_same([$again([$first]), $again([$first])], [0, 0], 'Imported again, it isn\'t added, with another title here and its text read another way');
+    // Another one made the same second, with other words or beside it in the file, comes in.
+    bts_check_same($again([$record('Harbor walk', 'Buy milk, bread and a new umbrella.')]), 1, 'One with other words that has its second and address comes in');
+    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . "posts` WHERE slug = 'harbor-walk-2'");
+    bts_check_same($again([$first, $record('Harbor walk', 'We <b>walked</b> to the old pier and saw the rain.')]), 2, 'Where the file has two of that second and address, neither is taken for the post that is here');
     bts_site_stop($site);
 });
 
