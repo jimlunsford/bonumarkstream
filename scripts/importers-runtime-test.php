@@ -2362,6 +2362,22 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     $post = static fn(string $title, string $slug): string => "---\ntitle: \"{$title}\"\nslug: \"{$slug}\"\nstatus: \"published\"\ncontent_type: \"stream\"\ndate: 2026-01-02\n---\n\nWords.\n";
     $text = $said(importers_import($site, $owner, 'site.zip', 'application/zip', importers_export_zip(['markdown/posts/published/past.md' => $post('Past', 'past'), 'markdown/posts/published/long.md' => $post(str_repeat('Long ', 60), 'long'), 'media/2026/01/x.jpg' => $jpeg, 'media-manifest.json' => $manifest])));
     bts_check(str_contains($text, 'could not be imported') && str_contains($text, 'got another address (1)') && $staged() === [], 'A Bonumark export that leaves a list is gone too (' . bts_show($staged()) . ')');
+
+    // A photo of an export that can't be restored is left out, as one from X is (Work 88B): a post that was only that photo is a draft, and is named. A link to such a file stays, and
+    // so does a photo the export lists without its file, which a Markdown export never holds.
+    $broken = static fn(string $slug, string $more, string $body): string => "---\ntitle: \"{$slug}\"\nslug: \"{$slug}\"\nstatus: \"published\"\ncontent_type: \"stream\"\ndate: 2026-01-02\n{$more}---\n\n{$body}\n";
+    $posts = ['only-photo' => $broken('only-photo', "featured_media: \"/media/2026/01/broken.jpg\"\n", ''), 'only-image' => $broken('only-image', '', '![B](/media/2026/01/broken.jpg)'), 'with-words' => $broken('with-words', "featured_media: \"/media/2026/01/broken.jpg\"\nmedia_gallery: [\"/media/2026/01/broken.jpg\", \"/media/2026/01/good.png\"]\n", 'Words ![B](/media/2026/01/broken.jpg) and [a file](/media/2026/01/broken.jpg), `![B](/media/2026/01/broken.jpg)`.'),
+        'not-held' => $broken('not-held', '', '![M](/media/2026/01/missing.jpg)'), 'linked' => $broken('linked', '', "[a file](/media/2026/01/broken.jpg)\n\n\nEnd.")];
+    $files = ['media/2026/01/broken.jpg' => 'not a picture', 'media/2026/01/good.png' => $jpeg, 'media-manifest.json' => (string)json_encode(['format_version' => 1, 'items' => array_map(static fn(string $name): array => ['path' => 'media/2026/01/' . $name, 'original_filename' => $name], ['broken.jpg', 'good.png', 'missing.jpg'])])];
+    foreach ($posts as $slug => $markdown) { $files["markdown/posts/published/{$slug}.md"] = $markdown; }
+    $text = $said(importers_import($site, $owner, 'broken.zip', 'application/zip', importers_export_zip($files)));
+    bts_check(str_contains($text, '2 item(s) hold no text and nothing else to show, so they are drafts: ') && str_contains($text, 'only-photo') && str_contains($text, 'only-image') && str_contains($text, 'media not copied (3)'), 'The result names the posts that were only a photo that can\'t be restored, and counts those it was taken out of (' . $text . ')');
+    bts_check_same(array_intersect_key($status(), $posts), ['linked' => 'published', 'not-held' => 'published', 'only-image' => 'draft', 'only-photo' => 'draft', 'with-words' => 'published'], 'Those two are drafts');
+    $stored = importers_bodies($site, array_keys($posts));
+    ksort($stored);
+    bts_check_same($stored, ['linked' => "[a file](/media/2026/01/broken.jpg)\n\n\nEnd.", 'not-held' => '![M](/media/2026/01/missing.jpg)', 'only-image' => '', 'only-photo' => '', 'with-words' => 'Words  and [a file](/media/2026/01/broken.jpg), `![B](/media/2026/01/broken.jpg)`.'], 'The photo goes, and words, links and code stay');
+    $matter = json_decode((string)(bts_row($site, 'posts', 'slug = ?', ['with-words'])['content_front_matter'] ?? ''), true) ?: [];
+    bts_check_same([$matter['featured_media'] ?? null, $matter['media_gallery'] ?? []], ['/media/2026/01/good.png', ['/media/2026/01/good.png']], 'Of a gallery of two, the photo that was restored stays');
     bts_site_stop($site);
 });
 

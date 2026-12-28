@@ -112,18 +112,18 @@ function bms_import_prepare_restore(array $preview, string $mediaPolicy, ?float 
  * Remove Markdown links and images that point at any of the given media
  * paths. An image inside a link is removed as any image is, and the link
  * stays; a link that is removed keeps the images in its label, and code
- * stays as it is
- * (bms_markdown_rewrite_references()).
+ * stays as it is (bms_markdown_rewrite_references()). With $imagesOnly,
+ * every link stays.
  */
-function bms_import_remove_media_references(string $body, array $paths): string
+function bms_import_remove_media_references(string $body, array $paths, bool $imagesOnly = false): string
 {
     if ($body === '' || $paths === []) {
         return $body;
     }
     $paths = array_fill_keys($paths, true);
-    $body = bms_markdown_rewrite_references($body, static function (array $reference) use ($paths): ?string {
+    $body = bms_markdown_rewrite_references($body, static function (array $reference) use ($paths, $imagesOnly): ?string {
         $path = bms_portability_media_path_from_url($reference['url']);
-        if ($reference['code'] || $path === '' || !isset($paths[$path])) {
+        if ($reference['code'] || ($imagesOnly && !$reference['image']) || $path === '' || !isset($paths[$path])) {
             return null;
         }
         return $reference['image'] ? '' : implode(' ', $reference['images']);
@@ -433,9 +433,12 @@ function bms_import_post_holds(array $post, string $body): bool
  * An item's text, featured media, and gallery as its import reads them for
  * media. A Bonumark export restores its own media library: its posts keep
  * their bodies, and only references to restored or removed library files
- * change. Remote images stay remote unless media is skipped.
+ * change. A photo whose file could not be restored is left out, and 'failed'
+ * names its path: what then holds nothing is no post to show. A link to such
+ * a file stays, with its words. Remote images stay remote unless media is
+ * skipped.
  *
- * @return array{body:string,featured:string,gallery:list<string>}
+ * @return array{body:string,featured:string,gallery:list<string>,failed:list<string>}
  */
 function bms_import_item_media_sources(BMS_ImportItem $item, array $context): array
 {
@@ -445,11 +448,25 @@ function bms_import_item_media_sources(BMS_ImportItem $item, array $context): ar
     if ($mediaGallery) {
         $featuredMedia = (string)$mediaGallery[0];
     }
+    $failed = [];
     if ($item->metaValue('exact') === '1') {
         $changes = bms_import_item_media_changes($context, $body, $mediaGallery);
         if ($changes['removed'] !== []) {
             $body = bms_import_remove_media_references($body, $changes['removed']);
-            $removedLookup = array_fill_keys($changes['removed'], true);
+        }
+        if ($changes['failed'] !== []) {
+            $photos = $mediaGallery;
+            foreach (bms_markdown_references($body) as $reference) {
+                if ($reference['image'] && !$reference['code']) {
+                    $photos[] = $reference['url'];
+                }
+            }
+            $photos = array_map(static fn($photo): string => bms_portability_media_path_from_url((string)$photo), $photos);
+            $failed = array_values(array_intersect($changes['failed'], $photos));
+            $body = bms_import_remove_media_references($body, $failed, true);
+        }
+        if ($changes['removed'] !== [] || $failed !== []) {
+            $removedLookup = array_fill_keys(array_merge($changes['removed'], $failed), true);
             $mediaGallery = array_values(array_filter($mediaGallery, static fn($media): bool => !isset($removedLookup[bms_portability_media_path_from_url((string)$media)])));
         }
         $body = bms_portability_rewrite_media_references($body, $changes['map']);
@@ -457,7 +474,7 @@ function bms_import_item_media_sources(BMS_ImportItem $item, array $context): ar
         // The first photo that is left, or none.
         $featuredMedia = (string)($mediaGallery[0] ?? '');
     }
-    return ['body' => $body, 'featured' => $featuredMedia, 'gallery' => $mediaGallery];
+    return ['body' => $body, 'featured' => $featuredMedia, 'gallery' => $mediaGallery, 'failed' => $failed];
 }
 
 /**
@@ -500,34 +517,38 @@ function bms_import_item_remote_image_fetches(BMS_ImportItem $item, array $conte
 
 /**
  * Where the media library restore put the files an item uses: restored
- * files by their exported path, and the paths left out, as chosen.
+ * files by their exported path, the paths left out, as chosen, and those of
+ * files the export holds that could not be restored.
  *
- * @return array{map:array<string,string>,removed:list<string>}
+ * @return array{map:array<string,string>,removed:list<string>,failed:list<string>}
  */
 function bms_import_item_media_changes(array $context, string $body, array $gallery): array
 {
     $previewId = (int)($context['preview_id'] ?? 0);
     if ($previewId < 1) {
-        return ['map' => $context['media_map'], 'removed' => $context['media_removed']];
+        return ['map' => $context['media_map'], 'removed' => $context['media_removed'], 'failed' => []];
     }
     $paths = array_keys(bms_portability_referenced_media($body, $gallery));
     if ($paths === []) {
-        return ['map' => [], 'removed' => []];
+        return ['map' => [], 'removed' => [], 'failed' => []];
     }
     $map = [];
     $removed = [];
+    $failed = [];
     foreach (array_chunk($paths, 200) as $chunk) {
         $statement = bms_db()->prepare('SELECT public_path, status, restored_path FROM ' . bms_table('import_preview_media') . ' WHERE preview_id = ? AND public_path IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')');
         $statement->execute(array_merge([$previewId], $chunk));
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
             if ((string)$row['status'] === 'removed') {
                 $removed[] = (string)$row['public_path'];
+            } elseif ((string)$row['status'] === 'failed') {
+                $failed[] = (string)$row['public_path'];
             } elseif ((string)($row['restored_path'] ?? '') !== '') {
                 $map[(string)$row['public_path']] = (string)$row['restored_path'];
             }
         }
     }
-    return ['map' => $map, 'removed' => $removed];
+    return ['map' => $map, 'removed' => $removed, 'failed' => $failed];
 }
 
 /** $item as a document of the post it becomes, as its source holds it. */
@@ -719,7 +740,11 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $slug = bms_import_free_archive_slug($slug, $carried);
     }
 
-    ['body' => $body, 'featured' => $featuredMedia, 'gallery' => $mediaGallery] = bms_import_item_media_sources($item, $context);
+    ['body' => $body, 'featured' => $featuredMedia, 'gallery' => $mediaGallery, 'failed' => $unrestored] = bms_import_item_media_sources($item, $context);
+    foreach ($unrestored as $path) {
+        // The import's result counts the files; this names the post.
+        $summary['details'][] = 'Could not import media ' . basename($path) . ': the export\'s file could not be restored.';
+    }
 
     // The remote images to copy were downloaded before the item's
     // transaction started (bms_import_commit_preview_item()).
