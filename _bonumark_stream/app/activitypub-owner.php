@@ -679,7 +679,7 @@ function bms_activitypub_remote_note_data(array $note, string $actorUri): array
         $humanUrl = bms_activitypub_remote_link_url($objectUri);
     }
     $metadata = [
-        'inReplyTo' => is_string($note['inReplyTo'] ?? null) ? bms_activitypub_remote_link_url((string)$note['inReplyTo']) : '',
+        'inReplyTo' => bms_activitypub_remote_link_url(bms_activitypub_target_object_id($note['inReplyTo'] ?? null)),
         'sensitive' => !empty($note['sensitive']),
         'summary' => bms_activitypub_remote_plain_text(is_string($note['summary'] ?? null) ? (string)$note['summary'] : '', 1000),
         'media' => $media,
@@ -1131,10 +1131,16 @@ function bms_activitypub_post_reply_context(int $postId): ?array
     if ($postId < 1 || !bms_is_installed()) {
         return null;
     }
-    $stmt = bms_db()->prepare('SELECT o.object_uri, o.human_url, o.metadata_json, o.actor_uri, a.preferred_username FROM ' . bms_table('activitypub_reply_targets') . ' t INNER JOIN ' . bms_table('activitypub_remote_objects') . " o ON o.id = t.remote_object_id AND o.lifecycle_state = 'active' INNER JOIN " . bms_table('activitypub_remote_actors') . " a ON a.id = o.remote_actor_id AND a.lifecycle_state <> 'deleted' WHERE t.post_id = :post_id LIMIT 1");
-    $stmt->execute(['post_id' => $postId]);
-    $note = $stmt->fetch();
-    if (!is_array($note) || bms_activitypub_cached_note_visibility($note) !== 'public' || bms_activitypub_actor_is_blocked((string)$note['actor_uri'])) {
+    try {
+        $stmt = bms_db()->prepare('SELECT o.object_uri, o.human_url, o.metadata_json, o.actor_uri, a.preferred_username FROM ' . bms_table('activitypub_reply_targets') . ' t INNER JOIN ' . bms_table('activitypub_remote_objects') . " o ON o.id = t.remote_object_id AND o.lifecycle_state = 'active' INNER JOIN " . bms_table('activitypub_remote_actors') . " a ON a.id = o.remote_actor_id AND a.lifecycle_state <> 'deleted' WHERE t.post_id = :post_id LIMIT 1");
+        $stmt->execute(['post_id' => $postId]);
+        $note = $stmt->fetch();
+        if (!is_array($note) || bms_activitypub_cached_note_visibility($note) !== 'public' || bms_activitypub_actor_is_blocked((string)$note['actor_uri'])) {
+            return null;
+        }
+    } catch (Throwable $e) {
+        // The post is whole without this line, so its page is shown.
+        bms_log_lookup_failure('bms_activitypub_post_reply_context', $e, true);
         return null;
     }
     $url = bms_activitypub_remote_link_url((string)($note['human_url'] ?? '')) ?: bms_activitypub_remote_link_url((string)$note['object_uri']);

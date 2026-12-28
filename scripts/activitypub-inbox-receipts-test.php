@@ -222,7 +222,7 @@ bts_section('The scheduled task trims receipts stored whole, a batch at a time, 
     }
     $json = static fn(int $id): string => (string)bms_db()->query('SELECT activity_json FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE id = ' . $id)->fetchColumn();
     bts_check($json($earlierFollow) === '', 'The accepted follower\'s earlier Follow, which no response quotes, keeps nothing');
-    bts_check(json_decode($json($replies['author'][0]), true) === ['id' => $old . 'author/creates/0', 'type' => 'Create', 'actor' => $old . 'author', 'object' => ['id' => $old . 'author/notes/1', 'to' => [RCT_PUBLIC]]],
+    bts_check(json_decode($json($replies['author'][0]), true) === ['id' => $old . 'author/creates/0', 'type' => 'Create', 'actor' => $old . 'author', 'object' => ['id' => $old . 'author/notes/1', 'to' => [RCT_PUBLIC], 'summary' => '']],
         'The Create a reply is shown from keeps what its check reads');
     bts_check($json($replies['editor'][0]) === '' && is_array(json_decode($json($replies['editor'][1]), true)), 'Of a reply shown from its Update, the Create keeps nothing and the Update what the check reads');
     bts_check($json($replies['gone'][0]) === '' && $json($replies['gone'][1]) === '', 'A deleted reply\'s Create and Delete keep nothing');
@@ -268,7 +268,7 @@ bts_section('Each receipt keeps only what the site reads from it later', static 
     bts_check($follow === ['id' => $sender . '/follows/1', 'type' => 'Follow', 'actor' => $sender, 'object' => 'https://example.test/activitypub/actor'],
         'The Follow keeps its id, its type, its actor and its object, as addresses (' . rct_brief($follow) . ')');
     $create = $kept($sender . '/creates/1');
-    bts_check($create === ['id' => $sender . '/creates/1', 'type' => 'Create', 'actor' => $sender, 'object' => ['id' => $sender . '/notes/1', 'to' => [RCT_PUBLIC]]],
+    bts_check($create === ['id' => $sender . '/creates/1', 'type' => 'Create', 'actor' => $sender, 'object' => ['id' => $sender . '/notes/1', 'to' => [RCT_PUBLIC], 'summary' => '']],
         'The reply\'s Create keeps its id, its type, its actor, and its Note\'s id and public addressing (' . rct_brief($create) . ')');
     foreach (['Create of no reply' => '/creates/2', 'Like' => '/likes/1', 'Announce' => '/announces/1', 'Accept nobody asked for' => '/accepts/1', 'Update of no reply' => '/updates/3', 'Flag' => '/flags/1'] as $label => $path) {
         bts_check(($receipt($sender . $path)['activity_json'] ?? null) === '', 'The ' . $label . ' keeps none of its JSON');

@@ -122,6 +122,8 @@ apd_insert('activitypub_following', ['remote_actor_id' => $annId, 'actor_uri' =>
 bts_section('A picture is sent with the description the owner gave it, and without a name when there is none', static function () use ($root): void {
     $plain = apc_media($root, 'Letter from the clinic.png', '');
     $generic = apc_media($root, 'IMG_4022.png', 'Uploaded image');
+    $imported = apc_media($root, 'IMG_4024.png', 'Imported image');
+    bts_check(!isset(apc_sent(apc_save("Raw.\n\n<img src=\"/{$imported}\">"))['attachment'][0]['name']), 'Nor has one an import brought, or an image tag without a description');
     $described = apc_media($root, 'IMG_4023.png', 'A red barn');
     $id = apc_save('Three pictures', ['featured_media' => $plain, 'media_gallery' => [$plain, $generic, $described]]);
     $attachments = apc_sent($id)['attachment'] ?? [];
@@ -147,12 +149,15 @@ bts_section('Pictures in the text are attachments too, after the gallery\'s, fou
 });
 
 bts_section('The post\'s tags are sent', static function (): void {
-    $id = apc_save('Tagged', ['tags' => ['coffee', 'snow day', 'Café', 'C++', '2026', '#Coffee', '日本']]);
+    $id = apc_save("A Snow day at the Café, 日本. #Coffee, not `#include`, &#35;1 or [a link](https://a.example/#part).\n\nRead C++ and .NET in 2026.", ['tags' => ['coffee', 'snow day', 'Café', 'C++', '.NET', '2026', '日本', 'Leaving work', 'caf']]);
     $sent = apc_sent($id);
-    bts_check(array_column($sent['tag'] ?? [], 'name') === ['#coffee', '#snowday', '#Café', '#日本'], 'Each by a name other servers take; one that would mean something else is left out (' . bts_show(array_column($sent['tag'] ?? [], 'name')) . ')');
+    bts_check(array_column($sent['tag'] ?? [], 'name') === ['#Coffee', '#snowday', '#Café', '#日本'], 'Those its text shows, each by a name other servers take; one that would mean something else is left out (' . bts_show(array_column($sent['tag'] ?? [], 'name')) . ')');
     bts_check(($sent['tag'][1] ?? []) === ['type' => 'Hashtag', 'href' => 'https://example.test/search.php?q=snow%20day', 'name' => '#snowday'], 'It links the search for it here');
+    bts_check(!str_contains((string)json_encode(apc_activities($id)), 'eaving'), 'A tag that no page shows is not sent');
     $activity = apc_activities($id)[0];
     bts_check(($activity['@context'][1]['Hashtag'] ?? '') === 'as:Hashtag', 'The activity says what a hashtag is');
+    $outbox = bms_activitypub_outbox_document(bms_activitypub_published_stream_posts(1, 20), 1, 1);
+    bts_check(($outbox['@context'][1]['Hashtag'] ?? '') === 'as:Hashtag' && bms_activitypub_outbox_document([], 0, 1)['@context'] === 'https://www.w3.org/ns/activitystreams', 'So does the outbox');
     $id = apc_save('Untagged');
     bts_check(!isset(apc_sent($id)['tag']) && apc_activities($id)[0]['@context'] === 'https://www.w3.org/ns/activitystreams', 'A post without tags sends none');
 });
@@ -174,6 +179,29 @@ bts_section('A check-in without words says what its page says', static function 
     bts_check(!str_contains((string)json_encode(apc_sent($id)), 'Rose'), 'A post with words is sent as before');
     apc_save('Good coffee.', $place + ['location_display_mode' => 'city'], $id);
     bts_check(count(apc_activities($id)) === 1, 'and another "Show as" sends nothing for it');
+});
+
+bts_section('A check-in from before an upgrade, and a pause', static function (): void {
+    $place = ['location_place_id' => '1', 'location_name' => 'Rose Café', 'location_locality' => 'Indianapolis', 'location_display_mode' => 'exact'];
+    [$old, $new, $changed] = [apc_save('', $place), apc_save('', $place), apc_save('', $place)];
+    // What the version before stored: the hash without the place.
+    $before = hash('sha256', (string)json_encode(['body' => '', 'featured_media' => '', 'media_gallery' => []], JSON_UNESCAPED_SLASHES));
+    foreach (['activitypub_local_objects', 'activitypub_publication_events'] as $table) {
+        apd_sql("UPDATE {p}{$table} SET content_hash = ? WHERE post_id = ?", [$before, $old]);
+    }
+    apx_setting('activitypub_paused', '1');
+    bms_activitypub_recording_changed(true);
+    foreach ([$old, $new] as $id) {
+        apc_save('', $place, $id);
+    }
+    apc_save('', ['location_display_mode' => 'city'] + $place, $changed);
+    apx_setting('activitypub_paused', '0');
+    bms_activitypub_recording_changed(false);
+    for ($run = 0; $run < 5; $run++) {
+        bms_activitypub_catch_up();
+    }
+    bts_check(array_map(static fn(int $id): int => count(apc_activities($id)), [$old, $new, $changed]) === [1, 1, 2], 'Saved unchanged in a pause, neither an old one nor a new one is told again; one shown another way is');
+    bts_check(!str_contains((string)json_encode(apc_sent($changed)), 'Rose'), 'and by the city only');
 });
 
 bts_section('An answer names the one it answers, and its page says what it answers', static function () use ($ann, $annId): void {
@@ -305,6 +333,27 @@ bts_section('Content warnings, private replies and pictures in moderation and on
     bts_check(preg_match('#<details class="comment-content-warning"><summary>Spoiler</summary>\s*<div class="comment-federated-content"><p>who dies at the end</p></div>\s*</details>#', $html) === 1, 'Visitors see the warning, and open the text');
     bts_check(!str_contains($html, 'between us'), 'A private reply isn\'t shown, approved or not');
 
+    // An address that only looks like the public's is not the public's.
+    foreach ([" as:Public ", APC_PUBLIC . "\n"] as $address) {
+        $odd = apc_note($ann, '<p>oddly addressed</p>', ['inReplyTo' => $object, 'to' => [$address], 'cc' => []]);
+        apc_create($ann, $odd);
+        bms_activitypub_moderate_remote_reply((int)apc_reply_row($odd)['id'], 'approve', 1);
+        bts_check(!str_contains(apc_comments($post), 'oddly addressed'), 'A reply sent to ' . bts_show($address) . ' isn\'t shown');
+    }
+
+    // Replies an earlier version stored: their receipts kept neither.
+    foreach (['a picture' => [['attachment' => [APC_PICTURE]], 'approved'], 'a warning' => [['summary' => 'Late warning'], 'pending']] as $what => [$more, $state]) {
+        $old = apc_note($ann, '<p>From before, with ' . $what . '</p>', $more + ['inReplyTo' => $object]);
+        apc_create($ann, $old);
+        $row = apc_reply_row($old);
+        apd_sql('UPDATE {p}activitypub_inbox_receipts SET activity_json = ? WHERE id = ?', [json_encode(['id' => $row['last_activity_uri'], 'type' => 'Create', 'actor' => $ann, 'object' => ['id' => $old['id'], 'to' => [APC_PUBLIC]]]), $row['last_receipt_id']]);
+        bms_activitypub_moderate_remote_reply((int)$row['id'], 'approve', 1);
+        apx_setting('activitypub_receipts_trimmed_through', '0');
+        bms_activitypub_trim_inbox_receipts();
+        apc_update($ann, $old);
+        bts_check(apc_reply_row($old)['moderation_state'] === $state, 'An earlier version\'s approved reply with ' . $what . ', sent again unchanged: ' . $state);
+    }
+
     // What a reply's receipt keeps doesn't change when it is read again.
     foreach ([$warned, $private, apc_note($ann, 'x', ['to' => [$ann . '/followers', APC_ACTOR]]), apc_note($ann, 'x', ['to' => ['https://a.example/1', 'https://a.example/2', 'https://a.example/3'], 'cc' => []])] as $note) {
         $kept = bms_activitypub_receipt_kept_activity(['id' => $note['id'] . '/activity', 'type' => 'Create', 'actor' => $ann, 'object' => $note]);
@@ -363,6 +412,9 @@ bts_section('Following: sensitive pictures, answers to others, and a note that c
         apc_create($ann, $answer);
         bts_check(str_contains(apc_following_page([apc_following($answer)]), 'In reply to <a href="' . $parent . '" rel="nofollow noopener noreferrer">' . $label . '</a>'), 'An answer says that it is one: ' . $label);
     }
+    $answer = apc_note($ann, '<p>To an object</p>', ['inReplyTo' => ['id' => 'https://social.example/9', 'type' => 'Note']]);
+    apc_create($ann, $answer);
+    bts_check(apc_following($answer)['in_reply_to'] === 'https://social.example/9', 'also when it names it as an object');
     $odd = apc_note($ann, '<p></p><script>x</script>');
     bts_expect(apc_create($ann, $odd) === '202 remote_note_cached', 'A note that cleans to nothing is taken');
     $large = apc_note($ann, '<p>Large</p>');

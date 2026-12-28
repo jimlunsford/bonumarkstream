@@ -101,6 +101,19 @@ bts_section('A Profile that can\'t be read', static function () use ($site): voi
     bts_check(acr_get($site, '/activitypub/actor')['status'] === 200, 'Once it can be read, it answers');
 });
 
+bts_section('A post\'s page while what it answers can\'t be read', static function () use ($site): void {
+    $none = [];
+    bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/renderer.php'; bms_upsert_database_content(['title' => 'Plain', 'slug' => 'plain', 'body' => 'A plain post.', 'post_type' => 'stream'], 'published', 'plain.md', 1);");
+    $table = bts_site($site)['prefix'] . 'activitypub_reply_targets';
+    bts_pdo()->exec("RENAME TABLE `{$table}` TO `{$table}_away`");
+    try {
+        $page = bts_request($site, '/stream/plain/', $none);
+        bts_check($page['status'] === 200 && str_contains($page['body'], 'A plain post.'), 'It is shown without that line (HTTP ' . $page['status'] . ')');
+    } finally {
+        bts_pdo()->exec("RENAME TABLE `{$table}_away` TO `{$table}`");
+    }
+});
+
 bts_section('The Dashboard and the Profile\'s choice', static function () use ($site, $owner): void {
     $text = static fn(string $path, array $jar): string => html_entity_decode((string)preg_replace('/\s+/', ' ', strip_tags(bts_request($site, $path, $jar)['body'])), ENT_QUOTES, 'UTF-8');
     $visitor = bts_login($site, 'visitor');

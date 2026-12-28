@@ -563,7 +563,9 @@ function bms_activitypub_catch_up_post(array $row): bool
         return bms_activitypub_record_actionable_publication_transition(['event_type' => 'unpublished', 'source' => 'resumed', 'post_id' => $postId, 'post_type' => 'stream', 'slug' => $slug, 'content_hash' => $before['content_hash'], 'before' => $before, 'after' => null]);
     }
     $state = (array)bms_publication_state($post);
-    if (hash_equals($before['content_hash'], (string)$state['content_hash']) && ($slug === '' || hash_equals($slug, (string)$state['slug']))) {
+    $unchanged = hash_equals($before['content_hash'], (string)$state['content_hash'])
+        || hash_equals($before['content_hash'], (string)(bms_publication_state($post, false)['content_hash'] ?? ''));
+    if ($unchanged && ($slug === '' || hash_equals($slug, (string)$state['slug']))) {
         return false;
     }
     // A Publish of a post followers have is an Update, when it differs from

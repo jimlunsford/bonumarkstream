@@ -421,7 +421,8 @@ function bms_activitypub_is_followers_address(string $address): bool
 }
 
 /**
- * The addresses in a Note's to, cc and audience, each once.
+ * The addresses in a Note's to, cc and audience, each once and as it came,
+ * as bms_activitypub_note_public_addressing() reads them.
  *
  * @return list<string>
  */
@@ -433,7 +434,7 @@ function bms_activitypub_note_addresses(array $note): array
         foreach (is_array($values) && array_is_list($values) ? $values : [$values] as $value) {
             $id = is_string($value) ? $value : (is_array($value) && is_string($value['id'] ?? null) ? $value['id'] : '');
             if (trim($id) !== '') {
-                $addresses[trim($id)] = true;
+                $addresses[$id] = true;
             }
         }
     }
@@ -455,9 +456,9 @@ function bms_activitypub_visibility_label(string $visibility): string
  * What a remote reply's stored receipt says of it besides its text
  * (bms_activitypub_receipt_kept_activity()): its content warning, its
  * pictures and other media, and whom it was sent to. A receipt an earlier
- * version stored has no warning and no media.
+ * version stored has no warning and no media, and complete says so.
  *
- * @return array{warning:string,media:list<array>,visibility:string}
+ * @return array{warning:string,media:list<array>,visibility:string,complete:bool}
  */
 function bms_activitypub_reply_receipt_details(string $receiptJson): array
 {
@@ -471,14 +472,22 @@ function bms_activitypub_kept_reply_details(?array $note): array
     return [
         'warning' => $note !== null ? bms_activitypub_remote_plain_text(bms_activitypub_text_field($note, 'summary'), 1000) : '',
         'media' => $note !== null ? bms_activitypub_remote_media_items($note['attachment'] ?? []) : [],
+        'complete' => isset($note['type']) || isset($note['summary']),
         // An emptied receipt says nothing, and neither does the owner's screen.
         'visibility' => $note !== null ? bms_activitypub_note_visibility($note) : '',
     ];
 }
 
-/** Whether two replies' details (bms_activitypub_reply_receipt_details()) show the same: the warning, and each picture with its description. */
+/**
+ * Whether two receipts' details (bms_activitypub_reply_receipt_details()) show
+ * the same: the warning, and each picture with its description. Of a reply an
+ * earlier version stored, the pictures aren't known, and the site showed none.
+ */
 function bms_activitypub_reply_shows_same(array $left, array $right): bool
 {
+    if (!$left['complete']) {
+        return $right['warning'] === '';
+    }
     $media = static fn(array $details): array => array_map(static fn(array $item): array => [$item['url'], $item['alt_text']], $details['media']);
     return $left['warning'] === $right['warning'] && $media($left) === $media($right);
 }

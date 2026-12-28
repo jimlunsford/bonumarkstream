@@ -382,11 +382,11 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null, 
     return array_values($attachments);
 }
 
-/** The description the owner gave a picture, or '' for the words an upload without one gets. */
+/** The description the owner gave a picture, or '' for the words an upload or an import without one gets. */
 function bms_activitypub_image_description(string $alt): string
 {
     $alt = trim($alt);
-    return in_array(strtolower($alt), ['uploaded image', 'uploaded media'], true) ? '' : $alt;
+    return in_array(strtolower($alt), ['uploaded image', 'uploaded media', 'imported image', 'imported media'], true) ? '' : $alt;
 }
 
 /**
@@ -412,32 +412,39 @@ function bms_activitypub_content_images(string $html): array
 }
 
 /**
- * The tags of the post $postId as other servers take them. The name of one
- * has no spaces or marks there, so "snow day" is #snowday. A tag that would
- * mean something else without what is left out, such as C++, is not sent. The
- * site has no page for each tag, so a tag links the search for it here.
+ * The hashtags of the post $postId: the ones typed in its text, which
+ * $contentHtml, its content as it is sent, has, and those of its tags whose
+ * words are in that text. The site shows a post's tags nowhere, so another
+ * one is not sent: nobody would know that it went out. A name has no spaces,
+ * dashes or apostrophes there, so the tag "snow day" is #snowday; a tag with
+ * any other mark, such as C++, would mean something else and is not sent.
+ * Each links the search for it here, which finds the post by its text.
  *
  * @return list<array{type:string,href:string,name:string}>
  */
-function bms_activitypub_post_hashtags(int $postId, ?string $baseUrl = null): array
+function bms_activitypub_post_hashtags(int $postId, string $contentHtml, ?string $baseUrl = null): array
 {
-    if ($postId < 1 || !bms_is_installed()) {
-        return [];
-    }
-    $stmt = bms_db()->prepare('SELECT t.name FROM ' . bms_table('post_terms') . ' pt INNER JOIN ' . bms_table('terms') . " t ON t.id = pt.term_id WHERE pt.post_id = :post_id AND t.term_type = 'tag' ORDER BY pt.term_id ASC");
-    $stmt->execute(['post_id' => $postId]);
-    $tags = [];
-    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: [] as $tag) {
-        $tag = ltrim(trim((string)$tag), '#');
-        $name = preg_replace('/(?:(?![#_])[\p{Z}\p{P}\s])+/u', '', $tag) ?? '';
-        if (preg_match('/^[\p{L}\p{M}\p{N}_]+$/u', $name) !== 1 || preg_match('/[\p{L}\p{M}]/u', $name) !== 1) {
-            continue;
+    // Code and links are no place for a hashtag: #include, or .../page#part.
+    $html = preg_replace('~<(pre|code|a)\b[^>]*>.*?</\1>~is', ' ', $contentHtml) ?? '';
+    $text = static fn(string $html): string => html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    preg_match_all('/(?<![\p{L}\p{M}\p{N}_&\/#])#([\p{L}\p{M}\p{N}_]+)/u', $text($html), $typed);
+    $names = array_combine($typed[1] ?? [], $typed[1] ?? []);
+    if ($postId > 0 && bms_is_installed()) {
+        $stmt = bms_db()->prepare('SELECT t.name FROM ' . bms_table('post_terms') . ' pt INNER JOIN ' . bms_table('terms') . " t ON t.id = pt.term_id WHERE pt.post_id = :post_id AND t.term_type = 'tag' ORDER BY pt.term_id ASC");
+        $stmt->execute(['post_id' => $postId]);
+        $shown = $text($contentHtml);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: [] as $tag) {
+            $tag = ltrim(trim((string)$tag), '#');
+            if ($tag !== '' && preg_match('/(?<![\p{L}\p{M}\p{N}_])' . preg_quote($tag, '/') . '(?![\p{L}\p{M}\p{N}_])/iu', $shown) === 1) {
+                $names[$tag] = preg_replace('/[\s\p{Zs}\p{Pd}\'’]+/u', '', $tag) ?? '';
+            }
         }
-        $tags[bms_text_lower($name)] ??= [
-            'type' => 'Hashtag',
-            'href' => bms_activitypub_absolute_url('/search.php?q=' . rawurlencode($tag), $baseUrl),
-            'name' => '#' . $name,
-        ];
+    }
+    $tags = [];
+    foreach ($names as $words => $name) {
+        if (preg_match('/^[\p{L}\p{M}\p{N}_]+$/u', (string)$name) === 1 && preg_match('/\p{L}/u', (string)$name) === 1) {
+            $tags[bms_text_lower((string)$name)] ??= ['type' => 'Hashtag', 'href' => bms_activitypub_absolute_url('/search.php?q=' . rawurlencode((string)$words), $baseUrl), 'name' => '#' . $name];
+        }
     }
     return array_values($tags);
 }
@@ -525,7 +532,7 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
     if ($attachments !== []) {
         $object['attachment'] = $attachments;
     }
-    $tags = array_merge($mention !== null ? [$mention] : [], bms_activitypub_post_hashtags($postId, $baseUrl));
+    $tags = array_merge($mention !== null ? [$mention] : [], bms_activitypub_post_hashtags($postId, $content, $baseUrl));
     if ($tags !== []) {
         $object['tag'] = $tags;
     }
@@ -630,16 +637,17 @@ function bms_activitypub_outbox_document(array $posts, int $total, ?int $page = 
     }
 
     $page = max(1, $page);
+    $items = array_values(array_map(
+        static fn(array $post): array => bms_activitypub_create_activity($post, $baseUrl, false),
+        $posts
+    ));
     $document = [
-        '@context' => bms_activitypub_context(),
+        '@context' => bms_activitypub_object_context(['tag' => array_merge(...array_map(static fn(array $item): array => $item['object']['tag'] ?? [], $items))]),
         'id' => $outboxUrl . '?page=' . $page,
         'type' => 'OrderedCollectionPage',
         'partOf' => $outboxUrl,
         'totalItems' => $total,
-        'orderedItems' => array_values(array_map(
-            static fn(array $post): array => bms_activitypub_create_activity($post, $baseUrl, false),
-            $posts
-        )),
+        'orderedItems' => $items,
     ];
     if ($page > 1) {
         $document['prev'] = $outboxUrl . '?page=' . ($page - 1);

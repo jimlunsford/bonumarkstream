@@ -942,9 +942,10 @@ function bms_activitypub_receipt_kept_activity(array $activity): array
                 $object['to'] = array_slice(array_values($followers !== [] ? $followers : $addresses), 0, $followers !== [] ? 1 : 2);
             }
         }
-        $warning = trim(bms_text_substr(bms_activitypub_text_field($note, 'summary'), 0, 1000));
-        if ($warning !== '') {
-            $object['summary'] = $warning;
+        // Kept when there is none, too. What an earlier version kept of a note,
+        // which has neither its type nor this, says nothing of it, and stays so.
+        if (isset($note['type']) || isset($note['summary'])) {
+            $object['summary'] = trim(bms_text_substr(bms_activitypub_text_field($note, 'summary'), 0, 1000));
         }
         $attachments = is_array($note['attachment'] ?? null) ? $note['attachment'] : [];
         foreach (array_slice(array_is_list($attachments) ? $attachments : [$attachments], 0, 8) as $attachment) {

@@ -61,7 +61,12 @@ function bms_publication_import_withholds_federation(): bool
     return $context !== null && !$context['federate'];
 }
 
-function bms_publication_state(?array $content): ?array
+/**
+ * What of a post followers are told a change of: null for no post. Without
+ * $withPlace the hash is the one earlier versions stored, which left out the
+ * place of a check-in without words.
+ */
+function bms_publication_state(?array $content, bool $withPlace = true): ?array
 {
     if ($content === null) {
         return null;
@@ -91,8 +96,8 @@ function bms_publication_state(?array $content): ?array
         ];
         // A check-in without words says where it was, so there the place as
         // the post shows it is what followers read, and its change is told.
-        $place = $postType === 'page' ? '' : bms_publication_check_in_label(['body' => $body, 'front_matter' => $frontMatter] + $content);
-        if ($place !== '') {
+        $place = $postType === 'page' || !$withPlace ? '' : bms_publication_check_in_label(['body' => $body, 'front_matter' => $frontMatter] + $content);
+        if ($place !== '' || ($withPlace && $postType !== 'page' && trim($body) === '')) {
             $material['place'] = $place;
         }
         $material = json_encode($material, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
