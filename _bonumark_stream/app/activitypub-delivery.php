@@ -752,7 +752,8 @@ function bms_activitypub_activity_to_send(array $delivery, array $event, array $
 /**
  * Stop a retry in Admin of a delivery that is not to be sent any more, with
  * the reason: a Create or an Update as bms_activitypub_activity_to_send()
- * says, and an owner's action or an answer to a follower as
+ * says, an Update of the owner's account while the Profile is private, and an
+ * owner's action or an answer to a follower as
  * bms_activitypub_outdated_reason() does. It is superseded then.
  */
 function bms_activitypub_require_sendable_delivery(int $deliveryId): void
@@ -768,6 +769,10 @@ function bms_activitypub_require_sendable_delivery(int $deliveryId): void
         if ($reason !== '') {
             bms_activitypub_supersede_delivery($delivery, $reason);
             throw new RuntimeException($reason);
+        }
+        $document = json_decode((string)$delivery['payload_json'], true, bms_activitypub_json_max_depth());
+        if (is_array($document) && bms_activitypub_is_actor_update($document) && bms_activitypub_end_updates_of_private_profile()) {
+            throw new RuntimeException(BMS_ACTIVITYPUB_PROFILE_PRIVATE);
         }
         return;
     }
@@ -1209,8 +1214,9 @@ function bms_activitypub_store_failed_try(array $delivery, int $status, string $
 /**
  * Send up to $limit deliveries of $type that are due, one after another, and
  * store what came of each. $deliver sends one and returns the answer, or
- * ['superseded' => reason] when it was not to be sent any more; $settled is
- * told of each once its outcome is stored. A server that doesn't answer is
+ * ['superseded' => reason] when it was not to be sent any more, or
+ * ['waits' => true] when it was put back to wait; $settled is told of each
+ * once its outcome is stored. A server that doesn't answer is
  * not asked again in this run, and no delivery starts once the run is
  * $seconds old. Returns how many were taken.
  */
@@ -1230,7 +1236,7 @@ function bms_activitypub_run_deliveries(string $type, int $limit, BmsActivityPub
             // The end of the account goes to everyone who followed it then.
             $reconciled = $type === 'actor_delete' ? $row : bms_activitypub_reconcile_delivery_target($row);
             $response = $reconciled === null ? ['superseded' => ''] : $deliver($reconciled);
-            if (!isset($response['superseded'])) {
+            if (!isset($response['superseded']) && !isset($response['waits'])) {
                 $row = (array)$reconciled;
                 $status = (int)($response['status'] ?? 0);
                 if ($status >= 200 && $status < 300) {

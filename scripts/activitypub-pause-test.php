@@ -14,7 +14,10 @@
  * - they work in steps, and only while publications are recorded;
  * - Admin's notice says that followers hear of a withdrawal later;
  * - a post's own ActivityPub address serves the post as it renders now;
- * - a new name, picture or About is sent once, and waits for Resume.
+ * - a new name, picture or About is sent once, and waits for Resume;
+ * - one that waits ends once the Profile is private, with the reason in
+ *   Admin's list, is sent once when the Profile is public again, and a later
+ *   try carries the account as it is by then.
  *
  * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
  * BMS_DB_DANGER_RESET=1. Only random bms_appause_ci_* tables are created and
@@ -241,6 +244,101 @@ bts_section('A change of the owner\'s profile', static function (): void {
     apd_sql("UPDATE {p}users SET profile_visibility = 'public', avatar_path = 'media/profiles/1/avatar/avatar-missing.jpg' WHERE id = 1");
     $name('Four');
     bts_check($told() === [], 'Nor is one whose picture can\'t be read here, which would take it away elsewhere');
+});
+
+bts_section('A change of the profile that waits for a server that is away', static function (): void {
+    apd_sql('DELETE FROM {p}activitypub_deliveries');
+    apd_sql("UPDATE {p}users SET profile_visibility = 'public', avatar_path = '' WHERE id = 1");
+    apx_setting('activitypub_actor_told', '');
+    $set = static fn(string $column, string $value): int => apd_sql('UPDATE {p}users SET ' . $column . ' = ? WHERE id = 1', [$value]);
+    // What the two followers' servers get: "server name" each.
+    $told = static function (): array {
+        bms_activitypub_announce_actor();
+        $GLOBALS['apd_bodies'] = [];
+        apd_sent();
+        apd_run();
+        return array_map(static fn(string $sent, array $body): string => (string)parse_url(explode(' ', $sent)[1], PHP_URL_HOST) . ' ' . ($body['object']['name'] ?? '?'), apd_sent(), $GLOBALS['apd_bodies']);
+    };
+    $rows = static fn(): array => apd_sql("SELECT status, attempt_count, COALESCE(last_error, '') AS why FROM {p}activitypub_deliveries WHERE inbox_url = 'https://masto.example/inbox' ORDER BY id DESC LIMIT 1")[0];
+    $away = static function (bool $away): void {
+        $GLOBALS['apd_answers'] = $away ? ['https://masto.example/inbox' => 503] : [];
+    };
+    $both = ['masto.example', 'other.example'];
+    $set('display_name', 'First');
+    $told();
+    $away(true);
+    $set('display_name', 'Second');
+    $told();
+    // Changed again, and tried before the scheduled task has looked.
+    $set('display_name', 'Third');
+    $away(false);
+    apd_sent();
+    $GLOBALS['apd_bodies'] = [];
+    apd_run();
+    bts_check(array_column(array_column($GLOBALS['apd_bodies'], 'object'), 'name') === ['Third'] && $GLOBALS['apd_bodies'][0]['type'] === 'Update', 'A later try carries the account as it is by then, not what waited');
+    $told();
+
+    $away(true);
+    $set('display_name', 'Fourth');
+    $told();
+    $set('profile_visibility', 'private');
+    $away(false);
+    apd_sent();
+    apd_run();
+    $row = $rows();
+    bts_check(apd_sent() === [] && $row['status'] === 'superseded' && $row['why'] === 'Not sent: your profile is private.', 'Once the Profile is private, the change that waited isn\'t sent (' . bts_show($row) . ')');
+    bts_check(in_array('Not sent: your profile is private.', array_column(bms_activitypub_operational_delivery_rows(), 'last_error'), true), 'and Admin\'s list says why');
+    bts_check($told() === [], 'Nothing is sent while it is');
+    $set('profile_visibility', 'public');
+    $sent = $told();
+    sort($sent);
+    bts_check($sent === array_map(static fn(string $host): string => $host . ' Fourth', $both), 'Public again, each server gets one Update (' . bts_show($sent) . ')');
+    $set('profile_visibility', 'private');
+    $told();
+    $set('profile_visibility', 'public');
+    bts_check($told() === [], 'Private and public again with no change, nothing is sent');
+
+    // The scheduled task ends it too, and what failed for good.
+    $away(true);
+    $set('display_name', 'Fifth');
+    $told();
+    apd_sql("UPDATE {p}activitypub_deliveries SET status = 'dead' WHERE status = 'retry'");
+    $set('profile_visibility', 'private');
+    $dead = (int)apd_sql("SELECT id FROM {p}activitypub_deliveries WHERE status = 'dead'")[0]['id'];
+    $why = '';
+    try {
+        bms_activitypub_retry_delivery($dead);
+    } catch (RuntimeException $e) {
+        $why = $e->getMessage();
+    }
+    bts_check($why === 'Not sent: your profile is private.' && $rows()['status'] === 'superseded', 'A failed one isn\'t sent again by Admin\'s retry, which says why');
+    apd_sql("UPDATE {p}activitypub_deliveries SET status = 'retry' WHERE id = ?", [$dead]);
+    app_paused(true);
+    bms_activitypub_announce_actor();
+    bts_check($rows()['status'] === 'superseded', 'The scheduled task ends what waits, also during a pause');
+    app_paused(false);
+    $away(false);
+    $set('display_name', 'Sixth');
+    $set('profile_visibility', 'public');
+    $sent = $told();
+    sort($sent);
+    bts_check($sent === array_map(static fn(string $host): string => $host . ' Sixth', $both), 'and followers get what is public then (' . bts_show($sent) . ')');
+
+    // A picture that can't be read just now.
+    $away(true);
+    $set('display_name', 'Seventh');
+    $told();
+    $tries = (int)$rows()['attempt_count'];
+    $set('avatar_path', 'media/profiles/1/avatar/avatar-missing.jpg');
+    $away(false);
+    apd_sent();
+    apd_run();
+    $row = $rows();
+    bts_check(apd_sent() === [] && $row['status'] === 'retry' && (int)$row['attempt_count'] === $tries && $row['why'] === 'Waiting: your profile, or a picture of it, can\'t be read just now.', 'While a picture can\'t be read, the change waits, and no try is counted (' . bts_show($row) . ')');
+    bms_activitypub_announce_actor();
+    bts_check($rows()['status'] === 'retry', 'and nothing ends it');
+    $set('avatar_path', '');
+    bts_check($told() === ['masto.example Seventh'], 'Readable again, it is sent');
 });
 
 bts_finish('ActivityPub pause test');
