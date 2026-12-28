@@ -335,7 +335,7 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
         }
         if (str_starts_with($relative, 'media/') && bms_is_installed()) {
             try {
-                $mediaStmt = bms_db()->prepare('SELECT mime_type, width, height, alt_text, original_filename FROM ' . bms_table('media') . ' WHERE public_path = :public_path LIMIT 1');
+                $mediaStmt = bms_db()->prepare('SELECT mime_type, width, height, alt_text FROM ' . bms_table('media') . ' WHERE public_path = :public_path LIMIT 1');
                 $mediaStmt->execute(['public_path' => $relative]);
                 $mediaRow = $mediaStmt->fetch();
                 $media = is_array($mediaRow) ? $mediaRow : null;
@@ -349,8 +349,11 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
             'type' => str_starts_with($mediaType, 'image/') ? 'Image' : 'Document',
             'mediaType' => $mediaType,
             'url' => $url,
-            'name' => trim((string)($media['alt_text'] ?? '')) ?: (trim((string)($media['original_filename'] ?? '')) ?: rawurldecode(basename((string)(parse_url($url, PHP_URL_PATH) ?? 'Media')))),
         ];
+        $name = bms_activitypub_image_description((string)($media['alt_text'] ?? ''));
+        if ($name !== '') {
+            $attachment['name'] = $name;
+        }
         if ((int)($media['width'] ?? 0) > 0 && (int)($media['height'] ?? 0) > 0) {
             $attachment['width'] = (int)$media['width'];
             $attachment['height'] = (int)$media['height'];
@@ -358,6 +361,13 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
         $attachments[] = $attachment;
     }
     return $attachments;
+}
+
+/** The description the owner gave a picture, or '' for the words an upload without one gets. */
+function bms_activitypub_image_description(string $alt): string
+{
+    $alt = trim($alt);
+    return in_array(strtolower($alt), ['uploaded image', 'uploaded media'], true) ? '' : $alt;
 }
 
 /**
