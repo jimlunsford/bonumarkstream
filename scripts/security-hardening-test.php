@@ -711,7 +711,7 @@ bms_sec_section('L2', static function (): void {
     bms_sec_check('L2', 'Admin Mail has no Sendmail path input', !str_contains($admin, 'name="mail_sendmail_path"'));
     bms_sec_check('L2', 'Admin Mail never saves a Sendmail path', !str_contains($admin, "bms_set_setting('mail_sendmail_path'"));
     bms_sec_check('L2', 'Mail settings take the Sendmail path from config.php', function_exists('bms_mail_sendmail_path') && (bms_mail_settings()['mail_sendmail_path'] ?? '') === bms_mail_sendmail_path());
-    bms_sec_check('L2', 'Fresh installs no longer store a Sendmail path setting', !str_contains(bms_sec_file('install.php'), "'mail_sendmail_path' =>") && !str_contains(bms_sec_file('_bonumark_stream/app/database.php'), "'mail_sendmail_path' =>"));
+    bms_sec_check('L2', 'Fresh installs no longer store a Sendmail path setting', !str_contains(bms_sec_file('_bonumark_stream/app/installer.php'), "'mail_sendmail_path' =>") && !str_contains(bms_sec_file('_bonumark_stream/app/database.php'), "'mail_sendmail_path' =>"));
     bms_sec_check('L2', 'config.php keeps a safe default Sendmail path', str_contains(bms_sec_file('_bonumark_stream/config.sample.php'), "'mail_sendmail_path' => '/usr/sbin/sendmail'") && (bms_default_config()['mail_sendmail_path'] ?? '') === '/usr/sbin/sendmail');
 });
 
@@ -1076,7 +1076,7 @@ echo json_encode(["installer_base_url" => bms_install_base_url_from_request(), "
     $row = $request('', 'protected', '/admin/system-check.php')['rows']['PHP mbstring'] ?? [];
     bms_sec_check('System Check', 'System Check passes its PHP mbstring row on a PHP with mbstring: ' . json_encode($row), ($row['status'] ?? '') === 'pass' && ($row['message'] ?? '') === 'mbstring is available.');
     bms_sec_check('System Check', 'The installer finds no required extension missing on a PHP with them', bms_missing_extensions_error() === '');
-    bms_sec_check('System Check', 'The installer\'s database step refuses with bms_missing_extensions_error(), and its server check lists mbstring', str_contains((string)file_get_contents($root . '/install.php'), '$extensionError = bms_missing_extensions_error();') && str_contains((string)file_get_contents($root . '/install.php'), '<li>PHP mbstring: '));
+    bms_sec_check('System Check', 'The installer\'s database step refuses with bms_missing_extensions_error(), and its server check lists mbstring', str_contains((string)file_get_contents($root . '/_bonumark_stream/app/installer.php'), '$extensionError = bms_missing_extensions_error();') && str_contains((string)file_get_contents($root . '/_bonumark_stream/app/installer.php'), '<li>PHP mbstring: '));
     $bare = bts_capture([PHP_BINARY, '-n', '-r', '
         require $argv[1] . "/_bonumark_stream/app/functions.php";
         require_once $argv[1] . "/_bonumark_stream/app/database.php";
@@ -1384,7 +1384,7 @@ bms_sec_section('DSN', static function (): void {
     foreach (['bonumark;port=3307', 'bonumark;unix_socket=/tmp/x', 'my blog', 'my.blog', 'my/blog', "blog\0", '', str_repeat('a', 65)] as $name) {
         bms_sec_check('DSN', 'Installer refuses database name ' . json_encode($name), bms_database_name_input_error($name) !== '');
     }
-    $installer = bms_sec_file('install.php');
+    $installer = bms_sec_file('_bonumark_stream/app/installer.php');
     bms_sec_check('DSN', 'The installer validates host and name before it connects', strpos($installer, 'bms_database_host_input_error(') !== false
         && strpos($installer, 'bms_database_host_input_error(') < strpos($installer, 'bms_db_test_connection($db)'));
     bms_sec_check('DSN', 'No code builds a MySQL DSN by hand outside bms_db_dsn()', substr_count(bms_sec_file('_bonumark_stream/app/database.php') . $installer, 'mysql:host=') === 1);

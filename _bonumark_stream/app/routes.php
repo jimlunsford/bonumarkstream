@@ -108,7 +108,7 @@ function bms_answer_profile_form(): ?array
 function bms_handle_account_route(): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     bms_run_public_scheduled_posts_check('account');
 
@@ -421,7 +421,7 @@ function bms_handle_account_route(): void
 function bms_handle_profile_route(): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     bms_run_public_scheduled_posts_check('profile');
 
@@ -506,7 +506,7 @@ function bms_stream_route_is_archive_request(string $slug, int $pageNumber): boo
 function bms_handle_stream_route(): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     bms_run_public_scheduled_posts_check('stream');
     require_once __DIR__ . '/renderer.php';
@@ -549,7 +549,7 @@ function bms_handle_page_public_route(): void
 function bms_handle_comments_route(): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     bms_run_public_scheduled_posts_check('comments');
     $slug = bms_slugify(bms_request_text($_POST, 'slug', bms_request_text($_GET, 'slug')));
@@ -599,7 +599,7 @@ function bms_send_public_cache_headers(int $seconds = 300): void
 function bms_handle_feed_route(string $feedType = 'root'): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     bms_run_public_scheduled_posts_check('feed');
     require_once __DIR__ . '/renderer.php';
@@ -611,7 +611,7 @@ function bms_handle_feed_route(string $feedType = 'root'): void
 function bms_handle_sitemap_route(): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     bms_run_public_scheduled_posts_check('sitemap');
     if (!bms_sitemap_enabled()) {
@@ -657,7 +657,7 @@ function bms_handle_sitemap_route(): void
 function bms_handle_robots_route(): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     bms_run_public_scheduled_posts_check('robots');
     header('Content-Type: text/plain; charset=UTF-8');
@@ -668,7 +668,7 @@ function bms_handle_robots_route(): void
 function bms_handle_search_route(): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     bms_run_public_scheduled_posts_check('search');
 

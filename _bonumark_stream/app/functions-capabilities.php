@@ -187,15 +187,19 @@ function bms_php_ini_bytes(string $value): ?int
     return (int)floor($bytes);
 }
 
+/** The memory a request can use for images where PHP sets no limit: 512 MB. */
+const BMS_MEDIA_MEMORY_WITHOUT_LIMIT = 512 * 1024 * 1024;
+
 /**
- * The memory PHP has left for this request, in bytes: memory_limit less
- * what the request already holds. Null when PHP sets no limit.
+ * The memory this request has left for images, in bytes: PHP's
+ * memory_limit, or the site's own where PHP has none, less what the request
+ * already holds.
  */
-function bms_media_memory_left(): ?int
+function bms_media_memory_left(): int
 {
     $limit = bms_php_ini_bytes((string)ini_get('memory_limit'));
     if ($limit === null || $limit <= 0) {
-        return null;
+        $limit = BMS_MEDIA_MEMORY_WITHOUT_LIMIT;
     }
     return max(0, $limit - memory_get_usage(true));
 }
@@ -213,8 +217,7 @@ function bms_media_image_decode_bytes(int $width, int $height): float
 /** Whether an image $width × $height fits the memory PHP has left (bms_media_image_decode_bytes()). */
 function bms_media_image_fits_memory(int $width, int $height): bool
 {
-    $left = bms_media_memory_left();
-    return $left === null || bms_media_image_decode_bytes($width, $height) <= (float)$left;
+    return bms_media_image_decode_bytes($width, $height) <= (float)bms_media_memory_left();
 }
 
 /**

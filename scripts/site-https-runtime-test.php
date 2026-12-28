@@ -376,11 +376,11 @@ bts_section('A site whose address names a port', static function () use ($source
     bts_site_stop($site);
 });
 
-bts_section('Admin opened over HTTPS at another host', static function () use ($source, $sendmail, $http, $https): void {
+bts_section('Admin opened over HTTPS at another host', static function () use ($source, $sendmail, $http): void {
     $site = sh_site($source, $http, $sendmail);
     $owner = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['request' => sh_at('https', 'www.stream.example')]);
     $general = bts_request($site, '/admin/settings.php', $owner, null, sh_at('https', 'www.stream.example'));
-    bts_check(!str_contains($general['body'], 'use_https') && str_contains(sh_text($general['body']), 'To change it to https, open Admin at ' . $https . '.'), 'General offers no change there, and says where to open it');
+    bts_check(!str_contains($general['body'], 'use_https') && str_contains(sh_text($general['body']), 'This page is open at https://www.stream.example, and the site\'s address is ' . $http . '.'), 'General offers no change to https alone there, and names both addresses');
     bts_check_same(sh_setting($site, 'site_https_host'), null, 'The site\'s record');
     bts_site_stop($site);
 });

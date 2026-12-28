@@ -516,7 +516,17 @@ function bms_is_installed(): bool
 function bms_require_installed(): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
+    }
+    bms_remove_left_setup_key();
+}
+
+/** Remove a setup key file that is on this installed site, where it opens nothing (bms_install_key_remove()). */
+function bms_remove_left_setup_key(): void
+{
+    if (is_file(bms_root_path('setup-key.php'))) {
+        require_once __DIR__ . '/install-key.php';
+        bms_install_key_remove();
     }
 }
 

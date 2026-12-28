@@ -3,6 +3,9 @@ require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/markdown.php';
 require_once __DIR__ . '/outbound-request.php';
 
+/** The most characters the address of a card's picture has. */
+const BMS_LINK_PREVIEW_IMAGE_LIMIT = 2048;
+
 
 /**
  * The first http or https address in $text, as the composer finds the one it
@@ -349,12 +352,17 @@ function bms_link_preview_bounded(string $value): string
 }
 
 /** The content of the first meta tag whose property or name is the first of $names that any tag has. */
-function bms_link_preview_meta_value(array $meta, array $names): string
+function bms_link_preview_meta_value(array $meta, array $names, bool $address = false): string
 {
     foreach ($names as $name) {
         foreach ($meta as $attributes) {
             if (isset($attributes['content'])
                 && (strtolower($attributes['property'] ?? '') === $name || strtolower($attributes['name'] ?? '') === $name)) {
+                if ($address) {
+                    // An address cut short leads nowhere: past the limit there is none.
+                    $value = bms_link_preview_trim_text(bms_link_preview_bounded($attributes['content']), 0);
+                    return bms_text_length($value) <= BMS_LINK_PREVIEW_IMAGE_LIMIT ? $value : '';
+                }
                 return bms_link_preview_trim_text(bms_link_preview_bounded($attributes['content']), 260);
             }
         }
@@ -421,7 +429,7 @@ function bms_link_preview_from_html(string $url, string $html, string $answered 
 
     $description = bms_link_preview_meta_value($tags['meta'], ['og:description', 'twitter:description', 'description']);
     $siteName = bms_link_preview_meta_value($tags['meta'], ['og:site_name', 'application-name']);
-    $image = bms_link_preview_meta_value($tags['meta'], ['og:image:secure_url', 'og:image', 'twitter:image']);
+    $image = bms_link_preview_meta_value($tags['meta'], ['og:image:secure_url', 'og:image', 'twitter:image'], true);
     $image = $image !== '' ? bms_link_preview_resolve_url($answered !== '' ? $answered : $url, $image) : '';
 
     $host = (string)(parse_url($url, PHP_URL_HOST) ?: '');

@@ -749,7 +749,7 @@ function ws_check_system_check(array $site, string $label): void
     $right = match ($site['server']) {
         'apache' => $row === 'PASS: Apache detected. Bonumark ships .htaccess routing and private-path protections.',
         'nginx' => $row === 'PASS: Nginx detected. Bonumark includes a tested configuration example under docs/server/. Verify the separate Public URL mode and Private folder exposure checks on this installation.',
-        default => preg_match('#^WARNING: Web server detected as PHP\W*' . preg_quote(PHP_VERSION, '#') . '\W*Development Server\W*\. Configure routing and private-path protections equivalent to the shipped Apache/LiteSpeed and Nginx examples\.$#', $row) === 1,
+        default => preg_match('#^WARN: Web server detected as PHP\W*' . preg_quote(PHP_VERSION, '#') . '\W*Development Server\W*\. Configure routing and private-path protections equivalent to the shipped Apache/LiteSpeed and Nginx examples\.$#', $row) === 1,
     };
     bts_check($page['status'] === 200 && $right, "{$label}: System Check names the web server and what it ships for it: {$row}");
 }

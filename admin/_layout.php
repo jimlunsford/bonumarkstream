@@ -78,23 +78,23 @@ function bms_admin_header(string $title, array $actions = [], string $navigation
     }
 
     $safeTitle = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
-    $styleUrl = htmlspecialchars(bms_asset_url('assets/style.css'), ENT_QUOTES, 'UTF-8');
-    $adminStyleUrl = htmlspecialchars(bms_asset_url('assets/admin.css'), ENT_QUOTES, 'UTF-8');
-    $adminShellStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-shell.css'), ENT_QUOTES, 'UTF-8');
-    $adminContentListStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-content-list.css'), ENT_QUOTES, 'UTF-8');
-    $adminEditorWorkflowStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-editor-workflow.css'), ENT_QUOTES, 'UTF-8');
-    $adminMediaLibraryStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-media-library.css'), ENT_QUOTES, 'UTF-8');
-    $adminCommentsStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-comments.css'), ENT_QUOTES, 'UTF-8');
-    $adminAccountsStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-accounts.css'), ENT_QUOTES, 'UTF-8');
-    $adminRegistrationStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-registration.css'), ENT_QUOTES, 'UTF-8');
-    $adminAppearanceStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-appearance.css'), ENT_QUOTES, 'UTF-8');
-    $adminSettingsStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-settings.css'), ENT_QUOTES, 'UTF-8');
-    $adminPlacesStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-places.css'), ENT_QUOTES, 'UTF-8');
-    $adminOperationsStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-operations.css'), ENT_QUOTES, 'UTF-8');
+    $styleUrl = htmlspecialchars(bms_admin_asset_url('assets/style.css'), ENT_QUOTES, 'UTF-8');
+    $adminStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin.css'), ENT_QUOTES, 'UTF-8');
+    $adminShellStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-shell.css'), ENT_QUOTES, 'UTF-8');
+    $adminContentListStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-content-list.css'), ENT_QUOTES, 'UTF-8');
+    $adminEditorWorkflowStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-editor-workflow.css'), ENT_QUOTES, 'UTF-8');
+    $adminMediaLibraryStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-media-library.css'), ENT_QUOTES, 'UTF-8');
+    $adminCommentsStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-comments.css'), ENT_QUOTES, 'UTF-8');
+    $adminAccountsStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-accounts.css'), ENT_QUOTES, 'UTF-8');
+    $adminRegistrationStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-registration.css'), ENT_QUOTES, 'UTF-8');
+    $adminAppearanceStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-appearance.css'), ENT_QUOTES, 'UTF-8');
+    $adminSettingsStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-settings.css'), ENT_QUOTES, 'UTF-8');
+    $adminPlacesStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-places.css'), ENT_QUOTES, 'UTF-8');
+    $adminOperationsStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-operations.css'), ENT_QUOTES, 'UTF-8');
     // assets/shared.js holds helpers the Admin scripts use: it loads first.
-    $sharedScriptUrl = htmlspecialchars(bms_asset_url('assets/shared.js'), ENT_QUOTES, 'UTF-8');
-    $adminScriptUrl = htmlspecialchars(bms_asset_url('assets/admin.js'), ENT_QUOTES, 'UTF-8');
-    $signOutScriptUrl = htmlspecialchars(bms_asset_url('assets/sign-out.js'), ENT_QUOTES, 'UTF-8');
+    $sharedScriptUrl = htmlspecialchars(bms_admin_asset_url('assets/shared.js'), ENT_QUOTES, 'UTF-8');
+    $adminScriptUrl = htmlspecialchars(bms_admin_asset_url('assets/admin.js'), ENT_QUOTES, 'UTF-8');
+    $signOutScriptUrl = htmlspecialchars(bms_admin_asset_url('assets/sign-out.js'), ENT_QUOTES, 'UTF-8');
     $csrf = htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8');
     $currentAdminFile = basename((string)($_SERVER['SCRIPT_NAME'] ?? 'index.php'));
     $screenSlug = preg_replace('/[^a-z0-9_-]+/i', '-', pathinfo($currentAdminFile, PATHINFO_FILENAME)) ?: 'admin';
@@ -136,7 +136,7 @@ function bms_admin_header(string $title, array $actions = [], string $navigation
     $hasSettingsNavigation = bms_admin_settings_has_local_navigation($currentAdminFile);
 
     echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . $safeTitle . ' | Bonumark Stream Admin</title>' . $adminFaviconTags . $adminPwaTags;
-    echo '<link rel="stylesheet" href="' . $styleUrl . '"><link rel="stylesheet" href="' . $adminStyleUrl . '"><link rel="stylesheet" href="' . $adminShellStyleUrl . '"><link rel="stylesheet" href="' . $adminContentListStyleUrl . '"><link rel="stylesheet" href="' . $adminEditorWorkflowStyleUrl . '"><link rel="stylesheet" href="' . $adminMediaLibraryStyleUrl . '"><link rel="stylesheet" href="' . $adminCommentsStyleUrl . '"><link rel="stylesheet" href="' . $adminAccountsStyleUrl . '"><link rel="stylesheet" href="' . $adminRegistrationStyleUrl . '"><link rel="stylesheet" href="' . $adminAppearanceStyleUrl . '"><link rel="stylesheet" href="' . $adminSettingsStyleUrl . '"><link rel="stylesheet" href="' . $adminPlacesStyleUrl . '"><link rel="stylesheet" href="' . $adminOperationsStyleUrl . '"><script src="' . $sharedScriptUrl . '" defer></script><script src="' . $adminScriptUrl . '" defer></script><script src="' . $signOutScriptUrl . '"' . (bms_request_at_base_path() ? '' : ' data-every-copy') . ' defer></script></head>';
+    echo '<link rel="stylesheet" href="' . $styleUrl . '"><link rel="stylesheet" href="' . $adminStyleUrl . '"><link rel="stylesheet" href="' . $adminShellStyleUrl . '"><link rel="stylesheet" href="' . $adminContentListStyleUrl . '"><link rel="stylesheet" href="' . $adminEditorWorkflowStyleUrl . '"><link rel="stylesheet" href="' . $adminMediaLibraryStyleUrl . '"><link rel="stylesheet" href="' . $adminCommentsStyleUrl . '"><link rel="stylesheet" href="' . $adminAccountsStyleUrl . '"><link rel="stylesheet" href="' . $adminRegistrationStyleUrl . '"><link rel="stylesheet" href="' . $adminAppearanceStyleUrl . '"><link rel="stylesheet" href="' . $adminSettingsStyleUrl . '"><link rel="stylesheet" href="' . $adminPlacesStyleUrl . '"><link rel="stylesheet" href="' . $adminOperationsStyleUrl . '"><script src="' . $sharedScriptUrl . '" defer></script><script src="' . $adminScriptUrl . '" defer></script><script src="' . $signOutScriptUrl . '"' . bms_sign_out_script_attribute() . ' defer></script></head>';
     // Browser copies of posts the server has saved since the last Admin page (see bms_note_saved_editor_copy()).
     $savedEditorCopies = bms_take_saved_editor_copies();
     $savedEditorCopiesAttribute = $savedEditorCopies === [] ? '' : ' data-saved-editor-copies="' . htmlspecialchars((string)json_encode($savedEditorCopies, JSON_UNESCAPED_SLASHES), ENT_QUOTES, 'UTF-8') . '"';

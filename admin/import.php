@@ -853,5 +853,5 @@ bms_admin_header('Import', [
   <p class="meta">The JSON importer accepts an array of posts or an object containing <code>posts</code>, <code>items</code>, <code>entries</code>, <code>data</code>, or <code>records</code>. Common fields like <code>title</code>, <code>slug</code>, <code>body</code>, <code>content</code>, <code>text</code>, <code>date</code>, <code>created_at</code>, <code>status</code>, and <code>tags</code> are normalized.</p>
 </details>
 </div>
-<script src="<?= htmlspecialchars(bms_asset_url('assets/admin-steps.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
+<script src="<?= htmlspecialchars(bms_admin_asset_url('assets/admin-steps.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

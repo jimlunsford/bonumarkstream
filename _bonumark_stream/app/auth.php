@@ -860,6 +860,55 @@ function bms_use_https_site_address(): string
 }
 
 /**
+ * Change the site's address, its host and its folder, to the one Admin is
+ * open at (bms_site_move()). $confirmed is the new address as the owner saw
+ * it: where Admin is open at another by now, nothing is changed. Admin →
+ * General calls it once the owner's current password is checked. The browser
+ * stays signed in, under a cookie for the new folder. Returns the new
+ * address.
+ */
+function bms_use_open_site_address(string $confirmed): string
+{
+    $move = bms_site_move();
+    if ($move === null || $move['open'] !== $confirmed) {
+        throw new RuntimeException('The site\'s address was not changed. Open Admin at the address the site should use, and try again.');
+    }
+    $was = (string)bms_setting_or_config('base_url');
+    $cookies = [bms_session_cookie_name(), bms_session_cookie_path()];
+    $removal = bms_session_cookie_removal($cookies[1]);
+    // A remembered device keeps its cookie's value, in the new folder.
+    $remembered = [bms_remember_cookie_name(), bms_remember_cookie_path()];
+    $device = explode(':', bms_cookie_text($remembered[0]), 2);
+    $pdo = bms_db();
+    $pdo->beginTransaction();
+    try {
+        // The record of an address that said http until now, as when the
+        // owner changes it to https (bms_use_https_site_address()).
+        $host = bms_portless_address_host($was, 'http');
+        if ($host !== '' && $host === bms_portless_address_host($move['open'], 'https')) {
+            bms_set_setting(BMS_SITE_HTTPS_HOST_SETTING, $host);
+        }
+        bms_set_setting('base_url', $move['open']);
+        bms_set_setting('base_path', $move['folder']);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        // What was read in between is read again.
+        $cache = &bms_setting_cache();
+        $cache = [];
+        throw $e;
+    }
+    if ([bms_session_cookie_name(), bms_session_cookie_path()] !== $cookies && bms_regenerate_session()) {
+        header($removal, false);
+    }
+    if (count($device) === 2 && [bms_remember_cookie_name(), bms_remember_cookie_path()] !== $remembered) {
+        setcookie($remembered[0], '', ['expires' => time() - 3600, 'path' => $remembered[1], 'secure' => bms_is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+        bms_set_remember_cookie($device[0], $device[1], time() + bms_remember_login_days() * 86400);
+    }
+    return $move['open'];
+}
+
+/**
  * The sign-in page, asked to return to the page this request opened. Only a
  * page that can be opened again is returned to: a GET or HEAD request for a
  * path on this site. Anything else signs in to the Dashboard.

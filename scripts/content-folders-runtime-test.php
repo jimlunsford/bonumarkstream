@@ -56,7 +56,7 @@ $source = rtrim((string)getenv('BMS_CONTENT_FOLDERS_TEST_SOURCE') ?: dirname(__D
 
 /**
  * System Check's rows, as the page shows them: label => status (PASS,
- * WARNING, FAIL...) and message.
+ * WARN, FAIL...) and message.
  *
  * @return array<string,array{status:string,message:string}>
  */
@@ -271,7 +271,7 @@ bts_section('Runtime storage and System Check', static function () use ($source)
 
     // The hosting rows report what this server and PHP have.
     // PHP's built-in server calls itself PHP/<version> (Development Server).
-    bts_check(preg_match('#^WARNING: Web server detected as PHP\W*' . preg_quote(PHP_VERSION, '#') . '\W*Development Server\W*\. Configure routing and private-path protections equivalent to the shipped Apache/LiteSpeed and Nginx examples\.$#', cf_row($rows, 'Web server')) === 1,
+    bts_check(preg_match('#^WARN: Web server detected as PHP\W*' . preg_quote(PHP_VERSION, '#') . '\W*Development Server\W*\. Configure routing and private-path protections equivalent to the shipped Apache/LiteSpeed and Nginx examples\.$#', cf_row($rows, 'Web server')) === 1,
         'System Check names the web server and asks for equivalent rules on one it does not know: ' . cf_row($rows, 'Web server'));
     $version = (string)bts_pdo()->query('SELECT VERSION()')->fetchColumn();
     preg_match('/^\d+\.\d+\.\d+/', $version, $number);
@@ -291,7 +291,7 @@ bts_section('Runtime storage and System Check', static function () use ($source)
         : (function_exists('curl_init') ? 'WARN: libcurl ' . $libcurl . ' is older than 7.49, so link previews, remote media imports, the Remote API\'s included, and ActivityPub\'s requests are refused: they need 7.49 to connect only to the address they checked. Core publishing still works. Ask the host for PHP\'s cURL built with libcurl 7.49 or later.' : '(no row)')),
         'System Check reports the version of libcurl PHP\'s cURL was built with, and whether it meets the 7.49 floor: ' . cf_row($rows, 'libcurl version'));
     bts_check(cf_row($rows, 'Theme ZIP installation') === 'PASS: Admin theme ZIP installation is available.', 'System Check reports that Admin can install theme ZIPs: ' . cf_row($rows, 'Theme ZIP installation'));
-    bts_check(cf_row($rows, 'Media upload ceiling') === 'WARNING: Bonumark limit 32 MB; PHP upload_max_filesize 3M; PHP post_max_size 5M. Effective PHP/Bonumark file ceiling is no higher than 3 MB. A web server or reverse proxy can impose a lower request limit. The hosting PHP limits are lower than the configured Bonumark media limit.',
+    bts_check(cf_row($rows, 'Media upload ceiling') === 'WARN: Bonumark limit 32 MB; PHP upload_max_filesize 3M; PHP post_max_size 5M. Effective PHP/Bonumark file ceiling is no higher than 3 MB. A web server or reverse proxy can impose a lower request limit. The hosting PHP limits are lower than the configured Bonumark media limit.',
         'System Check reports the lowest upload limit, PHP\'s 3M, below the Bonumark media limit: ' . cf_row($rows, 'Media upload ceiling'));
     bts_check(cf_row($rows, 'Image processing') === (class_exists('Imagick') ? 'PASS: Imagick is available for image processing and generated variants.'
         : (function_exists('imagecreatetruecolor') ? 'PASS: GD is available for image processing and generated variants.' : 'WARN: GD and Imagick are unavailable. Core publishing still works, but image metadata cleaning, generated variants, and generated PWA icons are limited.')),

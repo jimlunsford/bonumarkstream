@@ -221,6 +221,24 @@ $post('settings-reading',['stream_posts_per_page'=>1000,'stream_index_policy'=>'
 foreach(array_keys($reading) as $key){if(!in_array($key,['stream_posts_per_page','stream_index_policy','remember_login_days'],true)){bts_expect($setting($key)==='0','Reading checkbox absence clears '.$key);}}
 bts_expect($setting('stream_posts_per_page')==='100'&&$setting('remember_login_days')==='90'&&$setting('stream_index_policy')==='smart','Reading retains upper ranges and indexing fallback');
 $post('settings-reading',['stream_posts_per_page'=>0,'remember_login_days'=>0]);bts_expect($setting('stream_posts_per_page')==='1'&&$setting('remember_login_days')==='1','Reading lower ranges');
+// Work 86F: an emptied number is the setting's default, never 1, and the
+// share target's choice outlives the app being off.
+foreach(['','  ','abc'] as $emptied){
+    $post('settings-reading',['stream_posts_per_page'=>$emptied,'remember_login_days'=>$emptied]);
+    $post('settings-writing',['media_upload_limit_mb'=>$emptied]);
+    bts_check_same([$setting('stream_posts_per_page'),$setting('remember_login_days'),$setting('media_upload_limit_mb')],['20','30','32'],'Posts a page, days and upload limit saved as "'.$emptied.'"');
+}
+$required=bms_settings_test_nodes(bms_settings_test_screen($get('settings-reading')['body']),'.//input[@type="number"][@required]');
+$required=array_merge($required,bms_settings_test_nodes(bms_settings_test_screen($get('settings-writing')['body']),'.//input[@type="number"][@required]'));
+bts_check(count($required)===3,'The browser asks for a number in each of the three fields');
+$post('settings-reading',['pwa_enabled'=>1,'pwa_share_target_enabled'=>1]);
+$readingFields=static fn():array=>bts_form_fields((string)$get('settings-reading')['body'],'name="stream_posts_per_page"');
+$off=$readingFields();unset($off['pwa_enabled']);bts_request($site,'/admin/settings-reading.php',$owner,$off);
+bts_request($site,'/admin/settings-reading.php',$owner,$readingFields());
+bts_check_same([$setting('pwa_enabled'),$setting('pwa_share_target_enabled')],['0','1'],'The app and the share target after the app is turned off, and the screen saved again');
+bts_request($site,'/admin/settings-reading.php',$owner,['pwa_enabled'=>'1']+$readingFields());
+bts_check_same([$setting('pwa_enabled'),$setting('pwa_share_target_enabled')],['1','1'],'Both once the app is on again');
+$post('settings-reading',['stream_posts_per_page'=>1,'remember_login_days'=>1]);$post('settings-writing',['media_upload_limit_mb'=>1]);
 // Reading and Writing as the owner sees them: the title, the sections, the
 // one save action, and exactly the fields the forms submit. A retired title,
 // composer switch or default-status field is not on either screen.

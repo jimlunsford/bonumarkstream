@@ -27,12 +27,15 @@
   var everyCopy = !!(script && script.hasAttribute('data-every-copy'));
 
   // This install's base path, such as / or /blog/: the folder that holds
-  // assets/, read from this script's own address. It is read in both of the
+  // assets/, read from this script's own address, or the one data-every-copy
+  // names, where Admin is open in another folder and loads the script from
+  // there. It is read in both of the
   // forms a path can take, as sent and with its %-escapes decoded, as the
   // editor's keys can carry either. null when it cannot be read.
   var basePaths = (function () {
     try {
-      var match = /^(\/(?:.*\/)?)assets\/sign-out\.js$/.exec(new URL(script.getAttribute('src'), window.location.href).pathname);
+      var named = script.getAttribute('data-every-copy');
+      var match = /^(\/(?:.*\/)?)assets\/sign-out\.js$/.exec(new URL(named ? named + 'assets/sign-out.js' : script.getAttribute('src'), window.location.href).pathname);
       if (!match) { return null; }
       var paths = [match[1]];
       try {

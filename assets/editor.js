@@ -2268,6 +2268,24 @@
       && pictures.every(function (picture) { return mdCleanUrl(picture.getAttribute('src') || '') === '#'; });
   }
 
+  // html without the pictures that hold themselves or are on the computer
+  // they were copied from, as from Word: their whole address would go in the
+  // text, where the page does not show it. left counts them.
+  function withoutUnusablePictures(html) {
+    const template = document.createElement('template');
+    template.innerHTML = String(html);
+    let left = 0;
+    template.content.querySelectorAll('img').forEach(function (picture) {
+      if (!/^\s*(?:data|blob|file|cid):/i.test(picture.getAttribute('src') || '')) { return; }
+      left++;
+      const link = picture.closest('a');
+      picture.remove();
+      // A link that held only the picture has nothing left to press.
+      if (link && !link.textContent.trim() && !link.querySelector('img')) { link.remove(); }
+    });
+    return { html: left > 0 ? template.innerHTML : String(html), left: left };
+  }
+
   const visualEdits = new WeakMap();
   const visualDocuments = new WeakMap();
 
@@ -3933,7 +3951,8 @@
       const text = String(clipboard.getData('text/plain') || '').replace(/\r\n?/g, '\n');
       const noAddress = html !== '' && holdsOnlyUnusablePictures(html);
       const picture = noAddress || Array.from(clipboard.items || []).some(function (item) { return item.kind === 'file' && /^image\//i.test(item.type); });
-      const markdown = html && !noAddress ? htmlToMarkdown(html) : '';
+      const kept = noAddress ? { html: '', left: 0 } : withoutUnusablePictures(html);
+      const markdown = kept.html ? htmlToMarkdown(kept.html) : '';
       const box = selectionInside(visual) ? codeAround(rangeInside(visual).startContainer, visual) : null;
       const code = box ? text || markdown : '';
       let cleanHtml = '';
@@ -3963,6 +3982,9 @@
       });
       updateEditorMetrics(root);
       scheduleComposerViewportFill(root);
+      if (kept.left > 0 && !code) {
+        showEditorNote(root, (kept.left === 1 ? 'A picture in it was' : kept.left + ' pictures in it were') + ' not pasted. Use Add Media to upload ' + (kept.left === 1 ? 'it and put it' : 'them and put them') + ' here.');
+      }
     });
 
     function handleEditorShortcut(event) {

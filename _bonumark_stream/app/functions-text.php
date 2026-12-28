@@ -196,6 +196,18 @@ function bms_sanitize_site_identity_html(string $html): string
     return trim($output);
 }
 
+/**
+ * A tagline or footer text as its field shows it: $stored, which is HTML
+ * (bms_sanitize_site_identity_html()), with & and quotation marks as they
+ * were typed. Where saving that would store something else, as with a typed
+ * "&lt;", it is shown as it is stored.
+ */
+function bms_site_identity_field_text(string $stored): string
+{
+    $shown = (string)preg_replace_callback('/<[^>]*>|&(?:amp|quot|#0?39);/', static fn(array $part): string => $part[0][0] === '<' ? $part[0] : html_entity_decode($part[0], ENT_QUOTES | ENT_HTML5, 'UTF-8'), $stored);
+    return bms_sanitize_site_identity_html($shown) === bms_sanitize_site_identity_html($stored) ? $shown : $stored;
+}
+
 function bms_site_identity_plain_text(string $html): string
 {
     return bms_plain_text($html);

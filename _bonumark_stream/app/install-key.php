@@ -230,3 +230,16 @@ function bms_install_key_retire(): void
     }
     @unlink(bms_install_key_attempts_path());
 }
+
+/**
+ * Remove a key file from an installed site, where it opens nothing: one made
+ * anew while the site was being installed, or while its files were lost and
+ * put back.
+ */
+function bms_install_key_remove(): void
+{
+    $path = bms_install_key_path();
+    if (is_file($path) && @unlink($path)) {
+        @unlink(bms_install_key_attempts_path());
+    }
+}
