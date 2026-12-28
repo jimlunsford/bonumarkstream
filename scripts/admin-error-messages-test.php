@@ -197,7 +197,7 @@ foreach ([
 ] as $sample => $caught) {
     $expect((preg_match($unsafe, $sample) === 1) === $caught, 'The message check ' . ($caught ? 'refuses' : 'allows') . ': ' . $sample);
 }
-$pathVariable = '/(?<!bms_site_path_label\(|basename\()\$(path|dir|directory|destination|source|zipPath|file|target|root|tmpRoot|backupRoot|publicRoot|packageRoot)\b/';
+$pathVariable = '/(?<!bms_site_path_label\(|bms_upgrade_label\(|basename\()\$(path|dir|directory|destination|source|zipPath|file|target|root|tmpRoot|backupRoot|publicRoot|packageRoot)\b/';
 $throwCount = 0;
 $files = array_merge(glob($root . '/admin/*.php'), glob($root . '/_bonumark_stream/app/*.php'), glob($root . '/_bonumark_stream/app/importers/*.php'));
 foreach ($files as $path) {
@@ -316,6 +316,7 @@ $textReads = [
     ['admin/export.php', "str_contains(\$failure->getMessage(), 'already running')", 1, 'Export compares the text to tell an export in progress from a failure.'],
     ['_bonumark_stream/app/pages.php', "'Page creation cleanup failed: ' . \$cleanup->getMessage()", 1, 'The cause in the exception chain, for the error log; the owner sees the outer message only.'],
     ['_bonumark_stream/app/registration.php', '$mailError = $e->getMessage();', 1, 'The registration route writes it only to the error log.'],
+    ['_bonumark_stream/app/upgrader.php', 'get_class($e) === RuntimeException::class ? $e->getMessage()', 1, 'The same rule as bms_bonumark_exception_message(), which an older site the upgrader runs beside does not have.'],
     ['_bonumark_stream/app/routes.php', '$notice = $e->getMessage();', 1, "A comment rate limit: Bonumark's own message (BmsCommentRateLimitException) for the visitor."],
 ];
 $textReadsFound = array_fill(0, count($textReads), 0);
@@ -400,7 +401,7 @@ foreach ($stored as [$file, $fragment, $label]) {
     $expect(substr_count((string)file_get_contents($root . '/' . $file), $fragment) === 1, $label . ' keeps only a message that meets the rule (' . $file . ')');
 }
 $functionsSource = (string)file_get_contents($root . '/_bonumark_stream/app/functions-system-check.php');
-$statusStart = strpos($functionsSource, 'function bms_security_status(): array');
+$statusStart = strpos($functionsSource, 'function bms_security_status(bool $packageFiles = false): array');
 $statusEnd = $statusStart === false ? false : strpos($functionsSource, "\nfunction ", $statusStart + 1);
 $statusSource = $statusStart === false ? '' : substr($functionsSource, $statusStart, $statusEnd === false ? null : $statusEnd - $statusStart);
 $expect(substr_count($statusSource, '. bms_database_error_summary($e)') === 4 && !str_contains($statusSource, 'getMessage('), 'System Check names each database failure by its code and a plain reason');

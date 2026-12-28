@@ -97,6 +97,38 @@ if (!is_file($root . '/_bonumark_stream/config.php')) {
     exit(1);
 }
 
+$identity = bms_owner_upgrade_identity();
+if (!empty($identity['is_root']) && !$options['allow_root']) {
+    fwrite(STDERR, "Refusing to run as root by default. Run the upgrade as the application owner. If root execution is intentional, rerun with --allow-root.\n");
+    exit(1);
+}
+
+// Where an upgrade was stopped while it put its files in place, some of the
+// site's files are the old release's and some the new one's, and may not run
+// together. The rest of them are put in place first, as Admin → Upgrade does.
+if (bms_owner_upgrade_marker($root, 'step') === 'placing') {
+    if ($options['check']) {
+        fwrite(STDERR, "An upgrade was stopped while it put its files in place, or is doing so now. If none is running, run the same package again, without --check: it goes on from there. Nothing was changed.\n");
+        exit(1);
+    }
+    define('BMS_UPGRADE_UNDER_WAY_SITE', $root);
+    require_once $toolRoot . '/_bonumark_stream/app/upgrade-under-way.php';
+    if (bms_owner_upgrade_marker($root, 'step') === 'placing') {
+        fwrite(STDERR, "An upgrade was stopped while it put its files in place, and this account could not put the rest of them in place. Run this command as the account that owns the application files. If an upgrade is running now, wait until it has finished.\n");
+        exit(1);
+    }
+    if (bms_owner_upgrade_marker($root, 'status') !== 'recovery_required') {
+        fwrite(STDERR, "Another upgrade was running and changing the site's files. Wait until it has finished, look at Admin > Upgrade, and run this command again if it is still needed.\n");
+        exit(1);
+    }
+    echo "An upgrade was stopped while it put its files in place. The rest of them are in place now.\n";
+    if ($toolRoot === $root) {
+        // This script, already loaded, may be the old release's.
+        echo "Run the same command again to finish the upgrade.\n";
+        exit(1);
+    }
+}
+
 // Load the target installation's runtime/database functions first. When this
 // helper is being run from an extracted newer release, the shared upgrade
 // engine then operates on the target site's config, paths, database, and data.
@@ -113,12 +145,6 @@ if ($zipPath === false || !is_file($zipPath) || !is_readable($zipPath)) {
     exit(1);
 }
 
-$identity = bms_owner_upgrade_identity();
-if (!empty($identity['is_root']) && !$options['allow_root']) {
-    fwrite(STDERR, "Refusing to run as root by default. Run the upgrade as the application owner. If root execution is intentional, rerun with --allow-root.\n");
-    exit(1);
-}
-
 try {
     $plan = bms_upgrade_inspect_package($zipPath);
 } catch (Throwable $e) {
@@ -128,16 +154,16 @@ try {
 
 bms_owner_upgrade_print_plan($plan, $identity, $zipPath);
 
-$capability = is_array($plan['deployment_capability'] ?? null) ? $plan['deployment_capability'] : [];
-if (empty($plan['backup_ready'])) {
-    fwrite(STDERR, "BLOCKED: The private upgrade backup location cannot be created or written by the current CLI user.\n");
-    exit(1);
-}
-if (empty($capability['available'])) {
-    $blocked = is_array($capability['blocked'] ?? null) ? $capability['blocked'] : [];
-    $first = (string)($blocked[0]['relative_path'] ?? 'package-managed application files');
-    fwrite(STDERR, "BLOCKED: The current CLI user cannot safely replace the application tree. First blocked path: {$first}\n");
-    fwrite(STDERR, "Run this command as the Bonumark application owner. Do not make the PHP-FPM/web process own the application just to enable upgrades.\n");
+// Everything in the upgrade's way is named, not only the first of it.
+$blocked = bms_owner_upgrade_blocked($plan);
+if ($blocked !== []) {
+    foreach (array_slice($blocked, 0, 20) as $path => $reason) {
+        fwrite(STDERR, "BLOCKED: {$path}: {$reason}\n");
+    }
+    if (count($blocked) > 20) {
+        fwrite(STDERR, 'BLOCKED: ' . (count($blocked) - 20) . " more.\n");
+    }
+    fwrite(STDERR, "The upgrade would stop there. Nothing was changed. Run this command as the account that owns the application files, and give it the rights docs/INSTALL.md lists for a locked-down application tree. Do not make the PHP-FPM/web process own the application just to enable upgrades.\n");
     exit(1);
 }
 
@@ -257,7 +283,7 @@ Usage:
   php /path/to/extracted-release/scripts/{$script} --site-root=/path/to/live/site /path/to/bonumark-stream-vX.Y.Z.zip
 
 Options:
-  --check                Validate the package and deployment permissions only.
+  --check                Validate the package, and every file, folder and lock the upgrade needs, only.
   --yes                  Non-interactive confirmation of software replacement.
   --confirm-db-backup    Confirm an external database backup exists when migrations are pending.
   --allow-root           Allow an intentionally root-run deployment. Application-owner execution is preferred.
@@ -270,6 +296,15 @@ The helper never invokes sudo or elevates privileges. Run it as the operating-sy
 TXT;
     fwrite($status === 0 ? STDOUT : STDERR, $message);
     exit($status);
+}
+
+/** What the marker of an upgrade that is under way, or was stopped, says of $field, or ''. It uses no other file of the site. */
+function bms_owner_upgrade_marker(string $root, string $field): string
+{
+    $marker = $root . '/_bonumark_stream/data/upgrade-recovery.json';
+    clearstatcache(true, $marker);
+    $state = is_file($marker) ? json_decode((string)@file_get_contents($marker), true) : null;
+    return is_array($state) && is_string($state[$field] ?? null) ? $state[$field] : '';
 }
 
 /** @return array{label:string,is_root:bool} */
@@ -309,11 +344,25 @@ function bms_owner_upgrade_interactive(): bool
     return false;
 }
 
+/**
+ * What keeps this account from running the upgrade, as path => reason.
+ *
+ * @param array<string,mixed> $plan
+ * @return array<string,string>
+ */
+function bms_owner_upgrade_blocked(array $plan): array
+{
+    $blocked = array_column((array)($plan['deployment_capability']['blocked'] ?? []), 'reason', 'relative_path');
+    $free = $plan['space_free'] ?? null;
+    if ($free !== null && (int)$free < (int)($plan['space_needed'] ?? 0)) {
+        $blocked['the disk'] = 'The upgrade needs about ' . bms_upgrade_megabytes((int)$plan['space_needed']) . ' of free space, and there is ' . bms_upgrade_megabytes((int)$free) . '.';
+    }
+    return $blocked;
+}
+
 /** @param array<string,mixed> $plan @param array{label:string,is_root:bool} $identity */
 function bms_owner_upgrade_print_plan(array $plan, array $identity, string $zipPath): void
 {
-    $capability = is_array($plan['deployment_capability'] ?? null) ? $plan['deployment_capability'] : [];
-    $blocked = is_array($capability['blocked'] ?? null) ? $capability['blocked'] : [];
     $migrations = is_array($plan['pending_migrations'] ?? null) ? $plan['pending_migrations'] : [];
 
     echo "Bonumark Stream owner-run upgrade\n";
@@ -329,11 +378,8 @@ function bms_owner_upgrade_print_plan(array $plan, array $identity, string $zipP
     echo 'Package-managed files: ' . (int)($plan['managed_file_count'] ?? 0) . "\n";
     echo 'New package-managed files: ' . (int)($plan['new_file_count'] ?? 0) . "\n";
     echo 'Pending migrations: ' . count($migrations) . "\n";
-    echo 'Software backup path: ' . (!empty($plan['backup_ready']) ? 'READY' : 'BLOCKED') . "\n";
-    echo 'Current user can replace software: ' . (!empty($capability['available']) ? 'YES' : 'NO') . "\n";
-    if ($blocked !== []) {
-        echo 'First blocked path: ' . (string)($blocked[0]['relative_path'] ?? 'unknown') . "\n";
-    }
-    echo "Preserved owner/runtime data: config, install lock, runtime data, backups, content/import staging, media/uploads, and non-package custom themes.\n";
+    echo 'Free disk space needed: about ' . bms_upgrade_megabytes((int)($plan['space_needed'] ?? 0)) . (isset($plan['space_free']) ? ' (' . bms_upgrade_megabytes((int)$plan['space_free']) . ' free)' : '') . "\n";
+    echo 'Current user can run this upgrade: ' . (bms_owner_upgrade_blocked($plan) === [] ? 'YES' : 'NO') . "\n";
+    echo "Preserved owner/runtime data: config, install lock, runtime data, backups, content/import staging, media/uploads, non-package custom themes, files of your own in the release's folders, and your own lines above or below Bonumark's rules in the main .htaccess.\n";
     echo "Privilege escalation: NONE\n";
 }

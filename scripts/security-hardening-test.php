@@ -363,7 +363,17 @@ function bms_sec_child(string $tree, string $check): void
             file_put_contents($marker, json_encode(['status' => 'recovery_required', 'from_version' => '9.9.8', 'to_version' => '9.9.9', 'backup_path' => 'backup']));
             $report['legacy'] = $status('9.9.9', $digest);
             file_put_contents($marker, json_encode(['status' => 'migration_in_progress', 'to_version' => '9.9.9', 'package_sha256' => $digest]));
+            // A stopped upgrade leaves its marker so; one that runs holds the
+            // migration lock.
+            $report['stopped'] = [$status('9.9.9', $digest), $status('9.9.9', $other), $status('9.9.10', $digest)];
+            if (!is_dir($tree . '/_bonumark_stream/tmp')) {
+                mkdir($tree . '/_bonumark_stream/tmp', 0700, true);
+            }
+            $running = proc_open([PHP_BINARY, '-r', '$lock = fopen($argv[1], "c"); flock($lock, LOCK_EX); echo "held\n"; fgets(STDIN);', $tree . '/_bonumark_stream/tmp/migration.lock'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
+            fgets($pipes[1]);
             $report['in_progress'] = $status('9.9.9', $digest);
+            fclose($pipes[0]);
+            proc_close($running);
             bms_upgrade_write_recovery_marker(['status' => 'recovery_required', 'from_version' => '9.9.8', 'to_version' => '9.9.9', 'backup_path' => 'backup', 'package_sha256' => $digest]);
             $report['written'] = (string)(json_decode((string)file_get_contents($marker), true)['package_sha256'] ?? '') === $digest;
             bms_clear_upgrade_recovery_state();
@@ -1231,6 +1241,7 @@ bms_sec_section('#50', static function () use ($tree): void {
     bms_sec_check('#50', 'Only the same version and digest match', ($report['package_match'] ?? []) === ['match', 'different', 'different', 'refused']);
     bms_sec_check('#50', 'A record without a digest needs acknowledgement', ($report['legacy'] ?? '') === 'different');
     bms_sec_check('#50', 'A migration still in progress is refused', ($report['in_progress'] ?? '') === 'refused');
+    bms_sec_check('#50', 'After one that was stopped the same package goes on, another of that version needs the acknowledgement, and another version is refused', ($report['stopped'] ?? []) === ['match', 'different', 'refused']);
     bms_sec_check('#50', 'The recovery marker writer keeps the digest', !empty($report['written']));
 });
 

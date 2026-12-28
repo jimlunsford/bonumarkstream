@@ -44,8 +44,10 @@
  * refuses to run in an installed site.
  *
  * A second site, installed from a release package, has upgrades stop part
- * way. One stops while it copies the package, one after it removed the files
- * the release no longer has; each puts back only what it changed. The
+ * way. One is refused before it changes anything, since the site has a file
+ * where the release has a folder. One stops at its last file, once it has
+ * removed the files the release no longer has, and puts back only what it
+ * changed. The
  * owner-run helper shows its plan and stops when run as root without
  * --allow-root, without --yes where no one can answer, on an answer other
  * than UPGRADE (in any capitalization), and without a confirmed database
@@ -520,7 +522,8 @@ try {
     $license = (string)file_get_contents($root . '/LICENSE');
     file_put_contents($root . '/README.md', $readme . "\nOwner change\n");
     unlink($root . '/LICENSE');
-    file_put_contents($root . '/admin/upgrade-finish-obsolete.php', "<?php\n// A file an earlier release had.\n");
+    file_put_contents($root . '/docs/HISTORY.md', "A file an earlier release had.\n");
+    file_put_contents($root . '/admin/upgrade-finish-own.php', "<?php\n// A file of the owner's.\n");
     file_put_contents($root . '/_bonumark_stream/migrations/9999_upgrade_finish_probe.php', "<?php\nreturn ['DO 0'];\n");
     bts_remove_tree($root . '/_bonumark_stream/import-staging');
     file_put_contents($root . '/owner-notes.txt', "Owner file\n");
@@ -532,9 +535,10 @@ try {
     $lines = explode("\n", $failing['output']);
     bts_check($failing['code'] === 1 && in_array('FAIL: Package-managed file hash mismatch: README.md', $lines, true) && in_array('FAIL: Package-managed file is missing: LICENSE', $lines, true) && !in_array('Package-managed file integrity: PASS', $lines, true),
         'The deployment check fails with exit code 1 and names the changed and the missing package file');
-    bts_check(in_array('FAIL: Obsolete package-managed files remain from an older release: _bonumark_stream/migrations/9999_upgrade_finish_probe.php, admin/upgrade-finish-obsolete.php', $lines, true)
+    bts_check(in_array('FAIL: Obsolete package-managed files remain from an older release: docs/HISTORY.md', $lines, true)
+        && preg_grep('/^NOTE: Files in the release\'s folders that no release shipped, kept by upgrades as yours: _bonumark_stream\/migrations\/9999_upgrade_finish_probe\.php, admin\/upgrade-finish-own\.php\b.*\. Delete any you did not put there\.$/', $lines) !== []
         && !str_contains($failing['output'], 'owner-notes') && !str_contains($failing['output'], 'owner-theme') && !str_contains($failing['output'], 'microblog-stream') && !str_contains($failing['output'], 'uploads/'),
-        "The deployment check names the obsolete package files, in order, and no owner file, owner theme, or upload");
+        "The deployment check names the obsolete package files, in order, says which file is the owner's, and names no other owner file, owner theme, or upload");
     bts_check(in_array('FAIL: Required runtime directory is missing: _bonumark_stream/import-staging', $lines, true) && !in_array('Runtime directory presence: PASS', $lines, true), 'The deployment check names the missing runtime folder');
     bts_check(in_array('FAIL: Pending database migrations: 9999_upgrade_finish_probe. Run php scripts/run-migrations.php --check and complete the owner-run migration workflow.', $lines, true) && !in_array('Pending database migrations: PASS (0)', $lines, true),
         'The deployment check names the pending migration and the owner-run workflow');
@@ -543,7 +547,8 @@ try {
     bts_check(bms_finish_tree_snapshot($root) === $tree && $pdo->query('SELECT migration FROM `' . bms_table('migrations') . '` ORDER BY migration')->fetchAll(PDO::FETCH_COLUMN) === $ledger, 'The deployment check changes no file, folder or migration record');
     file_put_contents($root . '/README.md', $readme);
     file_put_contents($root . '/LICENSE', $license);
-    unlink($root . '/admin/upgrade-finish-obsolete.php');
+    unlink($root . '/docs/HISTORY.md');
+    unlink($root . '/admin/upgrade-finish-own.php');
     unlink($root . '/_bonumark_stream/migrations/9999_upgrade_finish_probe.php');
     mkdir($root . '/_bonumark_stream/import-staging', 0755);
     unlink($root . '/owner-notes.txt');
@@ -805,54 +810,67 @@ PHP);
     // A release that no longer has CHANGELOG.md or analytics.php.
     $smaller = bms_finish_package($same['root'], $work, '99.1.0', ['CHANGELOG.md', 'analytics.php']);
 
-    // The copy stops at docs/server, where the site has a file and the
-    // package a folder: after the root files, before scripts/. The files it
-    // replaced get their bytes back; the files after the stop are not written.
+    // The site has a file where the release has a folder: the upgrade is
+    // refused before it changes anything, and names it.
     $ownerReadme = (string)file_get_contents($recoveryRoot . '/README.md') . "\nOwner change\n";
     file_put_contents($recoveryRoot . '/README.md', $ownerReadme);
     bts_remove_tree($recoveryRoot . '/docs/server');
     file_put_contents($recoveryRoot . '/docs/server', "A file where the release has a folder\n");
+    $before = bms_finish_tree_snapshot($recoveryRoot);
+    $attempt = bms_finish_admin_upgrade($recovery, $recoveryOwner, $smaller['zip'], 'bonumark-stream-v99.1.0.zip');
+    bts_check($attempt['run']['status'] === 302 && preg_grep('/^Needs attention: This PHP process cannot safely replace package-managed application files\. First blocked path: docs\/server\./', bms_finish_notices($attempt['page']['body'])) !== [],
+        'Where the site has a file in place of one of the release\'s folders, Admin > Upgrade refuses the upgrade and names it');
+    $after = array_filter(bms_finish_tree_snapshot($recoveryRoot), static fn(string $relative): bool => preg_match('#^_bonumark_stream/tmp/#', $relative) !== 1, ARRAY_FILTER_USE_KEY);
+    bts_check(array_diff_assoc($after, $before) === [] && array_filter(array_diff_key($before, $after), static fn(string $relative): bool => preg_match('#^_bonumark_stream/tmp/#', $relative) !== 1, ARRAY_FILTER_USE_KEY) === [],
+        'Nothing on the site has changed, and no backup is left');
+    unlink($recoveryRoot . '/docs/server');
+    bms_finish_copy($same['root'] . '/docs/server', $recoveryRoot . '/docs/server', static fn(string $relative): bool => true);
+
+    // The attempt puts the package's files in place, removes CHANGELOG.md
+    // and analytics.php, which it no longer has, and stops at the last file:
+    // its copy of VERSION is taken away while the upgrade waits for requests
+    // that began on the old files. It removes the one file it added,
+    // SECURITY.md, which the site lacked, and puts back the two it removed
+    // and those it replaced, README.md with the owner's change among them.
+    unlink($recoveryRoot . '/SECURITY.md');
     foreach (array_keys(bms_finish_software_snapshot($recoveryRoot)) as $relative) {
         touch($recoveryRoot . '/' . $relative, 1700000000);
     }
     $before = bms_finish_software_snapshot($recoveryRoot, true);
-    $attempt = bms_finish_admin_upgrade($recovery, $recoveryOwner, $smaller['zip'], 'bonumark-stream-v99.1.0.zip');
+    $backupsBefore = bms_finish_backup_folders($recoveryRoot);
+    $upgradePage = bts_request($recovery, '/admin/upgrade.php', $recoveryOwner);
+    $precheck = bts_request($recovery, '/admin/upgrade.php', $recoveryOwner, ['csrf_token' => bts_token($upgradePage['body'])], ['files' => ['upgrade_zip' => ['bonumark-stream-v99.1.0.zip', 'application/zip', (string)file_get_contents($smaller['zip'])]]]);
+    $running = bts_send($recovery, '/admin/upgrade.php', $recoveryOwner, ['csrf_token' => bts_token($precheck['body']), 'confirm_upgrade' => '1']);
+    $taken = false;
+    for ($until = microtime(true) + 30; !$taken && microtime(true) < $until; usleep(1000)) {
+        if (str_contains((string)@file_get_contents($recoveryRoot . '/_bonumark_stream/data/upgrade-recovery.json'), '"placing"')) {
+            foreach (glob($recoveryRoot . '/.bms-upgrade-*-VERSION') ?: [] as $staged) {
+                $taken = unlink($staged);
+            }
+        }
+    }
+    $run = bts_answer($running);
+    $page = bts_request($recovery, '/admin/upgrade.php', $recoveryOwner);
+    clearstatcache();
     $after = bms_finish_software_snapshot($recoveryRoot, true);
     $restored = -1;
-    foreach (bms_finish_notices($attempt['page']['body']) as $notice) {
-        if (preg_match('/^Needs attention: Upgrade failed before database migration began\. Bonumark Stream restored only the software changed during this attempt: (\d+) previous file\(s\), 0 newly copied file\(s\) removed, and 0 obsolete file\(s\) restored\.$/', $notice, $match) === 1) {
+    foreach (bms_finish_notices($page['body']) as $notice) {
+        if (preg_match('/^Needs attention: Upgrade failed before database migration began\. Bonumark Stream restored only the software changed during this attempt: (\d+) previous file\(s\), 1 newly copied file\(s\) removed, and 2 obsolete file\(s\) restored\. The reason: Could not replace VERSION\.$/', $notice, $match) === 1) {
             $restored = (int)$match[1];
         }
     }
+    $attemptBackup = array_values(array_diff(bms_finish_backup_folders($recoveryRoot), $backupsBefore));
+    $kept = $recoveryRoot . '/_bonumark_stream/backups/upgrades/' . ($attemptBackup[0] ?? 'none') . '/_removed-software/';
     $bytes = static fn(array $snapshot): array => array_map(static fn(string $value): string => substr($value, 0, 64), $snapshot);
     $rewritten = array_keys(array_diff_assoc($after, $before));
-    $unreached = array_values(array_filter(array_keys($before), static fn(string $relative): bool => strcmp(explode('/', $relative)[0], 'docs') > 0));
-    bts_check($attempt['run']['status'] === 302 && $restored > 0, 'An upgrade that stops while it copies the package tells the owner it restored only the files this attempt changed: ' . $restored . ' previous file(s), none added, none removed');
-    bts_check($bytes($after) === $bytes($before) && trim((string)file_get_contents($recoveryRoot . '/VERSION')) === $recoveryInstalled && (string)file_get_contents($recoveryRoot . '/README.md') === $ownerReadme,
-        "Every software file has its bytes back, VERSION v{$recoveryInstalled} and the owner's README.md included");
-    bts_check(count($rewritten) === $restored && array_intersect($rewritten, $unreached) === [] && in_array('scripts/deploy-update.php', $unreached, true) && in_array('sw.js', $unreached, true),
-        'Only the ' . count($rewritten) . ' files the attempt replaced were written back; the ' . count($unreached) . ' files after the stop, scripts/ and sw.js among them, were not written at all');
-    unlink($recoveryRoot . '/docs/server');
-    bms_finish_copy($same['root'] . '/docs/server', $recoveryRoot . '/docs/server', static fn(string $relative): bool => true);
-
-    // The attempt copies the package, removes CHANGELOG.md and analytics.php,
-    // which it no longer has, and stops before the database migration phase:
-    // a folder holds the name of the recovery record it writes then. It
-    // removes the one file it added, SECURITY.md, which the site lacked, and
-    // puts back the two it removed.
-    unlink($recoveryRoot . '/SECURITY.md');
-    mkdir($recoveryRoot . '/_bonumark_stream/data/upgrade-recovery.json', 0755);
-    $before = bms_finish_software_snapshot($recoveryRoot);
-    $backupsBefore = bms_finish_backup_folders($recoveryRoot);
-    $attempt = bms_finish_admin_upgrade($recovery, $recoveryOwner, $smaller['zip'], 'bonumark-stream-v99.1.0.zip');
-    $attemptBackup = array_values(array_diff(bms_finish_backup_folders($recoveryRoot), $backupsBefore));
-    rmdir($recoveryRoot . '/_bonumark_stream/data/upgrade-recovery.json');
-    $kept = $recoveryRoot . '/_bonumark_stream/backups/upgrades/' . ($attemptBackup[0] ?? 'none') . '/_removed-software/';
-    bts_check($attempt['run']['status'] === 302 && preg_grep('/^Needs attention: Upgrade failed before database migration began\. Bonumark Stream restored only the software changed during this attempt: \d+ previous file\(s\), 1 newly copied file\(s\) removed, and 2 obsolete file\(s\) restored\.$/', bms_finish_notices($attempt['page']['body'])) !== [],
-        'An upgrade that stops after it removed the files the release no longer has tells the owner it removed the one file it added and restored the two it removed');
-    bts_check(bms_finish_software_snapshot($recoveryRoot) === $before && !file_exists($recoveryRoot . '/SECURITY.md') && is_file($recoveryRoot . '/CHANGELOG.md') && is_file($recoveryRoot . '/analytics.php'),
-        'The software is as it was: SECURITY.md is still absent, CHANGELOG.md and analytics.php are back byte for byte');
+    bts_check($taken && $run['status'] === 302 && $restored > 0, 'An upgrade that stops while it puts the package in place tells the owner why, and that it restored only the files this attempt changed: ' . $restored . ' previous file(s), the one it added, and the two it removed');
+    bts_check($bytes($after) === $bytes($before) && trim((string)file_get_contents($recoveryRoot . '/VERSION')) === $recoveryInstalled && (string)file_get_contents($recoveryRoot . '/README.md') === $ownerReadme && !file_exists($recoveryRoot . '/SECURITY.md') && is_file($recoveryRoot . '/CHANGELOG.md') && is_file($recoveryRoot . '/analytics.php'),
+        "Every software file has its bytes back, VERSION v{$recoveryInstalled} and the owner's README.md included, SECURITY.md is still absent, and CHANGELOG.md and analytics.php are back");
+    bts_check(count($rewritten) === $restored + 2 && !in_array('sw.js', $rewritten, true) && !in_array('scripts/deploy-update.php', $rewritten, true),
+        'Only the ' . $restored . ' files the attempt replaced and the two it removed were written; a file the package holds unchanged, such as scripts/deploy-update.php, was not written at all');
     bts_check(count($attemptBackup) === 1 && is_file($kept . 'CHANGELOG.md') && is_file($kept . 'analytics.php'), "The attempt's backup keeps the two removed files under _removed-software/");
+    bts_check(!file_exists($recoveryRoot . '/_bonumark_stream/data/upgrade-recovery.json') && glob($recoveryRoot . '/{,*/,_bonumark_stream/,_bonumark_stream/*/}.bms-upgrade-*', GLOB_BRACE) === [] && glob($recoveryRoot . '/_bonumark_stream/tmp/upgrades/[0-9]*') === [],
+        'No recovery is recorded, and neither a waiting copy nor the unpacked package is left');
     copy($same['root'] . '/SECURITY.md', $recoveryRoot . '/SECURITY.md');
 
     // The owner-run helper with a release that has an SQL migration, which
@@ -906,8 +924,8 @@ PHP);
     $probeSha = (string)hash_file('sha256', $probe['zip']);
     $marker = json_decode((string)@file_get_contents($recoveryRoot . '/_bonumark_stream/data/upgrade-recovery.json'), true);
     $history = $pdo->query('SELECT from_version, to_version, status, notes FROM `' . $recoveryPrefix . 'upgrade_history` ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC) ?: [];
-    bts_check(in_array('Needs attention: A previous upgrade stopped after the database migration phase began. Bonumark kept the newer software files so they remain compatible with the database. Upload and retry the same v99.1.1 package to resume safely.', bms_finish_notices($attempt['page']['body']), true),
-        'Admin > Upgrade tells the owner the database migration phase stopped, the newer software was kept, and to retry the same v99.1.1 package');
+    bts_check(in_array('Needs attention: A previous upgrade stopped after the database migration phase began. Bonumark kept the newer software files so they remain compatible with the database. Upload and retry the same v99.1.1 package to resume safely. If it stops there again, the reason is in the server\'s PHP error log. The usual one is that the database user in _bonumark_stream/config.php lacks a right: it needs CREATE, ALTER, INDEX and DROP on the site\'s database.', bms_finish_notices($attempt['page']['body']), true),
+        'Admin > Upgrade tells the owner the database migration phase stopped, the newer software was kept, to retry the same v99.1.1 package, and what usually stops one');
     bts_check(str_contains($attempt['page']['body'], '<h2>Database migration recovery must be resumed.</h2>') && str_contains($attempt['page']['body'], 'Recorded target: <strong>v99.1.1</strong>') && str_contains($attempt['page']['body'], 'Recorded package SHA-256: <code class="operations-technical-value">' . $probeSha . '</code>'),
         'Admin > Upgrade shows the recovery, its target version, and the SHA-256 of the package that started it');
     bts_check(trim((string)file_get_contents($recoveryRoot . '/VERSION')) === '99.1.1' && is_file($recoveryRoot . '/_bonumark_stream/migrations/9998_upgrade_finish_probe.php'), 'The new software stays in place');

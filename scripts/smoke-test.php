@@ -209,12 +209,6 @@ if ($rootVersion !== '' && !str_contains($serviceWorkerSource, "bonumark-stream-
 $upgradeSourceEarly = @file_get_contents($root . '/admin/upgrade.php') ?: '';
 $upgraderSource = @file_get_contents($root . '/_bonumark_stream/app/upgrader.php') ?: '';
 
-// An upgrade that stops before it changed any file says so. Only a failed
-// first copy (a full disk or an I/O error) leads there, which no test can
-// arrange, so that message stays pinned.
-if (!str_contains($upgraderSource, 'No rollback was necessary.')) {
-    bm_smoke_fail($failures, 'Shared pre-migration upgrade recovery is not limited to software actually changed by the attempt.');
-}
 if (!str_contains($upgradeSourceEarly, "require_once __DIR__ . '/../_bonumark_stream/app/upgrader.php';")
     || str_contains($upgradeSourceEarly, 'function bms_upgrade_safe_extract(')
     || !str_contains($upgraderSource, 'function bms_upgrade_safe_extract(')
@@ -2438,12 +2432,48 @@ foreach ($serverRules as $rulesRelative => $rulesCopy) {
         bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/' . $rulesCopy . ' must be a byte-identical copy of ' . $rulesRelative . '.');
     }
 }
-$rulesCopies = array_map('basename', glob($root . '/_bonumark_stream/app/server-rules/*') ?: []);
+$rulesCopies = array_map('basename', array_filter(glob($root . '/_bonumark_stream/app/server-rules/*') ?: [], 'is_file'));
 sort($rulesCopies);
 $namedCopies = array_values($serverRules);
 sort($namedCopies);
 if ($rulesCopies !== $namedCopies) {
     bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/ must hold only the copies bms_server_rules_files() names.');
+}
+// The main .htaccess of each earlier release tells an owner's own lines from
+// the rules, so each copy is one a release shipped, by its SHA-256, and this
+// release's is not among them.
+$earlierRootRules = [
+    '0.5.0' => 'e5efd8402756d464195a5c554fa7331e08082cd49efd5ec17d9d2922a8fa3ee1',
+    '0.5.30' => '4bee5e25872b9f991e0ac99f07b7063ac27f650d4243becb569d50c6e621cd47',
+    '0.7.2' => 'ed6dddb01096699e09af5adb76fc8495c5697f66fe6b635f2ef9dab69d5fd57c',
+    '0.8.0' => 'bd0fde8860ea4680964de207975b7da825a5ae92657868bdea77eee612a98a4e',
+    '0.8.6' => 'ca6a8b3e2d2061ab8833bd308fdd6ac26c07bb256f15a393406505d79a09fe82',
+];
+if (array_map(static fn(string $copy): string => hash('sha256', $copy), bms_server_rules_earlier_root_copies()) !== $earlierRootRules) {
+    bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/earlier/ must hold the main .htaccess of each earlier release, byte for byte, and nothing else.');
+}
+// A file this release ships is not on the list of those it dropped, which an
+// upgrade removes, and each file on that list is where upgrades may remove one.
+require_once $root . '/_bonumark_stream/app/release-files.php';
+$retiredFiles = bms_release_retired_files();
+$wronglyRetired = array_values(array_filter($retiredFiles, static fn(string $relative): bool => isset($packagedFiles[$relative]) || !bms_release_software_path($relative)));
+if ($wronglyRetired !== [] || $retiredFiles !== array_values(array_unique($retiredFiles))) {
+    bm_smoke_fail($failures, 'bms_release_retired_files() names a file a release package holds, or one no upgrade may remove: ' . implode(', ', $wronglyRetired));
+}
+// Until the next build makes it again, the manifest is the last build's: a
+// file it lists and a package no longer holds was dropped since, and where
+// the main .htaccess has changed since, that build's is an earlier copy.
+$lastBuild = bms_release_manifest_files($root . '/_bonumark_stream/RELEASE-MANIFEST.json');
+if (isset($lastBuild['.htaccess']) && !in_array($lastBuild['.htaccess'], [...array_values($earlierRootRules), (string)hash_file('sha256', $root . '/.htaccess')], true)) {
+    bm_smoke_fail($failures, 'The main .htaccess changed since the last build, so that build\'s copy goes into _bonumark_stream/app/server-rules/earlier/.');
+}
+$dropped = array_values(array_filter(array_keys($lastBuild), static fn(string $relative): bool => !isset($packagedFiles[$relative]) && bms_release_software_path($relative) && !in_array($relative, $retiredFiles, true)));
+if ($dropped !== []) {
+    bm_smoke_fail($failures, 'bms_release_retired_files() must name each file the last build shipped and a release package no longer holds, so upgrades remove it: ' . implode(', ', $dropped));
+}
+$notUpgraded = array_values(array_filter(array_map('strval', array_keys($packagedFiles)), static fn(string $relative): bool => bms_package_managed_software_path($relative) && $relative !== 'media/.htaccess' && !bms_release_software_path($relative)));
+if ($notUpgraded !== []) {
+    bm_smoke_fail($failures, 'bms_release_software_path() leaves out files a release package holds, so upgrades would not install them: ' . implode(', ', $notUpgraded));
 }
 
 // A root file the upgrader of an earlier version does not install, such as

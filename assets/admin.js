@@ -595,6 +595,44 @@
     });
   }
 
+  // A form with data-submit-once is sent once: its buttons are off from then
+  // on. They go off after the browser has read the form, so the button that
+  // was pressed is still sent with it. A page the browser brings back from
+  // its history, such as after Back, can be sent again.
+  function attachSubmitOnce() {
+    document.addEventListener('submit', function (event) {
+      const form = event.target;
+      if (event.defaultPrevented || !form || typeof form.hasAttribute !== 'function' || !form.hasAttribute('data-submit-once')) {
+        return;
+      }
+      if (form.hasAttribute('data-submitted')) {
+        event.preventDefault();
+        return;
+      }
+      form.setAttribute('data-submitted', '');
+      window.setTimeout(function () {
+        form.querySelectorAll('button').forEach(function (button) {
+          if (!button.disabled) {
+            button.disabled = true;
+            button.setAttribute('data-submit-once-off', '');
+          }
+        });
+      }, 0);
+    });
+    window.addEventListener('pageshow', function (event) {
+      if (!event.persisted) {
+        return;
+      }
+      document.querySelectorAll('form[data-submitted]').forEach(function (form) {
+        form.removeAttribute('data-submitted');
+        form.querySelectorAll('button[data-submit-once-off]').forEach(function (button) {
+          button.disabled = false;
+          button.removeAttribute('data-submit-once-off');
+        });
+      });
+    });
+  }
+
   // A control with data-auto-submit sends its form when its value changes.
   // The Content Security Policy blocks inline onchange handlers.
   function attachAutoSubmit() {
@@ -667,6 +705,7 @@
   attachAdminNavigation();
   attachBulkDeleteConfirmation();
   attachConfirmations();
+  attachSubmitOnce();
   attachAutoSubmit();
 
   document.addEventListener('DOMContentLoaded', function () {

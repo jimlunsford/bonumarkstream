@@ -9,6 +9,8 @@
  * are all defined before anything else runs, as when they were all in
  * this file.
  */
+// First, so that a page waits while an upgrade puts its files in place.
+require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/auth-users.php';
 require_once __DIR__ . '/auth-remember.php';
 require_once __DIR__ . '/auth-login-throttle.php';
@@ -722,9 +724,47 @@ function bms_require_login(): void
         bms_redirect(bms_login_url_for_request());
     }
     bms_enforce_admin_route_capability();
+    bms_finish_upgrade_for_owner();
     bms_install_missing_server_rules_for_owner();
     bms_finish_migration_steps_for_owner();
     bms_record_site_https_for_owner();
+}
+
+/**
+ * Whether an upgrade is complete but for the step the new release's code
+ * runs last: its result waits in the session of the browser that ran it, or
+ * in _bonumark_stream/data/upgrade-finish.json (upgrader.php).
+ */
+function bms_upgrade_finish_is_waiting(): bool
+{
+    $path = bms_root_path('data/upgrade-finish.json');
+    // A damaged record says nothing, and waits for nothing.
+    $recorded = is_file($path) && is_string(json_decode((string)@file_get_contents($path), true)['to'] ?? null);
+    if (!empty($_SESSION['completed_upgrade'])) {
+        if ($recorded || empty($_SESSION['completed_upgrade']['recorded'])) {
+            return true;
+        }
+        // It ran since, from another browser or a terminal.
+        unset($_SESSION['completed_upgrade']);
+    }
+    // Nor does one this browser has finished, and could not remove.
+    return $recorded && ($_SESSION['finished_upgrade'] ?? '') !== (string)@md5_file($path);
+}
+
+/**
+ * When the owner opens an Admin page and an upgrade waits for its last step,
+ * as after a connection that broke off or Run Upgrade pressed twice, go to
+ * Admin → Upgrade, which runs it and says that the upgrade is complete. Only
+ * a page the owner opens goes there, not a request a script on one makes.
+ */
+function bms_finish_upgrade_for_owner(): void
+{
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET' || !empty($_GET['post_upgrade'])
+        || !in_array($_SERVER['HTTP_SEC_FETCH_MODE'] ?? 'navigate', ['navigate', ''], true)
+        || !bms_upgrade_finish_is_waiting() || !bms_current_user_can('view_system')) {
+        return;
+    }
+    bms_redirect(bms_admin_url('upgrade.php?post_upgrade=1'));
 }
 
 /**
@@ -739,7 +779,7 @@ function bms_require_login(): void
 function bms_install_missing_server_rules_for_owner(): void
 {
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-    $finishingUpgrade = !empty($_GET['post_upgrade']) && !empty($_SESSION['completed_upgrade']);
+    $finishingUpgrade = !empty($_GET['post_upgrade']) && bms_upgrade_finish_is_waiting();
     if ($method !== 'GET' || $finishingUpgrade || !bms_current_user_can('view_system') || bms_server_rules_missing() === []) {
         return;
     }

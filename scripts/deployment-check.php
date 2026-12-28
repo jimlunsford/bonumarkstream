@@ -3,7 +3,8 @@
  * Read-only installed-site deployment check.
  *
  * This CLI-only helper validates version markers, package-managed file hashes,
- * obsolete package leftovers, required runtime-directory presence, database
+ * obsolete package leftovers, the owner's own files among them, which it
+ * names and leaves, required runtime-directory presence, database
  * compatibility, pending migrations, and migration recovery state.
  * Run directly, it does not change files, database records, permissions, or
  * settings.
@@ -39,6 +40,7 @@ if (realpath((string)(get_included_files()[0] ?? '')) !== realpath(__FILE__)) {
 require_once $root . '/_bonumark_stream/app/database.php';
 
 $failures = [];
+$notes = [];
 $rootVersion = trim((string)@file_get_contents($root . '/VERSION'));
 $privateVersion = trim((string)@file_get_contents($root . '/_bonumark_stream/VERSION'));
 
@@ -94,6 +96,10 @@ if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         }
         $actual = hash_file('sha256', $path);
         if (!is_string($actual) || !hash_equals($expected, strtolower($actual))) {
+            if ($relative === '.htaccess' && bms_deployment_root_rules_status($root) === 'own_lines') {
+                $notes[] = "The main .htaccess holds this release's rules, with lines of your own above or below them, which upgrades keep.";
+                continue;
+            }
             $failures[] = 'Package-managed file hash mismatch: ' . $relative . bms_deployment_folder_rules_repair($root, $relative, $repair);
         }
     }
@@ -102,7 +108,17 @@ if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         echo "Package-managed file integrity: PASS\n";
     }
 
+    // A file no release shipped is the owner's: upgrades keep it, and this
+    // check names it.
     $obsoleteFiles = bms_deployment_obsolete_package_files($root, $manifestFileSet);
+    $ownFiles = array_values(array_filter($obsoleteFiles, static fn(string $relative): bool => bms_deployment_own_file($root, $relative)));
+    $obsoleteFiles = array_values(array_diff($obsoleteFiles, $ownFiles));
+    if ($ownFiles !== []) {
+        $notes[] = "Files in the release's folders that no release shipped, kept by upgrades as yours: "
+            . implode(', ', array_slice($ownFiles, 0, 25))
+            . (count($ownFiles) > 25 ? ' (+' . (count($ownFiles) - 25) . ' more)' : '')
+            . '. Delete any you did not put there.';
+    }
     if ($obsoleteFiles !== []) {
         $failures[] = 'Obsolete package-managed files remain from an older release: '
             . implode(', ', array_slice($obsoleteFiles, 0, 25))
@@ -136,7 +152,10 @@ if (bms_has_database_config()) {
         }
 
         $recoveryState = bms_upgrade_recovery_state();
-        if ($recoveryState !== []) {
+        if (($recoveryState['phase'] ?? '') === 'software_copy') {
+            $failures[] = 'An upgrade to v' . ((string)($recoveryState['to_version'] ?? '') ?: 'unknown')
+                . ' stopped before all of its files were in place. Run the same package again, in Admin > Upgrade or with scripts/deploy-update.php: it goes on from there.';
+        } elseif ($recoveryState !== []) {
             $failures[] = 'Database migration recovery is still required for v'
                 . (string)($recoveryState['to_version'] ?? 'unknown')
                 . '. Use scripts/run-migrations.php with the same installed target release.';
@@ -163,6 +182,9 @@ if (bms_has_database_config()) {
     $failures[] = 'Database configuration is incomplete.';
 }
 
+foreach ($notes as $note) {
+    echo "NOTE: {$note}\n";
+}
 if ($failures !== []) {
     foreach ($failures as $failure) {
         fwrite(STDERR, "FAIL: {$failure}\n");
@@ -174,6 +196,32 @@ if ($failures !== []) {
 echo "Deployment check passed.\n";
 echo "Next: open Admin > System Check for PHP runtime writability, private HTTP protection, web-based upgrade capability, and theme ZIP installation capability.\n";
 exit(0);
+
+/**
+ * Whether a file the release does not hold is the owner's: one in the
+ * software's folders that no release shipped. A retired bundled theme's files
+ * are not. The code of an earlier
+ * version, which this check runs with where PHP cannot start a process, may
+ * not have release-files.php loaded.
+ */
+function bms_deployment_own_file(string $root, string $relative): bool
+{
+    if (!function_exists('bms_release_retired_files')) {
+        require_once $root . '/_bonumark_stream/app/release-files.php';
+    }
+    $theme = preg_match('#^(?:_bonumark_stream|assets)/themes/([^/]+)/#', $relative, $match) === 1 ? $match[1] : '';
+    return bms_release_software_path($relative) && str_contains($relative, '/') && !in_array($relative, bms_release_retired_files(), true)
+        && (!in_array($theme, ['microblog-stream', 'profile-editorial', 'profile-split'], true) || !bms_deployment_retired_bundled_theme($root, $theme));
+}
+
+/** What the main .htaccess holds (bms_server_rules_root_status()), or '' where this process's code can't tell. */
+function bms_deployment_root_rules_status(string $root): string
+{
+    if (!function_exists('bms_server_rules_files')) {
+        require_once $root . '/_bonumark_stream/app/server-rules.php';
+    }
+    return function_exists('bms_server_rules_root_status') ? bms_server_rules_root_status((string)@file_get_contents($root . '/.htaccess')) : '';
+}
 
 /**
  * What to do about a folder rules file that is not this release's copy: an
