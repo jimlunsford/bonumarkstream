@@ -699,7 +699,7 @@ function bms_activitypub_take_new_followed_note_places(string $actorUri, string 
 
 /**
  * Whether $activity is a Create that would cache a new note from an
- * account the owner follows: a Note by that account that the site does
+ * account the owner follows: a Note, a poll or an article by that account that the site does
  * not have, from an account that accepted the owner's follow and is not
  * blocked, and not a remote reply. The account is found as the site keeps
  * it, by any spelling of its id that the database takes for it, and the
@@ -708,9 +708,8 @@ function bms_activitypub_take_new_followed_note_places(string $actorUri, string 
  */
 function bms_activitypub_activity_adds_followed_note(array $activity): bool
 {
-    $note = $activity['object'] ?? null;
-    if (trim((string)($activity['type'] ?? '')) !== 'Create' || !is_array($note) || array_is_list($note)
-        || strcasecmp(bms_activitypub_text_field($note, 'type'), 'Note') !== 0) {
+    $note = bms_activitypub_object_as_note($activity['object'] ?? null);
+    if (trim((string)($activity['type'] ?? '')) !== 'Create' || $note === null) {
         return false;
     }
     try {
@@ -928,7 +927,7 @@ function bms_activitypub_receipt_kept_activity(array $activity): array
         $kept['object'] = $address(bms_activitypub_target_object_id($activity['object'] ?? null));
         return $kept;
     }
-    $note = $activity['object'] ?? null;
+    $note = bms_activitypub_object_as_note($activity['object'] ?? null) ?? $activity['object'] ?? null;
     if (is_array($note) && !array_is_list($note)) {
         // The check compares the id as it came, so an id is kept as it
         // came, unless it is too long to be any reply's.

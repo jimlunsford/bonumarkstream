@@ -350,6 +350,50 @@ function bms_activitypub_remote_note_content(array $note, bool $allowEmpty = fal
     return $content;
 }
 
+/**
+ * The object of a Create or an Update as the Note the site keeps, or null
+ * when it is something it doesn't. A poll is its text, its options, and a
+ * link to it. An article is its title, its summary, and a link to it. Its
+ * summary is a content warning instead when the article is marked sensitive.
+ */
+function bms_activitypub_object_as_note(mixed $object): ?array
+{
+    if (!is_array($object) || array_is_list($object)) {
+        return null;
+    }
+    $type = strtolower(bms_activitypub_text_field($object, 'type'));
+    if ($type === 'note') {
+        return $object;
+    }
+    if (!in_array($type, ['question', 'article'], true)) {
+        return null;
+    }
+    $escape = static fn(string $text): string => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    // A name is text, not HTML.
+    $name = static fn(mixed $named): string => is_array($named) ? $escape(bms_text_substr(bms_activitypub_text_field($named, 'name'), 0, 500)) : '';
+    $title = $name($object);
+    $url = bms_activitypub_remote_link_url(bms_activitypub_text_field($object, 'url')) ?: bms_activitypub_remote_link_url(bms_activitypub_text_field($object, 'id'));
+    $link = static fn(string $words): string => $url !== '' ? '<p><a href="' . $escape($url) . '">' . $words . '</a></p>' : '';
+    if ($type === 'question') {
+        $options = '';
+        foreach (['oneOf', 'anyOf'] as $field) {
+            foreach (is_array($object[$field] ?? null) ? array_slice($object[$field], 0, 20) : [] as $option) {
+                $options .= $name($option) !== '' ? '<li>' . $name($option) . '</li>' : '';
+            }
+        }
+        $text = bms_activitypub_text_field($object, 'content');
+        $object['content'] = ($text !== '' ? $text : '<p>' . $title . '</p>') . ($options !== '' ? '<ul>' . $options . '</ul>' : '') . $link('Open the poll');
+    } else {
+        $sensitive = !empty($object['sensitive']);
+        $object['content'] = ($title !== '' ? '<p><strong>' . $title . '</strong></p>' : '')
+            . ($sensitive ? '' : '<div>' . bms_activitypub_text_field($object, 'summary') . '</div>') . $link('Read the article');
+        if (!$sensitive) {
+            unset($object['summary']);
+        }
+    }
+    $object['type'] = 'Note';
+    return $object;
+}
 
 /**
  * Whom a remote note was sent to: 'public', 'followers' of its author,
@@ -434,8 +478,8 @@ function bms_activitypub_kept_reply_details(?array $note): array
 function bms_activitypub_process_reply_create(array $activity, array $remoteActor, int $receiptId): string
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
-    $note = $activity['object'] ?? null;
-    if (!is_array($note) || array_is_list($note) || strcasecmp(bms_activitypub_text_field($note, 'type'), 'Note') !== 0) {
+    $note = bms_activitypub_object_as_note($activity['object'] ?? null);
+    if ($note === null) {
         throw new BmsActivityPubSecurityException('Create must contain a remote Note.', 400);
     }
     if (!hash_equals($actorUri, bms_activitypub_note_actor($note))) {
@@ -457,7 +501,8 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
     }
     $local = $target['local'];
     $retired = !empty($local['deleted_at']);
-    $content = bms_activitypub_remote_note_content($note);
+    // A reply can be only a picture.
+    $content = bms_activitypub_remote_note_content($note, bms_activitypub_remote_media_items($note['attachment'] ?? []) !== []);
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
     $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_remote_replies') . ' (remote_actor_id, actor_uri, remote_object_uri, create_activity_uri, last_activity_uri, created_receipt_id, last_receipt_id, target_post_id, target_publication_generation, target_object_uri, parent_reply_id, in_reply_to_uri, content_html, content_text, content_hash, moderation_state, lifecycle_state, remote_published_at, remote_updated_at, deleted_at, moderated_at, moderator_user_id, created_at, updated_at) VALUES (:remote_actor_id, :actor_uri, :remote_object_uri, :create_activity_uri, :last_activity_uri, :created_receipt_id, :last_receipt_id, :target_post_id, :target_generation, :target_object_uri, :parent_reply_id, :in_reply_to_uri, :content_html, :content_text, :content_hash, :moderation_state, :lifecycle_state, :remote_published_at, :remote_updated_at, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
     $stmt->execute([
@@ -477,8 +522,8 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
 function bms_activitypub_process_reply_update(array $activity, int $receiptId): string
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
-    $note = $activity['object'] ?? null;
-    if (!is_array($note) || array_is_list($note) || strcasecmp(bms_activitypub_text_field($note, 'type'), 'Note') !== 0) {
+    $note = bms_activitypub_object_as_note($activity['object'] ?? null);
+    if ($note === null) {
         throw new BmsActivityPubSecurityException('Update must contain a remote Note.', 400);
     }
     if (!hash_equals($actorUri, bms_activitypub_note_actor($note))) {
@@ -498,7 +543,7 @@ function bms_activitypub_process_reply_update(array $activity, int $receiptId): 
     if (isset($note['inReplyTo']) && !hash_equals((string)$reply['in_reply_to_uri'], bms_activitypub_identifier_uri(bms_activitypub_target_object_id($note['inReplyTo']), false))) {
         throw new BmsActivityPubSecurityException('A remote reply cannot change its parent or publication generation.', 400);
     }
-    $content = bms_activitypub_remote_note_content($note);
+    $content = bms_activitypub_remote_note_content($note, bms_activitypub_remote_media_items($note['attachment'] ?? []) !== []);
     $hash = hash('sha256', (string)$content['html']);
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, content_html = :content_html, content_text = :content_text, content_hash = :content_hash, remote_updated_at = :remote_updated_at, updated_at = UTC_TIMESTAMP() WHERE id = :id');

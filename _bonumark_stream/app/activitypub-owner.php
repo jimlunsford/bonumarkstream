@@ -657,7 +657,8 @@ function bms_activitypub_remote_media_items(mixed $value): array
 
 function bms_activitypub_remote_note_data(array $note, string $actorUri): array
 {
-    if (strcasecmp(trim((string)($note['type'] ?? '')), 'Note') !== 0) {
+    $note = bms_activitypub_object_as_note($note);
+    if ($note === null) {
         throw new BmsActivityPubSecurityException('Only remote Notes are eligible for the owner inbox.', 400);
     }
     $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
