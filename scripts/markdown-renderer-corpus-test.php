@@ -57,7 +57,9 @@
  * Work 88B: links in square brackets, as in [[note](address)]. The "[" before
  * a link shows on the public page, as in the editor's panes: the corpus case
  * link-in-brackets, and 12,000 generated texts that the page and
- * mdRenderMarkdown() must read alike.
+ * mdRenderMarkdown() must read alike. Among them are addresses right after a
+ * letter outside A to Z, which are links (the corpus case
+ * address-after-letters).
  *
  * Work 65A: what readers see in a post.
  *
@@ -378,8 +380,14 @@ $work87 = [
 ];
 
 // Work 88B: the corpus cases this Work changes, as Work 65A's above. A square
-// bracket before a link, which was left out, shows as typed.
+// bracket before a link, which was left out, shows as typed, and an address
+// right after a letter outside A to Z is a link.
 $work88b = [
+    'address-after-letters' => [
+        "\u{4EAC}https://example.com/tokyo" => "\u{4EAC}<a href=\"https://example.com/tokyo\">https://example.com/tokyo</a>",
+        "\u{00E9}https://example.com/cafe" => "\u{00E9}<a href=\"https://example.com/cafe\">https://example.com/cafe</a>",
+        "\u{0442}https://example.com/site" => "\u{0442}<a href=\"https://example.com/site\">https://example.com/site</a>",
+    ],
     'link-in-brackets' => [
         'A <a href="https://example.com/note">note</a>]' => 'A [<a href="https://example.com/note">note</a>]',
         '[sic]<a href="https://example.com/source">' => '[sic][<a href="https://example.com/source">',
@@ -1691,7 +1699,7 @@ renderer_check($markMisses === [] && $marked > 5000, 'The editor reads bold and 
 // refused, which the panes show as written, are left out.
 mt_srand(8802);
 $linkPieces = ['[', '[', '[', ']', ']', ']', '(', ')', '!', ' ', ' ', '[a](/x)', '[b c](https://example.com/b "t")', '[*d*](/d)', '[`e`](/e)', '[![f](/f.png)](/g)', '![h](/h.png)', '[1]', '[ ]', '[x]', '[i](', '](/j)', '](', '`[`', '`k]`', '*', '_', '[]', '[](/l)',
-    'word', "caf\u{00E9}", "\u{0434}\u{043E}\u{043C}", "\u{6771}\u{4EAC}", "\u{0928}\u{093E}", "\u{03B1}\u{03B2}", "\u{05D0}\u{05D1}", '.', ',', "\n"];
+    'word', "caf\u{00E9}", "e\u{0301}", "\u{0434}\u{043E}\u{043C}", "\u{6771}\u{4EAC}", "\u{0928}\u{093E}", "\u{03B1}\u{03B2}", "\u{05D0}\u{05D1}", "\u{FF11}", '7', '.', ',', "\n", 'https://example.com/z', 'http://example.com/w_w', 'HTTPS://EXAMPLE.COM/U'];
 $linkInputs = ['[[note](/x)]', '[sic][[source](/x)]', '[[a](/a) [b](/b)]', '[see [a](/a) now]', '[[![a](/a.png)](/b)]', '[[[a](/a)]]', '[ [a](/a)', '[a [b] c](/d)', '[a [b](/c', '`[`[a](/a)', '- [ ] [a](/a)', '- [x][a](/a)', '[[](/a)', '![[a](/a)]'];
 while (count($linkInputs) < 12000) {
     $value = '';
@@ -1710,11 +1718,13 @@ renderer_check(isset($linkRenders['html']), 'Node.js runs mdRenderMarkdown() fro
 $linkMisses = [];
 $linkLost = [];
 $inBrackets = 0;
+$afterLetters = 0;
 $counted = 0;
 foreach ($linkRenders['html'] ?? [] as $index => $editorHtml) {
     $pageHtml = bms_markdown_to_html($linkInputs[$index], false);
     $shown = renderer_shown_marks($pageHtml);
     $inBrackets += preg_match('/\[<a /', $pageHtml);
+    $afterLetters += preg_match('/[^\x00-\x7F]<a href="https?:[^"]*">https?:/i', $pageHtml);
     $told = json_encode([$linkInputs[$index], $pageHtml, preg_replace('/ data-md="[^"]*"/', '', $editorHtml)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $pointsAt = static fn(string $html): array => array_map(static fn(array $element): array => [$element[0], $element[1], $element[3]], renderer_elements($html));
     if (renderer_shown_marks($editorHtml) !== $shown || $pointsAt($editorHtml) !== $pointsAt($pageHtml)) {
@@ -1723,12 +1733,12 @@ foreach ($linkRenders['html'] ?? [] as $index => $editorHtml) {
     // Each "[" shows, or begins a link or an image. An address or an alt text that holds one hides it: those texts are passed over.
     if (preg_match('/\]\([^)]*\[|!\[[^\]]*\[/', $linkInputs[$index]) !== 1) {
         $counted++;
-        if (substr_count($linkInputs[$index], '[') !== substr_count(strip_tags($pageHtml), '[') + preg_match_all('/<(?:a|img) /', $pageHtml)) {
+        if (substr_count($linkInputs[$index], '[') !== substr_count(strip_tags($pageHtml), '[') + preg_match_all('/<a href="([^"]*)"[^>]*>(?!\1<\/a>)|<img /', $pageHtml)) {
             $linkLost[] = $told;
         }
     }
 }
-renderer_check($linkMisses === [] && $inBrackets > 400, 'The editor reads links and the brackets around them as the public page does, for ' . (count($linkInputs) - count($linkMisses)) . ' of ' . count($linkInputs) . ' texts, ' . $inBrackets . ' of them with a link in brackets' . ($linkMisses === [] ? '' : '; first: ' . implode('; ', array_slice($linkMisses, 0, 5))));
+renderer_check($linkMisses === [] && $inBrackets > 400 && $afterLetters > 400, 'The editor reads links and the brackets around them as the public page does, for ' . (count($linkInputs) - count($linkMisses)) . ' of ' . count($linkInputs) . ' texts, ' . $inBrackets . ' of them with a link in brackets and ' . $afterLetters . ' with an address right after a letter outside A to Z' . ($linkMisses === [] ? '' : '; first: ' . implode('; ', array_slice($linkMisses, 0, 5))));
 renderer_check($linkLost === [] && $counted > 5000, 'The public page leaves out no "[" of ' . $counted . ' of them (' . count($linkLost) . ($linkLost === [] ? '' : '; first: ' . implode('; ', array_slice($linkLost, 0, 5))) . ')');
 
 // Work 65D, item 5: the editor shows the images the public page shows. The

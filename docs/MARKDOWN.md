@@ -148,6 +148,7 @@ echo 'Hello';
 
 - Text that starts with `http://` or `https://`, in any letter case, becomes a link to itself. Other text, such as `www.example.com` or an email address, stays text: link an email address with `[label](mailto:name@example.com)`.
 - The address runs to the next space, quotation mark (`"`), or angle bracket (`<` or `>`): `<https://example.com/>` links `https://example.com/`, and the brackets show as typed. A `.`, `,`, `;`, `:`, `!`, `?`, `)`, or `]` at its end is left out of it, unless that `)` or `]` closes one opened inside the address: `(see https://example.com/a_(b))` links `https://example.com/a_(b)`.
+- An address right after a letter from A to Z, a digit from 0 to 9, or `_` stays text, as in `seehttps://example.com`. After a letter of another script or one with an accent it is a link: `東京https://example.com` links `https://example.com`.
 - An address inside code is not linked.
 
 ### Images

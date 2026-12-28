@@ -232,7 +232,9 @@
   // a new line.
   const MD_ANGLE = '<[^<>\\r\\n]*>';
   // A bare address (bms_autolink_plain_urls()): http:// or https://, up to
-  // a space, a quotation mark, an angle bracket, or an inline element.
+  // a space, a quotation mark, an angle bracket, or an inline element, and
+  // not right after A to Z, 0 to 9, or an underscore, which is all that \b
+  // reads as a word here.
   const MD_BARE_ADDRESS = '\\bhttps?:\\/\\/[^ \\t\\n\\x0B\\f\\r<>"\\uE000-\\uF8FF]+';
   // An image's address otherwise, as the server reads it: up to the first
   // ")", spaces included, and as short as a title or the ")" after it

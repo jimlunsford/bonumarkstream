@@ -726,6 +726,13 @@ $claims = [
         ref_is('(see https://example.com/a_(b))', '<p>(see <a href="https://example.com/a_(b)">https://example.com/a_(b)</a>)</p>'),
         ref_is('[see https://example.com/a]', '<p>[see <a href="https://example.com/a">https://example.com/a</a>]</p>'),
     ],
+    'An address right after a letter from A to Z, a digit from 0 to 9, or `_` stays text, as in `seehttps://example.com`.' => [
+        ref_is('seehttps://example.com 1https://example.com _https://example.com', '<p>seehttps://example.com 1https://example.com _https://example.com</p>'),
+    ],
+    'After a letter of another script or one with an accent it is a link: `東京https://example.com` links `https://example.com`.' => [
+        ref_is('東京https://example.com', '<p>東京<a href="https://example.com">https://example.com</a></p>'),
+        ref_is('caféhttps://example.com', '<p>café<a href="https://example.com">https://example.com</a></p>'),
+    ],
     'An address inside code is not linked.' => [
         ref_is('`https://example.com/`', '<p><code>https://example.com/</code></p>'),
     ],

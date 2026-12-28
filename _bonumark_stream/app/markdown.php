@@ -671,7 +671,10 @@ function bms_autolink_plain_urls(string $html, ?array &$placeholders = null, str
         // placeholder marker is excluded from the URL so a placeholder key can
         // never become part of an href. The address ends before a quotation
         // mark or an angle bracket, which reach here escaped, as &lt; and &gt;.
-        $parts[$index] = preg_replace_callback('~\bhttps?://(?:[^\s<&"\x{1A}]++|&(?!lt;|gt;))++~iu', static function (array $m) use (&$placeholders, $nonce): string {
+        // It starts anywhere but right after a letter from A to Z, a digit from
+        // 0 to 9, or an underscore, as in the editor (MD_BARE_ADDRESS in
+        // assets/editor.js): Japanese puts no space before it.
+        $parts[$index] = preg_replace_callback('~(?<![A-Za-z0-9_])https?://(?:[^\s<&"\x{1A}]++|&(?!lt;|gt;))++~iu', static function (array $m) use (&$placeholders, $nonce): string {
             // The address as written, escaped once again for the page below.
             $urlText = htmlspecialchars_decode((string)$m[0], ENT_NOQUOTES);
             $trailing = '';
