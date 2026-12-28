@@ -139,7 +139,7 @@ echo 'Hello';
 ```
 
 - A link is the label in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The title becomes the link's tooltip.
-- The label can hold emphasis, code, and an image, but not `]`.
+- The label can hold emphasis, code, and an image, but no square brackets: `[a [b] c](/x)` stays text. Brackets around a link show as typed: `[[note](/x)]` shows the link "note" in square brackets.
 - The address cannot hold a space: write it as `%20`, or put the address in angle brackets. It can hold parentheses in pairs, nested up to 32 deep: `[Foo](https://example.com/Foo_(bar))` links `https://example.com/Foo_(bar)`. Where a `(` is left open, the address ends at the first `)`: write a parenthesis without its pair as `%28` or `%29`.
 - An address in angle brackets, as in `[Draft](<https://example.com/my draft.html>)`, can hold spaces and parentheses, in pairs or not, but not `<` or `>`. It is on one line: a link or an image whose address in angle brackets runs on to the next line, or holds a line break, stays text. The brackets are not part of the address, and neither are spaces at its start and end. Each space inside it is written as `%20`, and each tab as `%09`: that link points at `https://example.com/my%20draft.html`.
 - A link to a file on the site whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string. The player takes the place of the label and the title. A file is on the site when its address is relative, such as `/media/talk.mp3`, or a full address on the site's own host and port, such as `https://example.com/media/talk.mp3` for a site at `https://example.com`. Whether the address says `http://` or `https://` makes no difference: a site at an `https://` address plays its files stored with an `http://` one from their `https://` address. A link to an audio or video file anywhere else stays a link, with its label and title, because pages play audio and video only from their own site.
@@ -148,6 +148,7 @@ echo 'Hello';
 
 - Text that starts with `http://` or `https://`, in any letter case, becomes a link to itself. Other text, such as `www.example.com` or an email address, stays text: link an email address with `[label](mailto:name@example.com)`.
 - The address runs to the next space, quotation mark (`"`), or angle bracket (`<` or `>`): `<https://example.com/>` links `https://example.com/`, and the brackets show as typed. A `.`, `,`, `;`, `:`, `!`, `?`, `)`, or `]` at its end is left out of it, unless that `)` or `]` closes one opened inside the address: `(see https://example.com/a_(b))` links `https://example.com/a_(b)`.
+- An address right after a letter from A to Z, a digit from 0 to 9, or `_` stays text, as in `seehttps://example.com`. After a letter of another script or one with an accent it is a link: `東京https://example.com` links `https://example.com`.
 - An address inside code is not linked.
 
 ### Images

@@ -50,7 +50,7 @@ require_once dirname(__DIR__) . '/markdown.php';
  * a video, a sound file, and an embedded player become a link to their
  * address, a picture without alt text is named "Image", and the square
  * brackets of a link's text or a picture's alt text, which would end it,
- * and those around a link, become parentheses. A picture a page loads late is
+ * become parentheses. Those around a link stay. A picture a page loads late is
  * read from its data-src. A verse block, and preformatted text that holds
  * links, pictures, or players and is no code, keep them, as lines of text.
  *
@@ -89,7 +89,7 @@ final class BMS_HtmlMarkdown
         "\u{FDD4}" => '*', "\u{FDD5}" => '*', "\u{FDD6}" => '_', "\u{FDD7}" => '_',
     ];
 
-    /** The square brackets of a WordPress post's text, held the same way until what stands between them is known (brackets()). */
+    /** The square brackets of the text, held the same way until what stands between them is known (brackets()). */
     private const HELD_BRACKETS = ["\u{FDD8}" => '[', "\u{FDD9}" => ']'];
 
     /** Marks nest no deeper than this in a body written as text (linksAndImages()). */
@@ -257,15 +257,18 @@ final class BMS_HtmlMarkdown
      * entities, as the Generic JSON importer does next, gives the Markdown
      * back as written. A link Markdown cannot hold is left as it was, and an
      * image the public page cannot show is taken out. Bold, italics and code
-     * are written as Markdown too, the marks of bold and italics by settled(),
-     * which the text as shown goes through last.
+     * are written as Markdown too, the marks of bold and italics, and the square
+     * brackets of the text, by settled(), which the text as shown goes through
+     * last. $break is the key each line break waits under (lineBreaks()).
      */
-    public static function linksAndImages(string $html): string
+    public static function linksAndImages(string $html, string $break = ''): string
     {
         if (preg_match('#<(?:a|img|b|strong|i|em|code)[\s/>]#i', $html) !== 1) {
             return $html;
         }
-        $html = self::inlineMarks(self::withoutHeld($html));
+        $html = self::inlineMarks(self::withoutHeld($html), $break);
+        // The brackets of the text, as brackets() reads them.
+        $html = preg_replace_callback('#<(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>|[\[\]]#', static fn(array $match): string => strtr($match[0], strlen($match[0]) === 1 ? array_flip(self::HELD_BRACKETS) : []), $html) ?? $html;
         // Each image waits under a key that text cannot spell, so a link's
         // text can be read with and without the images in it.
         $key = 'bmsimage' . bin2hex(random_bytes(8));
@@ -278,7 +281,7 @@ final class BMS_HtmlMarkdown
         // A link's text holds no other link, so a tag left open is left at
         // the next one and isn't looked past from each.
         $html = preg_replace_callback('#<a\b((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>((?:[^<]++|<(?!/?a[\s/>]))*+)</a\s*>#is', static function (array $match) use ($images): string {
-            $text = self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $text = strtr(self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')), ["\u{FDD8}" => '(', "\u{FDD9}" => ']']);
             $plain = strtr($text, array_fill_keys(array_keys($images), ''));
             $markdown = self::markdownLink(self::settled(strtr($text, $images)), $plain, self::attributeIn($match[1], 'href'), self::attributeIn($match[1], 'title'));
             return $markdown === null ? (string)$match[0] : self::asHtmlText($markdown);
@@ -291,7 +294,7 @@ final class BMS_HtmlMarkdown
      * around text the renderer can mark so replaced by their marks. The tags
      * that stay are taken out with the others.
      */
-    private static function inlineMarks(string $html): string
+    private static function inlineMarks(string $html, string $break): string
     {
         if (preg_match_all('#<(/?)(strong|b|em|i|code)(?=[\s/>])(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#i', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
             return $html;
@@ -323,13 +326,23 @@ final class BMS_HtmlMarkdown
         }
         usort($pairs, static fn(array $a, array $b): int => $a[1] <=> $b[1]);
         $edits = [];
-        // Where each open pair ends, with whether it is bold or code.
+        // Where each open pair ends, with whether it is bold or code, and its mark.
         $around = [];
-        $previousEnd = -1;
+        // The pair that ended last, the outermost where several end together:
+        // where the tags right after it end, and its mark. A pair that starts
+        // among them has its mark right beside that one.
+        $previousTags = -1;
         $previousMark = '*';
+        // The spaces that were put outside a mark already, by where they stand.
+        $moved = [];
         foreach ($pairs as [$kind, $start, $inner, $close, $end]) {
+            $ended = null;
             while ($around !== [] && $around[count($around) - 1][0] <= $start) {
-                array_pop($around);
+                $ended = array_pop($around);
+            }
+            if ($ended !== null) {
+                $previousMark = $ended[2];
+                $previousTags = $ended[0] + (preg_match('#\G(?:</?(?!(?:a|img|br)[\s/>])[a-z][^<>"\']*+>)++#i', $html, $tagsAfter, 0, $ended[0]) === 1 ? strlen($tagsAfter[0]) : 0);
             }
             $kinds = array_column($around, 1);
             // Bold in bold, and italics in italics, have their marks already.
@@ -341,18 +354,33 @@ final class BMS_HtmlMarkdown
                 continue;
             }
             $plain = html_entity_decode((string)preg_replace('#<(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#', '', $content), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $mark = self::mark($kind, $plain, in_array('bold', $kinds, true), $previousEnd !== $start ? '' : ($previousMark[0] === '_' ? '_' : '*'));
+            // A line break is no word.
+            $plain = $break === '' ? $plain : str_replace($break, '', $plain);
+            // Italics in bold text are written with underscores, which bold
+            // text between two underscores can't hold.
+            $beside = $start <= $previousTags && !($kind === 'bold' && preg_match('#<(?:em|i)[\s/>]#i', $content) === 1);
+            $mark = self::mark($kind, $plain, in_array('bold', $kinds, true), !$beside ? '' : ($previousMark[0] === '_' ? '_' : '*'));
             if ($mark === '') {
                 continue;
             }
-            $before = strlen($content) - strlen(ltrim($content));
-            $after = strlen($content) - strlen(rtrim($content));
             [$opening, $closing] = self::HELD[$mark] ?? [$mark, $mark];
-            $edits[] = [$start, $inner - $start + $before, substr($content, 0, $before) . $opening];
-            $edits[] = [$close - $after, $end - $close + $after, $closing . substr($content, strlen($content) - $after)];
-            $around[] = [$end, $kind];
-            $previousEnd = $end;
-            $previousMark = $mark;
+            // The spaces and line breaks at either end go outside every mark
+            // there, those in the elements it begins or ends with too.
+            $outside = ['', ''];
+            foreach (self::spacesAtEnds($html, $inner, $close, $break) as $side => $spaces) {
+                foreach ($spaces as [$at, $length]) {
+                    if (!isset($moved[$at])) {
+                        $moved[$at] = true;
+                        $edits[] = [$at, $length, ''];
+                        $outside[$side] .= substr($html, $at, $length);
+                    }
+                }
+            }
+            $edits[] = [$start, $inner - $start, $outside[0] . $opening];
+            $edits[] = [$close, $end - $close, $closing . $outside[1]];
+            $around[] = [$end, $kind, $mark];
+            // What comes next stands right after this mark's start.
+            $previousTags = -1;
         }
         usort($edits, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
         $result = '';
@@ -365,6 +393,52 @@ final class BMS_HtmlMarkdown
             $at = $from + $length;
         }
         return $result . substr($html, $at);
+    }
+
+    /**
+     * The spaces, new lines and line breaks ($break) at the start and at the
+     * end of the HTML from $from to $to, those behind the tags it begins with, an empty element's
+     * too, and before the end tags it ends with, each as where it stands and its length.
+     *
+     * @return array{0:list<array{0:int,1:int}>,1:list<array{0:int,1:int}>}
+     */
+    private static function spacesAtEnds(string $html, int $from, int $to, string $break): array
+    {
+        $first = [];
+        $at = $from;
+        while ($at < $to) {
+            $length = min(strspn($html, " \t\n\r\0\x0B", $at), $to - $at);
+            if ($length === 0 && $break !== '' && substr_compare($html, $break, $at, strlen($break)) === 0) {
+                $length = strlen($break);
+            }
+            if ($length > 0) {
+                $first[] = [$at, $length];
+            } elseif (preg_match('#\G</?(?!(?:a|img|br)[\s/>])[a-z](?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#i', $html, $tag, 0, $at) === 1) {
+                $length = strlen($tag[0]);
+            } else {
+                break;
+            }
+            $at += $length;
+        }
+        $last = [];
+        // From the end, by how far from it (docs/COMPATIBILITY.md, PHP's JIT).
+        for ($fromEnd = 0; $to - $fromEnd > $at;) {
+            $end = $to - $fromEnd;
+            $tail = substr($html, max($at, $end - 1024), min(1024, $end - $at));
+            $length = strlen($tail) - strlen(rtrim($tail));
+            if ($length === 0 && $break !== '' && str_ends_with($tail, $break)) {
+                $length = strlen($break);
+            }
+            if ($length > 0) {
+                $last[] = [$end - $length, $length];
+            } elseif ($html[$end - 1] === '>' && preg_match('#</(?!a\s*>)[a-z][a-z0-9]*\s*>\z#i', substr($html, max($at, $end - 32), min(32, $end - $at)), $tag) === 1) {
+                $length = strlen($tag[0]);
+            } else {
+                break;
+            }
+            $fromEnd += $length;
+        }
+        return [$first, array_reverse($last)];
     }
 
     /** $html without the characters that stand for marks (HELD). */
@@ -423,35 +497,34 @@ final class BMS_HtmlMarkdown
     }
 
     /**
-     * $text with the square brackets held in it written: those around a link
-     * as parentheses, since the renderer would read the first as the start
-     * of the link's text, and the others as they are.
+     * $text with the square brackets held in it written, as the source has
+     * them. "![" with a link or an image before the next "]" of the text, as in
+     * "![see [a link](address)]", would read as a picture at that address, so
+     * there a space goes after the "!". What stands between two backticks is
+     * code, and stays.
      */
     private static function brackets(string $text): string
     {
-        if (!str_contains($text, "\u{FDD8}")) {
+        if (!str_contains($text, "!\u{FDD8}")) {
             return strtr($text, self::HELD_BRACKETS);
         }
-        // The opening ones without an end yet. A link that begins makes them
-        // all parentheses: the first $linked of them are already.
+        $parts = preg_split('/(`[^`]*+`|[\x{FDD8}\x{FDD9}]|\]\()/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$text];
+        // Those right after a "!" that no "]" has followed yet.
         $open = [];
-        $linked = 0;
-        $parts = preg_split('/(`[^`]*+`|[\x{FDD8}\x{FDD9}]|(?<!!)\[(?=(?:[^\]]|!\[[^\]]*+\]\([^)]*+\))*+\]\())/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$text];
         foreach ($parts as $index => $part) {
             if ($part === "\u{FDD8}") {
-                $open[] = $index;
-                $parts[$index] = '[';
-            } elseif ($part === '[') {
-                for ($count = count($open); $linked < $count; $linked++) {
-                    $parts[$open[$linked]] = '(';
+                if (str_ends_with($parts[$index - 1], '!')) {
+                    $open[] = $index;
                 }
             } elseif ($part === "\u{FDD9}") {
-                $at = array_pop($open);
-                $linked = min($linked, count($open));
-                $parts[$index] = $at !== null && $parts[$at] === '(' ? ')' : ']';
+                $open = [];
+            } elseif ($part === '](') {
+                foreach ($open as $at) {
+                    $parts[$at] = ' [';
+                }
+                $open = [];
             }
         }
-        // Those between two backticks of the text, which the page shows as code.
         return strtr(implode('', $parts), self::HELD_BRACKETS);
     }
 
@@ -1248,8 +1321,12 @@ final class BMS_HtmlMarkdown
         foreach ($this->opened($children) as $child) {
             if (is_string($child)) {
                 $child = html_entity_decode($child, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                if ($this->wordpress) {
-                    $child = $this->inLink ? strtr($child, '[]', '()') : strtr($child, array_flip(self::HELD_BRACKETS));
+                if ($this->inLink) {
+                    // A link's text holds none on the page. Elsewhere than in
+                    // a WordPress post, one with a "]" is no link.
+                    $child = $this->wordpress ? strtr($child, '[]', '()') : strtr($child, '[', '(');
+                } elseif ($this->marks) {
+                    $child = strtr($child, array_flip(self::HELD_BRACKETS));
                 }
                 if (!$preformatted && !$this->newLines) {
                     $text .= preg_replace('/[ \t\n\r\f]+/', ' ', $child) ?? $child;
@@ -1498,10 +1575,10 @@ final class BMS_HtmlMarkdown
         return self::attributeIn($this->nodes[$id][self::ATTRIBUTES], $name);
     }
 
-    /** The value of attribute $name in a tag's $attributes, decoded, or ''. */
+    /** The value of attribute $name in a tag's $attributes, decoded, or ''. One without quotes ends at a space, as a browser reads it. */
     private static function attributeIn(string $attributes, string $name): string
     {
-        preg_match_all('#([^\s"\'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'<>`=]+)))?#', $attributes, $matches, PREG_SET_ORDER);
+        preg_match_all('#([^\s"\'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'<>][^\s<>]*+)))?#', $attributes, $matches, PREG_SET_ORDER);
         foreach ($matches as $match) {
             if (strtolower($match[1]) === $name) {
                 return html_entity_decode(($match[2] ?? '') . ($match[3] ?? '') . ($match[4] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');

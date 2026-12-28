@@ -229,6 +229,18 @@ function corpus_cases(): array
         ['inline-autolinks', "Visit https://example.com/path?x=1&y=2. Or (https://example.com/a(b)) and https://example.com/trailing, then [mail me](mailto:someone@example.com) and [anchor](#section-2). End of links.", [
             ['p', 'End of links.', ' Edited.', 'End of links.', 'End of links. Edited.'],
         ]],
+        // Work 88B: an address right after a letter outside A to Z is a link.
+        ['address-after-letters', "\u{6771}\u{4EAC}https://example.com/tokyo and caf\u{00E9}https://example.com/cafe, \u{0441}\u{043C}.\u{0441}\u{0430}\u{0439}\u{0442}https://example.com/site, but seehttps://example.com/see, 2https://example.com/two and _https://example.com/three stay text. End of addresses after letters.", [
+            ['p', 'End of addresses after letters.', ' Edited.', 'End of addresses after letters.', 'End of addresses after letters. Edited.'],
+            ['p', ', but ', 'still ', ', but see', ', but still see'],
+        ]],
+        // Work 88B: a square bracket before a link is text, on the page as in
+        // the panes. One with brackets in its label stays text.
+        ['link-in-brackets', "A [[note](https://example.com/note)] and [sic][[source](https://example.com/source)], [[one](/one) and [two](/two)], [see [three](/three) for more], [[![Map](/media/map.png)](/four)], [ alone [five](/five), `[`[six](/six) and [a [b] c](/seven).\n\n- [ ] [task](/task)\n- [x][done](/done)\n\n| [[cell](/cell)] | b |\n| --- | --- |\n| c | [d [e](/e)] |\n\nEnd of brackets.", [
+            ['p', 'End of brackets.', ' Edited.', 'End of brackets.', 'End of brackets. Edited.'],
+            ['a', 'sour', 'x', '[source](', '[sourxce]('],
+            ['p', ' for more]', '.', 'for more]', 'for more].'],
+        ]],
         // Underscores in an address are not emphasis: an edited label keeps
         // the address and title exactly as written.
         ['inline-underscore-urls', "Read the [setup guide](https://example.com/setup_guide_v2 \"Setup_title\") or https://example.com/a_b_c/ today. End of underscores.", [

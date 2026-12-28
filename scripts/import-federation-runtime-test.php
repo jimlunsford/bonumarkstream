@@ -432,11 +432,23 @@ try {
         $page = bts_request($site, '/admin/import-markdown.php', $owner);
         $mark = impfed_mark();
         bts_request($site, '/admin/import-markdown.php', $owner, ['csrf_token' => bts_token($page['body']), 'force_import' => '1', 'federate' => '1']);
+        $said = static fn(): string => (string)preg_replace('/\s+/', ' ', strip_tags(bts_request($site, '/admin/import-markdown.php', $owner)['body']));
+        $first = $said();
         $since = impfed_since($mark);
         $payload = json_decode((string)($since['events'][0]['payload_json'] ?? ''), true);
         $inboxes = array_map(static fn(array $row): string => (string)$row['inbox_url'], $since['deliveries']);
         sort($inboxes);
         bts_check(count($since['events']) === 1 && (string)($payload['type'] ?? '') === 'Update' && $inboxes === $accepted, 'With the opt-in, refreshing it records one Update for each accepted inbox');
+        bts_check(str_contains($first, ' 1 Stream Post(s) were queued for your fediverse followers.'), 'The result says that one Stream Post was queued');
+
+        // Refreshed without the opt-in, and then again with it: nothing changes the second time, so nothing is queued, and the result says so (Work 88B).
+        $write('Refreshed once more without the opt-in.');
+        $form = ['csrf_token' => bts_token($page['body']), 'force_import' => '1'];
+        bts_request($site, '/admin/import-markdown.php', $owner, $form);
+        bts_check(str_contains($said(), ' Nothing was sent to your fediverse followers.'), 'Without the opt-in, the result says that nothing was sent');
+        $mark = impfed_mark();
+        bts_request($site, '/admin/import-markdown.php', $owner, $form + ['federate' => '1']);
+        bts_check(str_contains($said(), ' No Stream Post was queued for your fediverse followers.') && impfed_since($mark)['deliveries'] === [], 'With the opt-in and nothing changed, nothing is queued and the result says so');
     });
 
     $events = impfed_events();

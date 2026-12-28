@@ -1892,6 +1892,22 @@ bts_section('Dates and place numbers (Work 86D)', static function () use ($sourc
     $ids = array_map(static fn(string $matter): int => (int)(json_decode($matter, true)['location_place_id'] ?? 0), array_intersect_key(importers_rows($site, 'content_front_matter'), ['far' => 1, 'near' => 1]));
     $next = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/portability.php'; bts_out(bms_portability_reserve_place_id());");
     bts_check($ids['near'] === 12 && $ids['far'] > 0 && $ids['far'] < 1000 && $ids['far'] !== 12 && $next > 12 && $next < 1000, 'A place number of 19 digits becomes one of this site\'s, another stays, and the next place added gets a new one (' . bts_show($ids + ['next' => $next]) . ')');
+
+    // So with a check-in's file uploaded by itself, and one in Markdown Folders (Work 88B): the next place added here takes no number of theirs, and one
+    // that is another place here gets another.
+    $numbers = static fn(array $slugs): array => array_map(static fn(string $matter): int => (int)(json_decode($matter, true)['location_place_id'] ?? 0), array_intersect_key(importers_rows($site, 'content_front_matter'), array_flip($slugs)));
+    $add = static fn(): int => (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out(bms_place_save(['name' => 'Mill', 'category' => 'other', 'locality' => 'Paoli', 'latitude' => '38.5', 'longitude' => '-86.4'])['id']);");
+    importers_import($site, $owner, 'alone.md', 'text/markdown', $place('alone', '3000'));
+    $own = $add();
+    importers_import($site, $owner, 'taken.md', 'text/markdown', $place('taken', (string)$own));
+    $seen = $numbers(['alone', 'taken']);
+    bts_check($seen['alone'] === 3000 && $own > 3000 && $seen['taken'] > $own, 'An uploaded file\'s place number is kept apart from this site\'s (' . bts_show($seen + ['own' => $own]) . ')');
+    bts_run($site, "file_put_contents(__DIR__ . '/_bonumark_stream/content/published/folder.md', \$arguments[0]);", [$place('folder', '5000')]);
+    foreach ([[], ['force_import' => '1']] as $more) {
+        bts_request($site, '/admin/import-markdown.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/import-markdown.php', $owner)['body'])] + $more);
+    }
+    $next = $add();
+    bts_check($numbers(['folder'])['folder'] === 5000 && $next > 5000, 'And one in Markdown Folders (' . bts_show($numbers(['folder']) + ['next' => $next]) . ')');
     $old = importers_text(importers_preview($site, $owner, 'old.zip', 'application/zip', importers_export_zip(['content/published/a.md' => $place('a', '')], '0.8.3', false)));
     bts_check(str_contains($old, 'It holds no tags of posts that were imported into that site. To bring them along, upgrade that site first, then export it again.'), 'The preview of an export made by an earlier version says that it holds no tags of imported posts');
     bts_site_stop($site);
@@ -1980,9 +1996,20 @@ bts_section('WordPress text, pictures and players through one converter (Work 86
     $copy = (string)(importers_bodies($site, ['copy'])['copy'] ?? '');
     bts_check(preg_match('#^\[!\[One\]\(/media/[^)\s]+\.png "Dusk"\)\]\(https://images\.example/full\.jpg\)\n\n```\na\n\n\n\nb\n```$#', $copy) === 1, 'Import media into Media copies a linked picture with its title, and leaves a code block\'s blank lines: ' . bts_show($copy));
 
+    // An address without quotes ends at a space, as a browser reads it (Work 88B).
+    $bare = "<p><a href=$u/?p=12&q=a=b title=Old>Old</a> and <img src=$u/i.png?w=9 alt=Dusk> end</p>";
+    importers_import($site, $owner, 'bare.xml', 'text/xml', importers_wordpress_items([[32, 'post', 'Bare', $bare, 'bare', 'publish', '']]));
+    importers_import($site, $owner, 'bare.json', 'application/json', (string)json_encode([['title' => 'Bare blocks', 'slug' => 'bare-blocks', 'body' => $bare], ['title' => 'Bare inline', 'slug' => 'bare-inline', 'body' => strip_tags($bare, '<a><img>')]]));
+    bts_check_same(importers_bodies($site, ['bare', 'bare-blocks', 'bare-inline']), array_fill_keys(['bare', 'bare-blocks', 'bare-inline'], "[Old]($u/?p=12&q=a=b \"Old\") and ![Dusk]($u/i.png?w=9) end"), 'An address without quotes keeps what follows its first "="');
+
     // A JSON body keeps bold, italics and code, with or without blocks.
     importers_import($site, $owner, 'marks.json', 'application/json', (string)json_encode([['title' => 'Blocks', 'slug' => 'json-blocks', 'body' => '<p><b>One</b> <i>two</i> <code>a_b_c</code></p>'], ['title' => 'Inline', 'slug' => 'json-inline', 'body' => 'un<b>believ</b>able, <b><i>both</i></b>, <i><b>both</b></i>, <code>Vec&lt;T&gt;</code><br>next <strong>2*3</strong>']]));
     bts_check_same(importers_bodies($site, ['json-blocks', 'json-inline']), ['json-blocks' => '**One** *two* `a_b_c`', 'json-inline' => "un**believ**able, **_both_**, ***both***, `Vec<T>`  \nnext 2*3"], 'A JSON body keeps bold, italics and code');
+
+    // Bold in italics right before more italics, or after a space (Work 88B): the page shows them as it does those of a WordPress post.
+    $beside = ['<em><strong>Note</strong></em><em>: read this</em> and more', '<i><b> Note</b></i> then text', 'x <i><b>Note </b></i>then', '<span><em>one</em></span><span><em>two</em></span>', '<strong><em>Note</em></strong><b>: read</b>', '<b>x</b><i><b>y</b></i>', '<strong><em>Note:</em></strong><strong> read <em>this</em> now</strong> please', '<i>one</i><b>a <i>b</i> c</b>', 'Hi <b> <br> </b>end', '<i><b><br>one<br></b></i>two', '<i><i><br></i> Note</i> then'];
+    importers_import($site, $owner, 'beside.json', 'application/json', (string)json_encode(array_map(static fn(string $body, int $n): array => ['title' => 'Beside ' . $n, 'slug' => 'beside-' . $n, 'body' => $body], $beside, array_keys($beside))));
+    bts_check_same(array_values(importers_bodies($site, array_map(static fn(int $n): string => 'beside-' . $n, array_keys($beside)))), ['***Note***_: read this_ and more', '***Note*** then text', 'x ***Note*** then', '*one*_two_', '**_Note_**__: read__', '**x**_**y**_', '**_Note:_** **read _this_ now** please', '*one***a _b_ c**', "Hi  \nend", "***one***  \ntwo", '*Note* then'], 'Marks side by side, and spaces inside two of them, read right in a JSON body without blocks');
 
     // Italics inside a word stay italics (Work 87): an underscore there is text, so asterisks mark them, in bold text too.
     $words = 'un<em>believ</em>able, <b>un<i>believ</i>able</b>, <i>a</i><i>b</i>c, <b>d</b><i>e</i>f, x<b>g <i>h</i>i</b>y, <b>go <a href="/a_b">l<i>in</i>k</a></b>, <b>in <i>all</i></b> max_input_vars';
@@ -2037,6 +2064,22 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET slug = 'gallery-ids-61', content_body = '[gallery ids=\"61\"]' WHERE content_body LIKE '%Boats at dawn%'");
     importers_import($site, $owner, 'captioned.xml', 'text/xml', $captioned, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote']);
     bts_check_same(count(importers_rows($site)), count($rows) + 4, 'A gallery an earlier version kept as a shortcode isn\'t added again');
+
+    // A published post without an address of its own, whose title the owner changed and whose text an earlier version read without its bold and code (Work 88B).
+    $record = static fn(string $title, string $body, string $date = '2024-05-06T07:08:09Z'): array => ['title' => $title, 'body' => $body, 'date' => $date, 'status' => 'published'];
+    $again = static function (array $records) use ($site, &$owner): int {
+        $before = count(importers_rows($site));
+        importers_import($site, $owner, 'again.json', 'application/json', (string)json_encode($records), ['target_status' => 'original', 'duplicate_policy' => 'skip']);
+        return count(importers_rows($site)) - $before;
+    };
+    $first = $record('Harbor walk', 'We <b>walked</b> to the <code>old_pier</code> and back before the rain.');
+    bts_check_same($again([$first]), 1, 'A JSON item without an address comes in');
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET title = 'My own title', content_body = 'We walked to the old_pier and back before the rain.' WHERE slug = 'harbor-walk'");
+    bts_check_same([$again([$first]), $again([$first])], [0, 0], 'Imported again, it isn\'t added, with another title here and its text read another way');
+    // Another one made the same second, with other words or beside it in the file, comes in.
+    bts_check_same($again([$record('Harbor walk', 'Buy milk, bread and a new umbrella.')]), 1, 'One with other words that has its second and address comes in');
+    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . "posts` WHERE slug = 'harbor-walk-2'");
+    bts_check_same($again([$first, $record('Harbor walk', 'We <b>walked</b> to the old pier and saw the rain.')]), 2, 'Where the file has two of that second and address, neither is taken for the post that is here');
     bts_site_stop($site);
 });
 
@@ -2256,6 +2299,18 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     bts_check(str_contains($exact, 'The Harbor Cafe') && str_contains($city, 'Paoli'), 'Its page shows the place, or the city, as the file says');
     bts_check(!str_contains($city, 'The Harbor Cafe') && !str_contains($city, 'Riverside'), 'A place the file hides is not on its page');
 
+    // A mode the site doesn't know shows the least, the city alone, uploaded or from Markdown Folders. No mode is the place's name and city, as before (Work 88B).
+    foreach (['hidden' => 'hidden', 'none' => ''] as $name => $mode) {
+        importers_import($site, $owner, "check-in-{$name}.md", 'text/markdown', $file('check-in-' . $name, $mode), ['target_status' => 'published']);
+        bts_run($site, "file_put_contents(__DIR__ . '/_bonumark_stream/content/published/folder-{$name}.md', \$arguments['text']);", ['text' => $file('folder-' . $name, $mode)]);
+    }
+    bts_request($site, '/admin/import-markdown.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/import-markdown.php', $owner)['body'])]);
+    foreach (['check-in-', 'folder-'] as $from) {
+        $hidden = bts_request($site, '/stream/' . $from . 'hidden/', $visitor)['body'];
+        bts_check(str_contains($hidden, 'Coffee.') && str_contains($hidden, 'Paoli') && !str_contains($hidden, 'The Harbor Cafe') && !str_contains($hidden, 'Riverside'), $from . 'hidden: a word the site doesn\'t know as the display mode shows the city alone');
+        bts_check(str_contains(bts_request($site, '/stream/' . $from . 'none/', $visitor)['body'], 'The Harbor Cafe'), $from . 'none: a place without a display mode shows its name');
+    }
+
     // The media choice leaves code as it is, and counts nothing in it.
     $u = 'https://images.example';
     $code = "Look:\n\n```\n![a]({$u}/block.jpg)\n\n\n\n[b]({$u}/b)\n```\n\nIn `![c]({$u}/span.jpg)` and\n\n> ```\n> ![d]({$u}/quoted.jpg)\n> ```\n\n![e]({$u}/shown.jpg) [`f`]({$u}/f)";
@@ -2274,11 +2329,17 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     importers_import($site, $owner, 'code.zip', 'application/zip', importers_export_zip(['markdown/posts/published/kept-code.md' => $export, 'media/2026/01/x.jpg' => (string)file_get_contents(bts_site($site)['root'] . '/_bonumark_stream/import-download-double.png'), 'media-manifest.json' => $manifest]), ['media_policy' => 'skip']);
     bts_check_same(importers_bodies($site, ['kept-code'])['kept-code'] ?? '', "```\n![x](/media/2026/01/x.jpg)\n\n\n\nend\n```\n\n shown", 'A Bonumark export without its media keeps its code');
 
-    // Square brackets around a link of a WordPress post become parentheses.
-    $html = '<p>So it is [<a href="' . $u . '/s">source</a>], [see <b><a href="' . $u . '/t">that [one]</a></b> too], [note] and [<code>a[0]</code>] and [<img src="' . $u . '/p.jpg" alt="P">].</p><ul><li>[<a href="' . $u . '/l">1</a>]</li></ul>';
+    // Square brackets around a link stay as the source has them (Work 88B), from WordPress and JSON, with blocks and without. A "!" before
+    // them would make a picture of the link, so a space goes after it.
+    $html = '<p>So it is [<a href="' . $u . '/s">source</a>], [see <b><a href="' . $u . '/t">that [one]</a></b> too], [note] and [<code>a[0]</code>] and [<img src="' . $u . '/p.jpg" alt="P">].</p><ul><li>[<a href="' . $u . '/l">1</a>]</li><li>[ ] <a href="' . $u . '/m">task</a></li></ul><p>As he said [sic][<a href="' . $u . '/s">source</a>], wow![see <a href="' . $u . '/t">this</a>], `![` and ![a] <a href="' . $u . '/v">b</a>.</p>';
     importers_import($site, $owner, 'brackets.xml', 'text/xml', importers_wordpress_items([[40, 'post', 'Brackets', $html, 'brackets', 'publish', '']]));
-    bts_check_same(importers_bodies($site, ['brackets'])['brackets'] ?? '', "So it is ([source]({$u}/s)), (see **[that (one)]({$u}/t)** too), [note] and [`a[0]`] and [![P]({$u}/p.jpg)].\n\n- ([1]({$u}/l))", 'Brackets around a link are parentheses, and others stay');
-    bts_check(str_contains(bts_request($site, '/stream/brackets/', $visitor)['body'], 'So it is (<a href="' . $u . '/s">source</a>), (see <strong><a href="' . $u . '/t">that (one)</a></strong> too), [note]'), 'The post shows them around the link');
+    bts_check_same(importers_bodies($site, ['brackets'])['brackets'] ?? '', $kept = "So it is [[source]({$u}/s)], [see **[that (one)]({$u}/t)** too], [note] and [`a[0]`] and [![P]({$u}/p.jpg)].\n\n- [[1]({$u}/l)]\n- [ ] [task]({$u}/m)\n\nAs he said [sic][[source]({$u}/s)], wow! [see [this]({$u}/t)], `![` and ![a] [b]({$u}/v).", 'Brackets around a link stay, and a space keeps a "!" from making a picture of it');
+    $shows = '[<a href="' . $u . '/s">source</a>], [see <strong><a href="' . $u . '/t">that (one)</a></strong> too], [note]';
+    $page = (string)bts_request($site, '/stream/brackets/', $visitor)['body'];
+    bts_check(str_contains($page, 'So it is ' . $shows) && str_contains($page, 'As he said [sic][<a href="' . $u . '/s">source</a>], wow! [see <a href="' . $u . '/t">this</a>], <code>![</code> and ![a] <a href="' . $u . '/v">b</a>.'), 'The post shows them around the link');
+    $inline = 'As he said [sic][<a href="' . $u . '/s">source</a>], wow![see <a href="' . $u . '/t">this</a>], and ![Mine](' . $u . '/m.png) and <a href="' . $u . '/v">b [c</a>.';
+    importers_import($site, $owner, 'brackets.json', 'application/json', (string)json_encode([['title' => 'Blocks', 'slug' => 'json-brackets', 'body' => str_replace('that [one]', 'that (one)', $html)], ['title' => 'Inline', 'slug' => 'json-inline-brackets', 'body' => $inline]]));
+    bts_check_same(importers_bodies($site, ['json-brackets', 'json-inline-brackets']), ['json-brackets' => $kept, 'json-inline-brackets' => "As he said [sic][[source]({$u}/s)], wow! [see [this]({$u}/t)], and ![Mine]({$u}/m.png) and [b (c]({$u}/v)."], 'They stay in a JSON body too, and a picture written as Markdown is one still');
 
     // Those between two backticks of its text stay as they are, whatever they stand around.
     $ticks = '<p>Use `$list[0]` in PHP.</p><p>It`s [one] and it`s [two].</p><p>A `[<a href="' . $u . '/s">b</a>]` c.</p>';
@@ -2304,19 +2365,60 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     importers_confirm($site, $owner, $preview, ['media_policy' => 'import']);
     bts_check(count(importers_statuses($site)) === $posts, 'Confirmed again from a page left open, no post is made twice');
 
-    // A post that failed and can be tried again keeps the archive, until it is written.
+    // So it does when posts failed for a reason that could pass, and when posts before the chosen start were not imported (Work 88B). The list stays, and
+    // a page left open is told that the import is finished.
     $preview = importers_preview($site, $owner, 'x.zip', 'application/zip', $archive(600));
     bts_pdo()->exec("ALTER TABLE `{$prefix}posts` ADD COLUMN not_given INT NOT NULL");
     $text = $said(importers_confirm($site, $owner, $preview, ['media_policy' => 'import']));
-    bts_check(str_contains($text, '2 item(s) could not be imported') && count($staged()) === 2, 'While posts that failed can be tried again, the archive is kept');
     bts_pdo()->exec("ALTER TABLE `{$prefix}posts` DROP COLUMN not_given");
-    importers_confirm($site, $owner, $preview, ['media_policy' => 'import']);
-    bts_check($staged() === [] && str_contains(importers_bodies($site, ['twitter-x-1050118621198921600'])['twitter-x-1050118621198921600'] ?? '', '](/media/'), 'Once they are written, with their photos, it goes');
+    bts_check(str_contains($text, '2 item(s) could not be imported') && $staged() === [], 'The archive goes when posts failed (' . bts_show($staged()) . ')');
+    $text = $said(importers_confirm($site, $owner, $preview, ['media_policy' => 'import']));
+    bts_check(str_contains($text, 'This import is finished, and its file is no longer on the server.') && importers_bodies($site, ['twitter-x-1050118621198921600']) === [] && str_contains($text, 'not imported (2)'), 'Confirmed again from a page left open, it says so, writes nothing, and the list is there still');
+    $preview = importers_preview($site, $owner, 'x.zip', 'application/zip', $archive(700));
+    $text = $said(importers_confirm($site, $owner, $preview, ['media_policy' => 'import', 'range_start' => '2']));
+    bts_check(str_contains($text, '1 item(s) before the chosen start item were not imported.') && $staged() === [], 'And when posts before the chosen start were not imported');
+
+    // An import that isn't over keeps it, and Continue Import copies the photos.
+    $preview = importers_preview($site, $owner, 'x.zip', 'application/zip', $archive(800));
+    importers_confirm($site, $owner, $preview, ['media_policy' => 'import', 'batch_size' => '1']);
+    bts_request($site, '/admin/import.php', $owner);
+    bts_check(count($staged()) === 2, 'After a batch, with posts still to come, it is kept');
+    $page = bts_request($site, '/admin/import.php', $owner);
+    importers_confirm($site, $owner, $page, ['media_policy' => 'import', 'batch_size' => '1', 'range_start' => '2']);
+    bts_check($staged() === [] && count(importers_bodies($site, ['twitter-x-1050118621198921800', 'twitter-x-1050118621198921801'])) === 2, 'The next batch goes on, and after the last it goes');
+
+    // A step that stopped right behind the last post leaves it until Import is opened.
+    $preview = importers_preview($site, $owner, 'x.zip', 'application/zip', $archive(900));
+    bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/importers.php'; \$preview = bms_import_preview_find(\$pdo->query('SELECT token FROM ' . bms_table('import_previews') . ' ORDER BY id DESC LIMIT 1')->fetchColumn());"
+        . " bms_import_commit_step(\$preview, bms_import_commit_context('published', true, 'skip', 'import', [], false, [], (int)\$preview['id']), 1, 0, microtime(true) + 60);");
+    bts_check(count($staged()) === 2 && count(importers_bodies($site, ['twitter-x-1050118621198921900', 'twitter-x-1050118621198921901'])) === 2, 'A step stopped behind the last post leaves the archive');
+    $page = bts_request($site, '/admin/import.php', $owner);
+    bts_check($staged() === [] && !str_contains($page['body'], 'name="preview_token"') && str_contains(importers_text($page), 'Post 900'), 'It goes when Import is opened, and the list of its items stays');
 
     // A Bonumark export: one item that can't be imported, and one address that is taken.
     $post = static fn(string $title, string $slug): string => "---\ntitle: \"{$title}\"\nslug: \"{$slug}\"\nstatus: \"published\"\ncontent_type: \"stream\"\ndate: 2026-01-02\n---\n\nWords.\n";
     $text = $said(importers_import($site, $owner, 'site.zip', 'application/zip', importers_export_zip(['markdown/posts/published/past.md' => $post('Past', 'past'), 'markdown/posts/published/long.md' => $post(str_repeat('Long ', 60), 'long'), 'media/2026/01/x.jpg' => $jpeg, 'media-manifest.json' => $manifest])));
     bts_check(str_contains($text, 'could not be imported') && str_contains($text, 'got another address (1)') && $staged() === [], 'A Bonumark export that leaves a list is gone too (' . bts_show($staged()) . ')');
+
+    // A photo of an export that can't be restored is left out, as one from X is (Work 88B): a post that was only that photo is a draft, and is named. A link to such a file stays, and
+    // so does a photo the export lists without its file, which a Markdown export never holds.
+    $broken = static fn(string $slug, string $more, string $body): string => "---\ntitle: \"{$slug}\"\nslug: \"{$slug}\"\nstatus: \"published\"\ncontent_type: \"stream\"\ndate: 2026-01-02\n{$more}---\n\n{$body}\n";
+    $posts = ['only-photo' => $broken('only-photo', "featured_media: \"/media/2026/01/broken.jpg\"\n", ''), 'only-image' => $broken('only-image', '', '![B](/media/2026/01/broken.jpg)'), 'with-words' => $broken('with-words', "featured_media: \"/media/2026/01/broken.jpg\"\nmedia_gallery: [\"/media/2026/01/broken.jpg\", \"/media/2026/01/good.png\"]\n", 'Words ![B](/media/2026/01/broken.jpg) and [a file](/media/2026/01/broken.jpg), `![B](/media/2026/01/broken.jpg)`.'),
+        'not-held' => $broken('not-held', '', '![M](/media/2026/01/missing.jpg)'), 'linked' => $broken('linked', '', "[a file](/media/2026/01/broken.jpg)\n\n\nEnd.")];
+    $files = ['media/2026/01/broken.jpg' => 'not a picture', 'media/2026/01/good.png' => $jpeg, 'media-manifest.json' => (string)json_encode(['format_version' => 1, 'items' => array_map(static fn(string $name): array => ['path' => 'media/2026/01/' . $name, 'original_filename' => $name], ['broken.jpg', 'good.png', 'missing.jpg'])])];
+    foreach ($posts as $slug => $markdown) { $files["markdown/posts/published/{$slug}.md"] = $markdown; }
+    $text = $said(importers_import($site, $owner, 'broken.zip', 'application/zip', importers_export_zip($files)));
+    bts_check(str_contains($text, '2 item(s) hold no text and nothing else to show, so they are drafts: ') && str_contains($text, 'only-photo') && str_contains($text, 'only-image') && str_contains($text, 'media not copied (3)'), 'The result names the posts that were only a photo that can\'t be restored, and counts those it was taken out of (' . $text . ')');
+    bts_check_same(array_intersect_key($status(), $posts), ['linked' => 'published', 'not-held' => 'published', 'only-image' => 'draft', 'only-photo' => 'draft', 'with-words' => 'published'], 'Those two are drafts');
+    $stored = importers_bodies($site, array_keys($posts));
+    ksort($stored);
+    bts_check_same($stored, ['linked' => "[a file](/media/2026/01/broken.jpg)\n\n\nEnd.", 'not-held' => '![M](/media/2026/01/missing.jpg)', 'only-image' => '', 'only-photo' => '', 'with-words' => 'Words  and [a file](/media/2026/01/broken.jpg), `![B](/media/2026/01/broken.jpg)`.'], 'The photo goes, and words, links and code stay');
+    $matter = json_decode((string)(bts_row($site, 'posts', 'slug = ?', ['with-words'])['content_front_matter'] ?? ''), true) ?: [];
+    bts_check_same([$matter['featured_media'] ?? null, $matter['media_gallery'] ?? []], ['/media/2026/01/good.png', ['/media/2026/01/good.png']], 'Of a gallery of two, the photo that was restored stays');
+    // Where the site has a file at the photo's address, as after an earlier import, the post keeps the photo.
+    bts_run($site, "@mkdir(__DIR__ . '/media/2020/03', 0755, true); copy(__DIR__ . '/_bonumark_stream/import-download-double.png', __DIR__ . '/media/2020/03/here.jpg');");
+    importers_import($site, $owner, 'here.zip', 'application/zip', importers_export_zip(['markdown/posts/published/here.md' => $broken('here', '', '![H](/media/2020/03/here.jpg)'), 'media/2020/03/here.jpg' => 'not a picture', 'media-manifest.json' => (string)json_encode(['format_version' => 1, 'items' => [['path' => 'media/2020/03/here.jpg', 'original_filename' => 'here.jpg']]])]));
+    bts_check(($status()['here'] ?? '') === 'published' && (importers_bodies($site, ['here'])['here'] ?? '') === '![H](/media/2020/03/here.jpg)', 'A photo the site has at its address stays when the export\'s copy is broken');
     bts_site_stop($site);
 });
 
