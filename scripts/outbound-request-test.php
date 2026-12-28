@@ -334,6 +334,12 @@ bts_section('Redirects are followed as before, each to a URL checked again', sta
         . "<meta content='The \"Old\" Mill' property='og:site_name'><meta property=\"og:image\" content=\"/pics/o'neil.jpg\"><title>A &amp; B's</title>");
     bts_check($card['description'] === "Don't miss the town's fair" && $card['site_name'] === 'The "Old" Mill' && $card['image'] === "https://public.example/pics/o'neil.jpg" && $card['title'] === "A & B's",
         'Apostrophes and quotes inside a value stay: ' . bts_show($card));
+    // A picture's address is whole or not there.
+    foreach ([261 => true, 2048 => true, 2049 => false, 9000 => false] as $length => $kept) {
+        $picture = str_pad('https://img.example/a.jpg?sig=', $length, 'x');
+        $card = $read('<title>Signed</title><meta property="og:image" content="' . $picture . '"><meta property="og:description" content="' . str_repeat('y', 400) . '">');
+        bts_check($card['image'] === ($kept ? $picture : '') && $card['title'] === 'Signed' && mb_strlen($card['description']) === 220, 'A picture\'s address of ' . $length . ' characters ' . ($kept ? 'stays whole' : 'leaves the card without a picture') . ' (' . strlen($card['image']) . ')');
+    }
     $card = $read("<title>Caf\u{E9} news</title><meta name=\"description\" content=\"Fresh br\u{E8}ves\"><p>" . str_repeat('x', 100) . "\xC3", 'text/html; charset=UTF-8');
     bts_check($card['title'] === "Caf\u{E9} news" && $card['description'] === "Fresh br\u{E8}ves", 'A page cut in the middle of a character keeps its title and description: ' . bts_show($card));
     $card = $read("<title>Caf\xE9 \x93Noir\x94</title><p>\xE9</p>", 'text/html; charset=ISO-8859-1');
@@ -536,7 +542,7 @@ bts_section('A cURL built with a libcurl older than 7.49 makes no request', stat
  */
 function bor_check_curl_lines_use_the_transport_check(string $root): void
 {
-    $installer = (string)file_get_contents($root . '/install.php');
+    $installer = (string)file_get_contents($root . '/_bonumark_stream/app/installer.php');
     $importer = (string)file_get_contents($root . '/_bonumark_stream/app/importers/WordPressWxrImporter.php');
     bts_check(str_contains($installer, '<li>PHP cURL: <?= htmlspecialchars(bms_outbound_curl_requirement(), ENT_QUOTES, \'UTF-8\') ?></li>') && !str_contains($installer, "function_exists('curl_init')"), 'The installer\'s requirements read the transport\'s own check');
     bts_check(str_contains($importer, "bms_import_remote_media_curl_warning('WordPress')") && !str_contains($importer, "function_exists('curl_init')"), 'The WordPress importer\'s remote media line reads the transport\'s own check');
