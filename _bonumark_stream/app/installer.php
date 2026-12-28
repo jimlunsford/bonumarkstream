@@ -15,6 +15,9 @@ require_once __DIR__ . '/install-key.php';
 require_once __DIR__ . '/appearance.php';
 require_once __DIR__ . '/outbound-request.php';
 
+/** The longest table prefix. It leaves 40 of the 64 characters a table's name has. */
+const BM_TABLE_PREFIX_LIMIT = 24;
+
 /** How long, in seconds, the session that installed the site can still sign its browser in (bm_leave_installed_site()). */
 const BM_INSTALLED_SECONDS = 60;
 
@@ -182,6 +185,18 @@ function bm_readonly_info(string $label, string $value, string $help = ''): void
     if ($help !== '') {
         echo '<p class="field-help">' . htmlspecialchars($help, ENT_QUOTES, 'UTF-8') . '</p>';
     }
+}
+
+/** Why $prefix can't be the table prefix, or ''. An empty one becomes the default (bm_sanitize_prefix()). */
+function bm_table_prefix_error(string $prefix): string
+{
+    if (preg_match('/^[A-Za-z0-9_]*$/D', $prefix) !== 1) {
+        return 'The table prefix can have letters, numbers and underscores only.';
+    }
+    if (strlen($prefix) > BM_TABLE_PREFIX_LIMIT) {
+        return 'The table prefix is too long. Keep it to ' . BM_TABLE_PREFIX_LIMIT . ' characters.';
+    }
+    return '';
 }
 
 function bm_sanitize_prefix(string $prefix): string
@@ -370,11 +385,11 @@ function bm_installer_key_page(string $error = '', int $status = 200): never
     exit;
 }
 
-function bm_field(string $name, string $label, string $value = '', string $type = 'text', string $help = '', bool $required = true): void
+function bm_field(string $name, string $label, string $value = '', string $type = 'text', string $help = '', bool $required = true, int $limit = 0): void
 {
     $id = 'field_' . preg_replace('/[^a-z0-9_]+/i', '_', $name);
     echo '<label for="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</label>';
-    echo '<input id="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '" type="' . htmlspecialchars($type, ENT_QUOTES, 'UTF-8') . '" name="' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '" value="' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '" ' . ($required ? 'required' : '') . '>';
+    echo '<input id="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '" type="' . htmlspecialchars($type, ENT_QUOTES, 'UTF-8') . '" name="' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '" value="' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '" ' . ($limit > 0 ? 'maxlength="' . $limit . '" ' : '') . ($required ? 'required' : '') . '>';
     if ($help !== '') {
         echo '<p class="field-help">' . htmlspecialchars($help, ENT_QUOTES, 'UTF-8') . '</p>';
     }
@@ -432,7 +447,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             'user' => trim((string)($_POST['db_user'] ?? '')),
             'password' => (string)($_POST['db_password'] ?? ''),
             'charset' => 'utf8mb4',
-            'prefix' => bm_sanitize_prefix((string)($_POST['table_prefix'] ?? 'bms_')),
+            'prefix' => bm_sanitize_prefix(trim((string)($_POST['table_prefix'] ?? 'bms_'))),
         ];
 
         try {
@@ -441,6 +456,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $inputError = $db['host'] !== '' ? bms_database_host_input_error($db['host']) : '';
             if ($inputError === '' && $db['name'] !== '') {
                 $inputError = bms_database_name_input_error($db['name']);
+            }
+            if ($inputError === '') {
+                $inputError = bm_table_prefix_error(trim((string)($_POST['table_prefix'] ?? '')));
             }
             if ($inputError !== '') {
                 throw new RuntimeException($inputError);
@@ -454,7 +472,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             } catch (PDOException $e) {
                 throw bm_installer_connection_failure($e);
             }
-            bm_refuse_existing_site(bm_connect($db), (string)$db['prefix']);
+            $pdo = bm_connect($db);
+            bm_refuse_existing_site($pdo, (string)$db['prefix']);
+            bms_database_require_table_rights($pdo, $db);
             $_SESSION['bm_install_db'] = $db;
             $_SESSION['bm_install_db_info'] = $dbInfo;
             bms_redirect(bm_install_url('setup'));
@@ -498,11 +518,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             if ($admin['display_name'] === '') {
                 throw new RuntimeException('Display name is required.');
             }
+            $admin['display_name'] = $site['author_name'] = bms_display_name_from_input($admin['display_name']);
             if (strlen($admin['username']) < 3) {
                 throw new RuntimeException('Username must be at least 3 characters.');
             }
             if ($admin['email'] !== '' && !filter_var($admin['email'], FILTER_VALIDATE_EMAIL)) {
                 throw new RuntimeException('Enter a valid email address or leave it blank.');
+            }
+            if (bms_text_length($admin['email']) > 190) {
+                throw new RuntimeException('Email address is too long. Keep it to 190 characters.');
             }
             bms_validate_password_policy($admin['password'], $admin['username'], $admin['email']);
             if ($admin['password'] !== $admin['confirm_password']) {
@@ -600,7 +624,7 @@ if ($step === 'database') {
       <?php bm_field('db_user', 'Database Username', (string)($posted['db_user'] ?? ''), 'text', 'The database user that has privileges for this database.'); ?>
       <?php bm_field('db_password', 'Database Password', '', 'password', 'The password for the database user.', false); ?>
       <?php bm_field('db_host', 'Database Host', (string)($posted['db_host'] ?? 'localhost'), 'text', 'Usually localhost on shared hosting. If your host gives you a port, add it after a colon, for example 127.0.0.1:3307.'); ?>
-      <?php bm_field('table_prefix', 'Table Prefix', (string)($posted['table_prefix'] ?? 'bms_'), 'text', 'Change this only if multiple Bonumark Stream installs share one database.'); ?>
+      <?php bm_field('table_prefix', 'Table Prefix', (string)($posted['table_prefix'] ?? 'bms_'), 'text', 'Change this only if multiple Bonumark Stream installs share one database. Letters, numbers and underscores.', true, BM_TABLE_PREFIX_LIMIT); ?>
       <button type="submit">Test database connection</button>
     </form>
     <?php
@@ -645,8 +669,8 @@ if ($step === 'setup') {
 
       <h2>Admin Account</h2>
       <?php bm_field('username', 'Username', (string)($posted['username'] ?? '')); ?>
-      <?php bm_field('display_name', 'Display Name', (string)($posted['display_name'] ?? ''), 'text', 'Shown inside the admin and used as the default public author name.'); ?>
-      <?php bm_field('email', 'Email', (string)($posted['email'] ?? ''), 'text', 'Optional, but a forgotten password can be reset only through this address, once the site can send mail.', false); ?>
+      <?php bm_field('display_name', 'Display Name', (string)($posted['display_name'] ?? ''), 'text', 'Shown inside the admin and used as the default public author name.', true, 120); ?>
+      <?php bm_field('email', 'Email', (string)($posted['email'] ?? ''), 'text', 'Optional, but a forgotten password can be reset only through this address, once the site can send mail.', false, 190); ?>
       <?php bm_field('password', 'Password', '', 'password', 'Minimum 12 characters. Use a strong password or a long passphrase.'); ?>
       <?php bm_field('confirm_password', 'Confirm Password', '', 'password'); ?>
       <button type="submit">Install Bonumark Stream</button>
