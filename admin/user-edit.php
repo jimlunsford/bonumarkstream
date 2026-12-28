@@ -170,6 +170,8 @@ bms_admin_header('Edit Account', [
       <option value="public" <?= ((string)($user['profile_visibility'] ?? 'public') === 'public') ? 'selected' : '' ?>>Public</option>
       <option value="private" <?= ((string)($user['profile_visibility'] ?? 'public') === 'private') ? 'selected' : '' ?>>Private</option>
     </select>
+    <?php $visibilityNote = bms_activitypub_profile_visibility_note($user); ?>
+    <?php if ($visibilityNote !== ''): ?><p class="field-help"><?= htmlspecialchars($visibilityNote, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
 
     <label class="checkbox-row"><input type="checkbox" name="email_verified" value="1" <?= trim((string)($user['email_verified_at'] ?? '')) !== '' ? 'checked' : '' ?>> Mark email as verified</label>
 

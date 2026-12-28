@@ -404,6 +404,17 @@ function bms_activitypub_public_owner_user(): ?array
     return is_array($owner) ? $owner : null;
 }
 
+/**
+ * What the choice of who sees $user's Profile does to the site's ActivityPub
+ * account, said beside that choice, or '' when it does nothing: ActivityPub is
+ * off, or the Profile is a commenter's.
+ */
+function bms_activitypub_profile_visibility_note(array $user): string
+{
+    return bms_activitypub_enabled() && (string)($user['role'] ?? '') === 'admin'
+        ? 'ActivityPub is on: while your Profile is private, people on other servers can’t find or follow you. Your posts still go to the followers you have.' : '';
+}
+
 function bms_activitypub_published_stream_count(): int
 {
     $stmt = bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts') . " p WHERE p.post_type = 'stream' AND p.status = 'published' AND NOT EXISTS (SELECT 1 FROM " . bms_table('activitypub_local_objects') . " lo WHERE lo.post_id = p.id AND lo.deleted_at IS NOT NULL AND lo.publication_generation = (SELECT MAX(current_lo.publication_generation) FROM " . bms_table('activitypub_local_objects') . ' current_lo WHERE current_lo.post_id = p.id))');
