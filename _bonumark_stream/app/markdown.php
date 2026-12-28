@@ -9,6 +9,10 @@ const BMS_MARKDOWN_QUOTE_LEVELS = 32;
  */
 const BMS_MARKDOWN_ADDED_CELLS = 5000;
 
+/** A bare address in escaped text, and the punctuation that can stand between it and the marks around it. */
+const BMS_MARKDOWN_BARE_ADDRESS = '~(?<![A-Za-z0-9_])https?://(?:[^\s<&"\x{1A}]++|&(?!lt;|gt;))++~iu';
+const BMS_MARKDOWN_ADDRESS_END = '.,;:!?)]}\'~|-';
+
 function bms_markdown_normalize_public_spacing(string $text, string $space = ' '): string
 {
     return str_replace(["\xC2\xA0", '&nbsp;', '&#160;', '&#xA0;', '&#xa0;'], $space, $text);
@@ -681,7 +685,7 @@ function bms_autolink_plain_urls(string $html, ?array &$placeholders = null, str
         $run = 0;
         $next = 0;
         $open = [null, null, null, null];
-        $parts[$index] = preg_replace_callback('~(?<![A-Za-z0-9_])https?://(?:[^\s<&"\x{1A}]++|&(?!lt;|gt;))++~iu', static function (array $m) use (&$placeholders, $nonce, $part, &$runs, &$run, &$next, &$open): string {
+        $parts[$index] = preg_replace_callback(BMS_MARKDOWN_BARE_ADDRESS, static function (array $m) use (&$placeholders, $nonce, $part, &$runs, &$run, &$next, &$open): string {
             [$written, $at] = $m[0];
             $end = $at + strlen($written);
             while (isset($runs[$next]) && $runs[$next][0] < $end) {
@@ -700,7 +704,7 @@ function bms_autolink_plain_urls(string $html, ?array &$placeholders = null, str
                 for (; $link !== null && isset($runs[$run]) && $runs[$run][0] < $stop; $run++) {
                     $after = $runs[$run][0] + $runs[$run][1] - $stop;
                     if ($after > 0) {
-                        $runs[$run] = [$stop, $after, $runs[$run][2], 0];
+                        $runs[$run] = [$stop, $after, $runs[$run][2], false, false];
                         break;
                     }
                 }
@@ -756,14 +760,13 @@ function bms_autolink_address(string $written, ?array &$placeholders, string $no
 /**
  * The runs of asterisks and of underscores in $text that can open or close
  * bold or italics, each with where it starts, its length, its mark, and
- * whether it can open them around an address: not (0) before a space, as in
- * "2 * 3", or where it belongs to what is before it, as in "5*", "@_anna"
- * and "2**32". Such a run still pairs up as text, as anywhere. One asterisk
- * between two letters opens them only for marks at the end of an address that
- * has a letter or a digit before them (1).
+ * whether it can open them around an address: not before a space, as in
+ * "2 * 3", or where it belongs to what is before it, as in "5*", "n*m",
+ * "@_anna" and "2**32". Such a run still pairs up as text, as anywhere. Last,
+ * whether it is underscores inside an address, before its end.
  * Underscores inside a word are text (bms_markdown_word_underscores()).
  *
- * @return list<array{0:int,1:int,2:string,3:int}>
+ * @return list<array{0:int,1:int,2:string,3:bool,4:bool}>
  */
 function bms_markdown_mark_runs(string $text): array
 {
@@ -774,6 +777,8 @@ function bms_markdown_mark_runs(string $text): array
     if (preg_match_all(bms_markdown_word_underscores(), $text, $matches, PREG_OFFSET_CAPTURE) > 0) {
         $words = array_flip(array_column($matches[0], 1));
     }
+    $addresses = str_contains($text, '_') && preg_match_all(BMS_MARKDOWN_BARE_ADDRESS, $text, $matches, PREG_OFFSET_CAPTURE) > 0 ? $matches[0] : [];
+    $address = 0;
     $runs = [];
     preg_match_all('/\*++|_++/', $text, $matches, PREG_OFFSET_CAPTURE);
     foreach ($matches[0] as [$marks, $at]) {
@@ -782,8 +787,12 @@ function bms_markdown_mark_runs(string $text): array
             $before = $at > 0 ? $text[$at - 1] : ' ';
             $after = $text[$at + $length] ?? ' ';
             $own = $marks[0] === '*' && $length > 1 ? ctype_alnum($before) && ctype_digit($after) : ctype_alnum($before) || str_contains('@#/\\=', $before);
-            $counts = $own || str_contains(" \t\n\r\v\f", $after) ? 0 : 2;
-            $runs[] = [$at, $length, $marks[0], $marks === '*' && ctype_alpha($before) && (ctype_alpha($after) || ord($after) > 127) ? 1 : $counts];
+            while (isset($addresses[$address]) && $addresses[$address][1] + strlen($addresses[$address][0]) <= $at) {
+                $address++;
+            }
+            $end = isset($addresses[$address]) && $addresses[$address][1] < $at ? $addresses[$address][1] + strlen($addresses[$address][0]) : $at + $length;
+            $within = $marks[0] === '_' && $at + $length + strspn($text, BMS_MARKDOWN_ADDRESS_END . '*', $at + $length, min(20, $end - $at - $length)) < $end;
+            $runs[] = [$at, $length, $marks[0], !$own && !str_contains(" \t\n\r\v\f", $after), $within];
         }
     }
     return $runs;
@@ -798,8 +807,8 @@ function bms_markdown_mark_runs(string $text): array
  * holds no mark of its own kind, and what opened inside a run that closes,
  * and is read after it, has no partner outside it.
  *
- * @param array{0:int,1:int,2:string,3:int} $run
- * @param list<?array{0:int,1:int}> $open
+ * @param array{0:int,1:int,2:string,3:bool,4:bool} $run
+ * @param list<?array{0:int,1:bool}> $open
  */
 function bms_markdown_read_marks(array $run, array &$open): void
 {
@@ -847,15 +856,15 @@ function bms_markdown_read_marks(array $run, array &$open): void
  * character of another script they can open as well: there an odd number of
  * them left closes.
  *
- * @param list<array{0:int,1:int,2:string,3:int}> $runs
+ * @param list<array{0:int,1:int,2:string,3:bool,4:bool}> $runs
  */
 function bms_markdown_closes_later(string $text, array $runs, int $run, string $mark, bool $bold): bool
 {
     for (; isset($runs[$run]); $run++) {
-        [$at, $length, $kind] = $runs[$run];
+        [$at, $length, $kind, , $within] = $runs[$run];
         // Bold text can stand in italics, but no italics with asterisks in
         // bold. A mark after "/" or "=" is another address's own.
-        if ($kind !== $mark || (!$bold && $length !== 1) || str_contains('/=', $text[$at - 1])) {
+        if ($kind !== $mark || $within || (!$bold && $length !== 1) || str_contains('/=', $text[$at - 1])) {
             continue;
         }
         if (($bold && $length < 2) || strcspn($text, " \t\n\r\v\f", $at - 1, 1) === 0) {
@@ -866,7 +875,7 @@ function bms_markdown_closes_later(string $text, array $runs, int $run, string $
         }
         $left = 0;
         for ($last = $run + 20; $run < $last && isset($runs[$run]); $run++) {
-            $left += $runs[$run][2] === $mark && ($bold ? $runs[$run][1] > 1 : $runs[$run][1] === 1) ? 1 : 0;
+            $left += $runs[$run][2] === $mark && !$runs[$run][4] && ($bold ? $runs[$run][1] > 1 : $runs[$run][1] === 1) ? 1 : 0;
         }
         return $left % 2 === 1;
     }
@@ -889,8 +898,8 @@ function bms_markdown_closes_later(string $text, array $runs, int $run, string $
  * https://web.archive.org/web/2026*\/example.com holds its own.
  * mdAddressEnd() in assets/editor.js reads the same.
  *
- * @param list<array{0:int,1:int,2:string,3:int}> $runs
- * @param list<?array{0:int,1:int}> $open
+ * @param list<array{0:int,1:int,2:string,3:bool,4:bool}> $runs
+ * @param list<?array{0:int,1:bool}> $open
  * @param array<int|string,int|bool> $later the first run after $end, as run, and what was worked out of those after it
  */
 function bms_markdown_address_end(string $text, int $at, int $end, array $runs, int $run, array $open, array &$later): int
@@ -906,7 +915,7 @@ function bms_markdown_address_end(string $text, int $at, int $end, array $runs, 
         $italic = $bold + 2;
         $pass = $open[$bold] !== null ? $bold : $italic;
         $closing = $open[$pass] === null ? 0 : ($pass === $italic ? 1 : ($open[$italic] !== null && $length > 2 ? 3 : 2));
-        if ($closing === 0 || $open[$pass][1] === 0 || $length < $closing || $from <= $start) {
+        if ($closing === 0 || !$open[$pass][1] || $length < $closing || $from <= $start) {
             continue;
         }
         // Marks of the other kind that are read first, opened after these
@@ -918,15 +927,15 @@ function bms_markdown_address_end(string $text, int $at, int $end, array $runs, 
         }
         // Past punctuation and the other kind of mark.
         $after = $from + $length;
-        $past = $after + strspn($text, '.,;:!?)]}\'~|-' . ($mark === '*' ? '_' : '*'), $after, min(20, $end - $after));
+        $past = $after + strspn($text, BMS_MARKDOWN_ADDRESS_END . ($mark === '*' ? '_' : '*'), $after, min(20, $end - $after));
         if ($past === $end) {
-            if (($open[$pass][1] === 1 && preg_match('/[A-Za-z0-9\x80-\xFF]/', $text[$from - 1]) !== 1) || ($later[$pass] ??= bms_markdown_closes_later($text, $runs, $later['run'], $mark, $pass === $bold))) {
+            if ($later[$pass] ??= bms_markdown_closes_later($text, $runs, $later['run'], $mark, $pass === $bold)) {
                 continue;
             }
             // Marks more than close belong to the address.
             return $after - $closing;
         }
-        if (($pass === $italic && $length > 1) || $open[$pass][1] === 1) {
+        if ($pass === $italic && $length > 1) {
             continue;
         }
         $again = strspn($text, $mark, $past);

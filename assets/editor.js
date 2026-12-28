@@ -271,6 +271,8 @@
   const MD_LINK = '\\[([^\\[\\]]+)' + MD_LINK_ADDRESS;
   const MD_ANGLE_WHOLE = new RegExp('^' + MD_ANGLE + '$');
   const MD_BARE_ADDRESSES = new RegExp(MD_BARE_ADDRESS, 'gi');
+  // The punctuation that can stand between an address and the marks around it.
+  const MD_ADDRESS_END = '.,;:!?)]}\'~|-';
   const MD_IMAGES = new RegExp(MD_IMAGE, 'g');
   const MD_LINKS = new RegExp(MD_LINK, 'g');
   const MD_IMAGE_WHOLE = new RegExp('^' + MD_IMAGE + '$');
@@ -1116,22 +1118,41 @@
     });
   }
 
+  // Where the punctuation of MD_ADDRESS_END and the marks other end that
+  // stand in text from at on, up to 20 of them and not past end.
+  function mdPastEnd(text, at, end, other) {
+    let past = at;
+    while (past < end && past < at + 20 && (MD_ADDRESS_END + other).indexOf(text.charAt(past)) !== -1) { past += 1; }
+    return past;
+  }
+
   // bms_markdown_mark_runs(): the runs of asterisks and of underscores in
   // text that can open or close bold or italics, and whether each can open
-  // them around an address (counts).
+  // them around an address (counts) or is underscores inside one, before its
+  // end (within).
   function mdMarkRuns(text) {
     const words = {};
     text.replace(MD_WORD_UNDERSCORES, function (whole, before, run, offset) {
       words[offset + before.length] = true;
       return whole;
     });
+    const addresses = [];
+    if (text.indexOf('_') !== -1) {
+      text.replace(MD_BARE_ADDRESSES, function (whole, offset) {
+        addresses.push([offset, offset + whole.length]);
+        return whole;
+      });
+    }
+    let address = 0;
     const runs = [];
     text.replace(/\*+|_+/g, function (marks, offset) {
       if (words[offset]) { return marks; }
       const before = offset > 0 ? text.charAt(offset - 1) : ' ';
       const after = text.charAt(offset + marks.length) || ' ';
+      while (address < addresses.length && addresses[address][1] <= offset) { address += 1; }
+      const end = address < addresses.length && addresses[address][0] < offset ? addresses[address][1] : offset + marks.length;
       const own = /^\*\*/.test(marks) ? /[A-Za-z0-9]/.test(before) && /[0-9]/.test(after) : /[A-Za-z0-9@#\/\\=]/.test(before);
-      runs.push({ at: offset, length: marks.length, mark: marks.charAt(0), counts: marks === '*' && /[A-Za-z]/.test(before) && /[A-Za-z\u0080-\uDFFF\uF900-\uFFFF]/.test(after) ? 1 : (own || /[ \t\n\r\x0B\f]/.test(after) ? 0 : 2) });
+      runs.push({ at: offset, length: marks.length, mark: marks.charAt(0), counts: !own && !/[ \t\n\r\x0B\f]/.test(after), within: marks.charAt(0) === '_' && mdPastEnd(text, offset + marks.length, end, '*') < end });
       return marks;
     });
     return runs;
@@ -1176,7 +1197,7 @@
   function mdClosesLater(text, runs, run, mark, bold) {
     for (; run < runs.length; run += 1) {
       const next = runs[run];
-      if (next.mark !== mark || (!bold && next.length !== 1) || /[/=]/.test(text.charAt(next.at - 1))) { continue; }
+      if (next.mark !== mark || next.within || (!bold && next.length !== 1) || /[/=]/.test(text.charAt(next.at - 1))) { continue; }
       if ((bold && next.length < 2) || /[ \t\n\r\x0B\f]/.test(text.charAt(next.at - 1))) { return false; }
       // An inline element (MD_TOKEN) stands for ASCII on the page.
       if (!/[\u0080-\uDFFF\uF900-\uFFFF]/.test(text.charAt(next.at + next.length))) {
@@ -1184,7 +1205,7 @@
       }
       let left = 0;
       for (const last = run + 20; run < last && run < runs.length; run += 1) {
-        left += runs[run].mark === mark && (bold ? runs[run].length > 1 : runs[run].length === 1) ? 1 : 0;
+        left += runs[run].mark === mark && !runs[run].within && (bold ? runs[run].length > 1 : runs[run].length === 1) ? 1 : 0;
       }
       return left % 2 === 1;
     }
@@ -1212,7 +1233,7 @@
       const italic = bold + 2;
       const pass = open[bold] !== -1 ? bold : italic;
       const closing = open[pass] === -1 ? 0 : (pass === italic ? 1 : (open[italic] !== -1 && length > 2 ? 3 : 2));
-      if (closing === 0 || open[pass + 4] === 0 || length < closing || from <= start) { continue; }
+      if (closing === 0 || !open[pass + 4] || length < closing || from <= start) { continue; }
       // Marks of the other kind that are read first, opened after these and
       // closed right after them, leave these inside.
       const next = runs[run + 1];
@@ -1222,15 +1243,13 @@
       }
       // Past punctuation and the other kind of mark.
       const after = from + length;
-      const others = '.,;:!?)]}\'~|-' + (mark === '*' ? '_' : '*');
-      let past = after;
-      while (past < end && past < after + 20 && others.indexOf(text.charAt(past)) !== -1) { past += 1; }
+      const past = mdPastEnd(text, after, end, mark === '*' ? '_' : '*');
       if (past === end) {
-        if ((open[pass + 4] === 1 && !/[A-Za-z0-9\u0080-\uFFFF]/.test(text.charAt(from - 1))) || closesLater(mark, pass)) { continue; }
+        if (closesLater(mark, pass)) { continue; }
         // Marks more than close belong to the address.
         return after - closing;
       }
-      if ((pass === italic && length > 1) || open[pass + 4] === 1) { continue; }
+      if (pass === italic && length > 1) { continue; }
       let again = past;
       while (text.charAt(again) === mark) { again += 1; }
       const opens = again > past && /[A-Za-z0-9]/.test(text.charAt(again));
@@ -1404,7 +1423,7 @@
           for (; link !== null && run < runs.length && runs[run].at < stop; run += 1) {
             const left = runs[run].at + runs[run].length - stop;
             if (left > 0) {
-              runs[run] = { at: stop, length: left, mark: runs[run].mark, counts: 0 };
+              runs[run] = { at: stop, length: left, mark: runs[run].mark, counts: false, within: false };
               break;
             }
           }
