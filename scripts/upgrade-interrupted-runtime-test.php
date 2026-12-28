@@ -432,7 +432,7 @@ bts_section('The owner-run script after a stop among the files', static function
     unlink($root . '/assets/our-name.txt');
 });
 
-bts_section('Links to folders in the software\'s folders', static function () use ($site, $root, $later, &$owner, $whole, $backups): void {
+bts_section('Links in the software\'s folders', static function () use ($site, $root, $later, &$owner, $whole, $backups): void {
     $allowRoot = function_exists('posix_geteuid') && posix_geteuid() === 0 ? ['--allow-root'] : [];
     $away = bts_temp_dir('links');
     mkdir($away . '/films/deep', 0755, true);
@@ -451,7 +451,11 @@ bts_section('Links to folders in the software\'s folders', static function () us
     $shipped = array_map('basename', array_filter(glob($away . '/server/*') ?: [], 'is_file'));
     $shipped = array_values(array_diff($shipped, ['our-own.bin']));
     sort($shipped);
-    $links = ['assets/films', 'docs/site', 'assets/mine/up', 'docs/server'];
+    // Links to files, one of them in a custom theme.
+    symlink($away . '/films/big.bin', $root . '/assets/film.bin');
+    mkdir($root . '/assets/themes/mine');
+    symlink($away . '/films/big.bin', $root . '/assets/themes/mine/film.bin');
+    $links = ['assets/films', 'docs/site', 'assets/mine/up', 'docs/server', 'assets/film.bin', 'assets/themes/mine/film.bin'];
     foreach (['Admin → Upgrade' => '99.0.66', 'The owner-run script' => '99.0.67'] as $way => $number) {
         $before = $backups();
         $package = $later($number);
@@ -468,12 +472,50 @@ bts_section('Links to folders in the software\'s folders', static function () us
         sort($kept);
         bts_check($kept === $shipped && $shipped !== [] && !is_link($backup . '/docs/server'), 'Its backup holds the files the release ships behind such a link, and no others (' . bts_show($kept) . ')');
         bts_check(!file_exists($backup . '/assets/films') && !file_exists($backup . '/docs/site') && !file_exists($backup . '/assets/mine') && is_file($backup . '/docs/ARCHITECTURE.md') && is_file($backup . '/assets/style.css'), 'It holds nothing of what the owner\'s own links lead to');
+        bts_check(!file_exists($backup . '/assets/film.bin') && !file_exists($backup . '/assets/themes/mine/film.bin'), 'Nor what the owner\'s links to files lead to');
+        $own = json_decode((string)@file_get_contents($backup . '/own-files.json'), true);
+        bts_check(is_array($own) && array_diff(['assets/film.bin', 'assets/themes/mine/film.bin'], $own) === [], 'own-files.json names those links');
         bts_check(array_filter($links, static fn(string $link): bool => !is_link($root . '/' . $link)) === [] && is_file($away . '/films/big.bin') && is_file($away . '/server/our-own.bin'), 'The links and what they lead to stay');
     }
-    foreach (['assets/films', 'docs/site', 'assets/mine/up', 'docs/server'] as $link) {
+    // A file releases ship that is a link: Admin and the script refuse to
+    // upgrade such a site, so the backup is made here.
+    rename($root . '/docs/MARKDOWN.md', $away . '/MARKDOWN.md');
+    symlink($away . '/MARKDOWN.md', $root . '/docs/MARKDOWN.md');
+    $backup = (string)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/upgrader.php'; \$to = bms_upgrade_create_backup_folder(); bms_upgrade_make_backup(['docs', 'assets'], [], \$to, bms_public_path(), '1', '2'); bts_out(\$to);");
+    bts_check(is_file($backup . '/docs/MARKDOWN.md') && !is_link($backup . '/docs/MARKDOWN.md') && md5_file($backup . '/docs/MARKDOWN.md') === md5_file($away . '/MARKDOWN.md') && !file_exists($backup . '/assets/film.bin'), 'A backup holds a shipped file that is a link by its content');
+    unlink($root . '/docs/MARKDOWN.md');
+    rename($away . '/MARKDOWN.md', $root . '/docs/MARKDOWN.md');
+
+    // An upgrade that can't put its files in place puts everything back, the links included.
+    $files = static function () use ($root): array {
+        $found = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $file) {
+            $name = substr($file->getPathname(), strlen($root) + 1);
+            if (preg_match('#^_bonumark_stream/(tmp|data|backups)/|^http\\.log$#', $name) !== 1) {
+                $found[$name] = $file->isLink() ? 'to ' . readlink($file->getPathname()) : md5_file($file->getPathname());
+            }
+        }
+        ksort($found);
+        return $found;
+    };
+    // A new file of the release whose place a folder has taken once the copies are made.
+    $was = $files();
+    $package = $later('99.0.68', "return ['DO 0'];", false, ['docs/zz-taken.txt' => 'new']);
+    $process = bts_start(array_merge([PHP_BINARY, $root . '/scripts/deploy-update.php', '--yes', '--confirm-db-backup'], $allowRoot, [$package['zip']]), $log = bts_temp_file('fails', '.log'), $root);
+    $taken = bui_until(static fn(): bool => (bui_marker($root)['step'] ?? '') === 'placing');
+    mkdir($root . '/docs/zz-taken.txt');
+    bui_until(static fn(): bool => !proc_get_status($process)['running'], 60);
+    bts_stop($process);
+    rmdir($root . '/docs/zz-taken.txt');
+    clearstatcache();
+    $said = (string)file_get_contents($log);
+    $now = $files();
+    bts_check($taken && str_contains($said, 'restored only the software changed') && $now === $was, 'An upgrade that fails puts every file back, and the owner\'s links are untouched' . ($now === $was ? '' : ': ' . bts_show(array_slice(array_diff_assoc($now, $was) + array_diff_assoc($was, $now), 0, 5)) . substr($said, -300)));
+    foreach ($links as $link) {
         unlink($root . '/' . $link);
     }
     rmdir($root . '/assets/mine');
+    rmdir($root . '/assets/themes/mine');
     unlink($away . '/server/back');
     unlink($away . '/server/our-own.bin');
     rename($away . '/server', $root . '/docs/server');
