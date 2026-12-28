@@ -2011,6 +2011,12 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
         importers_import($site, $owner, $file, 'text/xml', importers_wordpress_items([[$id, 'post', $title, '<p>' . $words . '</p>', '', 'draft', '']]), ['target_status' => 'original', 'duplicate_policy' => 'skip']);
     }
     bts_check_same(count(importers_rows($site)), count($rows) + 3, 'Another draft made the same second, with other words, comes in');
+    // A gallery an earlier version kept as its shortcode, without a word, now reads as captions.
+    $captioned = importers_wordpress_items([[61, 'attachment', 'h.jpg', '', 'h', 'inherit', '<wp:post_parent>7</wp:post_parent><excerpt:encoded><![CDATA[Boats at dawn]]></excerpt:encoded><wp:attachment_url>https://images.example/h.jpg</wp:attachment_url>'], [7, 'post', '', '[gallery ids="61"]', '', 'draft', '']]);
+    importers_import($site, $owner, 'captioned.xml', 'text/xml', $captioned, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote']);
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET slug = 'gallery-ids-61', content_body = '[gallery ids=\"61\"]' WHERE content_body LIKE '%Boats at dawn%'");
+    importers_import($site, $owner, 'captioned.xml', 'text/xml', $captioned, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote']);
+    bts_check_same(count(importers_rows($site)), count($rows) + 4, 'A gallery an earlier version kept as a shortcode isn\'t added again');
     bts_site_stop($site);
 });
 

@@ -356,7 +356,8 @@ function bms_import_draft_made_then(BMS_ImportItem $item, int $previewId, string
  * Whether the draft $post reads as $item does, though a version of the
  * import may have read it another way: more than half the words of the
  * shorter are in the other. Addresses, pictures, and shortcodes are not
- * words. Where neither has any, their photos agree, or one has none.
+ * words. Where one of the two has none, as a [gallery] an earlier version
+ * kept as written, their photos agree, or one has none.
  */
 function bms_import_draft_reads_as(array $post, BMS_ImportItem $item): bool
 {
@@ -370,9 +371,6 @@ function bms_import_draft_reads_as(array $post, BMS_ImportItem $item): bool
     $read = $words($item->body);
     if ($stored !== [] && $read !== []) {
         return 2 * count(array_intersect($read, $stored)) > min(count($read), count($stored));
-    }
-    if ($stored !== [] || $read !== []) {
-        return false;
     }
     $theirs = bms_import_photo_names((string)($post['body'] ?? ''), (array)($post['media_gallery'] ?? []));
     $its = bms_import_photo_names($item->body, $item->mediaGallery);
