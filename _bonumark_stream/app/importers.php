@@ -111,7 +111,8 @@ function bms_import_prepare_restore(array $preview, string $mediaPolicy, ?float 
 /**
  * Remove Markdown links and images that point at any of the given media
  * paths. An image inside a link is removed as any image is, and the link
- * stays; a link that is removed keeps the images in its label
+ * stays; a link that is removed keeps the images in its label, and code
+ * stays as it is
  * (bms_markdown_rewrite_references()).
  */
 function bms_import_remove_media_references(string $body, array $paths): string
@@ -122,12 +123,12 @@ function bms_import_remove_media_references(string $body, array $paths): string
     $paths = array_fill_keys($paths, true);
     $body = bms_markdown_rewrite_references($body, static function (array $reference) use ($paths): ?string {
         $path = bms_portability_media_path_from_url($reference['url']);
-        if ($path === '' || !isset($paths[$path])) {
+        if ($reference['code'] || $path === '' || !isset($paths[$path])) {
             return null;
         }
         return $reference['image'] ? '' : implode(' ', $reference['images']);
     });
-    return trim(preg_replace('/\n{3,}/', "\n\n", $body) ?? $body);
+    return trim(bms_import_collapse_blank_lines($body));
 }
 
 /**
@@ -388,7 +389,7 @@ function bms_import_photo_names(string $body, array $gallery): array
 {
     $addresses = array_map('strval', $gallery);
     bms_markdown_rewrite_references($body, static function (array $reference) use (&$addresses): ?string {
-        if ($reference['image']) {
+        if ($reference['image'] && !$reference['code']) {
             $addresses[] = (string)$reference['url'];
         }
         return null;

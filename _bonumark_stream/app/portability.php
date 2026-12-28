@@ -522,7 +522,7 @@ function bms_portability_media_path_from_url(string $url): string
 /**
  * Media paths a post uses: Markdown links and images in the body, an image
  * inside a link and the link's address included, plus the featured media and
- * gallery.
+ * gallery. An address in code is text.
  *
  * @param list<string> $gallery
  * @return array<string,string> media path => alt text of its first use, '' for a link
@@ -532,7 +532,7 @@ function bms_portability_referenced_media(string $body, array $gallery): array
     $paths = [];
     foreach (bms_markdown_references($body) as $reference) {
         $path = bms_portability_media_path_from_url($reference['url']);
-        if ($path !== '' && !isset($paths[$path])) {
+        if (!$reference['code'] && $path !== '' && !isset($paths[$path])) {
             $paths[$path] = $reference['image'] ? trim($reference['label']) : '';
         }
     }
@@ -547,7 +547,7 @@ function bms_portability_referenced_media(string $body, array $gallery): array
 
 /**
  * Point a body's links and images at the restored media. Each reference to a
- * restored file becomes this site's URL for it, which is unchanged when the
+ * restored file, but for one in code, becomes this site's URL for it, which is unchanged when the
  * file kept its path and the site keeps the same base path.
  *
  * @param array<string,string> $restored original media path => restored media path
@@ -561,7 +561,7 @@ function bms_portability_rewrite_media_references(string $body, array $restored)
     // their restored file (bms_markdown_rewrite_references()).
     return bms_markdown_rewrite_references($body, static function (array $reference) use ($restored): ?string {
         $path = bms_portability_media_path_from_url($reference['url']);
-        if ($path === '' || !isset($restored[$path])) {
+        if ($reference['code'] || $path === '' || !isset($restored[$path])) {
             return null;
         }
         $url = bms_media_url($restored[$path]);
