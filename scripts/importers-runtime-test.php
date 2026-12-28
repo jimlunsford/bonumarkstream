@@ -1984,6 +1984,11 @@ bts_section('WordPress text, pictures and players through one converter (Work 86
     importers_import($site, $owner, 'marks.json', 'application/json', (string)json_encode([['title' => 'Blocks', 'slug' => 'json-blocks', 'body' => '<p><b>One</b> <i>two</i> <code>a_b_c</code></p>'], ['title' => 'Inline', 'slug' => 'json-inline', 'body' => 'un<b>believ</b>able, <b><i>both</i></b>, <i><b>both</b></i>, <code>Vec&lt;T&gt;</code><br>next <strong>2*3</strong>']]));
     bts_check_same(importers_bodies($site, ['json-blocks', 'json-inline']), ['json-blocks' => '**One** *two* `a_b_c`', 'json-inline' => "un**believ**able, **_both_**, ***both***, `Vec<T>`  \nnext 2*3"], 'A JSON body keeps bold, italics and code');
 
+    // Bold in italics right before more italics, or after a space (Work 88B): the page shows them as it does those of a WordPress post.
+    $beside = ['<em><strong>Note</strong></em><em>: read this</em> and more', '<i><b> Note</b></i> then text', 'x <i><b>Note </b></i>then', '<span><em>one</em></span><span><em>two</em></span>', '<strong><em>Note</em></strong><b>: read</b>', '<b>x</b><i><b>y</b></i>'];
+    importers_import($site, $owner, 'beside.json', 'application/json', (string)json_encode(array_map(static fn(string $body, int $n): array => ['title' => 'Beside ' . $n, 'slug' => 'beside-' . $n, 'body' => $body], $beside, array_keys($beside))));
+    bts_check_same(array_values(importers_bodies($site, array_map(static fn(int $n): string => 'beside-' . $n, array_keys($beside)))), ['***Note***_: read this_ and more', '***Note*** then text', 'x ***Note*** then', '*one*_two_', '**_Note_**__: read__', '**x**_**y**_'], 'Marks side by side, and spaces inside two of them, read right in a JSON body without blocks');
+
     // Italics inside a word stay italics (Work 87): an underscore there is text, so asterisks mark them, in bold text too.
     $words = 'un<em>believ</em>able, <b>un<i>believ</i>able</b>, <i>a</i><i>b</i>c, <b>d</b><i>e</i>f, x<b>g <i>h</i>i</b>y, <b>go <a href="/a_b">l<i>in</i>k</a></b>, <b>in <i>all</i></b> max_input_vars';
     $marked = 'un*believ*able, **un*****believ*****able**, *ab*c, **d***e*f, x**g** ***h*****i**y, **go [l*in*k](/a_b)**, **in _all_** max_input_vars';

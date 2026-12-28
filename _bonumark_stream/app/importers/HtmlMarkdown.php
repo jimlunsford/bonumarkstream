@@ -326,13 +326,23 @@ final class BMS_HtmlMarkdown
         }
         usort($pairs, static fn(array $a, array $b): int => $a[1] <=> $b[1]);
         $edits = [];
-        // Where each open pair ends, with whether it is bold or code.
+        // Where each open pair ends, with whether it is bold or code, and its mark.
         $around = [];
-        $previousEnd = -1;
+        // The pair that ended last, the outermost where several end together:
+        // where the tags right after it end, and its mark. A pair that starts
+        // among them has its mark right beside that one.
+        $previousTags = -1;
         $previousMark = '*';
+        // The spaces that were put outside a mark already, by where they stand.
+        $moved = [];
         foreach ($pairs as [$kind, $start, $inner, $close, $end]) {
+            $ended = null;
             while ($around !== [] && $around[count($around) - 1][0] <= $start) {
-                array_pop($around);
+                $ended = array_pop($around);
+            }
+            if ($ended !== null) {
+                $previousMark = $ended[2];
+                $previousTags = $ended[0] + (preg_match('#\G(?:</?(?!(?:a|img|br)[\s/>])[a-z][^<>"\']*+>)++#i', $html, $tagsAfter, 0, $ended[0]) === 1 ? strlen($tagsAfter[0]) : 0);
             }
             $kinds = array_column($around, 1);
             // Bold in bold, and italics in italics, have their marks already.
@@ -344,18 +354,28 @@ final class BMS_HtmlMarkdown
                 continue;
             }
             $plain = html_entity_decode((string)preg_replace('#<(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#', '', $content), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $mark = self::mark($kind, $plain, in_array('bold', $kinds, true), $previousEnd !== $start ? '' : ($previousMark[0] === '_' ? '_' : '*'));
+            $mark = self::mark($kind, $plain, in_array('bold', $kinds, true), $start > $previousTags ? '' : ($previousMark[0] === '_' ? '_' : '*'));
             if ($mark === '') {
                 continue;
             }
-            $before = strlen($content) - strlen(ltrim($content));
-            $after = strlen($content) - strlen(rtrim($content));
             [$opening, $closing] = self::HELD[$mark] ?? [$mark, $mark];
-            $edits[] = [$start, $inner - $start + $before, substr($content, 0, $before) . $opening];
-            $edits[] = [$close - $after, $end - $close + $after, $closing . substr($content, strlen($content) - $after)];
-            $around[] = [$end, $kind];
-            $previousEnd = $end;
-            $previousMark = $mark;
+            // The spaces at either end go outside every mark there, those in
+            // the elements it begins or ends with too.
+            $outside = ['', ''];
+            foreach (self::spacesAtEnds($html, $inner, $close) as $side => $spaces) {
+                foreach ($spaces as [$at, $length]) {
+                    if (!isset($moved[$at])) {
+                        $moved[$at] = true;
+                        $edits[] = [$at, $length, ''];
+                        $outside[$side] .= substr($html, $at, $length);
+                    }
+                }
+            }
+            $edits[] = [$start, $inner - $start, $outside[0] . $opening];
+            $edits[] = [$close, $end - $close, $closing . $outside[1]];
+            $around[] = [$end, $kind, $mark];
+            // What comes next stands right after this mark's start.
+            $previousTags = -1;
         }
         usort($edits, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
         $result = '';
@@ -368,6 +388,46 @@ final class BMS_HtmlMarkdown
             $at = $from + $length;
         }
         return $result . substr($html, $at);
+    }
+
+    /**
+     * The spaces and new lines at the start and at the end of the HTML from
+     * $from to $to, those behind the tags it begins with and before the end
+     * tags it ends with too, each as where it stands and its length.
+     *
+     * @return array{0:list<array{0:int,1:int}>,1:list<array{0:int,1:int}>}
+     */
+    private static function spacesAtEnds(string $html, int $from, int $to): array
+    {
+        $first = [];
+        $at = $from;
+        while ($at < $to) {
+            $length = min(strspn($html, " \t\n\r\0\x0B", $at), $to - $at);
+            if ($length > 0) {
+                $first[] = [$at, $length];
+            } elseif (preg_match('#\G<(?!/|(?:a|img|br)[\s/>])[a-z](?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#i', $html, $tag, 0, $at) === 1) {
+                $length = strlen($tag[0]);
+            } else {
+                break;
+            }
+            $at += $length;
+        }
+        $last = [];
+        // From the end, by how far from it (docs/COMPATIBILITY.md, PHP's JIT).
+        for ($fromEnd = 0; $to - $fromEnd > $at;) {
+            $end = $to - $fromEnd;
+            $tail = substr($html, max($at, $end - 1024), min(1024, $end - $at));
+            $length = strlen($tail) - strlen(rtrim($tail));
+            if ($length > 0) {
+                $last[] = [$end - $length, $length];
+            } elseif ($html[$end - 1] === '>' && preg_match('#</(?!a\s*>)[a-z][a-z0-9]*\s*>\z#i', substr($html, max($at, $end - 32), min(32, $end - $at)), $tag) === 1) {
+                $length = strlen($tag[0]);
+            } else {
+                break;
+            }
+            $fromEnd += $length;
+        }
+        return [$first, array_reverse($last)];
     }
 
     /** $html without the characters that stand for marks (HELD). */
