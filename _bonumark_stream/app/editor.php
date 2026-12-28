@@ -999,7 +999,7 @@ function bms_dual_editor(string $bodyMarkdown, array $page = []): void
 
 function bms_editor_script_tag(): void
 {
-    $src = htmlspecialchars(bms_asset_url('assets/editor.js'), ENT_QUOTES, 'UTF-8');
+    $src = htmlspecialchars(bms_admin_asset_url('assets/editor.js'), ENT_QUOTES, 'UTF-8');
     echo '<script src="' . $src . '" defer></script>';
 }
 

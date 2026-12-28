@@ -42,12 +42,14 @@ See [`COMPATIBILITY.md`](COMPATIBILITY.md) for the maintained PHP/database matri
 2. Visit `install.php` in that folder, for example `https://example.com/install.php`, or `https://example.com/blog/install.php` for a site in the `blog` subfolder. The installer writes a one-time setup key to a new file, `_bonumark_stream/setup-key.php`, and asks for it.
 3. Open `_bonumark_stream/setup-key.php` in your hosting file manager or FTP program, copy the setup key, and paste it into the installer.
 4. Confirm the server checks.
-5. Enter the database connection details.
-6. Create the sole Admin account.
+5. Enter the database connection details. The installer tries whether the database user may create, change and drop tables, on a test table it removes, and says which right is missing.
+6. Create the sole Admin account. Give it an email address if you can: a forgotten password can be reset only through it, once the site [can send mail](#mail-and-sendmail).
 7. Finish installation. The installer deletes the setup key file.
 8. Log in at `/admin/` in the same folder.
 
-The installer creates an empty site. It does not publish sample posts or pages.
+The installer creates an empty site. It does not publish sample posts or pages. On a PHP older than 8.1 it shows only which version it needs.
+
+The installer keeps its progress in a session. If it says that it has lost its place, allow cookies for the site in your browser. If they are allowed, PHP can't keep sessions: the folder that `session.save_path` names in PHP's settings has to be one that PHP can write to.
 
 The installer never runs over an installed site. When the database already has a settings or users table with the table prefix you enter, such as `bms_settings` or `bms_users`, it stops at the database step and changes nothing. To update an installed site, keep its `_bonumark_stream/config.php` and follow [Upgrading](UPGRADING.md). To bring back a site whose files were lost, restore `_bonumark_stream/config.php` and `_bonumark_stream/installed.lock` from your backup; [Manual deployment](server/MANUAL-DEPLOYMENT.md) lists the files a site keeps. To install a separate site in the same database, choose another table prefix. If an earlier install stopped before it finished, delete its tables first. While `_bonumark_stream/installed.lock` is there and `config.php` [can't be read](#editing-configphp), the installer says so, offers no setup and writes no setup key.
 
@@ -59,7 +61,7 @@ Enter the database host the way your host gives it to you:
 - an IPv4 address, such as `127.0.0.1`;
 - an IPv6 address in square brackets, such as `[::1]`.
 
-Add a port after a colon only if your host gives you one, for example `127.0.0.1:3307` or `[::1]:3307`. On shared hosting the host is usually `localhost` with no port. The database name can contain letters, numbers, underscores, hyphens, and dollar signs. The installer refuses anything else, including a semicolon, with a message that says what to change, and does not connect.
+Add a port after a colon only if your host gives you one, for example `127.0.0.1:3307` or `[::1]:3307`. On shared hosting the host is usually `localhost` with no port. The database name can contain letters, numbers, underscores, hyphens, and dollar signs. The table prefix can contain letters, numbers and underscores, 24 at most. The installer refuses anything else, including a semicolon, with a message that says what to change, and does not connect.
 
 The installer saves the host and name in `_bonumark_stream/config.php` exactly as entered. If you edit them there later, keep the same forms. Bonumark Stream does not connect with a host or database name that contains a semicolon. It stops with an error that names the setting, which the PHP error log and `php scripts/deployment-check.php` show.
 
@@ -269,7 +271,27 @@ The installer stores the site's address with the scheme it was opened with, so a
 
 Until step 3, General and System Check's **HTTPS** row say that the site's address still says `http`. After it, an `http://` address of the site in a post or its media still counts as the site's own.
 
-The site changes its address only where neither the address nor the one Admin is open at names a port. Where one does, General says so, and the mailed links and the address stay as they are.
+Changing only the scheme works where neither the address nor the one Admin is open at names a port. Where one does, General says so, and the mailed links and the address stay as they are. A site that also moved to another host or folder changes its whole address instead: see [Moving a site](#moving-a-site).
+
+## Moving a site
+
+The installer stores the site's address, with its folder. Pages, the feeds, the sitemap, `robots.txt` and the links in the site's mail use the stored address, never the one a request names, so they go on naming the old one after a move until you change it.
+
+1. Take a backup of the database and the site's files.
+2. Move the site: to another domain on the same server, into or out of a folder, or to another server. On another server, copy all of its files, `_bonumark_stream/config.php`, `_bonumark_stream/installed.lock` and `media/` included, and the database. Then put the new database's name, user, password and host in `_bonumark_stream/config.php` ([Editing `config.php`](#editing-configphp)). Keep its `security_salt`: saved passwords, such as the one for SMTP, can't be read without it.
+3. On Nginx, change the folder in the site's server block too: see [Nginx](server/NGINX.md). Apache and LiteSpeed read the `.htaccess` files that move with the site.
+4. Open Admin at the new address, over HTTPS where the site has it, such as `https://new.example/admin/` or `https://example.com/blog/admin/`, and sign in. Admin works there before the address is changed. The site's public pages may show without their styles until then.
+5. In **Admin → Settings → General**, check the two addresses it names, and select **Use this address** with your current password. **System Check**'s **Site address** row then passes.
+6. Have the old address lead to the new one with a redirect, if you still have it, so that links people have go on working. Keep the old domain while you can: whoever has it next gets the visits, and the links in mail the site sent before.
+
+What the move doesn't change:
+
+- Links you wrote in posts and Pages with the old address in full, or with its folder, stay as you wrote them. Images in the text still show.
+- Feed readers may show existing posts as new once, because the feeds use a post's full address as its ID.
+- With ActivityPub on, followers on other servers follow the site at its old address, and keep it. They don't move with the site, and have to follow it again at the new one. ActivityPub needs an `https` address at the top of its domain, not in a folder.
+- An app installed on a phone or computer keeps the old address. Install it again from the new one.
+
+General makes the same offer when Admin is only open at a second name of the site, such as `www.example.com`. If the site didn't move, leave the address as it is.
 
 
 ## Install as app after setup

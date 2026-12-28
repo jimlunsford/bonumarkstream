@@ -112,6 +112,8 @@ const NOTE = 'bonumark-sign-out-every-copy:/';
 const local = load('/assets/sign-out.js', {'data-every-copy': ''}, new Storage(Object.assign({}, keys, {[ALIAS]: 'The root editor\'s copy, opened through /alias.'})), '/alias/admin/edit.php', null);
 check(local.getItem(NOTE) === '1' && same(local.sorted().filter((key) => key !== NOTE), Object.keys(keys).concat([ALIAS]).sort()),
   'Opened through a second folder name and marked data-every-copy, the root\'s editor page notes that the next sign-out deletes every copy, and deletes nothing', local.sorted().join(', '));
+const relative = load('../assets/sign-out.js?v=1', {'data-every-copy': '/'}, new Storage(keys), '/alias/admin/edit.php', null);
+check(relative.getItem(NOTE) === '1', 'So does a page that loads the script from that folder, and names the site\'s own in data-every-copy', relative.sorted().join(', '));
 load('/assets/sign-out.js', {}, local, '/admin/login.php', CODE);
 left = local.sorted();
 check(same(left, ['another-application:setting']),

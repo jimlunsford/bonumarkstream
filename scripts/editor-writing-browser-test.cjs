@@ -158,6 +158,17 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await key('Control+V');
     await page.locator('[data-editor-save-state]', {hasText: 'Use Add Media'}).waitFor();
     same(await read(), 'See:', 'A picture on the clipboard is refused, with a word on Add Media');
+    const held = 'data:image/png;base64,iVBORw0KGgo=';
+    const note = () => page.locator('[data-editor-save-state]').textContent();
+    await fill('Intro.'); await select('p', -1);
+    await paste('Before After', '<p>Before</p><p><a href="' + base + '/x"><img src="' + held + '" alt="shot"></a></p><p>After</p>');
+    same([await note(), await read()], ['A picture in it was not pasted. Use Add Media to upload it and put it here.', 'Intro.\n\nBefore\n\nAfter'], 'A picture that holds itself is left out of a pasted text, with a word on Add Media');
+    await fill('Intro.'); await select('p', -1);
+    await paste('Before After', '<p>Before</p><p><img src="' + held + '" alt="shot"></p><p>After</p>'); await key('Control+Z');
+    same(await read(), 'Intro.', 'and one Ctrl+Z takes the text back');
+    await fill('Intro.'); await select('p', -1);
+    await paste('x', '<p>One <img src="' + held + '" alt="a"> two <img src="file:///C:/a.png" alt="b"></p><p><img src="' + base + '/a.png" alt="c"></p>');
+    same([await note(), await read()], ['2 pictures in it were not pasted. Use Add Media to upload them and put them here.', 'Intro.\n\nOne two\n\n![c](' + base + '/a.png)'], 'So is one on the computer it was copied from, and a picture with an address stays');
   });
 
   await step('Bullets and Numbers', async () => {
@@ -342,6 +353,26 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await page.locator('[data-stream-primary-submit]').first().click();
     const large = await page.locator('[data-composer-error]').first().textContent();
     same([/^These files are too large together: \S+ \([\d.]+ MB\), \S+ \([\d.]+ MB\)\. This site takes 1 MB in one post\./.test(large), sent, await page.locator('[data-stream-body]').first().inputValue()], [true, 0, 'Two photos.'], 'Photos too large together are named before they are sent: ' + large);
+  });
+
+  await step('On a phone', async () => {
+    const phone = await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
+    const small = await phone.newPage();
+    small.setDefaultTimeout(15000);
+    await signIn(small);
+    // How far to the right anything on the page goes, and how wide it is.
+    const edges = (selector) => small.evaluate((selector) => [document.documentElement.scrollWidth, Math.max(...Array.from(document.querySelectorAll(selector + ', ' + selector + ' *')).map((node) => Math.round(node.getBoundingClientRect().right))) <= 390], selector);
+    await small.goto(base + '/admin/media-edit.php?id=' + ids.media);
+    await small.locator('.media-troubleshooting-details summary').click();
+    same(await edges('.media-edit-layout'), [390, true], 'Edit Media fits the screen, with a long file name and its details open');
+    await small.goto(base + '/?compose=1#stream-composer');
+    await small.locator('[data-stream-body]').first().click();
+    await small.locator('[data-local-places-toggle]').first().click();
+    await small.locator('[data-place-select]').first().selectOption(String(ids.place));
+    await small.locator('.local-places-selected.is-selected').first().waitFor();
+    same(await edges('[data-stream-form] .local-places-picker'), [390, true], 'The composer fits the screen with a place chosen');
+    same(await small.evaluate(() => Math.round(document.querySelector('[data-stream-form]').getBoundingClientRect().right) <= 390), true, 'and so does its whole form');
+    await phone.close();
   });
 
   await browser.close();

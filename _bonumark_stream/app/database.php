@@ -115,6 +115,44 @@ function bms_database_require_supported(PDO $pdo): array
 }
 
 /**
+ * Try what installing and upgrading do to tables, before the installer makes
+ * anything: create one, add a column and an index to it, and drop it. DROP
+ * goes first, on a table that isn't there: without that right the test table
+ * would stay. $db is the connection as the installer keeps it. A
+ * RuntimeException says which right is missing.
+ */
+function bms_database_require_table_rights(PDO $pdo, array $db): void
+{
+    $table = '`' . (string)$db['prefix'] . 'install_check_' . bin2hex(random_bytes(4)) . '`';
+    $made = false;
+    $step = '';
+    try {
+        foreach ([
+            'drop' => 'DROP TABLE IF EXISTS ' . $table,
+            'create' => 'CREATE TABLE ' . $table . ' (`id` INT NOT NULL PRIMARY KEY) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
+            'alter' => 'ALTER TABLE ' . $table . ' ADD COLUMN `note` VARCHAR(40) NOT NULL DEFAULT \'\'',
+            'add an index to' => 'ALTER TABLE ' . $table . ' ADD KEY `note` (`note`)',
+        ] as $step => $statement) {
+            $pdo->exec($statement);
+            $made = $made || $step === 'create';
+        }
+        $step = 'drop';
+        $made = false;
+        $pdo->exec('DROP TABLE ' . $table);
+    } catch (PDOException $e) {
+        bms_log_sanitized_exception('installer-database', $e);
+        if ($made) {
+            try {
+                $pdo->exec('DROP TABLE ' . $table);
+            } catch (PDOException $left) {
+                bms_log_sanitized_exception('installer-database', $left);
+            }
+        }
+        throw new RuntimeException('The database user could connect, but could not ' . $step . ' a table in this database. In your hosting control panel, give the user all privileges on the database, then try again. Nothing was installed. The exact reason is recorded in the PHP error log.');
+    }
+}
+
+/**
  * The PDO DSN for a database configuration. The host and database name go
  * into the DSN as written, so plain hosts, host:port, and [IPv6]:port keep
  * working. A semicolon would start another DSN parameter, so it is refused.
@@ -961,7 +999,7 @@ function bms_clear_upgrade_recovery_state(): void
 /**
  * The settings a new site starts with: bms_default_settings(), with the
  * values the owner entered in the installer ($site and $admin), and the
- * settings config.php has no default for. install.php stores exactly these,
+ * settings config.php has no default for. the installer stores exactly these,
  * after the migrations; bms_db_insert_initial_data() stores them for tests.
  */
 function bms_initial_settings(array $site, array $admin): array

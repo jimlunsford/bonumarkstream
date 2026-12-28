@@ -1,4 +1,12 @@
 <?php
+// On a PHP too old to read the site's files, a new site leads to install.php,
+// which says so. Like that file, this one is written so that every PHP since
+// 5.4 reads it.
+if (PHP_VERSION_ID < 80100 && !is_file(__DIR__ . '/_bonumark_stream/installed.lock')) {
+    header('Cache-Control: no-store');
+    header('Location: install.php');
+    exit;
+}
 require_once __DIR__ . '/_bonumark_stream/app/functions.php';
 
 $route = bms_request_text($_GET, '__bonumark_route');
@@ -38,10 +46,11 @@ if ($route === 'web_cron') {
 // Load More uses this explicit query key so shared-hosting installs do not
 // need a separate endpoint or a successful clean URL rewrite to page the stream.
 $loadMore = $route === '' && isset($_GET['stream_page']);
-bms_answer_public_route($loadMore ? 'stream' : ($route !== '' ? $route : 'home'), static function () use ($route, $loadMore): void {
+bms_answer_public_route($loadMore ? 'stream' : ($route !== '' ? $route : 'home'), static function () use ($route, $loadMore) {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
+    bms_remove_left_setup_key();
     // Home's address is read from the configuration, so it is asked here,
     // where a config.php that can't be read gets the page's notice.
     if ($loadMore && bms_request_is_home_path()) {

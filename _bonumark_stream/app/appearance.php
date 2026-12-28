@@ -267,9 +267,9 @@ function bms_public_share_image_tags(array $image = []): string
  */
 function bms_sign_in_page_head(string $title, string $headTags = '', string $scripts = ''): string
 {
-    $styleUrl = htmlspecialchars(bms_asset_url('assets/style.css'), ENT_QUOTES, 'UTF-8');
-    $adminStyleUrl = htmlspecialchars(bms_asset_url('assets/admin.css'), ENT_QUOTES, 'UTF-8');
-    $adminShellStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-shell.css'), ENT_QUOTES, 'UTF-8');
+    $styleUrl = htmlspecialchars(bms_admin_asset_url('assets/style.css'), ENT_QUOTES, 'UTF-8');
+    $adminStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin.css'), ENT_QUOTES, 'UTF-8');
+    $adminShellStyleUrl = htmlspecialchars(bms_admin_asset_url('assets/admin-shell.css'), ENT_QUOTES, 'UTF-8');
     return "<!doctype html>\n<html lang=\"en\">\n<head>\n"
         . "  <meta charset=\"utf-8\">\n"
         . "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"

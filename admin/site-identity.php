@@ -144,8 +144,8 @@ $currentShareImageId = (int)($currentShareImage['id'] ?? 0);
 $shareImageReady = (string)($currentShareImage['url'] ?? '') !== '';
 
 $siteNameValue = (string)bms_setting_or_config('site_name');
-$siteTaglineValue = (string)bms_setting_or_config('site_tagline');
-$siteFooterValue = bms_site_footer_text();
+$siteTaglineValue = bms_site_identity_field_text((string)bms_setting_or_config('site_tagline'));
+$siteFooterValue = bms_site_identity_field_text(bms_site_footer_text());
 $poweredByEnabled = bms_show_powered_by();
 $faviconReady = (string)($currentFavicon['url'] ?? '') !== '';
 $faviconTooLarge = bms_pwa_favicon_too_large_message();

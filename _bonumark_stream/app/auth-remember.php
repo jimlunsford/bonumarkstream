@@ -49,14 +49,9 @@ function bms_remember_login_days(): int
     return $days;
 }
 
-function bms_remember_cookie_name(): string
-{
-    return 'bms_remember';
-}
-
 function bms_remember_cookie_path(): string
 {
-    return bms_cookie_path(bms_base_path());
+    return bms_cookie_path(bms_cookie_folder());
 }
 
 /**
@@ -375,14 +370,15 @@ function bms_create_remember_token(array $user): bool
  * such a cookie, and signing in stays bms_restore_remembered_login()'s,
  * which reads the device again with its account. When the device cannot be
  * read, the answer is yes, so the session is kept, as it was before this
- * check.
+ * check. $name is another name the cookie can have
+ * (bms_remember_cookie_name()).
  */
-function bms_remember_cookie_names_device(): bool
+function bms_remember_cookie_names_device(?string $name = null): bool
 {
     if (!bms_remember_login_enabled()) {
         return false;
     }
-    $parts = explode(':', bms_cookie_text(bms_remember_cookie_name()), 2);
+    $parts = explode(':', bms_cookie_text($name ?? bms_remember_cookie_name()), 2);
     $selector = $parts[0] ?? '';
     $validator = $parts[1] ?? '';
     if (!preg_match('/^[a-f0-9]{24}$/', $selector) || !preg_match('/^[a-f0-9]{64}$/', $validator)) {

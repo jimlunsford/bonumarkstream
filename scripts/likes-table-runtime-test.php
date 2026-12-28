@@ -87,8 +87,11 @@ bts_section('Only the migrations create the likes table', static function () use
         }
     }
     $creates = array_values(array_unique($creates));
-    bts_check($creates === ['_bonumark_stream/app/database.php: bms_run_migrations'],
-        'The only table the application creates outside its migrations is the migration ledger (' . implode('; ', $creates) . ')');
+    sort($creates);
+    // The installer tries the database user's rights on a table of its own,
+    // and drops it (scripts/installer-first-install-runtime-test.php).
+    bts_check($creates === ['_bonumark_stream/app/database.php: bms_database_require_table_rights', '_bonumark_stream/app/database.php: bms_run_migrations'],
+        'The only tables the application creates outside its migrations are the migration ledger and the installer\'s test table (' . implode('; ', $creates) . ')');
 
     $initial = (array)require $source . '/_bonumark_stream/migrations/0001_initial_schema.php';
     $likes = array_values(array_filter($initial, static fn($statement): bool => str_contains((string)$statement, '`{{prefix}}stream_likes`')));

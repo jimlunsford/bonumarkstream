@@ -282,7 +282,7 @@ foreach ([
 bms_system_test_state(['checks'=>[['status'=>'pass','label'=>'Pass fixture','message'=>'Passing.'],['status'=>'warning','label'=>'Warning fixture','message'=>'Warning.'],['status'=>'error','label'=>'Error fixture','message'=>'Failing.']]]);
 $checkScreen=bms_system_test_screen($get('system-check')['body']);
 $checkRows=static fn(array $screen):array=>array_map(static fn(DOMElement $row):array=>[bms_system_test_text(bms_system_test_nodes($screen,'./span',$row)[0]??null),bms_system_test_text(bms_system_test_nodes($screen,'./div/h3',$row)[0]??null),bms_system_test_text(bms_system_test_nodes($screen,'./div/p',$row)[0]??null)],bms_system_test_nodes($screen,'./div/section/div[@class="system-check-list"]/article[@class="system-check-row"]'));
-bts_check_same($checkRows($checkScreen),[['ERROR','Error fixture','Failing.'],['WARNING','Warning fixture','Warning.'],['PASS','Pass fixture','Passing.']],'System Check lists failures, then warnings, then passes');
+bts_check_same($checkRows($checkScreen),[['FAIL','Error fixture','Failing.'],['WARN','Warning fixture','Warning.'],['PASS','Pass fixture','Passing.']],'System Check lists failures, then warnings, then passes');
 bts_check_same(bms_system_test_texts($checkScreen,'./div/section/h2'),['Hosting and application checks','Interpreting these checks'],'System Check sections');
 bts_check(str_starts_with(bms_system_test_texts($checkScreen,'./p',bms_system_test_section($checkScreen,'Interpreting these checks')??$checkScreen['body'])[0]??'','Checks report conditions and do not perform repairs.'),'System Check says checks report conditions and do not perform repairs');
 bts_check(bms_system_test_nodes($checkScreen,'.//form')===[],'System Check offers no action that changes the installation');

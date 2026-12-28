@@ -1504,6 +1504,14 @@ body.bonumark-admin .flash.notice.info .notice-copy strong {
   color: var(--muted);
 }
 
+/* A file's name has no space to break at. */
+.media-detail-list strong,
+body.bonumark-admin .media-diagnostic-grid strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
 .form-actions-row,
 .side-card-actions {
   display: flex;
@@ -1529,7 +1537,7 @@ body.bonumark-admin .flash.notice.info .notice-copy strong {
 
 @media (max-width: 900px) {
   .media-edit-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

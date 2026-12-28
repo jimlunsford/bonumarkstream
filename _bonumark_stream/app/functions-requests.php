@@ -187,7 +187,7 @@ function bms_is_https_from(string $https, string $forwardedProto, string $remote
 
 function bms_session_cookie_path(): string
 {
-    return bms_cookie_path(bms_base_path());
+    return bms_cookie_path(bms_cookie_folder());
 }
 
 /**
@@ -204,13 +204,26 @@ function bms_cookie_path(string $base): string
     return (string)preg_replace_callback('/[\x00-\x20"#<>?`{}\x7f-\xff]/', static fn(array $byte): string => sprintf('%%%02X', ord($byte[0])), $path);
 }
 
-function bms_session_cookie_name(): string
+/** The name of the session cookie of a site in the folder $base, or in the one this site's cookies are for (bms_cookie_folder()). */
+function bms_session_cookie_name(?string $base = null): string
 {
-    $base = bms_base_path();
+    $base ??= bms_cookie_folder();
     if ($base === '') {
         return 'bms_session_root';
     }
     return 'bms_session_' . substr(hash('sha256', $base), 0, 16);
+}
+
+/**
+ * The name of the remembered-device cookie of a site in the folder $folder,
+ * or in the one this site's cookies are for (bms_cookie_folder()): the plain
+ * name in the site's own folder, and another where Admin is open in another
+ * one, so the two are told apart.
+ */
+function bms_remember_cookie_name(?string $folder = null): string
+{
+    $folder ??= bms_cookie_folder();
+    return 'bms_remember' . ($folder === bms_base_path() ? '' : '_' . substr(hash('sha256', $folder), 0, 16));
 }
 
 /**
@@ -1219,4 +1232,25 @@ function bms_redirect(string $url): never
 {
     header('Location: ' . $url);
     exit;
+}
+
+/**
+ * Go to the installer, for this once: the shipped .htaccess has browsers keep
+ * an answer that names no time of its own for five minutes, and Home would
+ * lead to the installer after the site is installed.
+ */
+function bms_redirect_to_installer(): never
+{
+    header('Cache-Control: no-store');
+    bms_redirect(bms_url_path('install.php'));
+}
+
+/**
+ * The number a settings form sent for $key, brought into $min to $max. One
+ * that was emptied, or isn't a number, is the setting's default.
+ */
+function bms_number_setting_from_request(string $key, int $min, int $max): int
+{
+    $value = trim(bms_request_text($_POST, $key));
+    return max($min, min($max, (int)(is_numeric($value) ? $value : bms_default_config()[$key])));
 }

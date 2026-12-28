@@ -145,10 +145,11 @@ bts_section('The numbers', static function () use ($site): void {
         ini_set('memory_limit', '64M');
         $limited = [bms_media_image_decode_bytes(8000, 8000), bms_media_image_fits_memory(8000, 8000), bms_media_image_fits_memory(1000, 1000)];
         ini_set('memory_limit', '-1');
-        bts_out(['limited' => $limited, 'unlimited' => bms_media_image_fits_memory(8000, 8000)]);
+        bts_out(['limited' => $limited, 'unlimited' => [bms_media_image_fits_memory(6000, 6000), bms_media_image_fits_memory(12000, 12000), bms_media_image_too_large_message(12000, 12000)]]);
         PHP);
-    // JSON writes the float 512000000.0 as 512000000.
-    bts_check_same($numbers, ['limited' => [512000000, false, true], 'unlimited' => true], 'Under 64 MB, 8000 × 8000 needs 512,000,000 bytes and does not fit, 1000 × 1000 fits; with no limit, 8000 × 8000 fits');
+    // JSON writes the float 512000000.0 as 512000000. 512 MB is 67.1 megapixels, less what the request holds.
+    $left = preg_match('/at most (6[5-7]\.\d) megapixels/', (string)($numbers['unlimited'][2] ?? ''), $match) === 1 ? $match[1] : 'none';
+    bts_check_same($numbers, ['limited' => [512000000, false, true], 'unlimited' => [true, false, 'This image is 12000 × 12000 pixels, more than this server has the memory to process. Resize it to at most ' . (string)$left . ' megapixels and upload it again.']], 'Under 64 MB, 8000 × 8000 needs 512,000,000 bytes and does not fit, 1000 × 1000 fits; with no limit, images have 512 MB: 6000 × 6000 fits, 12000 × 12000 does not');
 });
 
 bts_section('A Remote API upload', static function () use ($site, $root, $prefix, $large, $message): void {

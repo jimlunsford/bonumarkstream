@@ -26,6 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf('admin-login');
     try {
         if (bms_attempt_login($username, bms_request_text($_POST, 'password'), $remember, $signOutOthers)) {
+            bms_note_admin_folder();
             bms_redirect($returnTo);
         }
         $error = bms_sign_in_could_not_finish() ? bms_sign_in_again_message() : 'That username and password did not work, or too many failed attempts were made.';
@@ -36,11 +37,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = bms_admin_exception_message($e, BMS_PUBLIC_FAILURE_NOTICE);
     }
 }
-$signOutScriptUrl = htmlspecialchars(bms_asset_url('assets/sign-out.js'), ENT_QUOTES, 'UTF-8');
+$signOutScriptUrl = htmlspecialchars(bms_admin_asset_url('assets/sign-out.js'), ENT_QUOTES, 'UTF-8');
 // Showing the form starts no session: it carries a signed token instead.
 $csrfToken = bms_form_token('admin-login');
 // The page header the installer shares, with the site's icon.
-echo bms_sign_in_page_head('Bonumark Stream Login', bms_pwa_meta_tags(), '  <script src="' . $signOutScriptUrl . '"' . (bms_request_at_base_path() ? '' : ' data-every-copy') . ' defer></script>' . "\n");
+echo bms_sign_in_page_head('Bonumark Stream Login', bms_pwa_meta_tags(), '  <script src="' . $signOutScriptUrl . '"' . bms_sign_out_script_attribute() . ' defer></script>' . "\n");
 ?>
   <main class="admin-wrap narrow">
     <h1>Bonumark Stream Login</h1>

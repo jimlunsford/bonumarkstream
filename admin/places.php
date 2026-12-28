@@ -163,5 +163,5 @@ bms_admin_header('Local Places', $actions);
     <?php endif; ?>
   </section>
 <?php endif; ?>
-<script src="<?= htmlspecialchars(bms_asset_url('assets/admin-places.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
+<script src="<?= htmlspecialchars(bms_admin_asset_url('assets/admin-places.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

@@ -740,6 +740,12 @@ function bms_notice_asset_url(string $path): string
     try {
         $folder = bms_is_installed() ? bms_config()['base_path'] : bms_request_base_path();
         $folder = is_string($folder) ? $folder : '';
+        // config.php keeps the folder the site was installed in. Where the
+        // site moved since, the address asked for is in the new one.
+        $open = bms_request_base_path();
+        if (bms_folder_of_path((string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH), $open, $folder) === $open) {
+            $folder = $open;
+        }
     } catch (Throwable $e) {
         // config.php can't be read, which is logged.
         $folder = bms_request_base_path();

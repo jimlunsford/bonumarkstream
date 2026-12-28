@@ -170,7 +170,7 @@ bts_section('Links', static function () use ($site, $pdo, $prefix, $ids, &$mallo
     $long = static fn(int $length): string => str_pad('https://example.com/?', $length, 'a');
     $links = static fn(int $length): array => ep_rows(ep_open($site, $mallory), 'profile_links', [['label' => 'Long', 'url' => $long($length)]]);
     bts_check_same(ep_save($site, $mallory, $links(2048)), '', 'A link of 2,048 characters: the notice');
-    bts_check_same(ep_save($site, $mallory, $links(2049)), 'error: Profile link URL is too long. Keep it under 2048 characters.', 'One of 2,049: the notice');
+    bts_check_same(ep_save($site, $mallory, $links(2049)), 'error: The URL of the Profile link "Long" is too long. Keep it under 2048 characters.', 'One of 2,049: the notice, which names the link');
     $featured = static fn(int $length): array => ep_rows(ep_open($site, $mallory), 'featured_items', [['type' => 'external', 'target' => $long($length), 'title' => 'Long', 'description' => '']]);
     bts_check_same(ep_save($site, $mallory, $featured(2049)), 'error: Featured link URL is too long. Keep it under 2048 characters.', 'A featured link of 2,049: the notice');
     bts_check_same(ep_save($site, $mallory, ['website' => $long(255)] + ep_open($site, $mallory)), '', 'A website of 255 characters: the notice');
@@ -179,6 +179,9 @@ bts_section('Links', static function () use ($site, $pdo, $prefix, $ids, &$mallo
     $pdo->prepare('UPDATE `' . $prefix . 'user_profiles` SET links_json = ?, featured_items_json = ? WHERE user_id = ?')->execute([json_encode([['label' => 'Long', 'url' => $long(300000)], ['label' => 'Short', 'url' => 'https://short.example/']]), json_encode([['type' => 'external', 'target' => $long(300000), 'title' => 'Long', 'description' => '']]), $ids['mallory']]);
     $page = bts_request($site, '/profile/mallory', $guest);
     bts_check($page['status'] === 200 && $page['bytes'] < 100000 && str_contains($page['body'], 'https://short.example/'), 'A Profile leaves out longer links stored before (' . $page['bytes'] . ' bytes)');
+    $stored = static fn(): array => array_map(static fn(array $link): string => $link['label'] . ' ' . strlen($link['url']), json_decode((string)$pdo->query('SELECT links_json FROM `' . $prefix . 'user_profiles` WHERE user_id = ' . $ids['mallory'])->fetchColumn(), true));
+    bts_check_same([ep_save($site, $mallory, ['headline' => 'Changed beside a long link'] + ep_open($site, $mallory)), $stored()], ['', ['Long 300000', 'Short ' . strlen('https://short.example/')]], 'A save that changes another field: the notice, and the links');
+    bts_check_same([ep_save($site, $mallory, ep_rows(ep_open($site, $mallory), 'profile_links', [['label' => 'Long', 'url' => $long(300000)], ['label' => 'Newer', 'url' => $long(2050)]])), $stored()], ['error: The URL of the Profile link "Newer" is too long. Keep it under 2048 characters.', ['Long 300000', 'Short ' . strlen('https://short.example/')]], 'A new link that is too long beside it: the notice, and the links');
     ep_save($site, $mallory, ep_rows(ep_rows(ep_open($site, $mallory), 'profile_links', []), 'featured_items', []));
 });
 

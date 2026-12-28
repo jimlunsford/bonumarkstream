@@ -209,6 +209,40 @@ bts_expect(str_contains($response['body'], 'Enter a valid admin email') && !str_
 $response = bts_request($site, '/admin/settings.php', $sessions['owner'], array_replace($form, ['site_name' => ' ', 'site_admin_email' => '', 'timezone' => 'Not/A_Timezone']));
 $fallbacks = bms_settings_test_values($pdo, $prefix);
 bts_expect($response['status'] === 302 && $fallbacks['site_name'] === 'Bonumark Stream' && $fallbacks['site_admin_email'] === '' && $fallbacks['timezone'] === 'UTC', 'Blank name/email and invalid timezone preserve existing fallbacks');
+
+// Work 86F: a stored time zone that PHP leaves out of its list stays, and the
+// tagline and the footer text show as they were typed.
+$store = static function (string $key, string $value) use ($pdo, $prefix): void {
+    $pdo->prepare("INSERT INTO `{$prefix}settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$key, $value]);
+};
+$value = static fn(string $key): string => (string)$pdo->query("SELECT setting_value FROM `{$prefix}settings` WHERE setting_key = " . $pdo->quote($key))->fetchColumn();
+$renamed = array_values(array_filter(['Europe/Kiev', 'America/Godthab', 'Asia/Rangoon', 'US/Eastern'], static fn(string $zone): bool => !in_array($zone, DateTimeZone::listIdentifiers(), true) && @timezone_open($zone) !== false))[0] ?? '';
+$general = static fn(): array => bts_form_fields((string)bts_request($site, '/admin/settings.php', $sessions['owner'])['body'], 'name="site_name"');
+if ($renamed === '') {
+    // As where the system's time zones, without the earlier names, are PHP's.
+    bts_skip('A site on a zone that was renamed', 'this PHP knows none of them');
+}
+foreach (($renamed === '' ? [] : [$renamed => $renamed]) + ['Pacific/Auckland' => 'Pacific/Auckland', 'Not/A_Timezone' => 'UTC'] as $stored => $kept) {
+    $store('timezone', $stored);
+    $fields = $general();
+    bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_name' => 'Another name'] + $fields);
+    bts_check($fields['timezone'] === $kept && $value('timezone') === $kept, 'A site on ' . $stored . ' has ' . $kept . ' chosen in General, and after a save of another field (' . $fields['timezone'] . ', ' . $value('timezone') . ')');
+}
+$identityForm = static fn(): array => bts_form_fields((string)bts_request($site, '/admin/site-identity.php', $sessions['owner'])['body'], 'name="site_footer_text"');
+foreach (['Boats & weather', 'Say "hi" & <a href="https://example.test/?a=1&b=2">it\'s here</a>', 'AT&T; R&D', 'one &lt; two &amp;lt; three', 'a < b'] as $typed) {
+    bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_tagline' => $typed] + $general());
+    $stored = $value('site_tagline');
+    $shown = $general()['site_tagline'];
+    bts_request($site, '/admin/settings.php', $sessions['owner'], $general());
+    $again = $value('site_tagline');
+    $readsAsTyped = !str_contains($typed, ';') && !str_contains($typed, ' < ') ? str_replace('&b=2', '&amp;b=2', $typed) : $shown;
+    bts_check($again === $stored && $shown === $readsAsTyped, 'The tagline ' . $typed . ' shows as ' . $shown . ', and a save that changes nothing stores the same');
+    bts_request($site, '/admin/site-identity.php', $sessions['owner'], ['site_footer_text' => $typed] + $identityForm());
+    $stored = $value('site_footer_text');
+    $fields = $identityForm();
+    bts_request($site, '/admin/site-identity.php', $sessions['owner'], $fields);
+    bts_check($fields['site_footer_text'] === $shown && $fields['site_tagline'] === $shown && $value('site_footer_text') === $stored, 'In Site Identity, so do the footer text and the tagline');
+}
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Settings requests introduce no migrations');
 $public = bts_request($site, '/', $guest);
 bts_expect($public['status'] === 200 && !str_contains($public['body'], 'assets/admin-shell.css') && !str_contains($public['body'], 'assets/admin-settings.css'), 'Public homepage renders without Admin foundation assets');

@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-27.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-28.
 
 ## How To Use This File
 
@@ -22,7 +22,7 @@ Other records:
 
 ## Current State
 
-As of 2026-12-27:
+As of 2026-12-28:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.11 (`7e065e4`), a development build, delivered 2026-12-20. Not a public release. It packages Works 71 to 75.
@@ -62,6 +62,8 @@ These ship in v0.8.12.
 | 86A | [#149](https://github.com/jimlunsford/bonumarkstream/pull/149) | ActivityPub, sending, blocks and the inbox: one follower's missing profile doesn't stop the others' delivery, and a server that is away gets nearly three days; deliveries hold no other task up; a lookup of another server's profile has a time limit; a block holds until the owner lifts it in Admin; followers hear of what changed during a pause, and of a new name, picture or About; settled delivery records go after 30 days |
 | 86D | [#148](https://github.com/jimlunsford/bonumarkstream/pull/148) | Markdown Folders, the import and exports: an import keeps what it replaces in Revisions and names those posts; without Force only new files come in; an item its file marks as a draft stays a draft, from every format; a bad file is left out and named, and the rest come in; the result counts what got another address, what was skipped and what wasn't copied; an export that breaks off leaves nothing on the server |
 | 86E | [#150](https://github.com/jimlunsford/bonumarkstream/pull/150) | The upgrader: an upgrade that was stopped can be run again with the same package, and each file is the old one or the new one, whole; pages say that the site is being updated for the moment it takes; the owner's lines in the main `.htaccess` and own files in the software's folders stay; Upgrade says which ZIP is too large for the server and why a database change failed; System Check compares the release's files with what the release shipped; the owner-run upgrade names everything in its way, works from outside a site of v0.6.0 or later, and has a worked example for a server with two accounts |
+| 86B | [#151](https://github.com/jimlunsford/bonumarkstream/pull/151) | ActivityPub, what others see and what the owner sees: the Following collection gives the number only; an approved reply that changes waits for approval again; a photo without a description is sent without a name; a reply from Following reaches the person it answers; pictures, polls and articles come in; a private note says so and can't be boosted; content warnings hold; the Dashboard counts what waits |
+| 86F | [#152](https://github.com/jimlunsford/bonumarkstream/pull/152) | The installer, settings and six small ones: a site that moved takes its new address in Admin, which works there before; the installer checks lengths and database rights before it makes anything, ends signed in when Install is pressed twice, and says what stops it; General keeps a renamed time zone, and an emptied number takes its default; Edit Media and the composer with a place fit a phone; a link card's picture address is whole; a Profile link that didn't change stops no save; images have a memory limit where PHP has none |
 
 ### Done Since v0.8.10
 

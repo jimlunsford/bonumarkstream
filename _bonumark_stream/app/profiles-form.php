@@ -232,7 +232,7 @@ function bms_profile_values_from_form(array $form, array $files, int $userId, ar
         'location' => bms_profile_text_with_limit($form['location'], 190, 'Location'),
         'about_markdown' => bms_profile_text_with_limit($form['about_markdown'], 12000, 'About section'),
         'now_text' => bms_profile_text_with_limit($form['now_text'], 800, 'Now section'),
-        'links' => bms_profile_normalize_links_input($form['links']),
+        'links' => bms_profile_normalize_links_input($form['links'], is_array($stored['links'] ?? null) ? $stored['links'] : []),
         'interests' => bms_profile_normalize_interests($form['interests'], $interests),
         'featured_items' => bms_profile_normalize_featured_input($form['featured_items'], is_array($stored['featured_items'] ?? null) ? $stored['featured_items'] : []),
         'show_post_count' => $form['show_post_count'],
