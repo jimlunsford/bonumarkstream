@@ -442,7 +442,12 @@ body.bonumark-public .stream-public-notice.is-error { border-color: var(--danger
   border-color: var(--accent);
 }
 
+/* As wide as the composer, whatever a place is called: its own width counts
+   for nothing when the composer's is worked out. */
 .local-places-picker {
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
   margin: 10px 0;
   border: 1px solid var(--line);
   border-radius: 12px;
