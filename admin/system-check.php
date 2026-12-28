@@ -25,7 +25,7 @@ bms_admin_header('System Check', [
     <?php foreach (['fail', 'warning', 'pass'] as $group): ?>
       <?php foreach ($checks as $check): $status = strtolower((string)($check['status'] ?? 'warning')); $severity = $status === 'pass' ? 'pass' : (in_array($status, ['fail', 'error'], true) ? 'fail' : 'warning'); if ($severity !== $group) { continue; } ?>
       <article class="system-check-row">
-        <span class="operation-risk-label <?= $severity === 'pass' ? 'is-safe' : ($severity === 'fail' ? 'is-destructive' : 'is-warning') ?>"><?= htmlspecialchars(strtoupper($status), ENT_QUOTES, 'UTF-8') ?></span>
+        <span class="operation-risk-label <?= $severity === 'pass' ? 'is-safe' : ($severity === 'fail' ? 'is-destructive' : 'is-warning') ?>"><?= $severity === 'warning' ? 'WARN' : strtoupper($severity) ?></span>
         <div><h3><?= htmlspecialchars((string)($check['label'] ?? 'Check'), ENT_QUOTES, 'UTF-8') ?></h3><p><?= htmlspecialchars((string)($check['message'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p></div>
       </article>
       <?php endforeach; ?>

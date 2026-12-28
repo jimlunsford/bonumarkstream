@@ -17,12 +17,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $pwaShareTarget = !empty($_POST['pwa_share_target_enabled']) ? '1' : '0';
     $rememberLoginEnabled = !empty($_POST['remember_login_enabled']) ? '1' : '0';
     $rememberLoginWasEnabled = bms_remember_login_enabled();
-    $rememberLoginDays = max(1, min(90, (int)($_POST['remember_login_days'] ?? 30)));
+    $rememberLoginDays = bms_number_setting_from_request('remember_login_days', 1, 90);
     $streamIndexPolicy = (string)($_POST['stream_index_policy'] ?? 'smart');
     if (!in_array($streamIndexPolicy, ['all', 'smart', 'noindex'], true)) {
         $streamIndexPolicy = 'smart';
     }
-    $streamCount = max(1, min(100, (int)($_POST['stream_posts_per_page'] ?? 20)));
+    $streamCount = bms_number_setting_from_request('stream_posts_per_page', 1, 100);
 
     try {
         bms_set_setting('homepage_mode', 'stream');
@@ -70,7 +70,9 @@ $sitemapStreamPosts = (string)bms_setting_or_config('sitemap_include_stream_post
 $sitemapPages = (string)bms_setting_or_config('sitemap_include_pages') === '1';
 $sitemapProfiles = (string)bms_setting_or_config('sitemap_include_profiles') === '1';
 $pwaEnabled = bms_pwa_enabled();
-$pwaShareTarget = bms_pwa_share_target_enabled();
+// What is stored, not whether it works now: with the app off it doesn't, and
+// the next save would store that.
+$pwaShareTarget = (string)bms_setting_or_config('pwa_share_target_enabled') === '1';
 $rememberLoginEnabled = bms_remember_login_enabled();
 $rememberLoginDays = bms_remember_login_days();
 $manifestUrl = bms_pwa_manifest_url();
@@ -99,7 +101,7 @@ bms_admin_header('Reading Settings', [
     <div class="settings-field-grid">
       <div class="settings-field-card">
         <label for="stream_posts_per_page">Stream Posts per page</label>
-        <input type="number" id="stream_posts_per_page" name="stream_posts_per_page" min="1" max="100" value="<?= htmlspecialchars((string)$streamCount, ENT_QUOTES, 'UTF-8') ?>">
+        <input type="number" id="stream_posts_per_page" name="stream_posts_per_page" min="1" max="100" required value="<?= htmlspecialchars((string)$streamCount, ENT_QUOTES, 'UTF-8') ?>">
         <p class="field-help">Allowed range is 1 to 100 posts.</p>
       </div>
       <div class="settings-field-card">
@@ -148,7 +150,7 @@ bms_admin_header('Reading Settings', [
     <div class="settings-field-grid">
       <div class="settings-field-card">
         <label for="remember_login_days">Remember device for</label>
-        <input id="remember_login_days" type="number" name="remember_login_days" min="1" max="90" value="<?= htmlspecialchars((string)$rememberLoginDays, ENT_QUOTES, 'UTF-8') ?>">
+        <input id="remember_login_days" type="number" name="remember_login_days" min="1" max="90" required value="<?= htmlspecialchars((string)$rememberLoginDays, ENT_QUOTES, 'UTF-8') ?>">
         <p class="field-help">Days after the device was last used. Allowed range is 1 to 90 days. The default is 30.</p>
       </div>
     </div>

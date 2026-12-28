@@ -5,6 +5,13 @@ bms_require_login();
 bms_require_capability('manage_settings');
 
 $timezones = DateTimeZone::listIdentifiers();
+// PHP still knows zones that were renamed since, such as Europe/Kiev, but
+// leaves them out of its list. The site's own is a choice, and stays chosen.
+$storedTimezone = (string)bms_setting_or_config('timezone');
+if (!in_array($storedTimezone, $timezones, true) && @timezone_open($storedTimezone) !== false) {
+    $timezones[] = $storedTimezone;
+    sort($timezones, SORT_STRING);
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
     // Change the site's address from http to https: the form below, shown
@@ -85,8 +92,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $siteName = (string)bms_setting_or_config('site_name');
-$tagline = (string)bms_setting_or_config('site_tagline');
-$timezone = (string)bms_setting_or_config('timezone');
+$tagline = bms_site_identity_field_text((string)bms_setting_or_config('site_tagline'));
+$timezone = in_array($storedTimezone, $timezones, true) ? $storedTimezone : 'UTC';
 $adminEmail = (string)bms_setting_or_config('site_admin_email', (string)(bms_current_user()['email'] ?? ''));
 $baseUrl = (string)bms_setting_or_config('base_url');
 $basePath = (string)bms_setting_or_config('base_path');

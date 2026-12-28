@@ -1232,3 +1232,13 @@ function bms_redirect_to_installer(): never
     header('Cache-Control: no-store');
     bms_redirect(bms_url_path('install.php'));
 }
+
+/**
+ * The number a settings form sent for $key, brought into $min to $max. One
+ * that was emptied, or isn't a number, is the setting's default.
+ */
+function bms_number_setting_from_request(string $key, int $min, int $max): int
+{
+    $value = trim(bms_request_text($_POST, $key));
+    return max($min, min($max, (int)(is_numeric($value) ? $value : bms_default_config()[$key])));
+}

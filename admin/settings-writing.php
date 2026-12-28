@@ -11,7 +11,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $defaultEditor = 'visual';
     }
     $autosaveEnabled = isset($_POST['autosave_enabled']) ? '1' : '0';
-    $mediaLimit = max(1, min(128, (int)($_POST['media_upload_limit_mb'] ?? 32)));
+    $mediaLimit = bms_number_setting_from_request('media_upload_limit_mb', 1, 128);
     $mediaPrivacyMode = (string)($_POST['media_privacy_mode'] ?? 'best_effort');
     if (!in_array($mediaPrivacyMode, ['best_effort', 'strict'], true)) {
         $mediaPrivacyMode = 'best_effort';
@@ -60,7 +60,7 @@ bms_admin_header('Writing Settings', [
       </div>
       <div class="settings-field-card">
         <label for="media_upload_limit_mb">Admin media upload limit</label>
-        <input type="number" id="media_upload_limit_mb" name="media_upload_limit_mb" min="1" max="128" value="<?= (int)$mediaLimit ?>">
+        <input type="number" id="media_upload_limit_mb" name="media_upload_limit_mb" min="1" max="128" required value="<?= (int)$mediaLimit ?>">
         <p class="field-help">Measured in megabytes. Server upload limits can still be lower.</p>
       </div>
       <div class="settings-field-card">
