@@ -230,6 +230,9 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await key('Control+b'); await key('Control+i'); await page.keyboard.type(' one');
     for (let i = 0; i < 12 && await page.evaluate(() => document.querySelector('#visual-editor').textContent.trim() !== 'say'); i += 1) { await key('Control+z'); }
     same(await read(), 'say', 'Undo takes back what was typed in bold and italics');
+    // A selection with italics in it, made bold and then not, is as it was: Chrome leaves a style that says bold on the italics.
+    await fill('some *it* words'); await page.click('#visual-editor'); await key('Control+a'); await key('Control+b'); await key('Control+a'); await key('Control+b');
+    same([(await shown()).replace(/ /g, ''), await read()], ['someiitiwords', 'some *it* words'], 'Bold switched off for a selection with italics in it goes');
     // What a paste brings in is read as before.
     await fill('say'); await page.click('#visual-editor'); await key('Control+End');
     await paste('two', '<i style="font-weight: bold;">two</i>');
