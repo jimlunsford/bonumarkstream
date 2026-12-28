@@ -1904,8 +1904,10 @@ function importers_wordpress_items(array $items): string
     return '<rss version="2.0" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wp="http://wordpress.org/export/1.2/"><channel><wp:wxr_version>1.2</wp:wxr_version>' . $xml . '</channel></rss>';
 }
 
+// The sites here use names every PHP lists: an alias such as America/Indianapolis
+// is missing from some systems' time zone data, and the site is then on UTC.
 bts_section('WordPress text, pictures and players through one converter (Work 86C)', static function () use ($source): void {
-    $site = bts_site_start(['source' => $source, 'timezone' => 'America/Indianapolis']);
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/New_York']);
     importers_download_double(bts_site($site)['root']);
     $owner = bts_login($site);
     $u = 'https://images.example';
@@ -1979,7 +1981,7 @@ bts_section('WordPress text, pictures and players through one converter (Work 86
 });
 
 bts_section('WordPress dates and addresses (Work 86C)', static function () use ($source): void {
-    $site = bts_site_start(['source' => $source, 'timezone' => 'America/Indianapolis']);
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/New_York']);
     $owner = bts_login($site);
     $japanese = '東京の港を歩いた日のことを書いておきたいと思います';
     $long = strtolower(substr(rawurlencode($japanese), 0, 198));
@@ -2108,7 +2110,7 @@ bts_section('X archives: videos, photos from the archive, threads, and a folder 
 });
 
 bts_section('Bluesky: threads, quotes, videos, likes, a cut file, and a new time zone (Work 86C)', static function () use ($source): void {
-    $site = bts_site_start(['source' => $source, 'timezone' => 'America/Indianapolis', 'php_ini' => ['memory_limit=128M']]);
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/New_York', 'php_ini' => ['memory_limit=128M']]);
     $owner = bts_login($site);
     $head = static fn(int $major, int $n): string => $n < 24 ? chr(($major << 5) | $n) : ($n < 256 ? chr(($major << 5) | 24) . chr($n) : ($n < 65536 ? chr(($major << 5) | 25) . pack('n', $n) : chr(($major << 5) | 26) . pack('N', $n)));
     $cbor = static function (mixed $value) use (&$cbor, $head): string {
@@ -2173,7 +2175,7 @@ bts_section('Bluesky: threads, quotes, videos, likes, a cut file, and a new time
 
     bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "settings` SET setting_value = 'Europe/Berlin' WHERE setting_key = 'timezone'");
     $config = bts_site($site)['root'] . '/_bonumark_stream/config.php';
-    file_put_contents($config, str_replace("'America/Indianapolis'", "'Europe/Berlin'", (string)file_get_contents($config)));
+    file_put_contents($config, str_replace("'America/New_York'", "'Europe/Berlin'", (string)file_get_contents($config)));
     importers_import($site, $owner, 'repo.car', 'application/octet-stream', $car, ['target_status' => 'published', 'duplicate_policy' => 'skip']);
     bts_check_same(count(importers_rows($site)), 4, 'After a change of time zone, the same file adds nothing');
     bts_site_stop($site);
