@@ -8,7 +8,6 @@
  */
 
 require_once __DIR__ . '/database.php';
-require_once __DIR__ . '/places.php';
 
 function bms_activitypub_context(bool $includeSecurity = false): array|string
 {
@@ -450,6 +449,7 @@ function bms_activitypub_post_hashtags(int $postId, ?string $baseUrl = null): ar
  */
 function bms_activitypub_check_in_html(array $page, string $contentHtml): string
 {
+    require_once __DIR__ . '/places.php';
     $label = trim(html_entity_decode(strip_tags($contentHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '' ? bms_place_shown_label($page) : '';
     return $label !== '' ? '<p>' . htmlspecialchars(bms_place_check_in_line($label), ENT_QUOTES, 'UTF-8') . '</p>' : '';
 }
