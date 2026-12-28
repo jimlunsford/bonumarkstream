@@ -234,7 +234,8 @@
   // A bare address (bms_autolink_plain_urls()): http:// or https://, up to
   // a space, a quotation mark, an angle bracket, or an inline element, and
   // not right after A to Z, 0 to 9, or an underscore, which is all that \b
-  // reads as a word here.
+  // reads as a word here. It ends before the marks that close bold or italics
+  // opened before it (mdAddressEnd()).
   const MD_BARE_ADDRESS = '\\bhttps?:\\/\\/[^ \\t\\n\\x0B\\f\\r<>"\\uE000-\\uF8FF]+';
   // An image's address otherwise, as the server reads it: up to the first
   // ")", spaces included, and as short as a title or the ")" after it
@@ -1115,6 +1116,112 @@
     });
   }
 
+  // bms_markdown_mark_runs(): the runs of asterisks and of underscores in
+  // text that can open or close bold or italics.
+  function mdMarkRuns(text) {
+    const words = {};
+    text.replace(MD_WORD_UNDERSCORES, function (whole, before, run, offset) {
+      words[offset + before.length] = true;
+      return whole;
+    });
+    const runs = [];
+    text.replace(/\*+|_+/g, function (marks, offset) {
+      if (!words[offset]) { runs.push({ at: offset, length: marks.length, mark: marks.charAt(0) }); }
+      return marks;
+    });
+    return runs;
+  }
+
+  // bms_markdown_read_marks(): open holds where the bold and the italics that
+  // are open so far start, or -1, in the order of the rules of emphasis() in
+  // mdRenderInline().
+  function mdReadMarks(run, open) {
+    const bold = run.mark === '*' ? 0 : 1;
+    const italic = bold + 2;
+    let length = run.length;
+    function close(pass) {
+      for (let inside = pass + 1; inside < 4; inside += 1) {
+        if (open[inside] > open[pass]) { open[inside] = -1; }
+      }
+      open[pass] = -1;
+    }
+    if (open[bold] !== -1 && length > 1) {
+      close(bold);
+      length -= 2;
+      if (length === 1 && open[italic] !== -1) {
+        close(italic);
+        length = 0;
+      } else if (length > 0) {
+        open[italic] = -1;
+      }
+    } else if (open[bold] !== -1) {
+      open[bold] = open[italic] = -1;
+    } else if (open[italic] !== -1 && (length === 1 || length === 3)) {
+      close(italic);
+      length -= 1;
+    } else if (length > 3) {
+      open[italic] = -1;
+    }
+    if (length === 1 || length === 3) { open[italic] = run.at; }
+    if (length > 1) { open[bold] = run.at + length - 2; }
+  }
+
+  // bms_markdown_closes_later(): whether the bold or italics open at an
+  // address are closed by the next marks of their kind after it.
+  function mdClosesLater(text, end, runs, run, mark, bold) {
+    for (; run < runs.length; run += 1) {
+      const next = runs[run];
+      if (next.at < end || next.mark !== mark || (!bold && next.length !== 1) || /[/=]/.test(text.charAt(next.at - 1))) { continue; }
+      return (!bold || next.length > 1) && !/[ \t\n\r\x0B\f]/.test(text.charAt(next.at - 1)) &&
+        /^(?:$|[ \t\n\r\x0B\f.,;:!?)\]}'"~|*_<>\u0080-\uFFFF-])/.test(text.charAt(next.at + next.length));
+    }
+    return false;
+  }
+
+  // bms_markdown_address_end(): where the bare address in text from at ends,
+  // before the marks that close bold or italics open there, or at end, where
+  // its characters end. run is the first run of marks from the address on.
+  function mdAddressEnd(text, at, end, runs, run, open) {
+    let inside = end;
+    if (Math.max.apply(null, open) === -1) { return end; }
+    const start = text.indexOf('/', at) + 2;
+    for (; run < runs.length && runs[run].at < end; run += 1) {
+      const from = runs[run].at;
+      const mark = runs[run].mark;
+      const length = runs[run].length;
+      const bold = mark === '*' ? 0 : 1;
+      const italic = bold + 2;
+      const pass = open[bold] !== -1 ? bold : italic;
+      const closing = open[pass] === -1 ? 0 : (pass === italic ? 1 : (open[italic] !== -1 && length > 2 ? 3 : 2));
+      if (closing === 0 || length < closing || from <= start) { continue; }
+      // Marks of the other kind that are read first, opened after these and
+      // closed right after them, leave these inside.
+      const next = runs[run + 1];
+      if (next && next.at < end && next.mark !== mark) {
+        const first = next.mark === '*' ? (next.length > 1 && open[0] !== -1 ? 0 : 2) : 1;
+        if (first < pass && open[first] > open[pass] && (first === 2 || next.length > 1)) { continue; }
+      }
+      // Past punctuation and the other kind of mark.
+      const after = from + length;
+      const others = '.,;:!?)]}\'~|-' + (mark === '*' ? '_' : '*');
+      let past = after;
+      while (past < end && past < after + 20 && others.indexOf(text.charAt(past)) !== -1) { past += 1; }
+      if (past === end) {
+        if (mdClosesLater(text, end, runs, run + 1, mark, pass === bold)) { continue; }
+        // Marks more than close belong to the address.
+        return after - closing;
+      }
+      if (pass === italic && length > 1) { continue; }
+      let again = past;
+      while (text.charAt(again) === mark) { again += 1; }
+      if (text.charCodeAt(past) > 127 || /^https?:\/\//i.test(text.substr(again, 8)) || (again > past && /[A-Za-z0-9]/.test(text.charAt(again)))) { return from; }
+      const word = /[A-Za-z0-9\u0080-\uFFFF]/.test(text.charAt(from - 1));
+      if (pass === bold && word) { return from; }
+      if (inside === end && /[A-Za-z0-9]/.test(text.charAt(after)) && (pass === bold || (word && text.indexOf(mark, end) === -1))) { inside = from; }
+    }
+    return inside;
+  }
+
   // bms_inline_markdown(), with each element it makes carrying the Markdown
   // it came from in data-md. Code spans, raw images, images, links, bare
   // links, and line breaks become placeholder characters from the private
@@ -1160,6 +1267,22 @@
       if (clean === '#') { return whole; }
       const alt = mdAttributeValue(attributes, 'alt');
       return token(source(whole), image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), source(whole)));
+    }
+    // bms_autolink_address()
+    function bareAddress(whole) {
+      let url = whole;
+      let trailing = '';
+      while (url !== '' && /[.,;:!?)\]]$/.test(url)) {
+        const last = url.slice(-1);
+        if ((last === ')' && url.split('(').length >= url.split(')').length) || (last === ']' && url.split('[').length >= url.split(']').length)) {
+          break;
+        }
+        trailing = last + trailing;
+        url = url.slice(0, -1);
+      }
+      const clean = mdCleanUrl(url);
+      if (clean === '#') { return null; }
+      return token(url, element('a', url, escapeHtml(url), mdAttr('href', clean))) + trailing;
     }
     // bms_markdown_emphasis(): underscores inside a word are text, held as
     // one element while the marks are read.
@@ -1229,20 +1352,34 @@
       value = value.replace(MD_RAW_IMAGES_LEFT, function (whole, place, attributes) {
         return place === undefined ? whole : place + rawImage(whole.slice(place.length), attributes);
       });
-      value = value.replace(MD_BARE_ADDRESSES, function (whole) {
-        let url = whole;
-        let trailing = '';
-        while (url !== '' && /[.,;:!?)\]]$/.test(url)) {
-          const last = url.slice(-1);
-          if ((last === ')' && url.split('(').length >= url.split(')').length) || (last === ']' && url.split('[').length >= url.split(']').length)) {
-            break;
+      const runs = mdMarkRuns(value);
+      const open = [-1, -1, -1, -1];
+      let run = 0;
+      value = value.replace(MD_BARE_ADDRESSES, function (whole, offset, text) {
+        const end = offset + whole.length;
+        const next = /\bhttps?:\/\//gi;
+        let output = '';
+        let at = offset;
+        while (true) {
+          for (; run < runs.length && runs[run].at < at; run += 1) { mdReadMarks(runs[run], open); }
+          const stop = mdAddressEnd(text, at, end, runs, run, open);
+          const link = bareAddress(text.slice(at, stop));
+          output += link === null ? text.slice(at, stop) : link;
+          // The marks in a link are its own; those left as text count.
+          for (; link !== null && run < runs.length && runs[run].at < stop; run += 1) {
+            const after = runs[run].at + runs[run].length - stop;
+            if (after > 0) {
+              runs[run] = { at: stop, length: after, mark: runs[run].mark };
+              break;
+            }
           }
-          trailing = last + trailing;
-          url = url.slice(0, -1);
+          if (stop === end) { return output; }
+          next.lastIndex = stop;
+          const found = next.exec(text);
+          if (!found || found.index + found[0].length >= end) { return output + text.slice(stop, end); }
+          at = found.index;
+          output += text.slice(stop, at);
         }
-        const clean = mdCleanUrl(url);
-        if (clean === '#') { return whole; }
-        return token(url, element('a', url, escapeHtml(url), mdAttr('href', clean))) + trailing;
       });
       // A line break: the spaces that end a paragraph line before a new
       // line (mdParagraphText()).

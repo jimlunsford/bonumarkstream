@@ -163,6 +163,33 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await read(), '**very *good* news**\n\nMore.', 'A paragraph nobody edited keeps its marks');
   });
 
+  // Work 89: a line made bold or italic that ends in a web address is stored
+  // so that the page shows it, and a space before the last mark goes behind it.
+  await step('Bold that ends in a web address', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const all = async (name) => { await page.click('#visual-editor'); await key('Control+a'); await key('Control+' + name); };
+    const linked = () => page.evaluate(() => Array.from(document.querySelectorAll('#visual-editor a')).map((link) => [link.getAttribute('href'), link.closest('strong') !== null, link.closest('em') !== null]));
+    const at = 'https://example.com/a';
+    for (const [markdown, names, expected, links] of [
+      ['see ' + at, ['b'], '**see ' + at + '**', [[at, true, false]]],
+      ['see ' + at, ['i'], '*see ' + at + '*', [[at, false, true]]],
+      ['see ' + at, ['b', 'i'], '***see ' + at + '***', [[at, true, true]]],
+      ['\u6771\u4eac' + at + ' and ' + at + '_', ['b'], '**\u6771\u4eac' + at + ' and ' + at + '_**', [[at, true, false], [at + '_', true, false]]],
+      ['old https://web.archive.org/web/*/example.com', ['i'], '*old https://web.archive.org/web/*/example.com*', [['https://web.archive.org/web/*/example.com', false, true]]],
+      ['all https://example.com/*', ['b'], '**all https://example.com/***', [['https://example.com/*', true, false]]],
+    ]) {
+      await fill(markdown);
+      for (const name of names) { await all(name); }
+      same(await read(), expected, markdown + ' made ' + names.join(' and ') + ' is stored with its marks around it');
+      await mode('visual');
+      same(await linked(), links, 'Read again, each link has its address and its marks');
+      same(await page.evaluate(() => document.querySelector('#visual-editor').textContent.trim()), markdown, 'And no mark shows');
+    }
+    await fill('**see ' + at + ' ** and more'); await select('p', -1); await key('Control+End'); await page.keyboard.type('.');
+    await mode('markdown'); await mode('visual');
+    same(await linked(), [[at, true, false]], 'Bold text with a space before its last marks stays bold after an edit');
+  });
+
   await step('Text a code box shows', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const boxed = 'Run:\n\n```sh\nls\ncd x\n```\n\nThen **read** it.\n\nEnd.';
