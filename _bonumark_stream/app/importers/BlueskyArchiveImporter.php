@@ -7,6 +7,9 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
     private const MAX_CAR_BYTES = 128_000_000;
     private const MAX_BLOCK_BYTES = 8_000_000;
 
+    /** The addresses of the posts earlier imports made, by the hash each ends in. @var ?array<string,string> */
+    private ?array $earlier = null;
+
     public function label(): string
     {
         return 'Bluesky/AT Protocol Archive';
@@ -658,9 +661,18 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
     /** The address of a post an earlier import made of the post with $hash, or ''. */
     private function earlierSlug(string $hash): string
     {
-        $statement = bms_db()->prepare('SELECT slug FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') AND (slug = ? OR slug LIKE ?) ORDER BY id LIMIT 1");
-        $statement->execute(['bluesky-' . $hash, 'bluesky-____-__-__-' . $hash]);
-        return (string)($statement->fetchColumn() ?: '');
+        // Read once for the whole file: one query for each post would read
+        // every earlier post each time.
+        if ($this->earlier === null) {
+            $this->earlier = [];
+            $slugs = bms_db()->query('SELECT slug FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') AND slug LIKE 'bluesky-%' ORDER BY id");
+            while (($slug = $slugs->fetchColumn()) !== false) {
+                if (preg_match('/^bluesky-(?:\d{4}-\d{2}-\d{2}-)?([0-9a-f]{12})$/D', (string)$slug, $match) === 1) {
+                    $this->earlier[$match[1]] ??= (string)$slug;
+                }
+            }
+        }
+        return $this->earlier[$hash] ?? '';
     }
 
     private function applyFacetsToText(string $text, array $facets): string
