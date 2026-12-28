@@ -172,7 +172,7 @@ const BMS_IMPORT_RESULT_MEDIA = 'Some of its media was not copied. ';
 /** An empty import summary, as each import step returns it. */
 function bms_import_empty_summary(): array
 {
-    return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'empty_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'private_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
+    return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'empty_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'ahead_as_draft' => [], 'private_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
 }
 
 /** Add one item's summary to the summary of its step. */
@@ -597,7 +597,9 @@ function bms_import_item_made_values(BMS_ImportItem $item, array $fields): array
  * source does not show to everyone, such as a private, draft, pending, or
  * scheduled one, whatever its format and whatever the target status asks for;
  * only a scheduled post whose source names its time stays scheduled where its
- * own status is asked for. A draft keeps no time that is still to come: see
+ * own status is asked for. So is one whose own date is still to come, as in
+ * Markdown Folders, but for a post a Bonumark export holds as published, with
+ * its own status. A draft keeps no time that is still to come: see
  * bms_import_draft_dates(). An item
  * left without anything to show, such as a post of one photo that can't be
  * copied, is a draft too, and named.
@@ -634,6 +636,10 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $status = 'draft';
     }
     $scheduledAt = '';
+    if ($status === 'published' && ($targetStatus === 'published' || !$exact) && bms_portability_utc_from_value($item->metaValue('published_at')) > gmdate('Y-m-d H:i:s')) {
+        $named[] = 'ahead_as_draft';
+        $status = 'draft';
+    }
     if ($status === 'scheduled' && $contentType === 'stream') {
         // A scheduled post needs a time still ahead. Without one it
         // would never publish, or publish at once, so it waits as a draft.
