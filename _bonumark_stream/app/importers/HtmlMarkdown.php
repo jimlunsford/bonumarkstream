@@ -399,7 +399,7 @@ final class BMS_HtmlMarkdown
     }
 
     /**
-     * The spaces, new lines and line breaks ($break) at the start and at the
+     * The spaces, hard ones too, new lines and line breaks ($break) at the start and at the
      * end of the HTML from $from to $to, those behind the tags it begins with, an empty element's
      * too, and before the end tags it ends with, each as where it stands and its length.
      *
@@ -410,7 +410,7 @@ final class BMS_HtmlMarkdown
         $first = [];
         $at = $from;
         while ($at < $to) {
-            $length = min(strspn($html, " \t\n\r\0\x0B", $at), $to - $at);
+            $length = min(self::spaceAt($html, $at, true), $to - $at);
             if ($length === 0 && $break !== '' && substr_compare($html, $break, $at, strlen($break)) === 0) {
                 $length = strlen($break);
             }
@@ -428,7 +428,7 @@ final class BMS_HtmlMarkdown
         for ($fromEnd = 0; $to - $fromEnd > $at;) {
             $end = $to - $fromEnd;
             $tail = substr($html, max($at, $end - 1024), min(1024, $end - $at));
-            $length = strlen($tail) - strlen(rtrim($tail));
+            $length = self::spaceBefore($tail, true);
             if ($length === 0 && $break !== '' && str_ends_with($tail, $break)) {
                 $length = strlen($break);
             }
@@ -442,6 +442,20 @@ final class BMS_HtmlMarkdown
             $fromEnd += $length;
         }
         return [$first, array_reverse($last)];
+    }
+
+    /** How long the run of spaces and new lines, or the hard space, at $at in $text is: 0 for none. A hard space can be written as a reference in $html. */
+    private static function spaceAt(string $text, int $at, bool $html = false): int
+    {
+        $length = strspn($text, " \t\n\r\0\x0B", $at);
+        return $length === 0 && preg_match($html ? '/\G(?:\xC2\xA0|&nbsp;|&#0*+160;|&#x0*+a0;)/i' : '/\G\xC2\xA0/', $text, $space, 0, $at) === 1 ? strlen($space[0]) : $length;
+    }
+
+    /** The same at the end of $text. */
+    private static function spaceBefore(string $text, bool $html = false): int
+    {
+        $length = strlen($text) - strlen(rtrim($text));
+        return $length === 0 && preg_match($html ? '/(?:\xC2\xA0|&nbsp;|&#0{0,8}160;|&#x0{0,8}a0;)\z/i' : '/\xC2\xA0\z/', substr($text, -16), $space) === 1 ? strlen($space[0]) : $length;
     }
 
     /** $html without the characters that stand for marks (HELD). */
@@ -585,11 +599,17 @@ final class BMS_HtmlMarkdown
         return $written;
     }
 
-    /** $text between two of $mark, the spaces and line breaks at either end outside them. */
+    /** $text between two of $mark, the spaces, hard ones too, and line breaks at either end outside them. */
     private static function marks(string $text, string $mark, ?string $closing = null): string
     {
-        $start = strlen($text) - strlen(ltrim($text));
-        $end = strlen(rtrim($text));
+        $start = 0;
+        while (($length = self::spaceAt($text, $start)) > 0) {
+            $start += $length;
+        }
+        $end = strlen($text);
+        while ($end > $start && ($length = self::spaceBefore(substr($text, max($start, $end - 1024), min(1024, $end - $start)))) > 0) {
+            $end -= $length;
+        }
         return substr($text, 0, $start) . $mark . substr($text, $start, $end - $start) . ($closing ?? $mark) . substr($text, $end);
     }
 
@@ -1403,7 +1423,7 @@ final class BMS_HtmlMarkdown
         // Only the ends are looked at: a pattern over all the text so far, or
         // over a long element, takes long or gives up.
         $last = substr(strtr(substr($before, -3), self::HELD_MARKS), -1);
-        $follows = in_array($last, ['*', '_'], true) && $inner !== '' && !str_contains(" \t\n", $inner[0]) ? $last : '';
+        $follows = in_array($last, ['*', '_'], true) && $inner !== '' && self::spaceAt($inner, 0) === 0 ? $last : '';
         $mark = self::mark($kind, str_replace($break, "\n", $inner), $this->inBold > 0, $follows);
         if ($mark === '') {
             return $inner;
@@ -1461,7 +1481,7 @@ final class BMS_HtmlMarkdown
     private function line(array $children, bool $bold = false): string
     {
         $line = trim(preg_replace('/[ \t\n\r\f]+/', ' ', $this->text($children, ' ')) ?? '');
-        return self::blank($line) ? '' : self::settled($bold ? implode($line, self::HELD['**']) : $line);
+        return self::blank($line) ? '' : self::settled($bold ? self::marks($line, ...self::HELD['**']) : $line);
     }
 
     private static function blank(string $text): bool
@@ -1549,6 +1569,11 @@ final class BMS_HtmlMarkdown
             $number = $before !== null && $items[$before][2] ? self::nextNumber($items[$before][3]) : $start;
         }
         $marker = $ordered ? $number . '. ' : '- ';
+        // A hard space at the start of the text would count as the marker's
+        // own on the page, and the lists under the item would not nest.
+        while (str_starts_with($text, "\u{00A0}")) {
+            $text = ltrim(substr($text, 2));
+        }
         $lines[] = str_repeat(' ', $indent) . $marker . $text;
         $items[] = [$indent, $indent + strlen($marker), $ordered, $number, null];
         $id = count($items) - 1;

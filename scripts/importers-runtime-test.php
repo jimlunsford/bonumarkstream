@@ -2082,6 +2082,17 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     $kept = ['*one*_two_', '***one***_**two**_', '**_one_****_two_**', '**so _onetwothree_**', '**one**__two__', '*one* *two*'];
     bts_check_same($both('side', $shapes), [$kept, $kept], 'Italics and bold side by side show without their asterisks, from WordPress as from JSON');
 
+    // A hard space at either end of bold or italics (Work 89) goes outside the marks, and stays in the text.
+    $hard = ['<i>&nbsp;A thought</i>', '<i>A thought&#160;</i>of mine', "x<b>\u{00A0}one&#xA0; </b>y", '<b><i>&nbsp;both</i></b>', '<i>a&nbsp;b</i>'];
+    $space = "\u{00A0}";
+    $kept = ["$space*A thought*", "*A thought*{$space}of mine", "x$space**one**$space y", "$space**_both_**", "*a{$space}b*"];
+    bts_check_same($both('hard', $hard), [$kept, $kept], 'A hard space at either end of bold or italics goes outside the marks');
+    $visitor = [];
+    $body = bts_request($site, '/stream/wp-hard-0/', $visitor)['body'];
+    bts_check(str_contains($body, '<p><em>A thought</em></p>') && !str_contains($body, '<li>A thought'), 'So a paragraph that begins with one is no list');
+    importers_import($site, $owner, 'hard-list.xml', 'text/xml', importers_wordpress_items([[950, 'post', 'Hard list', '<ul><li><i>&nbsp;One</i><ul><li>Two</li></ul></li></ul>', 'hard-list', 'publish', '']]));
+    bts_check_same(importers_bodies($site, ['hard-list']), ['hard-list' => "- *One*\n  - Two"], 'And a list item that begins with one keeps the list in it');
+
     // A published post without an address of its own, whose title the owner changed and whose text an earlier version read without its bold and code (Work 88B).
     $record = static fn(string $title, string $body, string $date = '2024-05-06T07:08:09Z'): array => ['title' => $title, 'body' => $body, 'date' => $date, 'status' => 'published'];
     $again = static function (array $records) use ($site, &$owner): int {
