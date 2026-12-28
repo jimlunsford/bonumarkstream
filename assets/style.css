@@ -920,8 +920,9 @@ body.bonumark-public .stream-compose-advanced-field .stream-compose-advanced-hel
   display: none !important;
 }
 
-/* What an answer answers, above its text. */
+/* What an answer answers, above its text, and a remote reply behind its content warning. */
 .stream-card-reply-context { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.stream-comments .comment-content-warning > summary { cursor: pointer; overflow-wrap: anywhere; }
 
 /* Core metadata must remain usable with arbitrary local and federated identities. */
 .stream-comments .comment-body { min-width: 0; }

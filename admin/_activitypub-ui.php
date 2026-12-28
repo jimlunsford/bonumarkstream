@@ -47,6 +47,21 @@ function bms_ap_admin_reply_lines(array $reply): string {
     }
     return implode("\n",$lines);
 }
+/** What the owner has to know of a remote reply before approving it, above its text. */
+function bms_ap_admin_reply_marks(array $reply, array $details): void {
+    $marks=[];
+    $private=bms_activitypub_visibility_label($details['visibility']);
+    if ($private!=='') { $marks[]=$private.'. Visitors don’t see it, even when you approve it.'; }
+    if ($details['warning']!=='') { $marks[]='Content warning: '.$details['warning']; }
+    foreach ($marks as $mark) { echo '<p><strong>'.bms_ap_admin_h($mark).'</strong></p>'; }
+}
+/** The pictures and other media of a remote reply, as links to them. */
+function bms_ap_admin_reply_media(array $media): void {
+    foreach ($media as $item) {
+        $kind=['video'=>'Video','audio'=>'Audio'][$item['kind']] ?? 'Picture';
+        echo '<p><a href="'.bms_ap_admin_h($item['url']).'" rel="nofollow noopener noreferrer">'.bms_ap_admin_h($kind.($item['alt_text']!=='' ? ': '.$item['alt_text'] : ', without a description')).'</a></p>';
+    }
+}
 function bms_ap_admin_attention(array $checks, array $queueSummary, array $queueIssues): array {
     $failures=array_values(array_filter($checks, static fn(array $c): bool => ($c['status']??'')!=='pass'));
     $failed=0; $pending=0; $delivered=0;

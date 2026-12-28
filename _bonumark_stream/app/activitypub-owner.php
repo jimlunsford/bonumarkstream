@@ -633,7 +633,7 @@ function bms_activitypub_remote_media_items(mixed $value): array
         if ($url === '') {
             continue;
         }
-        $mediaType = strtolower(trim((string)($item['mediaType'] ?? '')));
+        $mediaType = strtolower(bms_activitypub_text_field($item, 'mediaType'));
         $allowedTypes = [
             'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif',
             'video/mp4', 'video/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav',
@@ -647,7 +647,7 @@ function bms_activitypub_remote_media_items(mixed $value): array
             'kind' => $kind,
             'media_type' => $mediaType,
             'url' => $url,
-            'alt_text' => bms_activitypub_remote_plain_text((string)($item['name'] ?? ''), 1000),
+            'alt_text' => bms_activitypub_remote_plain_text(bms_activitypub_text_field($item, 'name'), 1000),
             'width' => max(0, min(10000, (int)($item['width'] ?? 0))),
             'height' => max(0, min(10000, (int)($item['height'] ?? 0))),
         ];

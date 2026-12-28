@@ -32,7 +32,10 @@ $slug = (string)($data['slug'] ?? '');
               <?php if ((string)($comment['source'] ?? 'local') === 'activitypub'): ?><span class="comment-source"><?= htmlspecialchars((string)($comment['source_label'] ?? 'Federated reply'), ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
             </div>
             <?php if ((string)($comment['source'] ?? 'local') === 'activitypub' && (string)($comment['body_html'] ?? '') !== ''): ?>
+              <?php $warning = (string)($comment['content_warning'] ?? ''); ?>
+              <?php if ($warning !== ''): ?><details class="comment-content-warning"><summary><?= htmlspecialchars($warning, ENT_QUOTES, 'UTF-8') ?></summary><?php endif; ?>
               <div class="comment-federated-content"><?= (string)$comment['body_html'] ?></div>
+              <?php if ($warning !== ''): ?></details><?php endif; ?>
             <?php else: ?>
               <p><?= nl2br(htmlspecialchars((string)($comment['body'] ?? ''), ENT_QUOTES, 'UTF-8')) ?></p>
             <?php endif; ?>

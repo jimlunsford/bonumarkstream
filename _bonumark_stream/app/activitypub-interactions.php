@@ -406,6 +406,31 @@ function bms_activitypub_visibility_label(string $visibility): string
         default => '',
     };
 }
+
+/**
+ * What a remote reply's stored receipt says of it besides its text
+ * (bms_activitypub_receipt_kept_activity()): its content warning, its
+ * pictures and other media, and whom it was sent to. A receipt an earlier
+ * version stored has no warning and no media.
+ *
+ * @return array{warning:string,media:list<array>,visibility:string}
+ */
+function bms_activitypub_reply_receipt_details(string $receiptJson): array
+{
+    $receipt = json_decode($receiptJson, true);
+    return bms_activitypub_kept_reply_details(is_array($receipt) && is_array($receipt['object'] ?? null) ? $receipt['object'] : null);
+}
+
+/** bms_activitypub_reply_receipt_details() of the note a receipt keeps, or of none. */
+function bms_activitypub_kept_reply_details(?array $note): array
+{
+    return [
+        'warning' => $note !== null ? bms_activitypub_remote_plain_text(bms_activitypub_text_field($note, 'summary'), 1000) : '',
+        'media' => $note !== null ? bms_activitypub_remote_media_items($note['attachment'] ?? []) : [],
+        // An emptied receipt says nothing, and neither does the owner's screen.
+        'visibility' => $note !== null ? bms_activitypub_note_visibility($note) : '',
+    ];
+}
 function bms_activitypub_process_reply_create(array $activity, array $remoteActor, int $receiptId): string
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
@@ -588,12 +613,17 @@ function bms_activitypub_result_is_ignored(string $result): bool
         || in_array($result, ['reply_parent_deleted', 'blocked_actor'], true);
 }
 
+/**
+ * Remote replies for Reply moderation, those that wait for approval first,
+ * then the newest. receipt_json is what bms_activitypub_reply_receipt_details()
+ * reads.
+ */
 function bms_activitypub_remote_reply_rows(string $state = '', int $limit = 200, int $offset = 0): array
 {
     $limit = max(1, min(500, $limit));
     $offset = max(0, $offset);
     $where = $state !== '' ? ' WHERE r.moderation_state = :state' : '';
-    $stmt = bms_db()->prepare('SELECT r.*, a.preferred_username, a.display_name, p.slug AS post_slug, p.title AS post_title FROM ' . bms_table('activitypub_remote_replies') . ' r INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = r.remote_actor_id LEFT JOIN ' . bms_table('posts') . ' p ON p.id = r.target_post_id' . $where . ' ORDER BY r.updated_at DESC, r.id DESC LIMIT ' . $limit . ' OFFSET ' . $offset);
+    $stmt = bms_db()->prepare('SELECT r.*, a.preferred_username, a.display_name, p.slug AS post_slug, p.title AS post_title, receipt.activity_json AS receipt_json FROM ' . bms_table('activitypub_remote_replies') . ' r INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = r.remote_actor_id LEFT JOIN ' . bms_table('activitypub_inbox_receipts') . ' receipt ON receipt.id = r.last_receipt_id LEFT JOIN ' . bms_table('posts') . ' p ON p.id = r.target_post_id' . $where . " ORDER BY (r.moderation_state = 'pending' AND r.lifecycle_state = 'active') DESC, r.updated_at DESC, r.id DESC LIMIT " . $limit . ' OFFSET ' . $offset);
     $stmt->execute($state !== '' ? ['state' => $state] : []);
     return $stmt->fetchAll() ?: [];
 }
@@ -939,7 +969,8 @@ function bms_activitypub_public_reply_rows(array $postIds): array
         unset($row['visibility_receipt']);
         if (!$blocked[$actor] && is_array($note) && bms_activitypub_note_is_public($note)
             && ($note['id'] ?? '') === $row['remote_object_uri']) {
-            $rows[] = $row;
+            $details = bms_activitypub_kept_reply_details($note);
+            $rows[] = $row + ['content_warning' => $details['warning'], 'media' => $details['media']];
         }
     }
     return $rows;

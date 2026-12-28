@@ -896,11 +896,14 @@ function bms_activitypub_existing_receipt(string $actorUri, string $activityUri)
  *   (bms_activitypub_follow_response_document()): its id, its type, its
  *   actor and its object, as addresses, until a newer Follow from the same
  *   follower takes its place (bms_activitypub_upsert_follower()).
- * - A Create or Update keeps what the visibility check of a remote reply
- *   reads (bms_activitypub_public_reply_rows()): its id, its type, its
- *   actor, and its object's id and public addressing. Once it is processed,
- *   it keeps them only while it is the latest activity of a reply
- *   (bms_activitypub_settle_receipt_json()).
+ * - A Create or Update keeps what a remote reply is shown by
+ *   (bms_activitypub_public_reply_rows(),
+ *   bms_activitypub_reply_receipt_details()): its id, its type, its actor,
+ *   and its object's id, public addressing, content warning, and pictures
+ *   and other media, as addresses with their descriptions. Of a reply not
+ *   sent to the public it keeps at most two addresses, which say whom it was
+ *   for. Once it is processed, it keeps them only while it is the latest
+ *   activity of a reply (bms_activitypub_settle_receipt_json()).
  * - Every other activity keeps nothing: its receipt holds its id, its type
  *   and the hash of the body it came in, with who sent it.
  * A kept activity is its own kept activity.
@@ -932,6 +935,23 @@ function bms_activitypub_receipt_kept_activity(array $activity): array
         $object = is_string($note['id'] ?? null) && strlen((string)$note['id']) <= 2048 ? ['id' => (string)$note['id']] : [];
         foreach (bms_activitypub_note_public_addressing($note) as $field => $addresses) {
             $object[$field] = array_values(array_unique($addresses));
+        }
+        if (!bms_activitypub_note_is_public($note)) {
+            $addresses = array_filter(bms_activitypub_note_addresses($note), static fn(string $value): bool => strlen($value) <= 2048);
+            $followers = array_filter($addresses, 'bms_activitypub_is_followers_address');
+            if ($addresses !== []) {
+                $object['to'] = array_slice(array_values($followers !== [] ? $followers : $addresses), 0, $followers !== [] ? 1 : 2);
+            }
+        }
+        $warning = trim(bms_text_substr(bms_activitypub_text_field($note, 'summary'), 0, 1000));
+        if ($warning !== '') {
+            $object['summary'] = $warning;
+        }
+        $attachments = is_array($note['attachment'] ?? null) ? $note['attachment'] : [];
+        foreach (array_slice(array_is_list($attachments) ? $attachments : [$attachments], 0, 8) as $attachment) {
+            foreach (bms_activitypub_remote_media_items([$attachment]) as $item) {
+                $object['attachment'][] = ['mediaType' => $item['media_type'], 'url' => $item['url'], 'name' => trim(bms_text_substr(bms_activitypub_text_field($attachment, 'name'), 0, 1000))];
+            }
         }
         $kept['object'] = $object;
     }

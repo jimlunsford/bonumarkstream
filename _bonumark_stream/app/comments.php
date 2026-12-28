@@ -411,6 +411,7 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
                 'avatar_html' => '<span class="stream-author-avatar stream-author-initials">' . htmlspecialchars(strtoupper($initial !== '' ? $initial : 'R'), ENT_QUOTES, 'UTF-8') . '</span>',
                 'body' => (string)$reply['content_text'],
                 'body_html' => (string)$reply['content_html'],
+                'content_warning' => (string)$reply['content_warning'],
                 'created_at' => (string)($reply['remote_published_at'] ?? '') ?: (string)$reply['created_at'],
                 'identity' => $username !== '' ? '@' . $username . ($domain !== '' ? '@' . $domain : '') : $actorUri,
                 'source' => 'activitypub',
