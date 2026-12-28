@@ -119,6 +119,9 @@ final class BMS_HtmlMarkdown
     private int $next = 1;
     private int $written = 0;
 
+    /** Whether the HTML has no later "-->". @var array<string,true> */
+    private array $unclosed = [];
+
     /** Set while a link's text is read, so a link in it gives its text; and with $textOnly, an image in it gives none. */
     private bool $inLink = false;
     private bool $textOnly = false;
@@ -232,7 +235,9 @@ final class BMS_HtmlMarkdown
             $images[$held] = self::markdownImage(self::attributeIn($match[1], 'src'), self::attributeIn($match[1], 'alt'), self::attributeIn($match[1], 'title'));
             return $held;
         }, $html) ?? $html;
-        $html = preg_replace_callback('#<a\b((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>(.*?)</a\s*>#is', static function (array $match) use ($images): string {
+        // A link's text holds no other link, so a tag left open is left at
+        // the next one and isn't looked past from each.
+        $html = preg_replace_callback('#<a\b((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>((?:[^<]++|<(?!/?a[\s/>]))*+)</a\s*>#is', static function  (array $match) use ($images): string {
             $text = self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             $plain = strtr($text, array_fill_keys(array_keys($images), ''));
             $markdown = self::markdownLink(strtr($text, $images), $plain, self::attributeIn($match[1], 'href'), self::attributeIn($match[1], 'title'));
@@ -417,11 +422,12 @@ final class BMS_HtmlMarkdown
         if ($next !== '!' && $next !== '?') {
             return null;
         }
-        if (substr_compare($this->html, '<!--', $lt, 4) === 0) {
+        if (!isset($this->unclosed['-->']) && substr_compare($this->html, '<!--', $lt, 4) === 0) {
             $close = strpos($this->html, '-->', $lt + 4);
             if ($close !== false) {
                 return $close + 3;
             }
+            $this->unclosed['-->'] = true;
         }
         // "<!" or "<?" runs to the next ">", when no "<" comes first.
         return preg_match('#\G<[!?][^<>]*+>#', $this->html, $match, 0, $lt) === 1 ? $lt + strlen($match[0]) : null;
@@ -1021,6 +1027,22 @@ final class BMS_HtmlMarkdown
             }
         }
 
+        // The table's own width: the most cells one of its rows has. A cell
+        // spans no further, so one that says it spans a thousand columns
+        // doesn't pad every row to that.
+        $own = 0;
+        $cellCount = 0;
+        foreach (array_merge($rows, $footer) as $row) {
+            $count = 0;
+            foreach ($this->nodes[$row][self::CHILDREN] as $cell) {
+                if (is_int($cell) && in_array($this->nodes[$cell][self::NAME], ['td', 'th'], true)) {
+                    $count++;
+                }
+            }
+            $own = max($own, $count);
+            $cellCount += $count;
+        }
+
         // Each row's cells, placed in columns: a cell spanning columns or rows
         // keeps its text in its first column and row.
         $grid = [];
@@ -1039,7 +1061,7 @@ final class BMS_HtmlMarkdown
                 while (isset($covered[$column])) {
                     $line[$column++] = '';
                 }
-                $columns = min(1000, max(1, (int)$this->attribute($cell, 'colspan')));
+                $columns = max(1, min((int)$this->attribute($cell, 'colspan'), $own - $column));
                 $rowsSpanned = min(65534, max(1, (int)$this->attribute($cell, 'rowspan')));
                 $line[$column] = $this->line($this->nodes[$cell][self::CHILDREN]);
                 for ($offset = 0; $offset < $columns; $offset++) {
@@ -1060,12 +1082,26 @@ final class BMS_HtmlMarkdown
             $width = max($width, $line === [] ? 0 : max(array_keys($line)) + 1);
         }
 
+        // A table mostly of empty cells, such as one row far wider than the
+        // many others, becomes a paragraph a row, as one with a "|" does.
+        $wide = count($grid) * $width > 1000 + 8 * $cellCount;
+
         $blocks = [];
         foreach ($captions as $caption) {
             array_push($blocks, ...$this->blocks($this->nodes[$caption][self::CHILDREN]));
         }
         array_push($blocks, ...$this->blocks($outside));
         if ($width === 0) {
+            return $blocks;
+        }
+        if ($wide) {
+            foreach ($grid as $line) {
+                ksort($line);
+                $line = array_filter($line, static fn(string $cell): bool => $cell !== '');
+                if ($line !== []) {
+                    $blocks[] = implode(' | ', $line);
+                }
+            }
             return $blocks;
         }
         $hasText = false;
