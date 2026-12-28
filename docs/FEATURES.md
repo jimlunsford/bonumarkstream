@@ -82,9 +82,10 @@ Details: [Scheduled Tasks](SCHEDULED-TASKS.md), the [API reference](API.md), [Re
 - Private owner-only Following timeline and conversation views
 - Chronological, non-algorithmic remote-post presentation
 - Owner Follow, Unfollow, Reply, Like, Unlike, Boost, and Unboost actions
-- Actor and domain blocking
-- Encrypted signing keys, key rotation, delivery retries, dead letters, and queue repair
-- Reversible pause and delivery suspension
+- Actor and domain blocking, with a list of blocks and Unblock
+- Encrypted signing keys, key rotation, delivery retries over nearly three days, dead letters, and queue repair
+- Reversible pause and delivery suspension; after a pause, followers hear of posts edited or withdrawn meanwhile
+- Updates to followers when the owner's name, picture, or About changes
 - Irreversible permanent Actor Delete
 
 Details: [ActivityPub](ACTIVITYPUB.md) and the [v0.8.1 release notes](releases/v0.8.1.md), the public release that introduced it.

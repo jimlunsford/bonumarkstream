@@ -14,6 +14,15 @@ function bms_scheduled_tasks_lock_path(): string
 }
 
 /**
+ * The lock the ActivityPub deliveries have to themselves: a run can wait for
+ * slow servers while the next one does its other tasks.
+ */
+function bms_scheduled_deliveries_lock_path(): string
+{
+    return bms_root_path('tmp/activitypub-deliveries.lock');
+}
+
+/**
  * The lock file at $path, opened, or false. A file another account made, as a
  * cron run by another account may, is opened for reading, so it does not stop
  * the site's own runs. Others are opened for writing, which flock() needs on
@@ -636,6 +645,11 @@ function bms_scheduled_posts_check_item(): array
     ];
 }
 
+/**
+ * Register a scheduled task. $options: label, allowed_sources, and deliveries
+ * for one that waits for other servers: it runs after the other tasks, once
+ * their lock is free again, under a lock of its own.
+ */
 function bms_register_scheduled_task_handler(string $name, callable $handler, array $options = []): void
 {
     $name = strtolower(trim($name));
@@ -655,6 +669,7 @@ function bms_register_scheduled_task_handler(string $name, callable $handler, ar
         'label' => trim((string)($options['label'] ?? $name)) ?: $name,
         'handler' => $handler,
         'allowed_sources' => $allowedSources,
+        'deliveries' => !empty($options['deliveries']),
     ];
 }
 
@@ -709,22 +724,22 @@ function bms_scheduled_task_handlers(): array
         );
         if (bms_activitypub_enabled() || bms_activitypub_actor_is_retired()) {
             bms_register_scheduled_task_handler(
-                'activitypub_publications',
+                'activitypub_catch_up',
                 static function (array $context): array {
-                    return bms_activitypub_run_publication_deliveries((int)($context['activitypub_delivery_limit'] ?? 20));
+                    return bms_activitypub_catch_up();
                 },
                 [
-                    'label' => 'ActivityPub publications',
+                    'label' => 'ActivityPub changes during a pause',
                     'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
                 ]
             );
             bms_register_scheduled_task_handler(
-                'activitypub_responses',
+                'activitypub_profile',
                 static function (array $context): array {
-                    return bms_activitypub_run_response_deliveries((int)($context['activitypub_delivery_limit'] ?? 20));
+                    return bms_activitypub_announce_actor();
                 },
                 [
-                    'label' => 'ActivityPub follower responses',
+                    'label' => 'ActivityPub profile changes',
                     'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
                 ]
             );
@@ -749,6 +764,19 @@ function bms_scheduled_task_handlers(): array
                 ]
             );
             bms_register_scheduled_task_handler(
+                'activitypub_delivery_records',
+                static function (array $context): array {
+                    $removed = bms_activitypub_prune_deliveries();
+                    return ['ok' => true, 'count' => $removed, 'message' => $removed > 0
+                        ? 'Removed ' . $removed . ' delivery record' . ($removed === 1 ? '' : 's') . ' settled more than ' . bms_activitypub_delivery_retention_days() . ' days ago.'
+                        : ''];
+                },
+                [
+                    'label' => 'ActivityPub delivery records',
+                    'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
+                ]
+            );
+            bms_register_scheduled_task_handler(
                 'activitypub_remote_actors',
                 static function (array $context): array {
                     $result = bms_activitypub_tidy_remote_actors();
@@ -763,28 +791,33 @@ function bms_scheduled_task_handlers(): array
                     'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
                 ]
             );
-            bms_register_scheduled_task_handler(
-                'activitypub_owner_actions',
-                static function (array $context): array {
-                    return bms_activitypub_run_owner_deliveries((int)($context['activitypub_delivery_limit'] ?? 20));
-                },
-                [
-                    'label' => 'ActivityPub owner actions',
-                    'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
-                ]
-            );
+            // The deliveries of one run share what it knows of the servers it
+            // asked and its 25 seconds (BmsActivityPubDeliveryRun). The
+            // answers to follows and the owner's actions come first, each with
+            // a part of them, so posts for slow servers never crowd them out.
+            $limit = static fn(array $context): int => (int)($context['activitypub_delivery_limit'] ?? 20);
+            foreach ([
+                'activitypub_responses' => ['ActivityPub follower responses', static fn(array $context): array => bms_activitypub_run_response_deliveries($limit($context), run: $context['delivery_run'] ?? null, seconds: 8.0)],
+                'activitypub_owner_actions' => ['ActivityPub owner actions', static fn(array $context): array => bms_activitypub_run_owner_deliveries($limit($context), run: $context['delivery_run'] ?? null, seconds: 16.0)],
+                'activitypub_publications' => ['ActivityPub publications', static fn(array $context): array => bms_activitypub_run_publication_deliveries($limit($context), run: $context['delivery_run'] ?? null)],
+                'activitypub_profiles' => ['ActivityPub follower profiles', static fn(array $context): array => bms_activitypub_refresh_due_profiles(run: $context['delivery_run'] ?? null)],
+            ] as $name => [$label, $handler]) {
+                bms_register_scheduled_task_handler($name, $handler, ['label' => $label, 'allowed_sources' => ['manual', 'server_cron', 'web_cron'], 'deliveries' => true]);
+            }
         }
     }
     $handlers = $GLOBALS['bms_scheduled_task_handlers'] ?? [];
     return is_array($handlers) ? $handlers : [];
 }
 
-function bms_run_registered_scheduled_tasks(string $source, array $context = []): array
+/** Run the registered tasks: all of them, or only those that are deliveries, or only the others. */
+function bms_run_registered_scheduled_tasks(string $source, array $context = [], ?bool $deliveries = null): array
 {
     $source = bms_scheduled_tasks_normalize_source($source);
     $results = [];
     foreach (bms_scheduled_task_handlers() as $name => $definition) {
-        if (!is_array($definition) || !is_callable($definition['handler'] ?? null)) {
+        if (!is_array($definition) || !is_callable($definition['handler'] ?? null)
+            || ($deliveries !== null && $deliveries !== !empty($definition['deliveries']))) {
             continue;
         }
         $allowedSources = is_array($definition['allowed_sources'] ?? null) ? $definition['allowed_sources'] : [];
@@ -821,6 +854,45 @@ function bms_run_registered_scheduled_tasks(string $source, array $context = [])
     return $results;
 }
 
+/**
+ * Run the tasks that are deliveries, under their own lock and at most one run
+ * at a time. While another run is still sending, this one sends nothing. Every
+ * run makes the lock's file, a visit's too, so that a cron run by another
+ * account, which may not write the folder, finds it. Until it is there, such
+ * a run sends under $tasksLock, the scheduled tasks' own.
+ *
+ * @param resource $tasksLock
+ */
+function bms_run_scheduled_deliveries(string $source, mixed $tasksLock): array
+{
+    $deliveries = array_filter(bms_scheduled_task_handlers(), static fn(mixed $definition): bool => is_array($definition) && !empty($definition['deliveries']));
+    $own = $deliveries !== [] ? bms_scheduled_open_lock(bms_scheduled_deliveries_lock_path()) : false;
+    try {
+        if (array_filter($deliveries, static fn(array $definition): bool => in_array($source, (array)$definition['allowed_sources'], true)) === []) {
+            return bms_run_registered_scheduled_tasks($source, [], true);
+        }
+        $lock = $own ?: $tasksLock;
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
+            return ['activitypub_deliveries' => ['ok' => true, 'status' => 'skipped', 'count' => 0, 'message' => 'The ActivityPub deliveries of another run are still under way.']];
+        }
+        try {
+            return bms_run_registered_scheduled_tasks($source, ['delivery_run' => new BmsActivityPubDeliveryRun()], true);
+        } finally {
+            flock($lock, LOCK_UN);
+        }
+    } finally {
+        if ($own) {
+            fclose($own);
+        }
+    }
+}
+
+/**
+ * Run the scheduled tasks that are due, one run at a time. The deliveries to
+ * other servers come last, when the tasks' lock is free again, so a run that
+ * waits for a slow server doesn't keep the next one from publishing a post
+ * that is due.
+ */
 function bms_run_due_tasks(string $source = 'manual', bool $force = false, int $scheduledPostLimit = 50): array
 {
     $source = bms_scheduled_tasks_normalize_source($source);
@@ -883,7 +955,9 @@ function bms_run_due_tasks(string $source = 'manual', bool $force = false, int $
     }
 
     try {
-        $taskResults = bms_run_registered_scheduled_tasks($source, ['scheduled_post_limit' => $scheduledPostLimit]);
+        $taskResults = bms_run_registered_scheduled_tasks($source, ['scheduled_post_limit' => $scheduledPostLimit], false);
+        flock($handle, LOCK_UN);
+        $taskResults += bms_run_scheduled_deliveries($source, $handle);
         $scheduledPosts = is_array($taskResults['scheduled_posts'] ?? null) ? $taskResults['scheduled_posts'] : [];
         $published = max(0, (int)($scheduledPosts['count'] ?? 0));
         $ok = true;

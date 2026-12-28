@@ -19,7 +19,7 @@ try {
         throw new RuntimeException('Published stream post not found.');
     }
     $page = bms_unpublish_file($file, $page);
-    bms_flash('Moved “' . $page['title'] . '” back to drafts. The public stream post was removed.', 'success');
+    bms_flash('Moved “' . $page['title'] . '” back to drafts. The public stream post was removed.' . bms_activitypub_withdrawal_notice([(int)($page['post_id'] ?? 0)]), 'success');
     bms_redirect(bms_admin_url('content.php?status=draft'));
 } catch (Throwable $e) {
     bms_log_admin_exception('unpublish', $e);

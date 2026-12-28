@@ -58,3 +58,10 @@ function bms_ap_admin_attention(array $checks, array $queueSummary, array $queue
     return ['checks'=>$failures,'failed'=>$failed,'pending'=>$pending,'delivered'=>$delivered,'issues'=>count($queueIssues),
         'needed'=>count($failures)>0 || $failed>0 || count($queueIssues)>0];
 }
+/** The question before a whole server is blocked, with what the block touches there. */
+function bms_ap_admin_domain_question(string $domain, array $reach): string {
+    $count=static fn(int $n, string $one, string $many): string => $n.' '.($n===1 ? $one : $many);
+    return 'Block everyone on '.$domain.'? This touches '.$count((int)($reach['followers']??0),'follower','followers').', '
+        .$count((int)($reach['following']??0),'account you follow','accounts you follow').' and '.$count((int)($reach['replies']??0),'reply','replies')
+        .'. You can lift the block under Blocks, but followers and follows don’t come back by themselves.';
+}

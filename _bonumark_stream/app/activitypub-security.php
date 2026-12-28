@@ -77,7 +77,11 @@ function bms_activitypub_outbound_options(bool $allowFragment = false): array
     ];
 }
 
-/** The federation error, with its HTTP status, for a refused or failed outbound request. */
+/**
+ * The federation error, with its HTTP status, for a refused or failed
+ * outbound request. Its reason is no_answer when the other server couldn't be
+ * found or reached, or broke off.
+ */
 function bms_activitypub_outbound_exception(BmsOutboundRequestException $e): BmsActivityPubSecurityException
 {
     $reason = $e->curlReason();
@@ -99,7 +103,8 @@ function bms_activitypub_outbound_exception(BmsOutboundRequestException $e): Bms
         'response' => ['The remote transport returned an invalid response.', 502],
         default => ['The remote request failed within the transport limits.' . ($reason !== '' ? ' ' . $reason . '.' : ''), 502],
     };
-    return new BmsActivityPubSecurityException($message, $status, '', $e->getPrevious() ?? $e);
+    $noAnswer = in_array($e->reason(), ['unresolved', 'transfer'], true) ? 'no_answer' : '';
+    return new BmsActivityPubSecurityException($message, $status, $noAnswer, $e->getPrevious() ?? $e);
 }
 
 /**
@@ -134,11 +139,49 @@ function bms_activitypub_validate_remote_url(string $url, ?callable $resolver = 
 }
 
 /**
+ * A resolver for bms_activitypub_validate_remote_url() that asks DNS only
+ * until $deadline, as microtime(true) gives it, and once for each host. PHP
+ * waits for a slow name server on its own terms, up to half a minute for one
+ * name, so each question is given its time through RES_OPTIONS.
+ */
+function bms_activitypub_timed_resolver(float $deadline): callable
+{
+    $known = [];
+    return static function (string $host) use ($deadline, &$known): array {
+        if (isset($known[$host])) {
+            return $known[$host];
+        }
+        $began = microtime(true);
+        $addresses = [];
+        $before = getenv('RES_OPTIONS');
+        foreach (function_exists('dns_get_record') ? [DNS_A => 'ip', DNS_AAAA => 'ipv6'] : [] as $type => $field) {
+            $left = $deadline - microtime(true);
+            if ($left <= 0) {
+                break;
+            }
+            if (function_exists('putenv')) {
+                putenv('RES_OPTIONS=attempts:1 timeout:' . max(1, min(2, (int)$left)));
+            }
+            $addresses = array_merge($addresses, array_column(@dns_get_record($host, $type) ?: [], $field));
+        }
+        if (function_exists('putenv')) {
+            putenv($before === false ? 'RES_OPTIONS' : 'RES_OPTIONS=' . $before);
+        }
+        // Where PHP can't ask DNS itself, the system still may.
+        if ($addresses === [] && microtime(true) - $began < 1.0 && function_exists('gethostbynamel')) {
+            $addresses = @gethostbynamel($host) ?: [];
+        }
+        return $known[$host] = array_map('strval', $addresses);
+    };
+}
+
+/**
  * A federation request through bms_outbound_request(). $options: method,
  * body, headers, max_bytes (at least 1,024; default
  * bms_activitypub_remote_document_max_bytes()) and max_redirects (at most
- * 3; default 2 for GET, 0 otherwise). $transport and $resolver stand in for
- * cURL and DNS.
+ * 3; default 2 for GET, 0 otherwise), and deadline, when the request and its
+ * redirects must end together. $transport and $resolver stand in for cURL
+ * and DNS.
  */
 function bms_activitypub_http_request(string $url, array $options = [], ?callable $transport = null, ?callable $resolver = null): array
 {
@@ -152,7 +195,7 @@ function bms_activitypub_http_request(string $url, array $options = [], ?callabl
             'max_redirects' => max(0, min(3, (int)($options['max_redirects'] ?? ($method === 'GET' ? 2 : 0)))),
             'transport' => $transport,
             'resolver' => $resolver,
-        ] + bms_activitypub_outbound_options());
+        ] + (isset($options['deadline']) ? ['deadline' => (float)$options['deadline']] : []) + bms_activitypub_outbound_options());
     } catch (BmsOutboundRequestException $e) {
         throw bms_activitypub_outbound_exception($e);
     }
@@ -188,15 +231,21 @@ function bms_activitypub_fetched_url(mixed $fetched, string $requestedUrl): stri
         : $requestedUrl;
 }
 
-function bms_activitypub_fetch_json(string $url, ?callable $transport = null, ?callable $resolver = null, ?array $signingKey = null): array
+/**
+ * The JSON document at $url. A server that refuses it is asked once more
+ * with a signed request. With $deadline, as microtime(true) gives it, every
+ * request this makes ends by then.
+ */
+function bms_activitypub_fetch_json(string $url, ?callable $transport = null, ?callable $resolver = null, ?array $signingKey = null, ?float $deadline = null): array
 {
+    $limits = $deadline !== null ? ['deadline' => $deadline] : [];
     $accept = 'Accept: application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/json;q=0.8';
     $response = bms_activitypub_http_request($url, [
         'method' => 'GET',
         'max_bytes' => bms_activitypub_remote_document_max_bytes(),
         'max_redirects' => 2,
         'headers' => [$accept],
-    ], $transport, $resolver);
+    ] + $limits, $transport, $resolver);
 
     if (in_array((int)($response['status'] ?? 0), [401, 403], true)) {
         if ($signingKey === null) {
@@ -222,7 +271,7 @@ function bms_activitypub_fetch_json(string $url, ?callable $transport = null, ?c
                 // across a redirect to another destination.
                 'max_redirects' => 0,
                 'headers' => $headers,
-            ], $transport, $resolver);
+            ] + $limits, $transport, $resolver);
         }
     }
     $status = (int)($response['status'] ?? 0);
@@ -703,10 +752,10 @@ function bms_activitypub_prepare_http_signature(array $request, int $now = 0): a
 }
 
 /** Check a prepared signature against the signer's public key. */
-function bms_activitypub_verify_prepared_http_signature(array $prepared, string $publicKeyPem, ?callable $resolver = null): array
+function bms_activitypub_verify_prepared_http_signature(array $prepared, string $publicKeyPem): array
 {
     $keyId = (string)($prepared['key_id'] ?? '');
-    bms_activitypub_validate_remote_url($keyId, $resolver, true);
+    bms_activitypub_validate_remote_url_syntax($keyId, true);
     $publicKey = openssl_pkey_get_public($publicKeyPem);
     $details = $publicKey !== false ? openssl_pkey_get_details($publicKey) : false;
     if ($publicKey === false || !is_array($details) || (int)($details['type'] ?? -1) !== OPENSSL_KEYTYPE_RSA || (int)($details['bits'] ?? 0) < 2048) {

@@ -78,6 +78,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $done = 0;
     $leftScheduled = 0;
     $restored = [];
+    $withdrawn = [];
     $failed = 0;
     $failedReason = '';
 
@@ -128,7 +129,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($item['post_id'] > 0 && $page === null) {
                     throw new RuntimeException('Published stream post not found.');
                 }
-                bms_unpublish_file($file, $page);
+                $withdrawn[] = (int)(bms_unpublish_file($file, $page)['post_id'] ?? 0);
                 $done++;
             } elseif ($bulkAction === 'trash' && in_array($item['type'], ['draft', 'scheduled', 'published'], true)) {
                 $section = $item['type'] === 'published' ? 'published' : ($item['type'] === 'scheduled' ? 'scheduled' : 'drafts');
@@ -137,7 +138,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($item['post_id'] > 0 && $page === null) {
                     throw new RuntimeException('Content record not found.');
                 }
-                bms_delete_content_file($item['type'], $file, $page);
+                $trashed = bms_delete_content_file($item['type'], $file, $page);
+                if ($item['type'] === 'published') {
+                    $withdrawn[] = (int)($trashed['post_id'] ?? 0);
+                }
                 $done++;
             } elseif ($bulkAction === 'restore' && $item['type'] === 'trash') {
                 bms_require_trash_item_access((int)$item['id']);
@@ -172,7 +176,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'delete_permanent' => 'permanently deleted',
             default => 'updated',
         };
-        $message = 'Bulk action complete. ' . $done . ' post' . ($done === 1 ? '' : 's') . ' ' . $label . '.';
+        $message = 'Bulk action complete. ' . $done . ' post' . ($done === 1 ? '' : 's') . ' ' . $label . '.' . bms_activitypub_withdrawal_notice($withdrawn);
         $pastSchedule = bms_restored_past_schedule_notice($restored);
         if ($pastSchedule !== '') {
             $message .= ' ' . $pastSchedule;
