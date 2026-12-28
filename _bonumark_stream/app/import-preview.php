@@ -32,7 +32,8 @@ require_once __DIR__ . '/importers/ImportItem.php';
  */
 function bms_import_preview_format_version(): int
 {
-    return 1;
+    // 2: every format marks what isn't public in its source.
+    return 2;
 }
 
 /** Seconds without use after which the owner's preview expires. */
@@ -628,6 +629,42 @@ function bms_import_preview_status_counts(int $previewId): array
     return $counts;
 }
 
+/**
+ * The filters of a preview's items beside "all": each with its SQL condition
+ * and what the items it lists are. The results they look for are
+ * bms_import_commit_item()'s.
+ *
+ * @return array<string,array{where:string,label:string}>
+ */
+function bms_import_preview_filters(): array
+{
+    $says = static fn(string $text): string => "status = 'imported' AND result LIKE " . bms_db()->quote('%' . addcslashes($text, '%_\\') . '%');
+    return [
+        'problems' => ['where' => 'has_problems = 1', 'label' => 'item(s) that cannot be imported'],
+        'failed' => ['where' => "status = 'failed'", 'label' => 'item(s) that were not imported'],
+        'renamed' => ['where' => $says(BMS_IMPORT_RESULT_RENAMED), 'label' => 'item(s) that got another address'],
+        'skipped' => ['where' => "status = 'skipped'", 'label' => 'item(s) that were skipped'],
+        'media' => ['where' => $says(BMS_IMPORT_RESULT_MEDIA), 'label' => 'item(s) with media that was not copied'],
+        'empty' => ['where' => $says(BMS_IMPORT_RESULT_EMPTY), 'label' => 'item(s) that hold nothing to show'],
+    ];
+}
+
+/**
+ * How many items of a preview each filter lists, once they were imported.
+ *
+ * @return array{failed:int,renamed:int,skipped:int,media:int,empty:int}
+ */
+function bms_import_preview_result_counts(int $previewId): array
+{
+    $columns = [];
+    foreach (array_diff_key(bms_import_preview_filters(), ['problems' => true]) as $name => $filter) {
+        $columns[] = 'COALESCE(SUM(' . $filter['where'] . '), 0) AS `' . $name . '`';
+    }
+    $statement = bms_db()->prepare('SELECT ' . implode(', ', $columns) . ' FROM ' . bms_table('import_preview_items') . ' WHERE preview_id = ?');
+    $statement->execute([$previewId]);
+    return array_map('intval', (array)$statement->fetch(PDO::FETCH_ASSOC));
+}
+
 /** Items shown per page of a preview. */
 function bms_import_preview_page_size(): int
 {
@@ -635,9 +672,8 @@ function bms_import_preview_page_size(): int
 }
 
 /**
- * One page of a preview's items, in order. $filter 'problems' lists only the
- * items that cannot be imported as they are, and 'failed' only the items
- * the import could not write.
+ * One page of a preview's items, in order. $filter is one of
+ * bms_import_preview_filters(), or '' for all of them.
  *
  * @return array{items:list<array<string,mixed>>,total:int,page:int,pages:int}
  */
@@ -647,12 +683,10 @@ function bms_import_preview_items_page(array $preview, int $page, string $filter
     $size = bms_import_preview_page_size();
     $where = 'preview_id = ?';
     $parameters = [$previewId];
-    if ($filter === 'problems') {
-        $where .= ' AND has_problems = 1';
-        $total = (int)$preview['problem_count'];
-    } elseif ($filter === 'failed') {
-        $where .= " AND status = 'failed'";
-        $total = bms_import_preview_status_counts($previewId)['failed'];
+    $filters = bms_import_preview_filters();
+    if (isset($filters[$filter])) {
+        $where .= ' AND ' . $filters[$filter]['where'];
+        $total = $filter === 'problems' ? (int)$preview['problem_count'] : bms_import_preview_result_counts($previewId)[$filter];
     } else {
         $total = (int)$preview['item_count'];
     }

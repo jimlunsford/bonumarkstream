@@ -99,6 +99,8 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             $foundContent = false;
             $contentCount = 0;
             $referenced = [];
+            /** @var list<string> $unread the posts and Pages that can't be read */
+            $unread = [];
 
             // Each folder is read in turn, its entries in the order the ZIP
             // holds them, so no list of every post is kept in memory.
@@ -109,14 +111,24 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                         continue;
                     }
                     $foundContent = true;
-                    $raw = $this->readZipEntry($zip, $entry, self::MAX_MARKDOWN_BYTES);
+                    try {
+                        $raw = bms_zip_read_entry($zip, $entry, self::MAX_MARKDOWN_BYTES);
+                    } catch (BmsZipEntryException $e) {
+                        $unread[] = substr($entry, strlen($root)) . (in_array($e->reason(), ['unreadable', 'checksum'], true) ? '' : ' (larger than ' . bms_format_bytes(self::MAX_MARKDOWN_BYTES) . ')');
+                        continue;
+                    }
                     if (trim($raw) === '') {
+                        $unread[] = substr($entry, strlen($root)) . ' (empty)';
                         continue;
                     }
                     if ($this->addContentItem($result, $raw, substr($entry, strlen($root)), $entryInfo, $formatVersion, $fromV087, $referenced)) {
                         $contentCount++;
                     }
                 }
+            }
+            if ($unread !== []) {
+                // Each by its name in the export, which is its address.
+                $result->addWarning(count($unread) . ' post(s) or Page(s) of this export can\'t be read, so they will not be imported. The file is damaged, or cut short: download or copy the export again, or make a new one. They are: ' . implode(', ', array_slice($unread, 0, 50)) . (count($unread) > 50 ? ', and ' . (count($unread) - 50) . ' more' : '') . '.');
             }
             if (!$foundContent) {
                 $result->addWarning('The export did not contain Bonumark Markdown content entries. Media-only, static-only, and database-only exports cannot restore content through the Import screen.');
@@ -127,6 +139,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                 return $result;
             }
 
+            $result->addNotPublicWarning();
             $stagingToken = bms_import_staging_token();
             $library = $this->prepareMediaLibrary($zip, $root, $referenced, $result);
             $revisionCount = $this->revisionCount($zip, $root);
@@ -135,7 +148,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                 $result->addWarning('Found ' . number_format($revisionCount) . ' revision(s) of Stream Posts and Pages, restored after the posts when the import is confirmed.');
             }
             if ($formatVersion < 2) {
-                $result->addWarning('This export was made by an earlier version. Publication times come from each post\'s saved creation time, and pin state and media library details are not included.');
+                $result->addWarning('This export was made by an earlier version. Publication times come from each post\'s saved creation time, and pin state and media library details are not included. It holds no tags of posts that were imported into that site. To bring them along, upgrade that site first, then export it again.');
             }
         } finally {
             $zip->close();
@@ -215,6 +228,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             'published_at' => bms_portability_utc_from_value((string)($frontMatter['published_at'] ?? '')),
             'is_pinned' => trim((string)($frontMatter['pinned'] ?? '')) === '1' ? '1' : '0',
             'pinned_at' => bms_portability_utc_from_value((string)($frontMatter['pinned_at'] ?? '')),
+            'source_not_public' => $section !== 'published' ? '1' : '',
             // A post the Remote API created stays marked as one.
             'remote_api' => bms_content_is_remote_api_post(['front_matter' => $frontMatter]) ? '1' : '',
         ];

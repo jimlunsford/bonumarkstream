@@ -15,10 +15,13 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         'slug', 'post_name', 'uri', 'id',
         'date', 'date_published', 'published_at', 'created_at', 'post_date', 'timestamp',
         'description', 'summary', 'excerpt', 'seo_description',
-        'status', 'post_status',
+        'status', 'post_status', 'draft', 'is_draft', 'private', 'is_private', 'published', 'is_published', 'visibility',
         'featured_media', 'image', 'media', 'attachment', 'media_gallery',
         'tags', 'tag_names', 'keywords',
     ];
+
+    /** @var list<string> the records whose date can't be read, by number with it */
+    private array $undated = [];
 
     public function label(): string
     {
@@ -55,6 +58,7 @@ class BMS_JsonImporter implements BMS_ImporterInterface
             return $result;
         }
 
+        $this->undated = [];
         $skippedEmpty = 0;
         $skippedInvalid = 0;
         foreach ($this->readRecords($path, $records) as $index => $record) {
@@ -71,6 +75,10 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         }
 
         $result->addWarning('Prepared ' . number_format($result->itemCount()) . ' JSON record(s) for import.');
+        $result->addNotPublicWarning();
+        if ($this->undated !== []) {
+            $result->addWarning(count($this->undated) . ' JSON record(s) have a date that can\'t be read, so they get the time of the import: ' . implode(', ', array_slice($this->undated, 0, 5)) . (count($this->undated) > 5 ? ', and others' : '') . '.');
+        }
         if ($skippedInvalid > 0) {
             $result->addWarning('Skipped ' . $skippedInvalid . ' JSON record(s) because they were not objects.');
         }
@@ -230,7 +238,8 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         }
         $dates = bms_import_date_fields(bms_import_utc_instant($dateRaw), $dateRaw);
 
-        return bms_import_make_item([
+        $notPublic = bms_import_not_public_reason(['status' => $status] + $record);
+        $item = bms_import_make_item([
             'title' => $title,
             'slug' => $slug,
             'body' => $body,
@@ -244,9 +253,18 @@ class BMS_JsonImporter implements BMS_ImporterInterface
             'tags' => $tags,
             'meta' => [
                 'published_at' => $dates['published_at'],
+                'source_not_public' => $notPublic !== '' ? '1' : '',
                 'unpublished_draft' => strtolower(trim($status)) === 'draft' && $this->firstString($record, ['date_published', 'published_at']) === '' ? '1' : '',
             ],
         ]);
+        if ($dates['published_at'] === '' && $dateRaw !== '') {
+            $item->warnings[] = bms_import_date_unread_text($dateRaw);
+            $this->undated[] = '#' . $index . ' (' . bms_text_substr($dateRaw, 0, 40) . ')';
+        }
+        if ($notPublic !== '') {
+            $item->warnings[] = 'This record ' . $notPublic . '. ' . bms_import_stays_draft_text($item);
+        }
+        return $item;
     }
 
     /**

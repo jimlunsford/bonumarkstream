@@ -40,6 +40,7 @@ $exportKindLabels = ['markdown' => 'Markdown', 'static' => 'Static Site', 'media
 function bms_export_run_and_respond(array $job): never
 {
     $json = bms_admin_step_wants_json();
+    $wasDone = !empty($job['done']);
     $download = null;
     $failure = null;
     // Buffer diagnostics until the archive is finished. No download headers
@@ -93,20 +94,26 @@ function bms_export_run_and_respond(array $job): never
     }
     if ($json) {
         fclose($download);
-        bms_admin_step_json('ready', ['progress' => 'The export is ready. The download starts now.']);
+        bms_admin_step_json('ready', ['progress' => 'The export is ready. The download starts now.' . bms_export_left_out_text($job)]);
+    }
+    if (!empty($job['left_out']) && !$wasDone) {
+        // Export names the files that are not in it first; the owner
+        // downloads it from there.
+        fclose($download);
+        bms_redirect(bms_admin_url('export.php') . '#export-progress');
     }
     unset($_SESSION[bms_export_job_session_key()]);
     // The session is written now, so a long download keeps no lock on it.
     session_write_close();
-    try {
-        header('Content-Type: application/zip');
-        header('Content-Disposition: attachment; filename="' . preg_replace('/[^A-Za-z0-9._-]/', '', (string)$job['filename']) . '"');
-        header('Content-Length: ' . $stat['size']);
-        fpassthru($download);
-    } finally {
-        fclose($download);
-        bms_export_job_delete($job);
-    }
+    // The ZIP goes out from the open file, whose name is gone before the
+    // first byte is sent. So a download that breaks off, which ends this
+    // request where it is, leaves nothing on the server.
+    bms_export_job_delete($job);
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="' . preg_replace('/[^A-Za-z0-9._-]/', '', (string)$job['filename']) . '"');
+    header('Content-Length: ' . $stat['size']);
+    fpassthru($download);
+    fclose($download);
     exit;
 }
 
@@ -176,6 +183,7 @@ $staticReady = $staticRendererReady;
 <section class="system-section export-progress" id="export-progress" data-step-run="export">
   <div class="operations-panel-heading"><div><h2><?= htmlspecialchars($exportKindLabels[(string)$exportJob['kind']] ?? 'Export', ENT_QUOTES, 'UTF-8') ?> export <?= $exportReady ? 'ready' : 'in progress' ?></h2><p class="meta"><?= $exportReady ? 'The export is built. Download it, or cancel it to remove its temporary files.' : 'A large export is built about ten seconds at a time, so each request stays within the server\'s time limits. Continue until the download starts. Edits made while it runs may not be in the export.' ?></p></div><span class="operation-risk-label is-sensitive"><?= $exportReady ? 'Ready' : 'In progress' ?></span></div>
   <p class="meta" role="status" data-step-status><?= htmlspecialchars(bms_export_job_progress_text($exportJob), ENT_QUOTES, 'UTF-8') ?></p>
+  <?php if (!empty($exportJob['left_out'])): ?><p class="meta"><?= htmlspecialchars(trim(bms_export_left_out_text($exportJob)), ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
   <?= bms_admin_step_error_notice() ?>
   <div class="export-progress-actions">
     <form method="post" data-step-form>
