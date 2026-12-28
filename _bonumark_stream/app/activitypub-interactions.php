@@ -560,8 +560,9 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
 /**
  * Take an author's edit of a reply. An approved reply whose cleaned text,
  * pictures or warning differ, or that was private and is sent to the public
- * now, waits for approval again, and isn't public until then. It keeps the moderator who approved it and loses the time, which
- * tells it from one that never was (bms_activitypub_reply_changed_since_approval()).
+ * now, waits for approval again, and isn't public until then. It keeps the
+ * moderator who approved it and loses the time, which tells it from one that
+ * never was (bms_activitypub_reply_changed_since_approval()).
  */
 function bms_activitypub_process_reply_update(array $activity, int $receiptId): string
 {
