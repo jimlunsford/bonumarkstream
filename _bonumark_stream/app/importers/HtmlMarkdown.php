@@ -397,8 +397,8 @@ final class BMS_HtmlMarkdown
 
     /**
      * The spaces, new lines and line breaks ($break) at the start and at the
-     * end of the HTML from $from to $to, those behind the tags it begins with and before the end
-     * tags it ends with too, each as where it stands and its length.
+     * end of the HTML from $from to $to, those behind the tags it begins with, an empty element's
+     * too, and before the end tags it ends with, each as where it stands and its length.
      *
      * @return array{0:list<array{0:int,1:int}>,1:list<array{0:int,1:int}>}
      */
@@ -413,7 +413,7 @@ final class BMS_HtmlMarkdown
             }
             if ($length > 0) {
                 $first[] = [$at, $length];
-            } elseif (preg_match('#\G<(?!/|(?:a|img|br)[\s/>])[a-z](?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#i', $html, $tag, 0, $at) === 1) {
+            } elseif (preg_match('#\G</?(?!(?:a|img|br)[\s/>])[a-z](?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#i', $html, $tag, 0, $at) === 1) {
                 $length = strlen($tag[0]);
             } else {
                 break;
