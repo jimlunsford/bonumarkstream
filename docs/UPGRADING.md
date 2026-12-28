@@ -169,6 +169,7 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **An import's media choice leaves code alone.** An image written inside a code block or a code span is neither taken out nor copied, and isn't counted.
 - **Brackets around a link stay** in WordPress imports: `[source]` with a link inside shows as `(source)`, not as `source]`.
 - **An import lets go of its archive when the last post is written.** After an import that skipped something, the X archive or the Bonumark export stayed in the private folder until **Clear Preview**, or for up to a day. The list of what was skipped stays.
+- **Approve asks you to read a reply again when it changed** after you opened Reply moderation, and shows it as it is now.
 - **Above the box to answer a private note**, Following says that your answer is a public post.
 The next ones are in the upgrader itself. An upgrade is run by the version a site has, so they help from the upgrade after this one on:
 

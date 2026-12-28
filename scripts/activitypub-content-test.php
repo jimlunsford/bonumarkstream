@@ -350,6 +350,38 @@ bts_section('Content warnings, private replies and pictures in moderation and on
     bts_check(preg_match('#<details class="comment-content-warning"><summary>Spoiler</summary>\s*<div class="comment-federated-content"><p>who dies at the end</p></div>\s*</details>#', $html) === 1, 'Visitors see the warning, and open the text');
     bts_check(!str_contains($html, 'between us'), 'A private reply isn\'t shown, approved or not');
 
+    // Approve is for what the page showed: a reply its author changed since is not approved (Work 87).
+    $shown = static function (array $note): array {
+        $row = array_values(array_filter(bms_activitypub_remote_reply_rows('', 100), static fn(array $row): bool => $row['remote_object_uri'] === $note['id']))[0];
+        return [(int)$row['id'], bms_activitypub_reply_shown_mark($row, bms_activitypub_reply_receipt_details((string)$row['receipt_json']))];
+    };
+    $edits = [
+        'its text' => ['content' => '<p>Buy my things</p>'], 'its warning' => ['summary' => 'A warning', 'sensitive' => true],
+        'its picture' => ['attachment' => [APC_PICTURE]], 'a picture\'s description' => ['attachment' => [['name' => 'Another cat'] + APC_PICTURE]],
+    ];
+    foreach ($edits as $what => $edit) {
+        $kind = apc_note($ann, '<p>A kind word</p>', ['inReplyTo' => $object] + ($what === 'a picture\'s description' ? ['attachment' => [APC_PICTURE]] : []));
+        apc_create($ann, $kind);
+        [$id, $mark] = $shown($kind);
+        apc_update($ann, array_replace($kind, $edit, ['updated' => gmdate('Y-m-d\TH:i:s\Z')]));
+        bts_check(bms_activitypub_moderate_remote_reply($id, 'approve', 1, $mark) === 'changed' && apc_reply_row($kind)['moderation_state'] === 'pending', 'A reply whose author changed ' . $what . ' after the page was opened is not approved');
+        bts_check(bms_activitypub_moderate_remote_reply($id, 'approve', 1, $shown($kind)[1]) === 'approved', 'Read again, it is');
+    }
+    $kind = apc_note($ann, '<p>Kind again</p>', ['inReplyTo' => $object]);
+    apc_create($ann, $kind);
+    [$id, $mark] = $shown($kind);
+    apc_update($ann, ['updated' => gmdate('Y-m-d\TH:i:s\Z')] + $kind);
+    bts_check(bms_activitypub_moderate_remote_reply($id, 'approve', 1, $mark) === 'approved', 'One sent again as it was is approved');
+    bts_check(bms_activitypub_moderate_remote_reply($id, 'approve', 1, '') === 'changed', 'An approval that doesn\'t say what its page showed approves nothing');
+    foreach (['reject' => 'rejected', 'hide' => 'hidden', 'pending' => 'pending'] as $action => $state) {
+        bts_check(bms_activitypub_moderate_remote_reply($id, $action, 1, $mark . 'x') === $state, ucfirst($action) . ' works whatever changed');
+    }
+    foreach (bms_activitypub_remote_reply_rows('', 100) as $position => $row) {
+        if (bms_activitypub_remote_reply_position((int)$row['id']) !== $position) {
+            bts_check(false, 'The reply ' . $row['id'] . ' is found at its place in the list');
+        }
+    }
+
     // An address that only looks like the public's is not the public's.
     foreach ([" as:Public ", APC_PUBLIC . "\n"] as $address) {
         $odd = apc_note($ann, '<p>oddly addressed</p>', ['inReplyTo' => $object, 'to' => [$address], 'cc' => []]);
@@ -391,6 +423,10 @@ bts_section('A note that isn\'t public says so and can\'t be boosted', static fu
         apc_create($ann, $note);
         $row = apc_following($note);
         $html = apc_following_page([$row]);
+        // Above the box to answer it, that the answer is public (Work 87).
+        $notice = ['followers' => 'This note was sent to followers only.', 'only the owner' => 'This note was sent only to you.', 'the owner and someone else' => 'This note wasn’t sent to the public.'][$what] ?? '';
+        $answer = bms_render_public_theme_template('following', ['items' => [$row], 'site_name' => 'Test', 'title' => 'Conversation', 'csrf' => 'token', 'conversation' => true, 'conversation_found' => true, 'conversation_object_uri' => $note['id'], 'reply_composer_html' => '<form>BOX</form>']);
+        bts_check($notice === '' ? str_contains($answer, 'BOX') && !str_contains($answer, 'Your answer is a public post.') : preg_match('#<strong>' . preg_quote($notice, '#') . ' Your answer is a public post\.</strong></p></div>\s*<form>BOX#', $answer) === 1, 'Above the box to answer a note to ' . $what . ': ' . bts_show($notice));
         bts_check($row['visibility_label'] === $label && ($label === '' || str_contains($html, $label)) && str_contains($html, '>Boost</button>') === ($label === ''), 'A note to ' . $what . ': ' . bts_show($label) . ($label === '' ? ', with' : ', without') . ' Boost');
         $refused = '';
         try {
@@ -423,10 +459,6 @@ bts_section('Following: sensitive pictures, answers to others, and a note that c
     $sensitive = apc_note($ann, '<p>Marked as sensitive</p>', ['sensitive' => true, 'attachment' => [APC_PICTURE]]);
     apc_create($ann, $sensitive);
     $html = apc_following_page([apc_following($sensitive)]);
-        // Above the box to answer it, that the answer is public (Work 87).
-        $notice = ['followers' => 'This note was sent to followers only.', 'only the owner' => 'This note was sent only to you.', 'the owner and someone else' => 'This note wasn’t sent to the public.'][$what] ?? '';
-        $answer = bms_render_public_theme_template('following', ['items' => [$row], 'site_name' => 'Test', 'title' => 'Conversation', 'csrf' => 'token', 'conversation' => true, 'conversation_found' => true, 'conversation_object_uri' => $note['id'], 'reply_composer_html' => '<form>BOX</form>']);
-        bts_check($notice === '' ? str_contains($answer, 'BOX') && !str_contains($answer, 'Your answer is a public post.') : preg_match('#<strong>' . preg_quote($notice, '#') . ' Your answer is a public post\.</strong></p></div>\s*<form>BOX#', $answer) === 1, 'Above the box to answer a note to ' . $what . ': ' . bts_show($notice));
     bts_check(preg_match('#<details class="following-sensitive"><summary>[^<]+</summary>\s*<div class="following-media.*?cat\.jpg.*?</details>#s', $html) === 1 && strpos($html, 'Marked as sensitive</p>') < strpos($html, '<details'), 'A sensitive picture waits for a press, and the text doesn\'t');
     foreach (['https://social.example/users/zed/statuses/9' => 'a post on social.example', $ann . '/statuses/1' => 'their own post'] as $parent => $label) {
         $answer = apc_note($ann, '<p>Yes, exactly!</p>', ['inReplyTo' => $parent]);

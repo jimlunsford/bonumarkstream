@@ -61,7 +61,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $replyId = max(0, (int)($_POST['reply_id'] ?? 0));
             $moderation = (string)($_POST['moderation'] ?? '');
             $user = bms_current_user();
-            bms_activitypub_moderate_remote_reply($replyId, $moderation, (int)($user['id'] ?? 0));
+            if (bms_activitypub_moderate_remote_reply($replyId, $moderation, (int)($user['id'] ?? 0), bms_request_text($_POST, 'reply_shown')) === 'changed') {
+                // Shown as it is now, on the page that lists it.
+                bms_flash('This reply changed after you opened the page, so it wasn’t approved. Read it again under Reply moderation, then approve it.', 'warning');
+                $page = intdiv(bms_activitypub_remote_reply_position($replyId), 10) + 1;
+                bms_redirect(bms_admin_url('activitypub.php' . ($page > 1 ? '?replies_page=' . $page : '') . '#ap-reply-' . $replyId));
+            }
             bms_flash('Remote reply moderation state updated.', 'success');
         } elseif ($action === 'block_reply_actor') {
             $actorUri = (string)($_POST['actor_uri'] ?? '');
