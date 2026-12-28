@@ -508,10 +508,10 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
             }
             $safeLabel = str_replace(["\r", "\n", '[', ']'], [' ', ' ', '', ''], $alt !== '' ? $alt : 'Imported media');
             if ($isImageMarkup) {
-                return '![' . $safeLabel . '](' . $cache[$url] . ')';
+                return '![' . $safeLabel . '](' . $cache[$url] . $reference['title'] . ')';
             }
             // A link's label keeps the images in it as they are.
-            return '[' . ($reference['images'] !== [] ? $reference['label'] : $safeLabel) . '](' . $cache[$url] . ')';
+            return '[' . ($reference['images'] !== [] ? $reference['label'] : $safeLabel) . '](' . $cache[$url] . $reference['title'] . ')';
         } catch (Throwable $e) {
             $summary['failed']++;
             $summary['warnings'][] = 'Could not import media ' . $url . ': ' . bms_failure_message($e, 'An error on this site stopped the copy. The server error log has the detail.', 'import-media');
@@ -519,8 +519,33 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
         }
     }, '[^)\r\n]+?');
 
-    $summary['body'] = trim(preg_replace('/\n{3,}/', "\n\n", $summary['body']) ?? $summary['body']);
+    $summary['body'] = trim(bms_import_collapse_blank_lines($summary['body']));
     return $summary;
+}
+
+/** $body with runs of blank lines as one, but for those in a code block. */
+function bms_import_collapse_blank_lines(string $body): string
+{
+    if (!str_contains($body, '```')) {
+        return preg_replace('/\n{3,}/', "\n\n", $body) ?? $body;
+    }
+    $lines = [];
+    $code = false;
+    $blank = false;
+    foreach (explode("\n", $body) as $line) {
+        if ($code) {
+            $code = preg_match('/^```\s*$/', trim($line)) !== 1;
+            $lines[] = $line;
+            continue;
+        }
+        if ($line === '' && $blank) {
+            continue;
+        }
+        $blank = $line === '';
+        $code = preg_match('/^```[A-Za-z0-9_-]*\s*$/', trim($line)) === 1;
+        $lines[] = $line;
+    }
+    return implode("\n", $lines);
 }
 
 

@@ -306,11 +306,14 @@ function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, array 
             $statement->closeCursor();
             return (string)$row['slug'];
         }
-        if ($changed === '' && ($sameText || ($sameTitle && !$madeUp))) {
+        // A draft has no publication time: the second its source says it was
+        // made stands for it. A later version may read its text another way.
+        $sameMoment = $instant === '' && $sameTitle && (string)($post['stream_created_at'] ?? '') === $item->createdAt;
+        if ($changed === '' && ($instant !== '' ? $sameText || ($sameTitle && !$madeUp) : $sameMoment)) {
             $changed = (string)$row['slug'];
         }
     }
-    if ($changed === '' || $instant === '' || str_ends_with($item->createdAt, ' 00:00:00')) {
+    if ($changed === '' || str_ends_with($item->createdAt, ' 00:00:00')) {
         return '';
     }
     $others = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('import_preview_items') . " WHERE preview_id = ? AND content_type = 'stream' AND (slug = ? OR slug LIKE ?) AND item_json LIKE ?");
