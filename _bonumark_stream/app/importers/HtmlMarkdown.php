@@ -50,9 +50,9 @@ require_once dirname(__DIR__) . '/markdown.php';
  * a video, a sound file, and an embedded player become a link to their
  * address, a picture without alt text is named "Image", and the square
  * brackets of a link's text or a picture's alt text, which would end it,
- * become parentheses. A picture a page loads late is read from its data-src.
- * A verse block, and preformatted text that holds links, pictures, or
- * players and is no code, keep them, as lines of text.
+ * and those around a link, become parentheses. A picture a page loads late is
+ * read from its data-src. A verse block, and preformatted text that holds
+ * links, pictures, or players and is no code, keep them, as lines of text.
  *
  * Every loop counts up. A loop that runs from the end, over the open
  * elements or a list of children or digits, works out its index from the
@@ -88,6 +88,9 @@ final class BMS_HtmlMarkdown
         "\u{FDD0}" => '**', "\u{FDD1}" => '**', "\u{FDD2}" => '__', "\u{FDD3}" => '__',
         "\u{FDD4}" => '*', "\u{FDD5}" => '*', "\u{FDD6}" => '_', "\u{FDD7}" => '_',
     ];
+
+    /** The square brackets of a WordPress post's text, held the same way until what stands between them is known (brackets()). */
+    private const HELD_BRACKETS = ["\u{FDD8}" => '[', "\u{FDD9}" => ']'];
 
     /** Marks nest no deeper than this in a body written as text (linksAndImages()). */
     private const MAX_MARK_DEPTH = 8;
@@ -366,7 +369,7 @@ final class BMS_HtmlMarkdown
     /** $html without the characters that stand for marks (HELD). */
     private static function withoutHeld(string $html): string
     {
-        return str_contains($html, "\xEF\xB7") ? str_replace(array_keys(self::HELD_MARKS), '', $html) : $html;
+        return str_contains($html, "\xEF\xB7") ? str_replace(array_keys(self::HELD_MARKS + self::HELD_BRACKETS), '', $html) : $html;
     }
 
     /**
@@ -381,6 +384,7 @@ final class BMS_HtmlMarkdown
         if (!str_contains($text, "\xEF\xB7")) {
             return $text;
         }
+        $text = self::brackets($text);
         $written = strtr($text, self::HELD_MARKS);
         if (!str_contains($written, '_') || preg_match_all(bms_markdown_word_underscores(), $written, $words, PREG_OFFSET_CAPTURE) < 1) {
             return $written;
@@ -415,6 +419,38 @@ final class BMS_HtmlMarkdown
             $at += strlen($mark ?? $part);
         }
         return $settled . (($starred ? self::starred($marked) : null) ?? strtr($marked, self::HELD_MARKS));
+    }
+
+    /**
+     * $text with the square brackets held in it written: those around a link
+     * as parentheses, since the renderer would read the first as the start
+     * of the link's text, and the others as they are.
+     */
+    private static function brackets(string $text): string
+    {
+        if (!str_contains($text, "\u{FDD8}")) {
+            return strtr($text, self::HELD_BRACKETS);
+        }
+        // The opening ones without an end yet. A link that begins makes them
+        // all parentheses: the first $linked of them are already.
+        $open = [];
+        $linked = 0;
+        $parts = preg_split('/(`[^`]*+`|[\x{FDD8}\x{FDD9}]|(?<!!)\[(?=(?:[^\]]|!\[[^\]]*+\]\([^)]*+\))*+\]\())/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$text];
+        foreach ($parts as $index => $part) {
+            if ($part === "\u{FDD8}") {
+                $open[] = $index;
+                $parts[$index] = '[';
+            } elseif ($part === '[') {
+                for ($count = count($open); $linked < $count; $linked++) {
+                    $parts[$open[$linked]] = '(';
+                }
+            } elseif ($part === "\u{FDD9}") {
+                $at = array_pop($open);
+                $linked = min($linked, count($open));
+                $parts[$index] = $at !== null && $parts[$at] === '(' ? ')' : ']';
+            }
+        }
+        return implode('', $parts);
     }
 
     /**
@@ -490,7 +526,7 @@ final class BMS_HtmlMarkdown
         if ($kind === 'code') {
             return str_contains($text, '`') ? '' : '`';
         }
-        $text = strtr($text, self::HELD_MARKS);
+        $text = strtr($text, self::HELD_MARKS + self::HELD_BRACKETS);
         // An address holds no mark the page reads, and those in a link's text
         // are read apart from the text around the link.
         $words = preg_replace('/\]\([^)\n]*\)/', ']', $text) ?? $text;
@@ -1210,8 +1246,8 @@ final class BMS_HtmlMarkdown
         foreach ($this->opened($children) as $child) {
             if (is_string($child)) {
                 $child = html_entity_decode($child, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                if ($this->wordpress && $this->inLink) {
-                    $child = strtr($child, '[]', '()');
+                if ($this->wordpress) {
+                    $child = $this->inLink ? strtr($child, '[]', '()') : strtr($child, array_flip(self::HELD_BRACKETS));
                 }
                 if (!$preformatted && !$this->newLines) {
                     $text .= preg_replace('/[ \t\n\r\f]+/', ' ', $child) ?? $child;
