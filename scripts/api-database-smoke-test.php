@@ -1527,9 +1527,11 @@ function bms_api_smoke_verify_activitypub_stage5(): void
         throw new RuntimeException('The owning actor could not update its accepted remote reply.');
     }
     $updatedStored = bms_activitypub_remote_reply_by_uri($replyUri);
-    if (!is_array($updatedStored) || (string)$updatedStored['moderation_state'] !== 'approved' || !str_contains((string)$updatedStored['content_text'], 'Updated reply text')) {
-        throw new RuntimeException('Remote reply Update lost moderation state or sanitized content.');
+    if (!is_array($updatedStored) || (string)$updatedStored['moderation_state'] !== 'pending' || !str_contains((string)$updatedStored['content_text'], 'Updated reply text')) {
+        throw new RuntimeException('An approved remote reply that changed did not wait for approval again, or lost its sanitized content.');
     }
+    $assertPublicComments(2);
+    bms_activitypub_moderate_remote_reply((int)$updatedStored['id'], 'approve', 1);
     $assertPublicComments(3);
     $privateUpdate = $update;
     $privateUpdate['id'] = $alphaUri . '/activities/restrict-reply';
@@ -1755,6 +1757,7 @@ function bms_api_smoke_verify_activitypub_stage6(): void
     $noteUri = 'https://93.184.216.34/notes/stage-6';
     $remoteNote = [
         'id' => $noteUri, 'type' => 'Note', 'attributedTo' => $actors['owner-target']['uri'],
+        'to' => ['https://www.w3.org/ns/activitystreams#Public'],
         'url' => 'https://93.184.216.34/@owner-target/stage-6',
         'published' => '2026-08-31T12:00:00Z',
         'content' => '<p>Stage 6 remote Note.</p><script>alert(1)</script>',
