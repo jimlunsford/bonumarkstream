@@ -12,6 +12,8 @@
  * - what an import wrote that wasn't to be sent isn't sent after Resume, and
  *   the owner's own edits, before or after it, are;
  * - they work in steps, and only while publications are recorded;
+ * - the Delete goes out while the Profile is private too, and nothing of the
+ *   Profile does;
  * - Admin's notice says that followers hear of a withdrawal later;
  * - a post's own ActivityPub address serves the post as it renders now;
  * - a new name, picture or About is sent once, and waits for Resume;
@@ -187,6 +189,24 @@ bts_section('An import that isn\'t to be sent, during a pause', static function 
     bts_check(app_heard() === [], 'Another pause sends nothing');
     $edit($id['imported'], 'The owner\'s next edit.');
     bts_check(app_heard() === ['Update ' . $id['imported']], 'The owner\'s next edit of an imported post is sent');
+});
+
+bts_section('A pause that ends while the Profile is private', static function (): void {
+    $id = apd_publish('Taken down in a pause.');
+    app_heard();
+    $told = (string)bms_setting('activitypub_actor_told', '');
+    app_paused(true);
+    apd_withdraw($id);
+    $name = (string)apd_sql('SELECT display_name FROM {p}users WHERE id = 1')[0]['display_name'];
+    apd_sql("UPDATE {p}users SET profile_visibility = 'private', display_name = 'Nobody hears this' WHERE id = 1");
+    app_paused(false);
+    app_catch_up();
+    bms_activitypub_announce_actor();
+    $GLOBALS['apd_bodies'] = [];
+    $heard = app_heard();
+    bts_check($heard === ['Delete ' . $id], 'After Resume, followers hear of the post that was taken down (' . bts_show($heard) . ')');
+    bts_check(!str_contains((string)json_encode($GLOBALS['apd_bodies']), 'Nobody hears this') && (string)bms_setting('activitypub_actor_told', '') === $told, 'And nothing of the Profile');
+    apd_sql("UPDATE {p}users SET profile_visibility = 'public', display_name = ? WHERE id = 1", [$name]);
 });
 
 bts_section('A post\'s own address serves the post as it renders now', static function (): void {

@@ -24,8 +24,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($enabled) {
                 $url = bms_activitypub_configured_base_url();
                 $routing = bms_activitypub_webfinger_routing_capability();
-                if (empty($url['ok']) || empty($routing['ok']) || !is_array(bms_activitypub_public_owner_user())) {
-                    throw new RuntimeException('ActivityPub cannot be enabled until the canonical HTTPS URL, root WebFinger routing, and public owner Profile are ready.');
+                $missing = [];
+                if (empty($url['ok']) || empty($routing['ok'])) {
+                    $missing[] = empty($url['ok']) ? $url['message'] : $routing['message'];
+                }
+                // Asked for when ActivityPub is turned on, and not after: a
+                // pause can end while the Profile is private, so followers
+                // hear of what was taken down meanwhile. Nothing of the
+                // Profile is sent then.
+                if (!bms_activitypub_enabled() && !is_array(bms_activitypub_public_owner_user())) {
+                    $missing[] = 'Your Profile must be public before ActivityPub can be turned on: choose Public under Profile visibility in Edit Profile.';
+                }
+                if ($missing !== []) {
+                    throw new RuntimeException('ActivityPub settings were not saved. ' . implode(' ', $missing));
                 }
             } elseif (bms_activitypub_enabled() && bms_activitypub_has_federation_history()) {
                 throw new RuntimeException('An established federation identity cannot be disabled as though it were unused. Pause federation instead, or use deliberate permanent deactivation.');
