@@ -912,7 +912,7 @@ function bms_activitypub_process_followed_note_create(array $activity, array $re
     if ($note === null) {
         throw new BmsActivityPubSecurityException('Create must contain a remote Note.', 400);
     }
-    $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+    $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
     $existing = bms_db()->prepare('SELECT actor_uri, lifecycle_state FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1');
     $existing->execute(['object_uri' => $objectUri]);
     $existingRow = $existing->fetch();
@@ -938,7 +938,7 @@ function bms_activitypub_process_followed_note_update(array $activity, array $re
     if ($note === null) {
         throw new BmsActivityPubSecurityException('Update must contain a remote Note.', 400);
     }
-    $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+    $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
     $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1 FOR UPDATE');
     $stmt->execute(['object_uri' => $objectUri]);
     $existing = $stmt->fetch();

@@ -443,6 +443,23 @@ bts_section('Content warnings, private replies and pictures in moderation and on
     }
 });
 
+bts_section('A note whose id isn\'t an address is refused', static function () use ($ann): void {
+    apd_sql('DELETE FROM {p}throttle_hits');
+    $said = [];
+    set_error_handler(static function (int $level, string $message) use (&$said): bool {
+        $said[] = $message;
+        return true;
+    });
+    $answers = [];
+    foreach ([['https://masto.example/1'], ['id' => 'x'], null, 7] as $id) {
+        foreach (['Create', 'Update'] as $type) {
+            $answers[] = substr(apd_receive($ann, ['type' => $type, 'object' => ['id' => $id] + apc_note($ann, '<p>x</p>')]), 0, 3);
+        }
+    }
+    restore_error_handler();
+    bts_check(array_unique($answers) === ['400'] && $said === [], 'A list, an object, nothing and a number: HTTP 400, and no PHP warning (' . bts_show([$answers, $said]) . ')');
+});
+
 bts_section('A note that isn\'t public says so and can\'t be boosted', static function () use ($ann, $annId): void {
     $cases = [
         'public' => [['to' => [APC_PUBLIC]], ''],
