@@ -17,13 +17,14 @@ function bms_system_check_summary(?array $checks): array
     return ['counts' => $counts, 'label' => $label, 'class' => $class];
 }
 
-function bms_system_read_checks(): ?array
+/** System Check's rows, or null. $files adds the row that reads every file of the release, for the System Check screen alone. */
+function bms_system_read_checks(bool $files = false): ?array
 {
     if (!function_exists('bms_security_status')) {
         return null;
     }
     try {
-        return bms_security_status();
+        return bms_security_status($files);
     } catch (Throwable $e) {
         // Do not expose exception details or turn missing results into an all-clear.
         return null;

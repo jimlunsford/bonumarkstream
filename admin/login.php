@@ -1,4 +1,9 @@
 <?php
+// Signing in to reach Upgrade works while an upgrade that was stopped keeps
+// the other pages waiting.
+if (is_string($_POST['return_to'] ?? $_GET['return_to'] ?? null) && str_contains($_POST['return_to'] ?? $_GET['return_to'], '/admin/upgrade.php')) {
+    require_once __DIR__ . '/../_bonumark_stream/app/upgrade-under-way.php';
+}
 require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/appearance.php';
 require_once __DIR__ . '/../_bonumark_stream/app/pwa.php';

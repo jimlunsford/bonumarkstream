@@ -1,4 +1,6 @@
 <?php
+// First, so that a page waits while an upgrade puts its files in place.
+require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/mail.php';
 

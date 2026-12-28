@@ -21,7 +21,7 @@ $groups = [
     ['Import', 'Uploads are staged into a private preview. Nothing is committed until an administrator confirms the import.'],
     ['Export', 'Exports move posts, Pages, and media to another site. An export is not a backup. Database and Full exports contain sensitive records; keep them private. For full recovery, keep server backups of the database and the site files.'],
     ['Scheduled Tasks', 'Server cron is the dependable runner. Signed-in or public-traffic checks are optional fallbacks.'],
-    ['Upgrade', 'Release ZIPs are validated, backed up, and checked before software replacement and database migrations begin.'],
+    ['Upgrade', 'Release ZIPs are validated, backed up, and checked before software replacement and database migrations begin. An upgrade that was stopped goes on when you run the same package again.'],
   ],
 ];
 

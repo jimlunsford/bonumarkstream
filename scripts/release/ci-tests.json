@@ -484,6 +484,13 @@
       ]
     },
     {
+      "name": "Run interrupted upgrade regression test",
+      "seconds": {"php81-mysql": 40, "php81-mariadb": 30, "php83-mysql": 35, "php83-mariadb": 30, "php84-mariadb": 30, "php85-mysql": 35},
+      "run": [
+        "php scripts/upgrade-interrupted-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run upgrade backup retention regression test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [

@@ -140,6 +140,19 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **Exports.** A download that breaks off leaves nothing on the server. A media file that can't be read is left out and named, and the export goes on. In the static copy, Load More shows the older posts, and Like, comments and Profile links, which can't work there, are gone. A damaged export names the posts that can't be read before you import it.
 - **The Add Media tiles have one layout** in both editors, and **the Publish card scrolls with the page** at every width, so it covers no card below it. The screen option that kept the sidebar's Publish card in place is gone.
 - **The owner-run upgrade stops when `config.php` is gone**, before it changes a file, whatever version the site runs.
+- **Upgrades keep your own lines in `.htaccess`.** Every upgrade replaced the site's main `.htaccess`, and what you or your hosting panel had added to it, such as a redirect to `https` or cPanel's PHP lines, was gone. Now your lines above and below Bonumark Stream's rules come back around the new ones, and Admin says so, on the way to this release already. A line changed inside the rules isn't put back: Admin names it, and the backup it is in. Where the server runs no PHP at all without those lines, or one older than 8.1, put them back by FTP after the upgrade to this release; from the next one on, the site is never without them. The same goes for lines that keep visitors out, such as a password: on the way to this release the site is open between the file copy and the upgrade's last step, a moment after it. With Admin → Upgrade, the browser that runs the upgrade to this release runs that step too, so stay there until Admin says that the upgrade is complete. If your lines are missing afterwards, they are in the `.htaccess` of the newest backup in `_bonumark_stream/backups/upgrades/`. See [Installation](INSTALL.md#your-own-lines-in-htaccess).
+- **Your own files in `assets/`, `docs/`, `admin/`, `api/` and `scripts/` stay.** An upgrade took them for old ones of its own. Now it removes only files a release has shipped. Admin names yours after an upgrade, and System Check and `scripts/deployment-check.php` go on naming them. Those the upgrade to this release takes out are put back.
+- **Admin says why an upgrade can't run.** Admin → Upgrade shows the largest ZIP this server takes, names it when yours is larger, and points to the owner-run script. A ZIP of the source repository is told which file to use. A database change that fails points to PHP's error log, and to a missing right of the database user as the usual cause. System Check warns when PHP's upload limit is too small for a release.
+- **System Check has a Package integrity row.** It compares every file of the release with what the release shipped, names those that differ or are missing, and says how to put them right.
+- **The owner-run script works from outside an older site again,** back to v0.6.0, and `--check` names everything in an upgrade's way: folders, files, the lock and the disk. [Installation](INSTALL.md#fresh-install-on-a-locked-down-application-tree) has a worked example of the rights two accounts need.
+
+The next ones are in the upgrader itself. An upgrade is run by the version a site has, so they help from the upgrade after this one on:
+
+- **An upgrade that was stopped can be run again.** When PHP was stopped while an upgrade copied its files or changed the database, Admin refused the ZIP that would have finished it. Now the same package goes on from there, in Admin or with the owner-run script. Admin → Upgrade says what to do, and puts the last files in place itself if the upgrade stopped among them.
+- **A file is the old one or the new one, never half of one.** The new files are first copied beside the old ones, and then all are renamed into place. An upgrade asks for the free disk space it needs before it starts, and says how much that is. One that can't finish puts back what it changed, says why, and leaves neither its unpacked package nor a half-made backup.
+- **Visitors wait for a moment instead of seeing errors.** While the new files are put in place, pages answer HTTP 503 with `Retry-After` and say that the site is being updated. A stopped upgrade keeps no page shut for more than ten minutes.
+- **Run Upgrade pressed twice, or a lost connection, no longer hides the result.** The button is off once it's pressed. Your next visit to Admin says that the upgrade is complete, and runs its last step.
+- **New files get the rights of the files beside them,** whatever the umask of the account that runs the upgrade, and an upgrade run as `root` leaves none of the software to `root`. A lock file another account made no longer stops an upgrade.
 
 ## v0.8.11 development build
 
@@ -636,6 +649,23 @@ A fresh install, rather than an upgrade, asks for a one-time setup key from `_bo
 
 ## Upgrade paths
 
+### Before any upgrade
+
+1. Save and close every open editor, in every browser: the full editor, the Stream composer, Quick edit and Edit Profile. What you typed since the last autosave can be lost with a form that was open across an upgrade.
+2. Back up the database and the site files. The upgrader backs up the software, not the database.
+3. Look at the free disk space: an upgrade needs some 20 MB for a moment. A hosting account's own limit counts too, and PHP can't see it.
+4. Press **Run Upgrade** once, and wait.
+
+### An upgrade that was stopped
+
+A host that ends long requests, a server that restarts, or a full disk can stop an upgrade part way. **Run the same package again**, from Admin → Upgrade or with the owner-run script, whichever you like: it goes on from where the first one stopped. Until then another package is refused.
+
+- **Among the files:** the database was not changed. For up to ten minutes the pages say that the site is being updated. Open Admin → Upgrade: it puts the rest of the files in place, so that Admin runs one version, says that the upgrade was stopped, and takes the same package again. The owner-run script puts them in place too, and then asks you to run the same command a second time.
+- **While it changed the database:** the new files stay, and no older software is put back over a database that may have changed. The changes that finished are kept, and the same package goes on with the rest. If it stops there again, the reason is in PHP's error log. The usual one is that the database user in `_bonumark_stream/config.php` lacks a right: it needs `CREATE`, `ALTER`, `INDEX` and `DROP` on the site's database.
+- **When Admin can't be opened:** copy the release's files over the site's with FTP or your host's file manager, as in [Manual deployment](server/MANUAL-DEPLOYMENT.md), then open Admin → Upgrade and run the same package.
+
+This is how the upgrader of the version after v0.8.11 works. An upgrade is run by the version the site has, so an upgrade *from* v0.8.11 or earlier that is stopped among the files needs the manual deployment.
+
 Bonumark has two first-class ZIP upgrade paths when the environment supports them.
 
 ### Admin ZIP upgrade
@@ -653,6 +683,8 @@ php scripts/deploy-update.php --check /path/to/bonumark-stream-v0.8.3.zip
 php scripts/deploy-update.php /path/to/bonumark-stream-v0.8.3.zip
 ```
 
+`--check` changes nothing. It checks the package, and tries every folder, file and lock the upgrade needs: the software's files and folders, `_bonumark_stream/data/`, `tmp/upgrades/` and `backups/upgrades/`, the lock `_bonumark_stream/tmp/migration.lock`, and the free disk space. It names everything in the way. The account needs to read `_bonumark_stream/config.php` too. Where the web server's PHP runs as another account, both need some of the same folders: [Fresh install on a locked-down application tree](INSTALL.md#fresh-install-on-a-locked-down-application-tree) has a worked example, a group the two accounts share.
+
 The owner-run helper uses the same core upgrade engine as Admin → Upgrade. It does not invoke `sudo`, install a privileged daemon, use setuid behavior, or give the web/PHP process additional filesystem rights.
 
 Like Admin → Upgrade, it validates the package, creates the private software backup, applies the same preservation and rollback rules, runs the migrations, and removes obsolete package-managed files. It then runs the installed-site deployment check, `scripts/deployment-check.php`, by itself.
@@ -668,7 +700,7 @@ php scripts/deploy-update.php --site-root=/path/to/live/bonumark --check /path/t
 php scripts/deploy-update.php --site-root=/path/to/live/bonumark /path/to/bonumark-stream-v0.8.3.zip
 ```
 
-After the upgrade succeeds, the helper exists inside the live installation for future owner-run upgrades.
+Run them from the folder the new package was extracted to. The same works from outside a site of any later version, such as v0.8.3. After the upgrade succeeds, the helper exists inside the live installation for future owner-run upgrades.
 
 ### No-shell fallback
 
@@ -767,7 +799,7 @@ The notes for each version from v0.5.0 through v0.7.2 are kept in the repository
 
 - **Before upgrading.** Back up the database and the complete site files, especially `_bonumark_stream/config.php`, media and uploads, and custom themes. Confirm that Admin → Upgrade reports the package as valid, and do not interrupt package replacement or migrations.
 - **v0.5.25 on MariaDB.** The Admin → Upgrade of v0.5.25 can fail on MariaDB after it copies the package files and before it records the upgrade. Such a site needs the one-time database bridge supplied with v0.5.27 before it uploads a newer package.
-- **An upgrade that did not report completion.** If an upgrade is interrupted after its database migrations begin, without reporting a failure, Bonumark refuses to start another upgrade rather than restore older software over a possibly migrated database. Review the private upgrade backup and the server error log before starting another upgrade.
+- **An upgrade that did not report completion.** If an upgrade by one of these versions is interrupted after its database migrations begin, without reporting a failure, that version refuses to start another upgrade rather than restore older software over a possibly migrated database. Finish it with `php scripts/run-migrations.php --run --confirm-backup`, after a look at the server error log. See [An upgrade that was stopped](#an-upgrade-that-was-stopped) for later versions.
 - **From before v0.5.18.** Open Admin → System → Scheduled tasks and choose how scheduled tasks run. See [Scheduled Tasks](SCHEDULED-TASKS.md#choose-a-runner).
 - **From before v0.5.110.** The upgrade removes the bundled Editorial Profile and Split Profile themes. A site that used one of them falls back to Midnight Ledger; check Admin → Settings → Themes. A custom theme with the same slug is kept.
 - **After upgrading from before v0.6.0.** Open the public Stream, a single post, the public Profile, and the Profile editor. Check Theme Health for the active theme in Admin → Settings → Themes, and confirm that comments, Likes, media, and the Stream composer work. If the Remote Posting API is enabled, check Admin → Settings → Remote posting and the status endpoint. Review Admin → System Check if the host changed its PHP extensions or image support.
@@ -786,5 +818,7 @@ The upgrader preserves user-owned data and generated files:
 - `uploads/`
 - installed code-free theme packages and public theme assets that are not bundled with the release
 - `_bonumark_stream/content/`
+- lines you or your host added to the main `.htaccess`, above or below Bonumark Stream's own rules
+- files of your own in `assets/`, `docs/`, `admin/`, `api/` and `scripts/`, which System Check names
 
 Earlier versions, before posts moved into the database, kept each post as a Markdown file in `_bonumark_stream/content/`. Bonumark now publishes from the database, and the upgrader leaves that folder in place. Markdown Folders still imports the files waiting in `content/drafts/`, `content/published/`, `content/pages/drafts/`, and `content/pages/published/`; Markdown and Full exports carry any files left in `content/versions/`; and Admin → System → Recovery reads `content/revisions/`, which a Full export carries with the revisions. See [Importers](IMPORTERS.md#markdown-folders).

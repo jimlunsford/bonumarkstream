@@ -211,7 +211,11 @@ function bms_php_shows_errors(): bool
     return ((int)$value & 0xFF) !== 0;
 }
 
-function bms_security_status(): array
+/**
+ * System Check's rows. $packageFiles adds the one that reads every file of
+ * the release (bms_package_integrity_check_item()).
+ */
+function bms_security_status(bool $packageFiles = false): array
 {
     $items = [];
     $items[] = [
@@ -314,7 +318,10 @@ function bms_security_status(): array
     if ($dbStatus === 'pass' && function_exists('bms_pending_migration_names')) {
         try {
             $recoveryState = function_exists('bms_upgrade_recovery_state') ? bms_upgrade_recovery_state() : [];
-            if ($recoveryState !== []) {
+            if (($recoveryState['phase'] ?? '') === 'software_copy') {
+                $migrationStatus = 'fail';
+                $migrationMessage = 'An upgrade to v' . ($recoveryState['to_version'] !== '' ? $recoveryState['to_version'] : 'unknown') . ' stopped before all of its files were in place, so its database changes have not run. Open Admin → Upgrade, upload the same package again and run it: it goes on from there.';
+            } elseif ($recoveryState !== []) {
                 $migrationStatus = 'fail';
                 $migrationMessage = 'Database migration recovery is required for v' . (string)($recoveryState['to_version'] ?? 'unknown') . '. Complete the matching upgrade or owner-run migration workflow before normal operation.';
             } else {
@@ -407,10 +414,22 @@ function bms_security_status(): array
     }
     $items[] = bms_markdown_folders_check_item();
 
+    if ($packageFiles) {
+        $items[] = bms_package_integrity_check_item();
+    }
     $automaticUpgrade = bms_automatic_upgrade_capability();
     if (($automaticUpgrade['status'] ?? '') === 'available') {
         $upgradeMessage = 'Package-managed application files are writable by the web/PHP process. Admin ZIP software upgrades are available.';
         $upgradeStatus = 'pass';
+        require_once __DIR__ . '/release-files.php';
+        $uploadLimit = bms_release_upload_limit();
+        if ($uploadLimit < bms_release_upload_room()) {
+            $upgradeStatus = 'warn';
+            $upgradeMessage = 'Package-managed application files are writable by the web/PHP process, but ' . ($uploadLimit > 0
+                ? 'PHP takes uploads of at most ' . bms_format_bytes($uploadLimit) . ' here, which is too small for a release ZIP: they are about 2 MB and grow.'
+                : 'PHP takes no uploads here, so no release ZIP either.')
+                . ' Ask your host to raise upload_max_filesize and post_max_size to 8 MB or more. Until then, put the ZIP on the server and run php scripts/deploy-update.php as the account that owns the site\'s files.';
+        }
     } elseif (($automaticUpgrade['status'] ?? '') === 'unknown') {
         $upgradeMessage = 'Web-based software upgrade capability could not be determined because the installed release manifest is unavailable or invalid.';
         $upgradeStatus = 'warn';
@@ -498,6 +517,51 @@ function bms_security_status(): array
         }
     }
     return $items;
+}
+
+/**
+ * System Check row for the files of the installed release, each compared with
+ * the release manifest (bms_release_files_report()). It reads every one of
+ * them, so only the System Check screen shows it. Reports only.
+ */
+function bms_package_integrity_check_item(): array
+{
+    require_once __DIR__ . '/release-files.php';
+    $label = 'Package integrity';
+    if (function_exists('bms_upgrade_recovery_state') && (bms_upgrade_recovery_state()['phase'] ?? '') === 'software_copy') {
+        return ['label' => $label, 'status' => 'fail', 'message' => 'An upgrade stopped before all of its files were in place, so files of both versions may be here. Run the same package again in Admin → Upgrade, then look at this row.'];
+    }
+    $report = bms_release_files_report();
+    if ($report['checked'] === 0) {
+        return ['label' => $label, 'status' => 'fail', 'message' => '_bonumark_stream/RELEASE-MANIFEST.json is missing or can\'t be read, so the software\'s files could not be checked. Copy it, and the rest of the release, from its ZIP.'];
+    }
+    $status = 'pass';
+    $said = [];
+    foreach (['different' => 'not as this release ships them', 'missing' => 'missing'] as $kind => $words) {
+        $count = count($report[$kind]);
+        if ($count > 0) {
+            $status = 'fail';
+            $said[] = $count . ' of the release\'s ' . $report['checked'] . ' files ' . ($count === 1 ? 'is ' : 'are ') . ($count === 1 && $kind === 'different' ? 'not as this release ships it' : $words) . ': ' . bms_release_file_list($report[$kind]) . '.';
+        }
+    }
+    if ($said === []) {
+        $said[] = 'All ' . $report['checked'] . ' files of this release are in place and as it ships them.';
+    } else {
+        $said[] = 'Copy ' . (count($report['different']) + count($report['missing']) === 1 ? 'it' : 'them') . ' from this release\'s ZIP, bonumark-stream-v' . bms_version() . '.zip, over the site\'s, with FTP or your host\'s file manager.'
+            . (in_array('.htaccess', $report['different'], true) ? ' In .htaccess, keep lines of your own, above or below Bonumark Stream\'s rules.' : '');
+    }
+    if ($report['earlier'] !== []) {
+        $status = $status === 'pass' ? 'warn' : $status;
+        $said[] = 'Left over from an earlier release, to delete: ' . bms_release_file_list($report['earlier']) . '.';
+    }
+    if ($report['other'] !== []) {
+        // A file that can run is worth a look: only the owner knows whether
+        // it is theirs.
+        $scripts = array_values(array_filter($report['other'], 'bms_path_has_script_extension'));
+        $status = $status === 'pass' && $scripts !== [] ? 'warn' : $status;
+        $said[] = 'In its folders are files no release shipped, which upgrades keep as yours: ' . bms_release_file_list(array_merge($scripts, array_diff($report['other'], $scripts))) . '. Delete any you did not put there.';
+    }
+    return ['label' => $label, 'status' => $status, 'message' => implode(' ', $said)];
 }
 
 /**
