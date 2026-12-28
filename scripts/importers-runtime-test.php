@@ -2065,6 +2065,18 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     importers_import($site, $owner, 'captioned.xml', 'text/xml', $captioned, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote']);
     bts_check_same(count(importers_rows($site)), count($rows) + 4, 'A gallery an earlier version kept as a shortcode isn\'t added again');
 
+    // A "!" right before a link (Work 89) gets a space after it: without one, Markdown reads a picture. Each from WordPress and JSON.
+    $both = static function (string $name, array $bodies) use ($site, $owner): array {
+        $slugs = array_map(static fn(int $n): string => $name . '-' . $n, array_keys($bodies));
+        importers_import($site, $owner, $name . '.json', 'application/json', (string)json_encode(array_map(static fn(string $slug, string $body): array => ['title' => 'Json ' . $slug, 'slug' => 'json-' . $slug, 'body' => $body], $slugs, $bodies)));
+        importers_import($site, $owner, $name . '.xml', 'text/xml', importers_wordpress_items(array_map(static fn(int $n, string $slug, string $body): array => [900 + $n, 'post', 'Wp ' . $slug, $body, 'wp-' . $slug, 'publish', ''], array_keys($bodies), $slugs, $bodies)));
+        $stored = importers_bodies($site, array_merge(...array_map(static fn(string $slug): array => ['json-' . $slug, 'wp-' . $slug], $slugs)));
+        return array_map(static fn(string $from): array => array_map(static fn(string $slug): string => $stored[$from . '-' . $slug] ?? 'missing', $slugs), ['json', 'wp']);
+    };
+    $links = ['Look!<a href="' . $u . '/s">here</a>', 'Look!<span><a href="' . $u . '/s">here</a></span> now', '<b>Look!<a href="' . $u . '/s">here</a></b>', 'Look!<a href="' . $u . '/s"><img src="' . $u . '/i.png" alt="Dusk"></a>', 'Look!<b><a href="' . $u . '/s">here</a></b>', 'Look!<img src="' . $u . '/i.png" alt="Dusk">', '<code>a!</code><a href="' . $u . '/s">here</a>'];
+    $kept = ["Look! [here]($u/s)", "Look! [here]($u/s) now", "**Look! [here]($u/s)**", "Look! [![Dusk]($u/i.png)]($u/s)", "Look!**[here]($u/s)**", "Look!![Dusk]($u/i.png)", "`a!`[here]($u/s)"];
+    bts_check_same($both('after-mark', $links), [$kept, $kept], 'A "!" right before a link leaves it a link, and one before a picture stays');
+
     // A published post without an address of its own, whose title the owner changed and whose text an earlier version read without its bold and code (Work 88B).
     $record = static fn(string $title, string $body, string $date = '2024-05-06T07:08:09Z'): array => ['title' => $title, 'body' => $body, 'date' => $date, 'status' => 'published'];
     $again = static function (array $records) use ($site, &$owner): int {

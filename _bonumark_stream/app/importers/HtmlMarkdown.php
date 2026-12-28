@@ -92,6 +92,9 @@ final class BMS_HtmlMarkdown
     /** The square brackets of the text, held the same way until what stands between them is known (brackets()). */
     private const HELD_BRACKETS = ["\u{FDD8}" => '[', "\u{FDD9}" => ']'];
 
+    /** What stands before a link until what stands before that is known (brackets()). */
+    private const HELD_LINK = "\u{FDDA}";
+
     /** Marks nest no deeper than this in a body written as text (linksAndImages()). */
     private const MAX_MARK_DEPTH = 8;
 
@@ -284,7 +287,7 @@ final class BMS_HtmlMarkdown
             $text = strtr(self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')), ["\u{FDD8}" => '(', "\u{FDD9}" => ']']);
             $plain = strtr($text, array_fill_keys(array_keys($images), ''));
             $markdown = self::markdownLink(self::settled(strtr($text, $images)), $plain, self::attributeIn($match[1], 'href'), self::attributeIn($match[1], 'title'));
-            return $markdown === null ? (string)$match[0] : self::asHtmlText($markdown);
+            return $markdown === null ? (string)$match[0] : self::HELD_LINK . self::asHtmlText($markdown);
         }, $html) ?? $html;
         return strtr($html, array_map(self::asHtmlText(...), $images));
     }
@@ -444,7 +447,7 @@ final class BMS_HtmlMarkdown
     /** $html without the characters that stand for marks (HELD). */
     private static function withoutHeld(string $html): string
     {
-        return str_contains($html, "\xEF\xB7") ? str_replace(array_keys(self::HELD_MARKS + self::HELD_BRACKETS), '', $html) : $html;
+        return str_contains($html, "\xEF\xB7") ? str_replace([...array_keys(self::HELD_MARKS + self::HELD_BRACKETS), self::HELD_LINK], '', $html) : $html;
     }
 
     /**
@@ -500,11 +503,13 @@ final class BMS_HtmlMarkdown
      * $text with the square brackets held in it written, as the source has
      * them. "![" with a link or an image before the next "]" of the text, as in
      * "![see [a link](address)]", would read as a picture at that address, so
-     * there a space goes after the "!". What stands between two backticks is
-     * code, and stays.
+     * there a space goes after the "!", and so it does before a link right
+     * after one, as in "Look![here](address)". What stands between two
+     * backticks is code, and stays.
      */
     private static function brackets(string $text): string
     {
+        $text = strtr($text, ['!' . self::HELD_LINK => '! ', self::HELD_LINK => '']);
         if (!str_contains($text, "!\u{FDD8}")) {
             return strtr($text, self::HELD_BRACKETS);
         }
@@ -601,7 +606,7 @@ final class BMS_HtmlMarkdown
         if ($kind === 'code') {
             return str_contains($text, '`') ? '' : '`';
         }
-        $text = strtr($text, self::HELD_MARKS + self::HELD_BRACKETS);
+        $text = strtr($text, self::HELD_MARKS + self::HELD_BRACKETS + [self::HELD_LINK => '']);
         // An address holds no mark the page reads, and those in a link's text
         // are read apart from the text around the link.
         $words = preg_replace('/\]\([^)\n]*\)/', ']', $text) ?? $text;
@@ -1424,7 +1429,8 @@ final class BMS_HtmlMarkdown
         $plain = self::oneLine($this->text($children, ' '));
         $this->textOnly = false;
         $this->inLink = false;
-        return self::markdownLink($text, $plain, $href, $title) ?? $this->text($children, $break);
+        $link = self::markdownLink($text, $plain, $href, $title);
+        return $link === null ? $this->text($children, $break) : self::HELD_LINK . $link;
     }
 
     /** An image as Markdown (markdownImage()). */
