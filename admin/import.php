@@ -108,6 +108,8 @@ function bms_import_step_notes(array $summary): array
         'media_removed' => (int)($summary['media_removed'] ?? 0),
         'media_failed' => (int)($summary['media_failed'] ?? 0),
         'media_details' => $mediaDetails,
+        // The Stream Posts queued for followers, which the import page counts.
+        'queued' => (int)($summary['queued'] ?? 0),
     ];
 }
 
@@ -115,7 +117,7 @@ function bms_import_step_notes(array $summary): array
 function bms_import_step_notes_add(array $first, array $second): array
 {
     $total = [];
-    foreach (['scheduled_as_draft', 'empty_as_draft', 'protected_as_draft', 'not_public_as_draft', 'ahead_as_draft', 'private_as_draft', 'times_approximate', 'media_imported', 'media_removed', 'media_failed'] as $count) {
+    foreach (['scheduled_as_draft', 'empty_as_draft', 'protected_as_draft', 'not_public_as_draft', 'ahead_as_draft', 'private_as_draft', 'times_approximate', 'media_imported', 'media_removed', 'media_failed', 'queued'] as $count) {
         $total[$count] = (int)($first[$count] ?? 0) + (int)($second[$count] ?? 0);
     }
     $total['scheduled_names'] = array_slice(array_merge((array)($first['scheduled_names'] ?? []), (array)($second['scheduled_names'] ?? [])), 0, 5);
@@ -441,6 +443,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $restore = $preview['restore'];
             }
             $context = bms_import_commit_context($targetStatus, $preserveDates, $duplicatePolicy, $mediaPolicy, $restore, $federate, [(string)($preview['details']['earliest_published_at'] ?? '')], $previewId);
+            $newestEvent = $federate ? bms_activitypub_newest_publication_event() : 0;
             $step = $revisionsOnly
                 ? ['summary' => bms_import_empty_summary(), 'first' => 0, 'last' => (int)$preview['next_position'] - 1, 'attempted' => 0, 'next' => (int)$preview['next_position']]
                 : bms_import_commit_step($preview, $context, $rangeStart, $batchSize, $deadline);
@@ -450,12 +453,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $processed = $counts['imported'] + $counts['skipped'] + $counts['failed'];
 
             $restoreNotes = $firstRestore ? bms_import_restore_flash_notes($restore) : '';
-            $stepNotes = bms_import_step_notes($summary);
+            $stepNotes = bms_import_step_notes($summary + ['queued' => $federate ? bms_activitypub_queued_posts($newestEvent) : 0]);
             $itemNotes = bms_import_notes_text($stepNotes);
             if ($federationLive) {
-                $itemNotes .= $federate
-                    ? ' Published Stream Posts from this step were queued for your fediverse followers.'
-                    : ' Nothing from this step was sent to your fediverse followers.';
+                $itemNotes .= bms_activitypub_import_queue_text($federate, $stepNotes['queued'], ' from this step');
             }
             $stepFailures = bms_import_failure_flash_notes($summary['failures'], (int)$summary['failed']);
             $mediaNotes = '';
@@ -507,12 +508,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($kept !== null) {
                 $stepNotes = bms_import_step_notes_add((array)$kept['notes'], $stepNotes);
                 $restoreNotes = (string)$kept['restore'] . $restoreNotes;
-                $itemNotes = bms_import_notes_text($stepNotes);
-                if ($federationLive) {
-                    $itemNotes .= $federate
-                        ? ' Published Stream Posts from this import were queued for your fediverse followers.'
-                        : ' Nothing from this import was sent to your fediverse followers.';
-                }
+            }
+            $itemNotes = bms_import_notes_text($stepNotes);
+            if ($federationLive) {
+                $itemNotes .= bms_activitypub_import_queue_text($federate, $stepNotes['queued'], ' from this import');
             }
             $message = 'Import complete. Processed all ' . $totalItems . ' prepared item(s). Imported ' . $counts['imported'] . ' item(s).';
             $results = bms_import_preview_result_counts($previewId);
