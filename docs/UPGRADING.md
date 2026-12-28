@@ -168,6 +168,7 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **A check-in's Markdown file keeps its place** when it is uploaded by itself, and a place the file hides stays off the public page.
 - **An import's media choice leaves code alone.** An image written inside a code block or a code span is neither taken out nor copied, and isn't counted.
 - **Brackets around a link stay** in WordPress imports: `[source]` with a link inside shows as `(source)`, not as `source]`.
+- **An import lets go of its archive when the last post is written.** After an import that skipped something, the X archive or the Bonumark export stayed in the private folder until **Clear Preview**, or for up to a day. The list of what was skipped stays.
 The next ones are in the upgrader itself. An upgrade is run by the version a site has, so they help from the upgrade after this one on:
 
 - **An upgrade that was stopped can be run again.** When PHP was stopped while an upgrade copied its files or changed the database, Admin refused the ZIP that would have finished it. Now the same package goes on from there, in Admin or with the owner-run script. Admin → Upgrade says what to do, and puts the last files in place itself if the upgrade stopped among them.

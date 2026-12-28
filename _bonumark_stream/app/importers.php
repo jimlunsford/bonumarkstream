@@ -636,11 +636,11 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         }
         $status = 'draft';
     }
-    $scheduledAt = '';
     if ($status === 'published' && ($targetStatus === 'published' || !$exact) && bms_portability_utc_from_value($item->metaValue('published_at')) > gmdate('Y-m-d H:i:s')) {
         $named[] = 'ahead_as_draft';
         $status = 'draft';
     }
+    $scheduledAt = '';
     if ($status === 'scheduled' && $contentType === 'stream') {
         // A scheduled post needs a time still ahead. Without one it
         // would never publish, or publish at once, so it waits as a draft.

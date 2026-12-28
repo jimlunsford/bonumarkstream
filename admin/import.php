@@ -539,6 +539,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $message .= ' The list below shows them until you select Clear Preview.';
                 }
                 bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => $mediaPolicy, 'started' => 1, 'finished' => 1]));
+                bms_import_preview_release_files($preview);
                 bms_import_step_end('done', $message, 'warning', bms_import_page_url(1, (string)array_key_first(array_filter($results))));
             }
             bms_import_clear_preview();
