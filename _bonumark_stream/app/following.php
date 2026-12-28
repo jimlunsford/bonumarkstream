@@ -116,6 +116,7 @@ function bms_activitypub_following_presentation_row(array $row): array
             $contentHtml = '<p>' . nl2br(htmlspecialchars(trim((string)($row['content_text'] ?? '')), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false) . '</p>';
         }
     }
+    $visibility = bms_activitypub_text_field($metadata, 'visibility');
     $objectUri = bms_activitypub_remote_link_url((string)($row['object_uri'] ?? ''));
     $actorUri = bms_activitypub_remote_link_url((string)($row['actor_uri'] ?? ''));
     $humanUrl = bms_activitypub_remote_link_url((string)($row['human_url'] ?? ''));
@@ -134,6 +135,9 @@ function bms_activitypub_following_presentation_row(array $row): array
         'summary' => bms_activitypub_remote_plain_text((string)($metadata['summary'] ?? ''), 1000),
         'sensitive' => !empty($metadata['sensitive']),
         'media' => $state === 'active' ? $media : [],
+        'visibility_label' => bms_activitypub_visibility_label($visibility),
+        // The server refuses a Boost of a note that wasn't sent to the public.
+        'can_boost' => in_array($visibility, ['public', ''], true),
         'in_reply_to' => bms_activitypub_remote_link_url((string)($metadata['inReplyTo'] ?? '')),
         'permalink' => $humanUrl !== '' ? $humanUrl : $objectUri,
         'lifecycle_state' => $state === 'deleted' ? 'deleted' : 'active',

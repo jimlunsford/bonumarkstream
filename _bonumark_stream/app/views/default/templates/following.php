@@ -40,6 +40,7 @@ ml_open_document($data, [
               $announce = is_array($item['announce'] ?? null) ? $item['announce'] : [];
               $media = is_array($item['media'] ?? null) ? $item['media'] : [];
               $hasContentWarning = !empty($item['sensitive']) && (string)($item['summary'] ?? '') !== '';
+              $visibilityLabel = (string)($item['visibility_label'] ?? '');
               $conversationUrl = (string)($item['conversation_url'] ?? '');
               $replyUrl = (string)($item['reply_url'] ?? $conversationUrl);
               $replyAnchorId = (string)($item['reply_anchor_id'] ?? '');
@@ -74,6 +75,7 @@ ml_open_document($data, [
                     <?php if ($deleted): ?>
                       <div class="following-tombstone"><p>This post was deleted and is no longer available.</p></div>
                     <?php else: ?>
+                      <?php if ($visibilityLabel !== ''): ?><div class="following-visibility stream-card-content"><p><strong><?= $h($visibilityLabel) ?></strong></p></div><?php endif; ?>
                       <?php if ($hasContentWarning): ?>
                         <details class="following-sensitive">
                           <summary><?= $h((string)$item['summary']) ?></summary>
@@ -121,6 +123,7 @@ ml_open_document($data, [
                             <button type="submit" class="stream-meta-pill<?= !empty($like['active']) ? ' is-active' : '' ?>"><?= !empty($like['active']) ? 'Unlike' : 'Like' ?></button>
                           </form>
 
+                          <?php if (!empty($announce['active']) || ($item['can_boost'] ?? true)): ?>
                           <form method="post" class="following-action-form">
                             <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
                             <input type="hidden" name="object_uri" value="<?= $h((string)$item['object_uri']) ?>">
@@ -128,6 +131,7 @@ ml_open_document($data, [
                             <?php if (!empty($announce['active'])): ?><input type="hidden" name="interaction_id" value="<?= (int)($announce['interaction_id'] ?? 0) ?>"><?php endif; ?>
                             <button type="submit" class="stream-meta-pill<?= !empty($announce['active']) ? ' is-active' : '' ?>"><?= !empty($announce['active']) ? 'Unboost' : 'Boost' ?></button>
                           </form>
+                          <?php endif; ?>
                         <?php endif; ?>
                       </div>
                     </div>

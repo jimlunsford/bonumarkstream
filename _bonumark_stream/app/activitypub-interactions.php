@@ -342,6 +342,62 @@ function bms_activitypub_remote_note_content(array $note, bool $allowEmpty = fal
     return $content;
 }
 
+
+/**
+ * Whom a remote note was sent to: 'public', 'followers' of its author,
+ * 'owner' when it names only the site's owner, or 'people' when it names
+ * others too, or nobody.
+ */
+function bms_activitypub_note_visibility(array $note): string
+{
+    if (bms_activitypub_note_is_public($note)) {
+        return 'public';
+    }
+    $addresses = bms_activitypub_note_addresses($note);
+    foreach ($addresses as $address) {
+        if (bms_activitypub_is_followers_address($address)) {
+            return 'followers';
+        }
+    }
+    return $addresses === [bms_activitypub_actor_url()] ? 'owner' : 'people';
+}
+
+/** Whether $address is an account's list of followers, by how servers name it. */
+function bms_activitypub_is_followers_address(string $address): bool
+{
+    return preg_match('#/followers/?$#D', $address) === 1;
+}
+
+/**
+ * The addresses in a Note's to, cc and audience, each once.
+ *
+ * @return list<string>
+ */
+function bms_activitypub_note_addresses(array $note): array
+{
+    $addresses = [];
+    foreach (['to', 'cc', 'audience'] as $field) {
+        $values = $note[$field] ?? [];
+        foreach (is_array($values) && array_is_list($values) ? $values : [$values] as $value) {
+            $id = is_string($value) ? $value : (is_array($value) && is_string($value['id'] ?? null) ? $value['id'] : '');
+            if (trim($id) !== '') {
+                $addresses[trim($id)] = true;
+            }
+        }
+    }
+    return array_map('strval', array_keys($addresses));
+}
+
+/** What the owner reads about a note that wasn't sent to the public, or '' for one that was. */
+function bms_activitypub_visibility_label(string $visibility): string
+{
+    return match ($visibility) {
+        'followers' => 'Sent to followers only',
+        'owner' => 'Private: sent only to you',
+        'people' => 'Private: not sent to the public',
+        default => '',
+    };
+}
 function bms_activitypub_process_reply_create(array $activity, array $remoteActor, int $receiptId): string
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);

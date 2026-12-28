@@ -682,6 +682,7 @@ function bms_activitypub_remote_note_data(array $note, string $actorUri): array
         'sensitive' => !empty($note['sensitive']),
         'summary' => bms_activitypub_remote_plain_text(is_string($note['summary'] ?? null) ? (string)$note['summary'] : '', 1000),
         'media' => $media,
+        'visibility' => bms_activitypub_note_visibility($note),
     ];
     $metadataJson = json_encode($metadata, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     return [
@@ -815,6 +816,26 @@ function bms_activitypub_fetch_remote_object(string $objectUri, bool $force = fa
     return bms_activitypub_store_remote_object($note, $actor);
 }
 
+/**
+ * The note $activity carries, or null. One that names nobody it was sent to
+ * is for those its activity names.
+ */
+function bms_activitypub_note_with_activity_addresses(array $activity): ?array
+{
+    $note = $activity['object'] ?? null;
+    if (!is_array($note) || array_is_list($note)) {
+        return null;
+    }
+    return bms_activitypub_note_addresses($note) === [] ? array_replace($note, array_intersect_key($activity, ['to' => true, 'cc' => true, 'audience' => true])) : $note;
+}
+
+/** Whom a cached note was sent to (bms_activitypub_note_visibility()), or '' for one an earlier version cached, which didn't keep it. */
+function bms_activitypub_cached_note_visibility(array $object): string
+{
+    $metadata = json_decode((string)($object['metadata_json'] ?? ''), true, bms_activitypub_json_max_depth());
+    return is_array($metadata) ? bms_activitypub_text_field($metadata, 'visibility') : '';
+}
+
 function bms_activitypub_process_followed_note_create(array $activity, array $remoteActor): string
 {
     $actorUri = (string)$remoteActor['actor_uri'];
@@ -822,8 +843,8 @@ function bms_activitypub_process_followed_note_create(array $activity, array $re
     if (!is_array($following) || (string)$following['state'] !== 'accepted') {
         return 'remote_note_not_followed';
     }
-    $note = $activity['object'] ?? null;
-    if (!is_array($note) || array_is_list($note)) {
+    $note = bms_activitypub_note_with_activity_addresses($activity);
+    if ($note === null) {
         throw new BmsActivityPubSecurityException('Create must contain a remote Note.', 400);
     }
     $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
@@ -848,8 +869,8 @@ function bms_activitypub_process_followed_note_create(array $activity, array $re
 
 function bms_activitypub_process_followed_note_update(array $activity, array $remoteActor): string
 {
-    $note = $activity['object'] ?? null;
-    if (!is_array($note) || array_is_list($note)) {
+    $note = bms_activitypub_note_with_activity_addresses($activity);
+    if ($note === null) {
         throw new BmsActivityPubSecurityException('Update must contain a remote Note.', 400);
     }
     $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
@@ -915,6 +936,16 @@ function bms_activitypub_owner_interact(string $type, string $targetUri, ?callab
         throw new InvalidArgumentException('Unsupported owner interaction.');
     }
     $object = bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
+    if ($type === 'Announce') {
+        // An earlier version didn't keep whom a note was sent to: its server
+        // is asked once more.
+        if (bms_activitypub_cached_note_visibility($object) === '') {
+            $object = bms_activitypub_fetch_remote_object($targetUri, true, $fetcher, $resolver);
+        }
+        if (!in_array(bms_activitypub_cached_note_visibility($object), ['public', ''], true)) {
+            throw new RuntimeException('This post wasn\'t sent to the public, so it can\'t be boosted.');
+        }
+    }
     $actor = bms_activitypub_known_remote_actor((string)$object['actor_uri'], false, $fetcher, $resolver);
     if (bms_activitypub_actor_is_blocked((string)$actor['actor_uri'])) {
         throw new BmsActivityPubSecurityException('The target actor is unavailable or blocked.', 403);
