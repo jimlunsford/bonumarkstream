@@ -400,7 +400,7 @@ function bms_dispatch_activitypub_route(string $route): bool
                     // The post's current text (bms_activitypub_live_object()).
                     $durableObject = bms_activitypub_live_object($postId, $localObject);
                     if (is_array($durableObject)) {
-                        bms_activitypub_emit_json(['@context' => bms_activitypub_context()] + $durableObject, 200, $contentType);
+                        bms_activitypub_emit_json(['@context' => bms_activitypub_object_context($durableObject)] + $durableObject, 200, $contentType);
                     }
                 }
                 if ($generation > 1) {

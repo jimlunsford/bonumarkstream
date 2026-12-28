@@ -84,11 +84,18 @@ function bms_publication_state(?array $content): ?array
         $body = str_replace(["\r\n", "\r"], "\n", (string)($content['content_body'] ?? $content['body'] ?? ''));
         $featured = (string)($content['featured_media'] ?? $frontMatter['featured_media'] ?? '');
         $gallery = bms_normalize_media_gallery($content['media_gallery'] ?? $frontMatter['media_gallery'] ?? [], $featured);
-        $material = json_encode([
+        $material = [
             'body' => $body,
             'featured_media' => $featured,
             'media_gallery' => $gallery,
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        ];
+        // A check-in without words says where it was, so there the place as
+        // the post shows it is what followers read, and its change is told.
+        $place = $postType === 'page' ? '' : bms_publication_check_in_label(['body' => $body, 'front_matter' => $frontMatter] + $content);
+        if ($place !== '') {
+            $material['place'] = $place;
+        }
+        $material = json_encode($material, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $contentHash = hash('sha256', is_string($material) ? $material : $body);
     } elseif (preg_match('/^[a-f0-9]{64}$/', $contentHash) !== 1) {
         $body = (string)($content['raw'] ?? '');
@@ -105,6 +112,19 @@ function bms_publication_state(?array $content): ?array
         'published_at' => trim((string)($content['published_at'] ?? $content['stream_created_at'] ?? '')),
         'updated_at' => trim((string)($content['updated_at'] ?? '')),
     ];
+}
+
+/** The place a post shows when its text has no words, or ''. */
+function bms_publication_check_in_label(array $content): string
+{
+    require_once __DIR__ . '/places.php';
+    $label = bms_place_shown_label($content);
+    if ($label === '' || trim((string)$content['body']) === '') {
+        return $label;
+    }
+    require_once __DIR__ . '/markdown.php';
+    require_once __DIR__ . '/media.php';
+    return trim(html_entity_decode(strip_tags(bms_markdown_to_html((string)$content['body'], true)), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '' ? $label : '';
 }
 
 function bms_publication_transition(?array $before, ?array $after, array $context = []): ?array

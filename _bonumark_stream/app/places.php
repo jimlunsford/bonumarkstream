@@ -328,6 +328,13 @@ function bms_place_check_in_text(array $fields): string
     return $label !== '' ? bms_place_check_in_line($label) : '';
 }
 
+/** The place as the post's page shows it, in one line, such as "Rose Café, Indianapolis, IN", or '' when it shows none. */
+function bms_place_shown_label(array $page): string
+{
+    $view = bms_place_location_view_data($page);
+    return $view === null ? '' : implode(', ', array_filter([$view['primary'], $view['secondary']], static fn(string $part): bool => $part !== ''));
+}
+
 /** The line a check-in at the place shown as $label is named after. */
 function bms_place_check_in_line(string $label): string
 {
