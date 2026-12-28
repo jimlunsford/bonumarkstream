@@ -8,6 +8,7 @@
  */
 
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/places.php';
 
 function bms_activitypub_context(bool $includeSecurity = false): array|string
 {
@@ -480,7 +481,6 @@ function bms_activitypub_load_post_renderers(): void
 {
     require_once __DIR__ . '/markdown.php';
     require_once __DIR__ . '/media.php';
-    require_once __DIR__ . '/places.php';
 }
 
 function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool $includeContext = true): array

@@ -5,6 +5,7 @@ if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
     exit;
 }
 require_once __DIR__ . '/../_bonumark_stream/app/functions.php';
+require_once __DIR__ . '/../_bonumark_stream/app/activitypub-interactions.php';
 /** Core owner-facing ActivityPub presentation helpers. */
 function bms_ap_admin_h($value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 function bms_ap_admin_page_number($value): int { return max(1, min(100000, (int)$value)); }
