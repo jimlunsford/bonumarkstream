@@ -150,6 +150,16 @@ img {
   height: auto;
 }
 
+/* A player is never wider than its column, and a small film keeps its size. */
+video {
+  max-width: 100%;
+  height: auto;
+}
+
+audio {
+  max-width: 100%;
+}
+
 .public-nav {
   display: flex;
   gap: 14px;
@@ -867,6 +877,13 @@ body.bonumark-public .stream-compose-advanced-field .stream-compose-advanced-hel
   .stream-compose-advanced-grid { grid-template-columns: 1fr; }
   .stream-compose-advanced-wide { grid-column: auto; }
   .stream-compose-more-menu { min-width: min(14rem, calc(100vw - 2rem)); }
+}
+/* From its button, the menu would go past the edge of a screen this narrow. It
+   starts at the left of the composer's tools instead, whatever the theme says of the button. */
+@media (max-width: 389px) {
+  body.bonumark-public .stream-compose-actions { position: relative; }
+  body.bonumark-public .stream-compose-actions .stream-compose-more { position: static; }
+  body.bonumark-public .stream-compose-actions .stream-compose-more-menu { max-width: calc(100vw - 2rem); }
 }
 
 /* Core Profile photo contract. Themes may restyle presentation without owning Profile photo behavior. */

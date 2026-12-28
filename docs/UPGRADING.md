@@ -174,18 +174,20 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **System Check and General name a time zone this server's PHP doesn't know.** Such a site runs on UTC, and nothing said so. General keeps the zone chosen, so a save of something else doesn't change it.
 - **A temporary folder PHP can't read no longer stops Upgrade and Import** with an error page. It is passed over, and Scheduled Tasks name it.
 - **A very large favicon has a limit** where PHP has no memory limit: the one uploads have.
+- **On a narrow phone**, the composer's More menu fits the screen, and a video or sound in a post is no wider than the post.
+
 The next ones are in the upgrader itself. An upgrade is run by the version a site has, so they help from the upgrade after this one on:
 
 - **An upgrade that was stopped can be run again.** When PHP was stopped while an upgrade copied its files or changed the database, Admin refused the ZIP that would have finished it. Now the same package goes on from there, in Admin or with the owner-run script. Admin → Upgrade says what to do, and puts the last files in place itself if the upgrade stopped among them.
 - **A file is the old one or the new one, never half of one.** The new files are first copied beside the old ones, and then all are renamed into place. An upgrade asks for the free disk space it needs before it starts, and says how much that is. One that can't finish puts back what it changed, says why, and leaves neither its unpacked package nor a half-made backup.
 - **Visitors wait for a moment instead of seeing errors.** While the new files are put in place, pages answer HTTP 503 with `Retry-After` and say that the site is being updated. A stopped upgrade keeps no page shut for more than ten minutes.
 - **Run Upgrade pressed twice, or a lost connection, no longer hides the result.** The button is off once it's pressed. Your next visit to Admin says that the upgrade is complete, and runs its last step.
+- **A backup follows no links.** Where a folder in `assets/`, `docs/` or another of the software's folders is a symbolic link of your own, each upgrade copied what it led to into its backup. Now it leaves that out, as it does your other files. Where a folder the release ships is a link itself, the backup holds the files the release ships.
 - **New files get the rights of the files beside them,** whatever the umask of the account that runs the upgrade, and an upgrade run as `root` leaves none of the software to `root`. A lock file another account made no longer stops an upgrade.
 
 ## v0.8.11 development build
 
 Bonumark Stream v0.8.11 is an unreleased development build only. It packages the work merged since the v0.8.10 development build, Works 71 to 75, and includes everything in v0.8.10. It uses the existing upgrade methods below with `bonumark-stream-v0.8.11.zip`, from public v0.8.3, from the v0.8.10 development build, or from any other version from v0.5.0 on. It adds no database migration: an installation whose ledger is complete through 0044, as v0.8.10's is, has none pending. A site on a version before v0.8.10 also gets the changes of v0.8.10 and its migration, one before v0.8.9 those of v0.8.9, and one before v0.8.8 those of v0.8.8 and its migrations, which [v0.8.10 development build](#v0810-development-build), [v0.8.9 development build](#v089-development-build) and [v0.8.8 development build](#v088-development-build) below, and the [v0.8.10](releases/v0.8.10.md), [v0.8.9](releases/v0.8.9.md) and [v0.8.8 development build notes](releases/v0.8.8.md), describe. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.11.md).
-- **A backup follows no links.** Where a folder in `assets/`, `docs/` or another of the software's folders is a symbolic link of your own, each upgrade copied what it led to into its backup. Now it leaves that out, as it does your other files. Where a folder the release ships is a link itself, the backup holds the files the release ships.
 
 Retain Admin ZIP upgrades where currently supported. Before deployment, verify a full files-and-database recovery point, reconcile local application differences, and rehearse the exact ZIP against an isolated copy of the current installation. An installed version label alone does not identify locally modified software.
 
