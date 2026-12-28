@@ -310,7 +310,7 @@ function bms_dispatch_activitypub_route(string $route): bool
         }
 
         if ($route === 'activitypub_following') {
-            bms_activitypub_emit_json(bms_activitypub_relationship_collection_document(bms_activitypub_following_url($baseUrl), bms_activitypub_collection_actor_uris('following')), 200, $contentType);
+            bms_activitypub_emit_json(bms_activitypub_following_count_document(count(bms_activitypub_collection_actor_uris('following')), $baseUrl), 200, $contentType);
         }
 
         if ($route === 'activitypub_outbox') {

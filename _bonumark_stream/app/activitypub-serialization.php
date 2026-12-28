@@ -464,7 +464,21 @@ function bms_activitypub_publication_activity(string $type, array $object, strin
             : array_diff_key($object, ['@context' => true]),
         'published' => gmdate('Y-m-d\TH:i:s\Z'),
     ];
-    return $includeContext ? ['@context' => bms_activitypub_context()] + $activity : $activity;
+    return $includeContext ? ['@context' => $type === 'Delete' ? bms_activitypub_context() : bms_activitypub_object_context($object)] + $activity : $activity;
+}
+
+/**
+ * How many accounts the owner follows, as other servers are told it, and not
+ * which: the list is the owner's own.
+ */
+function bms_activitypub_following_count_document(int $count, ?string $baseUrl = null): array
+{
+    return [
+        '@context' => bms_activitypub_context(),
+        'id' => bms_activitypub_following_url($baseUrl),
+        'type' => 'OrderedCollection',
+        'totalItems' => max(0, $count),
+    ];
 }
 
 function bms_activitypub_relationship_collection_document(string $collectionUrl, array $actorUris): array
