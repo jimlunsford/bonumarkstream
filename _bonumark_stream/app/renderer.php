@@ -125,9 +125,11 @@ function bms_stream_pagination_view_data(int $pageNumber, int $totalPages, strin
     $totalPages = max(1, $totalPages);
     $hasOlder = $pageNumber < $totalPages;
     $nextPage = $pageNumber + 1;
-    $olderPath = $hasOlder ? 'index.php?__bonumark_route=stream&stream_page=' . $nextPage : '';
-    $olderAjaxPath = $olderPath;
     $olderCanonicalPath = $hasOlder ? 'stream/page/' . $nextPage . '/' : '';
+    // The static copy has no index.php: its older pages are files at their
+    // own addresses.
+    $olderPath = !$hasOlder ? '' : (bms_static_site_export_rendering() ? $olderCanonicalPath : 'index.php?__bonumark_route=stream&stream_page=' . $nextPage);
+    $olderAjaxPath = $olderPath;
 
     return [
         'page_number' => $pageNumber,
@@ -698,7 +700,9 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
     $authorUser = bms_author_for_stream_page($page);
     $authorName = (string)($authorUser['display_name'] ?? bms_setting_or_config('author_name'));
     $avatarMarkup = bms_user_avatar_markup($authorUser, '', 96, 96, false);
-    $authorProfileUrl = ((int)($authorUser['id'] ?? 0) > 0 && (string)($authorUser['profile_visibility'] ?? 'public') === 'public') ? bms_public_profile_url_for_user($authorUser) : '';
+    // The static copy holds no Profile, and nothing there answers a like or a comment.
+    $static = bms_static_site_export_rendering();
+    $authorProfileUrl = (!$static && (int)($authorUser['id'] ?? 0) > 0 && (string)($authorUser['profile_visibility'] ?? 'public') === 'public') ? bms_public_profile_url_for_user($authorUser) : '';
     $previewMode = bms_public_preview_mode();
     $pageUrl = $previewMode ? '#preview' : bms_stream_url_for_post($page);
     $body = trim((string)($page['body'] ?? ''));
@@ -722,7 +726,7 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
     $slug = (string)($page['slug'] ?? '');
     $publicCounts = $previewMode ? ['likes' => 0, 'comments' => 0] : ($page['_public_interaction_counts'] ?? bms_public_interaction_counts_for_slug($slug));
     $likeCount = $publicCounts['likes'];
-    $liked = !bms_static_site_export_rendering() && !$previewMode ? bms_stream_visitor_liked_slug($slug) : false;
+    $liked = !$static && !$previewMode ? bms_stream_visitor_liked_slug($slug) : false;
     $likeLabel = bms_stream_like_label($likeCount);
     $commentCount = $publicCounts['comments'];
     $commentLabel = bms_comment_label($commentCount);
@@ -733,7 +737,7 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
     $pinActionUrl = '';
     $pinCsrf = '';
     $pinReturnTo = '';
-    if (!bms_static_site_export_rendering() && bms_is_logged_in()) {
+    if (!$static && bms_is_logged_in()) {
         $subject = $page;
         $filename = basename((string)($page['filename'] ?? ''));
         if ($filename !== '') {
@@ -813,7 +817,7 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
         'date_iso' => $dateIso,
         'show_dates' => bms_stream_show_dates(),
         'like' => [
-            'enabled' => !$previewMode,
+            'enabled' => !$previewMode && !$static,
             'slug' => $slug,
             'count' => $likeCount,
             'label' => $likeLabel,
@@ -827,7 +831,7 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
             'count' => $commentCount,
             'label' => $commentLabel,
             'url' => $single ? '#comments' : $pageUrl . '#comments',
-            'enabled' => !$previewMode,
+            'enabled' => !$previewMode && !$static,
         ],
         'back_url' => $single ? ($previewMode && $previewEditUrl !== '' ? $previewEditUrl : bms_stream_home_url()) : '',
         'back_label' => $previewMode ? 'Back to editor' : 'Back to stream',
@@ -976,7 +980,8 @@ function bms_render_stream_single(array $page): string
         $publishedMeta = '<meta property="article:published_time" content="' . htmlspecialchars($publishedIso, ENT_QUOTES, 'UTF-8') . '">';
     }
     $authorUser = bms_author_for_stream_page($page);
-    if ((int)($authorUser['id'] ?? 0) > 0
+    if (!bms_static_site_export_rendering()
+        && (int)($authorUser['id'] ?? 0) > 0
         && (string)($authorUser['profile_visibility'] ?? 'public') === 'public') {
         $authorProfileUrl = bms_public_profile_url_for_user($authorUser);
         $authorProfileAbsolute = bms_site_absolute_url($authorProfileUrl);
@@ -1019,7 +1024,7 @@ function bms_render_stream_single(array $page): string
         'notices_html' => $notices,
         'card_html' => bms_render_stream_card($page, true),
         'remote_reactions' => $remoteReactions,
-        'comments_html' => bms_render_comments_mount($page),
+        'comments_html' => bms_static_site_export_rendering() ? '' : bms_render_comments_mount($page),
         'page' => $page,
     ];
 
@@ -1328,6 +1333,9 @@ function bms_unpublish_file(string $publishedFilename, ?array $page = null): arr
 function bms_move_stream_post(array $page, string $status, string $taken, bool $keepRevision): array
 {
     return bms_change_held_post($page, static function (array $page) use ($status, $taken, $keepRevision): array {
+        if ($status === 'published' && bms_document_holds_nothing($page)) {
+            throw new RuntimeException('Stream post cannot be empty.');
+        }
         $authorId = (int)($page['author_id'] ?? 0) > 0 ? (int)$page['author_id'] : null;
         if ($keepRevision) {
             bms_record_revision_from_page($page, 'published', (string)$page['filename'], $authorId, true);

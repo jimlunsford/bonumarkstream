@@ -247,6 +247,10 @@ function bms_portability_export_document(array $page): string
         $exportPage['tags'] = bms_portability_post_tags($postId);
     }
     $raw = bms_database_content_raw($exportPage);
+    if (trim((string)($page['body'] ?? '')) === '') {
+        // Without the line bms_build_markdown_document() gives an empty text.
+        $raw = (string)preg_replace('/\n---\n\n# [^\n]*\n\nStart writing here\.\n\z/', "\n---\n\n", $raw);
+    }
     $extra = [];
     $publishedAt = bms_portability_published_instant($page);
     if ($publishedAt !== '') {
@@ -923,7 +927,8 @@ function bms_portability_reserve_place_id(?int $id = null): int
  * a place that was deleted. The id counter is moved past every imported id, so
  * a place created later never takes one over. When this site already has a
  * different place under an imported id, the reference moves to a reserved
- * unused id instead.
+ * unused id instead. So does one above 4,000,000,000: the counter past it
+ * would leave no room for the places added here.
  *
  * @param array<int,array{name:string,locality:string}> $references keyed by place id
  * @return array<int,int> imported place id => id to store, for moved references
@@ -945,7 +950,11 @@ function bms_portability_prepare_place_references(array $references): array
         $row = $lookup->fetch();
         $lookup->closeCursor();
         if (!is_array($row)) {
-            $dangling[] = $id;
+            if ($id > 4000000000) {
+                $map[$id] = bms_portability_reserve_place_id();
+            } else {
+                $dangling[] = $id;
+            }
             continue;
         }
         $sameName = trim((string)($row['name'] ?? '')) === trim((string)($snapshot['name'] ?? ''));

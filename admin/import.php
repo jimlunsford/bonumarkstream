@@ -96,6 +96,8 @@ function bms_import_step_notes(array $summary): array
     return [
         'scheduled_as_draft' => count($scheduled),
         'scheduled_names' => array_slice($scheduled, 0, 5),
+        'empty_as_draft' => is_array($summary['empty_as_draft'] ?? null) ? count($summary['empty_as_draft']) : 0,
+        'empty_names' => array_slice(array_map('strval', (array)($summary['empty_as_draft'] ?? [])), 0, 5),
         'protected_as_draft' => is_array($summary['protected_as_draft'] ?? null) ? count($summary['protected_as_draft']) : 0,
         'not_public_as_draft' => is_array($summary['not_public_as_draft'] ?? null) ? count($summary['not_public_as_draft']) : 0,
         'private_as_draft' => is_array($summary['private_as_draft'] ?? null) ? count($summary['private_as_draft']) : 0,
@@ -111,10 +113,11 @@ function bms_import_step_notes(array $summary): array
 function bms_import_step_notes_add(array $first, array $second): array
 {
     $total = [];
-    foreach (['scheduled_as_draft', 'protected_as_draft', 'not_public_as_draft', 'private_as_draft', 'times_approximate', 'media_imported', 'media_removed', 'media_failed'] as $count) {
+    foreach (['scheduled_as_draft', 'empty_as_draft', 'protected_as_draft', 'not_public_as_draft', 'private_as_draft', 'times_approximate', 'media_imported', 'media_removed', 'media_failed'] as $count) {
         $total[$count] = (int)($first[$count] ?? 0) + (int)($second[$count] ?? 0);
     }
     $total['scheduled_names'] = array_slice(array_merge((array)($first['scheduled_names'] ?? []), (array)($second['scheduled_names'] ?? [])), 0, 5);
+    $total['empty_names'] = array_slice(array_merge((array)($first['empty_names'] ?? []), (array)($second['empty_names'] ?? [])), 0, 5);
     $total['media_details'] = array_slice(array_merge((array)($first['media_details'] ?? []), (array)($second['media_details'] ?? [])), 0, 3);
     return $total;
 }
@@ -126,11 +129,14 @@ function bms_import_notes_text(array $notes): string
     if ($notes['scheduled_as_draft'] > 0) {
         $text .= ' ' . $notes['scheduled_as_draft'] . ' scheduled item(s) were imported as drafts because their scheduled time was missing or had already passed: ' . implode(', ', $notes['scheduled_names']) . ($notes['scheduled_as_draft'] > count($notes['scheduled_names']) ? ', and others' : '') . '.';
     }
+    if ($notes['empty_as_draft'] > 0) {
+        $text .= ' ' . $notes['empty_as_draft'] . ' item(s) hold no text and nothing else to show, so they are drafts: ' . implode(', ', $notes['empty_names']) . ($notes['empty_as_draft'] > count($notes['empty_names']) ? ', and others' : '') . '.';
+    }
     if ($notes['protected_as_draft'] > 0) {
         $text .= ' ' . $notes['protected_as_draft'] . ' password-protected item(s) were imported as drafts, because Bonumark Stream has no post passwords.';
     }
     if ($notes['not_public_as_draft'] > 0) {
-        $text .= ' ' . $notes['not_public_as_draft'] . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled WordPress posts, were imported as drafts.';
+        $text .= ' ' . $notes['not_public_as_draft'] . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled posts, were imported as drafts.';
     }
     if ($notes['private_as_draft'] > 0) {
         $text .= ' Private WordPress posts keep the address WordPress gave them: check Slug before you publish one.';
@@ -142,10 +148,9 @@ function bms_import_notes_text(array $notes): string
 }
 
 /**
- * Keep a step's notes for the import's last step. A step admin-steps.js
- * sent shows only its progress, so the last step reports what every step
- * it ran did, in one message (bms_import_auto_notes_take()). Notes kept for
- * another preview are dropped.
+ * Keep a step's notes for the import's last step, which reports what every
+ * step and every batch did, in one message (bms_import_auto_notes_take()).
+ * Notes kept for another preview are dropped.
  */
 function bms_import_auto_notes_keep(int $previewId, array $notes, string $restoreNotes): void
 {
@@ -458,6 +463,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     bms_import_auto_notes_keep($previewId, $stepNotes, $restoreNotes);
                     bms_import_step_continue(bms_import_progress_text($counts, $totalItems), '', 'info', ['next' => $step['next']]);
                 }
+                bms_import_auto_notes_keep($previewId, $stepNotes, $restoreNotes);
                 $message = ($batchSize > 0 ? 'Import batch complete.' : 'Import step complete.') . ' Processed item ' . max(1, $step['first']) . ' through ' . max($step['first'], $step['last']) . ' of ' . $totalItems . '. Imported ' . $summary['imported'] . ' item(s).';
                 if ($summary['skipped'] > 0) {
                     $message .= ' Skipped ' . $summary['skipped'] . ' duplicate item(s).';
@@ -486,7 +492,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            // The notes of the earlier steps admin-steps.js ran.
+            // The notes of the earlier steps and batches.
             $kept = bms_import_auto_notes_take($previewId);
             if ($kept !== null) {
                 $stepNotes = bms_import_step_notes_add((array)$kept['notes'], $stepNotes);
@@ -499,28 +505,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
             $message = 'Import complete. Processed all ' . $totalItems . ' prepared item(s). Imported ' . $counts['imported'] . ' item(s).';
+            $results = bms_import_preview_result_counts($previewId);
             if ($counts['skipped'] > 0) {
                 $message .= ' Skipped ' . $counts['skipped'] . ' duplicate item(s).';
+            }
+            if ($results['renamed'] > 0) {
+                $message .= ' ' . $results['renamed'] . ' item(s) got another address, because a post here has theirs or the Stream archive keeps it.';
             }
             if ($counts['pending'] > 0) {
                 $message .= ' ' . $counts['pending'] . ' item(s) before the chosen start item were not imported.';
             }
             if ($stepNotes['media_imported'] > 0) {
-                $message .= ' Imported ' . $stepNotes['media_imported'] . ' image file(s)' . ($kept === null ? ' in the final step' : '') . '.';
+                $message .= ' Imported ' . $stepNotes['media_imported'] . ' image file(s).';
             }
             if ($kept !== null && $stepNotes['media_removed'] > 0) {
                 $message .= ' Removed ' . $stepNotes['media_removed'] . ' image reference(s).';
             }
             if ($stepNotes['media_failed'] > 0) {
-                $message .= ' Some media could not be imported; details: ' . bms_import_flash_detail_summary($stepNotes['media_details']);
+                $message .= ' ' . $stepNotes['media_failed'] . ' photo(s) or other media file(s) could not be imported; details: ' . bms_import_flash_detail_summary($stepNotes['media_details']);
             }
             $message .= $restoreNotes . bms_import_revision_flash_notes($restore) . $itemNotes;
-            if ($counts['failed'] > 0) {
+            if (array_sum($results) > 0) {
                 // The preview stays, so the owner can see every item that was
-                // not imported, and why.
+                // not imported, or not as its source has it, and why.
                 $message .= bms_import_failure_flash_notes(bms_import_preview_failures($previewId, 5), $counts['failed']);
+                if ($counts['failed'] === 0) {
+                    $message .= ' The list below shows them until you select Clear Preview.';
+                }
                 bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => $mediaPolicy, 'started' => 1, 'finished' => 1]));
-                bms_import_step_end('done', $message, 'warning', bms_import_page_url(1, 'failed'));
+                bms_import_step_end('done', $message, 'warning', bms_import_page_url(1, (string)array_key_first(array_filter($results))));
             }
             bms_import_clear_preview();
             $redirectStatus = $targetStatus === 'original' ? 'all' : ($targetStatus === 'published' ? 'published' : 'draft');
@@ -631,13 +644,9 @@ bms_admin_header('Import', [
   $restoreInProgress = $restoreStarted && empty($restoreState['prepared']);
   $itemsWritten = (int)$preview['next_position'] > $totalItems;
   $buttonLabel = $processedTotal > 0 && $defaultBatchSize > 0 && !$isBlueskyPreview && !$itemsWritten ? 'Import Next Batch' : ($restoreStarted || $processedTotal > 0 ? 'Continue Import' : 'Confirm Import');
-  $filter = in_array((string)($_GET['items'] ?? ''), ['problems', 'failed'], true) ? (string)$_GET['items'] : '';
-  if ($filter === 'problems' && (int)$preview['problem_count'] === 0) {
-      $filter = '';
-  }
-  if ($filter === 'failed' && $counts['failed'] === 0) {
-      $filter = '';
-  }
+  $results = bms_import_preview_result_counts($previewId);
+  $filterCounts = ['problems' => (int)$preview['problem_count']] + $results;
+  $filter = is_string($_GET['items'] ?? null) && ($filterCounts[$_GET['items']] ?? 0) > 0 ? $_GET['items'] : '';
   $requestedPage = isset($_GET['preview_page']) && preg_match('/^[0-9]{1,9}$/D', (string)$_GET['preview_page']) === 1 ? (int)$_GET['preview_page'] : 1;
   $itemsPage = bms_import_preview_items_page($preview, $requestedPage, $filter);
   $displayItems = $itemsPage['items'];
@@ -673,7 +682,7 @@ bms_admin_header('Import', [
           <?php foreach ($failedList as $failure): ?><li><span class="import-problem-name">#<?= (int)$failure['position'] ?> <?= htmlspecialchars($failure['label'], ENT_QUOTES, 'UTF-8') ?></span> <?= htmlspecialchars($failure['reason'], ENT_QUOTES, 'UTF-8') ?></li><?php endforeach; ?>
         </ul>
         <?php if ($counts['failed'] > count($failedList) && $filter !== 'failed'): ?><p><a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(1, 'failed'), ENT_QUOTES, 'UTF-8') ?>">Show every item that was not imported</a></p><?php endif; ?>
-        <?php if ($finished): ?><p>Everything else was imported. Fix these items in the source file and import it again; with Skip duplicate slugs, the items already imported are not repeated. Clear Preview when you are done.</p><?php endif; ?>
+        <?php if ($finished): ?><p>The rest was imported or skipped. Fix these items in the source file and import it again; with Skip duplicate slugs, the items already imported are not repeated. Clear Preview when you are done.</p><?php endif; ?>
       </div></div></div>
     <?php elseif ($problemList !== []): ?>
       <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong><?= (int)$preview['problem_count'] ?> item(s) cannot be imported as they are</strong><p>The import skips them and imports the rest. To import them, fix them in the source file and create the preview again.</p>
@@ -684,7 +693,15 @@ bms_admin_header('Import', [
       </div></div></div>
     <?php endif; ?>
 
-    <p class="meta">Displaying <?= count($displayItems) ?> of <?= $filter === '' ? $totalItems . ' staged item(s)' : $itemsPage['total'] . ' ' . ($filter === 'failed' ? 'item(s) that were not imported' : 'item(s) that cannot be imported') ?><?= $displayItems !== [] && ($itemsPage['pages'] > 1 || $filter !== '') ? ': item ' . $pageFirst . ($pageLast !== $pageFirst ? ' to ' . $pageLast : '') : '' ?>.<?php if ($filter !== ''): ?> <a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(), ENT_QUOTES, 'UTF-8') ?>">Show all items</a><?php endif; ?> <a class="system-text-link" href="#import-confirm">Go to import options</a></p>
+    <?php if ($finished && array_sum($results) > 0): ?>
+      <p class="meta import-result-filters">The import is finished. Show:
+        <?php foreach (['failed' => 'not imported', 'renamed' => 'got another address', 'skipped' => 'skipped', 'media' => 'media not copied', 'empty' => 'nothing to show'] as $name => $label): ?>
+          <?php if ($results[$name] > 0): ?><a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(1, $name), ENT_QUOTES, 'UTF-8') ?>"<?= $filter === $name ? ' aria-current="true"' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?> (<?= (int)$results[$name] ?>)</a><?php endif; ?>
+        <?php endforeach; ?>
+        Select Clear Preview when you are done.</p>
+    <?php endif; ?>
+
+    <p class="meta">Displaying <?= count($displayItems) ?> of <?= $filter === '' ? $totalItems . ' staged item(s)' : $itemsPage['total'] . ' ' . bms_import_preview_filters()[$filter]['label'] ?><?= $displayItems !== [] && ($itemsPage['pages'] > 1 || $filter !== '') ? ': item ' . $pageFirst . ($pageLast !== $pageFirst ? ' to ' . $pageLast : '') : '' ?>.<?php if ($filter !== ''): ?> <a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(), ENT_QUOTES, 'UTF-8') ?>">Show all items</a><?php endif; ?><?php if (!$finished): ?> <a class="system-text-link" href="#import-confirm">Go to import options</a><?php endif; ?></p>
     <div class="import-preview-list">
       <?php foreach ($displayItems as $entry): ?>
         <?php

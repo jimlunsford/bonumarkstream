@@ -25,8 +25,8 @@ final class BmsZipEntryException extends RuntimeException
 
     /**
      * $reason: count, name, path, link, entry_size, total_size, extract or
-     * extracted_link for an extraction; declared_size, read_size or
-     * unreadable for one entry.
+     * extracted_link for an extraction; declared_size, read_size, checksum
+     * or unreadable for one entry.
      */
     public function __construct(string $reason, string $message = '')
     {
@@ -246,9 +246,10 @@ function bms_zip_write_entry(ZipArchive $zip, int $index, string $target, int $m
 
 /**
  * Read the entry named $entry into memory. '' when the name is unsafe or no
- * entry has it, or it cannot be read; a BmsZipEntryException when it is
- * larger than $maxBytes: declared_size when the ZIP says so, read_size when
- * its bytes say so as they are read.
+ * entry has it; a BmsZipEntryException when it is larger than $maxBytes,
+ * declared_size when the ZIP says so, read_size when its bytes say so as they
+ * are read, or when it is damaged: unreadable when it can't be read whole, and
+ * checksum when its bytes aren't those the ZIP was made with.
  */
 function bms_zip_read_entry(ZipArchive $zip, string $entry, int $maxBytes): string
 {
@@ -260,20 +261,33 @@ function bms_zip_read_entry(ZipArchive $zip, string $entry, int $maxBytes): stri
     if (is_array($stat) && (int)($stat['size'] ?? 0) > $maxBytes) {
         throw new BmsZipEntryException('declared_size');
     }
-    $stream = $zip->getStream($entry);
-    if (!$stream) {
+    if (!is_array($stat)) {
         return '';
+    }
+    $stream = @$zip->getStream($entry);
+    if (!$stream) {
+        throw new BmsZipEntryException('unreadable');
     }
     $data = '';
     try {
         while (!feof($stream)) {
-            $data .= (string)fread($stream, 8192);
+            $chunk = @fread($stream, 8192);
+            if ($chunk === false) {
+                break;
+            }
+            $data .= $chunk;
             if (strlen($data) > $maxBytes) {
                 throw new BmsZipEntryException('read_size');
             }
         }
     } finally {
         fclose($stream);
+    }
+    if (strlen($data) !== (int)($stat['size'] ?? 0)) {
+        throw new BmsZipEntryException('unreadable');
+    }
+    if ((int)sprintf('%u', crc32($data)) !== (int)sprintf('%u', (int)($stat['crc'] ?? 0))) {
+        throw new BmsZipEntryException('checksum');
     }
     return $data;
 }

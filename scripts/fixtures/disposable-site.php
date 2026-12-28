@@ -774,7 +774,7 @@ function bts_wait($process, float $timeout): ?int
 }
 
 /** Whether something accepts connections at $address (host:port) within $seconds. */
-function bts_wait_for_address(string $address, float $seconds = 5.0): bool
+function bts_wait_for_address(string $address, float $seconds = 30.0): bool
 {
     $until = microtime(true) + $seconds;
     do {
@@ -789,6 +789,27 @@ function bts_wait_for_address(string $address, float $seconds = 5.0): bool
 }
 
 /**
+ * Wait until PHP's built-in server $process answers at $address, up to 30
+ * seconds, or until it ends, as it does when its port is taken. It says in
+ * its log that it has started, after the $written bytes the log held before:
+ * a connection alone can be to another program that took the port.
+ *
+ * @param resource $process
+ */
+function bts_server_answers($process, string $address, string $log, int $written): bool
+{
+    $until = microtime(true) + 30.0;
+    while (proc_get_status($process)['running'] && microtime(true) < $until) {
+        $said = (string)@file_get_contents($log, false, null, $written);
+        if (preg_match('/Development Server \\(.*\\) started/', $said) === 1 && bts_wait_for_address($address, 0.2)) {
+            return true;
+        }
+        usleep(20000);
+    }
+    return false;
+}
+
+/**
  * Start PHP's built-in server for files a test serves itself rather than an
  * install: $arguments follow the address, such as ['-t', $folder] or a
  * router script; $ini are extra -d settings. The server is stopped when the
@@ -796,17 +817,32 @@ function bts_wait_for_address(string $address, float $seconds = 5.0): bool
  */
 function bts_serve(array $arguments, string $log, array $ini = [], ?string $directory = null): string
 {
-    $address = bts_free_address();
-    $command = [PHP_BINARY];
+    $options = [];
     foreach ($ini as $setting) {
-        array_push($command, '-d', (string)$setting);
+        array_push($options, '-d', (string)$setting);
     }
-    array_push($command, '-S', $address, ...$arguments);
-    $GLOBALS['bts_servers'][$address] = bts_start($command, $log, $directory, null, $address);
-    if (!bts_wait_for_address($address)) {
-        throw new RuntimeException('A loopback server did not start.');
+    // Once more on another port when the first is taken or doesn't answer.
+    for ($try = 1; ; $try++) {
+        $address = bts_free_address();
+        clearstatcache(true, $log);
+        $written = is_file($log) ? (int)filesize($log) : 0;
+        $process = bts_start([PHP_BINARY, ...$options, '-S', $address, ...$arguments], $log, $directory, null, $address);
+        $GLOBALS['bts_servers'][$address] = $process;
+        if (bts_server_answers($process, $address, $log, $written)) {
+            return $address;
+        }
+        if (proc_get_status($process)['running']) {
+            bts_serve_stop($address);
+        } else {
+            unset($GLOBALS['bts_servers'][$address]);
+            bts_stop($process);
+        }
+        $failure = new BtsServerNotStarted('A loopback server did not start at ' . $address . '.', $log);
+        if ($try >= 2) {
+            throw $failure;
+        }
+        fwrite(STDOUT, $failure->getMessage() . "\nTrying once more on another port.\n");
     }
-    return $address;
 }
 
 /** Stop a server bts_serve() started, with its workers if it has any. */
@@ -909,7 +945,9 @@ function bts_free_address(): string
  * port, so two trees can be served at the same address one after the other.
  * With both, the folder is in the system's temporary folder, not the run's,
  * so it is the same in every run.
- * serve (false) installs the site without starting its server.
+ * serve (false) installs the site without starting its server. first_address
+ * is tried first in place of a free one: the site then moves to another when
+ * its server doesn't start there.
  */
 function bts_site_start(array $options = []): string
 {
@@ -942,7 +980,7 @@ function bts_site_start(array $options = []): string
             mkdir($root . '/' . $directory, 0700, true);
         }
     }
-    $address = (string)($options['address'] ?? bts_free_address());
+    $address = (string)($options['address'] ?? $options['first_address'] ?? bts_free_address());
     // Requests send the folder as a browser does, a space as %20. The
     // configuration holds the folder and the site's address as the installer
     // stores them, from the server's decoded script path, with the space.
@@ -1013,17 +1051,62 @@ function bts_site_start(array $options = []): string
     $GLOBALS['bts_sites'][$id]['command'] = $command;
     $GLOBALS['bts_sites'][$id]['environment'] = (array)($options['environment'] ?? []);
     if (($options['serve'] ?? true) !== false) {
-        bts_server_launch($id);
+        try {
+            bts_server_launch($id);
+        } catch (BtsServerNotStarted $e) {
+            // Another program can take the port between the moment it was
+            // free and this one. A test that names no address of its own
+            // gets another, once.
+            if (isset($options['address'])) {
+                throw $e;
+            }
+            fwrite(STDOUT, $e->getMessage() . "\nTrying once more on another port.\n");
+            bts_site_move($id, bts_free_address());
+            bts_server_launch($id);
+        }
     }
     return $id;
 }
 
-/** Start the site's loopback server with its command, and wait until it answers. */
+/** Give a site whose server isn't running another loopback address: in its configuration, its settings and its server's command. */
+function bts_site_move(string $id, string $address): void
+{
+    $site = bts_site($id);
+    $from = 'http://' . $site['address'] . $site['path'];
+    $to = 'http://' . $address . $site['path'];
+    $config = $site['root'] . '/_bonumark_stream/config.php';
+    if (is_file($config)) {
+        file_put_contents($config, str_replace(var_export($from, true), var_export($to, true), (string)file_get_contents($config)));
+        bts_pdo()->prepare('UPDATE `' . $site['prefix'] . "settings` SET setting_value = ? WHERE setting_key = 'base_url' AND setting_value = ?")->execute([$to, $from]);
+    }
+    $command = $site['command'];
+    $command[(int)array_search('-S', $command, true) + 1] = $address;
+    $GLOBALS['bts_sites'][$id] = array_replace($site, ['address' => $address, 'origin' => 'http://' . $address, 'base' => 'http://' . $address . str_replace(' ', '%20', $site['path']), 'command' => $command]);
+}
+
+/** Thrown when a loopback server doesn't answer. Its message ends with the end of the server's log. */
+final class BtsServerNotStarted extends RuntimeException
+{
+    public function __construct(string $what, string $log)
+    {
+        $written = trim(is_file($log) ? substr((string)file_get_contents($log), -4000) : '');
+        parent::__construct($what . ($written !== '' ? " Its log ends with:\n" . $written : ' Its log is empty.'));
+    }
+}
+
+/**
+ * Start the site's loopback server with its command, and wait until it
+ * answers: up to 30 seconds, or until its process ends, as it does when
+ * its port is taken.
+ */
 function bts_server_launch(string $id): void
 {
     $site = bts_site($id);
     $environment = array_merge(getenv(), ['PHP_CLI_SERVER_WORKERS' => '4'], $site['environment'] ?? []);
-    $process = proc_open($site['command'], [0 => ['pipe', 'r'], 1 => ['file', $site['root'] . '/http.log', 'a'], 2 => ['file', $site['root'] . '/http.log', 'a']], $pipes, $site['root'], $environment);
+    $log = $site['root'] . '/http.log';
+    clearstatcache(true, $log);
+    $written = is_file($log) ? (int)filesize($log) : 0;
+    $process = proc_open($site['command'], [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $site['root'], $environment);
     if (!is_resource($process)) {
         throw new RuntimeException('Could not start the loopback PHP server.');
     }
@@ -1031,15 +1114,19 @@ function bts_server_launch(string $id): void
     $GLOBALS['bts_sites'][$id]['process'] = $process;
     $GLOBALS['bts_sites'][$id]['pid'] = (int)proc_get_status($process)['pid'];
     bts_track('process', (string)$GLOBALS['bts_sites'][$id]['pid'], $site['address']);
-    for ($attempt = 0; $attempt < 50; $attempt++) {
-        $socket = @stream_socket_client('tcp://' . $site['address'], $error, $message, 0.1);
-        if ($socket !== false) {
-            fclose($socket);
-            return;
-        }
-        usleep(100000);
+    if (bts_server_answers($process, $site['address'], $log, $written)) {
+        return;
     }
-    throw new RuntimeException('The loopback PHP server did not start.');
+    if (proc_get_status($process)['running']) {
+        bts_server_stop($id);
+    } else {
+        // Its port may be another program's: only this process is ended.
+        proc_close($process);
+        bts_untrack('process', (string)$GLOBALS['bts_sites'][$id]['pid']);
+        $GLOBALS['bts_sites'][$id]['process'] = null;
+        unset($GLOBALS['bts_sites'][$id]['pid']);
+    }
+    throw new BtsServerNotStarted('The loopback PHP server did not start at ' . $site['address'] . '.', $log);
 }
 
 /** Whether the site's loopback server accepts a connection. */
