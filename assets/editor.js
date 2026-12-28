@@ -1631,18 +1631,38 @@
     return mark.repeat(character === MD_BOLD_OPEN || character === MD_BOLD_CLOSE ? 2 : 1);
   }
 
+  // Whether bold or italic text in nodes was made or changed in the pane. A
+  // link's text is written by itself.
+  function mdMarksChanged(nodes) {
+    return nodes.some(function (node) {
+      if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'A') { return false; }
+      if (/^(STRONG|B|EM|I)$/.test(node.tagName)) { return mdUnchangedSource(node) === null; }
+      return mdMarksChanged(Array.from(node.childNodes));
+    });
+  }
+
+  // Whether node, italic text, is a part of bold text written with asterisks:
+  // bold text holds none, so the italic text is written with underscores.
+  // Where all of the bold text is italic, "***text***" reads right.
+  function mdInStarredBold(node) {
+    const around = node.parentElement ? node.parentElement.closest('strong, b, a') : null;
+    return around !== null && around.tagName !== 'A' && (around.getAttribute('data-md') || '').indexOf('__') !== 0
+      && (around.textContent || '').trim() !== (node.textContent || '').trim();
+  }
+
   // The Markdown of the nodes of one line, paragraph, or label. Bold and
   // italic text keeps the underscores it is written with while it reads with
-  // them as the pane shows it. Where one comes to stand inside a word, or
-  // beside an underscore of the text, it does not: then asterisks are
-  // written, for that text alone where that will do. Bold text holds no
-  // asterisk, so italic text in it can take all of them, with the bold text
-  // in pieces (mdStarred()). Where asterisks in the text leave no way to
-  // write it, or the text typed is Markdown of its own, a mark inside a word
-  // is left out, so it shows as no underscore.
+  // them as the pane shows it, and italic text in bold text is written with
+  // them. Where one comes to stand inside a word, or beside an underscore of
+  // the text, it does not: then asterisks are written, for that text alone
+  // where that will do. Bold text holds no asterisk, so italic text in it can
+  // take all of them, with the bold text in pieces (mdStarred()). Where
+  // asterisks in the text leave no way to write it, or the text typed is
+  // Markdown of its own, a mark inside a word is left out, so it shows as no
+  // underscore. Text whose marks nobody touched stays as it was written.
   function mdInlineText(nodes, singleLine) {
     const held = mdInlineNodes(nodes, singleLine);
-    if (held.search(MD_HELD_MARKS) === -1) { return held; }
+    if (held.search(MD_HELD_MARKS) === -1 && !mdMarksChanged(nodes)) { return held; }
     // Each mark, where it stands in the text written with underscores.
     const marks = [];
     const open = [];
@@ -1688,15 +1708,17 @@
       });
     }
     function inWord(mark) { return mark.inWord; }
-    // Each node with a mark inside a word with all its marks asterisks, and
-    // the others as they are.
+    // Each node with a mark inside a word, or whose changed marks do not read
+    // as it shows, with all its marks asterisks, and the others as they are.
     function byNode() {
       let index = 0;
       return nodes.map(function (node) {
         const own = mdInline(node, singleLine);
         const count = (own.match(MD_HELD_MARKS) || []).length;
         index += count;
-        return marks.slice(index - count, index).some(inWord) ? mdStarred([node], singleLine) : own.replace(MD_HELD_MARKS, function (character) { return mdHeldMark(character, '_'); });
+        const underscored = own.replace(MD_HELD_MARKS, function (character) { return mdHeldMark(character, '_'); });
+        const starred = marks.slice(index - count, index).some(inWord) || (mdMarksChanged([node]) && mdShownOf(underscored) !== mdShown([node]));
+        return starred ? mdStarred([node], singleLine) : underscored;
       }).join('');
     }
     const candidates = [
@@ -1723,6 +1745,8 @@
 
   // What nodes show, without white space: each character after what it is
   // shown in, bold, italic, code, or a link, and each picture and player.
+  // Code holds no marks of its own, so bold or italics put on a part of it
+  // count for nothing.
   const MD_SHOWN_MARKS = /\u0001[bi]*\u0002/g;
 
   function mdShown(nodes) {
@@ -1742,8 +1766,9 @@
           return;
         }
         if (tag === 'script' || tag === 'style') { return; }
-        const bold = marks.indexOf('b') !== -1 || tag === 'strong' || tag === 'b';
-        const italic = marks.indexOf('i') !== -1 || tag === 'em' || tag === 'i';
+        const code = inside.indexOf('<code>') !== -1;
+        const bold = marks.indexOf('b') !== -1 || (!code && (tag === 'strong' || tag === 'b'));
+        const italic = marks.indexOf('i') !== -1 || (!code && (tag === 'em' || tag === 'i'));
         walk(Array.from(node.childNodes), (bold ? 'b' : '') + (italic ? 'i' : ''), tag === 'a' || tag === 'code' ? inside + '<' + tag + '>' : inside);
       });
     })(nodes, '', '');
@@ -1817,6 +1842,9 @@
     // A line break inside an unchanged element stays a line break.
     if (unchanged !== null) {
       const kept = mdLineBreakSpaces(unchanged, function () { return MD_HARD_BREAK; });
+      if (/^(em|i)$/.test(tag) && kept.charAt(0) === '*' && mdInStarredBold(node)) {
+        return MD_ITALIC_OPEN + kept.slice(1, -1) + MD_ITALIC_CLOSE;
+      }
       if (kept.charAt(0) !== '_' || !/^(strong|b|em|i)$/.test(tag)) { return kept; }
       return tag === 'strong' || tag === 'b' ? MD_BOLD_OPEN + kept.slice(2, -2) + MD_BOLD_CLOSE : MD_ITALIC_OPEN + kept.slice(1, -1) + MD_ITALIC_CLOSE;
     }
@@ -1827,7 +1855,7 @@
     }
     if (tag === 'em' || tag === 'i') {
       const inner = mdInlineChildren(node, singleLine);
-      return written.charAt(0) === '_' ? mdHoldMarks(inner, MD_ITALIC_OPEN, MD_ITALIC_CLOSE) : mdWrapMarker(inner, '*');
+      return written.charAt(0) === '_' || mdInStarredBold(node) ? mdHoldMarks(inner, MD_ITALIC_OPEN, MD_ITALIC_CLOSE) : mdWrapMarker(inner, '*');
     }
     if (tag === 'code') {
       const code = mdSpacedText(node).replace(/\u00A0/g, ' ').replace(/`/g, '').replace(/[\r\n]+/g, ' ');

@@ -115,6 +115,54 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     }
   });
 
+  // Work 88B: a phrase made bold and a part of it italic, or the other way
+  // round, is stored so that the page shows both. Each entry is the text, then
+  // each selection with the mark put on it, and what is stored.
+  await step('Bold with italics inside', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const mark = async (from, to, name) => {
+      await page.evaluate(([from, to]) => {
+        const visual = document.querySelector('#visual-editor');
+        const point = (at) => {
+          const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode() && at > walker.currentNode.length) { at -= walker.currentNode.length; }
+          return [walker.currentNode, at];
+        };
+        visual.focus();
+        const range = document.createRange();
+        range.setStart(...point(from));
+        range.setEnd(...point(to));
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      }, [from, to]);
+      await key('Control+' + name);
+    };
+    for (const [markdown, marks, expected] of [
+      ['very good news', [[0, 14, 'b'], [5, 9, 'i']], '**very _good_ news**'],
+      ['very good news', [[0, 14, 'b'], [0, 4, 'i']], '**_very_ good news**'],
+      ['very good news', [[0, 14, 'b'], [10, 14, 'i']], '**very good _news_**'],
+      ['very good news', [[0, 14, 'b'], [0, 14, 'i']], '***very good news***'],
+      ['very good news', [[0, 14, 'i'], [5, 9, 'b']], '*very **good** news*'],
+      ['very good news', [[0, 9, 'b'], [5, 14, 'i']], '**very _good_** *news*'],
+      ['unbelievable news', [[0, 12, 'b'], [2, 8, 'i']], '**un*****believ*****able** news'],
+      ['so [a link](/x) here', [[0, 14, 'b'], [3, 9, 'i']], '**so [*a link*](/x) here**'],
+      ['run `make` now', [[0, 12, 'b'], [9, 12, 'i']], '**run `make` _now_**'],
+      ['very *good* news', [[0, 14, 'b']], '**very _good_ news**'],
+      ['max_input_vars and more', [[0, 23, 'b'], [15, 18, 'i']], '**max_input_vars _and_ more**'],
+      ['- very good news', [[0, 14, 'b'], [5, 9, 'i']], '- **very _good_ news**'],
+    ]) {
+      await fill(markdown);
+      for (const [from, to, name] of marks) { await mark(from, to, name); }
+      const seen = await page.evaluate(() => document.querySelector('#visual-editor').textContent.trim());
+      same(await read(), expected, markdown + ' with ' + marks.map((one) => one[2]).join(' and ') + ' is stored so that the page shows both');
+      await mode('visual');
+      same(await page.evaluate(() => document.querySelector('#visual-editor').textContent.trim()), seen, 'Read again, it shows the same letters');
+    }
+    // What was typed in Markdown and reads otherwise stays as it was typed.
+    await fill('**very *good* news**\n\nMore'); await select('p[data-md-block="1"]', -1); await page.keyboard.type('.');
+    same(await read(), '**very *good* news**\n\nMore.', 'A paragraph nobody edited keeps its marks');
+  });
+
   await step('Text a code box shows', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const boxed = 'Run:\n\n```sh\nls\ncd x\n```\n\nThen **read** it.\n\nEnd.';

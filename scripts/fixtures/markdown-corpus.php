@@ -238,7 +238,7 @@ function corpus_cases(): array
         // the panes. One with brackets in its label stays text.
         ['link-in-brackets', "A [[note](https://example.com/note)] and [sic][[source](https://example.com/source)], [[one](/one) and [two](/two)], [see [three](/three) for more], [[![Map](/media/map.png)](/four)], [ alone [five](/five), `[`[six](/six) and [a [b] c](/seven).\n\n- [ ] [task](/task)\n- [x][done](/done)\n\n| [[cell](/cell)] | b |\n| --- | --- |\n| c | [d [e](/e)] |\n\nEnd of brackets.", [
             ['p', 'End of brackets.', ' Edited.', 'End of brackets.', 'End of brackets. Edited.'],
-            ['a', 'source', 's', '[source](', '[sources]('],
+            ['a', 'sour', 'x', '[source](', '[sourxce]('],
             ['p', ' for more]', '.', 'for more]', 'for more].'],
         ]],
         // Underscores in an address are not emphasis: an edited label keeps
