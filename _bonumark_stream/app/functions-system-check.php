@@ -233,6 +233,12 @@ function bms_security_status(bool $packageFiles = false): array
             default => 'HTTPS was not detected. Use HTTPS for real sites.',
         },
     ];
+    $move = bms_site_move();
+    $items[] = [
+        'label' => 'Site address',
+        'status' => $move === null ? 'pass' : 'warn',
+        'message' => $move === null ? 'The site\'s address is ' . (bms_site_url() !== '' ? rtrim(bms_site_url(), '/') : 'not set') . '.' : bms_site_move_notice(),
+    ];
     $autoStart = filter_var(ini_get('session.auto_start'), FILTER_VALIDATE_BOOLEAN);
     $uploadProgress = bms_session_upload_progress_on();
     require_once __DIR__ . '/server-rules.php';
@@ -498,7 +504,8 @@ function bms_security_status(bool $packageFiles = false): array
         'status' => function_exists('finfo_open') ? 'pass' : 'warn',
         'message' => function_exists('finfo_open') ? 'Fileinfo is available for MIME checking uploads.' : 'Fileinfo is missing. Bonumark Stream will rely on image validation fallback checks.',
     ];
-    $publicUrlProbe = bms_probe_public_url_mode();
+    // At the address Admin is open at: the site's own, or the one it moved to.
+    $publicUrlProbe = bms_probe_public_url_mode($move['open'] ?? null);
     $items[] = [
         'label' => 'Public URL mode',
         'status' => (string)($publicUrlProbe['status'] ?? 'warn'),

@@ -56,7 +56,7 @@ function bms_remember_cookie_name(): string
 
 function bms_remember_cookie_path(): string
 {
-    return bms_cookie_path(bms_base_path());
+    return bms_cookie_path(bms_cookie_folder());
 }
 
 /**

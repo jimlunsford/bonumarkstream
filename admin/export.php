@@ -240,5 +240,5 @@ $staticReady = $staticRendererReady;
 </div></section>
 <p class="system-note">Each export downloads as a ZIP. A large site's export is built in steps of about ten seconds until the download starts. Bonumark removes its temporary export files after streaming the download, when you cancel, and when an export fails. Import restores Stream Posts, Pages, and media from a Markdown or Full export, and revisions from a Full export; it does not execute the database SQL.</p>
 </div>
-<script src="<?= htmlspecialchars(bms_asset_url('assets/admin-steps.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
+<script src="<?= htmlspecialchars(bms_admin_asset_url('assets/admin-steps.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

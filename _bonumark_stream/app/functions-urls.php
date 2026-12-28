@@ -78,7 +78,90 @@ function bms_url_path(string $path = ''): string
 
 function bms_admin_url(string $path = ''): string
 {
+    if (bms_admin_opened_folder() !== null) {
+        // From any Admin page to another, whatever folder both are in.
+        return '../admin/' . ltrim($path, '/');
+    }
     return bms_url_path('admin' . ($path ? '/' . ltrim($path, '/') : ''));
+}
+
+/**
+ * The folder Admin is open in when the site's address names another, such as
+ * '' for a site that moved from /blog to the root, or null when Admin is open
+ * where the address says, and on every page outside Admin. Admin and its
+ * sign-in then link to each other and to their styles and scripts by relative
+ * addresses, so they work there until the owner changes the address in
+ * Admin → General (bms_use_open_site_address()). Everything else goes on
+ * using the stored address: pages, feeds, mail, exports and what a save
+ * stores.
+ *
+ * A server or a proxy can also run the site from another folder than the one
+ * visitors see, with the base path set by hand. The browser is then at the
+ * stored folder, and nothing changes there. The address the server was asked
+ * for says so, or the page the request came from, or a cookie that the
+ * browser sends only to the stored folder.
+ */
+function bms_admin_opened_folder(): ?string
+{
+    if (PHP_SAPI === 'cli' || !bms_is_installed()) {
+        return null;
+    }
+    $open = bms_request_base_path();
+    $stored = bms_base_path();
+    $script = realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? ''));
+    if (rawurldecode($open) === rawurldecode($stored) || !is_string($script) || dirname($script) !== realpath(dirname(__DIR__, 2) . '/admin')) {
+        return null;
+    }
+    if (bms_folder_of_path((string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH), $open, $stored) !== $open) {
+        return null;
+    }
+    $from = parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''));
+    if (is_array($from) && isset($from['host'], $from['path'])
+        && strcasecmp($from['host'] . (isset($from['port']) ? ':' . $from['port'] : ''), trim((string)($_SERVER['HTTP_HOST'] ?? ''))) === 0
+        && bms_folder_of_path($from['path'], $open, $stored) === $stored
+        // A link to Admin can be on any page of the host. A script asks from
+        // the page its answer is for.
+        && (($_SERVER['HTTP_SEC_FETCH_MODE'] ?? '') !== 'navigate' || bms_folder_holds(rawurldecode($stored) . '/admin', rawurldecode($from['path'])))) {
+        return null;
+    }
+    if (!bms_folder_holds($stored, $open) && bms_cookie_text(bms_session_cookie_name($stored)) !== '') {
+        return null;
+    }
+    return $open;
+}
+
+/**
+ * Which of the folders $first and $second the address path $path is in, or
+ * null for neither. Where one is inside the other, it is the inner one.
+ */
+function bms_folder_of_path(string $path, string $first, string $second): ?string
+{
+    $path = rawurldecode((string)preg_replace('#/{2,}#', '/', $path));
+    $inner = strlen(rawurldecode($first)) >= strlen(rawurldecode($second)) ? $first : $second;
+    foreach ([$inner, $inner === $first ? $second : $first] as $folder) {
+        if (bms_folder_holds(rawurldecode($folder), $path)) {
+            return $folder;
+        }
+    }
+    return null;
+}
+
+/** Whether the folder $inner is $folder or inside it, as a cookie's path counts it. */
+function bms_folder_holds(string $folder, string $inner): bool
+{
+    return str_starts_with(rtrim($inner, '/') . '/', rtrim($folder, '/') . '/');
+}
+
+/**
+ * The folder this site's session and remembered-device cookies are for: the
+ * site's own, or the one Admin is open in where a browser there would not
+ * send a cookie for the site's (bms_admin_opened_folder()).
+ */
+function bms_cookie_folder(): string
+{
+    $stored = bms_base_path();
+    $open = bms_admin_opened_folder();
+    return $open === null || bms_folder_holds($stored, $open) ? $stored : $open;
 }
 
 /**
@@ -130,6 +213,17 @@ function bms_asset_url(string $path): string
         }
     }
     return $url;
+}
+
+/**
+ * The address of a style or script that an Admin page or the sign-in page
+ * loads for itself: bms_asset_url(), or a relative one where Admin is open in
+ * another folder than the site's address names (bms_admin_opened_folder()).
+ */
+function bms_admin_asset_url(string $path): string
+{
+    $url = bms_asset_url($path);
+    return bms_admin_opened_folder() !== null ? '../' . substr($url, strlen(bms_url_path())) : $url;
 }
 
 function bms_stream_home_url(): string
@@ -325,22 +419,92 @@ function bms_site_https_state(): string
     if (preg_match('#^http://[^/]#i', $address) !== 1 || !bms_is_https()) {
         return '';
     }
-    $open = preg_match('/^(\[[0-9a-f:.]+\]|[^\s:\/?#@\[\]\\\\]+)(:\d*)?$/Di', trim((string)($_SERVER['HTTP_HOST'] ?? '')), $match) === 1 ? strtolower($match[1]) : '';
+    [$open, $port] = bms_request_host();
     $host = strtolower((string)(parse_url($address, PHP_URL_HOST) ?: ''));
     if ($open === '' || $host !== $open) {
         return 'host';
     }
-    return isset($match[2]) || bms_portless_address_host($address, 'http') === '' ? 'port' : 'ready';
+    return $port !== null || bms_portless_address_host($address, 'http') === '' ? 'port' : 'ready';
+}
+
+/**
+ * The host this request names, in lower case, and the port after it, or ''
+ * where it names no port of its own and null where it names none. The host
+ * is '' when there is none, or when it isn't written as one.
+ *
+ * @return array{0:string,1:?string}
+ */
+function bms_request_host(): array
+{
+    if (preg_match('/^(\[[0-9a-f:.]+\]|[^\s:\/?#@\[\]\\\\]+)(?::(\d*))?$/Di', trim((string)($_SERVER['HTTP_HOST'] ?? '')), $match) !== 1) {
+        return ['', null];
+    }
+    return [strtolower($match[1]), $match[2] ?? null];
+}
+
+/**
+ * The address Admin is open at when the site's address names another host or
+ * folder, as after the site moved, or null. 'stored' is the site's address,
+ * 'open' the one Admin is open at, and 'folder' the folder in that one. At
+ * the same host the address stays https where it is: the web server may not
+ * say so to PHP.
+ *
+ * It only compares: the site takes the new address when the owner changes it
+ * (bms_use_open_site_address()).
+ *
+ * @return array{stored:string,open:string,folder:string}|null
+ */
+function bms_site_move(): ?array
+{
+    if (PHP_SAPI === 'cli' || !bms_is_installed()) {
+        return null;
+    }
+    [$host, $port] = bms_request_host();
+    if ($host === '') {
+        return null;
+    }
+    $stored = rtrim(bms_site_url(), '/');
+    $address = parse_url($stored);
+    $address = is_array($address) && isset($address['host']) ? $address : [];
+    // A scheme's own port is none, also where a proxy names it.
+    $portOf = static fn(string $written): string => in_array($written, ['', '80', '443'], true) ? '' : $written;
+    $port = $portOf((string)$port);
+    $sameName = $address !== [] && strcasecmp($address['host'], $host) === 0;
+    $samePlace = $address === [] || ($sameName && ($portOf((string)($address['port'] ?? '')) === $port || bms_site_https_state() === 'port'));
+    $folder = bms_admin_opened_folder();
+    if ($samePlace && $folder === null) {
+        return null;
+    }
+    $folder ??= bms_base_path();
+    $https = bms_is_https() || ($sameName && strtolower((string)($address['scheme'] ?? '')) === 'https');
+    return [
+        'stored' => $stored,
+        'open' => ($https ? 'https' : 'http') . '://' . $host . ($port !== '' ? ':' . $port : '') . $folder,
+        'folder' => $folder,
+    ];
+}
+
+/** What System Check says while Admin is open at another address than the site's (bms_site_move()), or ''. */
+function bms_site_move_notice(): string
+{
+    $move = bms_site_move();
+    if ($move === null) {
+        return '';
+    }
+    return 'Admin is open at ' . $move['open'] . ', and the site\'s address is ' . ($move['stored'] !== '' ? $move['stored'] : 'not set')
+        . '. Links, the feeds, the sitemap and the links in the site\'s mail use the site\'s address. If the site moved here, change it in Admin → Settings → General.';
 }
 
 /**
  * What System Check and Admin → General say while bms_site_https_state() is
- * not '': that the site's address still says http, and what changes it.
+ * not '': that the site's address still says http, and what changes it. A
+ * site that moved gets the notice about its whole address instead
+ * (bms_site_move()).
  */
 function bms_site_https_notice(): string
 {
     $state = bms_site_https_state();
-    if ($state === '') {
+    if ($state === '' || bms_site_move() !== null) {
         return '';
     }
     $address = (string)bms_setting_or_config('base_url');

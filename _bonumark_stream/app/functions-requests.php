@@ -187,7 +187,7 @@ function bms_is_https_from(string $https, string $forwardedProto, string $remote
 
 function bms_session_cookie_path(): string
 {
-    return bms_cookie_path(bms_base_path());
+    return bms_cookie_path(bms_cookie_folder());
 }
 
 /**
@@ -204,9 +204,10 @@ function bms_cookie_path(string $base): string
     return (string)preg_replace_callback('/[\x00-\x20"#<>?`{}\x7f-\xff]/', static fn(array $byte): string => sprintf('%%%02X', ord($byte[0])), $path);
 }
 
-function bms_session_cookie_name(): string
+/** The name of the session cookie of a site in the folder $base, or in the one this site's cookies are for (bms_cookie_folder()). */
+function bms_session_cookie_name(?string $base = null): string
 {
-    $base = bms_base_path();
+    $base ??= bms_cookie_folder();
     if ($base === '') {
         return 'bms_session_root';
     }
