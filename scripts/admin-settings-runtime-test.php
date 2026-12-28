@@ -218,11 +218,15 @@ $store = static function (string $key, string $value) use ($pdo, $prefix): void 
 $value = static fn(string $key): string => (string)$pdo->query("SELECT setting_value FROM `{$prefix}settings` WHERE setting_key = " . $pdo->quote($key))->fetchColumn();
 $renamed = array_values(array_filter(['Europe/Kiev', 'America/Godthab', 'Asia/Rangoon', 'US/Eastern'], static fn(string $zone): bool => !in_array($zone, DateTimeZone::listIdentifiers(), true) && @timezone_open($zone) !== false))[0] ?? '';
 $general = static fn(): array => bts_form_fields((string)bts_request($site, '/admin/settings.php', $sessions['owner'])['body'], 'name="site_name"');
-foreach ([$renamed => $renamed, 'Pacific/Auckland' => 'Pacific/Auckland', 'Not/A_Timezone' => 'UTC'] as $stored => $kept) {
+if ($renamed === '') {
+    // As where the system's time zones, without the earlier names, are PHP's.
+    bts_skip('A site on a zone that was renamed', 'this PHP knows none of them');
+}
+foreach (($renamed === '' ? [] : [$renamed => $renamed]) + ['Pacific/Auckland' => 'Pacific/Auckland', 'Not/A_Timezone' => 'UTC'] as $stored => $kept) {
     $store('timezone', $stored);
     $fields = $general();
     bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_name' => 'Another name'] + $fields);
-    bts_check($stored !== '' && $fields['timezone'] === $kept && $value('timezone') === $kept, 'A site on ' . $stored . ' has ' . $kept . ' chosen in General, and after a save of another field (' . $fields['timezone'] . ', ' . $value('timezone') . ')');
+    bts_check($fields['timezone'] === $kept && $value('timezone') === $kept, 'A site on ' . $stored . ' has ' . $kept . ' chosen in General, and after a save of another field (' . $fields['timezone'] . ', ' . $value('timezone') . ')');
 }
 $identityForm = static fn(): array => bts_form_fields((string)bts_request($site, '/admin/site-identity.php', $sessions['owner'])['body'], 'name="site_footer_text"');
 foreach (['Boats & weather', 'Say "hi" & <a href="https://example.test/?a=1&b=2">it\'s here</a>', 'AT&T; R&D', 'one &lt; two &amp;lt; three', 'a < b'] as $typed) {
