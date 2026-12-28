@@ -2077,6 +2077,11 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     $kept = ["Look! [here]($u/s)", "Look! [here]($u/s) now", "**Look! [here]($u/s)**", "Look! [![Dusk]($u/i.png)]($u/s)", "Look!**[here]($u/s)**", "Look!![Dusk]($u/i.png)", "`a!`[here]($u/s)"];
     bts_check_same($both('after-mark', $links), [$kept, $kept], 'A "!" right before a link leaves it a link, and one before a picture stays');
 
+    // Bold and italics side by side (Work 89) come out of a WordPress post as they do of a JSON file, and italics right after italics in bold are one.
+    $shapes = ['<span><i>one</i></span><span><i>two</i></span>', '<i><b>one</b></i><i><b>two</b></i>', '<b><i>one</i></b><b><i>two</i></b>', '<b>so <i>one</i><i>two</i><i>three</i></b>', '<span><b>one</b></span><b>two</b>', '<i>one</i> <span><i>two</i></span>'];
+    $kept = ['*one*_two_', '***one***_**two**_', '**_one_****_two_**', '**so _onetwothree_**', '**one**__two__', '*one* *two*'];
+    bts_check_same($both('side', $shapes), [$kept, $kept], 'Italics and bold side by side show without their asterisks, from WordPress as from JSON');
+
     // A published post without an address of its own, whose title the owner changed and whose text an earlier version read without its bold and code (Work 88B).
     $record = static fn(string $title, string $body, string $date = '2024-05-06T07:08:09Z'): array => ['title' => $title, 'body' => $body, 'date' => $date, 'status' => 'published'];
     $again = static function (array $records) use ($site, &$owner): int {

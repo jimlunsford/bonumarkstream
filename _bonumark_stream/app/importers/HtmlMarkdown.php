@@ -462,6 +462,9 @@ final class BMS_HtmlMarkdown
         if (!str_contains($text, "\xEF\xB7")) {
             return $text;
         }
+        // Italics that end right where others with the same mark begin are one:
+        // the two marks side by side would read as bold, or as text.
+        $text = strtr($text, ["\u{FDD5}\u{FDD4}" => '', "\u{FDD7}\u{FDD6}" => '']);
         $text = self::brackets($text);
         $written = strtr($text, self::HELD_MARKS);
         if (!str_contains($written, '_') || preg_match_all(bms_markdown_word_underscores(), $written, $words, PREG_OFFSET_CAPTURE) < 1) {
@@ -620,7 +623,7 @@ final class BMS_HtmlMarkdown
         // Bold is read first, so italics around it can be "*", but italics
         // inside bold cannot, but for those settled() writes so.
         $alone = preg_replace('/\*\*[^*]+\*\*/', '', $outside) ?? $outside;
-        if (($inBold || $follows === '*') && !str_contains($words, '_') && !str_contains($outside, '*')) {
+        if (($inBold || $follows === '*') && !str_contains($words, '_') && !str_contains($inBold ? $outside : $alone, '*')) {
             return '_';
         }
         return $inBold || str_contains($alone, '*') ? '' : '*';
@@ -1315,11 +1318,12 @@ final class BMS_HtmlMarkdown
     /**
      * The text of $children: decoded, with each run of spaces and new lines
      * one space, $break for each line break, and a space around each block.
-     * In preformatted text, a new line is a line break.
+     * In preformatted text, a new line is a line break. $before is the end of
+     * the text right before it, where no mark stands between the two.
      *
      * @param list<int|string> $children
      */
-    private function text(array $children, string $break, bool $preformatted = false): string
+    private function text(array $children, string $break, bool $preformatted = false, string $before = ''): string
     {
         $text = '';
         $broke = false;
@@ -1365,10 +1369,11 @@ final class BMS_HtmlMarkdown
                     $text .= $player === '' ? '' : ' ' . $player . ' ';
                 }
             } elseif (isset(self::MARKS[$name]) && !$preformatted && !$this->textOnly && $this->closed($child)) {
-                $text .= $this->marked($child, self::MARKS[$name], $break, $text);
+                $text .= $this->marked($child, self::MARKS[$name], $break, $before . substr($text, -3));
             } elseif (!isset(self::HIDDEN[$name])) {
-                $inner = $this->text($this->nodes[$child][self::CHILDREN], $break, $preformatted || $name === 'pre');
-                $text .= isset(self::BLOCK[$name]) ? ' ' . $inner . ' ' : $inner;
+                $block = isset(self::BLOCK[$name]);
+                $inner = $this->text($this->nodes[$child][self::CHILDREN], $break, $preformatted || $name === 'pre', $block ? '' : substr($before . substr($text, -3), -3));
+                $text .= $block ? ' ' . $inner . ' ' : $inner;
             }
         }
         return $text;
