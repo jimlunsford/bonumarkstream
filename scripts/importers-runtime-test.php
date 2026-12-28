@@ -2365,14 +2365,35 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     importers_confirm($site, $owner, $preview, ['media_policy' => 'import']);
     bts_check(count(importers_statuses($site)) === $posts, 'Confirmed again from a page left open, no post is made twice');
 
-    // A post that failed and can be tried again keeps the archive, until it is written.
+    // So it does when posts failed for a reason that could pass, and when posts before the chosen start were not imported (Work 88B). The list stays, and
+    // a page left open is told that the import is finished.
     $preview = importers_preview($site, $owner, 'x.zip', 'application/zip', $archive(600));
     bts_pdo()->exec("ALTER TABLE `{$prefix}posts` ADD COLUMN not_given INT NOT NULL");
     $text = $said(importers_confirm($site, $owner, $preview, ['media_policy' => 'import']));
-    bts_check(str_contains($text, '2 item(s) could not be imported') && count($staged()) === 2, 'While posts that failed can be tried again, the archive is kept');
     bts_pdo()->exec("ALTER TABLE `{$prefix}posts` DROP COLUMN not_given");
-    importers_confirm($site, $owner, $preview, ['media_policy' => 'import']);
-    bts_check($staged() === [] && str_contains(importers_bodies($site, ['twitter-x-1050118621198921600'])['twitter-x-1050118621198921600'] ?? '', '](/media/'), 'Once they are written, with their photos, it goes');
+    bts_check(str_contains($text, '2 item(s) could not be imported') && $staged() === [], 'The archive goes when posts failed (' . bts_show($staged()) . ')');
+    $text = $said(importers_confirm($site, $owner, $preview, ['media_policy' => 'import']));
+    bts_check(str_contains($text, 'This import is finished, and its file is no longer on the server.') && importers_bodies($site, ['twitter-x-1050118621198921600']) === [] && str_contains($text, 'not imported (2)'), 'Confirmed again from a page left open, it says so, writes nothing, and the list is there still');
+    $preview = importers_preview($site, $owner, 'x.zip', 'application/zip', $archive(700));
+    $text = $said(importers_confirm($site, $owner, $preview, ['media_policy' => 'import', 'range_start' => '2']));
+    bts_check(str_contains($text, '1 item(s) before the chosen start item were not imported.') && $staged() === [], 'And when posts before the chosen start were not imported');
+
+    // An import that isn't over keeps it, and Continue Import copies the photos.
+    $preview = importers_preview($site, $owner, 'x.zip', 'application/zip', $archive(800));
+    importers_confirm($site, $owner, $preview, ['media_policy' => 'import', 'batch_size' => '1']);
+    bts_request($site, '/admin/import.php', $owner);
+    bts_check(count($staged()) === 2, 'After a batch, with posts still to come, it is kept');
+    $page = bts_request($site, '/admin/import.php', $owner);
+    importers_confirm($site, $owner, $page, ['media_policy' => 'import', 'batch_size' => '1', 'range_start' => '2']);
+    bts_check($staged() === [] && count(importers_bodies($site, ['twitter-x-1050118621198921800', 'twitter-x-1050118621198921801'])) === 2, 'The next batch goes on, and after the last it goes');
+
+    // A step that stopped right behind the last post leaves it until Import is opened.
+    $preview = importers_preview($site, $owner, 'x.zip', 'application/zip', $archive(900));
+    bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/importers.php'; \$preview = bms_import_preview_find(\$pdo->query('SELECT token FROM ' . bms_table('import_previews') . ' ORDER BY id DESC LIMIT 1')->fetchColumn());"
+        . " bms_import_commit_step(\$preview, bms_import_commit_context('published', true, 'skip', 'import', [], false, [], (int)\$preview['id']), 1, 0, microtime(true) + 60);");
+    bts_check(count($staged()) === 2 && count(importers_bodies($site, ['twitter-x-1050118621198921900', 'twitter-x-1050118621198921901'])) === 2, 'A step stopped behind the last post leaves the archive');
+    $page = bts_request($site, '/admin/import.php', $owner);
+    bts_check($staged() === [] && !str_contains($page['body'], 'name="preview_token"') && str_contains(importers_text($page), 'Post 900'), 'It goes when Import is opened, and the list of its items stays');
 
     // A Bonumark export: one item that can't be imported, and one address that is taken.
     $post = static fn(string $title, string $slug): string => "---\ntitle: \"{$title}\"\nslug: \"{$slug}\"\nstatus: \"published\"\ncontent_type: \"stream\"\ndate: 2026-01-02\n---\n\nWords.\n";

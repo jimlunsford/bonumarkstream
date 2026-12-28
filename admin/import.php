@@ -391,6 +391,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Every item is written and the revisions the export carries are
         // still being restored: the next step goes on with them.
         $revisionsOnly = (int)$preview['next_position'] > $totalItems && bms_import_revisions_pending($preview);
+        if (bms_import_preview_files_released($preview)) {
+            // As from a tab left open.
+            bms_import_step_end('stopped', 'This import is finished, and its file is no longer on the server. To import what is left, create the preview again: with Skip duplicate slugs, the items already imported are not repeated.', 'error', bms_admin_url('import.php'), false);
+        }
         if ($rangeStart > $totalItems && !$revisionsOnly) {
             bms_import_step_end('stopped', 'The selected import batch has no items. Adjust the start item or batch size and try again.', 'error', bms_admin_url('import.php'));
         }
@@ -554,6 +558,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 $preview = bms_import_get_preview();
+if ($preview && bms_import_preview_is_over($preview)) {
+    // A step that stopped right behind the last item left them.
+    bms_import_preview_release_files($preview);
+}
 $formatLimitLabel = bms_format_bytes(bms_import_max_upload_bytes());
 $uploadLimit = bms_import_browser_upload_limit();
 $uploadLimitLabel = $uploadLimit['bytes'] > 0 ? bms_format_bytes($uploadLimit['bytes']) : '';
@@ -635,7 +643,7 @@ bms_admin_header('Import', [
   $processedTotal = $counts['imported'] + $counts['skipped'] + $counts['failed'];
   $nextStart = max(1, min(max(1, $totalItems), (int)$preview['next_position']));
   $revisionsPending = bms_import_revisions_pending($preview);
-  $finished = (!empty($progress['finished']) || (int)$preview['next_position'] > $totalItems) && !$revisionsPending;
+  $finished = bms_import_preview_is_over($preview);
   $defaultOptions = bms_import_default_options($preview);
   $isBonumarkPreview = bms_import_preview_is_bonumark_export($preview);
   $selectedTargetStatus = $defaultOptions['target_status'];

@@ -222,6 +222,16 @@ function bms_import_revisions_pending(array $preview): bool
     return (int)($preview['details']['revisions']['count'] ?? 0) > 0 && empty($restore['revisions_done']);
 }
 
+/**
+ * Whether a preview's import is over: a step reached its last item, whatever
+ * became of each, and no revision of its export waits. Import offers no
+ * Continue Import then.
+ */
+function bms_import_preview_is_over(array $preview): bool
+{
+    return (!empty($preview['progress']['finished']) || (int)$preview['next_position'] > (int)$preview['item_count']) && !bms_import_revisions_pending($preview);
+}
+
 /** The lock that lets one request at a time write a preview's import. */
 function bms_import_preview_lock_name(array $preview): string
 {

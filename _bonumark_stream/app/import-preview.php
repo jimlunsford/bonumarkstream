@@ -539,28 +539,31 @@ function bms_import_preview_delete(array $preview): void
 }
 
 /**
- * Let go of the files a finished import staged, the kept archive and its
- * list of files among them, once nothing can read them again: every item was
- * written, skipped, or can't be imported as it is. The preview's rows stay,
- * for the list of what happened. An item that failed for another reason can
- * be tried again, so its import keeps them.
+ * Let go of the files an import that is over staged, the kept archive and
+ * its list of files among them: nothing on the Import page can read them
+ * again, also when an item failed or was passed over. The preview's rows
+ * stay, for the list of what happened.
  */
 function bms_import_preview_release_files(array $preview): void
 {
-    $previewId = (int)$preview['id'];
-    $left = bms_db()->prepare('SELECT 1 FROM ' . bms_table('import_preview_items') . " WHERE preview_id = ? AND (status IS NULL OR (status = 'failed' AND has_problems = 0)) LIMIT 1");
-    $left->execute([$previewId]);
-    if ($left->fetchColumn() !== false) {
+    $tokens = bms_import_preview_staging_tokens($preview);
+    if ($tokens === []) {
         return;
     }
     // The preview names them no more before they go: one that can't be
     // removed now is in no preview's use, and is swept.
     $details = array_diff_key((array)$preview['details'], ['staging_tokens' => true, 'media_library' => true]);
     bms_db()->prepare('UPDATE ' . bms_table('import_previews') . ' SET details_json = ? WHERE id = ?')
-        ->execute([(string)json_encode($details, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $previewId]);
-    foreach (bms_import_preview_staging_tokens($preview) as $token) {
+        ->execute([(string)json_encode($details, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), (int)$preview['id']]);
+    foreach ($tokens as $token) {
         bms_import_cleanup_staging_token($token);
     }
+}
+
+/** Whether bms_import_preview_release_files() let go of the preview's files, so no item of it can be written any more. */
+function bms_import_preview_files_released(array $preview): bool
+{
+    return !isset($preview['details']['media_library']);
 }
 
 /** Remove a preview that was started but never finished, by its id. */
