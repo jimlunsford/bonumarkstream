@@ -26,6 +26,9 @@ require_once dirname(__DIR__) . '/markdown.php';
  *   lines become one space, as a browser shows them. A "<" that begins no
  *   tag is text, as bms_html_strip_tags() reads it. Scripts, styles, and
  *   comments give no text, and other elements give the text in them.
+ * - Bold, italics and code (<strong>, <b>, <em>, <i>, <code>) become their
+ *   Markdown marks where the renderer reads them so; where it would not, as
+ *   with a "*" in the text, they give the text alone.
  * - In a whole body (markdown()), a link becomes a Markdown link and an
  *   image a Markdown image, their addresses as the renderer reads them
  *   (bms_clean_url()). A link Markdown cannot hold gives its text: one to an
@@ -38,14 +41,18 @@ require_once dirname(__DIR__) . '/markdown.php';
  *   "---". A line of "```" in the code ends the renderer's code block, so
  *   the code after it goes in a new one. In a list item, table cell,
  *   heading, or term, which are one line, their text joins the line.
- *   Elsewhere a quote's or code block's text becomes paragraphs, and a rule
- *   separates blocks.
  *
- * markdown() writes a whole body, for the Generic JSON importer, and
- * linksAndImages() the links and images of one written as text with inline
- * tags. replaceStructures() writes only the lists, tables, and definition
- * lists of a WordPress post, whose other HTML the WordPress importer
- * converts.
+ * markdown() writes a whole body, for the Generic JSON importer,
+ * wordPress() a WordPress post, and linksAndImages() the links, images, bold,
+ * italics and code of a body written as text with inline tags.
+ *
+ * A WordPress post is read the same way, but for what WordPress does with it:
+ * a video, a sound file, and an embedded player become a link to their
+ * address, a picture without alt text is named "Image", and the square
+ * brackets of a link's text or a picture's alt text, which would end it,
+ * become parentheses. A picture a page loads late is read from its data-src.
+ * A verse block, and preformatted text that holds links, pictures, or
+ * players and is no code, keep them, as lines of text.
  *
  * Every loop counts up. A loop that runs from the end, over the open
  * elements or a list of children or digits, works out its index from the
@@ -64,6 +71,15 @@ final class BMS_HtmlMarkdown
 
     /** Elements nest no deeper than this: a start tag deeper in is read as part of the element it is in. */
     private const MAX_DEPTH = 200;
+
+    /** Elements that show a film, a sound, or a page of another site at their address. */
+    private const PLAYERS = ['video' => true, 'audio' => true, 'iframe' => true, 'embed' => true, 'object' => true];
+
+    /** The Markdown kind of each element that marks its text. */
+    private const MARKS = ['strong' => 'bold', 'b' => 'bold', 'em' => 'italic', 'i' => 'italic', 'code' => 'code'];
+
+    /** Marks nest no deeper than this in a body written as text (linksAndImages()). */
+    private const MAX_MARK_DEPTH = 8;
 
     /** Elements with no end tag. */
     private const VOID = ['area' => true, 'base' => true, 'br' => true, 'col' => true, 'embed' => true, 'hr' => true, 'img' => true, 'input' => true, 'link' => true, 'meta' => true, 'param' => true, 'source' => true, 'track' => true, 'wbr' => true];
@@ -123,13 +139,22 @@ final class BMS_HtmlMarkdown
     private bool $inLink = false;
     private bool $textOnly = false;
 
+    /** How many elements read now are in bold already. */
+    private int $inBold = 0;
+
+    /** Whether the HTML has no later "-->", or no later end tag of a script or style. @var array<string,true> */
+    private array $unclosed = [];
+
+    /** How many pictures and players of a WordPress post had no address the public page can show. */
+    private int $lost = 0;
+
     /**
      * With $newLines, a new line in the text is a line break, and a blank
      * line ends a paragraph, as in WordPress post text; otherwise new lines
      * are spaces, as in HTML. With $marks, links and images are written as
-     * Markdown, as in a whole body.
+     * Markdown, as in a whole body. $wordpress reads a WordPress post.
      */
-    private function __construct(private readonly string $html, private readonly bool $newLines = false, private readonly bool $marks = false)
+    private function __construct(private readonly string $html, private bool $newLines = false, private readonly bool $marks = false, private readonly bool $wordpress = false)
     {
     }
 
@@ -167,14 +192,33 @@ final class BMS_HtmlMarkdown
     /** The Markdown of an HTML body: its blocks, as the class comment describes. */
     public static function markdown(string $html): string
     {
-        $document = new self($html, false, true);
+        return (new self($html, false, true))->body();
+    }
+
+    /**
+     * The Markdown of a WordPress post's HTML, and how many of its pictures
+     * and players had no address the public page can show. With $newLines,
+     * as for a post that was not written in blocks, a new line is a line
+     * break and a blank line ends a paragraph, as WordPress shows it.
+     *
+     * @return array{markdown:string,lost:int}
+     */
+    public static function wordPress(string $html, bool $newLines): array
+    {
+        $document = new self($html, $newLines, true, true);
+        $markdown = $document->body();
+        return ['markdown' => $markdown, 'lost' => $document->lost];
+    }
+
+    private function body(): string
+    {
         $blocks = [];
         // The blocks read so far are written, and their elements let go,
         // as the HTML is read, so memory does not grow with a long body.
-        $document->parse(static function (array $done) use (&$blocks): void {
+        $this->parse(function (array $done) use (&$blocks): void {
             array_push($blocks, ...$done);
         });
-        array_push($blocks, ...$document->blocks($document->nodes[0][self::CHILDREN]));
+        array_push($blocks, ...$this->blocks($this->nodes[0][self::CHILDREN]));
         // A rule before anything else separates nothing, and a body must not
         // begin with a line a front-matter reader would take for its start.
         while (($blocks[0] ?? null) === '---') {
@@ -184,30 +228,12 @@ final class BMS_HtmlMarkdown
     }
 
     /**
-     * $html with each list, table, and definition list that is not inside
-     * another replaced by what $replace gives for its Markdown; the rest is
-     * kept as written. Their text is read as WordPress shows a post's text:
-     * a new line is a line break, and a blank line ends a paragraph.
-     *
-     * @param callable(string):string $replace
+     * Plain text as Markdown that keeps its lines: a new line between two
+     * lines with text is a line break, two spaces before it.
      */
-    public static function replaceStructures(string $html, callable $replace): string
+    public static function textLineBreaks(string $text): string
     {
-        if (preg_match('#<(?:ul|ol|table|dl)(?=[\s/>])#i', $html) !== 1) {
-            return $html;
-        }
-        $document = new self($html, true);
-        $document->parse();
-        $found = [];
-        $document->findStructures(0, $found);
-        $result = '';
-        $at = 0;
-        foreach ($found as $id) {
-            $node = $document->nodes[$id];
-            $result .= substr($html, $at, $node[self::START] - $at) . $replace(implode("\n\n", $document->block($id)));
-            $at = $node[self::END];
-        }
-        return $result . substr($html, $at);
+        return preg_replace('/(?<![ \t\n])[ \t]*\n(?=[ \t]*[^ \t\n])/', "  \n", $text) ?? $text;
     }
 
     /**
@@ -216,13 +242,15 @@ final class BMS_HtmlMarkdown
      * the Markdown as entities. Taking the other tags out and decoding the
      * entities, as the Generic JSON importer does next, gives the Markdown
      * back as written. A link Markdown cannot hold is left as it was, and an
-     * image the public page cannot show is taken out.
+     * image the public page cannot show is taken out. Bold, italics and code
+     * are written as Markdown too.
      */
     public static function linksAndImages(string $html): string
     {
-        if (preg_match('#<(?:a|img)[\s/>]#i', $html) !== 1) {
+        if (preg_match('#<(?:a|img|b|strong|i|em|code)[\s/>]#i', $html) !== 1) {
             return $html;
         }
+        $html = self::inlineMarks($html);
         // Each image waits under a key that text cannot spell, so a link's
         // text can be read with and without the images in it.
         $key = 'bmsimage' . bin2hex(random_bytes(8));
@@ -232,13 +260,125 @@ final class BMS_HtmlMarkdown
             $images[$held] = self::markdownImage(self::attributeIn($match[1], 'src'), self::attributeIn($match[1], 'alt'), self::attributeIn($match[1], 'title'));
             return $held;
         }, $html) ?? $html;
-        $html = preg_replace_callback('#<a\b((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>(.*?)</a\s*>#is', static function (array $match) use ($images): string {
+        // A link's text holds no other link, so a tag left open is left at
+        // the next one and isn't looked past from each.
+        $html = preg_replace_callback('#<a\b((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>((?:[^<]++|<(?!/?a[\s/>]))*+)</a\s*>#is', static function (array $match) use ($images): string {
             $text = self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             $plain = strtr($text, array_fill_keys(array_keys($images), ''));
             $markdown = self::markdownLink(strtr($text, $images), $plain, self::attributeIn($match[1], 'href'), self::attributeIn($match[1], 'title'));
             return $markdown === null ? (string)$match[0] : self::asHtmlText($markdown);
         }, $html) ?? $html;
         return strtr($html, array_map(self::asHtmlText(...), $images));
+    }
+
+    /**
+     * $html, text with inline tags, with the tags of bold, italics and code
+     * around text the renderer can mark so replaced by their marks. The tags
+     * that stay are taken out with the others.
+     */
+    private static function inlineMarks(string $html): string
+    {
+        if (preg_match_all('#<(/?)(strong|b|em|i|code)(?=[\s/>])(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#i', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
+            return $html;
+        }
+        // Each pair of tags, the innermost first, by where they stand.
+        $open = [];
+        $pairs = [];
+        foreach ($tags as $tag) {
+            [$written, $at] = $tag[0];
+            $kind = self::MARKS[strtolower($tag[2][0])];
+            if ($tag[1][0] !== '/') {
+                if (count($open) < self::MAX_MARK_DEPTH) {
+                    $open[] = [$kind, $at, $at + strlen($written)];
+                }
+                continue;
+            }
+            $count = count($open);
+            for ($fromTop = 0; $fromTop < $count; $fromTop++) {
+                $index = $count - 1 - $fromTop;
+                if ($open[$index][0] === $kind) {
+                    $pairs[] = [$kind, $open[$index][1], $open[$index][2], $at, $at + strlen($written)];
+                    array_splice($open, $index);
+                    break;
+                }
+            }
+        }
+        if ($pairs === []) {
+            return $html;
+        }
+        usort($pairs, static fn(array $a, array $b): int => $a[1] <=> $b[1]);
+        $edits = [];
+        // Where each open pair ends, with whether it is bold or code.
+        $around = [];
+        $previousEnd = -1;
+        foreach ($pairs as [$kind, $start, $inner, $close, $end]) {
+            while ($around !== [] && $around[count($around) - 1][0] <= $start) {
+                array_pop($around);
+            }
+            $kinds = array_column($around, 1);
+            if (in_array('code', $kinds, true)) {
+                continue;
+            }
+            $content = substr($html, $inner, $close - $inner);
+            if ($kind === 'code' && preg_match('#<(?:a|img)[\s/>]#i', $content) === 1) {
+                continue;
+            }
+            $plain = html_entity_decode((string)preg_replace('#<(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#', '', $content), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $mark = self::mark($kind, $plain, in_array('bold', $kinds, true), $previousEnd === $start);
+            if ($mark === '') {
+                continue;
+            }
+            $before = strlen($content) - strlen(ltrim($content));
+            $after = strlen($content) - strlen(rtrim($content));
+            $edits[] = [$start, $inner - $start + $before, substr($content, 0, $before) . $mark];
+            $edits[] = [$close - $after, $end - $close + $after, $mark . substr($content, strlen($content) - $after)];
+            $around[] = [$end, $kind];
+            $previousEnd = $end;
+        }
+        usort($edits, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+        $result = '';
+        $at = 0;
+        foreach ($edits as [$from, $length, $text]) {
+            if ($from < $at) {
+                continue;
+            }
+            $result .= substr($html, $at, $from - $at) . $text;
+            $at = $from + $length;
+        }
+        return $result . substr($html, $at);
+    }
+
+    /**
+     * The mark that shows $text as $kind ('bold', 'italic' or 'code') on the
+     * public page, or '' where none would: text with no words or over more
+     * than one paragraph, or with the mark's own character in it. $inBold
+     * says bold marks stand around it, and $follows that another mark ends
+     * right before it.
+     */
+    private static function mark(string $kind, string $text, bool $inBold, bool $follows): string
+    {
+        $text = trim($text);
+        if (self::blank($text) || preg_match('/\n[ \t]*\n/', $text) === 1) {
+            return '';
+        }
+        if ($kind === 'code') {
+            return str_contains($text, '`') ? '' : '`';
+        }
+        // An address holds no mark the page reads.
+        $words = preg_replace('/\]\([^)\n]*\)/', ']', $text) ?? $text;
+        if ($kind === 'bold') {
+            if (str_contains($words, '*')) {
+                return '';
+            }
+            return $follows && !str_contains($words, '_') ? '__' : '**';
+        }
+        // Bold is read first, so italics around it can be "*", but italics
+        // inside bold cannot.
+        $alone = preg_replace('/\*\*[^*]+\*\*/', '', $words) ?? $words;
+        if (($inBold || $follows) && !str_contains($words, '_') && !str_contains($words, '*')) {
+            return '_';
+        }
+        return $inBold || str_contains($alone, '*') ? '' : '*';
     }
 
     /**
@@ -348,9 +488,17 @@ final class BMS_HtmlMarkdown
             if ($tag[1] === '/') {
                 $this->endTag($stack, $name, $lt, $after);
             } elseif (isset(self::RAW[$name])) {
-                $offset = preg_match('#</' . $name . '[\s/>]#i', $html, $close, PREG_OFFSET_CAPTURE, $after) === 1
-                    ? (($end = strpos($html, '>', (int)$close[0][1])) === false ? $length : $end + 1)
-                    : $length;
+                // Looked for once: where no end tag follows one, none follows
+                // a later one.
+                $closed = !isset($this->unclosed[$name]) && preg_match('#</' . $name . '[\s/>]#i', $html, $close, PREG_OFFSET_CAPTURE, $after) === 1;
+                if ($closed) {
+                    $end = strpos($html, '>', (int)$close[0][1]);
+                    $offset = $end === false ? $length : $end + 1;
+                } else {
+                    $this->unclosed[$name] = true;
+                    // A WordPress post keeps the text after a tag left open.
+                    $offset = $this->wordpress ? $after : $length;
+                }
             } else {
                 $this->startTag($stack, $name, $tag[3], $lt, $after);
             }
@@ -417,11 +565,12 @@ final class BMS_HtmlMarkdown
         if ($next !== '!' && $next !== '?') {
             return null;
         }
-        if (substr_compare($this->html, '<!--', $lt, 4) === 0) {
+        if (!isset($this->unclosed['-->']) && substr_compare($this->html, '<!--', $lt, 4) === 0) {
             $close = strpos($this->html, '-->', $lt + 4);
             if ($close !== false) {
                 return $close + 3;
             }
+            $this->unclosed['-->'] = true;
         }
         // "<!" or "<?" runs to the next ">", when no "<" comes first.
         return preg_match('#\G<[!?][^<>]*+>#', $this->html, $match, 0, $lt) === 1 ? $lt + strlen($match[0]) : null;
@@ -431,7 +580,9 @@ final class BMS_HtmlMarkdown
     private function startTag(array &$stack, string $name, string $attributes, int $at, int $after): void
     {
         if (isset(self::ENDS_PARAGRAPH[$name])) {
-            $this->closeWithin($stack, ['p' => true], self::PARAGRAPH_SCOPE, $at);
+            // In a WordPress post, a link around a block keeps its paragraph
+            // open, so the link holds the block and keeps its address.
+            $this->closeWithin($stack, ['p' => true], self::PARAGRAPH_SCOPE + ($this->wordpress ? ['a' => true] : []), $at);
         }
         if ($name === 'li') {
             $this->closeWithin($stack, ['li' => true], self::ITEM_SCOPE, $at);
@@ -455,7 +606,8 @@ final class BMS_HtmlMarkdown
             // A heading does not hold another.
             $this->nodes[array_pop($stack)][self::END] = $at;
         }
-        if (isset(self::VOID[$name])) {
+        // A player written as <iframe … /> holds nothing.
+        if (isset(self::VOID[$name]) || (isset(self::PLAYERS[$name]) && str_ends_with(rtrim($attributes), '/'))) {
             $this->nodes[$this->next] = [$name, $attributes, [], $at, $after, false];
             $this->nodes[$stack[count($stack) - 1]][self::CHILDREN][] = $this->next++;
             if (isset(self::BLOCK[$name])) {
@@ -541,20 +693,6 @@ final class BMS_HtmlMarkdown
         }
     }
 
-    /** @param list<int> $found */
-    private function findStructures(int $id, array &$found): void
-    {
-        foreach ($this->nodes[$id][self::CHILDREN] as $child) {
-            if (is_int($child)) {
-                if (in_array($this->nodes[$child][self::NAME], ['ul', 'ol', 'table', 'dl'], true)) {
-                    $found[] = $child;
-                } elseif ($this->nodes[$child][self::HOLDS_BLOCK]) {
-                    $this->findStructures($child, $found);
-                }
-            }
-        }
-    }
-
     // Writing Markdown.
 
     /**
@@ -569,7 +707,7 @@ final class BMS_HtmlMarkdown
         $blocks = [];
         $inline = [];
         $items = [];
-        foreach ($children as $child) {
+        foreach ($this->opened($children) as $child) {
             if ($items !== [] && is_string($child) && self::blank($child)) {
                 continue;
             }
@@ -582,7 +720,7 @@ final class BMS_HtmlMarkdown
             }
             $this->addList($blocks, $items);
             $items = [];
-            if (is_string($child) || (!isset(self::BLOCK[$this->nodes[$child][self::NAME]]) && !$this->nodes[$child][self::HOLDS_BLOCK])) {
+            if (is_string($child) || (!isset(self::BLOCK[$this->nodes[$child][self::NAME]]) && !$this->nodes[$child][self::HOLDS_BLOCK] && !$this->isPlayer($child))) {
                 $inline[] = $child;
                 continue;
             }
@@ -593,6 +731,80 @@ final class BMS_HtmlMarkdown
         $this->addList($blocks, $items);
         $this->addParagraph($blocks, $inline);
         return $blocks;
+    }
+
+    /**
+     * $children, with each link and player that has no end tag followed by
+     * what the reading put in it: a link left open is no link, and a player
+     * left open holds none of the post's text.
+     *
+     * @param list<int|string> $children
+     * @return list<int|string>
+     */
+    private function opened(array $children): array
+    {
+        $result = [];
+        foreach ($children as $child) {
+            if (!is_int($child) || !$this->marks || $this->closed($child)) {
+                $result[] = $child;
+                continue;
+            }
+            $name = $this->nodes[$child][self::NAME];
+            if ($name !== 'a' && !($this->wordpress && (isset(self::PLAYERS[$name]) || $name === 'pre'))) {
+                $result[] = $child;
+                continue;
+            }
+            if (isset(self::PLAYERS[$name])) {
+                $result[] = $child;
+            }
+            array_push($result, ...$this->opened($this->nodes[$child][self::CHILDREN]));
+        }
+        return $result;
+    }
+
+    /** Whether element $id ends with its own end tag, or is one that has none. */
+    private function closed(int $id): bool
+    {
+        $node = $this->nodes[$id];
+        $name = $node[self::NAME];
+        if (isset(self::VOID[$name]) || str_ends_with(rtrim($node[self::ATTRIBUTES]), '/')) {
+            return true;
+        }
+        $from = max($node[self::START], $node[self::END] - strlen($name) - 16);
+        return preg_match('#</' . preg_quote($name, '#') . '(?:\s[^<>]*)?>\z#i', substr($this->html, $from, $node[self::END] - $from)) === 1;
+    }
+
+    private function isPlayer(int $id): bool
+    {
+        return $this->wordpress && isset(self::PLAYERS[$this->nodes[$id][self::NAME]]);
+    }
+
+    /** A player of a WordPress post as a link to its address, or '' when it names none the public page can show. */
+    private function player(int $id): string
+    {
+        $name = $this->nodes[$id][self::NAME];
+        $address = $this->attribute($id, $name === 'object' ? 'data' : 'src') ?: $this->attribute($id, 'data-src');
+        foreach ($address === '' ? $this->nodes[$id][self::CHILDREN] : [] as $child) {
+            if (is_int($child) && in_array($this->nodes[$child][self::NAME], ['source', 'embed'], true) && ($address = $this->attribute($child, 'src')) !== '') {
+                break;
+            }
+        }
+        $address = self::address($this->withScheme($address));
+        if ($address === '') {
+            $this->lost++;
+            return '';
+        }
+        // The address is the link's text too, so it shows where the file is.
+        // Two of "_" or "*" there would read as italics.
+        $label = preg_match('/_[^_]*_|\*[^*]*\*/', $address) === 1 ? strtr($address, ['_' => '%5F', '*' => '%2A']) : $address;
+        return '[' . $label . '](' . $address . ')';
+    }
+
+    /** An address a WordPress post writes without its scheme, //host/path, as https. */
+    private function withScheme(string $address): string
+    {
+        $address = trim($address);
+        return $this->wordpress && str_starts_with($address, '//') ? 'https:' . $address : $address;
     }
 
     /** @param list<string> $blocks @param list<int> $items */
@@ -640,8 +852,15 @@ final class BMS_HtmlMarkdown
                 return $this->quoteBlocks($id);
             }
             if ($name === 'pre') {
-                return $this->codeBlocks($id);
+                return $this->wordpress ? $this->preformattedBlocks($id) : $this->codeBlocks($id);
             }
+            if ($name === 'a') {
+                return $this->linkedBlocks($id);
+            }
+        }
+        if ($this->isPlayer($id)) {
+            $player = $this->player($id);
+            return $player === '' ? [] : [$player];
         }
         if (isset(self::HIDDEN[$name]) || $name === 'hr') {
             return [];
@@ -654,7 +873,10 @@ final class BMS_HtmlMarkdown
             return $this->definitionBlocks($node[self::CHILDREN]);
         }
         if ($name === 'dt') {
+            // The whole term is bold, so bold in it needs no marks of its own.
+            $this->inBold++;
             $term = $this->line($node[self::CHILDREN]);
+            $this->inBold--;
             return $term === '' ? [] : ['**' . $term . '**'];
         }
         if ($name === 'table') {
@@ -670,6 +892,89 @@ final class BMS_HtmlMarkdown
             return $blocks;
         }
         return $this->blocks($node[self::CHILDREN]);
+    }
+
+    /**
+     * A link around blocks, as a link around a picture and its caption: the
+     * link around the one line they make, or the blocks with a link to the
+     * address after them.
+     *
+     * @return list<string>
+     */
+    private function linkedBlocks(int $id): array
+    {
+        $blocks = $this->blocks($this->nodes[$id][self::CHILDREN]);
+        $href = $this->withScheme($this->attribute($id, 'href'));
+        $address = self::address($href);
+        if ($address === '') {
+            return $blocks;
+        }
+        if (count($blocks) === 1 && preg_match('/\n|^(?:#|>|```|\||[-*+] |\d+\. )/', $blocks[0]) !== 1) {
+            $plain = trim((string)preg_replace('/!\[[^\]]*\]\([^)]*\)/', '', $blocks[0]));
+            $link = self::markdownLink($blocks[0], $plain, $href, $this->attribute($id, 'title'));
+            if ($link !== null) {
+                return [$link];
+            }
+        }
+        $blocks[] = '[' . $address . '](' . $address . ')';
+        return $blocks;
+    }
+
+    /**
+     * A WordPress post's preformatted text. A verse, and one that holds links,
+     * pictures, or players and is no code, keeps them in lines of text: a
+     * code block would show none. Code that holds some becomes a code block
+     * with them after it.
+     *
+     * @return list<string>
+     */
+    private function preformattedBlocks(int $id): array
+    {
+        $class = ' ' . $this->attribute($id, 'class') . ' ';
+        $embedded = $this->embedded($this->nodes[$id][self::CHILDREN]);
+        $code = str_contains($class, ' wp-block-code ') || str_contains($class, ' language-') || $this->holds($id, ['code']);
+        if (str_contains($class, ' wp-block-verse ') || (!$code && $embedded !== [])) {
+            $newLines = $this->newLines;
+            $this->newLines = true;
+            $blocks = $this->blocks($this->nodes[$id][self::CHILDREN]);
+            $this->newLines = $newLines;
+            return $blocks;
+        }
+        $blocks = $this->codeBlocks($id);
+        foreach ($embedded as $child) {
+            $name = $this->nodes[$child][self::NAME];
+            if ($name === 'img') {
+                $written = $this->image($child);
+            } elseif ($name === 'a') {
+                $address = self::address($this->withScheme($this->attribute($child, 'href')));
+                $written = $address === '' ? '' : '[' . $address . '](' . $address . ')';
+            } else {
+                $written = $this->player($child);
+            }
+            if ($written !== '') {
+                $blocks[] = $written;
+            }
+        }
+        return $blocks;
+    }
+
+    /** The links, pictures, and players in $children, at any depth. @param list<int|string> $children @return list<int> */
+    private function embedded(array $children): array
+    {
+        $found = [];
+        foreach ($children as $child) {
+            if (!is_int($child)) {
+                continue;
+            }
+            $name = $this->nodes[$child][self::NAME];
+            if ($name === 'img' || isset(self::PLAYERS[$name]) || ($name === 'a' && $this->attribute($child, 'href') !== '')) {
+                $found[] = $child;
+            }
+            if (!isset(self::PLAYERS[$name])) {
+                array_push($found, ...$this->embedded($this->nodes[$child][self::CHILDREN]));
+            }
+        }
+        return $found;
     }
 
     /** A quote as Markdown: its blocks, each line marked with ">". @return list<string> */
@@ -771,23 +1076,46 @@ final class BMS_HtmlMarkdown
     private function text(array $children, string $break, bool $preformatted = false): string
     {
         $text = '';
-        foreach ($children as $child) {
+        $broke = false;
+        foreach ($this->opened($children) as $child) {
             if (is_string($child)) {
                 $child = html_entity_decode($child, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                $text .= $preformatted || $this->newLines
-                    ? str_replace("\n", $break, preg_replace('/[ \t\f]+/', ' ', str_replace(["\r\n", "\r"], "\n", $child)) ?? $child)
-                    : (preg_replace('/[ \t\n\r\f]+/', ' ', $child) ?? $child);
+                if ($this->wordpress && $this->inLink) {
+                    $child = strtr($child, '[]', '()');
+                }
+                if (!$preformatted && !$this->newLines) {
+                    $text .= preg_replace('/[ \t\n\r\f]+/', ' ', $child) ?? $child;
+                    continue;
+                }
+                $child = preg_replace('/[ \t\f]+/', ' ', str_replace(["\r\n", "\r"], "\n", $child)) ?? $child;
+                // A new line right after a <br> makes no second break.
+                if ($broke && !$preformatted) {
+                    $child = preg_replace('/\A ?\n/', '', $child) ?? $child;
+                }
+                $broke = false;
+                $text .= str_replace("\n", $break, $child);
                 continue;
             }
             $name = $this->nodes[$child][self::NAME];
+            $broke = $name === 'br';
+            // A WordPress post keeps its links and pictures in preformatted
+            // text that is one line, as in a list item.
+            $marked = !$preformatted || $this->wordpress;
             if ($name === 'br') {
                 $text .= $break;
-            } elseif ($name === 'a' && $this->marks && !$preformatted && !$this->inLink) {
+            } elseif ($name === 'a' && $this->marks && $marked && !$this->inLink) {
                 $text .= $this->link($child, $break);
-            } elseif ($name === 'img' && $this->marks && !$preformatted) {
+            } elseif ($name === 'img' && $this->marks && $marked) {
                 if (!$this->textOnly) {
                     $text .= $this->image($child);
                 }
+            } elseif ($this->isPlayer($child) && $marked) {
+                if (!$this->textOnly) {
+                    $player = $this->player($child);
+                    $text .= $player === '' ? '' : ' ' . $player . ' ';
+                }
+            } elseif (isset(self::MARKS[$name]) && !$preformatted && !$this->textOnly && $this->closed($child)) {
+                $text .= $this->marked($child, self::MARKS[$name], $break, $text);
             } elseif (!isset(self::HIDDEN[$name])) {
                 $inner = $this->text($this->nodes[$child][self::CHILDREN], $break, $preformatted || $name === 'pre');
                 $text .= isset(self::BLOCK[$name]) ? ' ' . $inner . ' ' : $inner;
@@ -796,23 +1124,83 @@ final class BMS_HtmlMarkdown
         return $text;
     }
 
+    /** The text of a bold, italic, or code element with its marks, where the renderer reads them so. $before is the text before it. */
+    private function marked(int $id, string $kind, string $break, string $before): string
+    {
+        $children = $this->nodes[$id][self::CHILDREN];
+        if ($kind === 'code') {
+            if (!$this->holds($id, ['a', 'img'])) {
+                $code = trim(preg_replace('/[ \t\n\r\f]+/', ' ', $this->preformattedText($children)) ?? '');
+                $mark = self::mark($kind, $code, false, false);
+                if ($mark !== '') {
+                    return $mark . $code . $mark;
+                }
+            }
+            return $this->text($children, $break);
+        }
+        $this->inBold += $kind === 'bold' ? 1 : 0;
+        $inner = $this->text($children, $break);
+        $this->inBold -= $kind === 'bold' ? 1 : 0;
+        // Bold in bold has its marks already.
+        if ($kind === 'bold' && $this->inBold > 0) {
+            return $inner;
+        }
+        // Only the ends are looked at: a pattern over all the text so far, or
+        // over a long element, takes long or gives up.
+        $follows = in_array(substr($before, -1), ['*', '_'], true) && $inner !== '' && !str_contains(" \t\n", $inner[0]);
+        $mark = self::mark($kind, str_replace($break, "\n", $inner), $this->inBold > 0, $follows);
+        if ($mark === '') {
+            return $inner;
+        }
+        // Spaces and line breaks at either end stay outside the marks.
+        $start = strlen($inner) - strlen(ltrim($inner));
+        $end = strlen(rtrim($inner));
+        return substr($inner, 0, $start) . $mark . substr($inner, $start, $end - $start) . $mark . substr($inner, $end);
+    }
+
+    /** Whether element $id holds an element named in $names, at any depth. @param list<string> $names */
+    private function holds(int $id, array $names): bool
+    {
+        foreach ($this->nodes[$id][self::CHILDREN] as $child) {
+            if (is_int($child) && (in_array($this->nodes[$child][self::NAME], $names, true) || $this->holds($child, $names))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** A link as Markdown (markdownLink()), or the text and images in it where Markdown cannot hold it. */
     private function link(int $id, string $break): string
     {
         $children = $this->nodes[$id][self::CHILDREN];
+        $href = $this->withScheme($this->attribute($id, 'href'));
+        $title = $this->attribute($id, 'title');
         $this->inLink = true;
         $text = self::oneLine($this->text($children, ' '));
         $this->textOnly = true;
         $plain = self::oneLine($this->text($children, ' '));
         $this->textOnly = false;
         $this->inLink = false;
-        return self::markdownLink($text, $plain, $this->attribute($id, 'href'), $this->attribute($id, 'title')) ?? $this->text($children, $break);
+        return self::markdownLink($text, $plain, $href, $title) ?? $this->text($children, $break);
     }
 
     /** An image as Markdown (markdownImage()). */
     private function image(int $id): string
     {
-        return self::markdownImage($this->attribute($id, 'src'), $this->attribute($id, 'alt'), $this->attribute($id, 'title'));
+        $src = $this->attribute($id, 'src');
+        $alt = $this->attribute($id, 'alt');
+        if ($this->wordpress) {
+            // A page that loads a picture late names it in data-src, and
+            // holds only a stand-in in src.
+            $src = $this->attribute($id, 'data-src') ?: $this->attribute($id, 'data-lazy-src') ?: $src;
+            $src = $this->withScheme($src);
+            $alt = strtr($alt !== '' ? $alt : 'Image', '[]', '()');
+        }
+        $image = self::markdownImage($src, $alt, $this->attribute($id, 'title'));
+        if ($image === '' && $this->wordpress && trim($src) !== '') {
+            $this->lost++;
+        }
+        return $image;
     }
 
     /** The text of $children on one line, or '' when it has none. @param list<int|string> $children */
@@ -1021,6 +1409,22 @@ final class BMS_HtmlMarkdown
             }
         }
 
+        // The table's own width: the most cells one of its rows has. A cell
+        // spans no further, so one that says it spans a thousand columns
+        // doesn't pad every row to that.
+        $own = 0;
+        $cellCount = 0;
+        foreach (array_merge($rows, $footer) as $row) {
+            $count = 0;
+            foreach ($this->nodes[$row][self::CHILDREN] as $cell) {
+                if (is_int($cell) && in_array($this->nodes[$cell][self::NAME], ['td', 'th'], true)) {
+                    $count++;
+                }
+            }
+            $own = max($own, $count);
+            $cellCount += $count;
+        }
+
         // Each row's cells, placed in columns: a cell spanning columns or rows
         // keeps its text in its first column and row.
         $grid = [];
@@ -1039,7 +1443,7 @@ final class BMS_HtmlMarkdown
                 while (isset($covered[$column])) {
                     $line[$column++] = '';
                 }
-                $columns = min(1000, max(1, (int)$this->attribute($cell, 'colspan')));
+                $columns = max(1, min((int)$this->attribute($cell, 'colspan'), $own - $column));
                 $rowsSpanned = min(65534, max(1, (int)$this->attribute($cell, 'rowspan')));
                 $line[$column] = $this->line($this->nodes[$cell][self::CHILDREN]);
                 for ($offset = 0; $offset < $columns; $offset++) {
@@ -1060,12 +1464,26 @@ final class BMS_HtmlMarkdown
             $width = max($width, $line === [] ? 0 : max(array_keys($line)) + 1);
         }
 
+        // A table mostly of empty cells, such as one row far wider than the
+        // many others, becomes a paragraph a row, as one with a "|" does.
+        $wide = count($grid) * $width > 1000 + 8 * $cellCount;
+
         $blocks = [];
         foreach ($captions as $caption) {
             array_push($blocks, ...$this->blocks($this->nodes[$caption][self::CHILDREN]));
         }
         array_push($blocks, ...$this->blocks($outside));
         if ($width === 0) {
+            return $blocks;
+        }
+        if ($wide) {
+            foreach ($grid as $line) {
+                ksort($line);
+                $line = array_filter($line, static fn(string $cell): bool => $cell !== '');
+                if ($line !== []) {
+                    $blocks[] = implode(' | ', $line);
+                }
+            }
             return $blocks;
         }
         $hasText = false;

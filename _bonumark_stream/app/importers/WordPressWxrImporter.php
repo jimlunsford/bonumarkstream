@@ -75,6 +75,8 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         $skippedNonPosts = 0;
         $skippedStatuses = 0;
         $passwordProtected = 0;
+        $missingMedia = 0;
+        $addressesByDate = 0;
         /** @var array<string,int> posts that are not public in WordPress, by status */
         $notPublic = [];
 
@@ -100,13 +102,19 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             }
             $remoteImageReferenceCount += count(bms_import_extract_remote_image_urls($item->body));
 
-            if (trim($item->body) === '' && trim($item->featuredMedia) === '') {
+            // A post left with nothing because the file doesn't hold its
+            // pictures or players still comes in, as a draft, and is named.
+            if (trim($item->body) === '' && trim($item->featuredMedia) === '' && $item->metaValue('media_missing') === '') {
                 $result->addWarning($this->textTooLarge($xmlItem)
                     ? 'Skipped WordPress post ' . ($index + 1) . $this->postName($xmlItem) . ' because it is too large to read (' . bms_format_bytes(strlen($xmlItem), 'megabytes') . ').'
                     : 'Skipped WordPress post ' . ($index + 1) . ' because it had no importable body or featured image.');
                 continue;
             }
 
+            $missingMedia += count(array_filter(explode("\n", $item->metaValue('media_missing'))));
+            if (str_starts_with($item->metaValue('slug_made'), 'post-') && preg_match('/%[0-9a-f]{2}/i', $this->childValue($xmlItem, 'wp:post_name')) === 1) {
+                $addressesByDate++;
+            }
             if ($item->metaValue('password_protected') === '1') {
                 $passwordProtected++;
             }
@@ -119,6 +127,12 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         $result->addWarning('Prepared ' . number_format($result->itemCount()) . ' WordPress post(s) for import.');
         if ($featuredImageCount > 0) {
             $result->addWarning('Detected ' . $featuredImageCount . ' WordPress featured image reference(s). Choose Import media into Media during confirmation to copy supported images into Bonumark Stream.');
+        }
+        if ($missingMedia > 0) {
+            $result->addWarning($missingMedia . ' photo(s), video(s) or sound file(s) that posts show are not in this file, so they can\'t come in. Each post says which. Export All content in WordPress to bring its media along.');
+        }
+        if ($addressesByDate > 0) {
+            $result->addWarning($addressesByDate . ' post(s) have an address written in another script, percent-encoded. Each gets an address by its date instead.');
         }
         $curlWarning = $remoteImageReferenceCount > 0 ? bms_import_remote_media_curl_warning('WordPress') : '';
         if ($curlWarning !== '') {
@@ -313,11 +327,13 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
     }
 
     /**
-     * Count the items and find the URL of each attachment, by its id, for
-     * the featured images posts name.
+     * Count the items and find each attachment, by its id, with what its
+     * post's featured image, galleries, and players name: its address, the
+     * post it is attached to, its place in that post's gallery, its alt text,
+     * and its caption.
      *
      * @param iterable<int,string> $items
-     * @return array{0:int,1:array<string,string>}
+     * @return array{0:int,1:array<int|string,array{url:string,parent:string,order:int,alt?:string,caption?:string}>}
      */
     private function scanItems(iterable $items): array
     {
@@ -330,14 +346,24 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             }
             $id = trim($this->childValue($xmlItem, 'wp:post_id'));
             $url = trim($this->childValue($xmlItem, 'wp:attachment_url'));
-            if ($id !== '' && $url !== '') {
-                $attachments[$id] = $url;
+            if ($id === '' || $url === '') {
+                continue;
             }
+            $attachment = ['url' => $url, 'parent' => trim($this->childValue($xmlItem, 'wp:post_parent')), 'order' => (int)$this->childValue($xmlItem, 'wp:menu_order')];
+            $alt = $this->postMeta($xmlItem, '_wp_attachment_image_alt');
+            if ($alt !== '') {
+                $attachment['alt'] = $alt;
+            }
+            $caption = trim($this->childHtml($xmlItem, 'excerpt:encoded'));
+            if ($caption !== '') {
+                $attachment['caption'] = $caption;
+            }
+            $attachments[$id] = $attachment;
         }
         return [$count, $attachments];
     }
 
-    /** @param array<string,string> $attachments attachment URLs by id */
+    /** @param array<int|string,array{url:string,parent:string,order:int,alt?:string,caption?:string}> $attachments by id */
     private function postToItem(string $xmlItem, array $attachments, string $sourceName, int $index): BMS_ImportItem
     {
         $postId = trim($this->childValue($xmlItem, 'wp:post_id'));
@@ -347,23 +373,33 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         }
 
         $slug = trim($this->childValue($xmlItem, 'wp:post_name'));
+        $wordPressStatus = strtolower(trim($this->childValue($xmlItem, 'wp:status')));
         $dateRaw = trim($this->childValue($xmlItem, 'wp:post_date'));
         if ($dateRaw === '' || str_starts_with($dateRaw, '0000-00-00')) {
             $dateRaw = trim($this->childValue($xmlItem, 'pubDate'));
         }
         // post_date is the clock of the WordPress site, whose timezone the
         // export does not name. post_date_gmt is the same moment in UTC; a
-        // draft that was never published has none.
-        $dates = bms_import_date_fields(bms_import_utc_instant(trim($this->childValue($xmlItem, 'wp:post_date_gmt')), bms_utc_timezone()), $dateRaw);
+        // draft that was never published has none. A post that was out
+        // without one gets its own date, read on this site's clock.
+        $instant = bms_import_utc_instant(trim($this->childValue($xmlItem, 'wp:post_date_gmt')), bms_utc_timezone());
+        if ($instant === '' && in_array($wordPressStatus, ['publish', 'published', 'private'], true)) {
+            $instant = bms_import_utc_instant(trim($this->childValue($xmlItem, 'wp:post_date')));
+        }
+        $dates = bms_import_date_fields($instant, $dateRaw);
 
         $contentHtml = trim($this->childHtml($xmlItem, 'content:encoded'));
         if ($contentHtml === '') {
             $contentHtml = trim($this->childHtml($xmlItem, 'description'));
         }
 
-        $body = $this->htmlToMarkdown($contentHtml);
+        ['markdown' => $body, 'missing' => $missing] = $this->htmlToMarkdown($contentHtml, $attachments, $postId);
         $featuredId = $this->featuredImageId($xmlItem);
-        $featuredImage = $featuredId !== '' ? (string)($attachments[$featuredId] ?? '') : '';
+        $featuredImage = $featuredId !== '' ? (string)($attachments[$featuredId]['url'] ?? '') : '';
+        $mediaMissing = $featuredId !== '' && $featuredImage === '' ? ['Could not import media: the file doesn\'t hold the featured image (WordPress attachment ' . $featuredId . ').'] : [];
+        foreach ($missing as $what) {
+            $mediaMissing[] = 'Could not import media: the file doesn\'t hold ' . $what . '.';
+        }
 
         $description = $this->htmlToPlainText(trim($this->childHtml($xmlItem, 'excerpt:encoded')));
         if ($description === '') {
@@ -371,7 +407,6 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         }
 
         $terms = $this->termsFromItem($xmlItem);
-        $wordPressStatus = strtolower(trim($this->childValue($xmlItem, 'wp:status')));
         $status = $this->normalizeWordPressStatus($wordPressStatus);
         // WordPress shows everyone only a published post. A private, draft,
         // pending, or scheduled post must not become public here, whatever
@@ -406,10 +441,26 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             'featured_media' => $featuredImage,
             'tags' => $terms,
             'meta' => ['published_at' => $dates['published_at'], 'password_protected' => $passwordProtected ? '1' : '', 'source_not_public' => $notPublic ? '1' : '', 'source_private' => $private ? '1' : '',
-                'media_missing' => $featuredId !== '' && $featuredImage === '' ? 'Could not import media: the file doesn\'t hold the featured image (WordPress attachment ' . $featuredId . ').' : ''],
+                'media_missing' => implode("\n", $mediaMissing)],
         ]);
         if ($featuredId !== '' && $featuredImage === '') {
             $item->warnings[] = 'Its featured image is not in this file: export All content in WordPress to bring it along.';
+        }
+        foreach ($missing as $what) {
+            $item->warnings[] = 'This file doesn\'t hold ' . $what . '.';
+        }
+        // WordPress writes a title in another script into the address
+        // percent-encoded, which makes a long address of "e6-9d-b1" here. A
+        // post an earlier import stored under that address keeps it, so the
+        // same file doesn't add it again.
+        if (preg_match('/%[0-9a-f]{2}/i', $slug) === 1) {
+            $earlier = bms_slug_text($slug);
+            if (strlen($earlier) > 190 || !bms_import_slug_is_taken($earlier, 'stream')) {
+                $item->slug = 'post-' . $item->date;
+                $item->slugGenerated = true;
+                $item->meta['slug_made'] = $item->slug;
+                $item->warnings[] = 'Its WordPress address is written in another script, percent-encoded, so it gets an address by its date: ' . $item->slug . ', with a number when that is taken.';
+            }
         }
 
         if ($notPublic) {
@@ -557,131 +608,338 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
     /** The id of a post's featured image, or ''. */
     private function featuredImageId(string $xmlItem): string
     {
-        $thumbnailId = '';
-        $matched = preg_match_all('#<wp:postmeta\b[^>]*>(.*?)</wp:postmeta>#is', $xmlItem, $matches);
-        if ($matched !== false && $matched > 0) {
-            foreach ($matches[1] as $meta) {
-                $key = trim($this->childValue((string)$meta, 'wp:meta_key'));
-                if ($key === '_thumbnail_id') {
-                    $thumbnailId = trim($this->childValue((string)$meta, 'wp:meta_value'));
-                    break;
-                }
-            }
-        }
-        return $thumbnailId;
+        return $this->postMeta($xmlItem, '_thumbnail_id');
     }
 
-    private function htmlToMarkdown(string $html): string
+    /** The value of the first post meta named $name, or ''. */
+    private function postMeta(string $xmlItem, string $name): string
     {
-        $html = trim($html);
-        if ($html === '') {
-            return '';
+        $matched = preg_match_all('#<wp:postmeta\b[^>]*>(.*?)</wp:postmeta>#is', $xmlItem, $matches);
+        foreach ($matched !== false && $matched > 0 ? $matches[1] : [] as $meta) {
+            if (trim($this->childValue((string)$meta, 'wp:meta_key')) === $name) {
+                return trim($this->childValue((string)$meta, 'wp:meta_value'));
+            }
         }
-
-        $html = preg_replace('#<(script|style)[^>]*>.*?</\1>#is', '', $html) ?? $html;
-        // Each step below writes Markdown from decoded text, as HTML text
-        // (markdownAsHtml()), so the steps after it read a "<" in it as text.
-        $html = preg_replace_callback('#<img\b([^>]*)>#i', function ($matches): string {
-            $src = $this->attributeValue((string)$matches[1], 'src');
-            if ($src === '') {
-                return '';
-            }
-            $alt = $this->attributeValue((string)$matches[1], 'alt');
-            return "\n\n" . $this->markdownAsHtml('![' . $this->markdownLinkText($alt !== '' ? $alt : 'Image') . '](' . $src . ')') . "\n\n";
-        }, $html) ?? $html;
-
-        $html = preg_replace_callback('#<a\b([^>]*)>(.*?)</a>#is', function ($matches): string {
-            $href = $this->attributeValue((string)$matches[1], 'href');
-            $label = $this->htmlToPlainText((string)$matches[2]);
-            if ($href === '' || $label === '') {
-                return $this->markdownAsHtml($label);
-            }
-            return $this->markdownAsHtml('[' . $this->markdownLinkText($label) . '](' . $href . ')');
-        }, $html) ?? $html;
-
-        // Headings from h6 to h1. The loop counts up and the level is worked
-        // out from it: PHP's JIT miscompiled loops that count down
-        // (docs/COMPATIBILITY.md).
-        for ($step = 0; $step < 6; $step++) {
-            $level = 6 - $step;
-            $html = preg_replace_callback('#<h' . $level . '\b[^>]*>(.*?)</h' . $level . '>#is', function ($matches) use ($level): string {
-                $text = $this->htmlToPlainText((string)$matches[1]);
-                return $text !== '' ? "\n\n" . $this->markdownAsHtml(str_repeat('#', $level) . ' ' . $text) . "\n\n" : '';
-            }, $html) ?? $html;
-        }
-
-        // Lists, tables, and definition lists keep their structure: each is
-        // written as Markdown here (BMS_HtmlMarkdown), held under a key, and
-        // put back once the rest of the post is text.
-        $structures = [];
-        $key = 'bmsstructure' . bin2hex(random_bytes(8));
-        $html = BMS_HtmlMarkdown::replaceStructures($html, static function (string $markdown) use (&$structures, $key): string {
-            if ($markdown === '') {
-                return "\n\n";
-            }
-            $held = $key . 'n' . count($structures) . 'x';
-            $structures[$held] = $markdown;
-            return "\n\n" . $held . "\n\n";
-        });
-
-        // A list item outside a list.
-        $html = preg_replace_callback('#<li\b[^>]*>(.*?)</li>#is', function ($matches): string {
-            $text = $this->htmlToPlainText((string)$matches[1]);
-            return $text !== '' ? "\n" . $this->markdownAsHtml('- ' . $text) : '';
-        }, $html) ?? $html;
-
-        // A line break, with the new line written after it, waits under a key
-        // that text cannot spell until the text is laid out, and is then
-        // written as two spaces at the end of its line (lineBreaks()).
-        $break = 'bmsbreak' . bin2hex(random_bytes(8));
-        $html = preg_replace('#<br\b(?:[^<>"\']|"[^"]*"|\'[^\']*\')*>[ \t]*(?:\r\n|\n|\r)?#i', $break . "\n", $html) ?? $html;
-        $html = preg_replace('#</(p|div|section|article|blockquote|ul|ol)>#i', "\n\n", $html) ?? $html;
-        $html = preg_replace('#<(p|div|section|article|blockquote|ul|ol)[^>]*>#i', "\n\n", $html) ?? $html;
-        $html = bms_html_strip_tags(bms_html_block_spaces($html));
-        $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $html = preg_replace('/[ \t]+/', ' ', $html) ?? $html;
-        $html = preg_replace('/\n[ \t]+/', "\n", $html) ?? $html;
-        $html = preg_replace('/\n{3,}/', "\n\n", $html) ?? $html;
-        $html = BMS_HtmlMarkdown::lineBreaks(trim($html), $break);
-        $html = preg_replace('/\n{3,}/', "\n\n", $html) ?? $html;
-
-        return strtr(trim($html), $structures);
+        return '';
     }
 
     /** $html as one line of text. A "<" that begins no tag stays, with the text after it (bms_html_strip_tags()). */
     private function htmlToPlainText(string $html): string
     {
-        $html = preg_replace('#<(script|style)[^>]*>.*?</\1>#is', '', $html) ?? $html;
+        $html = $this->withoutScripts($html);
+        // A comment left open is text. Marked so, its end isn't looked for
+        // from each.
+        $last = strrpos($html, '-->');
+        $from = $last === false ? 0 : $last + 3;
+        $rest = substr($html, $from);
+        $html = substr($html, 0, $from) . (preg_replace('/<!--(?![^<>]*+>)/', '&lt;!--', $rest) ?? $rest);
         $text = bms_html_strip_tags(bms_html_block_spaces($html));
         $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = preg_replace('/\s+/', ' ', $text) ?? $text;
         return trim($text);
     }
 
-    private function attributeValue(string $attributes, string $name): string
+    /** $html without its scripts and styles, read in one pass. */
+    private function withoutScripts(string $html): string
     {
-        if (preg_match('/\b' . preg_quote($name, '/') . '\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', $attributes, $match) !== 1) {
-            return '';
+        if (preg_match_all('#<(script|style)\b[^<>]*+>#i', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
+            return $html;
         }
-        return html_entity_decode((string)($match[2] ?? $match[3] ?? $match[4] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $result = '';
+        $at = 0;
+        $open = [];
+        foreach ($tags as $tag) {
+            [$written, $start] = $tag[0];
+            $name = strtolower($tag[1][0]);
+            if ($start < $at || isset($open[$name])) {
+                continue;
+            }
+            $close = stripos($html, '</' . $name . '>', $start + strlen($written));
+            if ($close === false) {
+                $open[$name] = true;
+                continue;
+            }
+            $result .= substr($html, $at, $start - $at);
+            $at = $close + strlen($name) + 3;
+        }
+        return $result . substr($html, $at);
     }
 
     /**
-     * Markdown written from decoded text, as HTML text: "&", "<", and ">"
-     * become entities, which htmlToMarkdown() decodes last. So "I <3 this"
-     * in a heading, a link's text, or an image's alt text stays text through
-     * the steps that remove tags, and "Vec<T>" is not read as a tag.
+     * A post's HTML as Markdown (BMS_HtmlMarkdown::wordPress()), with its
+     * captions, galleries, and players, and what the file doesn't hold of
+     * them.
+     *
+     * @param array<int|string,array{url:string,parent:string,order:int,alt?:string,caption?:string}> $attachments
+     * @return array{markdown:string,missing:list<string>}
      */
-    private function markdownAsHtml(string $markdown): string
+    private function htmlToMarkdown(string $html, array $attachments, string $postId): array
     {
-        return strtr($markdown, ['&' => '&amp;', '<' => '&lt;', '>' => '&gt;']);
+        $html = trim($html);
+        if ($html === '') {
+            return ['markdown' => '', 'missing' => []];
+        }
+        // A post written in blocks holds its paragraphs as HTML. WordPress
+        // makes a new line in any other a line break, and so does this.
+        $newLines = !str_contains($html, '<!-- wp:');
+        $missing = [];
+        $converted = BMS_HtmlMarkdown::wordPress($this->shortcodes($html, $attachments, $postId, $missing), $newLines);
+        if ($converted['lost'] > 0) {
+            $missing[] = ($converted['lost'] === 1 ? 'an address the public page can show for a picture or player' : 'an address the public page can show for ' . $converted['lost'] . ' pictures or players');
+        }
+        return ['markdown' => trim($converted['markdown']), 'missing' => $missing];
     }
 
-    private function markdownLinkText(string $text): string
+    /**
+     * $html with each [caption], [gallery], [video], [audio], [playlist], and
+     * [embed] shortcode written as the HTML WordPress shows for it. Other
+     * shortcodes, and those in a code block or code span, stay as written.
+     *
+     * @param array<int|string,array{url:string,parent:string,order:int,alt?:string,caption?:string}> $attachments
+     * @param list<string> $missing what the shortcodes show and the file doesn't hold, added to
+     */
+    private function shortcodes(string $html, array $attachments, string $postId, array &$missing): string
     {
-        $text = str_replace(["\r", "\n"], ' ', trim($text));
-        $text = str_replace(['[', ']'], ['\\[', '\\]'], $text);
-        return $text !== '' ? $text : 'Link';
+        if (!str_contains($html, '[') || preg_match_all('#\[(/?)(wp_caption|caption|gallery|video|audio|playlist|embed)(?=[\s\]]|/\])([^\[\]]*)\]#', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
+            return $html;
+        }
+
+        // Where the code is, whose shortcodes are only text.
+        $code = [];
+        $depth = 0;
+        preg_match_all('#<(/?)(?:pre|code)(?=[\s/>])[^<>]*>#i', $html, $marks, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        foreach ($marks as $mark) {
+            if ($mark[1][0] !== '/') {
+                if ($depth++ === 0) {
+                    $code[] = [$mark[0][1], strlen($html)];
+                }
+            } elseif ($depth > 0 && --$depth === 0) {
+                $code[count($code) - 1][1] = $mark[0][1];
+            }
+        }
+        // A shortcode inside a tag, as in an alt text, stays there.
+        preg_match_all('#<[A-Za-z](?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#', $html, $elements, PREG_OFFSET_CAPTURE);
+        $inside = 0;
+
+        // Where each closing tag is, by name.
+        $closers = [];
+        foreach ($tags as $index => $tag) {
+            if ($tag[1][0] === '/') {
+                $closers[strtolower($tag[2][0])][] = $index;
+            }
+        }
+
+        // $copied is how far $result has the HTML; no tag before $at is read.
+        $result = '';
+        $copied = 0;
+        $at = 0;
+        $block = 0;
+        $next = [];
+        foreach ($tags as $index => $tag) {
+            [$written, $start] = $tag[0];
+            while (isset($code[$block]) && $code[$block][1] <= $start) {
+                $block++;
+            }
+            $end = $start + strlen($written);
+            while (isset($elements[0][$inside]) && $elements[0][$inside][1] + strlen($elements[0][$inside][0]) <= $start) {
+                $inside++;
+            }
+            $inTag = isset($elements[0][$inside]) && $elements[0][$inside][1] < $start;
+            if ($start < $at || $tag[1][0] === '/' || $inTag || (isset($code[$block]) && $code[$block][0] <= $start)) {
+                continue;
+            }
+            $name = $tag[2][0];
+            $attributes = $this->shortcodeAttributes($tag[3][0]);
+
+            // The closing tag that ends this one, if one does.
+            $next[$name] ??= 0;
+            while (isset($closers[$name][$next[$name]]) && $closers[$name][$next[$name]] < $index) {
+                $next[$name]++;
+            }
+            $closer = isset($closers[$name][$next[$name]]) && !str_ends_with(rtrim($tag[3][0]), '/') ? $tags[$closers[$name][$next[$name]]] : null;
+            $inner = $closer !== null ? substr($html, $end, $closer[0][1] - $end) : '';
+            // Another of its kind that opens first takes the closing tag.
+            if ($closer !== null && preg_match('#\[' . $name . '(?=[\s\]])#', $inner) === 1) {
+                $closer = null;
+                $inner = '';
+            }
+            $closedAt = $closer !== null ? $closer[0][1] + strlen($closer[0][0]) : $end;
+            // [[gallery]] and [[caption]…[/caption]] are how WordPress writes
+            // a shortcode's own words.
+            if ($start > 0 && $html[$start - 1] === '[' && ($html[$closedAt] ?? '') === ']') {
+                $at = $closedAt;
+                $result .= substr($html, $copied, $closedAt - $copied);
+                $copied = $closedAt;
+                continue;
+            }
+
+            $replacement = null;
+            if ($name === 'caption' || $name === 'wp_caption') {
+                if ($closer !== null) {
+                    $replacement = $this->captionHtml($inner, (string)($attributes['caption'] ?? ''));
+                }
+            } elseif ($name === 'gallery') {
+                $replacement = $this->galleryHtml($attributes, $attachments, $postId, $missing);
+                $closedAt = $end;
+            } elseif ($name === 'playlist') {
+                $replacement = $this->playlistHtml($attributes, $attachments, $postId, $missing);
+                $closedAt = $end;
+            } elseif ($name === 'embed') {
+                $address = trim($inner);
+                if ($closer !== null && preg_match('#^https?://[^\s<>"]+$#i', $address) === 1) {
+                    $replacement = $this->playerHtml('iframe', $address);
+                }
+            } else {
+                $replacement = $this->mediaHtml($name, $attributes, trim($tag[3][0]), $inner, $attachments, $postId, $missing);
+            }
+            if ($replacement === null) {
+                continue;
+            }
+            $result .= substr($html, $copied, $start - $copied) . $replacement;
+            $at = $copied = $closedAt;
+        }
+        return $result . substr($html, $copied);
+    }
+
+    /** @return array<string,string> a shortcode's attributes, by name */
+    private function shortcodeAttributes(string $written): array
+    {
+        preg_match_all('#([\w-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\']+))#', $written, $matches, PREG_SET_ORDER);
+        $attributes = [];
+        foreach ($matches as $match) {
+            $attributes[strtolower($match[1])] = html_entity_decode(($match[2] ?? '') . ($match[3] ?? '') . ($match[4] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+        return $attributes;
+    }
+
+    /** A [caption]: its picture, and its words as the picture's caption. */
+    private function captionHtml(string $inner, string $words): string
+    {
+        $picture = '';
+        if (preg_match('#^\s*((?:<a\b(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>\s*)?<img\b(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>(?:\s*</a\s*>)?)(.*)\z#is', $inner, $match) === 1) {
+            $picture = $match[1];
+            $inner = $match[2];
+        }
+        $words = trim($inner) !== '' ? trim($inner) : ($picture !== '' ? trim($words) : '');
+        return '<figure>' . $picture . ($words !== '' ? '<figcaption>' . $words . '</figcaption>' : '') . '</figure>';
+    }
+
+    /**
+     * A [gallery]: the pictures it names, or without ids those attached to
+     * its post, from the file's own attachments.
+     *
+     * @param array<string,string> $attributes
+     * @param array<int|string,array{url:string,parent:string,order:int,alt?:string,caption?:string}> $attachments
+     * @param list<string> $missing
+     */
+    private function galleryHtml(array $attributes, array $attachments, string $postId, array &$missing): string
+    {
+        $listed = $attributes['ids'] ?? $attributes['include'] ?? '';
+        $ids = $listed !== '' ? $this->idList($listed) : $this->attachedIds($attachments, (string)($attributes['id'] ?? $postId), 'jpe?g|png|gif|webp|avif');
+        $ids = array_diff($ids, $this->idList($attributes['exclude'] ?? ''));
+        if ($ids === [] && $listed === '') {
+            $missing[] = 'the pictures of a [gallery]: none in it is attached to this post';
+        }
+        $html = '';
+        foreach ($ids as $id) {
+            $attachment = $attachments[$id] ?? null;
+            if ($attachment === null) {
+                $missing[] = 'a picture of a gallery (WordPress attachment ' . $id . ')';
+                continue;
+            }
+            $caption = (string)($attachment['caption'] ?? '');
+            $html .= '<figure><img src="' . htmlspecialchars($attachment['url'], ENT_QUOTES, 'UTF-8') . '" alt="' . htmlspecialchars((string)($attachment['alt'] ?? ''), ENT_QUOTES, 'UTF-8') . '">'
+                . ($caption !== '' ? '<figcaption>' . $caption . '</figcaption>' : '') . '</figure>';
+        }
+        return '<div>' . $html . '</div>';
+    }
+
+    /**
+     * A [video] or [audio]: its address, or that of the first file of its
+     * kind attached to the post.
+     *
+     * @param array<string,string> $attributes
+     * @param array<int|string,array{url:string,parent:string,order:int,alt?:string,caption?:string}> $attachments
+     * @param list<string> $missing
+     */
+    private function mediaHtml(string $name, array $attributes, string $written, string $inner, array $attachments, string $postId, array &$missing): string
+    {
+        foreach ($name === 'video' ? ['src', 'mp4', 'm4v', 'webm', 'ogv', 'flv'] : ['src', 'mp3', 'm4a', 'ogg', 'wav'] as $key) {
+            if (trim($attributes[$key] ?? '') !== '') {
+                return $this->playerHtml($name, trim($attributes[$key]));
+            }
+        }
+        // The oldest form names the address alone: [video https://…].
+        if (preg_match('#^(https?://\S+)#i', $written, $match) === 1) {
+            return $this->playerHtml($name, $match[1]);
+        }
+        if (preg_match('#<source\b[^<>]*?\bsrc\s*=\s*["\']([^"\']+)#i', $inner, $match) === 1) {
+            return $this->playerHtml($name, html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+        $attached = $this->attachedIds($attachments, $postId, $name === 'video' ? 'mp4|m4v|webm|ogv|mov|flv' : 'mp3|m4a|ogg|wav');
+        if ($attached !== []) {
+            return $this->playerHtml($name, $attachments[$attached[0]]['url']);
+        }
+        $missing[] = $name === 'video' ? 'the video of a [video]' : 'the sound file of an [audio]';
+        return '';
+    }
+
+    /**
+     * A [playlist]: a player for each file it names, or without ids for each
+     * of its kind attached to the post.
+     *
+     * @param array<string,string> $attributes
+     * @param array<int|string,array{url:string,parent:string,order:int,alt?:string,caption?:string}> $attachments
+     * @param list<string> $missing
+     */
+    private function playlistHtml(array $attributes, array $attachments, string $postId, array &$missing): string
+    {
+        $kind = strtolower($attributes['type'] ?? '') === 'video' ? 'video' : 'audio';
+        $listed = $attributes['ids'] ?? $attributes['include'] ?? '';
+        $ids = $listed !== '' ? $this->idList($listed) : $this->attachedIds($attachments, $postId, $kind === 'video' ? 'mp4|m4v|webm|ogv|mov|flv' : 'mp3|m4a|ogg|wav');
+        if ($ids === []) {
+            $missing[] = 'the files of a [playlist]';
+        }
+        $html = '';
+        foreach ($ids as $id) {
+            if (!isset($attachments[$id])) {
+                $missing[] = 'a file of a playlist (WordPress attachment ' . $id . ')';
+                continue;
+            }
+            $html .= $this->playerHtml($kind, $attachments[$id]['url']);
+        }
+        return $html;
+    }
+
+    private function playerHtml(string $element, string $address): string
+    {
+        return '<div><' . $element . ' src="' . htmlspecialchars($address, ENT_QUOTES, 'UTF-8') . '"></' . $element . '></div>';
+    }
+
+    /** @return list<string> the ids of a list such as "15, 16" */
+    private function idList(string $list): array
+    {
+        preg_match_all('/\d+/', $list, $matches);
+        return $matches[0];
+    }
+
+    /**
+     * The ids of the files attached to post $postId whose address ends in one
+     * of $extensions, in their gallery's order.
+     *
+     * @param array<int|string,array{url:string,parent:string,order:int,alt?:string,caption?:string}> $attachments
+     * @return list<string>
+     */
+    private function attachedIds(array $attachments, string $postId, string $extensions): array
+    {
+        $found = [];
+        foreach ($postId !== '' && $postId !== '0' ? $attachments : [] as $id => $attachment) {
+            if ($attachment['parent'] === $postId && preg_match('#\.(?:' . $extensions . ')(?:[?\#]|$)#i', $attachment['url']) === 1) {
+                $found[] = [$attachment['order'], (int)$id];
+            }
+        }
+        sort($found);
+        return array_map(static fn(array $file): string => (string)$file[1], $found);
     }
 }
 

@@ -188,6 +188,16 @@
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
  * random bms_t* tables are created and removed.
+ *
+ * WordPress, X, and Bluesky (Work 86C). A WordPress post's links, pictures,
+ * quotes, code, captions, galleries and players come in through one converter,
+ * and a JSON body keeps its bold, italics and code. A published post without a
+ * GMT date keeps its own date, one with a percent-encoded address gets one by
+ * its date, and importing a file again adds no draft. An X archive's videos
+ * and photos are read from the archive as each post is written, its own
+ * threads come in, and one in a folder is found. Bluesky's own threads come in,
+ * 100,000 likes fit in 128 MB, a file cut short says so, and a post is known
+ * again after a change of time zone. Long HTML is read in one pass.
  */
 declare(strict_types=1);
 
@@ -1306,7 +1316,7 @@ bts_section('Linked images (Work 65A)', static function () use ($source): void {
     // Import media into Media: both images are copied, and the link keeps
     // its address and title.
     $stored = (string)($bodies['linked-import'] ?? '');
-    $copied = preg_match('#^!\[Lead\]\(/media/[^)\s]+\.png\)\n\nBefore \[!\[Linked harbor\]\((/media/[^)\s]+\.png)\)\]\(https://example\.com/gallery "Gallery"\) after\.\n\n!\[Plain harbor\]\((/media/[^)\s]+\.png)\)\n\n\[!\[Imported media\]\((/media/[^)\s]+\.png)\)\]\(https://example\.com/empty\)$#', $stored, $media) === 1;
+    $copied = preg_match('#^!\[Lead\]\(/media/[^)\s]+\.png\)\n\nBefore \[!\[Linked harbor\]\((/media/[^)\s]+\.png) "Dusk"\)\]\(https://example\.com/gallery "Gallery"\) after\.\n\n!\[Plain harbor\]\((/media/[^)\s]+\.png)\)\n\n\[!\[Imported media\]\((/media/[^)\s]+\.png)\)\]\(https://example\.com/empty\)$#', $stored, $media) === 1;
     bts_check($copied, 'Import media into Media copies an image inside a link into Media, as it copies an image, and the link keeps its address and title: ' . bts_show($stored));
     $library = (array)bts_run($site, <<<'PHP'
         bts_out($pdo->query('SELECT public_path, alt_text FROM `' . $prefix . 'media` ORDER BY id ASC')->fetchAll(PDO::FETCH_ASSOC));
@@ -1390,7 +1400,7 @@ bts_section('Addresses with parentheses (Work 65A)', static function () use ($so
     // Import media into Media copies each image whole, and each link keeps
     // its whole address; the gallery image that failed keeps its address.
     $stored = (string)($bodies['parentheses-import'] ?? '');
-    bts_check(preg_match('#^!\[Chart \(2024\)\]\(/media/[^)\s]+\.png\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(https://example\.com/maps_\(world\)\) and \[notes\]\(https://example\.com/notes_\(draft\)\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address holds parentheses, and each link keeps its whole address: ' . bts_show($stored));
+    bts_check(preg_match('#^!\[Chart \(2024\)\]\(/media/[^)\s]+\.png "Chart"\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(https://example\.com/maps_\(world\)\) and \[notes\]\(https://example\.com/notes_\(draft\)\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address holds parentheses, and each link keeps its whole address: ' . bts_show($stored));
     bts_check(($galleries['parentheses-import'] ?? null) === $gallery, 'A gallery image that could not be copied keeps its whole address: ' . bts_show($galleries['parentheses-import'] ?? null));
 
     // Remove remote media references removes each image whole.
@@ -1425,7 +1435,7 @@ bts_section('Addresses in angle brackets (Work 65A)', static function () use ($s
     // Import media into Media copies each image, and each link keeps its
     // address as written.
     $stored = (string)($bodies['angle-import'] ?? '');
-    bts_check(preg_match('#^!\[Chart\]\(/media/[^)\s]+\.png\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(<https://example\.com/maps \(world\)>\) and \[notes\]\(<https://example\.com/notes \(draft\)>\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address is in angle brackets, and each link keeps its address as written: ' . bts_show($stored));
+    bts_check(preg_match('#^!\[Chart\]\(/media/[^)\s]+\.png "Chart"\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(<https://example\.com/maps \(world\)>\) and \[notes\]\(<https://example\.com/notes \(draft\)>\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address is in angle brackets, and each link keeps its address as written: ' . bts_show($stored));
 
     // Remove remote media references removes each image.
     $stored = (string)($bodies['angle-skip'] ?? '');
@@ -1531,7 +1541,7 @@ bts_section('Addresses with spaces without angle brackets (Work 65D)', static fu
     // Import media into Media copies each image, fetched from its address
     // written with %20, as a download takes it.
     $stored = (string)($bodies['spaces-import'] ?? '');
-    bts_check(preg_match('#^!\[Old harbor\]\(/media/[^)\s]+\.png\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(https://example\.com/maps\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address has spaces without angle brackets: ' . bts_show($stored));
+    bts_check(preg_match('#^!\[Old harbor\]\(/media/[^)\s]+\.png "Old"\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(https://example\.com/maps\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address has spaces without angle brackets: ' . bts_show($stored));
 
     // Remove remote media references removes each image.
     $stored = (string)($bodies['spaces-skip'] ?? '');
@@ -1878,6 +1888,315 @@ bts_section('Dates and place numbers (Work 86D)', static function () use ($sourc
     bts_check($ids['near'] === 12 && $ids['far'] > 0 && $ids['far'] < 1000 && $ids['far'] !== 12 && $next > 12 && $next < 1000, 'A place number of 19 digits becomes one of this site\'s, another stays, and the next place added gets a new one (' . bts_show($ids + ['next' => $next]) . ')');
     $old = importers_text(importers_preview($site, $owner, 'old.zip', 'application/zip', importers_export_zip(['content/published/a.md' => $place('a', '')], '0.8.3', false)));
     bts_check(str_contains($old, 'It holds no tags of posts that were imported into that site. To bring them along, upgrade that site first, then export it again.'), 'The preview of an export made by an earlier version says that it holds no tags of imported posts');
+    bts_site_stop($site);
+});
+
+/** A WordPress export of one item for each [id, type, title, html, name, status, extra elements]. */
+function importers_wordpress_items(array $items): string
+{
+    $cd = static fn(string $value): string => '<![CDATA[' . $value . ']]>';
+    $xml = '';
+    foreach ($items as [$id, $type, $title, $html, $name, $status, $more]) {
+        $gmt = $status === 'publish' ? '2023-05-07 01:30:00' : '0000-00-00 00:00:00';
+        $xml .= "<item><title>{$cd($title)}</title><content:encoded>{$cd($html)}</content:encoded><wp:post_id>{$id}</wp:post_id><wp:post_date>{$cd('2023-05-06 21:30:00')}</wp:post_date><wp:post_date_gmt>{$cd($gmt)}</wp:post_date_gmt>"
+            . "<wp:post_name>{$cd($name)}</wp:post_name><wp:status>{$cd($status)}</wp:status><wp:post_type>{$cd($type)}</wp:post_type>{$more}</item>\n";
+    }
+    return '<rss version="2.0" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wp="http://wordpress.org/export/1.2/"><channel><wp:wxr_version>1.2</wp:wxr_version>' . $xml . '</channel></rss>';
+}
+
+// The sites here use names every PHP lists: an alias such as America/Indianapolis
+// is missing from some systems' time zone data, and the site is then on UTC.
+bts_section('WordPress text, pictures and players through one converter (Work 86C)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/New_York']);
+    importers_download_double(bts_site($site)['root']);
+    $owner = bts_login($site);
+    $u = 'https://images.example';
+    $attached = static fn(int $id, string $file, string $parent, int $order): array => [$id, 'attachment', $file, '', $file, 'inherit', "<wp:post_parent>{$parent}</wp:post_parent><wp:menu_order>{$order}</wp:menu_order><wp:attachment_url>{$GLOBALS['importers_u']}/{$file}</wp:attachment_url>"];
+    $GLOBALS['importers_u'] = $u;
+    $block = "<!-- wp:paragraph --><p>We <strong>walked</strong> to the <em>harbor</em>, <code>x_y</code>.</p><!-- /wp:paragraph -->\n"
+        . "<figure><a href=\"$u/full.jpg\"><img src=\"$u/linked.jpg\" alt=\"Linked boats\"/></a><figcaption>Old harbor</figcaption></figure>\n"
+        . "<figure><img src='$u/single.jpg' alt='Single' title='Evening'/></figure>\n<p><a href='https://example.com/q'>quoted</a> and <img src=$u/bare.jpg alt=Bare></p>\n"
+        . "<blockquote><p>Ships are safe.</p></blockquote>\n<pre class=\"wp-block-code\"><code># deploy\ndef f(a):\n    return a\n\n\n    done</code></pre>\n"
+        . "<figure><video controls src=\"$u/clip.mp4\"></video></figure>\n<figure><audio controls src=\"$u/talk.mp3\"></audio></figure>\n<p><iframe src=\"//player.example/v/1\"></iframe></p>\n<p>A note <a href=\"https://example.com/n\">[1]</a>.</p>\n"
+        . "<a href=\"https://example.com/card\"><div>A linked card</div></a>";
+    $classic = "First line.\nSecond line.<br />\nThird line.\n\n[caption id=\"attachment_14\" width=\"300\"]<img src=\"$u/caption.jpg\" alt=\"In a caption\" /> The boat in 1999[/caption]\n\n[gallery ids=\"15,16,99\"]\n\n[video]\n\n[audio mp3=\"$u/song.mp3\"][/audio]\n\n[contact-form id=\"1\"]\n\n<code>[gallery]</code>\n\n<iframe src=\"https://player.example/open\">\n\nLast line.";
+    $gallery = "[gallery]";
+    $xml = importers_wordpress_items([
+        $attached(15, 'g1.jpg', '2', 2), $attached(16, 'g2.jpg', '2', 1), $attached(17, 'mine.mp4', '2', 0), $attached(21, 'a1.jpg', '3', 2), $attached(22, 'a2.jpg', '3', 1),
+        [1, 'post', 'Blocks', $block, 'blocks', 'publish', ''],
+        [2, 'post', 'Classic', $classic, 'classic', 'publish', ''],
+        [3, 'post', 'Gallery only', $gallery, 'gallery-only', 'publish', ''],
+        [4, 'post', 'Gone', '[gallery ids="404"]', 'gone', 'publish', ''],
+    ]);
+    $preview = importers_preview($site, $owner, 'wp.xml', 'text/xml', $xml);
+    bts_check(str_contains(importers_text($preview), 'Its featured image') === false && str_contains(importers_text($preview), '2 photo(s), video(s) or sound file(s) that posts show are not in this file'), 'The preview counts what the file doesn\'t hold');
+    $done = importers_confirm($site, $owner, $preview, ['target_status' => 'published', 'media_policy' => 'remote']);
+    $said = importers_text(bts_request($site, (string)preg_replace('#^https?://[^/]+#', '', $done['location']), $owner));
+    bts_check(str_contains($said, '2 photo(s) or other media file(s) could not be imported') && str_contains($said, '1 item(s) hold no text'), 'The result counts them, and names the post left with nothing: ' . bts_show($said));
+    $bodies = importers_bodies($site, ['blocks', 'classic', 'gallery-only']);
+    $b = (string)($bodies['blocks'] ?? '');
+    bts_check_same($b, implode("\n\n", [
+        'We **walked** to the *harbor*, `x_y`.',
+        "[![Linked boats]($u/linked.jpg)]($u/full.jpg)", 'Old harbor',
+        "![Single]($u/single.jpg \"Evening\")",
+        "[quoted](https://example.com/q) and ![Bare]($u/bare.jpg)",
+        '> Ships are safe.',
+        "```\n# deploy\ndef f(a):\n    return a\n\n\n    done\n```",
+        "[$u/clip.mp4]($u/clip.mp4)", "[$u/talk.mp3]($u/talk.mp3)", '[https://player.example/v/1](https://player.example/v/1)',
+        'A note [(1)](https://example.com/n).',
+        '[A linked card](https://example.com/card)',
+    ]), 'A block post keeps its pictures, links, quotes, code and players');
+    $html = bts_request($site, '/stream/blocks/', $owner)['body'];
+    bts_check(str_contains($html, '<strong>walked</strong>') && str_contains($html, '<em>harbor</em>') && str_contains($html, '<code>x_y</code>') && str_contains($html, "# deploy\ndef f(a):\n    return a") && preg_match('#<a href="[^"]*full\.jpg"><img[^>]*alt="Linked boats"#', $html) === 1, 'The public page shows them so');
+    bts_check_same((string)($bodies['classic'] ?? ''), implode("\n\n", [
+        "First line.  \nSecond line.  \nThird line.",
+        "![In a caption]($u/caption.jpg)", 'The boat in 1999',
+        "![Image]($u/g1.jpg)", "![Image]($u/g2.jpg)",
+        "[$u/mine.mp4]($u/mine.mp4)",
+        "[$u/song.mp3]($u/song.mp3)",
+        '[contact-form id="1"]', '`[gallery]`',
+        '[https://player.example/open](https://player.example/open)', 'Last line.',
+    ]), 'A classic post keeps its lines, captions, galleries and players, and other shortcodes');
+    bts_check_same((string)($bodies['gallery-only'] ?? ''), "![Image]($u/a2.jpg)\n\n![Image]($u/a1.jpg)", 'A bare gallery shows the post\'s own pictures, in their order');
+
+    // What a code block would hide, words in brackets, and pictures a page loads late.
+    $odd = "<!-- wp:verse --><pre class=\"wp-block-verse\">Roses <a href=\"https://example.com/poem\">here</a>\nViolets</pre><!-- /wp:verse -->\n<pre><img src=\"$u/inpre.jpg\" alt=\"In pre\"></pre>\n<pre><code>see <a href=\"https://example.com/d\">docs</a></code></pre>\n<ul><li><pre><a href=\"https://example.com/l\">listed</a></pre></li></ul>\n<p>[Video] A clip, [audio/visual] kit, [[gallery]].</p>\n<p><img src=\"data:image/gif;base64,R0\" data-src=\"$u/lazy.jpg\" alt=\"Lazy [gallery]\"></p>\n<p><em>" . str_repeat('long ', 120000) . "</em></p>";
+    importers_import($site, $owner, 'odd.xml', 'text/xml', importers_wordpress_items([[40, 'post', 'Odd', $odd, 'odd', 'publish', '']]));
+    $stored = (string)(importers_bodies($site, ['odd'])['odd'] ?? '');
+    bts_check_same(substr($stored, 0, (int)strpos($stored, '*long')), implode("\n\n", [
+        "Roses [here](https://example.com/poem)  \nViolets", "![In pre]($u/inpre.jpg)", "```\nsee docs\n```", '[https://example.com/d](https://example.com/d)', '- [listed](https://example.com/l)',
+        '[Video] A clip, [audio/visual] kit, [[gallery]].', "![Lazy (gallery)]($u/lazy.jpg)",
+    ]) . "\n\n", 'Verse, preformatted text, words in brackets and late pictures keep what they hold');
+    bts_check(strlen($stored) > 600000 && str_ends_with(rtrim($stored), 'long*'), 'A very long run of italics keeps its text (' . strlen($stored) . ' bytes)');
+
+    // Copied into Media: a picture that is a link is copied and counted, and keeps its title.
+    importers_import($site, $owner, 'copy.xml', 'text/xml', importers_wordpress_items([[30, 'post', 'Copy', "<p><a href=\"$u/full.jpg\"><img src=\"$u/one.jpg\" alt=\"One\" title=\"Dusk\"></a></p>\n<pre><code>a\n\n\n\nb</code></pre>", 'copy', 'publish', '']]), ['media_policy' => 'import']);
+    $copy = (string)(importers_bodies($site, ['copy'])['copy'] ?? '');
+    bts_check(preg_match('#^\[!\[One\]\(/media/[^)\s]+\.png "Dusk"\)\]\(https://images\.example/full\.jpg\)\n\n```\na\n\n\n\nb\n```$#', $copy) === 1, 'Import media into Media copies a linked picture with its title, and leaves a code block\'s blank lines: ' . bts_show($copy));
+
+    // A JSON body keeps bold, italics and code, with or without blocks.
+    importers_import($site, $owner, 'marks.json', 'application/json', (string)json_encode([['title' => 'Blocks', 'slug' => 'json-blocks', 'body' => '<p><b>One</b> <i>two</i> <code>a_b_c</code></p>'], ['title' => 'Inline', 'slug' => 'json-inline', 'body' => 'un<b>believ</b>able, <b><i>both</i></b>, <i><b>both</b></i>, <code>Vec&lt;T&gt;</code><br>next <strong>2*3</strong>']]));
+    bts_check_same(importers_bodies($site, ['json-blocks', 'json-inline']), ['json-blocks' => '**One** *two* `a_b_c`', 'json-inline' => "un**believ**able, **_both_**, ***both***, `Vec<T>`  \nnext 2*3"], 'A JSON body keeps bold, italics and code');
+    bts_site_stop($site);
+});
+
+bts_section('WordPress dates and addresses (Work 86C)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/New_York']);
+    $owner = bts_login($site);
+    $japanese = '東京の港を歩いた日のことを書いておきたいと思います';
+    $long = strtolower(substr(rawurlencode($japanese), 0, 198));
+    $rich = "<p>We <b>walked</b>.</p>\n<pre><code># x</code></pre>\n<p>[gallery ids=\"9\"]</p>";
+    $xml = str_replace('<wp:post_date_gmt><![CDATA[2023-05-07 01:30:00]]></wp:post_date_gmt><wp:post_name><![CDATA[no-gmt]]>', '<wp:post_date_gmt><![CDATA[0000-00-00 00:00:00]]></wp:post_date_gmt><wp:post_name><![CDATA[no-gmt]]>', importers_wordpress_items([
+        [1, 'post', 'No GMT', '<p>Words.</p>', 'no-gmt', 'publish', ''],
+        [2, 'post', $japanese, '<p>港</p>', $long, 'publish', ''],
+        [3, 'post', 'A draft of mine', $rich, '', 'draft', ''],
+    ]));
+    $preview = importers_preview($site, $owner, 'dates.xml', 'text/xml', $xml);
+    bts_check(str_contains(importers_text($preview), '1 post(s) have an address written in another script, percent-encoded. Each gets an address by its date instead.'), 'The preview says that an address becomes one by date');
+    importers_confirm($site, $owner, $preview, ['target_status' => 'original']);
+    $rows = importers_rows($site, 'published_at');
+    bts_check_same($rows['no-gmt'] ?? null, '2023-05-07 01:30:00', 'A published post without a GMT date gets its own, read on this site\'s clock');
+    bts_check(isset($rows['post-2023-05-06']), 'The long percent-encoded address becomes one by the date (' . implode(', ', array_keys($rows)) . ')');
+
+    // The same file once more, after the draft's text was stored another way, as by an earlier version.
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET content_body = 'We walked.' WHERE slug = 'a-draft-of-mine'");
+    importers_import($site, $owner, 'dates.xml', 'text/xml', $xml, ['target_status' => 'original', 'duplicate_policy' => 'skip']);
+    bts_check_same(array_keys(importers_rows($site)), array_keys($rows), 'Importing it again adds nothing, a draft without an address of its own included');
+    // As an earlier version stored a draft without a title: under an address made of text it read another way.
+    $untitled = importers_wordpress_items([[5, 'post', '', '<p>Harbor notes.</p>', '', 'draft', '']]);
+    importers_import($site, $owner, 'untitled.xml', 'text/xml', $untitled, ['target_status' => 'original', 'duplicate_policy' => 'skip']);
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET slug = 'caption-id-x-harbor', content_body = '[caption id=x]Harbor notes[/caption]' WHERE slug = 'harbor-notes'");
+    importers_import($site, $owner, 'untitled.xml', 'text/xml', $untitled, ['target_status' => 'original', 'duplicate_policy' => 'skip']);
+    bts_check_same(count(importers_rows($site)), count($rows) + 1, 'A draft an earlier version stored under another address isn\'t added again');
+    // Another draft made the same second: the same place in its file and no title, or the same title.
+    foreach ([['other.xml', 5, '', 'Buy milk and bread.'], ['same-title.xml', 6, 'A draft of mine', 'Call the plumber tomorrow.']] as [$file, $id, $title, $words]) {
+        importers_import($site, $owner, $file, 'text/xml', importers_wordpress_items([[$id, 'post', $title, '<p>' . $words . '</p>', '', 'draft', '']]), ['target_status' => 'original', 'duplicate_policy' => 'skip']);
+    }
+    bts_check_same(count(importers_rows($site)), count($rows) + 3, 'Another draft made the same second, with other words, comes in');
+    // A gallery an earlier version kept as its shortcode, without a word, now reads as captions.
+    $captioned = importers_wordpress_items([[61, 'attachment', 'h.jpg', '', 'h', 'inherit', '<wp:post_parent>7</wp:post_parent><excerpt:encoded><![CDATA[Boats at dawn]]></excerpt:encoded><wp:attachment_url>https://images.example/h.jpg</wp:attachment_url>'], [7, 'post', '', '[gallery ids="61"]', '', 'draft', '']]);
+    importers_import($site, $owner, 'captioned.xml', 'text/xml', $captioned, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote']);
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET slug = 'gallery-ids-61', content_body = '[gallery ids=\"61\"]' WHERE content_body LIKE '%Boats at dawn%'");
+    importers_import($site, $owner, 'captioned.xml', 'text/xml', $captioned, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote']);
+    bts_check_same(count(importers_rows($site)), count($rows) + 4, 'A gallery an earlier version kept as a shortcode isn\'t added again');
+    bts_site_stop($site);
+});
+
+/** A Twitter/X archive ZIP: its tweets, its account, and its media files, inside $folder. */
+function importers_x_archive(array $tweets, array $media, string $folder = ''): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'bms-x-');
+    $zip = new ZipArchive();
+    $zip->open($path, ZipArchive::OVERWRITE);
+    $zip->addFromString($folder . 'data/account.js', 'window.YTD.account.part0 = [{"account": {"accountId": "555", "username": "owner"}}]');
+    $zip->addFromString($folder . 'data/tweets.js', 'window.YTD.tweets.part0 = ' . json_encode(array_map(static fn(array $tweet): array => ['tweet' => $tweet], $tweets), JSON_UNESCAPED_SLASHES));
+    foreach ($media as $name => $bytes) {
+        $zip->addFromString($folder . 'data/tweets_media/' . $name, $bytes);
+    }
+    $zip->close();
+    $bytes = (string)file_get_contents($path);
+    unlink($path);
+    return $bytes;
+}
+
+bts_section('X archives: videos, photos from the archive, threads, and a folder (Work 86C)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    importers_download_double(bts_site($site)['root']);
+    $owner = bts_login($site);
+    $image = imagecreatetruecolor(320, 240);
+    ob_start();
+    imagejpeg($image);
+    $jpeg = (string)ob_get_clean();
+    // A photo of 3 MB: 24 of them are past the 64 MB an earlier version took from an archive.
+    $large = substr($jpeg, 0, -2) . str_repeat("\xff\xfe\xff\xff" . str_repeat('x', 65533), 45) . "\xff\xd9";
+    $mp4 = "\0\0\0\x18ftypmp42\0\0\0\0mp42isom" . str_repeat("\0", 4000);
+    $tweet = static function (int $id, string $text, array $more = [], array $media = []): array {
+        $tweet = array_replace(['id_str' => (string)(1050118621198921000 + $id), 'created_at' => 'Wed Oct 10 20:19:24 +0000 2018', 'full_text' => $text, 'entities' => ['urls' => []]], $more);
+        foreach ($media as [$short, $name, $type]) {
+            $tweet['entities']['media'][] = ['url' => $short, 'type' => 'photo', 'media_url_https' => 'https://pbs.twimg.com/media/' . $name];
+            $tweet['extended_entities']['media'][] = ['url' => $short, 'type' => $type, 'media_url_https' => 'https://pbs.twimg.com/media/' . $name,
+                'video_info' => ['variants' => [['url' => 'https://video.twimg.com/vid/720x720/clip-' . $id . '.mp4?tag=1']]]];
+        }
+        return $tweet;
+    };
+    $reply = static fn(int $to, string $user, string $name): array => ['in_reply_to_status_id_str' => (string)(1050118621198921000 + $to), 'in_reply_to_user_id_str' => $user, 'in_reply_to_screen_name' => $name];
+    $tweets = [
+        $tweet(1, "Line one\nLine two"),
+        $tweet(2, 'A film https://t.co/v', [], [['https://t.co/v', 'still.jpg', 'video']]),
+        $tweet(3, 'No film here https://t.co/w', [], [['https://t.co/w', 'gone.jpg', 'video']]),
+        $tweet(4, 'Thread 2 of my own', $reply(1, '555', 'owner')),
+        $tweet(5, 'A reply to my deleted post', $reply(900, '555', 'owner')),
+        $tweet(6, '@bob yes', $reply(901, '777', 'bob')),
+        $tweet(7, 'And after that', $reply(6, '555', 'owner')),
+        $tweet(8, "Cut short\u{2026} https://t.co/c", ['entities' => ['urls' => [['url' => 'https://t.co/c', 'expanded_url' => 'https://twitter.com/i/web/status/1050118621198921008']]]]),
+    ];
+    $media = [(string)(1050118621198921002) . '-clip-2.mp4' => $mp4];
+    for ($i = 100; $i < 124; $i++) {
+        $tweets[] = $tweet($i, "Photo {$i} https://t.co/{$i}", [], [["https://t.co/{$i}", "B{$i}.jpg", 'photo']]);
+        $media[(string)(1050118621198921000 + $i) . "-B{$i}.jpg"] = $large;
+    }
+    // Too large for this server's browser upload, so it goes in the import folder.
+    @mkdir(bts_site($site)['root'] . '/_bonumark_stream/imports', 0700, true);
+    file_put_contents(bts_site($site)['root'] . '/_bonumark_stream/imports/x.zip', importers_x_archive($tweets, $media, 'twitter-2024/'));
+    $page = bts_request($site, '/admin/import.php', $owner);
+    bts_request($site, '/admin/import.php', $owner, ['csrf_token' => bts_token($page['body']), 'import_action' => 'preview', 'import_source' => 'folder', 'import_folder_file' => 'x.zip'], ['timeout' => 120]);
+    $preview = bts_request($site, '/admin/import.php', $owner);
+    $said = importers_text($preview);
+    bts_check(str_contains($said, 'Prepared 30 Twitter/X post(s)'), 'An archive inside a folder is read');
+    bts_check(str_contains($said, 'Left out 2 reply(ies) to other people') && str_contains($said, '1 video(s) or GIF(s) that the archive doesn\'t hold') && str_contains($said, '1 post(s) end cut short, with a link back to X'), 'The preview counts the replies, videos and cut posts: ' . substr((string)strstr($said, 'Importer warnings'), 0, 900));
+    bts_check_same(glob(bts_site($site)['root'] . '/_bonumark_stream/import-staging/*/*.jpg') ?: [], [], 'The preview copies no photo out of the archive');
+    for ($step = 0; $step < 20; $step++) {
+        $done = importers_confirm($site, $owner, $preview, ['target_status' => 'published', 'media_policy' => 'import']);
+        $preview = bts_request($site, '/admin/import.php', $owner);
+        if (!str_contains($preview['body'], 'Continue Import')) {
+            break;
+        }
+    }
+    $bodies = importers_bodies($site, array_map(static fn(int $i): string => 'twitter-x-' . (1050118621198921000 + $i), array_merge([1, 2, 3, 4, 5, 8], range(100, 123))));
+    $body = static fn(int $i): string => (string)($bodies['twitter-x-' . (1050118621198921000 + $i)] ?? '');
+    bts_check(preg_match('#^A film\n\n\[Tweet video\]\(/media/[^)\s]+\.mp4\)$#', $body(2)) === 1, 'A video comes from the archive and plays: ' . bts_show($body(2)));
+    bts_check(str_contains(bts_request($site, '/stream/twitter-x-1050118621198921002/', $owner)['body'], '<video controls'), 'Its page has a player');
+    bts_check(str_contains($body(3), '](https://pbs.twimg.com/media/gone.jpg)') || str_contains($body(3), '/media/'), 'One whose video is not in the archive keeps its still picture: ' . bts_show($body(3)));
+    $own = 0;
+    for ($i = 100; $i < 124; $i++) {
+        $own += preg_match('#!\[[^\]]*\]\(/media/#', $body($i)) === 1 ? 1 : 0;
+    }
+    bts_check_same($own, 24, 'All 24 photos of 3 MB come from the archive');
+    bts_check($body(1) === "Line one  \nLine two" && $body(4) === 'Thread 2 of my own' && $body(5) === 'A reply to my deleted post', 'A new line stays one, and the owner\'s own thread comes in: ' . bts_show([$body(1), $body(4), $body(5)]));
+    $rows = importers_rows($site);
+    bts_check(!isset($rows['twitter-x-1050118621198921006']) && !isset($rows['twitter-x-1050118621198921007']), 'Replies to others, and what follows them, stay out');
+    bts_check_same(glob(bts_site($site)['root'] . '/_bonumark_stream/import-staging/*/*') ?: [], [], 'Once the import ends, nothing is left of what was staged');
+    bts_site_stop($site);
+});
+
+bts_section('Bluesky: threads, quotes, videos, likes, a cut file, and a new time zone (Work 86C)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/New_York', 'php_ini' => ['memory_limit=128M']]);
+    $owner = bts_login($site);
+    $head = static fn(int $major, int $n): string => $n < 24 ? chr(($major << 5) | $n) : ($n < 256 ? chr(($major << 5) | 24) . chr($n) : ($n < 65536 ? chr(($major << 5) | 25) . pack('n', $n) : chr(($major << 5) | 26) . pack('N', $n)));
+    $cbor = static function (mixed $value) use (&$cbor, $head): string {
+        if (is_int($value)) {
+            return $head(0, $value);
+        }
+        if (is_string($value)) {
+            return $head(3, strlen($value)) . $value;
+        }
+        $out = $head(5, count($value));
+        foreach ($value as $key => $item) {
+            $out .= $cbor((string)$key) . $cbor($item);
+        }
+        return $out;
+    };
+    $base32 = static function (string $bytes): string {
+        $bits = '';
+        foreach (str_split($bytes) as $byte) {
+            $bits .= sprintf('%08b', ord($byte));
+        }
+        $out = '';
+        foreach (str_split($bits, 5) as $five) {
+            $out .= 'abcdefghijklmnopqrstuvwxyz234567'[bindec(str_pad($five, 5, '0'))];
+        }
+        return 'b' . $out;
+    };
+    $blocks = '';
+    $record = static function (array $value) use (&$blocks, $cbor, $base32): string {
+        $data = $cbor($value);
+        $cid = "\x01\x71\x12\x20" . hash('sha256', $data, true);
+        $blocks .= importers_varint(strlen($cid) + strlen($data)) . $cid . $data;
+        return $base32($cid);
+    };
+    $ref = static fn(string $did, string $cid): array => ['cid' => $cid, 'uri' => 'at://' . $did . '/app.bsky.feed.post/3k'];
+    $post = static fn(string $text, array $more = []): array => ['$type' => 'app.bsky.feed.post', 'text' => $text, 'createdAt' => '2024-06-01T02:00:00.000Z'] + $more;
+    $record(['did' => 'did:plc:me', 'data' => 'root', 'rev' => '3k', 'version' => 3]);
+    $first = $record($post("Line one\nline two"));
+    $second = $record($post('Thread two', ['reply' => ['root' => $ref('did:plc:me', $first), 'parent' => $ref('did:plc:me', $first)]]));
+    $record($post('@bob yes', ['reply' => ['root' => $ref('did:plc:bob', 'bbob'), 'parent' => $ref('did:plc:bob', 'bbob')]]));
+    $toBob = $record($post('To bob under mine', ['reply' => ['root' => $ref('did:plc:me', $first), 'parent' => $ref('did:plc:bob', 'bbob2')]]));
+    $record($post('After bob', ['reply' => ['root' => $ref('did:plc:me', $first), 'parent' => $ref('did:plc:me', $toBob)]]));
+    $record($post('Quoting', ['embed' => ['$type' => 'app.bsky.embed.record', 'record' => $ref('did:plc:alice', 'balice')]]));
+    $record($post('A film', ['embed' => ['$type' => 'app.bsky.embed.video']]));
+    $header = $cbor(['version' => 1]);
+    $car = importers_varint(strlen($header)) . $header . $blocks;
+    $likes = '';
+    for ($i = 0; $i < 100000; $i++) {
+        $data = $cbor(['$type' => 'app.bsky.feed.like', 'subject' => ['cid' => 'bafyreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', 'uri' => sprintf('at://did:plc:ewvi7nxzyoun6zhxrhs64oiz/app.bsky.feed.post/3k%011d', $i)], 'createdAt' => '2024-05-01T12:00:00.000Z']);
+        $likes .= importers_varint(36 + strlen($data)) . "\x01\x71\x12\x20" . hash('sha256', $data, true) . $data;
+    }
+    $preview = importers_preview($site, $owner, 'repo.car', 'application/octet-stream', $car . $likes);
+    $said = importers_text($preview);
+    bts_check(str_contains($said, 'Prepared 4 Bluesky post(s)'), '100,000 likes fit in 128 MB');
+    bts_check(str_contains($said, 'Left out 3 Bluesky reply(ies) to other people') && str_contains($said, '1 post(s) quote another post') && str_contains($said, '1 video(s) are not in a CAR export'), 'The preview counts replies to others, quotes and videos');
+    bts_check(!str_contains($said, 'ends early'), 'A whole file says nothing of an early end');
+    importers_confirm($site, $owner, $preview, ['target_status' => 'published']);
+    $bodies = array_map(static fn(array $row): string => trim($row['content_body']), bts_pdo()->query('SELECT content_body FROM `' . bts_site($site)['prefix'] . 'posts` ORDER BY content_body')->fetchAll(PDO::FETCH_ASSOC));
+    bts_check_same($bodies, ['A film', "Line one  \nline two", 'Quoting', 'Thread two'], 'The owner\'s own thread comes in, each post as one of its own, and a new line stays one');
+
+    $cut = importers_text(importers_preview($site, $owner, 'cut.car', 'application/octet-stream', substr($car, 0, strlen($car) - 40)));
+    bts_check(str_contains($cut, 'This CAR file ends early'), 'A file cut short says so in the preview');
+
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "settings` SET setting_value = 'Europe/Berlin' WHERE setting_key = 'timezone'");
+    $config = bts_site($site)['root'] . '/_bonumark_stream/config.php';
+    file_put_contents($config, str_replace("'America/New_York'", "'Europe/Berlin'", (string)file_get_contents($config)));
+    importers_import($site, $owner, 'repo.car', 'application/octet-stream', $car, ['target_status' => 'published', 'duplicate_policy' => 'skip']);
+    bts_check_same(count(importers_rows($site)), 4, 'After a change of time zone, the same file adds nothing');
+    bts_site_stop($site);
+});
+
+bts_section('Long HTML is read in one pass (Work 86C)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    foreach (['comments left open' => '<p>a</p>' . str_repeat('<!--', 45000), 'a cell 1,000 columns wide' => '<table><tr><td colspan="1000">x</td></tr>' . str_repeat('<tr><td>y</td></tr>', 3000) . '</table>'] as $what => $html) {
+        $started = microtime(true);
+        $preview = importers_preview($site, $owner, 'long.json', 'application/json', (string)json_encode([['title' => 'Long', 'body' => $html]]));
+        $took = microtime(true) - $started;
+        bts_check(str_contains($preview['body'], 'name="preview_token"') && $took < 5, sprintf('An HTML body of %s is previewed at once (%.1f s)', $what, $took));
+    }
+    $started = microtime(true);
+    $preview = importers_preview($site, $owner, 'long.xml', 'text/xml', importers_wordpress_items([[1, 'post', 'Long', str_repeat('<script>x', 40000) . str_repeat('<!--', 30000), 'long', 'publish', '']]));
+    $took = microtime(true) - $started;
+    bts_check(str_contains($preview['body'], 'name="preview_token"') && $took < 5, sprintf('A WordPress post of scripts and comments left open is previewed at once (%.1f s)', $took));
+    $table = importers_preview($site, $owner, 'wide.json', 'application/json', (string)json_encode([['title' => 'Wide', 'slug' => 'wide', 'body' => '<table><tr><td colspan="1000">Head</td></tr><tr><td>a</td><td>b</td></tr></table>']]));
+    importers_confirm($site, $owner, $table, ['target_status' => 'published']);
+    bts_check_same(importers_bodies($site, ['wide'])['wide'] ?? '', "| Head |  |\n| --- | --- |\n| a | b |", 'A cell spans no further than the table is wide');
     bts_site_stop($site);
 });
 

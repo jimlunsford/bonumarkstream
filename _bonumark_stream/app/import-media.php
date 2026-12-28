@@ -304,14 +304,82 @@ function bms_import_cleanup_staging_token(string $token): void
     @rmdir($dir);
 }
 
+/**
+ * Record, in the staging folder $token, the archive a preview keeps and the
+ * archive's entry of each file its posts name, so each file is read from the
+ * archive as its post is written.
+ *
+ * @param array{kind:string,name:string,size:int,modified:int} $archive from bms_import_keep_archive()
+ * @param array<string,string> $entries the entry of each staged name
+ */
+function bms_import_stage_archive_entries(string $token, array $archive, array $entries): void
+{
+    $directory = bms_import_staging_root($token);
+    if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+        throw new RuntimeException('Could not create the private import staging folder.');
+    }
+    $json = (string)json_encode(['archive' => $archive, 'entries' => $entries], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (file_put_contents($directory . '/archive.json', $json) !== strlen($json)) {
+        throw new RuntimeException('Could not keep the list of the archive\'s files.');
+    }
+    @chmod($directory . '/archive.json', 0600);
+}
+
+/**
+ * Copy the staged file $relative of $token out of the archive its preview
+ * kept, to $path. Returns false for a file that is staged by itself, or that
+ * the archive doesn't hold.
+ */
+function bms_import_read_staged_from_archive(string $token, string $relative, string $path): bool
+{
+    require_once __DIR__ . '/importers-restore.php';
+    require_once __DIR__ . '/zip-entries.php';
+    static $lists = [];
+    if (!array_key_exists($token, $lists)) {
+        $list = bms_import_staging_root($token) . '/archive.json';
+        $lists[$token] = is_file($list) ? json_decode((string)file_get_contents($list), true) : null;
+    }
+    $entry = (string)($lists[$token]['entries'][$relative] ?? '');
+    if ($entry === '') {
+        return false;
+    }
+    $zip = bms_import_open_media_archive(['token' => $token, 'archive' => $lists[$token]['archive'] ?? []]);
+    if ($zip === null) {
+        return false;
+    }
+    try {
+        bms_zip_copy_entry($zip, $entry, $path, bms_current_media_upload_limit_bytes());
+    } catch (BmsZipEntryException $e) {
+        @unlink($path);
+        throw new RuntimeException($e->reason() === 'declared_size' || $e->reason() === 'size'
+            ? 'It is larger than this site\'s upload limit.'
+            : 'It could not be read from the archive.');
+    } finally {
+        $zip->close();
+    }
+    return true;
+}
+
 function bms_import_staged_file_to_media(string $url, string $alt): string
 {
     $parsed = bms_import_parse_staged_media_url($url);
     $path = $parsed['path'];
+    $fromArchive = $path !== '' && !is_file($path) && bms_import_read_staged_from_archive($parsed['token'], $parsed['relative'], $path);
     if ($path === '' || !is_file($path)) {
         throw new RuntimeException('Staged archive media file was not found. Recreate the import preview and try again.');
     }
+    try {
+        return bms_import_staged_path_to_media($path, $alt);
+    } finally {
+        // The copy read from the archive for this post.
+        if ($fromArchive && is_file($path)) {
+            @unlink($path);
+        }
+    }
+}
 
+function bms_import_staged_path_to_media(string $path, string $alt): string
+{
     $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
     $allowed = bms_allowed_media_extensions();
     if (!isset($allowed[$extension])) {
@@ -508,10 +576,14 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
             }
             $safeLabel = str_replace(["\r", "\n", '[', ']'], [' ', ' ', '', ''], $alt !== '' ? $alt : 'Imported media');
             if ($isImageMarkup) {
-                return '![' . $safeLabel . '](' . $cache[$url] . ')';
+                return '![' . $safeLabel . '](' . $cache[$url] . $reference['title'] . ')';
             }
             // A link's label keeps the images in it as they are.
-            return '[' . ($reference['images'] !== [] ? $reference['label'] : $safeLabel) . '](' . $cache[$url] . ')';
+            return '[' . ($reference['images'] !== [] ? $reference['label'] : $safeLabel) . '](' . $cache[$url] . $reference['title'] . ')';
+        } catch (BMS_ImportSourceUnavailable $e) {
+            // The archive is gone or changed: the item fails, rather than
+            // losing its media.
+            throw $e;
         } catch (Throwable $e) {
             $summary['failed']++;
             $summary['warnings'][] = 'Could not import media ' . $url . ': ' . bms_failure_message($e, 'An error on this site stopped the copy. The server error log has the detail.', 'import-media');
@@ -519,8 +591,33 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
         }
     }, '[^)\r\n]+?');
 
-    $summary['body'] = trim(preg_replace('/\n{3,}/', "\n\n", $summary['body']) ?? $summary['body']);
+    $summary['body'] = trim(bms_import_collapse_blank_lines($summary['body']));
     return $summary;
+}
+
+/** $body with runs of blank lines as one, but for those in a code block. */
+function bms_import_collapse_blank_lines(string $body): string
+{
+    if (!str_contains($body, '```')) {
+        return preg_replace('/\n{3,}/', "\n\n", $body) ?? $body;
+    }
+    $lines = [];
+    $code = false;
+    $blank = false;
+    foreach (explode("\n", $body) as $line) {
+        if ($code) {
+            $code = preg_match('/^```\s*$/', trim($line)) !== 1;
+            $lines[] = $line;
+            continue;
+        }
+        if ($line === '' && $blank) {
+            continue;
+        }
+        $blank = $line === '';
+        $code = preg_match('/^```[A-Za-z0-9_-]*\s*$/', trim($line)) === 1;
+        $lines[] = $line;
+    }
+    return implode("\n", $lines);
 }
 
 

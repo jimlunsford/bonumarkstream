@@ -254,7 +254,7 @@ bms_port_section('Linked images (Work 65A)', static function (): void {
         return bms_import_apply_media_policy_to_body($remote, $choice, $cache);
     };
     $imported = $policy('import');
-    bms_port_check('Import media into Media points an image inside a link at its copy, and the link keeps its address', $imported['body'] === "[![Remote & <r> \"q\"](/media/2026/11/r.png)](javascript:alert(1)) and [![Data](data:image/png;base64,AAAA)](data:text/html;base64,PHNjcmlwdD4=) and ![Plain](/media/2026/11/p.png)");
+    bms_port_check('Import media into Media points an image inside a link at its copy, and the link keeps its address', $imported['body'] === "[![Remote & <r> \"q\"](/media/2026/11/r.png \"T\")](javascript:alert(1)) and [![Data](data:image/png;base64,AAAA)](data:text/html;base64,PHNjcmlwdD4=) and ![Plain](/media/2026/11/p.png)");
     $skipped = $policy('skip');
     bms_port_check('Remove remote media references removes an image inside a link and keeps the link, labeled with the alt text', $skipped['body'] === "[Remote & <r> \"q\"](javascript:alert(1)) and [![Data](data:image/png;base64,AAAA)](data:text/html;base64,PHNjcmlwdD4=) and" && $skipped['removed'] === 2);
     bms_port_check('Leave remote media URLs keeps it as written', $policy('remote')['body'] === $remote);
@@ -288,7 +288,7 @@ bms_port_section('Addresses with parentheses (Work 65A)', static function (): vo
     bms_port_check('Images and links are read with their whole addresses', $read === [[true, 'https://remote.example/chart_(2024).png'], [true, 'https://remote.example/map_(world).png'], [false, 'https://example.com/maps_(world)'], [true, 'https://remote.example/open_(1.png']]);
     bms_port_check('The preview counts each remote image by its whole address', bms_import_extract_remote_image_urls($remote) === ['https://remote.example/chart_(2024).png', 'https://remote.example/map_(world).png', 'https://remote.example/open_(1.png']);
     $cache = ['https://remote.example/chart_(2024).png' => '/media/2026/11/c.png', 'https://remote.example/map_(world).png' => '/media/2026/11/m.png', 'https://remote.example/open_(1.png' => '/media/2026/11/o.png'];
-    bms_port_check('Import media into Media points each image at its copy, and the link keeps its whole address', bms_import_apply_media_policy_to_body($remote, 'import', $cache)['body'] === '![Chart (2024)](/media/2026/11/c.png) and [![Map](/media/2026/11/m.png)](https://example.com/maps_(world)) and ![Open](/media/2026/11/o.png) end');
+    bms_port_check('Import media into Media points each image at its copy, and the link keeps its whole address', bms_import_apply_media_policy_to_body($remote, 'import', $cache)['body'] === '![Chart (2024)](/media/2026/11/c.png "Chart") and [![Map](/media/2026/11/m.png)](https://example.com/maps_(world)) and ![Open](/media/2026/11/o.png) end');
     $noCache = [];
     $skipped = bms_import_apply_media_policy_to_body($remote, 'skip', $noCache);
     bms_port_check('Remove remote media references removes each image whole', $skipped['body'] === 'and [Map](https://example.com/maps_(world)) and  end' && $skipped['removed'] === 3);
@@ -313,7 +313,7 @@ bms_port_section('Addresses in angle brackets (Work 65A)', static function (): v
     bms_port_check('Each is fetched and linked at the address the public page shows: in angle brackets, each space as %20', $hrefs === ['https://remote.example/chart%20(2024).png', 'https://remote.example/map.png', 'https://example.com/maps%20(world)', '/media/2026/11/a.jpg', 'https://remote.example/a%20%20b.png', 'https://example.com/plain']);
     bms_port_check('The preview counts each remote image in angle brackets', bms_import_extract_remote_image_urls($remote) === ['https://remote.example/chart (2024).png', 'https://remote.example/map.png']);
     $cache = ['https://remote.example/chart (2024).png' => '/media/2026/11/c.png', 'https://remote.example/map.png' => '/media/2026/11/m.png'];
-    bms_port_check('Import media into Media points each remote image at its copy, and the link keeps its address as written', bms_import_apply_media_policy_to_body($remote, 'import', $cache)['body'] === '![Chart](/media/2026/11/c.png) and [![Map](/media/2026/11/m.png)](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end');
+    bms_port_check('Import media into Media points each remote image at its copy, and the link keeps its address as written', bms_import_apply_media_policy_to_body($remote, 'import', $cache)['body'] === '![Chart](/media/2026/11/c.png "Chart") and [![Map](/media/2026/11/m.png)](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end');
     $noCache = [];
     $skipped = bms_import_apply_media_policy_to_body($remote, 'skip', $noCache);
     bms_port_check('Remove remote media references removes each remote image in angle brackets', $skipped['body'] === 'and [Map](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end' && $skipped['removed'] === 2);

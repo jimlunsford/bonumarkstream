@@ -7,6 +7,9 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
     private const MAX_CAR_BYTES = 128_000_000;
     private const MAX_BLOCK_BYTES = 8_000_000;
 
+    /** The addresses of the posts earlier imports made, by the hash each ends in. @var ?array<string,string> */
+    private ?array $earlier = null;
+
     public function label(): string
     {
         return 'Bluesky/AT Protocol Archive';
@@ -167,29 +170,27 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
             return;
         }
 
-        $totalPosts = 0;
+        $posts = $parsed['posts'];
+        $byCid = [];
+        foreach ($posts as $index => [$cid]) {
+            $byCid[$cid] = $index;
+        }
+
         $skippedReplies = 0;
-        $skippedReposts = 0;
         $skippedEmpty = 0;
         $imageRefs = 0;
+        $quotes = 0;
+        $videos = 0;
 
-        foreach ($parsed['records'] as $record) {
-            if (!is_array($record)) {
-                continue;
-            }
-            $type = (string)($record['$type'] ?? '');
-            if ($type === 'app.bsky.feed.repost') {
-                $skippedReposts++;
-                continue;
-            }
-            if ($type !== 'app.bsky.feed.post') {
-                continue;
-            }
-            $totalPosts++;
-            if (is_array($record['reply'] ?? null)) {
+        foreach ($posts as $index => [, $record]) {
+            // The owner's own threads come in, each post as one of its own; a
+            // reply to someone else stays out.
+            if (is_array($record['reply'] ?? null) && !$this->inOwnThread($index, $posts, $byCid, $parsed['did'])) {
                 $skippedReplies++;
                 continue;
             }
+            $quotes += $this->quotedPost($record) ? 1 : 0;
+            $videos += $this->hasVideo($record) ? 1 : 0;
 
             $item = $this->postRecordToItem($record, $sourceName, $imageRefs);
             if (trim($item->body) === '') {
@@ -200,11 +201,20 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         }
 
         $result->addWarning('Prepared ' . number_format($result->itemCount()) . ' Bluesky post(s) for import from the CAR file.');
-        if ($skippedReplies > 0) {
-            $result->addWarning('Skipped ' . $skippedReplies . ' Bluesky reply post(s) so the import stays focused on authored top-level posts.');
+        if ($parsed['truncated']) {
+            $result->addWarning('This CAR file ends early: it was cut short or damaged, so posts past that point are missing. Download it again to bring them all.');
         }
-        if ($skippedReposts > 0) {
-            $result->addWarning('Skipped ' . $skippedReposts . ' Bluesky repost record(s).');
+        if ($skippedReplies > 0) {
+            $result->addWarning('Left out ' . number_format($skippedReplies) . ' Bluesky reply(ies) to other people. Your own threads come in, each post as one of its own.');
+        }
+        if ($parsed['reposts'] > 0) {
+            $result->addWarning('Skipped ' . $parsed['reposts'] . ' Bluesky repost record(s).');
+        }
+        if ($quotes > 0) {
+            $result->addWarning(number_format($quotes) . ' post(s) quote another post. The quoted post is not brought in, only your own words.');
+        }
+        if ($videos > 0) {
+            $result->addWarning(number_format($videos) . ' video(s) are not in a CAR export, so those posts come in without them.');
         }
         if ($skippedEmpty > 0) {
             $result->addWarning('Skipped ' . $skippedEmpty . ' empty Bluesky post record(s).');
@@ -212,11 +222,61 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         if ($imageRefs > 0) {
             $result->addWarning('Detected ' . $imageRefs . ' Bluesky image reference(s). Bluesky CAR exports currently import text, timestamps, hashtags, and links only. Media import is not available from CAR exports at this time.');
         }
-        if ($totalPosts === 0) {
+        if ($posts === []) {
             $result->addError('The CAR file was readable, but no app.bsky.feed.post records were found.');
         } elseif (!$result->hasItems()) {
             $result->addError('No importable Bluesky posts were found after filtering replies, reposts, and empty records.');
         }
+    }
+
+    /**
+     * Whether the reply at $index belongs to a thread of the owner's own:
+     * every post it answers, up to the thread's first, is the owner's. One the
+     * file doesn't hold, such as a deleted post, counts as theirs when it and
+     * the thread's first post are under the owner's id.
+     *
+     * @param list<array{0:string,1:array<string,mixed>}> $posts
+     * @param array<string,int> $byCid
+     */
+    private function inOwnThread(int $index, array $posts, array $byCid, string $did): bool
+    {
+        $seen = [];
+        while (is_array($reply = $posts[$index][1]['reply'] ?? null) && !isset($seen[$index])) {
+            $seen[$index] = true;
+            foreach (['root', 'parent'] as $which) {
+                $uri = (string)($reply[$which]['uri'] ?? '');
+                if ($did !== '' && !str_starts_with($uri, 'at://' . $did . '/')) {
+                    return false;
+                }
+            }
+            $parent = (string)($reply['parent']['cid'] ?? '');
+            if (!isset($byCid[$parent])) {
+                return $did !== '';
+            }
+            $index = $byCid[$parent];
+        }
+        return true;
+    }
+
+    /** @param array<string,mixed> $record */
+    private function quotedPost(array $record): bool
+    {
+        $embed = is_array($record['embed'] ?? null) ? $record['embed'] : [];
+        $type = (string)($embed['$type'] ?? '');
+        $quoted = match ($type) {
+            'app.bsky.embed.record' => $embed['record'] ?? null,
+            'app.bsky.embed.recordWithMedia' => $embed['record']['record'] ?? null,
+            default => null,
+        };
+        return str_contains((string)($quoted['uri'] ?? ''), '/app.bsky.feed.post/');
+    }
+
+    /** @param array<string,mixed> $record */
+    private function hasVideo(array $record): bool
+    {
+        $embed = is_array($record['embed'] ?? null) ? $record['embed'] : [];
+        return ($embed['$type'] ?? '') === 'app.bsky.embed.video'
+            || (($embed['$type'] ?? '') === 'app.bsky.embed.recordWithMedia' && ($embed['media']['$type'] ?? '') === 'app.bsky.embed.video');
     }
 
     private function normalizeArchiveName(string $name): string
@@ -255,31 +315,43 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         }
     }
 
-    /** @return array{valid:bool,records:list<mixed>} */
+    /**
+     * The posts of a CAR file, each with its CID, how many reposts it holds,
+     * the owner's id its commit names, and whether it ends early. Only the
+     * posts are kept: likes, follows, and the rest are let go as they are read.
+     *
+     * @return array{valid:bool,posts:list<array{0:string,1:array<string,mixed>}>,reposts:int,did:string,truncated:bool}
+     */
     private function parseCarRecords(string $car): array
     {
+        $read = ['valid' => false, 'posts' => [], 'reposts' => 0, 'did' => '', 'truncated' => false];
         if ($car === '') {
-            return ['valid' => false, 'records' => []];
+            return $read;
         }
 
         $offset = 0;
         $headerLen = $this->readUnsignedVarint($car, $offset);
         if ($headerLen <= 0 || $offset + $headerLen > strlen($car)) {
-            return ['valid' => false, 'records' => []];
+            return $read;
         }
 
         $headerBytes = substr($car, $offset, $headerLen);
         $offset += $headerLen;
         $version = $this->parseCarHeaderVersion($this->encodeVarint(strlen($headerBytes)) . $headerBytes);
         if ($version !== 1) {
-            return ['valid' => false, 'records' => []];
+            return $read;
         }
 
-        $records = [];
+        $read['valid'] = true;
         $length = strlen($car);
         while ($offset < $length) {
-            $blockLen = $this->readUnsignedVarint($car, $offset);
+            try {
+                $blockLen = $this->readUnsignedVarint($car, $offset);
+            } catch (RuntimeException) {
+                $blockLen = 0;
+            }
             if ($blockLen <= 0 || $offset + $blockLen > $length) {
+                $read['truncated'] = true;
                 break;
             }
             $block = substr($car, $offset, $blockLen);
@@ -294,12 +366,20 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
             }
             $cborOffset = 0;
             $decoded = $this->decodeCbor($data, $cborOffset, 0);
-            if (is_array($decoded)) {
-                $records[] = $decoded;
+            if (!is_array($decoded)) {
+                continue;
+            }
+            $type = (string)($decoded['$type'] ?? '');
+            if ($type === 'app.bsky.feed.post') {
+                $read['posts'][] = [$this->cidToString(substr($block, 0, $dataOffset)), $decoded];
+            } elseif ($type === 'app.bsky.feed.repost') {
+                $read['reposts']++;
+            } elseif ($type === '' && isset($decoded['data'], $decoded['rev']) && is_string($decoded['did'] ?? null) && str_starts_with($decoded['did'], 'did:')) {
+                $read['did'] = $decoded['did'];
             }
         }
 
-        return ['valid' => true, 'records' => $records];
+        return $read;
     }
 
     private function parseCarHeaderVersion(string $sample): int
@@ -549,8 +629,10 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
             $body = trim($body . "\n\n" . $externalUrl);
         }
 
+        // A post is known again by its text and its time, whatever date the
+        // site's clock gave it when it was imported.
         $hash = substr(sha1($createdAt . "\n" . $text), 0, 12);
-        $slug = 'bluesky-' . ($date !== '' ? $date . '-' : '') . $hash;
+        $slug = $this->earlierSlug($hash) ?: 'bluesky-' . ($date !== '' ? $date . '-' : '') . $hash;
         $titleText = trim(preg_replace('/\s+/', ' ', $text) ?? $text);
         if (function_exists('mb_substr')) {
             $titleText = bms_text_substr($titleText, 0, 72);
@@ -574,6 +656,23 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
             [],
             ['published_at' => $dates['published_at']]
         );
+    }
+
+    /** The address of a post an earlier import made of the post with $hash, or ''. */
+    private function earlierSlug(string $hash): string
+    {
+        // Read once for the whole file: one query for each post would read
+        // every earlier post each time.
+        if ($this->earlier === null) {
+            $this->earlier = [];
+            $slugs = bms_db()->query('SELECT slug FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') AND slug LIKE 'bluesky-%' ORDER BY id");
+            while (($slug = $slugs->fetchColumn()) !== false) {
+                if (preg_match('/^bluesky-(?:\d{4}-\d{2}-\d{2}-)?([0-9a-f]{12})$/D', (string)$slug, $match) === 1) {
+                    $this->earlier[$match[1]] ??= (string)$slug;
+                }
+            }
+        }
+        return $this->earlier[$hash] ?? '';
     }
 
     private function applyFacetsToText(string $text, array $facets): string
@@ -610,7 +709,7 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         foreach ($replacements as $replacement) {
             $text = substr($text, 0, (int)$replacement['start']) . (string)$replacement['value'] . substr($text, (int)$replacement['end']);
         }
-        return trim($text);
+        return BMS_HtmlMarkdown::textLineBreaks(trim($text));
     }
 
     private function tagsFromPost(array $record, string $text): array

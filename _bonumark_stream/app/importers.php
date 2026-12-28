@@ -306,16 +306,75 @@ function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, array 
             $statement->closeCursor();
             return (string)$row['slug'];
         }
-        if ($changed === '' && ($sameText || ($sameTitle && !$madeUp))) {
+        // A draft has no publication time: the second its source says it was
+        // made stands for it. A later version may read its text another way.
+        $sameMoment = $instant === '' && $sameTitle && (string)($post['stream_created_at'] ?? '') === $item->createdAt && bms_import_draft_reads_as($post, $item);
+        if ($changed === '' && ($instant !== '' ? $sameText || ($sameTitle && !$madeUp) : $sameMoment)) {
             $changed = (string)$row['slug'];
         }
     }
-    if ($changed === '' || $instant === '' || str_ends_with($item->createdAt, ' 00:00:00')) {
+    if (str_ends_with($item->createdAt, ' 00:00:00')) {
         return '';
+    }
+    if ($changed === '') {
+        // The address made of a draft's text changes when the text is read
+        // another way, so its title and second find it under any address.
+        return $instant === '' ? bms_import_draft_made_then($item, $previewId, $madeAt) : '';
     }
     $others = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('import_preview_items') . " WHERE preview_id = ? AND content_type = 'stream' AND (slug = ? OR slug LIKE ?) AND item_json LIKE ?");
     $others->execute([$previewId, $made, $like, '%"created_at":"' . addcslashes($item->createdAt, '%_\\') . '"%']);
     return (int)$others->fetchColumn() > 1 ? '' : $changed;
+}
+
+/**
+ * The address of the one draft, from any address, that has $item's title and
+ * the second its source says it was made ($madeAt, as its front matter holds
+ * it), or ''. Two items of the preview with both are not told apart.
+ */
+function bms_import_draft_made_then(BMS_ImportItem $item, int $previewId, string $madeAt): string
+{
+    $posts = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . " AS post WHERE post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') AND title = ? AND content_front_matter LIKE ?"
+        . ' AND NOT EXISTS (SELECT 1 FROM ' . bms_table('import_preview_items') . ' AS written WHERE written.preview_id = ? AND written.post_id = post.id) ORDER BY id LIMIT 20');
+    $posts->execute([trim($item->title), $madeAt, $previewId]);
+    $slug = '';
+    foreach ($posts->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        if (bms_import_draft_reads_as(bms_database_row_to_content_page($row), $item)) {
+            $slug = (string)$row['slug'];
+            break;
+        }
+    }
+    if ($slug === '') {
+        return '';
+    }
+    $written = static fn(string $name, string $value): string => '%' . addcslashes('"' . $name . '":' . json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), '%_\\') . '%';
+    $others = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('import_preview_items') . " WHERE preview_id = ? AND content_type = 'stream' AND item_json LIKE ? AND item_json LIKE ?");
+    $others->execute([$previewId, $written('title', $item->title), $written('created_at', $item->createdAt)]);
+    return (int)$others->fetchColumn() > 1 ? '' : $slug;
+}
+
+/**
+ * Whether the draft $post reads as $item does, though a version of the
+ * import may have read it another way: more than half the words of the
+ * shorter are in the other. Addresses, pictures, and shortcodes are not
+ * words. Where one of the two has none, as a [gallery] an earlier version
+ * kept as written, their photos agree, or one has none.
+ */
+function bms_import_draft_reads_as(array $post, BMS_ImportItem $item): bool
+{
+    $words = static function (string $body): array {
+        $prose = preg_replace(['/!\\\\?\[[^\]\n]*\]\([^)\n]*\)/', '#https?://[^\s)\]"]+#', '#\[/?(?:caption|gallery|video|audio|playlist|embed)\b[^\]\n]*\]#'], ' ', $body) ?? $body;
+        // Chinese and Japanese put no spaces between words: each letter is one.
+        preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}]|(?:(?![\p{Han}\p{Hiragana}\p{Katakana}])[\p{L}\p{N}])+/u', bms_text_lower($prose), $found);
+        return array_unique($found[0] ?? []);
+    };
+    $stored = $words((string)($post['body'] ?? ''));
+    $read = $words($item->body);
+    if ($stored !== [] && $read !== []) {
+        return 2 * count(array_intersect($read, $stored)) > min(count($read), count($stored));
+    }
+    $theirs = bms_import_photo_names((string)($post['body'] ?? ''), (array)($post['media_gallery'] ?? []));
+    $its = bms_import_photo_names($item->body, $item->mediaGallery);
+    return $theirs === [] || $its === [] || array_intersect($its, $theirs) !== [];
 }
 
 /**
@@ -1052,6 +1111,12 @@ function bms_import_commit_step(array $preview, array $context, int $start, int 
     $lock = $pdo->quote(bms_import_preview_lock_name($preview));
     if ((int)$pdo->query('SELECT GET_LOCK(' . $lock . ', 0)')->fetchColumn() !== 1) {
         throw new RuntimeException('This import is already running in another window or tab. Wait for it to finish, then reload this page.');
+    }
+    // Media read from a kept archive as each post is written, as an X
+    // archive's is: without the archive the step stops before it writes.
+    $library = $preview['details']['media_library'] ?? [];
+    if ((int)($preview['details']['staged_images'] ?? 0) > 0 && !empty($library['archive']) && ($context['media_policy'] ?? '') !== 'skip') {
+        bms_import_open_media_archive($library)?->close();
     }
     $summary = bms_import_empty_summary();
     $attempted = 0;
