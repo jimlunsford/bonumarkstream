@@ -743,6 +743,11 @@ $claims = [
         ref_is('**https://example.com/***', '<p><strong><a href="https://example.com/*">https://example.com/*</a></strong></p>'),
         ref_is('*see https://example.com/* now*', '<p><em>see <a href="https://example.com/*">https://example.com/*</a> now</em></p>'),
     ],
+    'A mark before a space, or one that belongs to the word before it, opens nothing around an address: in `Rated 5* at https://example.com/*` and `@anna_ at https://example.com/anna_` the addresses keep theirs.' => [
+        ref_is('Rated 5* at https://example.com/*', '<p>Rated 5* at <a href="https://example.com/*">https://example.com/*</a></p>'),
+        ref_is('@anna_ at https://example.com/anna_', '<p>@anna_ at <a href="https://example.com/anna_">https://example.com/anna_</a></p>'),
+        ref_is('2 * 3 is 6, see https://example.com/a*b', '<p>2 * 3 is 6, see <a href="https://example.com/a*b">https://example.com/a*b</a></p>'),
+    ],
     'An address right after a letter from A to Z, a digit from 0 to 9, or `_` stays text, as in `seehttps://example.com`.' => [
         ref_is('seehttps://example.com 1https://example.com _https://example.com', '<p>seehttps://example.com 1https://example.com _https://example.com</p>'),
     ],

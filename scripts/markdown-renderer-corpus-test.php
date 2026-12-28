@@ -1801,6 +1801,15 @@ $inMarks = [
     '*see https://example.com/* now*' => '<em>see ' . $to('*') . ' now</em>',
     '*see https://example.com/* and *more*' => '<em>see ' . $to('') . '</em> and <em>more</em>',
     '*see https://example.com/a* and 2 * 3' => '<em>see ' . $a . '</em> and 2 * 3',
+    'At @_anna and https://example.com/_anna_' => 'At @_anna and ' . $to('_anna_'),
+    'Footnote* see https://web.archive.org/web/*/example.com/*' => 'Footnote* see ' . $linked('https://web.archive.org/web/*/example.com/*'),
+    'In Python 2 ** 3, see https://example.com/#**' => 'In Python 2 ** 3, see ' . $to('#**'),
+    "_voir https://example.com/Foo,_\u{00C9}tienne maintenant_" => '<em>voir ' . $to("Foo,_\u{00C9}tienne") . ' maintenant</em>',
+    "_see https://example.com/Titanic_\u{2013}_Legend_" => '<em>see ' . $to("Titanic_\u{2013}_Legend") . '</em>',
+    '__see https://example.com/#object.__init__ now__' => '<strong>see ' . $to('#object.__init__') . ' now</strong>',
+    '**see https://example.com/2**32 ok**' => '<strong>see ' . $to('2**32') . ' ok</strong>',
+    '**see https://example.com/2**32**' => '<strong>see ' . $to('2**32') . '</strong>',
+    '**https://example.com/a**and**b**' => '<strong>' . $a . '</strong>and<strong>b</strong>',
     '**see** https://example.com/*' => '<strong>see</strong> ' . $to('*'),
     '_see_ https://example.com/__b__' => '<em>see</em> ' . $to('__b__'),
     'https://example.com/a** and https://example.com/a_' => $to('a**') . ' and ' . $to('a_'),
@@ -1813,6 +1822,18 @@ foreach ($inMarks as $markdown => $expected) {
     }
 }
 renderer_check($inMarksWrong === [], 'An address ends before the marks that close bold or italics opened before it, and keeps its own otherwise, in ' . (count($inMarks) - count($inMarksWrong)) . ' of ' . count($inMarks) . ' texts' . ($inMarksWrong === [] ? '' : '; ' . implode('; ', $inMarksWrong)));
+// The time to read a long text grows with its length, not with its square.
+$slow = [];
+foreach (['https://a*b*c', '*https://a/*', 'https://a/*_', '**https://a**b', '_ https://a*b '] as $piece) {
+    foreach (['', '*', '*_ '] as $start) {
+        $began = microtime(true);
+        bms_markdown_to_html($start . str_repeat($piece, intdiv(200000, strlen($piece))) . str_repeat(' _ _', 10000), false);
+        if (microtime(true) - $began > 5) {
+            $slow[] = $start . $piece;
+        }
+    }
+}
+renderer_check($slow === [], 'Texts of 200 KB with marks and addresses are rendered within 5 seconds each' . ($slow === [] ? '' : '; not: ' . implode(', ', $slow)));
 mt_srand(8901);
 $addressPieces = ['https://e.com', 'https://e.com/a', 'https://e.com/a_b', 'https://e.com/*', 'https://e.com/*/x', 'https://e.com/2026*/x', 'https://e.com/_x', 'https://e.com/a_', 'https://e.com/a_(b)', "https://e.com/\u{6771}", 'HTTP://E.COM/A*B',
     '*', '**', '***', '_', '__', '*', '**', '_', '**', ' ', ' ', ' ', '.', ',', ')', '(', '-', '/', "'", '"', '<', '&', "\n", '`a*b_c`', '[l_m](/n_o)', '[*p*](/q)',
