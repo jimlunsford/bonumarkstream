@@ -134,7 +134,7 @@ bts_section('The Dashboard and the Profile\'s choice', static function () use ($
     bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'activitypub_followers`');
     bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'activitypub_remote_replies`');
     bts_check(str_contains($text('/admin/index.php', $owner), 'Nothing awaiting your review'), 'With none waiting, nothing awaits');
-    $add = bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . 'media` (filename, original_filename, public_path, mime_type, file_size, uploaded_by) VALUES (?, ?, ?, ?, 10, 1)');
+    $add = bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . 'media` (filename, original_filename, public_path, mime_type, file_size, uploaded_by, created_at, updated_at) VALUES (?, ?, ?, ?, 10, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
     $says = [];
     foreach (['a.jpg' => 'image/jpeg', 'a.mp3' => 'audio/mpeg'] as $name => $type) {
         $add->execute([$name, $name, 'media/2026/12/' . $name, $type]);
