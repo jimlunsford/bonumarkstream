@@ -741,13 +741,13 @@ function bms_activitypub_remote_reply_position(int $replyId): int
 /**
  * A mark of what Reply moderation shows of $reply, whose receipt says
  * $details (bms_activitypub_reply_receipt_details()): its text, its pictures
- * with their descriptions, and its content warning. It changes when one of
- * them does. Approve sends the one its page was made with.
+ * with their descriptions, its content warning, and whom it was sent to. It
+ * changes when one of them does. Approve sends the one its page was made with.
  */
 function bms_activitypub_reply_shown_mark(array $reply, array $details): string
 {
     $media = array_map(static fn(array $item): array => [$item['kind'] ?? '', $item['url'], $item['alt_text']], $details['media']);
-    return hash('sha256', (string)json_encode([(string)($reply['content_html'] ?? ''), (string)($reply['content_text'] ?? ''), $details['warning'], $media], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+    return hash('sha256', (string)json_encode([(string)($reply['content_html'] ?? ''), (string)($reply['content_text'] ?? ''), $details['warning'], $media, $details['visibility']], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
 }
 
 /**

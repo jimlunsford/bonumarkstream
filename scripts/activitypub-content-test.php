@@ -373,6 +373,9 @@ bts_section('Content warnings, private replies and pictures in moderation and on
     apc_update($ann, ['updated' => gmdate('Y-m-d\TH:i:s\Z')] + $kind);
     bts_check(bms_activitypub_moderate_remote_reply($id, 'approve', 1, $mark) === 'approved', 'One sent again as it was is approved');
     bts_check(bms_activitypub_moderate_remote_reply($id, 'approve', 1, '') === 'changed', 'An approval that doesn\'t say what its page showed approves nothing');
+    $row = apc_reply_row($kind);
+    $marks = array_map(static fn(string $visibility): string => bms_activitypub_reply_shown_mark($row, ['warning' => '', 'media' => [], 'visibility' => $visibility]), ['public', 'followers', 'owner']);
+    bts_check(count(array_unique($marks)) === 3, 'Whom it was sent to is a part of what the page showed');
     foreach (['reject' => 'rejected', 'hide' => 'hidden', 'pending' => 'pending'] as $action => $state) {
         bts_check(bms_activitypub_moderate_remote_reply($id, $action, 1, $mark . 'x') === $state, ucfirst($action) . ' works whatever changed');
     }
