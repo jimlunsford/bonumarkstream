@@ -1112,10 +1112,32 @@ function bms_activitypub_reply_target_for_post(int $postId): ?array
     if ($postId < 1 || !bms_is_installed()) {
         return null;
     }
-    $stmt = bms_db()->prepare('SELECT t.*, a.inbox_url, a.shared_inbox_url, a.document_json FROM ' . bms_table('activitypub_reply_targets') . ' t INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = t.remote_actor_id WHERE t.post_id = :post_id LIMIT 1');
+    $stmt = bms_db()->prepare('SELECT t.*, a.preferred_username, a.inbox_url, a.shared_inbox_url, a.document_json FROM ' . bms_table('activitypub_reply_targets') . ' t INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = t.remote_actor_id WHERE t.post_id = :post_id LIMIT 1');
     $stmt->execute(['post_id' => $postId]);
     $row = $stmt->fetch();
     return is_array($row) ? $row : null;
+}
+
+/**
+ * What the Stream Post $postId answers, for its page: the author's handle and
+ * the note's address, or null when it answers nothing, or a note that isn't
+ * known to be public, was deleted, or is from someone the owner blocked.
+ *
+ * @return array{url:string,label:string}|null
+ */
+function bms_activitypub_post_reply_context(int $postId): ?array
+{
+    if ($postId < 1 || !bms_is_installed()) {
+        return null;
+    }
+    $stmt = bms_db()->prepare('SELECT o.object_uri, o.human_url, o.metadata_json, o.actor_uri, a.preferred_username FROM ' . bms_table('activitypub_reply_targets') . ' t INNER JOIN ' . bms_table('activitypub_remote_objects') . " o ON o.id = t.remote_object_id AND o.lifecycle_state = 'active' INNER JOIN " . bms_table('activitypub_remote_actors') . " a ON a.id = o.remote_actor_id AND a.lifecycle_state <> 'deleted' WHERE t.post_id = :post_id LIMIT 1");
+    $stmt->execute(['post_id' => $postId]);
+    $note = $stmt->fetch();
+    if (!is_array($note) || bms_activitypub_cached_note_visibility($note) !== 'public' || bms_activitypub_actor_is_blocked((string)$note['actor_uri'])) {
+        return null;
+    }
+    $url = bms_activitypub_remote_link_url((string)($note['human_url'] ?? '')) ?: bms_activitypub_remote_link_url((string)$note['object_uri']);
+    return $url !== '' ? ['url' => $url, 'label' => bms_activitypub_actor_handle($note) ?: bms_activitypub_actor_domain((string)$note['actor_uri'])] : null;
 }
 
 function bms_activitypub_deliver_owner_row(array $delivery, array $key, ?callable $transport = null, ?callable $resolver = null): array

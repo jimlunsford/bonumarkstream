@@ -117,6 +117,7 @@ function bms_activitypub_served_activity(array $document, array $event): array
     $object = is_array($localObject) ? bms_activitypub_live_object($postId, $localObject) : null;
     if (is_array($object)) {
         $document['@context'] = bms_activitypub_object_context($object);
+        $document['cc'] = $object['cc'];
         $document['object'] = array_diff_key($object, ['@context' => true]);
     }
     return $document;

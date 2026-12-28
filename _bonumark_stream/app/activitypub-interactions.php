@@ -222,6 +222,14 @@ function bms_activitypub_actor_domain(string $actorUri): string
     return strtolower(rtrim((string)(parse_url($actorUri, PHP_URL_HOST) ?? ''), '.'));
 }
 
+/** A remote actor's handle, such as @ann@masto.example, from its preferred_username and actor_uri, or ''. */
+function bms_activitypub_actor_handle(array $actor): string
+{
+    $username = trim((string)($actor['preferred_username'] ?? ''));
+    $host = bms_activitypub_actor_domain((string)($actor['actor_uri'] ?? ''));
+    return $username !== '' && $host !== '' ? '@' . $username . '@' . $host : '';
+}
+
 function bms_activitypub_actor_is_blocked(string $actorUri): bool
 {
     $stmt = bms_db()->prepare("SELECT 1 FROM " . bms_table('activitypub_followers') . " WHERE actor_uri = :actor_uri AND state = 'blocked' LIMIT 1");

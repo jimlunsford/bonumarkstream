@@ -4,7 +4,9 @@ $quickEdit = is_array($data['quick_edit'] ?? null) ? $data['quick_edit'] : [];
 $hasQuickEdit = !empty($quickEdit['enabled'])
   && (string)($quickEdit['endpoint'] ?? '') !== ''
   && (int)($quickEdit['post_id'] ?? 0) > 0;
+$replyContext = is_array($data['reply_context'] ?? null) ? $data['reply_context'] : null;
 ?>
+      <?php if ($replyContext !== null): ?><p class="stream-card-reply-context">In reply to <a href="<?= htmlspecialchars((string)$replyContext['url'], ENT_QUOTES, 'UTF-8') ?>" rel="nofollow noopener noreferrer"><bdi><?= htmlspecialchars((string)$replyContext['label'], ENT_QUOTES, 'UTF-8') ?></bdi></a></p><?php endif; ?>
       <div class="stream-card-content" data-stream-quick-edit-content><?= (string)($data['body_html'] ?? '') ?></div>
       <?php if ($hasQuickEdit): ?>
         <form class="stream-inline-edit" method="post" action="<?= htmlspecialchars((string)$quickEdit['endpoint'], ENT_QUOTES, 'UTF-8') ?>" data-stream-quick-edit-form hidden>

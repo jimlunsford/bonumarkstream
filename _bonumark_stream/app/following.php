@@ -51,13 +51,6 @@ function bms_activitypub_following_actor_avatar(array $row): string
     return is_string($url) ? bms_activitypub_remote_link_url($url) : '';
 }
 
-function bms_activitypub_following_actor_handle(array $row): string
-{
-    $username = trim((string)($row['preferred_username'] ?? ''));
-    $host = strtolower((string)(parse_url((string)($row['actor_uri'] ?? ''), PHP_URL_HOST) ?: ''));
-    return $username !== '' && $host !== '' ? '@' . $username . '@' . $host : '';
-}
-
 function bms_activitypub_following_timestamp(string $value): array
 {
     $value = trim($value);
@@ -128,7 +121,7 @@ function bms_activitypub_following_presentation_row(array $row): array
         'object_uri' => $objectUri,
         'actor_uri' => $actorUri,
         'actor_name' => bms_activitypub_remote_plain_text(trim((string)($row['display_name'] ?? '')) ?: trim((string)($row['preferred_username'] ?? '')) ?: 'Remote actor', 200),
-        'actor_handle' => bms_activitypub_following_actor_handle($row),
+        'actor_handle' => bms_activitypub_actor_handle($row),
         'actor_avatar_url' => bms_activitypub_following_actor_avatar($row),
         'content_html' => $contentHtml,
         'content_text' => $state === 'active' ? bms_activitypub_remote_plain_text((string)($row['content_text'] ?? ''), 10000) : '',

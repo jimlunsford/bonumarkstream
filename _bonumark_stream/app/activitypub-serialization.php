@@ -451,6 +451,23 @@ function bms_activitypub_check_in_html(array $page, string $contentHtml): string
 }
 
 /**
+ * Whom the owner's answer is for: the author of the note it answers, unless
+ * the owner blocked them since. Their server tells them of a post that has
+ * their address in its cc and in a Mention.
+ *
+ * @return array{type:string,href:string,name:string}|null
+ */
+function bms_activitypub_reply_mention(array $replyTarget): ?array
+{
+    $actorUri = trim((string)($replyTarget['actor_uri'] ?? ''));
+    if ($actorUri === '' || bms_activitypub_actor_is_blocked($actorUri)) {
+        return null;
+    }
+    $handle = bms_activitypub_actor_handle($replyTarget);
+    return ['type' => 'Mention', 'href' => $actorUri, 'name' => $handle !== '' ? $handle : $actorUri];
+}
+
+/**
  * Load what a post object needs to render its content: the Markdown renderer
  * and the media helpers it uses for images. A publication can be recorded by
  * any entry point that publishes a post, including server cron, web cron, and
@@ -479,6 +496,8 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
     $content = (string)bms_content_with_media_names($page, static fn(): string => bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page['body'] ?? ''), true), $baseUrl));
     $content = bms_activitypub_check_in_html($page, $content) . $content;
     $followers = bms_activitypub_followers_url($baseUrl);
+    $replyTarget = bms_activitypub_reply_target_for_post($postId);
+    $mention = is_array($replyTarget) ? bms_activitypub_reply_mention($replyTarget) : null;
 
     $object = [
         'id' => $objectUri,
@@ -488,7 +507,7 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
         'mediaType' => 'text/html',
         'url' => bms_activitypub_post_public_url($page, $baseUrl),
         'to' => ['https://www.w3.org/ns/activitystreams#Public'],
-        'cc' => [$followers],
+        'cc' => $mention !== null ? [$followers, $mention['href']] : [$followers],
     ];
     if ($published !== '') {
         $object['published'] = $published;
@@ -496,7 +515,6 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
     if ($updated !== '' && $updated !== $published) {
         $object['updated'] = $updated;
     }
-    $replyTarget = bms_activitypub_reply_target_for_post($postId);
     if (is_array($replyTarget) && trim((string)($replyTarget['in_reply_to_uri'] ?? '')) !== '') {
         $object['inReplyTo'] = (string)$replyTarget['in_reply_to_uri'];
     }
@@ -504,7 +522,7 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
     if ($attachments !== []) {
         $object['attachment'] = $attachments;
     }
-    $tags = bms_activitypub_post_hashtags($postId, $baseUrl);
+    $tags = array_merge($mention !== null ? [$mention] : [], bms_activitypub_post_hashtags($postId, $baseUrl));
     if ($tags !== []) {
         $object['tag'] = $tags;
     }
@@ -519,13 +537,14 @@ function bms_activitypub_create_activity(array $page, ?string $baseUrl = null, b
         $activityUri = bms_activitypub_create_activity_url($postId, $baseUrl);
     }
     $published = bms_activitypub_datetime((string)($page['published_at'] ?? $page['stream_created_at'] ?? $page['created_at'] ?? ''));
+    $object = bms_activitypub_post_object($page, $baseUrl, false);
     $activity = [
         'id' => $activityUri,
         'type' => 'Create',
         'actor' => bms_activitypub_actor_url($baseUrl),
-        'to' => ['https://www.w3.org/ns/activitystreams#Public'],
-        'cc' => [bms_activitypub_followers_url($baseUrl)],
-        'object' => bms_activitypub_post_object($page, $baseUrl, false),
+        'to' => $object['to'],
+        'cc' => $object['cc'],
+        'object' => $object,
     ];
     if ($includeContext) {
         $activity = ['@context' => bms_activitypub_object_context($object)] + $activity;
@@ -551,7 +570,8 @@ function bms_activitypub_publication_activity(string $type, array $object, strin
         'type' => $type,
         'actor' => bms_activitypub_actor_url($baseUrl),
         'to' => ['https://www.w3.org/ns/activitystreams#Public'],
-        'cc' => [bms_activitypub_followers_url($baseUrl)],
+        // Whoever the post is for hears of each change to it.
+        'cc' => array_values(array_filter((array)($object['cc'] ?? []), 'is_string')) ?: [bms_activitypub_followers_url($baseUrl)],
         'object' => $type === 'Delete'
             ? ['id' => $objectId, 'type' => 'Tombstone', 'formerType' => (string)($object['type'] ?? 'Note'), 'deleted' => gmdate('Y-m-d\TH:i:s\Z')]
             : array_diff_key($object, ['@context' => true]),

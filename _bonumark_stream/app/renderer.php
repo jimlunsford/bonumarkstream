@@ -801,6 +801,8 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
         'page_url' => $pageUrl,
         'preview_mode' => $previewMode,
         'body_html' => $bodyHtml,
+        // On its own page, an answer to a post elsewhere says which.
+        'reply_context' => $single ? bms_activitypub_post_reply_context((int)($page['post_id'] ?? 0)) : null,
         'media_html' => $mediaHtml,
         'link_preview_html' => $linkPreviewHtml,
         'location_html' => $locationHtml,
