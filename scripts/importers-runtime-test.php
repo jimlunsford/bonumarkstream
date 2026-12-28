@@ -1977,6 +1977,16 @@ bts_section('WordPress text, pictures and players through one converter (Work 86
     // A JSON body keeps bold, italics and code, with or without blocks.
     importers_import($site, $owner, 'marks.json', 'application/json', (string)json_encode([['title' => 'Blocks', 'slug' => 'json-blocks', 'body' => '<p><b>One</b> <i>two</i> <code>a_b_c</code></p>'], ['title' => 'Inline', 'slug' => 'json-inline', 'body' => 'un<b>believ</b>able, <b><i>both</i></b>, <i><b>both</b></i>, <code>Vec&lt;T&gt;</code><br>next <strong>2*3</strong>']]));
     bts_check_same(importers_bodies($site, ['json-blocks', 'json-inline']), ['json-blocks' => '**One** *two* `a_b_c`', 'json-inline' => "un**believ**able, **_both_**, ***both***, `Vec<T>`  \nnext 2*3"], 'A JSON body keeps bold, italics and code');
+
+    // Italics inside a word stay italics (Work 87): an underscore there is text, so asterisks mark them, in bold text too.
+    $words = 'un<em>believ</em>able, <b>un<i>believ</i>able</b>, <i>a</i><i>b</i>c, <b>d</b><i>e</i>f, x<b>g <i>h</i>i</b>y, <b>go <a href="/a_b">l<i>in</i>k</a></b>, <b>in <i>all</i></b> max_input_vars';
+    $marked = 'un*believ*able, **un*****believ*****able**, *ab*c, **d***e*f, x**g** ***h*****i**y, **go [l*in*k](/a_b)**, **in _all_** max_input_vars';
+    importers_import($site, $owner, 'words.json', 'application/json', (string)json_encode([['title' => 'Word blocks', 'slug' => 'word-blocks', 'body' => '<p>' . $words . '</p>'], ['title' => 'Word inline', 'slug' => 'word-inline', 'body' => $words]]), ['target_status' => 'published']);
+    importers_import($site, $owner, 'words.xml', 'text/xml', importers_wordpress_items([[31, 'post', 'Word press', '<p>' . $words . '</p><dl><dt>un<i>believ</i>able</dt><dd>So</dd></dl>', 'word-press', 'publish', '']]), ['target_status' => 'published']);
+    bts_check_same(importers_bodies($site, ['word-blocks', 'word-inline', 'word-press']), ['word-blocks' => $marked, 'word-inline' => $marked, 'word-press' => $marked . "\n\n**un*****believ*****able**\n\nSo"], 'Italics inside a word are written with asterisks');
+    $reader = [];
+    $page = bts_request($site, '/stream/word-press/', $reader)['body'];
+    bts_check(str_contains($page, 'un<em>believ</em>able, <strong>un</strong><em><strong>believ</strong></em><strong>able</strong>, <em>ab</em>c, <strong>d</strong><em>e</em>f, x<strong>g</strong> <em><strong>h</strong></em><strong>i</strong>y, <strong>go <a href="/a_b">l<em>in</em>k</a></strong>, <strong>in <em>all</em></strong> max_input_vars'), 'The post shows them in italics');
     bts_site_stop($site);
 });
 

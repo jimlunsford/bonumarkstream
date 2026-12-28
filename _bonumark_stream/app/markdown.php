@@ -1303,13 +1303,65 @@ function bms_inline_markdown(string $text): string
     return str_replace($marker, '', $text);
 }
 
-/** Bold and italic, in both spellings, over escaped inline text. */
+/**
+ * Bold and italic, in both spellings, over escaped inline text.
+ *
+ * Underscores inside a word, with a letter or a digit on both sides, are
+ * text (bms_markdown_word_underscores()): while the marks are read, each
+ * stands as a byte no text holds. A placeholder begins and ends with its
+ * marker, so a code span, a link, or an image is no letter beside one.
+ */
 function bms_markdown_emphasis(string $text): string
 {
-    $text = preg_replace('/\*\*([^*]+)\*\*/', '<strong>$1</strong>', $text) ?? $text;
-    $text = preg_replace('/__([^_]+)__/', '<strong>$1</strong>', $text) ?? $text;
-    $text = preg_replace('/(?<!\*)\*([^*]+)\*(?!\*)/', '<em>$1</em>', $text) ?? $text;
-    return preg_replace('/(?<!_)_([^_]+)_(?!_)/', '<em>$1</em>', $text) ?? $text;
+    if (!str_contains($text, '_') && !str_contains($text, '*')) {
+        return $text;
+    }
+    $word = "\xFF";
+    $text = preg_replace_callback(bms_markdown_word_underscores(), static fn(array $m): string => str_repeat($word, strlen($m[0])), $text) ?? $text;
+    $held = [];
+    $text = bms_markdown_emphasis_marks($text, 0, $held);
+    $filled = static function (string $text) use (&$filled, &$held): string {
+        return preg_replace_callback('/\xFE(\d+)\xFE/', static fn(array $m): string => $filled($held[(int)$m[1]]), $text) ?? $text;
+    };
+    return str_replace($word, '_', $held === [] ? $text : $filled($text));
+}
+
+/**
+ * $text with each run of bold or italic read from pass $from on held in
+ * $held, and its number between two bytes no text holds in its place. The
+ * text in a run is read on its own, so a run begins and ends inside the one
+ * it is in, as emphasis() in assets/editor.js reads it.
+ *
+ * @param list<string> $held
+ */
+function bms_markdown_emphasis_marks(string $text, int $from, array &$held): string
+{
+    $passes = [
+        ['/\*\*([^*]+)\*\*/', 'strong'],
+        ['/__([^_]+)__/', 'strong'],
+        ['/(?<!\*)\*([^*]+)\*(?!\*)/', 'em'],
+        ['/(?<!_)_([^_]+)_(?!_)/', 'em'],
+    ];
+    for ($pass = $from; $pass < 4; $pass++) {
+        [$pattern, $tag] = $passes[$pass];
+        $text = preg_replace_callback($pattern, static function (array $m) use ($tag, $pass, &$held): string {
+            $inner = bms_markdown_emphasis_marks($m[1], $pass + 1, $held);
+            $held[] = '<' . $tag . '>' . $inner . '</' . $tag . '>';
+            return "\xFE" . (count($held) - 1) . "\xFE";
+        }, $text) ?? $text;
+    }
+    return $text;
+}
+
+/**
+ * The pattern of a run of underscores inside a word: a letter or a digit of
+ * any script on both sides, the one before it with its accents and vowel
+ * signs. The two marks that make an emoji of a digit or a letter are none of
+ * a word's. MD_WORD_UNDERSCORES in assets/editor.js reads the same.
+ */
+function bms_markdown_word_underscores(): string
+{
+    return '/[\p{L}\p{N}](?:(?![\x{20E3}\x{FE0F}])\p{M})*+\K_++(?=[\p{L}\p{N}])/u';
 }
 
 function bms_clean_url(string $url): string

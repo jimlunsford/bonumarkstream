@@ -368,12 +368,35 @@ $claims = [
         ref_is("- *a\n- b*", '<ul><li>*a</li><li>b*</li></ul>'),
         ref_has("| *a | b* |\n| --- | --- |", '<th>*a</th><th>b*</th>'),
     ],
-    'A pair counts wherever it is, inside words and around spaces: in `snake_case_name`, "case" is shown in italics, and in `2 * 3 * 4`, " 3 " is.' => [
-        ref_is('snake_case_name', '<p>snake<em>case</em>name</p>'),
+    'An underscore inside a word, with a letter or a digit of any script on both sides, is text: `max_input_vars`, `@john_doe`, and `#my_long_tag` show as typed, and so does a run of them, as in `a__b`.' => [
+        ref_is('max_input_vars', '<p>max_input_vars</p>'),
+        ref_is('@john_doe and @jane_roe', '<p>@john_doe and @jane_roe</p>'),
+        ref_is('#my_long_tag', '<p>#my_long_tag</p>'),
+        ref_is('a__b and c__d', '<p>a__b and c__d</p>'),
+        ref_is("дом_и_сад 1_2_3", "<p>дом_и_сад 1_2_3</p>"),
+    ],
+    'It can stand in bold or italic text: `_a_b_` shows "a_b" in italics.' => [
+        ref_is('_a_b_', '<p><em>a_b</em></p>'),
+        ref_is('__a_b__', '<p><strong>a_b</strong></p>'),
+    ],
+    'To make a part of a word italic or bold, use asterisks: in `un*believ*able`, "believ" is shown in italics.' => [
+        ref_is('un*believ*able', '<p>un<em>believ</em>able</p>'),
+        ref_is('un**believ**able', '<p>un<strong>believ</strong>able</p>'),
+        ref_is('un_believ_able', '<p>un_believ_able</p>'),
+    ],
+    'Earlier versions read a pair of underscores inside words as italics too.' => [
+        ref_see('scripts/markdown-renderer-corpus-test.php', "'max<em>input</em>vars' => 'max_input_vars'"),
+    ],
+    'Any other pair counts wherever it is, inside words and around spaces: in `2 * 3 * 4`, " 3 " is shown in italics.' => [
         ref_is('2 * 3 * 4', '<p>2 <em> 3 </em> 4</p>'),
+        ref_is('a _ b _ c', '<p>a <em> b </em> c</p>'),
     ],
     'Put such text in backticks to show it as typed.' => [
-        ref_is('`snake_case_name` and `2 * 3 * 4`', '<p><code>snake_case_name</code> and <code>2 * 3 * 4</code></p>'),
+        ref_is('`2 * 3 * 4`', '<p><code>2 * 3 * 4</code></p>'),
+    ],
+    'Code, a link, or an image beside an underscore is no letter: in `[a link](https://example.com)_word_`, "word" is shown in italics.' => [
+        ref_is('[a link](https://example.com)_word_', '<p><a href="https://example.com">a link</a><em>word</em></p>'),
+        ref_is('`c`_word_`d`', '<p><code>c</code><em>word</em><code>d</code></p>'),
     ],
     'A `*` or `_` without a partner is shown as typed.' => [
         ref_is('a * b', '<p>a * b</p>'),

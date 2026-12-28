@@ -192,6 +192,23 @@ function corpus_cases(): array
             ['strong', 'bold', 'er', '**bold**', '**bolder**'],
             ['em', 'also italic', 's', '_also italic_', '_also italics_'],
         ]],
+        // Work 87: an underscore inside a word is text. Italics written with
+        // underscores that come to stand against a letter are written with
+        // asterisks.
+        ['inline-word-underscores', "Set max_input_vars, ask @john_doe and @jane_roe, and tag #my_long_tag. In wp_content/up_loads/, _Whole_ and __strong__ words, _a_b_ and `x_y`_z_ count, **but _not_ here**. End of word underscores.", [
+            ['p', 'End of word underscores.', ' Edited.', 'End of word underscores.', 'End of word underscores. Edited.'],
+            ['p', 'max_input', 's', 'max_input_vars', 'max_inputs_vars'],
+            ['em', 'Whole', 's', '_Whole_', '_Wholes_'],
+            ['p', 'up_loads/, ', 'x', '_Whole_', 'x*Whole*'],
+            ['p', ' words, ', 'x', '_a_b_', 'x*a_b*'],
+            ['strong', 'but ', 'x', '**but _not_ here**', '**but x*****not*** **here**'],
+        ]],
+        ['word-underscores-everywhere', "## A my_long_tag _here_\n\n- An up_load_s item, _in_ italics\n\n| max_input_vars | _Two_ |\n| --- | --- |\n| a_b_c | __d_e__ |\n\nA [snake_case_link _it_](/a_b_c), caf\u{00E9}_du_coin and \u{0434}\u{043E}\u{043C}_\u{0438}_\u{0441}\u{0430}\u{0434}. End of everywhere.", [
+            ['p', 'End of everywhere.', ' Edited.', 'End of everywhere.', 'End of everywhere. Edited.'],
+            ['h2', 'A my_long', 'er', 'my_long_tag', 'my_longer_tag'],
+            ['li', 'item, ', 'x', '_in_', 'x*in*'],
+            ['a', 'snake_case_link ', 'x', '_it_', 'x*it*'],
+        ]],
         ['inline-media', "Listen: [Episode one](/media/episode.mp3) and watch [A clip](/media/clip.mp4 \"Clip title\"). Raw image: <img src=\"/media/raw.jpg\" alt=\"Raw alt\" title=\"Raw title\"> and lazy <img data-src=\"/media/lazy.jpg\" alt=\"\">. End of media.", [
             ['p', 'End of media.', ' Edited.', 'End of media.', 'End of media. Edited.'],
         ]],

@@ -44,7 +44,9 @@ A Stream post or a Page that starts with a level-1 heading (`# Title`) is publis
 | `***bold italic***` | ***bold italic*** |
 
 - Emphasis works in paragraphs, headings, list items, table cells, and link labels. It can run over the lines of one paragraph, but not from one list item or table cell into the next.
-- A pair counts wherever it is, inside words and around spaces: in `snake_case_name`, "case" is shown in italics, and in `2 * 3 * 4`, " 3 " is. Put such text in backticks to show it as typed.
+- An underscore inside a word, with a letter or a digit of any script on both sides, is text: `max_input_vars`, `@john_doe`, and `#my_long_tag` show as typed, and so does a run of them, as in `a__b`. It can stand in bold or italic text: `_a_b_` shows "a_b" in italics. To make a part of a word italic or bold, use asterisks: in `un*believ*able`, "believ" is shown in italics. Earlier versions read a pair of underscores inside words as italics too.
+- Any other pair counts wherever it is, inside words and around spaces: in `2 * 3 * 4`, " 3 " is shown in italics. Put such text in backticks to show it as typed.
+- Code, a link, or an image beside an underscore is no letter: in `[a link](https://example.com)_word_`, "word" is shown in italics.
 - A `*` or `_` without a partner is shown as typed.
 - Emphasis never applies inside code, link addresses, or bare addresses.
 - A backslash does not escape: `\*` shows the backslash, and the `*` still pairs up.
