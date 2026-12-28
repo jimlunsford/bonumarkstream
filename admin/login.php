@@ -26,6 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf('admin-login');
     try {
         if (bms_attempt_login($username, bms_request_text($_POST, 'password'), $remember, $signOutOthers)) {
+            bms_note_admin_folder();
             bms_redirect($returnTo);
         }
         $error = bms_sign_in_could_not_finish() ? bms_sign_in_again_message() : 'That username and password did not work, or too many failed attempts were made.';

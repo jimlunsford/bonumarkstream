@@ -191,6 +191,27 @@ bts_section('A site that moved out of its folder', static function (): void {
     bts_site_stop($site);
 });
 
+bts_section('Another site at the address above', static function (): void {
+    // Stored in /old, open at the root, where another Bonumark left a
+    // remembered device's cookie.
+    $site = sm_site('', 'http://old.example', '/old');
+    $other = ['bms_remember' => str_repeat('a', 24) . ':' . str_repeat('b', 64)];
+    $jar = $other;
+    $login = (string)bts_request($site, '/admin/login.php', $jar)['body'];
+    $sent = bts_request($site, '/admin/login.php', $jar, ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD] + bts_form_fields($login, 'name="username"'), ['headers' => ['Referer: ' . bts_site($site)['origin'] . '/admin/login.php']]);
+    bts_check_same($sent['location'], '../admin/', 'With its cookie in the browser, signing in leads to');
+    $jar += $other;
+    bts_check_same(bts_request($site, '/admin/', $jar)['status'], 200, 'Admin, typed after');
+    bts_site_stop($site);
+
+    // Moved from the root into /blog, with another Admin at the root.
+    $site = sm_site('/blog', 'http://old.example', '');
+    $owner = bts_login($site);
+    bts_request($site, '/admin/', $owner, null, ['headers' => ['Referer: ' . bts_site($site)['origin'] . '/admin/index.php', 'Accept: text/html']]);
+    bts_check(str_contains((string)bts_request($site, '/admin/settings.php', $owner)['body'], 'href="../admin/settings.php"'), 'A link from another Admin at the root doesn\'t make Admin leave its folder for the rest of the session');
+    bts_site_stop($site);
+});
+
 bts_section('A site that moved into a folder', static function (): void {
     $site = sm_site('/blog', 'http://old.example', '');
     $here = bts_site($site)['base'];
@@ -251,7 +272,6 @@ bts_section('Behind a proxy that takes the folder away', static function (): voi
     $login = (string)bts_request($site, '/admin/login.php', $jar, null, ['headers' => ['Host: stream.example']])['body'];
     $sent = bts_request($site, '/admin/login.php', $jar, ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD] + bts_form_fields($login, 'name="username"'), $at('/admin/login.php'));
     bts_check_same($sent['location'], '/admin', 'Behind one that adds a folder, signing in leads to');
-    bts_request($site, '/admin/index.php', $jar, null, $at('/admin/login.php'));
     $general = (string)bts_request($site, '/admin/settings.php', $jar, null, ['headers' => ['Host: stream.example']])['body'];
     bts_check(str_contains($general, 'href="/admin/settings.php"') && !str_contains($general, 'use_open_address'), 'General, typed once signed in, keeps the site\'s folder and offers no change');
     $general = (string)bts_request($site, '/admin/settings.php', $jar, null, $at('/app/admin/'))['body'];

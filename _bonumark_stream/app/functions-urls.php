@@ -135,8 +135,21 @@ function bms_admin_opened_folder(): ?string
         return null;
     }
     // Neither cookie is sent to $open: the browser is at the stored folder.
-    if (!bms_folder_holds($stored, $open) && (bms_cookie_text(bms_session_cookie_name($stored)) !== '' || bms_cookie_text(bms_remember_cookie_name($stored)) !== '')) {
-        return null;
+    // The remembered device's has one name in every folder, so another site
+    // at the address above can have left one: it has to name a device here.
+    if (!bms_folder_holds($stored, $open)) {
+        if (bms_cookie_text(bms_session_cookie_name($stored)) !== '') {
+            return null;
+        }
+        static $namesDevice = null;
+        if (bms_cookie_text(bms_remember_cookie_name($stored)) !== '') {
+            require_once __DIR__ . '/auth-remember.php';
+            // Asked once in a request, which can change or end the device.
+            $namesDevice ??= bms_remember_cookie_names_device(bms_remember_cookie_name($stored));
+        }
+        if ($namesDevice === true) {
+            return null;
+        }
     }
     return $open;
 }
@@ -168,8 +181,9 @@ function bms_admin_came_from(string $open, string $stored): ?string
 /**
  * Keep in a signed-in session that its browser is at the stored folder while
  * the server runs Admin from another, as behind a proxy that changes the
- * path, once a page says so (bms_admin_came_from()). An address typed later
- * names no page it came from.
+ * path, once a form sent there says so (bms_admin_came_from()). An address
+ * typed later names no page it came from. Called for a form whose token was
+ * right: only this site's own pages have one.
  */
 function bms_note_admin_folder(): void
 {

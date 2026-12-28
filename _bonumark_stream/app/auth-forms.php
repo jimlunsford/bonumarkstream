@@ -30,6 +30,7 @@ function bms_verify_csrf(string $form = ''): void
     if (!bms_csrf_token_is_valid($form)) {
         bms_abort_request('Invalid request token.', 403);
     }
+    bms_note_admin_folder();
 }
 
 /**
