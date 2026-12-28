@@ -475,6 +475,14 @@ function bms_activitypub_kept_reply_details(?array $note): array
         'visibility' => $note !== null ? bms_activitypub_note_visibility($note) : '',
     ];
 }
+
+/** Whether two replies' details (bms_activitypub_reply_receipt_details()) show the same: the warning, and each picture with its description. */
+function bms_activitypub_reply_shows_same(array $left, array $right): bool
+{
+    $media = static fn(array $details): array => array_map(static fn(array $item): array => [$item['url'], $item['alt_text']], $details['media']);
+    return $left['warning'] === $right['warning'] && $media($left) === $media($right);
+}
+
 function bms_activitypub_process_reply_create(array $activity, array $remoteActor, int $receiptId): string
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
@@ -519,6 +527,12 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
     return $retired ? 'reply_target_retired' : 'reply_pending';
 }
 
+/**
+ * Take an author's edit of a reply. An approved reply whose cleaned text,
+ * pictures or warning differ waits for approval again, and isn't public until
+ * then. It keeps the moderator who approved it and loses the time, which
+ * tells it from one that never was (bms_activitypub_reply_changed_since_approval()).
+ */
 function bms_activitypub_process_reply_update(array $activity, int $receiptId): string
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
@@ -545,11 +559,25 @@ function bms_activitypub_process_reply_update(array $activity, int $receiptId): 
     }
     $content = bms_activitypub_remote_note_content($note, bms_activitypub_remote_media_items($note['attachment'] ?? []) !== []);
     $hash = hash('sha256', (string)$content['html']);
+    $receipt = bms_db()->prepare('SELECT activity_json FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE id = :id LIMIT 1');
+    $receipt->execute(['id' => (int)$reply['last_receipt_id']]);
+    $same = hash_equals((string)$reply['content_hash'], $hash) && bms_activitypub_reply_shows_same(
+        bms_activitypub_reply_receipt_details((string)$receipt->fetchColumn()),
+        bms_activitypub_reply_receipt_details(bms_activitypub_receipt_json($activity))
+    );
+    $waits = !$same && (string)$reply['moderation_state'] === 'approved';
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, content_html = :content_html, content_text = :content_text, content_hash = :content_hash, remote_updated_at = :remote_updated_at, updated_at = UTC_TIMESTAMP() WHERE id = :id');
+    $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, content_html = :content_html, content_text = :content_text, content_hash = :content_hash, remote_updated_at = :remote_updated_at, ' . ($waits ? "moderation_state = 'pending', moderated_at = NULL, " : '') . 'updated_at = UTC_TIMESTAMP() WHERE id = :id');
     $stmt->execute(['activity_uri' => $activityUri, 'receipt_id' => $receiptId, 'content_html' => (string)$content['html'], 'content_text' => (string)$content['text'], 'content_hash' => $hash, 'remote_updated_at' => bms_activitypub_remote_datetime($note['updated'] ?? null), 'id' => (int)$reply['id']]);
     bms_activitypub_clear_receipt_json((int)$reply['last_receipt_id'], $receiptId);
-    return hash_equals((string)$reply['content_hash'], $hash) ? 'reply_update_unchanged' : 'reply_updated';
+    return $same ? 'reply_update_unchanged' : 'reply_updated';
+}
+
+/** Whether a reply that waits for approval was approved before, and its author changed it since. */
+function bms_activitypub_reply_changed_since_approval(array $reply): bool
+{
+    return (string)($reply['moderation_state'] ?? '') === 'pending'
+        && ($reply['moderated_at'] ?? null) === null && (int)($reply['moderator_user_id'] ?? 0) > 0;
 }
 
 function bms_activitypub_process_reply_delete(array $activity, int $receiptId): string
@@ -927,7 +955,7 @@ function bms_activitypub_lift_block(string $actorUri, string $since): void
     $actor = ['actor_uri' => $actorUri];
     $pdo->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'blocked'")->execute($actor);
     // Earlier versions left the moderator on a reply a block hid.
-    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'pending', moderated_at = NULL, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active' AND moderation_state = 'hidden' AND (moderator_user_id IS NULL OR moderated_at BETWEEN :since AND DATE_ADD(:until, INTERVAL 1 MINUTE))")->execute($actor + ['since' => $since, 'until' => $since]);
+    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'pending', moderator_user_id = NULL, moderated_at = NULL, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active' AND moderation_state = 'hidden' AND (moderator_user_id IS NULL OR moderated_at BETWEEN :since AND DATE_ADD(:until, INTERVAL 1 MINUTE))")->execute($actor + ['since' => $since, 'until' => $since]);
     $pdo->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'active', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'blocked'")->execute($actor);
     // Its cached notes were emptied. One that a like, a boost or a reply of
     // the owner's names is fetched again when it is used; the others go.

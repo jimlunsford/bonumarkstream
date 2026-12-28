@@ -50,6 +50,9 @@ function bms_ap_admin_reply_lines(array $reply): string {
 /** What the owner has to know of a remote reply before approving it, above its text. */
 function bms_ap_admin_reply_marks(array $reply, array $details): void {
     $marks=[];
+    if ((string)($reply['lifecycle_state']??'')==='active' && bms_activitypub_reply_changed_since_approval($reply)) {
+        $marks[]='You approved this reply before, and its author has changed it since. It isn’t public until you approve it again.';
+    }
     $private=bms_activitypub_visibility_label($details['visibility']);
     if ($private!=='') { $marks[]=$private.'. Visitors don’t see it, even when you approve it.'; }
     if ($details['warning']!=='') { $marks[]='Content warning: '.$details['warning']; }
