@@ -115,6 +115,8 @@ function bms_settings_test_stylesheet(string $site, array $screen, string $path)
 }
 
 $site = bts_site_start([
+    // A config.php this test changes is read again at once.
+    'php_ini' => ['opcache.enable=0'],
     'timezone' => 'America/Indiana/Indianapolis',
     'config' => ['site_name' => 'Settings Fixture', 'site_tagline' => 'Saved tagline', 'site_admin_email' => 'saved@example.test'],
     'accounts' => ['commenter' => 'commenter'],
@@ -222,12 +224,44 @@ if ($renamed === '') {
     // As where the system's time zones, without the earlier names, are PHP's.
     bts_skip('A site on a zone that was renamed', 'this PHP knows none of them');
 }
-foreach (($renamed === '' ? [] : [$renamed => $renamed]) + ['Pacific/Auckland' => 'Pacific/Auckland', 'Not/A_Timezone' => 'UTC'] as $stored => $kept) {
+foreach (($renamed === '' ? [] : [$renamed => $renamed]) + ['Pacific/Auckland' => 'Pacific/Auckland'] as $stored => $kept) {
     $store('timezone', $stored);
     $fields = $general();
     bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_name' => 'Another name'] + $fields);
     bts_check($fields['timezone'] === $kept && $value('timezone') === $kept, 'A site on ' . $stored . ' has ' . $kept . ' chosen in General, and after a save of another field (' . $fields['timezone'] . ', ' . $value('timezone') . ')');
 }
+
+// Work 87: so does one this PHP doesn't know, and System Check and General
+// say that the site runs on UTC.
+$unknown = 'The site’s time zone is Not/A_Timezone, which this server’s PHP doesn’t know. The site runs on UTC until you choose another.';
+$zoneRow = static function () use ($site, &$sessions): string {
+    preg_match_all('#<article class="system-check-row">(.*?)</article>#s', bts_request($site, '/admin/system-check.php', $sessions['owner'])['body'], $rows);
+    return (string)(array_values(array_filter($rows[1], static fn(string $row): bool => str_contains($row, '<h3>Time zone</h3>')))[0] ?? '');
+};
+$store('timezone', 'Not/A_Timezone');
+$configFile = bts_site($site)['root'] . '/_bonumark_stream/config.php';
+$config = (string)file_get_contents($configFile);
+foreach (['in its settings' => true, 'in config.php' => false] as $where => $inSettings) {
+    if (!$inSettings) {
+        $pdo->exec("DELETE FROM `{$prefix}settings` WHERE setting_key = 'timezone'");
+        $written = (string)preg_replace("/('timezone'\\s*=>\\s*)'[^']*'/", "$1'Not/A_Timezone'", $config, 1, $count);
+        file_put_contents($configFile, $count === 1 ? $written : (string)preg_replace('/return (array \\(|\\[)/', "return $1'timezone' => 'Not/A_Timezone',", $config, 1));
+        bts_run($site, 'bts_out(true);');
+    }
+    $screen = bts_request($site, '/admin/settings.php', $sessions['owner'])['body'];
+    $row = $zoneRow();
+    bts_check(str_contains($row, 'WARN') && str_contains(html_entity_decode($row, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $unknown) && preg_match('#<a [^>]*href="[^"]*/admin/settings\.php">Choose a time zone in General</a>#', $row) === 1, 'System Check names a zone ' . $where . ' that PHP doesn\'t know, says what the site runs on, and links General');
+    bts_check(str_contains(html_entity_decode($screen, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $unknown) && $general()['timezone'] === 'Not/A_Timezone', 'General says so too, and has it chosen');
+    bts_check((string)bts_run($site, 'bts_out(bms_site_timezone_name());') === 'UTC', 'The site runs on UTC');
+    bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_name' => 'Zone name'] + $general());
+    bts_check($value('timezone') === 'Not/A_Timezone' && $value('site_name') === 'Zone name', 'A save of another field doesn\'t change it');
+}
+file_put_contents($configFile, $config);
+bts_request($site, '/admin/settings.php', $sessions['owner'], ['timezone' => 'Pacific/Auckland'] + $general());
+bts_check($value('timezone') === 'Pacific/Auckland' && str_contains($zoneRow(), 'The site runs on Pacific/Auckland.') && !str_contains($zoneRow(), 'WARN') && !isset($general()['timezone_unknown']), 'Another one is chosen in General, and System Check has nothing to say');
+$screen = bts_request($site, '/admin/settings.php', $sessions['owner'])['body'];
+bts_check(!str_contains($screen, 'Not/A_Timezone'), 'and the unknown one is no longer in the list');
+
 $identityForm = static fn(): array => bts_form_fields((string)bts_request($site, '/admin/site-identity.php', $sessions['owner'])['body'], 'name="site_footer_text"');
 foreach (['Boats & weather', 'Say "hi" & <a href="https://example.test/?a=1&b=2">it\'s here</a>', 'AT&T; R&D', 'one &lt; two &amp;lt; three', 'a < b'] as $typed) {
     bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_tagline' => $typed] + $general());

@@ -89,6 +89,32 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await page.keyboard.press('Control+V');
   };
 
+  // Work 87: italics that come to stand against a letter stay italic, also
+  // where bold text in code, which Markdown can't hold, is in the paragraph.
+  await step('Italics written with underscores, against a letter', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    for (const [markdown, code, expected] of [
+      ['Then _wait_ for it', false, 'Then *wait*for it'],
+      ['Run `make` then _wait_ for it', true, 'Run `make` then *wait*for it'],
+      ['**Then _wait_ for** it', false, '**Then** ***wait*****for** it'],
+    ]) {
+      await fill(markdown);
+      await page.evaluate((code) => {
+        const visual = document.querySelector('#visual-editor');
+        if (code) { visual.querySelector('code').innerHTML = '<strong>mak</strong>e'; }
+        const after = visual.querySelector('em').nextSibling;
+        const range = document.createRange();
+        range.setStart(after, 1);
+        range.collapse(true);
+        visual.focus();
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      }, code);
+      await page.keyboard.press('Backspace');
+      same(await read(), expected, 'Without the space after it, ' + markdown + ' keeps its italics');
+    }
+  });
+
   await step('Text a code box shows', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const boxed = 'Run:\n\n```sh\nls\ncd x\n```\n\nThen **read** it.\n\nEnd.';
@@ -373,6 +399,24 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await edges('[data-stream-form] .local-places-picker'), [390, true], 'The composer fits the screen with a place chosen');
     same(await small.evaluate(() => Math.round(document.querySelector('[data-stream-form]').getBoundingClientRect().right) <= 390), true, 'and so does its whole form');
     await phone.close();
+    // The narrowest phones (Work 87): the More menu, and a player in a post,
+    // which has no size of its own here, so the browser's of 300 pixels.
+    await page.goto(base + '/');
+    await page.locator('[data-stream-body]').first().fill('A film.\n\n[A film](/media/2026/01/film.mp4)');
+    await Promise.all([page.waitForNavigation(), page.locator('[data-stream-primary-submit]').first().click()]);
+    for (const width of [320, 360]) {
+      const narrow = await browser.newContext({viewport: {width, height: 640}, isMobile: true, hasTouch: true});
+      const tiny = await narrow.newPage();
+      tiny.setDefaultTimeout(15000);
+      await signIn(tiny);
+      await tiny.goto(base + '/?compose=1#stream-composer');
+      await tiny.locator('[data-stream-body]').first().click();
+      await tiny.locator('[data-stream-more-menu] summary').first().click();
+      same(await tiny.evaluate(() => { const menu = document.querySelector('.stream-compose-more-menu').getBoundingClientRect(); return [menu.left >= 0, menu.right <= window.innerWidth, menu.width > 200]; }), [true, true, true], 'The More menu fits a screen of ' + width + ' pixels');
+      same(await tiny.evaluate(() => { const film = document.querySelector('.stream-card video'); return film.getBoundingClientRect().right <= film.parentElement.getBoundingClientRect().right + 0.5; }), true, 'A film is no wider than its post on a screen of ' + width + ' pixels');
+      await narrow.close();
+    }
+    same(await page.evaluate(() => Math.round(document.querySelector('.stream-card video').getBoundingClientRect().width)), 300, 'On a wide one it keeps its own size');
   });
 
   await browser.close();

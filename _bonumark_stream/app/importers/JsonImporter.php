@@ -290,7 +290,7 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         $body = preg_replace('#<br\b(?:[^<>"\']|"[^"]*"|\'[^\']*\')*>[ \t]*(?:\r\n|\n|\r)?#i', $break . "\n", $body) ?? $body;
         $body = BMS_HtmlMarkdown::linksAndImages($body);
         $body = trim(html_entity_decode(bms_html_strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-        return trim(BMS_HtmlMarkdown::lineBreaks($body, $break));
+        return trim(BMS_HtmlMarkdown::settled(BMS_HtmlMarkdown::lineBreaks($body, $break)));
     }
 
     /** @param array<string,mixed> $record @param list<string> $keys */

@@ -130,6 +130,7 @@ function bms_activitypub_following_presentation_row(array $row): array
         'sensitive' => !empty($metadata['sensitive']),
         'media' => $state === 'active' ? $media : [],
         'visibility_label' => bms_activitypub_visibility_label($visibility),
+        'answer_notice' => bms_activitypub_answer_notice($visibility),
         // The server refuses a Boost of a note that wasn't sent to the public.
         'can_boost' => in_array($visibility, ['public', ''], true),
         'in_reply_to' => $inReplyTo,

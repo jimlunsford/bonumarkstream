@@ -270,6 +270,9 @@
   const MD_IMAGE_WHOLE = new RegExp('^' + MD_IMAGE + '$');
   const MD_LINK_WHOLE = new RegExp('^' + MD_LINK + '$');
   const MD_TOKEN_LIMIT = 0x18FF;
+  // bms_markdown_word_underscores(): a run of underscores inside a word, with
+  // a letter or a digit on both sides, after the letter before it.
+  const MD_WORD_UNDERSCORES = /([\p{L}\p{N}](?:(?![\u20E3\uFE0F])\p{M})*)(_+)(?=[\p{L}\p{N}])/gu;
 
   // PHP's trim() and rtrim(), which leave other whitespace in place. They
   // step in from the ends: a regular expression for the end of a line takes
@@ -1151,7 +1154,16 @@
       const alt = mdAttributeValue(attributes, 'alt');
       return token(source(whole), image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), source(whole)));
     }
+    // bms_markdown_emphasis(): underscores inside a word are text, held as
+    // one element while the marks are read.
+    let wordUnderscore = '';
     function emphasis(value, from) {
+      if (from === 0 && value.indexOf('_') !== -1) {
+        value = value.replace(MD_WORD_UNDERSCORES, function (whole, before, run) {
+          wordUnderscore = wordUnderscore || token('_', '_');
+          return before + wordUnderscore.repeat(run.length);
+        });
+      }
       const rules = [
         { pattern: /\*\*([^*]+)\*\*/g, tag: 'strong', prefixed: false },
         { pattern: /__([^_]+)__/g, tag: 'strong', prefixed: false },
@@ -1521,7 +1533,7 @@
     const href = mdCleanUrl(target);
     visual.querySelectorAll('a[href="' + marker + '"]').forEach(function (link) {
       link.setAttribute('href', href);
-      link.setAttribute('data-md', '[' + mdTrim(mdInlineChildren(link, true)) + '](' + target + ')');
+      link.setAttribute('data-md', '[' + mdTrim(mdInlineText(Array.from(link.childNodes), true)) + '](' + target + ')');
     });
   }
 
@@ -1591,13 +1603,203 @@
     return mdInlineNodes(Array.from(node.childNodes), singleLine);
   }
 
+  // The marks of bold and italic text written with underscores, held as
+  // these characters, which no text holds, until the text beside them is
+  // known (mdInlineText()).
+  const MD_ITALIC_OPEN = '\uFDD0';
+  const MD_ITALIC_CLOSE = '\uFDD1';
+  const MD_BOLD_OPEN = '\uFDD2';
+  const MD_BOLD_CLOSE = '\uFDD3';
+  const MD_HELD_MARKS = /[\uFDD0-\uFDD3]/g;
+
+  // mdWrapMarker() with one of those characters at the start, and the one
+  // for the end at the end.
+  function mdHoldMarks(content, opening, closing) {
+    const held = mdWrapMarker(content, opening);
+    const at = held.lastIndexOf(opening);
+    return at === -1 ? held : held.slice(0, at) + closing + held.slice(at + 1);
+  }
+
+  function mdHeldMark(character, mark) {
+    return mark.repeat(character === MD_BOLD_OPEN || character === MD_BOLD_CLOSE ? 2 : 1);
+  }
+
+  // The Markdown of the nodes of one line, paragraph, or label. Bold and
+  // italic text keeps the underscores it is written with while it reads with
+  // them as the pane shows it. Where one comes to stand inside a word, or
+  // beside an underscore of the text, it does not: then asterisks are
+  // written, for that text alone where that will do. Bold text holds no
+  // asterisk, so italic text in it can take all of them, with the bold text
+  // in pieces (mdStarred()). Where asterisks in the text leave no way to
+  // write it, or the text typed is Markdown of its own, a mark inside a word
+  // is left out, so it shows as no underscore.
+  function mdInlineText(nodes, singleLine) {
+    const held = mdInlineNodes(nodes, singleLine);
+    if (held.search(MD_HELD_MARKS) === -1) { return held; }
+    // Each mark, where it stands in the text written with underscores.
+    const marks = [];
+    const open = [];
+    let written = '';
+    let last = 0;
+    held.replace(MD_HELD_MARKS, function (character, offset) {
+      written += held.slice(last, offset);
+      last = offset + 1;
+      const mark = { from: written.length, to: 0, pair: null, inWord: false, beside: false };
+      written += mdHeldMark(character, '_');
+      mark.to = written.length;
+      if (character === MD_ITALIC_OPEN || character === MD_BOLD_OPEN) {
+        open.push(mark);
+      } else {
+        mark.pair = open.pop() || null;
+      }
+      marks.push(mark);
+      return character;
+    });
+    written += held.slice(last);
+    const shown = mdShown(nodes);
+    if (mdShownOf(written) === shown) { return written; }
+
+    written.replace(MD_WORD_UNDERSCORES, function (whole, before, run, offset) {
+      const from = offset + before.length;
+      marks.forEach(function (mark) {
+        mark.inWord = mark.inWord || (mark.from < from + run.length && mark.to > from);
+      });
+      return whole;
+    });
+    marks.forEach(function (mark) {
+      mark.beside = written.charAt(mark.from - 1) === '_' || written.charAt(mark.to) === '_';
+      if (!mark.pair) { return; }
+      mark.inWord = mark.pair.inWord = mark.inWord || mark.pair.inWord;
+      mark.beside = mark.pair.beside = mark.beside || mark.pair.beside;
+    });
+    function rewritten(which, instead) {
+      let index = 0;
+      return held.replace(MD_HELD_MARKS, function (character) {
+        const mark = marks[index];
+        index += 1;
+        return mdHeldMark(character, which(mark) ? instead : '_');
+      });
+    }
+    function inWord(mark) { return mark.inWord; }
+    // Each node with a mark inside a word with all its marks asterisks, and
+    // the others as they are.
+    function byNode() {
+      let index = 0;
+      return nodes.map(function (node) {
+        const own = mdInline(node, singleLine);
+        const count = (own.match(MD_HELD_MARKS) || []).length;
+        index += count;
+        return marks.slice(index - count, index).some(inWord) ? mdStarred([node], singleLine) : own.replace(MD_HELD_MARKS, function (character) { return mdHeldMark(character, '_'); });
+      }).join('');
+    }
+    const candidates = [
+      rewritten(inWord, '*'),
+      rewritten(function (mark) { return mark.inWord || mark.beside; }, '*'),
+      byNode(),
+      rewritten(function () { return true; }, '*'),
+      mdStarred(nodes, singleLine)
+    ];
+    const reads = candidates.map(mdShownOf);
+    for (let i = 0; i < candidates.length; i += 1) {
+      if (reads[i] === shown) { return candidates[i]; }
+    }
+    // Something else in the line reads otherwise, such as bold text in code:
+    // the first that keeps every character.
+    const text = shown.replace(MD_SHOWN_MARKS, '');
+    candidates.push(rewritten(inWord, ''));
+    reads.push(mdShownOf(candidates[candidates.length - 1]));
+    for (let i = 0; i < candidates.length; i += 1) {
+      if (reads[i].replace(MD_SHOWN_MARKS, '') === text) { return candidates[i]; }
+    }
+    return candidates[0];
+  }
+
+  // What nodes show, without white space: each character after what it is
+  // shown in, bold, italic, code, or a link, and each picture and player.
+  const MD_SHOWN_MARKS = /\u0001[bi]*\u0002/g;
+
+  function mdShown(nodes) {
+    let shown = '';
+    (function walk(list, marks, inside) {
+      list.forEach(function (node) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          Array.from((node.nodeValue || '').replace(/[\s\u0000-\u0002]+/g, '')).forEach(function (character) {
+            shown += '\u0001' + marks + '\u0002' + inside + character;
+          });
+          return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) { return; }
+        const tag = node.tagName.toLowerCase();
+        if (/^(img|audio|video)$/.test(tag)) {
+          shown += '\u0001\u0002<' + tag + ' ' + (node.getAttribute('src') || '') + '>';
+          return;
+        }
+        if (tag === 'script' || tag === 'style') { return; }
+        const bold = marks.indexOf('b') !== -1 || tag === 'strong' || tag === 'b';
+        const italic = marks.indexOf('i') !== -1 || tag === 'em' || tag === 'i';
+        walk(Array.from(node.childNodes), (bold ? 'b' : '') + (italic ? 'i' : ''), tag === 'a' || tag === 'code' ? inside + '<' + tag + '>' : inside);
+      });
+    })(nodes, '', '');
+    return shown;
+  }
+
+  function mdShownOf(markdown) {
+    const template = document.createElement('template');
+    template.innerHTML = mdRenderInline(markdown.replace(/\u0000/g, '  '));
+    return mdShown(Array.from(template.content.childNodes));
+  }
+
+  // The Markdown of nodes with every bold and italic mark an asterisk, each
+  // where the renderer reads it: italic text around the bold text in it, and
+  // bold text in pieces where italic text begins or ends in it, as in
+  // "**un*****believ*****able**".
+  function mdStarred(nodes, singleLine) {
+    const runs = [];
+    function add(text, bold, italic) {
+      if (text === '') { return; }
+      const blank = /^\s*$/.test(text);
+      const run = { text: text, bold: bold && !blank, italic: italic && !blank };
+      const before = runs[runs.length - 1];
+      if (before && before.bold === run.bold && before.italic === run.italic) {
+        before.text += text;
+      } else {
+        runs.push(run);
+      }
+    }
+    (function walk(list, bold, italic) {
+      list.forEach(function (node) {
+        const tag = node.nodeType === Node.ELEMENT_NODE ? node.tagName.toLowerCase() : '';
+        if (tag === '' || /^(br|script|style|code|a|img|audio|video)$/.test(tag)) {
+          add(mdInline(node, singleLine), bold, italic);
+          return;
+        }
+        const apart = MD_SPACED_TAGS.indexOf(tag) !== -1 ? ' ' : (mdIsBlockNode(node) ? (singleLine ? ' ' : '\n') : '');
+        add(apart, false, false);
+        walk(Array.from(node.childNodes), bold || tag === 'strong' || tag === 'b', italic || tag === 'em' || tag === 'i');
+        add(apart, false, false);
+      });
+    })(nodes, false, false);
+    let markdown = '';
+    let italics = '';
+    runs.concat([{ text: '', bold: false, italic: false }]).forEach(function (run) {
+      const text = run.bold ? mdWrapMarker(run.text, '**') : run.text;
+      if (run.italic) {
+        italics += text;
+        return;
+      }
+      markdown += (italics === '' ? '' : mdWrapMarker(italics, '*')) + text;
+      italics = '';
+    });
+    return markdown;
+  }
+
   // A line break typed in the pane comes back as MD_HARD_BREAK and a new
   // line; a line break in the text as a new line alone.
   const MD_HARD_BREAK = '\u0000';
 
   function mdInline(node, singleLine) {
     if (node.nodeType === Node.TEXT_NODE) {
-      const text = (node.nodeValue || '').replace(/\u00A0/g, ' ').replace(/\u0000/g, '');
+      const text = (node.nodeValue || '').replace(/\u00A0/g, ' ').replace(/[\u0000\uFDD0-\uFDD3]/g, '');
       return singleLine ? text.replace(/[ \t\n\r\f]+/g, ' ') : text.replace(/[ \t\r\f]+/g, ' ');
     }
     if (node.nodeType !== Node.ELEMENT_NODE) { return ''; }
@@ -1606,20 +1808,26 @@
     if (tag === 'script' || tag === 'style') { return ''; }
     const unchanged = mdUnchangedSource(node);
     // A line break inside an unchanged element stays a line break.
-    if (unchanged !== null) { return mdLineBreakSpaces(unchanged, function () { return MD_HARD_BREAK; }); }
+    if (unchanged !== null) {
+      const kept = mdLineBreakSpaces(unchanged, function () { return MD_HARD_BREAK; });
+      if (kept.charAt(0) !== '_' || !/^(strong|b|em|i)$/.test(tag)) { return kept; }
+      return tag === 'strong' || tag === 'b' ? MD_BOLD_OPEN + kept.slice(2, -2) + MD_BOLD_CLOSE : MD_ITALIC_OPEN + kept.slice(1, -1) + MD_ITALIC_CLOSE;
+    }
     const written = node.getAttribute('data-md') || '';
     if (tag === 'strong' || tag === 'b') {
-      return mdWrapMarker(mdInlineChildren(node, singleLine), written.indexOf('__') === 0 ? '__' : '**');
+      const inner = mdInlineChildren(node, singleLine);
+      return written.indexOf('__') === 0 ? mdHoldMarks(inner, MD_BOLD_OPEN, MD_BOLD_CLOSE) : mdWrapMarker(inner, '**');
     }
     if (tag === 'em' || tag === 'i') {
-      return mdWrapMarker(mdInlineChildren(node, singleLine), written.charAt(0) === '_' ? '_' : '*');
+      const inner = mdInlineChildren(node, singleLine);
+      return written.charAt(0) === '_' ? mdHoldMarks(inner, MD_ITALIC_OPEN, MD_ITALIC_CLOSE) : mdWrapMarker(inner, '*');
     }
     if (tag === 'code') {
       const code = mdSpacedText(node).replace(/\u00A0/g, ' ').replace(/`/g, '').replace(/[\r\n]+/g, ' ');
       return code === '' ? '' : '`' + code + '`';
     }
     if (tag === 'a') {
-      const label = mdTrim(mdInlineChildren(node, true));
+      const label = mdTrim(mdInlineText(Array.from(node.childNodes), true));
       const target = mdTarget(node, 'href', written);
       if (label === '') { return ''; }
       if (written !== '' && written.charAt(0) !== '[' && label === written) { return label; }
@@ -1645,7 +1853,7 @@
 
   // A heading, list item, or table cell is one line.
   function mdInlineLine(nodes) {
-    return mdTrim(mdInlineNodes(nodes, true));
+    return mdTrim(mdInlineText(nodes, true));
   }
 
   // A paragraph keeps its lines where no line after the first can start
@@ -1653,7 +1861,7 @@
   // is written as a hard break, two spaces at the end of the line.
   function mdParagraphLines(nodes) {
     const parts = [];
-    mdInlineNodes(nodes, false).split('\n').forEach(function (part) {
+    mdInlineText(nodes, false).split('\n').forEach(function (part) {
       const text = mdTrimSpaces(part.replace(/\u0000/g, ''));
       if (text !== '') { parts.push({ text: text, hard: part.indexOf(MD_HARD_BREAK) !== -1 }); }
     });

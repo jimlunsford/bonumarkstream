@@ -1097,7 +1097,9 @@ function bms_markdown_unescape(string $value): string
  *   written as %20, and each tab as %09;
  * - title: the title as written with the space before it, or '';
  * - images: for a link, the images in its label as $rewrite left them,
- *   those it removed left out.
+ *   those it removed left out;
+ * - code: whether it stands in a code block or a code span, where the
+ *   public page shows it as text.
  * It returns the text to put in its place, or null to keep it.
  *
  * An address in angle brackets, or with balanced parentheses, is read as
@@ -1119,40 +1121,66 @@ function bms_markdown_rewrite_references(string $body, callable $rewrite, string
     // A link's label holds whole images, and text that is not a "]" and does
     // not start one, so an image is never read as a link's label and address.
     $label = '((?:[^\]!\n]++|' . $line . '|!(?!\[)|!\[' . $alt . '\]\((?:' . $url . ')(?:\s+"[^"]*")?\))*+)';
-    $images = static function (string $text) use ($image, $rewrite): array {
+    // Where the code is. A code block is read on its own, a line at a time,
+    // so nothing goes on into it from the text around it.
+    $code = bms_markdown_code_ranges($body);
+    $inCode = static function (int $at) use ($code): bool {
+        [$low, $high] = [0, count($code) - 1];
+        while ($low <= $high) {
+            $middle = intdiv($low + $high, 2);
+            if ($at >= $code[$middle][0] && $at < $code[$middle][1]) {
+                return true;
+            }
+            [$low, $high] = $at < $code[$middle][0] ? [$low, $middle - 1] : [$middle + 1, $high];
+        }
+        return false;
+    };
+    $images = static function (string $text, int $from) use ($image, $rewrite, $inCode): array {
         $kept = [];
         $alts = [];
-        $text = preg_replace_callback('/' . $image . '/', static function (array $m) use ($rewrite, &$kept, &$alts): string {
-            $alts[] = trim((string)$m[1]);
-            $result = $rewrite(['image' => true, 'whole' => (string)$m[0], 'label' => (string)$m[1], 'url' => bms_markdown_angle_address((string)$m[2]), 'href' => bms_markdown_angle_url((string)$m[2]), 'title' => (string)$m[3], 'images' => []]);
-            $result = $result ?? (string)$m[0];
+        $text = preg_replace_callback('/' . $image . '/', static function (array $m) use ($rewrite, $inCode, $from, &$kept, &$alts): string {
+            [$whole, $at] = $m[0];
+            [$written, $address, $titlePart] = [(string)$m[1][0], (string)$m[2][0], (string)$m[3][0]];
+            $alts[] = trim($written);
+            $result = $rewrite(['image' => true, 'whole' => $whole, 'label' => $written, 'url' => bms_markdown_angle_address($address), 'href' => bms_markdown_angle_url($address), 'title' => $titlePart, 'images' => [], 'code' => $inCode($from + $at)]);
+            $result = $result ?? $whole;
             if ($result !== '') {
                 $kept[] = $result;
             }
             return $result;
-        }, $text) ?? $text;
+        }, $text, -1, $count, PREG_OFFSET_CAPTURE) ?? $text;
         return [$text, $kept, $alts];
     };
-    return preg_replace_callback('/' . $image . '|\[' . $label . '\]\((' . $url . ')' . $title . '\)/', static function (array $m) use ($rewrite, $images): string {
-        if (str_starts_with((string)$m[0], '!')) {
-            return $images((string)$m[0])[0];
+    $read = static fn(string $text, int $from): string => preg_replace_callback('/' . $image . '|\[' . $label . '\]\((' . $url . ')' . $title . '\)/', static function (array $m) use ($rewrite, $images, $inCode, $from): string {
+        [$whole, $at] = $m[0];
+        if (str_starts_with($whole, '!')) {
+            return $images($whole, $from + $at)[0];
         }
-        [$written, $address, $titlePart] = [(string)$m[4], (string)$m[5], (string)($m[6] ?? '')];
-        [$text, $kept, $alts] = $images($written);
+        [$written, $address, $titlePart] = [(string)$m[4][0], (string)$m[5][0], (string)($m[6][0] ?? '')];
+        [$text, $kept, $alts] = $images($written, $from + $m[4][1]);
         if (trim($text) === '' && trim($written) !== '') {
             $named = trim(implode(' ', array_filter($alts, static fn(string $alt): bool => $alt !== '')));
             $text = str_replace(["\r", "\n", '[', ']'], [' ', ' ', '', ''], $named !== '' ? $named : bms_markdown_angle_address($address));
         }
         $whole = '[' . $text . '](' . $address . $titlePart . ')';
-        return $rewrite(['image' => false, 'whole' => $whole, 'label' => $text, 'url' => bms_markdown_angle_address($address), 'href' => bms_markdown_angle_url($address), 'title' => $titlePart, 'images' => $kept]) ?? $whole;
-    }, $body) ?? $body;
+        return $rewrite(['image' => false, 'whole' => $whole, 'label' => $text, 'url' => bms_markdown_angle_address($address), 'href' => bms_markdown_angle_url($address), 'title' => $titlePart, 'images' => $kept, 'code' => $inCode($from + $at)]) ?? $whole;
+    }, $text, -1, $count, PREG_OFFSET_CAPTURE) ?? $text;
+    $written = '';
+    $at = 0;
+    foreach ($code as [$start, $end]) {
+        if (($start === 0 || $body[$start - 1] === "\n") && ($end === strlen($body) || $body[$end] === "\n")) {
+            $written .= $read(substr($body, $at, $start - $at), $at) . $read(substr($body, $start, $end - $start), $start);
+            $at = $end;
+        }
+    }
+    return $written . $read(substr($body, $at), $at);
 }
 
 /**
  * The Markdown images and links of $body, in the order they are written, as
  * bms_markdown_rewrite_references() reads them.
  *
- * @return list<array{image:bool,whole:string,label:string,url:string,href:string,title:string,images:list<string>}>
+ * @return list<array{image:bool,whole:string,label:string,url:string,href:string,title:string,images:list<string>,code:bool}>
  */
 function bms_markdown_references(string $body, string $url = '[^)\s]+'): array
 {
@@ -1303,13 +1331,65 @@ function bms_inline_markdown(string $text): string
     return str_replace($marker, '', $text);
 }
 
-/** Bold and italic, in both spellings, over escaped inline text. */
+/**
+ * Bold and italic, in both spellings, over escaped inline text.
+ *
+ * Underscores inside a word, with a letter or a digit on both sides, are
+ * text (bms_markdown_word_underscores()): while the marks are read, each
+ * stands as a byte no text holds. A placeholder begins and ends with its
+ * marker, so a code span, a link, or an image is no letter beside one.
+ */
 function bms_markdown_emphasis(string $text): string
 {
-    $text = preg_replace('/\*\*([^*]+)\*\*/', '<strong>$1</strong>', $text) ?? $text;
-    $text = preg_replace('/__([^_]+)__/', '<strong>$1</strong>', $text) ?? $text;
-    $text = preg_replace('/(?<!\*)\*([^*]+)\*(?!\*)/', '<em>$1</em>', $text) ?? $text;
-    return preg_replace('/(?<!_)_([^_]+)_(?!_)/', '<em>$1</em>', $text) ?? $text;
+    if (!str_contains($text, '_') && !str_contains($text, '*')) {
+        return $text;
+    }
+    $word = "\xFF";
+    $text = preg_replace_callback(bms_markdown_word_underscores(), static fn(array $m): string => str_repeat($word, strlen($m[0])), $text) ?? $text;
+    $held = [];
+    $text = bms_markdown_emphasis_marks($text, 0, $held);
+    $filled = static function (string $text) use (&$filled, &$held): string {
+        return preg_replace_callback('/\xFE(\d+)\xFE/', static fn(array $m): string => $filled($held[(int)$m[1]]), $text) ?? $text;
+    };
+    return str_replace($word, '_', $held === [] ? $text : $filled($text));
+}
+
+/**
+ * $text with each run of bold or italic read from pass $from on held in
+ * $held, and its number between two bytes no text holds in its place. The
+ * text in a run is read on its own, so a run begins and ends inside the one
+ * it is in, as emphasis() in assets/editor.js reads it.
+ *
+ * @param list<string> $held
+ */
+function bms_markdown_emphasis_marks(string $text, int $from, array &$held): string
+{
+    $passes = [
+        ['/\*\*([^*]+)\*\*/', 'strong'],
+        ['/__([^_]+)__/', 'strong'],
+        ['/(?<!\*)\*([^*]+)\*(?!\*)/', 'em'],
+        ['/(?<!_)_([^_]+)_(?!_)/', 'em'],
+    ];
+    for ($pass = $from; $pass < 4; $pass++) {
+        [$pattern, $tag] = $passes[$pass];
+        $text = preg_replace_callback($pattern, static function (array $m) use ($tag, $pass, &$held): string {
+            $inner = bms_markdown_emphasis_marks($m[1], $pass + 1, $held);
+            $held[] = '<' . $tag . '>' . $inner . '</' . $tag . '>';
+            return "\xFE" . (count($held) - 1) . "\xFE";
+        }, $text) ?? $text;
+    }
+    return $text;
+}
+
+/**
+ * The pattern of a run of underscores inside a word: a letter or a digit of
+ * any script on both sides, the one before it with its accents and vowel
+ * signs. The two marks that make an emoji of a digit or a letter are none of
+ * a word's. MD_WORD_UNDERSCORES in assets/editor.js reads the same.
+ */
+function bms_markdown_word_underscores(): string
+{
+    return '/[\p{L}\p{N}](?:(?![\x{20E3}\x{FE0F}])\p{M})*+\K_++(?=[\p{L}\p{N}])/u';
 }
 
 function bms_clean_url(string $url): string

@@ -6,9 +6,11 @@ bms_require_capability('manage_settings');
 
 $timezones = DateTimeZone::listIdentifiers();
 // PHP still knows zones that were renamed since, such as Europe/Kiev, but
-// leaves them out of its list. The site's own is a choice, and stays chosen.
-$storedTimezone = (string)bms_setting_or_config('timezone');
-if (!in_array($storedTimezone, $timezones, true) && @timezone_open($storedTimezone) !== false) {
+// leaves them out of its list. The site's own is a choice, and stays chosen,
+// also when this server's PHP doesn't know it: a save of something else
+// doesn't change it.
+$storedTimezone = trim((string)bms_setting_or_config('timezone'));
+if ($storedTimezone !== '' && !in_array($storedTimezone, $timezones, true)) {
     $timezones[] = $storedTimezone;
     sort($timezones, SORT_STRING);
 }
@@ -94,6 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $siteName = (string)bms_setting_or_config('site_name');
 $tagline = bms_site_identity_field_text((string)bms_setting_or_config('site_tagline'));
 $timezone = in_array($storedTimezone, $timezones, true) ? $storedTimezone : 'UTC';
+$unknownTimezone = bms_unknown_site_timezone();
 $adminEmail = (string)bms_setting_or_config('site_admin_email', (string)(bms_current_user()['email'] ?? ''));
 $baseUrl = (string)bms_setting_or_config('base_url');
 $basePath = (string)bms_setting_or_config('base_path');
@@ -186,12 +189,13 @@ bms_admin_header('General settings');
     </div>
     <div class="settings-general-field">
       <label for="timezone">Timezone</label>
-      <select id="timezone" name="timezone" aria-describedby="timezone-identifier timezone-help" data-settings-timezone>
+      <select id="timezone" name="timezone" aria-describedby="timezone-identifier<?= $unknownTimezone !== '' ? ' timezone-unknown' : '' ?> timezone-help" data-settings-timezone>
         <?php foreach ($timezones as $tz): ?>
           <option value="<?= htmlspecialchars($tz, ENT_QUOTES, 'UTF-8') ?>" <?= $tz === $timezone ? 'selected' : '' ?>><?= htmlspecialchars($tz, ENT_QUOTES, 'UTF-8') ?></option>
         <?php endforeach; ?>
       </select>
       <p class="field-help settings-timezone-identifier" id="timezone-identifier"><span data-settings-timezone-label>Saved timezone: </span><span data-settings-timezone-value><?= htmlspecialchars($timezone, ENT_QUOTES, 'UTF-8') ?></span></p>
+      <?php if ($unknownTimezone !== ''): ?><p class="field-help settings-timezone-unknown" id="timezone-unknown"><strong><?= htmlspecialchars(bms_unknown_timezone_text($unknownTimezone), ENT_QUOTES, 'UTF-8') ?></strong></p><?php endif; ?>
       <p class="field-help" id="timezone-help">Used for public dates, scheduled content and Admin timestamps.</p>
     </div>
     <div class="settings-general-actions">

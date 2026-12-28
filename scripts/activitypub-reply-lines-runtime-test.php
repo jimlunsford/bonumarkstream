@@ -19,6 +19,9 @@
  *
  * Nothing stored changes: the page only reads.
  *
+ * Approve is for the reply the page showed (Work 87): one changed since is
+ * not approved, and the page says so and shows it as it is now. Reject works.
+ *
  * BMS_REPLY_LINES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_* with
  * BMS_DB_DANGER_RESET=1.
@@ -99,6 +102,30 @@ bts_section('Remote reply text in Admin → ActivityPub', static function () use
         $row = bts_row($site, 'activitypub_remote_replies', 'actor_uri = ?', [$actorUri]);
         bts_check((string)($row['content_html'] ?? '') === $html && (string)($row['content_text'] ?? '') === $text, 'The reply from ' . basename($actorUri) . ' keeps its stored HTML and text');
     }
+
+    // A reply its author changes between opening the page and the press.
+    $form = static function (string $html, string $actorUri): array {
+        $record = preg_match('#<article class="ap-record" id="ap-reply-\d+">(?:(?!</article>).)*?' . preg_quote($actorUri, '#') . '.*?</article>#s', $html, $match) === 1 ? $match[0] : '';
+        preg_match_all('/<input type="hidden" name="(activitypub_action|reply_id|reply_shown)" value="([^"]*)"/', strstr($record, 'Approve', true) ?: '', $fields);
+        return array_combine($fields[1], $fields[2]);
+    };
+    $actorUri = 'https://social.example/users/current';
+    $fields = $form((string)$page['body'], $actorUri);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "activitypub_remote_replies` SET content_html = '<p>Something else now</p>', content_text = 'Something else now' WHERE actor_uri = ?")->execute([$actorUri]);
+    $state = static fn(): string => (string)bts_row($site, 'activitypub_remote_replies', 'actor_uri = ?', [$actorUri])['moderation_state'];
+    $press = static function (string $moderation, array $fields) use ($site, &$owner, &$page): string {
+        $answer = bts_request($site, '/admin/activitypub.php', $owner, ['csrf_token' => bts_token($page['body']), 'moderation' => $moderation] + $fields);
+        $to = (string)preg_replace('/^https?:\/\/[^\/]+/', '', $answer['location']);
+        $page = bts_request($site, (string)strtok($to, '#'), $owner);
+        return $to;
+    };
+    $to = $press('approve', $fields);
+    bts_check($state() === 'pending', 'A reply that changed after the page was opened is not approved');
+    bts_check($to === '/admin/activitypub.php?reply_changed=' . $fields['reply_id'] . '#ap-reply-' . $fields['reply_id'] && substr_count($page['body'], 'This is how it reads now.') === 1 && str_contains($page['body'], 'This reply changed after you opened the page, so it wasn’t approved.') && reply_lines_shown((string)preg_replace('#<p><strong>This reply changed.*?</p>#s', '', $page['body']), $actorUri) === ['Something else now'], 'The page says that it changed, and shows it as it is now (' . $to . ')');
+    $press('approve', $form((string)$page['body'], $actorUri));
+    bts_check($state() === 'approved' && str_contains($page['body'], 'Remote reply moderation state updated.'), 'Read again, it is approved');
+    $press('reject', $fields);
+    bts_check($state() === 'rejected', 'Reject asks for nothing');
     bts_site_stop($site);
 });
 

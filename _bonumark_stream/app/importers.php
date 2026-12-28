@@ -111,7 +111,8 @@ function bms_import_prepare_restore(array $preview, string $mediaPolicy, ?float 
 /**
  * Remove Markdown links and images that point at any of the given media
  * paths. An image inside a link is removed as any image is, and the link
- * stays; a link that is removed keeps the images in its label
+ * stays; a link that is removed keeps the images in its label, and code
+ * stays as it is
  * (bms_markdown_rewrite_references()).
  */
 function bms_import_remove_media_references(string $body, array $paths): string
@@ -122,12 +123,12 @@ function bms_import_remove_media_references(string $body, array $paths): string
     $paths = array_fill_keys($paths, true);
     $body = bms_markdown_rewrite_references($body, static function (array $reference) use ($paths): ?string {
         $path = bms_portability_media_path_from_url($reference['url']);
-        if ($path === '' || !isset($paths[$path])) {
+        if ($reference['code'] || $path === '' || !isset($paths[$path])) {
             return null;
         }
         return $reference['image'] ? '' : implode(' ', $reference['images']);
     });
-    return trim(preg_replace('/\n{3,}/', "\n\n", $body) ?? $body);
+    return trim(bms_import_collapse_blank_lines($body));
 }
 
 /**
@@ -172,7 +173,7 @@ const BMS_IMPORT_RESULT_MEDIA = 'Some of its media was not copied. ';
 /** An empty import summary, as each import step returns it. */
 function bms_import_empty_summary(): array
 {
-    return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'empty_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'private_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
+    return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'empty_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'ahead_as_draft' => [], 'private_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
 }
 
 /** Add one item's summary to the summary of its step. */
@@ -388,7 +389,7 @@ function bms_import_photo_names(string $body, array $gallery): array
 {
     $addresses = array_map('strval', $gallery);
     bms_markdown_rewrite_references($body, static function (array $reference) use (&$addresses): ?string {
-        if ($reference['image']) {
+        if ($reference['image'] && !$reference['code']) {
             $addresses[] = (string)$reference['url'];
         }
         return null;
@@ -597,7 +598,9 @@ function bms_import_item_made_values(BMS_ImportItem $item, array $fields): array
  * source does not show to everyone, such as a private, draft, pending, or
  * scheduled one, whatever its format and whatever the target status asks for;
  * only a scheduled post whose source names its time stays scheduled where its
- * own status is asked for. A draft keeps no time that is still to come: see
+ * own status is asked for. So is one whose own date is still to come, as in
+ * Markdown Folders, but for a post a Bonumark export holds as published, with
+ * its own status. A draft keeps no time that is still to come: see
  * bms_import_draft_dates(). An item
  * left without anything to show, such as a post of one photo that can't be
  * copied, is a draft too, and named.
@@ -631,6 +634,10 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         if ($status !== 'draft') {
             $named[] = 'not_public_as_draft';
         }
+        $status = 'draft';
+    }
+    if ($status === 'published' && ($targetStatus === 'published' || !$exact) && bms_portability_utc_from_value($item->metaValue('published_at')) > gmdate('Y-m-d H:i:s')) {
+        $named[] = 'ahead_as_draft';
         $status = 'draft';
     }
     $scheduledAt = '';

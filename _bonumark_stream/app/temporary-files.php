@@ -27,6 +27,10 @@
  * touched. Nothing in media/ is ever removed: a held media file whose record
  * was saved, by a request that stopped before it moved the file, is moved
  * into place there, at once.
+ *
+ * A folder this process may not read, or one with such a folder in it, is
+ * passed over: nobody can say what is in it, or how old. The others are
+ * swept, and an old one is named for the owner to remove.
  */
 require_once __DIR__ . '/import-preview.php';
 
@@ -38,13 +42,24 @@ function bms_temporary_files_max_age(): int
 
 /**
  * Remove abandoned import previews, upgrade packages, export leftovers, old
- * kept sitemaps, and the rate limit files of earlier versions.
+ * kept sitemaps, and the rate limit files of earlier versions. $unread gets
+ * the folders older than a day that were passed over because this process may
+ * not read them.
  *
+ * @param list<string> $unread
  * @return array{import_previews:int,import_files:int,upgrade_files:int,export_files:int,sitemap_files:int,rate_limit_files:int}
  */
-function bms_sweep_stale_temporary_files(?int $now = null): array
+function bms_sweep_stale_temporary_files(?int $now = null, array &$unread = []): array
 {
     $cutoff = ($now ?? time()) - bms_temporary_files_max_age();
+    $unread = [];
+    $isOld = static function (string $path) use ($cutoff, &$unread): bool {
+        $changed = bms_temporary_files_last_change($path);
+        if ($changed === null && (int)@filemtime($path) < $cutoff) {
+            $unread[] = $path;
+        }
+        return $changed !== null && $changed < $cutoff;
+    };
     $removed = ['import_previews' => 0, 'import_files' => 0, 'upgrade_files' => 0, 'export_files' => 0, 'sitemap_files' => 0, 'rate_limit_files' => 0];
 
     // Import previews in the database, then the preview files earlier
@@ -60,19 +75,23 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
         error_log('Bonumark Stream could not sweep import previews: ' . $e->getMessage());
     }
     foreach (bms_temporary_files_entries($staging . '/previews', '/^[a-f0-9]{32}\.json$/') as $path) {
-        if (bms_temporary_files_last_change($path) < $cutoff && @unlink($path)) {
+        if ($isOld($path) && @unlink($path)) {
             $removed['import_previews']++;
         }
     }
     foreach ($inUse === null ? [] : bms_temporary_files_entries($staging, '/^[a-f0-9]{24}$/') as $path) {
-        if (!isset($inUse[basename($path)]) && bms_temporary_files_last_change($path) < $cutoff && bms_temporary_files_remove($path)) {
+        if (!isset($inUse[basename($path)]) && $isOld($path) && bms_temporary_files_remove($path)) {
             $removed['import_files']++;
         }
     }
     // Media an import held for records that were never saved.
     foreach ($inUse === null ? [] : bms_temporary_files_entries(bms_media_hold_root(), '/^[a-f0-9]{24}$/') as $path) {
+        $old = $isOld($path);
+        if (bms_temporary_files_last_change($path) === null) {
+            continue;
+        }
         try {
-            if (bms_media_hold_sweep($path, $cutoff, bms_temporary_files_last_change($path)) === 'removed') {
+            if (bms_media_hold_sweep($path, $cutoff, $old ? $cutoff - 1 : $cutoff) === 'removed') {
                 $removed['import_files']++;
             }
         } catch (Throwable $e) {
@@ -90,7 +109,7 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
             bms_temporary_files_entries($upgrades, '/^(?:precheck-[a-f0-9]{32}|\d{8}-\d{6}-[a-f0-9]{8})$/')
         );
         foreach ($candidates as $path) {
-            if (bms_temporary_files_last_change($path) < $cutoff && bms_temporary_files_remove($path)) {
+            if ($isOld($path) && bms_temporary_files_remove($path)) {
                 $removed['upgrade_files']++;
             }
         }
@@ -106,13 +125,13 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
         bms_temporary_files_entries(bms_root_path('tmp/profile-exports'), '/^bonumark-profile-[A-Za-z0-9._-]+\.zip(?:\.[A-Za-z0-9]{6})?$/')
     );
     foreach ($exports as $path) {
-        if (bms_temporary_files_last_change($path) < $cutoff && bms_temporary_files_remove($path)) {
+        if ($isOld($path) && bms_temporary_files_remove($path)) {
             $removed['export_files']++;
         }
     }
 
     foreach (bms_temporary_files_entries(bms_sitemap_kept_folder(), BMS_SITEMAP_KEPT_FILE) as $path) {
-        if (bms_temporary_files_last_change($path) < $cutoff && @unlink($path)) {
+        if ($isOld($path) && @unlink($path)) {
             $removed['sitemap_files']++;
         }
     }
@@ -128,13 +147,20 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
     return $removed;
 }
 
-/** One line for Scheduled Tasks, from the counts bms_sweep_stale_temporary_files() returns. */
-function bms_temporary_files_sweep_message(array $removed): string
+/**
+ * What Scheduled Tasks say, from the counts bms_sweep_stale_temporary_files()
+ * returns and the folders it passed over.
+ *
+ * @param list<string> $unread
+ */
+function bms_temporary_files_sweep_message(array $removed, array $unread = []): string
 {
+    require_once __DIR__ . '/release-files.php';
     $total = array_sum(array_map('intval', $removed));
-    return $total === 0
+    return ($total === 0
         ? 'No abandoned temporary files were found.'
-        : 'Removed ' . $total . ' abandoned temporary item' . ($total === 1 ? '' : 's') . ': import previews and staged files, upgrade packages, unfinished exports and kept sitemaps older than a day, and the rate limit files of earlier versions.';
+        : 'Removed ' . $total . ' abandoned temporary item' . ($total === 1 ? '' : 's') . ': import previews and staged files, upgrade packages, unfinished exports and kept sitemaps older than a day, and the rate limit files of earlier versions.')
+        . ($unread === [] ? '' : ' ' . count($unread) . ' temporary folder' . (count($unread) === 1 ? '' : 's') . ' couldn\'t be removed, because PHP can\'t read ' . (count($unread) === 1 ? 'it' : 'them') . ': ' . bms_release_file_list(array_map('bms_site_path_label', $unread), 3) . '. Remove ' . (count($unread) === 1 ? 'it' : 'them') . ' with the account that made ' . (count($unread) === 1 ? 'it' : 'them') . '.');
 }
 
 /**
@@ -161,21 +187,36 @@ function bms_temporary_files_entries(string $directory, string $pattern): array
     return $entries;
 }
 
-/** The newest modification time of a file, or of a folder and everything in it. */
-function bms_temporary_files_last_change(string $path): int
+/**
+ * The newest modification time of a file, or of a folder and everything in
+ * it, or null for a folder this process can't read whole. Symbolic links are
+ * not followed.
+ */
+function bms_temporary_files_last_change(string $path): ?int
 {
     $newest = (int)@filemtime($path);
-    if (is_dir($path) && !is_link($path)) {
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $item) {
-            if (!$item->isLink()) {
-                $newest = max($newest, (int)$item->getMTime());
-            }
+    if (!is_dir($path) || is_link($path)) {
+        return $newest;
+    }
+    $names = @scandir($path);
+    if ($names === false) {
+        return null;
+    }
+    foreach (array_diff($names, ['.', '..']) as $name) {
+        if (is_link($path . '/' . $name)) {
+            continue;
         }
+        // A folder can give its names and not what they stand for.
+        $changed = @lstat($path . '/' . $name) === false ? null : bms_temporary_files_last_change($path . '/' . $name);
+        if ($changed === null) {
+            return null;
+        }
+        $newest = max($newest, $changed);
     }
     return $newest;
 }
 
-/** Remove a file, or a folder and its contents, without following symbolic links. */
+/** Remove a file, or a folder and its contents, without following symbolic links. What can't be removed stays. */
 function bms_temporary_files_remove(string $path): bool
 {
     if (is_link($path)) {
@@ -184,8 +225,8 @@ function bms_temporary_files_remove(string $path): bool
     if (!is_dir($path)) {
         return @unlink($path);
     }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $item) {
-        $item->isDir() && !$item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+    foreach (array_diff(@scandir($path) ?: [], ['.', '..']) as $name) {
+        is_link($path . '/' . $name) ? @unlink($path . '/' . $name) : bms_temporary_files_remove($path . '/' . $name);
     }
     return @rmdir($path);
 }

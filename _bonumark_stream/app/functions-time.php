@@ -22,6 +22,28 @@ function bms_site_timezone_name(): string
 }
 
 /**
+ * The time zone the site is set to, when this server's PHP doesn't know it,
+ * such as one renamed since on a server with a newer list, or ''. The site
+ * runs on UTC then (bms_site_timezone_name()).
+ */
+function bms_unknown_site_timezone(): string
+{
+    $timezone = trim((string)bms_setting_or_config('timezone'));
+    try {
+        new DateTimeZone($timezone !== '' ? $timezone : 'UTC');
+        return '';
+    } catch (Throwable $e) {
+        return $timezone;
+    }
+}
+
+/** What System Check and General say of the time zone $timezone this server's PHP doesn't know. */
+function bms_unknown_timezone_text(string $timezone): string
+{
+    return 'The site’s time zone is ' . $timezone . ', which this server’s PHP doesn’t know. The site runs on UTC until you choose another.';
+}
+
+/**
  * Make PHP's runtime clock match the persisted site timezone.
  *
  * The database remains on UTC for canonical timestamps. This only controls

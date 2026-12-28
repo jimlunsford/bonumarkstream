@@ -1,5 +1,5 @@
 {
-    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C, Work 59D, and Work 65A added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
+    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C, Work 59D, Work 65A, and Work 87 added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
     "renderer": "7afeee0",
     "cases": {
         "headings": {
@@ -141,6 +141,14 @@
         "inline-emphasis": {
             "public": "<p>Alpha paragraph.</p>\n<p>Some <strong>bold</strong> and <strong>also bold</strong>, <em>italic</em> and <em>also italic</em>, **bold with <em>italic</em> inside**, <code>code *not italic*</code>, and snake<em>case</em>word. End of emphasis.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<p>Some <strong>bold</strong> and <strong>also bold</strong>, <em>italic</em> and <em>also italic</em>, **bold with <em>italic</em> inside**, <code>code *not italic*</code>, and snake<em>case</em>word. End of emphasis.</p>\n<p>Omega paragraph.</p>"
+        },
+        "inline-word-underscores": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Set max<em>input</em>vars, ask @john<em>doe and @jane</em>roe, and tag #my<em>long</em>tag. In wp<em>content/up</em>loads/, <em>Whole</em> and <strong>strong</strong> words, <em>a</em>b<em> and <code>x_y</code></em>z<em> count, <strong>but </em>not_ here</strong>. End of word underscores.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Set max<em>input</em>vars, ask @john<em>doe and @jane</em>roe, and tag #my<em>long</em>tag. In wp<em>content/up</em>loads/, <em>Whole</em> and <strong>strong</strong> words, <em>a</em>b<em> and <code>x_y</code></em>z<em> count, <strong>but </em>not_ here</strong>. End of word underscores.</p>\n<p>Omega paragraph.</p>"
+        },
+        "word-underscores-everywhere": {
+            "public": "<p>Alpha paragraph.</p>\n<h2 id=\"a-my-long-tag-here\">A my<em>long</em>tag <em>here</em></h2>\n<ul><li>An up<em>load</em>s item, <em>in</em> italics</li></ul>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>max<em>input</em>vars</th><th><em>Two</em></th></tr></thead><tbody><tr><td>a<em>b</em>c</td><td>__d_e__</td></tr></tbody></table></div>\n<p>A <a href=\"/a<em>b</em>c\">snake<em>case</em>link <em>it</em></a>, café<em>du</em>coin and дом<em>и</em>сад. End of everywhere.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<h2 id=\"a-my-long-tag-here\">A my<em>long</em>tag <em>here</em></h2>\n<ul><li>An up<em>load</em>s item, <em>in</em> italics</li></ul>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>max<em>input</em>vars</th><th><em>Two</em></th></tr></thead><tbody><tr><td>a<em>b</em>c</td><td>__d_e__</td></tr></tbody></table></div>\n<p>A <a href=\"/a<em>b</em>c\">snake<em>case</em>link <em>it</em></a>, café<em>du</em>coin and дом<em>и</em>сад. End of everywhere.</p>\n<p>Omega paragraph.</p>"
         },
         "inline-media": {
             "public": "<p>Alpha paragraph.</p>\n<p>Listen: <audio controls preload=\"metadata\" src=\"/media/episode.mp3\"></audio> and watch <video controls preload=\"metadata\" src=\"/media/clip.mp4\"></video>. Raw image: <img src=\"/media/raw.jpg\" alt=\"Raw alt\" loading=\"lazy\" decoding=\"async\" title=\"Raw title\"> and lazy <img src=\"/media/lazy.jpg\" alt=\"Imported image\" loading=\"lazy\" decoding=\"async\">. End of media.</p>\n<p>Omega paragraph.</p>",

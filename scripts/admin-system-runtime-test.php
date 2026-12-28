@@ -196,7 +196,7 @@ $upgrader = (string)file_get_contents($upgraderFile);
 // Existing validation, recovery, write-access and backup-directory guards run.
 // Stop unconditionally immediately before backup/copy, so no software can be replaced.
 $barrier = "file_put_contents(__DIR__ . '/../data/install-barrier.txt', 'reached'); throw new RuntimeException('Synthetic install barrier: no replacement performed.');";
-$upgrader = str_replace('    bms_upgrade_backup_existing($softwareItems, $backupRoot, $publicRoot, $ownFiles);', '    ' . $barrier, $upgrader, $barrierCount);
+$upgrader = str_replace('    bms_upgrade_backup_existing($softwareItems, $backupRoot, $publicRoot, $ownFiles, array_map(\'strval\', array_keys($installed + $software)));', '    ' . $barrier, $upgrader, $barrierCount);
 if ($barrierCount !== 1) { throw new RuntimeException('Cannot install upgrade safety barrier.'); }
 file_put_contents($upgraderFile, $upgrader);
 bms_system_test_state(['checks' => [['status' => 'pass', 'label' => 'Synthetic hosting', 'message' => 'Synthetic diagnostic result.']]]);

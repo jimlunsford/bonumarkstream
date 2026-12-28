@@ -35,13 +35,9 @@ function bms_import_remote_media_curl_warning(string $source): string
 function bms_import_extract_remote_image_urls(string $body): array
 {
     $urls = [];
-    $matched = preg_match_all('/!\[[^\]]*\]\((' . bms_markdown_angle_pattern() . '|' . bms_markdown_address_pattern() . '|[^)\r\n]+?)(?:\s+"[^"]*")?\)/', $body, $matches);
-    if ($matched === false || $matched === 0) {
-        return [];
-    }
-    foreach ($matches[1] as $url) {
-        $url = trim(bms_markdown_angle_address((string)$url), " \t\n\r\0\x0B\"'");
-        if (bms_import_is_remote_http_url($url)) {
+    foreach (bms_markdown_references($body, '[^)\r\n]+?') as $reference) {
+        $url = trim($reference['url'], " \t\n\r\0\x0B\"'");
+        if ($reference['image'] && !$reference['code'] && bms_import_is_remote_http_url($url)) {
             $urls[] = $url;
         }
     }
@@ -439,8 +435,8 @@ function bms_import_local_url_to_media_path(string $url): string
 
 /**
  * The remote images of $body that bms_import_apply_media_policy_to_body()
- * copies with Import media into Media: each image on another site whose
- * address is not in $cache yet, by its address, with the address it is
+ * copies with Import media into Media: each image on another site, but for
+ * one in code, whose address is not in $cache yet, by its address, with the address it is
  * fetched from, where each space is written as %20.
  *
  * @param array<string,string> $cache
@@ -451,7 +447,7 @@ function bms_import_remote_image_fetches(string $body, array $cache): array
     $fetches = [];
     bms_markdown_rewrite_references($body, static function (array $reference) use ($cache, &$fetches): ?string {
         $url = trim($reference['url']);
-        if ($reference['image'] && bms_import_is_remote_http_url($url) && !isset($cache[$url]) && !isset($fetches[$url])) {
+        if ($reference['image'] && !$reference['code'] && bms_import_is_remote_http_url($url) && !isset($cache[$url]) && !isset($fetches[$url])) {
             $fetches[$url] = trim($reference['href']);
         }
         return null;
@@ -499,7 +495,9 @@ function bms_import_discard_remote_images(array $downloads): void
 }
 
 /**
- * Apply an import's media choice to the images and staged media of $body.
+ * Apply an import's media choice to the images and staged media of $body. A
+ * remote image in code is text and stays, but staged media never does: its
+ * address is no one's outside the import.
  * A remote image is copied from $downloads when it was downloaded already
  * (bms_import_download_remote_images()); one that was not is downloaded
  * now. A download or copy that failed fails each later reference to the
@@ -523,7 +521,7 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
         // An image is fetched from the address the public page shows, where
         // each space is written as %20.
         $href = trim($reference['href']);
-        $isRemote = $isImageMarkup && bms_import_is_remote_http_url($url);
+        $isRemote = $isImageMarkup && !$reference['code'] && bms_import_is_remote_http_url($url);
         $isStaged = bms_import_is_staged_media_url($url);
 
         if (!$isRemote && !$isStaged) {

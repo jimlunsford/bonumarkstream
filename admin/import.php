@@ -100,6 +100,8 @@ function bms_import_step_notes(array $summary): array
         'empty_names' => array_slice(array_map('strval', (array)($summary['empty_as_draft'] ?? [])), 0, 5),
         'protected_as_draft' => is_array($summary['protected_as_draft'] ?? null) ? count($summary['protected_as_draft']) : 0,
         'not_public_as_draft' => is_array($summary['not_public_as_draft'] ?? null) ? count($summary['not_public_as_draft']) : 0,
+        'ahead_as_draft' => is_array($summary['ahead_as_draft'] ?? null) ? count($summary['ahead_as_draft']) : 0,
+        'ahead_names' => array_slice(array_map('strval', (array)($summary['ahead_as_draft'] ?? [])), 0, 5),
         'private_as_draft' => is_array($summary['private_as_draft'] ?? null) ? count($summary['private_as_draft']) : 0,
         'times_approximate' => (int)($summary['times_approximate'] ?? 0),
         'media_imported' => (int)($summary['media_imported'] ?? 0),
@@ -113,11 +115,12 @@ function bms_import_step_notes(array $summary): array
 function bms_import_step_notes_add(array $first, array $second): array
 {
     $total = [];
-    foreach (['scheduled_as_draft', 'empty_as_draft', 'protected_as_draft', 'not_public_as_draft', 'private_as_draft', 'times_approximate', 'media_imported', 'media_removed', 'media_failed'] as $count) {
+    foreach (['scheduled_as_draft', 'empty_as_draft', 'protected_as_draft', 'not_public_as_draft', 'ahead_as_draft', 'private_as_draft', 'times_approximate', 'media_imported', 'media_removed', 'media_failed'] as $count) {
         $total[$count] = (int)($first[$count] ?? 0) + (int)($second[$count] ?? 0);
     }
     $total['scheduled_names'] = array_slice(array_merge((array)($first['scheduled_names'] ?? []), (array)($second['scheduled_names'] ?? [])), 0, 5);
     $total['empty_names'] = array_slice(array_merge((array)($first['empty_names'] ?? []), (array)($second['empty_names'] ?? [])), 0, 5);
+    $total['ahead_names'] = array_slice(array_merge((array)($first['ahead_names'] ?? []), (array)($second['ahead_names'] ?? [])), 0, 5);
     $total['media_details'] = array_slice(array_merge((array)($first['media_details'] ?? []), (array)($second['media_details'] ?? [])), 0, 3);
     return $total;
 }
@@ -137,6 +140,9 @@ function bms_import_notes_text(array $notes): string
     }
     if ($notes['not_public_as_draft'] > 0) {
         $text .= ' ' . $notes['not_public_as_draft'] . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled posts, were imported as drafts.';
+    }
+    if ($notes['ahead_as_draft'] > 0) {
+        $text .= ' ' . $notes['ahead_as_draft'] . ' item(s) have a date that is still to come, so they were imported as drafts: ' . implode(', ', $notes['ahead_names']) . ($notes['ahead_as_draft'] > count($notes['ahead_names']) ? ', and others' : '') . '.';
     }
     if ($notes['private_as_draft'] > 0) {
         $text .= ' Private WordPress posts keep the address WordPress gave them: check Slug before you publish one.';
@@ -533,6 +539,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $message .= ' The list below shows them until you select Clear Preview.';
                 }
                 bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => $mediaPolicy, 'started' => 1, 'finished' => 1]));
+                bms_import_preview_release_files($preview);
                 bms_import_step_end('done', $message, 'warning', bms_import_page_url(1, (string)array_key_first(array_filter($results))));
             }
             bms_import_clear_preview();

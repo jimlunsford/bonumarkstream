@@ -425,11 +425,15 @@ bts_section('Under PHP-FPM behind Nginx, with display_errors locked on and outpu
         $jar = [];
         foreach ([['stream-like.php\'s slugs', '/stream-like.php?slugs[]=x', '/stream-like.php'], ['stream-like.php\'s slug', '/stream-like.php?slug[]=x', '/stream-like.php']] as [$label, $listed, $without]) {
             $logBytes = $logAt();
-            rft_as_without($label, bts_request($site, $listed, $jar), bts_request($site, $without, $jar), $log, $logBytes, static fn(array $a, array $b): bool => $a['body'] === $b['body']);
+            $answer = bts_request($site, $listed, $jar);
+            // The answer names an empty slug by the second it was asked in, so
+            // the two are asked in different seconds.
+            time_sleep_until((float)time() + 1.0);
+            rft_as_without($label, $answer, bts_request($site, $without, $jar), $log, $logBytes, $samePage);
         }
         $same = ['Origin: ' . bts_site($site)['origin']];
         $logBytes = $logAt();
-        rft_as_without('a like\'s slug', bts_request($site, '/stream-like.php', $jar, ['slug' => ['x']], ['headers' => $same]), bts_request($site, '/stream-like.php', $jar, ['other' => 'x'], ['headers' => $same]), $log, $logBytes, static fn(array $a, array $b): bool => $a['body'] === $b['body']);
+        rft_as_without('a like\'s slug', bts_request($site, '/stream-like.php', $jar, ['slug' => ['x']], ['headers' => $same]), bts_request($site, '/stream-like.php', $jar, ['other' => 'x'], ['headers' => $same]), $log, $logBytes, $samePage);
         foreach (['slugs=fields-note' => null, '' => ['slug' => 'fields-note']] as $query => $post) {
             $fresh();
             $listed = ['bms_stream_like_key[]' => 'x'];

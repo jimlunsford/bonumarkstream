@@ -163,12 +163,26 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **A Bluesky import keeps your own threads** and counts replies to others, quotes and videos. An account with many likes no longer stops with an error page, a file cut short says so, and importing again after a change of time zone adds no posts twice.
 - **Long HTML is previewed at once.** A file of a few hundred kilobytes with comments left open could take minutes.
 
+- **An underscore inside a word stays as typed.** `max_input_vars`, `@john_doe and @jane_roe`, `#my_long_tag` and `wp_content/up_loads/` lost their underscores, with the words between them in italics. Published posts and Pages with such words show their underscores from the upgrade on, in feeds, the API and what is sent to followers from then on too. Nothing stored changes, and no post is sent again. To make a part of a word italic, use asterisks: `un*believ*able`. A post that relied on `un_believ_able` for it needs them. The Visual editor writes asterisks itself where italics come to stand inside a word. See [Emphasis](MARKDOWN.md#emphasis).
+- **A date still to come keeps an imported post a draft.** With **Publish immediately**, an item of a JSON file, or an uploaded Markdown file, whose date is still to come was public at once. Now it is a draft and the result names it, as in Markdown Folders. A scheduled item is imported as before.
+- **A check-in's Markdown file keeps its place** when it is uploaded by itself, and a place the file hides stays off the public page.
+- **An import's media choice leaves code alone.** An image written inside a code block or a code span is neither taken out nor copied, and isn't counted.
+- **Brackets around a link stay** in WordPress imports: `[source]` with a link inside shows as `(source)`, not as `source]`.
+- **An import lets go of its archive when the last post is written.** After an import that skipped something, the X archive or the Bonumark export stayed in the private folder until **Clear Preview**, or for up to a day. The list of what was skipped stays.
+- **Approve asks you to read a reply again when it changed** after you opened Reply moderation, and shows it as it is now.
+- **Above the box to answer a private note**, Following says that your answer is a public post.
+- **System Check and General name a time zone this server's PHP doesn't know.** Such a site runs on UTC, and nothing said so. General keeps the zone chosen, so a save of something else doesn't change it.
+- **A temporary folder PHP can't read no longer stops Upgrade and Import** with an error page. It is passed over, and Scheduled Tasks name it.
+- **A very large favicon has a limit** where PHP has no memory limit: the one uploads have.
+- **On a narrow phone**, the composer's More menu fits the screen, and a video or sound in a post is no wider than the post.
+
 The next ones are in the upgrader itself. An upgrade is run by the version a site has, so they help from the upgrade after this one on:
 
 - **An upgrade that was stopped can be run again.** When PHP was stopped while an upgrade copied its files or changed the database, Admin refused the ZIP that would have finished it. Now the same package goes on from there, in Admin or with the owner-run script. Admin → Upgrade says what to do, and puts the last files in place itself if the upgrade stopped among them.
 - **A file is the old one or the new one, never half of one.** The new files are first copied beside the old ones, and then all are renamed into place. An upgrade asks for the free disk space it needs before it starts, and says how much that is. One that can't finish puts back what it changed, says why, and leaves neither its unpacked package nor a half-made backup.
 - **Visitors wait for a moment instead of seeing errors.** While the new files are put in place, pages answer HTTP 503 with `Retry-After` and say that the site is being updated. A stopped upgrade keeps no page shut for more than ten minutes.
 - **Run Upgrade pressed twice, or a lost connection, no longer hides the result.** The button is off once it's pressed. Your next visit to Admin says that the upgrade is complete, and runs its last step.
+- **A backup follows no links.** Where a folder in `assets/`, `docs/` or another of the software's folders is a symbolic link of your own, each upgrade copied what it led to into its backup. Now it leaves that out, as it does your other files. Where a folder the release ships is a link itself, the backup holds the files the release ships.
 - **New files get the rights of the files beside them,** whatever the umask of the account that runs the upgrade, and an upgrade run as `root` leaves none of the software to `root`. A lock file another account made no longer stops an upgrade.
 
 ## v0.8.11 development build

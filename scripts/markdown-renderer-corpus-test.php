@@ -350,6 +350,28 @@ $work66d = [
     'inline-remote-media' => ['<video controls preload="metadata" src="https://example.com/media/remote-clip.mp4"></video>' => '<a href="https://example.com/media/remote-clip.mp4">A remote clip</a>'],
 ];
 
+// Work 87: the corpus cases this Work changes, as Work 65A's above. An
+// underscore inside a word, which paired up before, shows as typed.
+$work87 = [
+    'inline-emphasis' => ['snake<em>case</em>word' => 'snake_case_word'],
+    'inline-word-underscores' => [
+        'max<em>input</em>vars' => 'max_input_vars',
+        '@john<em>doe and @jane</em>roe' => '@john_doe and @jane_roe',
+        '#my<em>long</em>tag' => '#my_long_tag',
+        'wp<em>content/up</em>loads/' => 'wp_content/up_loads/',
+        '<em>a</em>b<em> and <code>x_y</code></em>z<em> count, <strong>but </em>not_ here</strong>' => '<em>a_b</em> and <code>x_y</code><em>z</em> count, <strong>but <em>not</em> here</strong>',
+    ],
+    'word-underscores-everywhere' => [
+        'A my<em>long</em>tag <em>here</em>' => 'A my_long_tag <em>here</em>',
+        'An up<em>load</em>s item' => 'An up_load_s item',
+        '<th>max<em>input</em>vars</th>' => '<th>max_input_vars</th>',
+        '<td>a<em>b</em>c</td><td>__d_e__</td>' => '<td>a_b_c</td><td><strong>d_e</strong></td>',
+        '<a href="/a<em>b</em>c">snake<em>case</em>link' => '<a href="/a_b_c">snake_case_link',
+        "caf\u{00E9}<em>du</em>coin" => "caf\u{00E9}_du_coin",
+        "\u{0434}\u{043E}\u{043C}<em>\u{0438}</em>\u{0441}\u{0430}\u{0434}" => "\u{0434}\u{043E}\u{043C}_\u{0438}_\u{0441}\u{0430}\u{0434}",
+    ],
+];
+
 $snapshot = json_decode((string)file_get_contents(__DIR__ . '/fixtures/markdown-corpus-html.json'), true);
 $before = is_array($snapshot['cases'] ?? null) ? $snapshot['cases'] : [];
 $runs = corpus_runs();
@@ -369,12 +391,12 @@ foreach ($runs as $run) {
         renderer_check(($before[$id]['public'] ?? null) !== null && $before[$id]['public'] !== $now['public'], 'Corpus case ' . $id . ' rendered its lists flat or from 1 at 7afeee0 and renders differently now');
         continue;
     }
-    if (isset($work65a[$id]) || isset($work65d[$id]) || isset($work65g[$id]) || isset($work66d[$id])) {
+    if (isset($work65a[$id]) || isset($work65d[$id]) || isset($work65g[$id]) || isset($work66d[$id]) || isset($work87[$id])) {
         foreach (['public', 'plain'] as $mode) {
             $expected = (string)($before[$id][$mode] ?? '');
             $found = true;
             $works = [];
-            foreach (['65A' => $work65a, '65D' => $work65d, '65G' => $work65g, '66D' => $work66d] as $work => $map) {
+            foreach (['65A' => $work65a, '65D' => $work65d, '65G' => $work65g, '66D' => $work66d, '87' => $work87] as $work => $map) {
                 if (!isset($map[$id])) {
                     continue;
                 }
@@ -431,6 +453,54 @@ $emphasis = [
 foreach ($emphasis as $markdown => $expected) {
     $html = bms_inline_markdown($markdown);
     renderer_check($html === $expected, 'Emphasis renders around links: ' . $markdown . ' (' . $html . ')');
+}
+
+// Work 87: an underscore, or a run of them, with a letter or a digit on
+// both sides is text. It neither opens nor closes bold or italics, and may
+// stand inside them. Asterisks pair up inside words too.
+$wordUnderscores = [
+    'max_input_vars' => 'max_input_vars',
+    '@john_doe and @jane_roe' => '@john_doe and @jane_roe',
+    '#my_long_tag in wp_content/up_loads/' => '#my_long_tag in wp_content/up_loads/',
+    'a__b__c, d___e___f and g____h____i' => 'a__b__c, d___e___f and g____h____i',
+    '_word_ and __word__' => '<em>word</em> and <strong>word</strong>',
+    '___word___' => '<em><strong>word</strong></em>',
+    '____word____' => '__<strong>word</strong>__',
+    '_a_b_' => '<em>a_b</em>',
+    '__a_b__' => '<strong>a_b</strong>',
+    '_a_b and c_d_' => '<em>a_b and c_d</em>',
+    'un_believ_able and un*believ*able' => 'un_believ_able and un<em>believ</em>able',
+    '**a_b** *c_d*' => '<strong>a_b</strong> <em>c_d</em>',
+    '**_a_b_** *__c_d__*' => '<strong><em>a_b</em></strong> <em><strong>c_d</strong></em>',
+    '_start_of' => '_start_of',
+    'end_of_' => 'end_of_',
+    'a _b_c d_ e' => 'a <em>b_c d</em> e',
+    '(_a_), "_b_"; _c_.' => '(<em>a</em>), "<em>b</em>"; <em>c</em>.',
+    'a-_b_-c/_d_/e' => 'a-<em>b</em>-c/<em>d</em>/e',
+    '<_a_> &_b_&' => '&lt;<em>a</em>&gt; &amp;<em>b</em>&amp;',
+    '[a link](https://example.com)_word_' => '<a href="https://example.com">a link</a><em>word</em>',
+    '_word_[a link](/x)_word_' => '<em>word</em><a href="/x">a link</a><em>word</em>',
+    '`c`_word_`d`' => '<code>c</code><em>word</em><code>d</code>',
+    '_a_![b](/c.jpg)_d_' => '<em>a</em><img src="/c.jpg" alt="b" loading="lazy" decoding="async"><em>d</em>',
+    '[a_b_c _d_](/x)' => '<a href="/x">a_b_c <em>d</em></a>',
+    'x[_a_](/y)z' => 'x<a href="/y"><em>a</em></a>z',
+    'https://example.com/a_b_c _d_' => '<a href="https://example.com/a_b_c">https://example.com/a_b_c</a> <em>d</em>',
+    "caf\u{00E9}_\u{00E9}t\u{00E9}_x" => "caf\u{00E9}_\u{00E9}t\u{00E9}_x",
+    "cafe\u{0301}_a_b" => "cafe\u{0301}_a_b",
+    "\u{0434}\u{043E}\u{043C}_\u{0438}_\u{0441}\u{0430}\u{0434}" => "\u{0434}\u{043E}\u{043C}_\u{0438}_\u{0441}\u{0430}\u{0434}",
+    "\u{6E2F}_\u{6771}\u{4EAC}_\u{6B69}" => "\u{6E2F}_\u{6771}\u{4EAC}_\u{6B69}",
+    // A vowel sign after a letter is a part of the word.
+    "\u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947}_\u{0915}\u{093E}_\u{0918}\u{0930}" => "\u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947}_\u{0915}\u{093E}_\u{0918}\u{0930}",
+    "\u{0663}_\u{0664}_\u{0665} 1_2_3" => "\u{0663}_\u{0664}_\u{0665} 1_2_3",
+    // An emoji is no letter, one made of a digit included.
+    "\u{1F600}_a_\u{1F600} 1\u{FE0F}\u{20E3}_b_" => "\u{1F600}<em>a</em>\u{1F600} 1\u{FE0F}\u{20E3}<em>b</em>",
+    "a_\nb_ c" => "a<em><br>\nb</em> c",
+    // What begins inside bold or italic text ends inside it.
+    '*a _b* c_' => '<em>a _b</em> c_',
+];
+foreach ($wordUnderscores as $markdown => $expected) {
+    $html = bms_inline_markdown($markdown);
+    renderer_check($html === $expected, 'Underscores in words: ' . json_encode($markdown, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' (' . $html . ')');
 }
 
 // Work 59C (L41): nested lists and list numbers. [Markdown, the HTML it must render.]
@@ -1530,6 +1600,67 @@ function renderer_editor_html(string $editor, array $inputs): array
     }
     return ['html' => $html];
 }
+
+/** What an HTML fragment shows: each character but white space after the bold, italics, code, and link it is in, and each image. */
+function renderer_shown_marks(string $html): string
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8"><body>' . $html . '</body>', LIBXML_NOERROR);
+    libxml_clear_errors();
+    $shown = '';
+    $walk = static function (DOMNode $parent, array $in) use (&$walk, &$shown): void {
+        foreach ($parent->childNodes as $node) {
+            if ($node instanceof DOMText) {
+                foreach (mb_str_split((string)preg_replace('/\s+/u', '', $node->data)) as $character) {
+                    $shown .= '<' . implode(' ', array_keys($in)) . '>' . $character;
+                }
+            } elseif ($node instanceof DOMElement && $node->nodeName === 'img') {
+                $shown .= '<img ' . $node->getAttribute('src') . '>';
+            } elseif ($node instanceof DOMElement) {
+                $inside = $in + (in_array($node->nodeName, ['a', 'code', 'em', 'strong', 'th', 'h2', 'li'], true) ? [$node->nodeName => true] : []);
+                ksort($inside);
+                $walk($node, $inside);
+            }
+        }
+    };
+    $walk($document->getElementsByTagName('body')->item(0), []);
+    return $shown;
+}
+
+// Work 87: the editor reads bold and italics as the public page does. Each
+// of the texts above, and 12,000 generated ones, in a paragraph, a heading,
+// a list item, a quote, or a table, shows the same text in bold, in
+// italics, in code, and in links in mdRenderMarkdown() as in
+// bms_markdown_to_html().
+mt_srand(8701);
+$markPieces = ['_', '_', '_', '__', '___', '____', '*', '**', '***', 'a', 'b', 'word', '1', "\u{00E9}", "e\u{0301}", "\u{0436}", "\u{4E2D}", "\u{0928}\u{093E}", "\u{00B2}", "\u{1D4B3}", "\u{1F600}", "1\u{FE0F}\u{20E3}", "\u{2764}\u{FE0F}", ' ', ' ', ' ', "\n", "  \n", '.', ',', '(', ')', '-', '/', '"', '&', '<', '>', '\\', "\u{00A0}", "\u{2014}",
+    '`c_d`', '[l_i_n](/a_b)', '[_l_](/x "t_t_t")', '[a *b* _c_ d_e_f](/y)', '![i_m](/p_q.png)', ' https://example.com/q_w_e ', '@john_doe', 'snake_case_name', '#my_tag', '_a_', '_a b_', '__a__', '*a*', '**a _b_ c**'];
+$markInputs = array_map('strval', array_keys($wordUnderscores));
+while (count($markInputs) < 12000 + count($wordUnderscores)) {
+    $value = '';
+    for ($j = mt_rand(2, 10); $j > 0; $j--) {
+        $value .= $markPieces[mt_rand(0, count($markPieces) - 1)];
+    }
+    $value = trim($value);
+    if ($value === '' || preg_match('/\n\s*\n/', $value) === 1) {
+        continue;
+    }
+    $line = str_replace("\n", ' ', $value);
+    $markInputs[] = [$value, $value, $value, '## ' . $line, '- ' . $line, '> ' . $value, "| a_b_c | " . $line . " |\n| --- | --- |\n| " . $line . ' | x |'][mt_rand(0, 6)];
+}
+$markRenders = renderer_editor_html($source . '/assets/editor.js', $markInputs);
+renderer_check(isset($markRenders['html']), 'Node.js runs mdRenderMarkdown() from assets/editor.js on texts with underscores and asterisks' . (isset($markRenders['error']) ? ' (' . $markRenders['error'] . ')' : ''));
+$markMisses = [];
+$marked = 0;
+foreach ($markRenders['html'] ?? [] as $index => $editorHtml) {
+    $page = renderer_shown_marks(bms_markdown_to_html($markInputs[$index], false));
+    $marked += preg_match('/<[^>]*(?:em|strong)[^>]*>/', $page);
+    if (renderer_shown_marks($editorHtml) !== $page) {
+        $markMisses[] = json_encode([$markInputs[$index], bms_markdown_to_html($markInputs[$index], false), preg_replace('/ data-md="[^"]*"/', '', $editorHtml)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+}
+renderer_check($markMisses === [] && $marked > 5000, 'The editor reads bold and italics as the public page does, for ' . (count($markInputs) - count($markMisses)) . ' of ' . count($markInputs) . ' texts, ' . $marked . ' of them with some' . ($markMisses === [] ? '' : '; first: ' . implode('; ', array_slice($markMisses, 0, 5))));
 
 // Work 65D, item 5: the editor shows the images the public page shows. The
 // public page joins the lines of a paragraph with a space, so an image's

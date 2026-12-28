@@ -50,9 +50,9 @@ require_once dirname(__DIR__) . '/markdown.php';
  * a video, a sound file, and an embedded player become a link to their
  * address, a picture without alt text is named "Image", and the square
  * brackets of a link's text or a picture's alt text, which would end it,
- * become parentheses. A picture a page loads late is read from its data-src.
- * A verse block, and preformatted text that holds links, pictures, or
- * players and is no code, keep them, as lines of text.
+ * and those around a link, become parentheses. A picture a page loads late is
+ * read from its data-src. A verse block, and preformatted text that holds
+ * links, pictures, or players and is no code, keep them, as lines of text.
  *
  * Every loop counts up. A loop that runs from the end, over the open
  * elements or a list of children or digits, works out its index from the
@@ -77,6 +77,20 @@ final class BMS_HtmlMarkdown
 
     /** The Markdown kind of each element that marks its text. */
     private const MARKS = ['strong' => 'bold', 'b' => 'bold', 'em' => 'italic', 'i' => 'italic', 'code' => 'code'];
+
+    /**
+     * The marks of bold and italic text, each as the character that stands
+     * for it at its start and at its end until the text beside it is known
+     * (settled()). No text holds these: they are none of Unicode's own.
+     */
+    private const HELD = ['**' => ["\u{FDD0}", "\u{FDD1}"], '__' => ["\u{FDD2}", "\u{FDD3}"], '*' => ["\u{FDD4}", "\u{FDD5}"], '_' => ["\u{FDD6}", "\u{FDD7}"]];
+    private const HELD_MARKS = [
+        "\u{FDD0}" => '**', "\u{FDD1}" => '**', "\u{FDD2}" => '__', "\u{FDD3}" => '__',
+        "\u{FDD4}" => '*', "\u{FDD5}" => '*', "\u{FDD6}" => '_', "\u{FDD7}" => '_',
+    ];
+
+    /** The square brackets of a WordPress post's text, held the same way until what stands between them is known (brackets()). */
+    private const HELD_BRACKETS = ["\u{FDD8}" => '[', "\u{FDD9}" => ']'];
 
     /** Marks nest no deeper than this in a body written as text (linksAndImages()). */
     private const MAX_MARK_DEPTH = 8;
@@ -192,7 +206,7 @@ final class BMS_HtmlMarkdown
     /** The Markdown of an HTML body: its blocks, as the class comment describes. */
     public static function markdown(string $html): string
     {
-        return (new self($html, false, true))->body();
+        return (new self(self::withoutHeld($html), false, true))->body();
     }
 
     /**
@@ -205,7 +219,7 @@ final class BMS_HtmlMarkdown
      */
     public static function wordPress(string $html, bool $newLines): array
     {
-        $document = new self($html, $newLines, true, true);
+        $document = new self(self::withoutHeld($html), $newLines, true, true);
         $markdown = $document->body();
         return ['markdown' => $markdown, 'lost' => $document->lost];
     }
@@ -243,14 +257,15 @@ final class BMS_HtmlMarkdown
      * entities, as the Generic JSON importer does next, gives the Markdown
      * back as written. A link Markdown cannot hold is left as it was, and an
      * image the public page cannot show is taken out. Bold, italics and code
-     * are written as Markdown too.
+     * are written as Markdown too, the marks of bold and italics by settled(),
+     * which the text as shown goes through last.
      */
     public static function linksAndImages(string $html): string
     {
         if (preg_match('#<(?:a|img|b|strong|i|em|code)[\s/>]#i', $html) !== 1) {
             return $html;
         }
-        $html = self::inlineMarks($html);
+        $html = self::inlineMarks(self::withoutHeld($html));
         // Each image waits under a key that text cannot spell, so a link's
         // text can be read with and without the images in it.
         $key = 'bmsimage' . bin2hex(random_bytes(8));
@@ -265,7 +280,7 @@ final class BMS_HtmlMarkdown
         $html = preg_replace_callback('#<a\b((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>((?:[^<]++|<(?!/?a[\s/>]))*+)</a\s*>#is', static function (array $match) use ($images): string {
             $text = self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             $plain = strtr($text, array_fill_keys(array_keys($images), ''));
-            $markdown = self::markdownLink(strtr($text, $images), $plain, self::attributeIn($match[1], 'href'), self::attributeIn($match[1], 'title'));
+            $markdown = self::markdownLink(self::settled(strtr($text, $images)), $plain, self::attributeIn($match[1], 'href'), self::attributeIn($match[1], 'title'));
             return $markdown === null ? (string)$match[0] : self::asHtmlText($markdown);
         }, $html) ?? $html;
         return strtr($html, array_map(self::asHtmlText(...), $images));
@@ -311,12 +326,14 @@ final class BMS_HtmlMarkdown
         // Where each open pair ends, with whether it is bold or code.
         $around = [];
         $previousEnd = -1;
+        $previousMark = '*';
         foreach ($pairs as [$kind, $start, $inner, $close, $end]) {
             while ($around !== [] && $around[count($around) - 1][0] <= $start) {
                 array_pop($around);
             }
             $kinds = array_column($around, 1);
-            if (in_array('code', $kinds, true)) {
+            // Bold in bold, and italics in italics, have their marks already.
+            if (in_array('code', $kinds, true) || in_array($kind, $kinds, true)) {
                 continue;
             }
             $content = substr($html, $inner, $close - $inner);
@@ -324,16 +341,18 @@ final class BMS_HtmlMarkdown
                 continue;
             }
             $plain = html_entity_decode((string)preg_replace('#<(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#', '', $content), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $mark = self::mark($kind, $plain, in_array('bold', $kinds, true), $previousEnd === $start);
+            $mark = self::mark($kind, $plain, in_array('bold', $kinds, true), $previousEnd !== $start ? '' : ($previousMark[0] === '_' ? '_' : '*'));
             if ($mark === '') {
                 continue;
             }
             $before = strlen($content) - strlen(ltrim($content));
             $after = strlen($content) - strlen(rtrim($content));
-            $edits[] = [$start, $inner - $start + $before, substr($content, 0, $before) . $mark];
-            $edits[] = [$close - $after, $end - $close + $after, $mark . substr($content, strlen($content) - $after)];
+            [$opening, $closing] = self::HELD[$mark] ?? [$mark, $mark];
+            $edits[] = [$start, $inner - $start + $before, substr($content, 0, $before) . $opening];
+            $edits[] = [$close - $after, $end - $close + $after, $closing . substr($content, strlen($content) - $after)];
             $around[] = [$end, $kind];
             $previousEnd = $end;
+            $previousMark = $mark;
         }
         usort($edits, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
         $result = '';
@@ -348,14 +367,159 @@ final class BMS_HtmlMarkdown
         return $result . substr($html, $at);
     }
 
+    /** $html without the characters that stand for marks (HELD). */
+    private static function withoutHeld(string $html): string
+    {
+        return str_contains($html, "\xEF\xB7") ? str_replace(array_keys(self::HELD_MARKS + self::HELD_BRACKETS), '', $html) : $html;
+    }
+
+    /**
+     * Text of one line, paragraph, or link's text with its marks of bold and
+     * italics written. Each is written as it was chosen (mark()), unless an
+     * underscore would stand inside a word, where the renderer reads it as
+     * text: then it, and the marks around it and right beside it, are written
+     * with asterisks (starred()).
+     */
+    public static function settled(string $text): string
+    {
+        if (!str_contains($text, "\xEF\xB7")) {
+            return $text;
+        }
+        $text = self::brackets($text);
+        $written = strtr($text, self::HELD_MARKS);
+        if (!str_contains($written, '_') || preg_match_all(bms_markdown_word_underscores(), $written, $words, PREG_OFFSET_CAPTURE) < 1) {
+            return $written;
+        }
+        $inWord = [];
+        foreach ($words[0] as [$run, $at]) {
+            for ($i = 0, $length = strlen($run); $i < $length; $i++) {
+                $inWord[$at + $i] = true;
+            }
+        }
+        // Each stretch of text with marks around it, up to the next text
+        // with none, and whether a mark in it stands inside a word.
+        $settled = '';
+        $marked = '';
+        $starred = false;
+        $depth = 0;
+        $at = 0;
+        foreach (preg_split('/([\x{FDD0}-\x{FDD7}])/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) ?: [] as $part) {
+            $mark = self::HELD_MARKS[$part] ?? null;
+            if ($mark === null && $depth === 0) {
+                $settled .= ($starred ? self::starred($marked) : null) ?? strtr($marked, self::HELD_MARKS);
+                $settled .= $part;
+                $marked = '';
+                $starred = false;
+            } else {
+                $marked .= $part;
+            }
+            if ($mark !== null) {
+                $depth += $part === self::HELD[$mark][0] ? 1 : -1;
+                $starred = $starred || ($mark[0] === '_' && isset($inWord[$at]));
+            }
+            $at += strlen($mark ?? $part);
+        }
+        return $settled . (($starred ? self::starred($marked) : null) ?? strtr($marked, self::HELD_MARKS));
+    }
+
+    /**
+     * $text with the square brackets held in it written: those around a link
+     * as parentheses, since the renderer would read the first as the start
+     * of the link's text, and the others as they are.
+     */
+    private static function brackets(string $text): string
+    {
+        if (!str_contains($text, "\u{FDD8}")) {
+            return strtr($text, self::HELD_BRACKETS);
+        }
+        // The opening ones without an end yet. A link that begins makes them
+        // all parentheses: the first $linked of them are already.
+        $open = [];
+        $linked = 0;
+        $parts = preg_split('/(`[^`]*+`|[\x{FDD8}\x{FDD9}]|(?<!!)\[(?=(?:[^\]]|!\[[^\]]*+\]\([^)]*+\))*+\]\())/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$text];
+        foreach ($parts as $index => $part) {
+            if ($part === "\u{FDD8}") {
+                $open[] = $index;
+                $parts[$index] = '[';
+            } elseif ($part === '[') {
+                for ($count = count($open); $linked < $count; $linked++) {
+                    $parts[$open[$linked]] = '(';
+                }
+            } elseif ($part === "\u{FDD9}") {
+                $at = array_pop($open);
+                $linked = min($linked, count($open));
+                $parts[$index] = $at !== null && $parts[$at] === '(' ? ')' : ']';
+            }
+        }
+        // Those between two backticks of the text, which the page shows as code.
+        return strtr(implode('', $parts), self::HELD_BRACKETS);
+    }
+
+    /**
+     * $text with every mark an asterisk, each where the renderer reads it:
+     * italics around the bold text in them, and bold text in pieces where
+     * italics begin or end in it, as in "**un*****believ*****able**". Null
+     * for text with a mark that has no other end.
+     */
+    private static function starred(string $text): ?string
+    {
+        $bold = 0;
+        $italic = 0;
+        // Each run of text, with whether it is bold and italic.
+        $runs = [];
+        foreach (preg_split('/([\x{FDD0}-\x{FDD7}])/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) ?: [] as $part) {
+            $mark = self::HELD_MARKS[$part] ?? null;
+            if ($mark !== null) {
+                $change = $part === self::HELD[$mark][0] ? 1 : -1;
+                $bold += strlen($mark) === 2 ? $change : 0;
+                $italic += strlen($mark) === 1 ? $change : 0;
+                if ($bold < 0 || $italic < 0) {
+                    return null;
+                }
+                continue;
+            }
+            $shown = !self::blank($part);
+            $run = [$shown && $bold > 0, $shown && $italic > 0];
+            $last = count($runs) - 1;
+            if ($last >= 0 && [$runs[$last][0], $runs[$last][1]] === $run) {
+                $runs[$last][2] .= $part;
+            } else {
+                $runs[] = [...$run, $part];
+            }
+        }
+        if ($bold !== 0 || $italic !== 0) {
+            return null;
+        }
+        $written = '';
+        $italics = '';
+        foreach ([...$runs, [false, false, '']] as [$isBold, $isItalic, $part]) {
+            $part = $isBold ? self::marks($part, '**') : $part;
+            if ($isItalic) {
+                $italics .= $part;
+                continue;
+            }
+            $written .= ($italics === '' ? '' : self::marks($italics, '*')) . $part;
+            $italics = '';
+        }
+        return $written;
+    }
+
+    /** $text between two of $mark, the spaces and line breaks at either end outside them. */
+    private static function marks(string $text, string $mark, ?string $closing = null): string
+    {
+        $start = strlen($text) - strlen(ltrim($text));
+        $end = strlen(rtrim($text));
+        return substr($text, 0, $start) . $mark . substr($text, $start, $end - $start) . ($closing ?? $mark) . substr($text, $end);
+    }
+
     /**
      * The mark that shows $text as $kind ('bold', 'italic' or 'code') on the
      * public page, or '' where none would: text with no words or over more
      * than one paragraph, or with the mark's own character in it. $inBold
-     * says bold marks stand around it, and $follows that another mark ends
-     * right before it.
+     * says bold marks stand around it, and $follows is the character of the
+     * mark that ends right before it, or ''.
      */
-    private static function mark(string $kind, string $text, bool $inBold, bool $follows): string
+    private static function mark(string $kind, string $text, bool $inBold, string $follows): string
     {
         $text = trim($text);
         if (self::blank($text) || preg_match('/\n[ \t]*\n/', $text) === 1) {
@@ -364,18 +528,21 @@ final class BMS_HtmlMarkdown
         if ($kind === 'code') {
             return str_contains($text, '`') ? '' : '`';
         }
-        // An address holds no mark the page reads.
+        $text = strtr($text, self::HELD_MARKS + self::HELD_BRACKETS);
+        // An address holds no mark the page reads, and those in a link's text
+        // are read apart from the text around the link.
         $words = preg_replace('/\]\([^)\n]*\)/', ']', $text) ?? $text;
+        $outside = preg_replace('/\[[^\]\n]*\]\([^)\n]*\)/', '[]', $text) ?? $words;
         if ($kind === 'bold') {
-            if (str_contains($words, '*')) {
+            if (str_contains($outside, '*')) {
                 return '';
             }
-            return $follows && !str_contains($words, '_') ? '__' : '**';
+            return $follows !== '' && ($inBold || $follows === '*') && !str_contains($words, '_') ? '__' : '**';
         }
         // Bold is read first, so italics around it can be "*", but italics
-        // inside bold cannot.
-        $alone = preg_replace('/\*\*[^*]+\*\*/', '', $words) ?? $words;
-        if (($inBold || $follows) && !str_contains($words, '_') && !str_contains($words, '*')) {
+        // inside bold cannot, but for those settled() writes so.
+        $alone = preg_replace('/\*\*[^*]+\*\*/', '', $outside) ?? $outside;
+        if (($inBold || $follows === '*') && !str_contains($words, '_') && !str_contains($outside, '*')) {
             return '_';
         }
         return $inBold || str_contains($alone, '*') ? '' : '*';
@@ -834,6 +1001,7 @@ final class BMS_HtmlMarkdown
         }
         $paragraph = preg_replace('/\n{3,}/', "\n\n", trim(implode("\n", $lines), "\n")) ?? '';
         $paragraph = preg_replace('/(?<=[^\n])\n(?=[^\n])/', "  \n", $paragraph) ?? $paragraph;
+        $paragraph = self::settled($paragraph);
         if (!self::blank($paragraph)) {
             $blocks[] = $paragraph;
         }
@@ -875,9 +1043,9 @@ final class BMS_HtmlMarkdown
         if ($name === 'dt') {
             // The whole term is bold, so bold in it needs no marks of its own.
             $this->inBold++;
-            $term = $this->line($node[self::CHILDREN]);
+            $term = $this->line($node[self::CHILDREN], true);
             $this->inBold--;
-            return $term === '' ? [] : ['**' . $term . '**'];
+            return $term === '' ? [] : [$term];
         }
         if ($name === 'table') {
             return $this->tableBlocks($id);
@@ -1080,8 +1248,8 @@ final class BMS_HtmlMarkdown
         foreach ($this->opened($children) as $child) {
             if (is_string($child)) {
                 $child = html_entity_decode($child, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                if ($this->wordpress && $this->inLink) {
-                    $child = strtr($child, '[]', '()');
+                if ($this->wordpress) {
+                    $child = $this->inLink ? strtr($child, '[]', '()') : strtr($child, array_flip(self::HELD_BRACKETS));
                 }
                 if (!$preformatted && !$this->newLines) {
                     $text .= preg_replace('/[ \t\n\r\f]+/', ' ', $child) ?? $child;
@@ -1131,7 +1299,7 @@ final class BMS_HtmlMarkdown
         if ($kind === 'code') {
             if (!$this->holds($id, ['a', 'img'])) {
                 $code = trim(preg_replace('/[ \t\n\r\f]+/', ' ', $this->preformattedText($children)) ?? '');
-                $mark = self::mark($kind, $code, false, false);
+                $mark = self::mark($kind, $code, false, '');
                 if ($mark !== '') {
                     return $mark . $code . $mark;
                 }
@@ -1147,15 +1315,13 @@ final class BMS_HtmlMarkdown
         }
         // Only the ends are looked at: a pattern over all the text so far, or
         // over a long element, takes long or gives up.
-        $follows = in_array(substr($before, -1), ['*', '_'], true) && $inner !== '' && !str_contains(" \t\n", $inner[0]);
+        $last = substr(strtr(substr($before, -3), self::HELD_MARKS), -1);
+        $follows = in_array($last, ['*', '_'], true) && $inner !== '' && !str_contains(" \t\n", $inner[0]) ? $last : '';
         $mark = self::mark($kind, str_replace($break, "\n", $inner), $this->inBold > 0, $follows);
         if ($mark === '') {
             return $inner;
         }
-        // Spaces and line breaks at either end stay outside the marks.
-        $start = strlen($inner) - strlen(ltrim($inner));
-        $end = strlen(rtrim($inner));
-        return substr($inner, 0, $start) . $mark . substr($inner, $start, $end - $start) . $mark . substr($inner, $end);
+        return self::marks($inner, ...self::HELD[$mark]);
     }
 
     /** Whether element $id holds an element named in $names, at any depth. @param list<string> $names */
@@ -1176,7 +1342,7 @@ final class BMS_HtmlMarkdown
         $href = $this->withScheme($this->attribute($id, 'href'));
         $title = $this->attribute($id, 'title');
         $this->inLink = true;
-        $text = self::oneLine($this->text($children, ' '));
+        $text = self::settled(self::oneLine($this->text($children, ' ')));
         $this->textOnly = true;
         $plain = self::oneLine($this->text($children, ' '));
         $this->textOnly = false;
@@ -1203,11 +1369,11 @@ final class BMS_HtmlMarkdown
         return $image;
     }
 
-    /** The text of $children on one line, or '' when it has none. @param list<int|string> $children */
-    private function line(array $children): string
+    /** The text of $children on one line, or '' when it has none, in bold with $bold. @param list<int|string> $children */
+    private function line(array $children, bool $bold = false): string
     {
         $line = trim(preg_replace('/[ \t\n\r\f]+/', ' ', $this->text($children, ' ')) ?? '');
-        return self::blank($line) ? '' : $line;
+        return self::blank($line) ? '' : self::settled($bold ? implode($line, self::HELD['**']) : $line);
     }
 
     private static function blank(string $text): bool

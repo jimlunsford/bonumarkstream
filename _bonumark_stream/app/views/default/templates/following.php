@@ -147,6 +147,7 @@ ml_open_document($data, [
               </article>
               <?php if (!$deleted && $replyTarget): ?>
                 <section class="following-reply-region stream-comments" id="<?= $h($replyAnchorId) ?>" aria-label="Reply to <?= $h((string)($item['actor_name'] ?? 'remote post')) ?>">
+                  <?php if ((string)($item['answer_notice'] ?? '') !== ''): ?><div class="following-answer-notice"><p><strong><?= $h((string)$item['answer_notice']) ?></strong></p></div><?php endif; ?>
                   <?= $replyComposerHtml ?>
                 </section>
               <?php endif; ?>

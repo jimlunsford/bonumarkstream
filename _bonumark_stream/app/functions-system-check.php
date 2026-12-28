@@ -239,6 +239,12 @@ function bms_security_status(bool $packageFiles = false): array
         'status' => $move === null ? 'pass' : 'warn',
         'message' => $move === null ? 'The site\'s address is ' . (bms_site_url() !== '' ? rtrim(bms_site_url(), '/') : 'not set') . '.' : bms_site_move_notice(),
     ];
+    $unknownTimezone = bms_unknown_site_timezone();
+    $items[] = [
+        'label' => 'Time zone',
+        'status' => $unknownTimezone === '' ? 'pass' : 'warn',
+        'message' => $unknownTimezone === '' ? 'The site runs on ' . bms_site_timezone_name() . '.' : bms_unknown_timezone_text($unknownTimezone),
+    ] + ($unknownTimezone === '' ? [] : ['link' => ['page' => 'settings.php', 'label' => 'Choose a time zone in General']]);
     $autoStart = filter_var(ini_get('session.auto_start'), FILTER_VALIDATE_BOOLEAN);
     $uploadProgress = bms_session_upload_progress_on();
     require_once __DIR__ . '/server-rules.php';

@@ -325,6 +325,36 @@ bts_section('Runtime storage and System Check', static function () use ($source)
     touch($other, time() - 2 * 86400);
     $removed = bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/temporary-files.php'; bts_out(bms_sweep_stale_temporary_files());");
     bts_check(!is_dir($old) && is_dir($other) && (int)($removed['export_files'] ?? 0) === 1, 'The cleanup still clears an old export from tmp/static-site-exports/, and nothing else there');
+
+    // A temporary folder PHP can't read is passed over, and the rest is swept (Work 87).
+    if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+        $day = time() - 2 * 86400;
+        $made = [];
+        foreach (['closed' => '20240101-000000-aaaaaaaa', 'holding' => '20240101-000000-bbbbbbbb', 'open' => '20240101-000000-cccccccc', 'names' => '20240101-000000-dddddddd'] as $name => $folder) {
+            $made[$name] = $private . '/tmp/upgrades/' . $folder;
+            mkdir($made[$name] . '/inside', 0700, true);
+            file_put_contents($made[$name] . '/inside/file.txt', 'x');
+            foreach (['/inside/file.txt', '/inside', ''] as $part) {
+                touch($made[$name] . $part, $day);
+            }
+        }
+        $closed = [$made['closed'] => 0, $made['holding'] . '/inside' => 0, $made['names'] => 0400];
+        foreach ($closed as $folder => $rights) {
+            chmod($folder, $rights);
+        }
+        $statuses = [bts_request($site, '/admin/upgrade.php', $owner)['status'], bts_request($site, '/admin/import.php', $owner)['status']];
+        $message = bts_run($site, "require_once bms_root_path('app/temporary-files.php'); \$unread = []; \$removed = bms_sweep_stale_temporary_files(null, \$unread); bts_out(bms_temporary_files_sweep_message(\$removed, \$unread));");
+        foreach (array_reverse($closed) as $folder => $rights) {
+            chmod($folder, 0700);
+        }
+        bts_check($statuses === [200, 200], 'Admin → Upgrade and Admin → Import open beside a temporary folder PHP can\'t read (HTTP ' . implode(', ', $statuses) . ')');
+        bts_check(!is_dir($made['open']), 'The cleanup goes on with the others');
+        bts_check(is_file($made['closed'] . '/inside/file.txt') && is_file($made['holding'] . '/inside/file.txt') && is_file($made['names'] . '/inside/file.txt'), 'and leaves each it can\'t read whole as it is');
+        bts_check($message === 'No abandoned temporary files were found. 3 temporary folders couldn\'t be removed, because PHP can\'t read them: _bonumark_stream/tmp/upgrades/20240101-000000-aaaaaaaa, _bonumark_stream/tmp/upgrades/20240101-000000-bbbbbbbb and _bonumark_stream/tmp/upgrades/20240101-000000-dddddddd. Remove them with the account that made them.', 'Scheduled Tasks names them (' . $message . ')');
+        bts_check(bts_request($site, '/admin/upgrade.php', $owner)['status'] === 200 && !is_dir($made['closed']) && !is_dir($made['holding']) && !is_dir($made['names']), 'Once it can be read, it goes');
+    } else {
+        bts_skip('A temporary folder PHP can\'t read', 'the test runs as root, which reads any folder');
+    }
     bts_site_stop($site);
 });
 

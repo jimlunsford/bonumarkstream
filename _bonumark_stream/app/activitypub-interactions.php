@@ -453,6 +453,21 @@ function bms_activitypub_visibility_label(string $visibility): string
 }
 
 /**
+ * What the owner reads above the box to answer a note that wasn't sent to
+ * the public, whose answer, a post of this site, is; or '' for one that was.
+ */
+function bms_activitypub_answer_notice(string $visibility): string
+{
+    $sent = match ($visibility) {
+        'followers' => 'This note was sent to followers only.',
+        'owner' => 'This note was sent only to you.',
+        'people' => 'This note wasn’t sent to the public.',
+        default => '',
+    };
+    return $sent !== '' ? $sent . ' Your answer is a public post.' : '';
+}
+
+/**
  * What a remote reply's stored receipt says of it besides its text
  * (bms_activitypub_receipt_kept_activity()): its content warning, its
  * pictures and other media, and whom it was sent to. A receipt an earlier
@@ -710,18 +725,64 @@ function bms_activitypub_remote_reply_rows(string $state = '', int $limit = 200,
     return $stmt->fetchAll() ?: [];
 }
 
-function bms_activitypub_moderate_remote_reply(int $replyId, string $action, int $moderatorUserId): string
+/**
+ * How many replies Reply moderation lists before the reply $replyId, in the
+ * order bms_activitypub_remote_reply_rows() lists them.
+ */
+function bms_activitypub_remote_reply_position(int $replyId): int
+{
+    $waits = static fn(string $row): string => "({$row}.moderation_state = 'pending' AND {$row}.lifecycle_state = 'active')";
+    $table = bms_table('activitypub_remote_replies');
+    $stmt = bms_db()->prepare("SELECT COUNT(*) FROM {$table} r INNER JOIN {$table} own ON own.id = :id WHERE {$waits('r')} > {$waits('own')} OR ({$waits('r')} = {$waits('own')} AND (r.updated_at > own.updated_at OR (r.updated_at = own.updated_at AND r.id > own.id)))");
+    $stmt->execute(['id' => $replyId]);
+    return (int)$stmt->fetchColumn();
+}
+
+/**
+ * A mark of what Reply moderation shows of $reply, whose receipt says
+ * $details (bms_activitypub_reply_receipt_details()): its text, its pictures
+ * with their descriptions, its content warning, and whom it was sent to. It
+ * changes when one of them does. Approve sends the one its page was made with.
+ */
+function bms_activitypub_reply_shown_mark(array $reply, array $details): string
+{
+    $media = array_map(static fn(array $item): array => [$item['kind'] ?? '', $item['url'], $item['alt_text']], $details['media']);
+    return hash('sha256', (string)json_encode([(string)($reply['content_html'] ?? ''), (string)($reply['content_text'] ?? ''), $details['warning'], $media, $details['visibility']], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+}
+
+/**
+ * Give a reply the state $action asks for, and return it. An approval with
+ * $shown, the mark of what its page showed (bms_activitypub_reply_shown_mark()),
+ * is for that alone: when the reply's author changed it since, nothing is
+ * approved, and 'changed' is returned.
+ */
+function bms_activitypub_moderate_remote_reply(int $replyId, string $action, int $moderatorUserId, ?string $shown = null): string
 {
     $state = match (strtolower(trim($action))) {
         'approve' => 'approved', 'pending' => 'pending', 'reject' => 'rejected', 'hide' => 'hidden',
         default => throw new InvalidArgumentException('Unsupported remote reply moderation action.'),
     };
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET moderation_state = :state, moderated_at = UTC_TIMESTAMP(), moderator_user_id = :moderator_user_id, updated_at = UTC_TIMESTAMP() WHERE id = :id AND lifecycle_state = :lifecycle_state AND moderation_state <> :retired_state');
-    $stmt->execute(['state' => $state, 'moderator_user_id' => $moderatorUserId > 0 ? $moderatorUserId : null, 'id' => $replyId, 'lifecycle_state' => 'active', 'retired_state' => 'target_retired']);
-    if ($stmt->rowCount() < 1) {
-        throw new RuntimeException('The active remote reply was not available for moderation.');
-    }
-    return $state;
+    return bms_activitypub_transaction(static function () use ($replyId, $state, $moderatorUserId, $shown): string {
+        if ($state === 'approved' && $shown !== null) {
+            // Held, so an edit that arrives now waits for the answer.
+            $held = bms_db()->prepare('SELECT content_html, content_text, last_receipt_id FROM ' . bms_table('activitypub_remote_replies') . " WHERE id = :id AND lifecycle_state = 'active' LIMIT 1 FOR UPDATE");
+            $held->execute(['id' => $replyId]);
+            $reply = $held->fetch();
+            if (is_array($reply)) {
+                $receipt = bms_db()->prepare('SELECT activity_json FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE id = :id LIMIT 1');
+                $receipt->execute(['id' => (int)$reply['last_receipt_id']]);
+                if (!hash_equals(bms_activitypub_reply_shown_mark($reply, bms_activitypub_reply_receipt_details((string)$receipt->fetchColumn())), $shown)) {
+                    return 'changed';
+                }
+            }
+        }
+        $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET moderation_state = :state, moderated_at = UTC_TIMESTAMP(), moderator_user_id = :moderator_user_id, updated_at = UTC_TIMESTAMP() WHERE id = :id AND lifecycle_state = :lifecycle_state AND moderation_state <> :retired_state');
+        $stmt->execute(['state' => $state, 'moderator_user_id' => $moderatorUserId > 0 ? $moderatorUserId : null, 'id' => $replyId, 'lifecycle_state' => 'active', 'retired_state' => 'target_retired']);
+        if ($stmt->rowCount() < 1) {
+            throw new RuntimeException('The active remote reply was not available for moderation.');
+        }
+        return $state;
+    });
 }
 
 /** A blocked actor keeps its row, with its stored profile cleared. */

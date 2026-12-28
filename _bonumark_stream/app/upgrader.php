@@ -932,11 +932,25 @@ function bms_upgrade_write_file(string $path, string $contents, ?array $rights =
  * for the files $leaveOut has as keys, by their whole paths. A folder is made
  * for the files in it.
  *
+ * With $shipped, the files releases ship as keys, by their whole paths, a
+ * symbolic link is not followed: one that stands for a folder gives the
+ * shipped files in it, each by its name, and nothing for a folder no release
+ * ships, so what else it leads to, the site itself included, is left alone.
+ *
  * @param array<string,true> $leaveOut
+ * @param ?array<string,true> $shipped
  */
-function bms_upgrade_copy_recursive(string $source, string $destination, array $leaveOut = []): void
+function bms_upgrade_copy_recursive(string $source, string $destination, array $leaveOut = [], ?array $shipped = null): void
 {
     if (isset($leaveOut[$source])) {
+        return;
+    }
+    if ($shipped !== null && is_link($source) && is_dir($source)) {
+        foreach ($shipped as $file => $_) {
+            if (str_starts_with((string)$file, $source . '/') && is_file((string)$file)) {
+                bms_upgrade_copy_recursive((string)$file, $destination . substr((string)$file, strlen($source)));
+            }
+        }
         return;
     }
     if (is_file($source)) {
@@ -952,7 +966,7 @@ function bms_upgrade_copy_recursive(string $source, string $destination, array $
     foreach (array_diff(@scandir($source) ?: [], ['.', '..']) as $item) {
         // What an upgrade that was stopped left beside the files is no software.
         if (preg_match('/^' . preg_quote(BMS_UPGRADE_STAGED_PREFIX, '/') . '[a-f0-9]{16}-/', (string)$item) !== 1) {
-            bms_upgrade_copy_recursive($source . '/' . $item, $destination . '/' . $item, $leaveOut);
+            bms_upgrade_copy_recursive($source . '/' . $item, $destination . '/' . $item, $leaveOut, $shipped);
         }
     }
 }
@@ -972,10 +986,20 @@ function bms_upgrade_own_files(string $publicRoot, array $installed, array $pack
     return $installed === [] ? [] : bms_release_other_files($publicRoot, $installed + $package)['other'];
 }
 
-/** Back up the software in $items, without the files in $leaveOut, and config.php. */
-function bms_upgrade_backup_existing(array $items, string $backupRoot, string $publicRoot, array $leaveOut = []): void
+/**
+ * Back up the software in $items, without the files in $leaveOut, and
+ * config.php. Through a symbolic link to a folder, only the files $shipped
+ * names, those releases ship, are backed up.
+ *
+ * @param list<string> $items
+ * @param list<string> $leaveOut
+ * @param list<string> $shipped
+ */
+function bms_upgrade_backup_existing(array $items, string $backupRoot, string $publicRoot, array $leaveOut = [], array $shipped = []): void
 {
-    $leaveOut = array_fill_keys(array_map(static fn(string $relative): string => $publicRoot . '/' . $relative, $leaveOut), true);
+    $paths = static fn(array $files): array => array_fill_keys(array_map(static fn(string $relative): string => $publicRoot . '/' . $relative, $files), true);
+    $leaveOut = $paths($leaveOut);
+    $shipped = $paths($shipped);
     // Public media and upload directories are owner data preserved in place.
     // The release package contains media/.gitkeep, but that must not cause a
     // full media library copy inside every private upgrade backup.
@@ -989,7 +1013,7 @@ function bms_upgrade_backup_existing(array $items, string $backupRoot, string $p
         if (!file_exists($source)) {
             continue;
         }
-        bms_upgrade_copy_recursive($source, $backupRoot . '/' . $item, $leaveOut);
+        bms_upgrade_copy_recursive($source, $backupRoot . '/' . $item, $leaveOut, $shipped);
     }
 
     $config = $publicRoot . '/_bonumark_stream/config.php';
@@ -1802,8 +1826,9 @@ function bms_upgrade_message_of(Throwable $e, string $fallback): string
  */
 function bms_upgrade_make_backup(array $softwareItems, array $software, string $backupRoot, string $publicRoot, string $fromVersion, string $toVersion): void
 {
-    $ownFiles = bms_upgrade_own_files($publicRoot, bms_release_manifest_files($publicRoot . '/_bonumark_stream/RELEASE-MANIFEST.json'), $software);
-    bms_upgrade_backup_existing($softwareItems, $backupRoot, $publicRoot, $ownFiles);
+    $installed = bms_release_manifest_files($publicRoot . '/_bonumark_stream/RELEASE-MANIFEST.json');
+    $ownFiles = bms_upgrade_own_files($publicRoot, $installed, $software);
+    bms_upgrade_backup_existing($softwareItems, $backupRoot, $publicRoot, $ownFiles, array_map('strval', array_keys($installed + $software)));
     if ($ownFiles !== []) {
         bms_upgrade_write_file($backupRoot . '/own-files.json', json_encode($ownFiles, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) . "\n");
     }
@@ -1812,7 +1837,7 @@ function bms_upgrade_make_backup(array $softwareItems, array $software, string $
         "To: {$toVersion}\n" .
         "Date: " . gmdate('c') . "\n" .
         "This folder holds the software as it was before that upgrade. Files the upgrade removed are in _removed-software/ too.\n" .
-        "Not in it, since upgrades leave them in place: _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, and files in the software's folders that no release shipped" . ($ownFiles !== [] ? ', which own-files.json names' : '') . ".\n");
+        "Not in it, since upgrades leave them in place: _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, files in the software's folders that no release shipped" . ($ownFiles !== [] ? ', which own-files.json names' : '') . ", and what symbolic links to folders lead to, but for the files releases ship.\n");
 }
 
 /**
