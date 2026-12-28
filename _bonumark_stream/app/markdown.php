@@ -763,8 +763,9 @@ function bms_autolink_address(string $written, ?array &$placeholders, string $no
  * whether it can open them around an address: not before a space, as in
  * "2 * 3", or where it belongs to what is before it, as in "5*", "n*m",
  * "@_anna" and "2**32". Such a run still pairs up as text, as anywhere. Last,
- * whether it is underscores of an address: 1 inside it, before its end, and
- * 2 at its end where as many stand inside it, as in object.__init__.
+ * whether it is an address's own: 1 for underscores inside it, before its
+ * end, 2 for those at its end where as many stand inside it, as in
+ * object.__init__, and 3 for asterisks inside it.
  * Underscores inside a word are text (bms_markdown_word_underscores()).
  *
  * @return list<array{0:int,1:int,2:string,3:bool,4:int}>
@@ -778,7 +779,7 @@ function bms_markdown_mark_runs(string $text): array
     if (preg_match_all(bms_markdown_word_underscores(), $text, $matches, PREG_OFFSET_CAPTURE) > 0) {
         $words = array_flip(array_column($matches[0], 1));
     }
-    $addresses = str_contains($text, '_') && preg_match_all(BMS_MARKDOWN_BARE_ADDRESS, $text, $matches, PREG_OFFSET_CAPTURE) > 0 ? $matches[0] : [];
+    $addresses = preg_match_all(BMS_MARKDOWN_BARE_ADDRESS, $text, $matches, PREG_OFFSET_CAPTURE) > 0 ? $matches[0] : [];
     $address = 0;
     // How many underscores stand inside the address, for each length left open.
     $inside = [];
@@ -795,9 +796,9 @@ function bms_markdown_mark_runs(string $text): array
                 $inside = [];
             }
             $end = isset($addresses[$address]) && $addresses[$address][1] < $at ? $addresses[$address][1] + strlen($addresses[$address][0]) : $at + $length;
-            $within = 0;
+            $ends = $at + $length + strspn($text, BMS_MARKDOWN_ADDRESS_END . ($marks[0] === '*' ? '_' : '*'), $at + $length, min(20, $end - $at - $length)) >= $end;
+            $within = $ends ? 0 : 3;
             if ($marks[0] === '_') {
-                $ends = $at + $length + strspn($text, BMS_MARKDOWN_ADDRESS_END . '*', $at + $length, min(20, $end - $at - $length)) >= $end;
                 $within = $ends ? (empty($inside[$length]) ? 0 : 2) : 1;
                 if ($within === 1) {
                     $inside[$length] = empty($inside[$length]);
@@ -865,18 +866,20 @@ function bms_markdown_read_marks(array $run, array &$open): void
  * end belong to it, as in *see https://example.com/* now*: marks right after
  * a character, with a space, punctuation, or the end after them. Before a
  * character of another script they can open as well: there an odd number of
- * them left closes. Underscores of a later address are none of them: with
- * $pairs, not those that end one that holds their pair either.
+ * them left closes, but between a letter or a digit and punctuation, such as
+ * a dash, they do. Underscores inside a later address are none of them, nor,
+ * with $atEnd, are those that end one that holds their pair, and asterisks
+ * inside one before others.
  *
  * @param list<array{0:int,1:int,2:string,3:bool,4:int}> $runs
  */
-function bms_markdown_closes_later(string $text, array $runs, int $run, string $mark, bool $bold, bool $pairs): bool
+function bms_markdown_closes_later(string $text, array $runs, int $run, string $mark, bool $bold, bool $atEnd): bool
 {
     for (; isset($runs[$run]); $run++) {
         [$at, $length, $kind, , $within] = $runs[$run];
         // Bold text can stand in italics, but no italics with asterisks in
         // bold. A mark after "/" or "=" is another address's own.
-        if ($kind !== $mark || $within === 1 || ($pairs && $within === 2) || (!$bold && $length !== 1) || str_contains('/=', $text[$at - 1])) {
+        if ($kind !== $mark || $within === 1 || ($atEnd && $within > 1) || (!$bold && $length !== 1) || str_contains('/=', $text[$at - 1])) {
             continue;
         }
         if (($bold && $length < 2) || strcspn($text, " \t\n\r\v\f", $at - 1, 1) === 0) {
@@ -885,9 +888,12 @@ function bms_markdown_closes_later(string $text, array $runs, int $run, string $
         if (ord($text[$at + $length] ?? ' ') < 128) {
             return preg_match('/\G(?:\z|[\s.,;:!?)\]}\'"~|*_\x1A-]|&[lg]t;)/', $text, $m, 0, $at + $length) === 1;
         }
+        if (ctype_alnum($text[$at - 1]) && in_array(substr($text, $at + $length, 2), ["\xE2\x80", "\xE3\x80"], true)) {
+            return true;
+        }
         $left = 0;
         for ($last = $run + 20; $run < $last && isset($runs[$run]); $run++) {
-            $left += $runs[$run][2] === $mark && $runs[$run][4] !== 1 && (!$pairs || $runs[$run][4] !== 2) && ($bold ? $runs[$run][1] > 1 : $runs[$run][1] === 1) ? 1 : 0;
+            $left += $runs[$run][2] === $mark && $runs[$run][4] !== 1 && (!$atEnd || $runs[$run][4] !== 2) && ($bold ? $runs[$run][1] > 1 : $runs[$run][1] === 1) ? 1 : 0;
         }
         return $left % 2 === 1;
     }

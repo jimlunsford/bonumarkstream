@@ -1128,8 +1128,9 @@
 
   // bms_markdown_mark_runs(): the runs of asterisks and of underscores in
   // text that can open or close bold or italics, and whether each can open
-  // them around an address (counts) or is underscores of one (within): 1
-  // inside it, before its end, and 2 at its end where as many stand inside it.
+  // them around an address (counts) or is an address's own (within): 1 for
+  // underscores inside it, before its end, 2 for those at its end where as
+  // many stand inside it, and 3 for asterisks inside it.
   function mdMarkRuns(text) {
     const words = {};
     text.replace(MD_WORD_UNDERSCORES, function (whole, before, run, offset) {
@@ -1137,12 +1138,10 @@
       return whole;
     });
     const addresses = [];
-    if (text.indexOf('_') !== -1) {
-      text.replace(MD_BARE_ADDRESSES, function (whole, offset) {
-        addresses.push([offset, offset + whole.length]);
-        return whole;
-      });
-    }
+    text.replace(MD_BARE_ADDRESSES, function (whole, offset) {
+      addresses.push([offset, offset + whole.length]);
+      return whole;
+    });
     let address = 0;
     let inside = {};
     const runs = [];
@@ -1152,9 +1151,10 @@
       const after = text.charAt(offset + marks.length) || ' ';
       while (address < addresses.length && addresses[address][1] <= offset) { address += 1; inside = {}; }
       const end = address < addresses.length && addresses[address][0] < offset ? addresses[address][1] : offset + marks.length;
-      let within = 0;
+      const ends = mdPastEnd(text, offset + marks.length, end, marks.charAt(0) === '*' ? '_' : '*') >= end;
+      let within = ends ? 0 : 3;
       if (marks.charAt(0) === '_') {
-        within = mdPastEnd(text, offset + marks.length, end, '*') < end ? 1 : (inside[marks.length] ? 2 : 0);
+        within = ends ? (inside[marks.length] ? 2 : 0) : 1;
         if (within === 1) { inside[marks.length] = !inside[marks.length]; }
       }
       const own = /^\*\*/.test(marks) ? /[A-Za-z0-9]/.test(before) && /[0-9]/.test(after) : /[A-Za-z0-9@#\/\\=]/.test(before);
@@ -1200,17 +1200,19 @@
 
   // bms_markdown_closes_later(): whether the bold or italics open at an
   // address are closed by the next marks of their kind after it, from run on.
-  // pairs passes over underscores that end an address with their pair in it.
-  function mdClosesLater(text, runs, run, mark, bold, pairs) {
-    function own(one) { return one.within === 1 || (pairs && one.within === 2); }
+  // atEnd passes over underscores that end an address with their pair in it,
+  // and over asterisks inside one before others.
+  function mdClosesLater(text, runs, run, mark, bold, atEnd) {
+    function own(one) { return one.within === 1 || (atEnd && one.within === 2); }
     for (; run < runs.length; run += 1) {
       const next = runs[run];
-      if (next.mark !== mark || own(next) || (!bold && next.length !== 1) || /[/=]/.test(text.charAt(next.at - 1))) { continue; }
+      if (next.mark !== mark || own(next) || (atEnd && next.within === 3) || (!bold && next.length !== 1) || /[/=]/.test(text.charAt(next.at - 1))) { continue; }
       if ((bold && next.length < 2) || /[ \t\n\r\x0B\f]/.test(text.charAt(next.at - 1))) { return false; }
       // An inline element (MD_TOKEN) stands for ASCII on the page.
       if (!/[\u0080-\uDFFF\uF900-\uFFFF]/.test(text.charAt(next.at + next.length))) {
         return /^(?:$|[ \t\n\r\x0B\f.,;:!?)\]}'"~|*_<>\uE000-\uF8FF-])/.test(text.charAt(next.at + next.length));
       }
+      if (/[A-Za-z0-9]/.test(text.charAt(next.at - 1)) && /[\u2000-\u203F\u3000-\u303F]/.test(text.charAt(next.at + next.length))) { return true; }
       let left = 0;
       for (const last = run + 20; run < last && run < runs.length; run += 1) {
         left += runs[run].mark === mark && !own(runs[run]) && (bold ? runs[run].length > 1 : runs[run].length === 1) ? 1 : 0;
@@ -1227,9 +1229,9 @@
   // those after it.
   function mdAddressEnd(text, at, end, runs, run, open, later) {
     let inside = end;
-    function closesLater(mark, pass, pairs) {
-      const key = pass + (pairs ? 'end' : 'inside');
-      if (later[key] === undefined) { later[key] = mdClosesLater(text, runs, later.run, mark, pass < 2, pairs); }
+    function closesLater(mark, pass, atEnd) {
+      const key = pass + (atEnd ? 'end' : 'inside');
+      if (later[key] === undefined) { later[key] = mdClosesLater(text, runs, later.run, mark, pass < 2, atEnd); }
       return later[key];
     }
     if (Math.max.apply(null, open.slice(0, 4)) === -1) { return end; }
