@@ -68,12 +68,15 @@ try {
     // The edit goes over the post as its held row has it: one that another
     // action changed after the page loaded, or moved out of the Stream, is
     // not written.
+    $original = $page;
     $page = bms_change_held_post($page, static function (array $held) use ($body, $expectedHash): array {
         if ($expectedHash !== '' && !hash_equals(hash('sha256', (string)$held['raw']), $expectedHash)) {
             throw new BmsStreamPostChanged('This post changed after the page loaded, so your edit was not saved. Copy it before you reload the page.');
         }
         return bms_stream_quick_edit_post($held, $body);
     });
+    // So Force re-import finds no file that is older than the post.
+    bms_settle_markdown_folder_files([$original]);
 
     $newHash = hash('sha256', (string)($page['raw'] ?? bms_database_content_raw($page)));
     bms_stream_quick_edit_json([

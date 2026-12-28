@@ -11,6 +11,7 @@ $file = basename((string)($_POST['file'] ?? ''));
 try {
     [$page, $published] = bms_page_move_to_status($postId, $file, 'published');
     bms_flash('Page published. “' . $published['title'] . '” is live through dynamic rendering.', 'success');
+    bms_settle_markdown_folder_files([$page]);
     bms_redirect(bms_admin_content_edit_url($page));
 } catch (Throwable $e) {
     bms_log_admin_exception('page-publish', $e);

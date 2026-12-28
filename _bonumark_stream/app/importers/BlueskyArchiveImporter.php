@@ -248,6 +248,9 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         try {
             return bms_zip_read_entry($zip, $entry, $maxBytes);
         } catch (BmsZipEntryException $e) {
+            if (in_array($e->reason(), ['unreadable', 'checksum'], true)) {
+                throw new RuntimeException('The archive is damaged: ' . $entry . ' can\'t be read. Download it again.');
+            }
             throw new RuntimeException(($e->reason() === 'declared_size' ? 'Archive file is too large to parse safely: ' : 'Archive file exceeded the safe read limit: ') . $entry . '.');
         }
     }

@@ -429,7 +429,10 @@ PHP);
     $count = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts`")->fetchColumn();
     bms_export_check($imported['status'] === 302 && $count > $before, 'Explicit confirmation imports exported Markdown through existing importer');
     bms_export_check((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts` WHERE content_body LIKE '%faithful words%' AND status='draft'")->fetchColumn() > 0, 'Markdown round trip retains content in database records');
-    bms_export_check((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_previews`")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_preview_items`")->fetchColumn() === 0, 'Confirmed import removes its private preview rows');
+    // Every post got another slug, so the preview stays to show them.
+    bms_export_check((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_previews`")->fetchColumn() === 1, 'A finished import that renamed posts keeps its preview');
+    bts_request($site, '/admin/import.php', $owner, ['csrf_token' => $token, 'import_action' => 'clear']);
+    bms_export_check((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_previews`")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_preview_items`")->fetchColumn() === 0, 'Clear Preview removes its private preview rows');
 }
 bms_export_check((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Export adds no migrations');
 $report['completed'] = true;

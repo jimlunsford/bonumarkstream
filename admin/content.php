@@ -81,6 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $withdrawn = [];
     $failed = 0;
     $failedReason = '';
+    $moved = [];
 
     if (!in_array($bulkAction, $allowedBulkActions, true)) {
         bms_flash('Nothing changed. Choose a bulk action first.', 'info');
@@ -111,6 +112,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new RuntimeException('Draft or scheduled post not found.');
                 }
                 bms_publish_file($file, $page);
+                $moved[] = $page;
                 $done++;
             } elseif ($bulkAction === 'publish_now' && $item['type'] === 'scheduled') {
                 [$page, $file] = bms_content_selected_post($item, ['scheduled']);
@@ -122,6 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new RuntimeException('Scheduled post not found.');
                 }
                 bms_publish_file($file, $page);
+                $moved[] = $page;
                 $done++;
             } elseif ($bulkAction === 'unpublish' && $item['type'] === 'published') {
                 [$page, $file] = bms_content_selected_post($item, ['published']);
@@ -129,7 +132,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($item['post_id'] > 0 && $page === null) {
                     throw new RuntimeException('Published stream post not found.');
                 }
+                $page ??= bms_find_database_content_by_markdown_path('published', $file);
                 $withdrawn[] = (int)(bms_unpublish_file($file, $page)['post_id'] ?? 0);
+                $moved[] = $page;
                 $done++;
             } elseif ($bulkAction === 'trash' && in_array($item['type'], ['draft', 'scheduled', 'published'], true)) {
                 $section = $item['type'] === 'published' ? 'published' : ($item['type'] === 'scheduled' ? 'scheduled' : 'drafts');
@@ -195,6 +200,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         bms_flash('Nothing changed. Select stream posts first, then choose a bulk action.', 'info');
     }
+    // So Force re-import finds no file that is older than its post.
+    bms_settle_markdown_folder_files($moved);
     bms_redirect(bms_admin_url('content.php' . $statusRedirect));
 }
 $q = trim((string)($_GET['q'] ?? ''));

@@ -1631,6 +1631,21 @@
       ]
     },
     {
+      "name": "Run export files HTTP regression test, with Chrome",
+      "seconds": {"php81-mysql": 14, "php81-mariadb": 9, "php83-mysql": 13, "php83-mariadb": 9, "php84-mariadb": 10, "php85-mysql": 13},
+      "needs": ["chrome"],
+      "run": [
+        "php scripts/export-files-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run disposable site regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 5},
+      "run": [
+        "php scripts/disposable-site-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Markdown import HTTP regression test",
       "seconds": {"php81-mysql": 10, "php81-mariadb": 6, "php83-mysql": 10, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
       "run": [

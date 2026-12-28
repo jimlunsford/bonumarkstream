@@ -519,6 +519,7 @@ if ($isRepositoryTree) {
         'browser' => '- browser tests in Chrome of ',
     ];
     $compatibilityPhrases = [
+        'Run export files HTTP regression test, with Chrome' => ['browser', 'the static copy an export holds'],
         'Run revocation confirmation browser regression' => ['browser', 'revocation confirmation'],
         'Run System interface HTTP regression test, with Chrome acceptance' => ['browser', "System's Chrome acceptance runs in the two PHP 8.3 setups"],
         'Run System interface HTTP regression test; Chrome acceptance runs in the PHP 8.3 jobs' => ['browser', "System's Chrome acceptance runs in the two PHP 8.3 setups"],

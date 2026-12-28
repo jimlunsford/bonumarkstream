@@ -235,6 +235,9 @@ function bms_record_revision_from_page(array $page, string $status = 'published'
     $postType = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page' ? 'page' : 'stream';
     $typed = bms_revisions_post_type_ready();
     if ($postType === 'page' && !$typed) {
+        if ($required) {
+            throw new RuntimeException('The revisions of Pages need the database update in this version. Finish the upgrade, then try again.');
+        }
         return;
     }
     // The revision belongs to the post the page was read from; a page that
@@ -768,6 +771,7 @@ function bms_restore_revision_over_current(int $id): array
         return $restored + ['filename' => $filename, 'restored_status' => $status];
     });
     bms_keep_earlier_autosave($currentPage);
+    bms_settle_markdown_folder_files([$currentPage]);
     return $restored;
 }
 
@@ -797,5 +801,6 @@ function bms_restore_page_revision_over_current(array $revision, array $revision
         return $restored + ['filename' => $filename, 'restored_status' => $status, 'slug_before' => (string)$currentPage['slug']];
     }, 'Check the Page before you try again.');
     bms_keep_earlier_autosave($currentPage);
+    bms_settle_markdown_folder_files([$currentPage]);
     return $restored;
 }
