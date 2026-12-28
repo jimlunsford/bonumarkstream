@@ -246,7 +246,7 @@ Before enabling ActivityPub:
 4. Configure dependable server cron or protected web cron.
 5. Open **Admin → Settings → ActivityPub**, provision the signing key, review the key health result, and then enable ActivityPub.
 
-Changing the canonical domain after federation begins is not an automatic migration. Do not move or retire the actor identity without a separate migration plan.
+Changing the canonical domain after federation begins is not an automatic migration. Do not move or retire the actor identity without a separate migration plan. The account at the new address is another one to every other server. What you want taken down or changed there, do before you change the address, and wait until it is sent. After the change, nothing here can take down or change what the old followers' servers hold, and new posts reach only those who follow the new address. With the old address set again, the old account can.
 
 ## Troubleshooting
 
