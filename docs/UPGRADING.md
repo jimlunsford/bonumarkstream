@@ -178,7 +178,7 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **What followers' servers keep, said where it helps.** General says, before the button that changes the site's address, what to take down on other servers first. Edit Media says when followers see a picture's new description. [ActivityPub](ACTIVITYPUB.md#publishing-and-media) says whose servers hear when a post is taken down.
 - **Where the host switched uploads off,** System Check and Admin → Upgrade name PHP's `file_uploads`, and not the two size limits.
 - **Edit Media fits a tablet held sideways.** Between 901 and about 1,100 pixels it was wider than the window.
-- **`scripts/deployment-check.php` passes over a folder it can't read** and names it. It ended with an error there, so a good upgrade could look as if it had failed.
+- **`scripts/deployment-check.php` passes over a folder it can't read** and names it, also one it can list and not enter. It ended with an error there, so a good upgrade could look as if it had failed.
 - **System Check and General name a time zone this server's PHP doesn't know.** Such a site runs on UTC, and nothing said so. General keeps the zone chosen, so a save of something else doesn't change it.
 - **A temporary folder PHP can't read no longer stops Upgrade and Import** with an error page. It is passed over, and Scheduled Tasks name it.
 - **A very large favicon has a limit** where PHP has no memory limit: the one uploads have.
