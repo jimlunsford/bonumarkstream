@@ -13,7 +13,8 @@
  * - the Dashboard counts follow requests and replies that wait, while
  *   ActivityPub is on;
  * - Edit Profile and Edit Account say what a private Profile does, to the
- *   owner alone, while ActivityPub is on.
+ *   owner alone, while ActivityPub is on, and Edit Media when followers see a
+ *   picture's new description.
  *
  * BMS_ACTIVITYPUB_CONTENT_TEST_SOURCE optionally selects the application tree
  * to test. Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
@@ -133,6 +134,17 @@ bts_section('The Dashboard and the Profile\'s choice', static function () use ($
     bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'activitypub_followers`');
     bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'activitypub_remote_replies`');
     bts_check(str_contains($text('/admin/index.php', $owner), 'Nothing awaiting your review'), 'With none waiting, nothing awaits');
+    $add = bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . 'media` (filename, original_filename, public_path, mime_type, file_size, uploaded_by) VALUES (?, ?, ?, ?, 10, 1)');
+    $says = [];
+    foreach (['a.jpg' => 'image/jpeg', 'a.mp3' => 'audio/mpeg'] as $name => $type) {
+        $add->execute([$name, $name, 'media/2026/12/' . $name, $type]);
+        $path = '/admin/media-edit.php?id=' . bts_pdo()->lastInsertId();
+        $says[$name] = str_contains($text($path, $owner), 'see a new description once you next change that post\'s text or photos');
+        acr_switch($site, false);
+        bts_check(!str_contains($text($path, $owner), 'ActivityPub'), 'With ActivityPub off, Edit Media says nothing of followers (' . $name . ')');
+        acr_switch($site, true);
+    }
+    bts_check($says === ['a.jpg' => true, 'a.mp3' => false], 'Beside a picture\'s description, Edit Media says when followers see a new one (' . bts_show($says) . ')');
 });
 bts_site_stop($site);
 
