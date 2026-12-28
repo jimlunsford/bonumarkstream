@@ -3201,13 +3201,14 @@
   // two: Chrome would write one of them as a style, which the page's
   // Content-Security-Policy keeps from the text, so the pane showed one mark
   // and went on with it. Written as elements, both show, and typing goes on in
-  // them. Every other switch Chrome writes with elements itself. A style it
+  // them. In a quote, HTML would go beside the paragraph, so there Chrome
+  // writes it. Every other switch it writes with elements itself. A style it
   // leaves is not read: it can say bold of text that was just switched off.
   function typeMarked(visual, event) {
     if (event.inputType !== 'insertText' || event.isComposing || !event.data || !selectionInside(visual)) { return; }
     const range = rangeInside(visual);
     const at = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
-    if (!range.collapsed || at.closest('h1, h2, h3, h4, h5, h6, th, pre, code, a')) { return; }
+    if (!range.collapsed || at.closest('blockquote, h1, h2, h3, h4, h5, h6, th, pre, code, a')) { return; }
     const style = getComputedStyle(at);
     const bold = document.queryCommandState('bold');
     const italic = document.queryCommandState('italic');
@@ -3215,7 +3216,18 @@
     const inItalic = style.fontStyle !== 'normal';
     const innermost = at.closest('strong, b, em, i');
     const inner = innermost && /^(em|i)$/i.test(innermost.tagName) ? bold && !italic : italic && !bold;
-    if (!(bold && italic && !inBold && !inItalic) && (!inBold || !inItalic || (bold && italic) || inner)) { return; }
+    if (bold && italic) {
+      if (inBold || inItalic) { return; }
+    } else {
+      if (!inBold || !inItalic || inner) { return; }
+      // Only at the end of the text that has them, which it then follows.
+      let marked = innermost;
+      while (marked.parentElement.closest('strong, b, em, i')) { marked = marked.parentElement.closest('strong, b, em, i'); }
+      const rest = document.createRange();
+      rest.setStart(range.startContainer, range.startOffset);
+      rest.setEnd(marked, marked.childNodes.length);
+      if (rest.toString() !== '') { return; }
+    }
     let html = escapeHtml(event.data).replace(/^ | $/g, '&nbsp;');
     if (italic) { html = '<i>' + html + '</i>'; }
     if (bold) { html = '<b>' + html + '</b>'; }

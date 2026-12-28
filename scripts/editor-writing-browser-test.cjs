@@ -213,6 +213,8 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       ['say', [' ', '^i', 'one ', '^b', 'two', '^b', '^i', ' done'], 'say *one **two*** done'],
       ['say', [' ', '^b', 'one ', '^i', 'two', '^i', '^b', ' done'], 'say **one _two_** done'],
       ['say', [' ', '^b', '^i', 'one', 'Enter', 'two', '^b', ' it'], 'say ***one***\n\n***two*** *it*'],
+      ['> quoted', ['^b', '^i', 'one'], '> quoted***one***'],
+      ['> quoted', [' ', '^b', '^i', 'one', 'Enter', 'two'], '> quoted ***one***\n>\n> ***two***'],
       ['- item', ['Enter', '^b', '^i', 'one', '^b', ' it'], '- item\n- ***one*** *it*'],
       ['say', [' ', '^b', '^i', '\u6771\u4eac', '^i', '^b', '\u3067\u3059'], 'say ***\u6771\u4eac***\u3067\u3059'],
     ]) {
