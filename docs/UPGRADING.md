@@ -175,6 +175,7 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **A temporary folder PHP can't read no longer stops Upgrade and Import** with an error page. It is passed over, and Scheduled Tasks name it.
 - **A very large favicon has a limit** where PHP has no memory limit: the one uploads have.
 - **On a narrow phone**, the composer's More menu fits the screen, and a video or sound in a post is no wider than the post.
+- **Brackets around a link show.** In `[[note](https://example.com/)]` and `[sic][[source](https://example.com/)]` the page left out the bracket before the link, which the Visual editor and Preview showed. Now the page shows it too, also where a link has only a `[` before it. Published posts and Pages with such brackets show them from the upgrade on. Nothing stored changes, and no post is sent again. See [Links](MARKDOWN.md#links).
 
 The next ones are in the upgrader itself. An upgrade is run by the version a site has, so they help from the upgrade after this one on:
 

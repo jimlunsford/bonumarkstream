@@ -229,6 +229,13 @@ function corpus_cases(): array
         ['inline-autolinks', "Visit https://example.com/path?x=1&y=2. Or (https://example.com/a(b)) and https://example.com/trailing, then [mail me](mailto:someone@example.com) and [anchor](#section-2). End of links.", [
             ['p', 'End of links.', ' Edited.', 'End of links.', 'End of links. Edited.'],
         ]],
+        // Work 88B: a square bracket before a link is text, on the page as in
+        // the panes. One with brackets in its label stays text.
+        ['link-in-brackets', "A [[note](https://example.com/note)] and [sic][[source](https://example.com/source)], [[one](/one) and [two](/two)], [see [three](/three) for more], [[![Map](/media/map.png)](/four)], [ alone [five](/five), `[`[six](/six) and [a [b] c](/seven).\n\n- [ ] [task](/task)\n- [x][done](/done)\n\n| [[cell](/cell)] | b |\n| --- | --- |\n| c | [d [e](/e)] |\n\nEnd of brackets.", [
+            ['p', 'End of brackets.', ' Edited.', 'End of brackets.', 'End of brackets. Edited.'],
+            ['a', 'source', 's', '[source](', '[sources]('],
+            ['p', ' for more]', '.', 'for more]', 'for more].'],
+        ]],
         // Underscores in an address are not emphasis: an edited label keeps
         // the address and title exactly as written.
         ['inline-underscore-urls', "Read the [setup guide](https://example.com/setup_guide_v2 \"Setup_title\") or https://example.com/a_b_c/ today. End of underscores.", [

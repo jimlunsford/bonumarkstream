@@ -262,13 +262,18 @@
   const MD_RAW_IMAGES = new RegExp('(\\]\\(' + MD_ADDRESS_SPACE + '(?=<[^<>\\r\\n]*>(?:' + MD_SPACE + '+"[^"]*"|' + MD_ADDRESS_SPACE + ')\\)))?<img\\b([^>]*)>', 'gi');
   const MD_RAW_IMAGES_LEFT = new RegExp('(\\]\\(' + MD_ADDRESS_SPACE + ')?<img\\b([^>]*)>', 'gi');
   const MD_IMAGE = '!\\[([^\\]]*)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|' + MD_IMAGE_ADDRESS + ')(?:' + MD_SPACE + '+"([^"]*)")?\\)';
-  const MD_LINK = '\\[([^\\]]+)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^ \\t\\n\\x0B\\f\\r)]+)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  // A link's label holds no square bracket: a "[" before it is text
+  // (bms_markdown_inline_patterns()).
+  const MD_LINK_ADDRESS = '\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^ \\t\\n\\x0B\\f\\r)]+)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  const MD_LINK = '\\[([^\\[\\]]+)' + MD_LINK_ADDRESS;
   const MD_ANGLE_WHOLE = new RegExp('^' + MD_ANGLE + '$');
   const MD_BARE_ADDRESSES = new RegExp(MD_BARE_ADDRESS, 'gi');
   const MD_IMAGES = new RegExp(MD_IMAGE, 'g');
   const MD_LINKS = new RegExp(MD_LINK, 'g');
   const MD_IMAGE_WHOLE = new RegExp('^' + MD_IMAGE + '$');
-  const MD_LINK_WHOLE = new RegExp('^' + MD_LINK + '$');
+  // What an element of a link was written as, whose label can hold code with
+  // a "[" in it.
+  const MD_LINK_WHOLE = new RegExp('^\\[([^\\]]+)' + MD_LINK_ADDRESS + '$');
   const MD_TOKEN_LIMIT = 0x18FF;
   // bms_markdown_word_underscores(): a run of underscores inside a word, with
   // a letter or a digit on both sides, after the letter before it.

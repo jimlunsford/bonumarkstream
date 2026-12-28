@@ -622,9 +622,16 @@ $claims = [
     'The title becomes the link\'s tooltip.' => [
         ref_has('[a](/x "Tip")', ' title="Tip"'),
     ],
-    'The label can hold emphasis, code, and an image, but not `]`.' => [
+    'The label can hold emphasis, code, and an image, but no square brackets: `[a [b] c](/x)` stays text.' => [
         ref_is('[*e* `c` ![i](/i.png)](/x)', '<p><a href="/x"><em>e</em> <code>c</code> <img src="/i.png" alt="i" loading="lazy" decoding="async"></a></p>'),
         ref_is('[a]b](/x)', '<p>[a]b](/x)</p>'),
+        ref_is('[a [b] c](/x)', '<p>[a [b] c](/x)</p>'),
+        ref_is('[a [b](/x)', '<p>[a <a href="/x">b</a></p>'),
+    ],
+    'Brackets around a link show as typed: `[[note](/x)]` shows the link "note" in square brackets.' => [
+        ref_is('[[note](/x)]', '<p>[<a href="/x">note</a>]</p>'),
+        ref_is('[sic][[source](/x)]', '<p>[sic][<a href="/x">source</a>]</p>'),
+        ref_is('[[a](/x) and [b](/y)]', '<p>[<a href="/x">a</a> and <a href="/y">b</a>]</p>'),
     ],
     'The address cannot hold a space: write it as `%20`, or put the address in angle brackets.' => [
         ref_is('[a](/x y)', '<p>[a](/x y)</p>'),

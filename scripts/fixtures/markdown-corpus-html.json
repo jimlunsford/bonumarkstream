@@ -1,5 +1,5 @@
 {
-    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C, Work 59D, Work 65A, and Work 87 added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
+    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C, Work 59D, Work 65A, Work 87, and Work 88B added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
     "renderer": "7afeee0",
     "cases": {
         "headings": {
@@ -225,6 +225,10 @@
         "inline-img-addresses": {
             "public": "<p>Alpha paragraph.</p>\n<p>See [the logo](),  and [a clip](), with a raw <img src=\"/media/raw.jpg\" alt=\"Raw\" loading=\"lazy\" decoding=\"async\"> image. End of img addresses.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<p>See [the logo](),  and [a clip](), with a raw <img src=\"/media/raw.jpg\" alt=\"Raw\" loading=\"lazy\" decoding=\"async\"> image. End of img addresses.</p>\n<p>Omega paragraph.</p>"
+        },
+        "link-in-brackets": {
+            "public": "<p>Alpha paragraph.</p>\n<p>A <a href=\"https://example.com/note\">note</a>] and [sic]<a href=\"https://example.com/source\">source</a>], <a href=\"/one\">one</a> and <a href=\"/two\">two</a>], <a href=\"/three\">see  three</a> for more], <a href=\"/four\"><img src=\"/media/map.png\" alt=\"Map\" loading=\"lazy\" decoding=\"async\"></a>], <a href=\"/five\">alone  five</a>, <code>[</code><a href=\"/six\">six</a> and [a [b] c](/seven).</p>\n<ul><li>[ ] <a href=\"/task\">task</a></li><li>[x]<a href=\"/done\">done</a></li></ul>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th><a href=\"/cell\">cell</a>]</th><th>b</th></tr></thead><tbody><tr><td>c</td><td><a href=\"/e\">d  e</a>]</td></tr></tbody></table></div>\n<p>End of brackets.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>A <a href=\"https://example.com/note\">note</a>] and [sic]<a href=\"https://example.com/source\">source</a>], <a href=\"/one\">one</a> and <a href=\"/two\">two</a>], <a href=\"/three\">see  three</a> for more], <a href=\"/four\"><img src=\"/media/map.png\" alt=\"Map\" loading=\"lazy\" decoding=\"async\"></a>], <a href=\"/five\">alone  five</a>, <code>[</code><a href=\"/six\">six</a> and [a [b] c](/seven).</p>\n<ul><li>[ ] <a href=\"/task\">task</a></li><li>[x]<a href=\"/done\">done</a></li></ul>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th><a href=\"/cell\">cell</a>]</th><th>b</th></tr></thead><tbody><tr><td>c</td><td><a href=\"/e\">d  e</a>]</td></tr></tbody></table></div>\n<p>End of brackets.</p>\n<p>Omega paragraph.</p>"
         }
     }
 }

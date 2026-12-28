@@ -1118,9 +1118,10 @@ function bms_markdown_rewrite_references(string $body, callable $rewrite, string
     $line = '\n(?![ \t\r\x00\x0B]*\n)';
     $alt = '(?:[^\]\n]++|' . $line . ')*+';
     $image = '!\[(' . $alt . ')\]\((' . $url . ')' . $title . '\)';
-    // A link's label holds whole images, and text that is not a "]" and does
-    // not start one, so an image is never read as a link's label and address.
-    $label = '((?:[^\]!\n]++|' . $line . '|!(?!\[)|!\[' . $alt . '\]\((?:' . $url . ')(?:\s+"[^"]*")?\))*+)';
+    // A link's label holds whole images, code, and text without a square
+    // bracket, so an image is never read as a link's label and address, and a
+    // "[" before a link is text.
+    $label = '((?:[^\[\]!`\n]++|' . $line . '|`(?:[^`\n]++|' . $line . ')*+`|`|!(?!\[)|!\[' . $alt . '\]\((?:' . $url . ')(?:\s+"[^"]*")?\))*+)';
     // Where the code is. A code block is read on its own, a line at a time,
     // so nothing goes on into it from the text around it.
     $code = bms_markdown_code_ranges($body);
@@ -1200,6 +1201,10 @@ function bms_markdown_references(string $body, string $url = '[^)\s]+'): array
  * it is where PCRE gives up on both. bms_markdown_link_destinations() reads
  * with the same patterns.
  *
+ * A link's label holds no square bracket, so a "[" before it is text: in
+ * [[note](address)], the link is "note" and the brackets around it show.
+ * MD_LINK in assets/editor.js reads the same.
+ *
  * @return array{code: string, image: array{0: string, 1: string}, link: array{0: string, 1: string}}
  */
 function bms_markdown_inline_patterns(): array
@@ -1215,8 +1220,8 @@ function bms_markdown_inline_patterns(): array
                 '/!\[([^\]]*)\]\((' . $angle . '|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/',
             ],
             'link' => [
-                '/\[([^\]]+)\]\((' . $angle . '|' . $address . '|[^\s)]+)(?:\s+"([^"]*)")?\)/',
-                '/\[([^\]]+)\]\((' . $angle . '|[^\s)]+)(?:\s+"([^"]*)")?\)/',
+                '/\[([^\[\]]+)\]\((' . $angle . '|' . $address . '|[^\s)]+)(?:\s+"([^"]*)")?\)/',
+                '/\[([^\[\]]+)\]\((' . $angle . '|[^\s)]+)(?:\s+"([^"]*)")?\)/',
             ],
         ];
     }
