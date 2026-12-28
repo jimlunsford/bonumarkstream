@@ -1699,11 +1699,19 @@
       rewritten(function () { return true; }, '*'),
       mdStarred(nodes, singleLine)
     ];
+    const reads = candidates.map(mdShownOf);
     for (let i = 0; i < candidates.length; i += 1) {
-      if (mdShownOf(candidates[i]) === shown) { return candidates[i]; }
+      if (reads[i] === shown) { return candidates[i]; }
     }
-    const bare = rewritten(inWord, '');
-    return mdShownOf(bare).replace(MD_SHOWN_MARKS, '') === shown.replace(MD_SHOWN_MARKS, '') ? bare : candidates[0];
+    // Something else in the line reads otherwise, such as bold text in code:
+    // the first that keeps every character.
+    const text = shown.replace(MD_SHOWN_MARKS, '');
+    candidates.push(rewritten(inWord, ''));
+    reads.push(mdShownOf(candidates[candidates.length - 1]));
+    for (let i = 0; i < candidates.length; i += 1) {
+      if (reads[i].replace(MD_SHOWN_MARKS, '') === text) { return candidates[i]; }
+    }
+    return candidates[0];
   }
 
   // What nodes show, without white space: each character after what it is

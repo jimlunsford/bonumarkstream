@@ -89,6 +89,32 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await page.keyboard.press('Control+V');
   };
 
+  // Work 87: italics that come to stand against a letter stay italic, also
+  // where bold text in code, which Markdown can't hold, is in the paragraph.
+  await step('Italics written with underscores, against a letter', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    for (const [markdown, code, expected] of [
+      ['Then _wait_ for it', false, 'Then *wait*for it'],
+      ['Run `make` then _wait_ for it', true, 'Run `make` then *wait*for it'],
+      ['**Then _wait_ for** it', false, '**Then** ***wait*****for** it'],
+    ]) {
+      await fill(markdown);
+      await page.evaluate((code) => {
+        const visual = document.querySelector('#visual-editor');
+        if (code) { visual.querySelector('code').innerHTML = '<strong>mak</strong>e'; }
+        const after = visual.querySelector('em').nextSibling;
+        const range = document.createRange();
+        range.setStart(after, 1);
+        range.collapse(true);
+        visual.focus();
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      }, code);
+      await page.keyboard.press('Backspace');
+      same(await read(), expected, 'Without the space after it, ' + markdown + ' keeps its italics');
+    }
+  });
+
   await step('Text a code box shows', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const boxed = 'Run:\n\n```sh\nls\ncd x\n```\n\nThen **read** it.\n\nEnd.';
