@@ -313,12 +313,37 @@ function bms_import_post_of_made_slug(string $made, BMS_ImportItem $item, array 
             $changed = (string)$row['slug'];
         }
     }
-    if ($changed === '' || str_ends_with($item->createdAt, ' 00:00:00')) {
+    if (str_ends_with($item->createdAt, ' 00:00:00')) {
         return '';
+    }
+    if ($changed === '') {
+        // The address made of a draft's text changes when the text is read
+        // another way, so its title and second find it under any address.
+        return $instant === '' ? bms_import_draft_made_then($item, $previewId, $madeAt) : '';
     }
     $others = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('import_preview_items') . " WHERE preview_id = ? AND content_type = 'stream' AND (slug = ? OR slug LIKE ?) AND item_json LIKE ?");
     $others->execute([$previewId, $made, $like, '%"created_at":"' . addcslashes($item->createdAt, '%_\\') . '"%']);
     return (int)$others->fetchColumn() > 1 ? '' : $changed;
+}
+
+/**
+ * The address of the one draft, from any address, that has $item's title and
+ * the second its source says it was made ($madeAt, as its front matter holds
+ * it), or ''. Two items of the preview with both are not told apart.
+ */
+function bms_import_draft_made_then(BMS_ImportItem $item, int $previewId, string $madeAt): string
+{
+    $posts = bms_db()->prepare('SELECT slug FROM ' . bms_table('posts') . " AS post WHERE post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') AND title = ? AND content_front_matter LIKE ?"
+        . ' AND NOT EXISTS (SELECT 1 FROM ' . bms_table('import_preview_items') . ' AS written WHERE written.preview_id = ? AND written.post_id = post.id) ORDER BY id LIMIT 1');
+    $posts->execute([trim($item->title), $madeAt, $previewId]);
+    $slug = (string)($posts->fetchColumn() ?: '');
+    if ($slug === '') {
+        return '';
+    }
+    $written = static fn(string $name, string $value): string => '%' . addcslashes('"' . $name . '":' . json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), '%_\\') . '%';
+    $others = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('import_preview_items') . " WHERE preview_id = ? AND content_type = 'stream' AND item_json LIKE ? AND item_json LIKE ?");
+    $others->execute([$previewId, $written('title', $item->title), $written('created_at', $item->createdAt)]);
+    return (int)$others->fetchColumn() > 1 ? '' : $slug;
 }
 
 /**
