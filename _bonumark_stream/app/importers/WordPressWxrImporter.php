@@ -759,7 +759,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             $closer = isset($closers[$name][$next[$name]]) && !str_ends_with(rtrim($tag[3][0]), '/') ? $tags[$closers[$name][$next[$name]]] : null;
             $inner = $closer !== null ? substr($html, $end, $closer[0][1] - $end) : '';
             // Another of its kind that opens first takes the closing tag.
-            if ($closer !== null && preg_match('#\[' . $name . '(?=[\s\]])#i', $inner) === 1) {
+            if ($closer !== null && preg_match('#\[' . $name . '(?=[\s\]])#', $inner) === 1) {
                 $closer = null;
                 $inner = '';
             }

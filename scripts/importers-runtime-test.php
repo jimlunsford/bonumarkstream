@@ -2003,9 +2003,14 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     // As an earlier version stored a draft without a title: under an address made of text it read another way.
     $untitled = importers_wordpress_items([[5, 'post', '', '<p>Harbor notes.</p>', '', 'draft', '']]);
     importers_import($site, $owner, 'untitled.xml', 'text/xml', $untitled, ['target_status' => 'original', 'duplicate_policy' => 'skip']);
-    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET slug = 'caption-id-x-harbor', content_body = 'Other text.' WHERE slug = 'harbor-notes'");
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET slug = 'caption-id-x-harbor', content_body = '[caption id=x]Harbor notes[/caption]' WHERE slug = 'harbor-notes'");
     importers_import($site, $owner, 'untitled.xml', 'text/xml', $untitled, ['target_status' => 'original', 'duplicate_policy' => 'skip']);
     bts_check_same(count(importers_rows($site)), count($rows) + 1, 'A draft an earlier version stored under another address isn\'t added again');
+    // Another draft made the same second: the same place in its file and no title, or the same title.
+    foreach ([['other.xml', 5, '', 'Buy milk and bread.'], ['same-title.xml', 6, 'A draft of mine', 'Call the plumber tomorrow.']] as [$file, $id, $title, $words]) {
+        importers_import($site, $owner, $file, 'text/xml', importers_wordpress_items([[$id, 'post', $title, '<p>' . $words . '</p>', '', 'draft', '']]), ['target_status' => 'original', 'duplicate_policy' => 'skip']);
+    }
+    bts_check_same(count(importers_rows($site)), count($rows) + 3, 'Another draft made the same second, with other words, comes in');
     bts_site_stop($site);
 });
 

@@ -1190,10 +1190,9 @@ final class BMS_HtmlMarkdown
         $src = $this->attribute($id, 'src');
         $alt = $this->attribute($id, 'alt');
         if ($this->wordpress) {
-            // A page that loads a picture late names it in data-src.
-            if (trim($src) === '' || str_starts_with(trim($src), 'data:')) {
-                $src = $this->attribute($id, 'data-src') ?: $this->attribute($id, 'data-lazy-src') ?: $src;
-            }
+            // A page that loads a picture late names it in data-src, and
+            // holds only a stand-in in src.
+            $src = $this->attribute($id, 'data-src') ?: $this->attribute($id, 'data-lazy-src') ?: $src;
             $src = $this->withScheme($src);
             $alt = strtr($alt !== '' ? $alt : 'Image', '[]', '()');
         }
