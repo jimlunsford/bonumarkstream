@@ -171,6 +171,14 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **An import lets go of its archive when the last post is written.** After an import that skipped something, the X archive or the Bonumark export stayed in the private folder until **Clear Preview**, or for up to a day. The list of what was skipped stays.
 - **Approve asks you to read a reply again when it changed** after you opened Reply moderation, and shows it as it is now.
 - **Above the box to answer a private note**, Following says that your answer is a public post.
+- **An import that isn't to be sent stays unsent after a pause.** With ActivityPub paused, Force re-import in Markdown Folders over a post followers have sends them nothing after you resume. Your own edits are sent as before, those made in the same pause too. An import that v0.8.11 or earlier made kept no word of your choice: where ActivityPub is paused while you upgrade, followers get the text it wrote once you resume. See [ActivityPub](ACTIVITYPUB.md#imported-content).
+- **A private Profile sends nothing of itself.** A change of your name, picture or About that still waits for another server ends once you make your Profile private, and Admin → Settings → ActivityPub says why. When it's public again, followers get one update. A later try sends the account as it is by then.
+- **A private reply that its author then sends to everyone waits for approval again,** also when you approved it before.
+- **A server that says "too many requests, try later" keeps its tries.** It used all 14 up in about two hours when it named a short time. Now they last nearly three days, as for a server that is away.
+- **What followers' servers keep, said where it helps.** General says, before the button that changes the site's address, what to take down on other servers first. Edit Media says when followers see a picture's new description. [ActivityPub](ACTIVITYPUB.md#publishing-and-media) says whose servers hear when a post is taken down.
+- **Where the host switched uploads off,** System Check and Admin → Upgrade name PHP's `file_uploads`, and not the two size limits.
+- **Edit Media fits a tablet held sideways.** Between 901 and about 1,100 pixels it was wider than the window.
+- **`scripts/deployment-check.php` passes over a folder it can't read** and names it. It ended with an error there, so a good upgrade could look as if it had failed.
 - **System Check and General name a time zone this server's PHP doesn't know.** Such a site runs on UTC, and nothing said so. General keeps the zone chosen, so a save of something else doesn't change it.
 - **A temporary folder PHP can't read no longer stops Upgrade and Import** with an error page. It is passed over, and Scheduled Tasks name it.
 - **A very large favicon has a limit** where PHP has no memory limit: the one uploads have.
@@ -182,7 +190,7 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **A file is the old one or the new one, never half of one.** The new files are first copied beside the old ones, and then all are renamed into place. An upgrade asks for the free disk space it needs before it starts, and says how much that is. One that can't finish puts back what it changed, says why, and leaves neither its unpacked package nor a half-made backup.
 - **Visitors wait for a moment instead of seeing errors.** While the new files are put in place, pages answer HTTP 503 with `Retry-After` and say that the site is being updated. A stopped upgrade keeps no page shut for more than ten minutes.
 - **Run Upgrade pressed twice, or a lost connection, no longer hides the result.** The button is off once it's pressed. Your next visit to Admin says that the upgrade is complete, and runs its last step.
-- **A backup follows no links.** Where a folder in `assets/`, `docs/` or another of the software's folders is a symbolic link of your own, each upgrade copied what it led to into its backup. Now it leaves that out, as it does your other files. Where a folder the release ships is a link itself, the backup holds the files the release ships.
+- **A backup follows no links.** Where a folder in `assets/`, `docs/` or another of the software's folders is a symbolic link of your own, each upgrade copied what it led to into its backup. Now it leaves that out, as it does your other files. Where a folder the release ships is a link itself, the backup holds the files the release ships. The same goes for a link to a file: `own-files.json` in the backup names it.
 - **New files get the rights of the files beside them,** whatever the umask of the account that runs the upgrade, and an upgrade run as `root` leaves none of the software to `root`. A lock file another account made no longer stops an upgrade.
 
 ## v0.8.11 development build
@@ -682,7 +690,7 @@ A fresh install, rather than an upgrade, asks for a one-time setup key from `_bo
 
 ### Before any upgrade
 
-1. Save and close every open editor, in every browser: the full editor, the Stream composer, Quick edit and Edit Profile. What you typed since the last autosave can be lost with a form that was open across an upgrade.
+1. Save and close every open editor, in every browser: the full editor, the Stream composer, Quick edit and Edit Profile. What you typed since the last autosave can be lost with a form that was open across an upgrade. Close Admin's Settings pages too: one opened before the upgrade and saved after it can store what the older version showed, such as another time zone.
 2. Back up the database and the site files. The upgrader backs up the software, not the database.
 3. Look at the free disk space: an upgrade needs some 20 MB for a moment. A hosting account's own limit counts too, and PHP can't see it.
 4. Press **Run Upgrade** once, and wait.
