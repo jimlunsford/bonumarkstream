@@ -433,9 +433,9 @@ function bms_import_post_holds(array $post, string $body): bool
  * An item's text, featured media, and gallery as its import reads them for
  * media. A Bonumark export restores its own media library: its posts keep
  * their bodies, and only references to restored or removed library files
- * change. A photo whose file could not be restored is left out, and 'failed'
- * names its path: what then holds nothing is no post to show. A link to such
- * a file stays, with its words. Remote images stay remote unless media is
+ * change. A photo whose file could not be restored is left out, unless the
+ * site has a file at its address, and 'failed' names its path: what then holds
+ * nothing is no post to show. A link to such a file stays, with its words. Remote images stay remote unless media is
  * skipped.
  *
  * @return array{body:string,featured:string,gallery:list<string>,failed:list<string>}
@@ -462,7 +462,8 @@ function bms_import_item_media_sources(BMS_ImportItem $item, array $context): ar
                 }
             }
             $photos = array_map(static fn($photo): string => bms_portability_media_path_from_url((string)$photo), $photos);
-            $failed = array_values(array_intersect($changes['failed'], $photos));
+            // One the site has a file for at that address shows, and stays.
+            $failed = array_values(array_filter(array_intersect($changes['failed'], $photos), static fn(string $path): bool => !bms_media_file_exists($path)));
             $body = bms_import_remove_media_references($body, $failed, true);
         }
         if ($changes['removed'] !== [] || $failed !== []) {

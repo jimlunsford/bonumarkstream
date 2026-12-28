@@ -2415,6 +2415,10 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     bts_check_same($stored, ['linked' => "[a file](/media/2026/01/broken.jpg)\n\n\nEnd.", 'not-held' => '![M](/media/2026/01/missing.jpg)', 'only-image' => '', 'only-photo' => '', 'with-words' => 'Words  and [a file](/media/2026/01/broken.jpg), `![B](/media/2026/01/broken.jpg)`.'], 'The photo goes, and words, links and code stay');
     $matter = json_decode((string)(bts_row($site, 'posts', 'slug = ?', ['with-words'])['content_front_matter'] ?? ''), true) ?: [];
     bts_check_same([$matter['featured_media'] ?? null, $matter['media_gallery'] ?? []], ['/media/2026/01/good.png', ['/media/2026/01/good.png']], 'Of a gallery of two, the photo that was restored stays');
+    // Where the site has a file at the photo's address, as after an earlier import, the post keeps the photo.
+    bts_run($site, "@mkdir(__DIR__ . '/media/2020/03', 0755, true); copy(__DIR__ . '/_bonumark_stream/import-download-double.png', __DIR__ . '/media/2020/03/here.jpg');");
+    importers_import($site, $owner, 'here.zip', 'application/zip', importers_export_zip(['markdown/posts/published/here.md' => $broken('here', '', '![H](/media/2020/03/here.jpg)'), 'media/2020/03/here.jpg' => 'not a picture', 'media-manifest.json' => (string)json_encode(['format_version' => 1, 'items' => [['path' => 'media/2020/03/here.jpg', 'original_filename' => 'here.jpg']]])]));
+    bts_check(($status()['here'] ?? '') === 'published' && (importers_bodies($site, ['here'])['here'] ?? '') === '![H](/media/2020/03/here.jpg)', 'A photo the site has at its address stays when the export\'s copy is broken');
     bts_site_stop($site);
 });
 
