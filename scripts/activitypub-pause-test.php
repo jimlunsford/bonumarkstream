@@ -9,6 +9,8 @@
  *   have that isn't published any more, and an Update for each that was
  *   edited or has a new address, and nothing for any other post;
  * - a version that renders posts a little differently sends no Update for it;
+ * - what an import wrote that wasn't to be sent isn't sent after Resume, and
+ *   the owner's own edits, before or after it, are;
  * - they work in steps, and only while publications are recorded;
  * - Admin's notice says that followers hear of a withdrawal later;
  * - a post's own ActivityPub address serves the post as it renders now;
@@ -125,6 +127,63 @@ bts_section('Posts changed during a pause', static function (): void {
     app_catch_up();
     $heard = app_heard();
     bts_check(in_array('Update ' . $id['untouched'], $heard, true), 'Turned on again without Admin, an edit is told all the same (' . bts_show($heard) . ')');
+});
+
+bts_section('An import that isn\'t to be sent, during a pause', static function (): void {
+    $edit = static function (int $id, string $body): void {
+        bms_update_stream_post_body(app_page($id), $body);
+    };
+    $import = static fn(int $id, string $body) => bms_publication_import(false, static fn() => $edit($id, $body));
+    $id = [];
+    foreach (['imported', 'twice', 'editedAfter', 'editedBefore', 'putBack', 'movedBefore', 'resaved', 'running'] as $name) {
+        $id[$name] = apd_publish('Followers have ' . $name . '.');
+    }
+    $checkIn = bms_parse_markdown_string(bms_build_markdown_document(['title' => 'Check-in', 'slug' => 'import-check-in', 'status' => 'published', 'content_type' => 'stream', 'date' => gmdate('Y-m-d'), 'description' => '', 'category' => 'Stream', 'tags' => [], 'stream_created_at' => gmdate('Y-m-d H:i:s'),
+        'location_name' => 'Blue Cafe', 'location_locality' => 'Springfield', 'location_display_mode' => 'exact'], ''));
+    $id['checkIn'] = bms_upsert_database_content(bms_database_content_page_for_status($checkIn, 'published', 'stream'), 'published', 'import-check-in.md', 1);
+    app_heard();
+    apd_sql('UPDATE {p}activitypub_local_objects SET updated_at = UTC_TIMESTAMP() - INTERVAL 1 HOUR');
+    apd_sql('UPDATE {p}posts SET updated_at = UTC_TIMESTAMP() - INTERVAL 1 HOUR');
+    // As an earlier version stored it: without the place.
+    $place = app_page($id['checkIn']);
+    $earlier = (string)((array)bms_publication_state($place, false))['content_hash'];
+    bts_check($earlier !== (string)((array)bms_publication_state($place))['content_hash'], 'An earlier version stored another hash for a check-in without words');
+    apd_sql('UPDATE {p}activitypub_local_objects SET content_hash = ? WHERE post_id = ?', [$earlier, $id['checkIn']]);
+    // Imported while ActivityPub runs, and saved without a change in the pause.
+    $import($id['running'], 'From a file, before the pause.');
+    bts_check(app_heard() === [], 'While ActivityPub runs, the import sends nothing');
+    app_paused(true);
+    apd_sql('UPDATE {p}posts SET updated_at = UTC_TIMESTAMP() WHERE id = ?', [$id['running']]);
+    apd_sql('UPDATE {p}posts SET updated_at = UTC_TIMESTAMP() WHERE id = ?', [$id['resaved']]);
+    $edit($id['editedBefore'], 'Edited by the owner.');
+    apd_sql("UPDATE {p}posts SET slug = 'moved-by-the-owner', updated_at = UTC_TIMESTAMP() WHERE id = ?", [$id['movedBefore']]);
+    foreach ($id as $name => $post) {
+        if ($name !== 'running') {
+            $import($post, 'From a file: ' . $name . '.');
+        }
+    }
+    $import($id['twice'], 'From a file, again.');
+    $edit($id['editedAfter'], 'Edited by the owner after it.');
+    $edit($id['putBack'], 'Followers have putBack.');
+    app_paused(false);
+    // An import before the scheduled tasks have looked at the posts.
+    $import($id['imported'], 'From a file, right after Resume.');
+    app_catch_up(3);
+    $heard = app_heard();
+    $right = ['Update ' . $id['editedBefore'], 'Update ' . $id['editedAfter'], 'Update ' . $id['movedBefore']];
+    sort($right);
+    bts_check($heard === $right, 'After Resume they hear of the posts the owner changed, and of none that only the import did (' . bts_show($heard) . ', right would be ' . bts_show($right) . ')');
+    $told = [];
+    foreach ($GLOBALS['apd_bodies'] as $body) {
+        $told[(int)basename((string)$body['object']['id'])] = strip_tags((string)$body['object']['content']);
+    }
+    bts_check(str_contains($told[$id['editedBefore']] ?? '', 'From a file: editedBefore.') && str_contains($told[$id['editedAfter']] ?? '', 'Edited by the owner after it.'), 'with the whole post as it is');
+    app_paused(true);
+    app_paused(false);
+    app_catch_up();
+    bts_check(app_heard() === [], 'Another pause sends nothing');
+    $edit($id['imported'], 'The owner\'s next edit.');
+    bts_check(app_heard() === ['Update ' . $id['imported']], 'The owner\'s next edit of an imported post is sent');
 });
 
 bts_section('A post\'s own address serves the post as it renders now', static function (): void {

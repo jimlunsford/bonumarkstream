@@ -469,6 +469,7 @@ function bms_activitypub_record_publication_transition(array $transition): void
     if ((string)($transition['post_type'] ?? '') !== 'stream') {
         return;
     }
+    bms_activitypub_count_import_as_told($transition);
     if (!bms_activitypub_records_publications()) {
         if (is_array(bms_activitypub_local_object((int)($transition['post_id'] ?? 0)))) {
             bms_activitypub_start_catch_up();
@@ -480,6 +481,53 @@ function bms_activitypub_record_publication_transition(array $transition): void
         return;
     }
     bms_activitypub_record_actionable_publication_transition($transition);
+}
+
+/**
+ * When an import that isn't to be sent changes a published post followers
+ * have, count the post as told as the import leaves it: what they were told
+ * is then compared with this text, so neither Resume nor a save that changes
+ * nothing sends the import's text to them. The next edit by the owner differs
+ * from it, and is told with the whole post. Where a change of the owner's own
+ * still waits for Resume, nothing is counted, and the post is told then.
+ */
+function bms_activitypub_count_import_as_told(array $transition): void
+{
+    $import = $transition['import'] ?? null;
+    $before = $transition['before'] ?? null;
+    $after = $transition['after'] ?? null;
+    if (!is_array($import) || !empty($import['federate']) || !is_array($before) || !is_array($after)
+        || (string)$before['status'] !== 'published' || (string)$after['status'] !== 'published') {
+        return;
+    }
+    $object = bms_activitypub_local_object((int)($transition['post_id'] ?? 0));
+    if (!is_array($object) || trim((string)($object['deleted_at'] ?? '')) !== '') {
+        return;
+    }
+    $waits = !bms_activitypub_records_publications() || (string)bms_setting('activitypub_catch_up', '') !== '';
+    if ($waits && (string)$before['updated_at'] >= (string)bms_setting('activitypub_paused_at', '')
+        && !bms_activitypub_state_is_told($object, $before, (string)($transition['before_earlier_hash'] ?? ''))) {
+        return;
+    }
+    // The time stays: an edit stored in the same moment is still looked at.
+    bms_db()->prepare('UPDATE ' . bms_table('activitypub_local_objects') . ' SET content_hash = :content_hash WHERE id = :id AND deleted_at IS NULL')
+        ->execute(['content_hash' => (string)$after['content_hash'], 'id' => (int)$object['id']]);
+}
+
+/**
+ * Whether followers were told of a post as $state (bms_publication_state())
+ * has it, by $object, the stored row of what they were told. The hash an
+ * earlier version stored leaves the place of a check-in out: $earlierHash is
+ * that one of $state. It says that nothing changed only of a post that wasn't
+ * saved since: any other may show its place another way now, and is told.
+ */
+function bms_activitypub_state_is_told(array $object, array $state, string $earlierHash): bool
+{
+    $told = (string)$object['content_hash'];
+    $slug = rawurldecode(basename((string)parse_url((string)$object['last_human_url'], PHP_URL_PATH)));
+    return (hash_equals($told, (string)$state['content_hash'])
+            || ((string)$state['updated_at'] <= (string)$object['updated_at'] && hash_equals($told, $earlierHash)))
+        && ($slug === '' || hash_equals($slug, (string)$state['slug']));
 }
 
 /**
@@ -515,7 +563,8 @@ function bms_activitypub_recording_changed(bool $recorded): void
  * address was changed. A post published meanwhile is not sent. One that
  * wasn't changed since the pause began, or since followers were last told, is
  * passed over, so a version that renders posts a little differently sends
- * nothing for it.
+ * nothing for it. So is one that only an import changed which wasn't to be
+ * sent (bms_activitypub_count_import_as_told()).
  */
 function bms_activitypub_catch_up(int $limit = 50): array
 {
@@ -525,7 +574,7 @@ function bms_activitypub_catch_up(int $limit = 50): array
     }
     $limit = max(1, min(500, $limit));
     $since = (string)bms_setting('activitypub_paused_at', '');
-    $stmt = bms_db()->prepare('SELECT o.id, o.post_id, o.content_hash, o.last_human_url, p.id AS published_id, p.updated_at > o.updated_at AS saved_since FROM ' . bms_table('activitypub_local_objects') . ' o LEFT JOIN ' . bms_table('posts') . " p ON p.id = o.post_id AND p.post_type = 'stream' AND p.status = 'published'"
+    $stmt = bms_db()->prepare('SELECT o.id, o.post_id, o.content_hash, o.last_human_url, o.updated_at, p.id AS published_id FROM ' . bms_table('activitypub_local_objects') . ' o LEFT JOIN ' . bms_table('posts') . " p ON p.id = o.post_id AND p.post_type = 'stream' AND p.status = 'published'"
         . ' WHERE o.id > :after AND o.deleted_at IS NULL AND (p.id IS NULL OR (p.updated_at >= o.updated_at AND p.updated_at >= :since)) ORDER BY o.id ASC LIMIT ' . $limit);
     $stmt->execute(['after' => (int)$after, 'since' => $since !== '' ? $since : '1000-01-01 00:00:00']);
     $rows = $stmt->fetchAll() ?: [];
@@ -563,12 +612,7 @@ function bms_activitypub_catch_up_post(array $row): bool
         return bms_activitypub_record_actionable_publication_transition(['event_type' => 'unpublished', 'source' => 'resumed', 'post_id' => $postId, 'post_type' => 'stream', 'slug' => $slug, 'content_hash' => $before['content_hash'], 'before' => $before, 'after' => null]);
     }
     $state = (array)bms_publication_state($post);
-    // The hash an earlier version stored leaves the place of a check-in out.
-    // It says that nothing changed only of one that wasn't saved since: any
-    // other may show its place another way now, and is told.
-    $unchanged = hash_equals($before['content_hash'], (string)$state['content_hash'])
-        || (!(int)$row['saved_since'] && hash_equals($before['content_hash'], (string)(bms_publication_state($post, false)['content_hash'] ?? '')));
-    if ($unchanged && ($slug === '' || hash_equals($slug, (string)$state['slug']))) {
+    if (bms_activitypub_state_is_told($row, $state, (string)(bms_publication_state($post, false)['content_hash'] ?? ''))) {
         return false;
     }
     // A Publish of a post followers have is an Update, when it differs from
