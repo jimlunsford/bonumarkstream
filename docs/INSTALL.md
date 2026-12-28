@@ -42,12 +42,14 @@ See [`COMPATIBILITY.md`](COMPATIBILITY.md) for the maintained PHP/database matri
 2. Visit `install.php` in that folder, for example `https://example.com/install.php`, or `https://example.com/blog/install.php` for a site in the `blog` subfolder. The installer writes a one-time setup key to a new file, `_bonumark_stream/setup-key.php`, and asks for it.
 3. Open `_bonumark_stream/setup-key.php` in your hosting file manager or FTP program, copy the setup key, and paste it into the installer.
 4. Confirm the server checks.
-5. Enter the database connection details.
-6. Create the sole Admin account.
+5. Enter the database connection details. The installer tries whether the database user may create, change and drop tables, on a test table it removes, and says which right is missing.
+6. Create the sole Admin account. Give it an email address if you can: a forgotten password can be reset only through it, once the site [can send mail](#mail-and-sendmail).
 7. Finish installation. The installer deletes the setup key file.
 8. Log in at `/admin/` in the same folder.
 
-The installer creates an empty site. It does not publish sample posts or pages.
+The installer creates an empty site. It does not publish sample posts or pages. On a PHP older than 8.1 it shows only which version it needs.
+
+The installer keeps its progress in a session. If it says that it has lost its place, allow cookies for the site in your browser. If they are allowed, PHP can't keep sessions: the folder that `session.save_path` names in PHP's settings has to be one that PHP can write to.
 
 The installer never runs over an installed site. When the database already has a settings or users table with the table prefix you enter, such as `bms_settings` or `bms_users`, it stops at the database step and changes nothing. To update an installed site, keep its `_bonumark_stream/config.php` and follow [Upgrading](UPGRADING.md). To bring back a site whose files were lost, restore `_bonumark_stream/config.php` and `_bonumark_stream/installed.lock` from your backup; [Manual deployment](server/MANUAL-DEPLOYMENT.md) lists the files a site keeps. To install a separate site in the same database, choose another table prefix. If an earlier install stopped before it finished, delete its tables first. While `_bonumark_stream/installed.lock` is there and `config.php` [can't be read](#editing-configphp), the installer says so, offers no setup and writes no setup key.
 
@@ -59,7 +61,7 @@ Enter the database host the way your host gives it to you:
 - an IPv4 address, such as `127.0.0.1`;
 - an IPv6 address in square brackets, such as `[::1]`.
 
-Add a port after a colon only if your host gives you one, for example `127.0.0.1:3307` or `[::1]:3307`. On shared hosting the host is usually `localhost` with no port. The database name can contain letters, numbers, underscores, hyphens, and dollar signs. The installer refuses anything else, including a semicolon, with a message that says what to change, and does not connect.
+Add a port after a colon only if your host gives you one, for example `127.0.0.1:3307` or `[::1]:3307`. On shared hosting the host is usually `localhost` with no port. The database name can contain letters, numbers, underscores, hyphens, and dollar signs. The table prefix can contain letters, numbers and underscores, 24 at most. The installer refuses anything else, including a semicolon, with a message that says what to change, and does not connect.
 
 The installer saves the host and name in `_bonumark_stream/config.php` exactly as entered. If you edit them there later, keep the same forms. Bonumark Stream does not connect with a host or database name that contains a semicolon. It stops with an error that names the setting, which the PHP error log and `php scripts/deployment-check.php` show.
 

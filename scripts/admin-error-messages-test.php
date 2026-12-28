@@ -301,7 +301,7 @@ $expect(array_column(bms_error_messages_test_text_reads($libxmlSample), 'stateme
 // statement, and the count must match, so a changed or added read is
 // checked again.
 $textReads = [
-    ['install.php', '$error = $e->getMessage();', 2, "The person installing typed those credentials and needs the driver's reason."],
+    ['_bonumark_stream/app/installer.php', '$error = $e->getMessage();', 2, "The person installing typed those credentials and needs the driver's reason."],
     ['_bonumark_stream/app/functions-errors.php', 'return $ownMessage ? trim($e->getMessage())', 1, 'The rule itself: only a message Bonumark wrote is returned.'],
     ['_bonumark_stream/app/functions-errors.php', 'trim($current->getMessage())', 1, 'The error log writer, which redacts secrets.'],
     ['_bonumark_stream/app/functions-errors.php', "\$message .= ' in ' . \$current->getFile()", 1, 'The error log writer again: the file and line of an error in the code, or in config.php.'],

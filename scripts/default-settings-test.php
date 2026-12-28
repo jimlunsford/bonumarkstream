@@ -125,7 +125,7 @@ if (!function_exists('bms_initial_settings')) {
     fwrite(STDOUT, '     A new site stores ' . count($initial) . ' settings: the ' . count($settings) . ' defaults, and '
         . implode(', ', array_keys(array_diff_key($initial, $settings))) . "\n");
 }
-foreach (['install.php' => 'bm_seed_database', '_bonumark_stream/app/database.php' => 'bms_db_insert_initial_data'] as $relative => $function) {
+foreach (['_bonumark_stream/app/installer.php' => 'bm_seed_database', '_bonumark_stream/app/database.php' => 'bms_db_insert_initial_data'] as $relative => $function) {
     $file = psa_read_file($root . '/' . $relative, $root);
     $scope = null;
     foreach ($file['functions'] as $lower => $definition) {

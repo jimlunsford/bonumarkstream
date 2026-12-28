@@ -5,7 +5,7 @@ bms_answer_public_route('profile_export', static function (): void {
     require_once __DIR__ . '/_bonumark_stream/app/profile-portability.php';
 
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     if (!bms_is_logged_in()) {
         bms_redirect(bms_url_path('account.php'));

@@ -789,7 +789,7 @@ PHP);
 
     // Upgrades that stop part way, on a second site installed from the
     // release package of the installed version, so it holds exactly the files
-    // a package installs, and the runtime folders install.php creates.
+    // a package installs, and the runtime folders the installer creates.
     $recovery = bts_site_start([
         'source' => $same['root'],
         'config' => ['site_name' => 'Upgrade Recovery Fixture'],

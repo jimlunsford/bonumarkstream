@@ -1221,3 +1221,14 @@ function bms_redirect(string $url): never
     header('Location: ' . $url);
     exit;
 }
+
+/**
+ * Go to the installer, for this once: the shipped .htaccess has browsers keep
+ * an answer that names no time of its own for five minutes, and Home would
+ * lead to the installer after the site is installed.
+ */
+function bms_redirect_to_installer(): never
+{
+    header('Cache-Control: no-store');
+    bms_redirect(bms_url_path('install.php'));
+}

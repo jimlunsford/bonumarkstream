@@ -183,7 +183,7 @@ function bms_is_page(array $page): bool
 function bms_handle_page_route(): void
 {
     if (!bms_is_installed()) {
-        bms_redirect(bms_url_path('install.php'));
+        bms_redirect_to_installer();
     }
     bms_maybe_publish_due_scheduled_posts_for_public_request('page');
     $slug = bms_slugify(bms_request_text($_GET, 'slug'));
