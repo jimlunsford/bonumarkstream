@@ -197,16 +197,25 @@ bts_section('A site that moved into a folder', static function (): void {
     $jar = [];
     $response = bts_request($site, '/admin/settings.php', $jar);
     bts_check_same($response['location'], '../admin/login.php?return_to=%2Fblog%2Fadmin%2Fsettings.php', 'Admin leads to its sign-in, and back');
-    $owner = bts_login($site);
+    // A page at the host's root links to it. Over http, browsers don't name the kind of request.
+    $response = bts_request($site, '/admin/', $jar, null, ['headers' => ['Referer: ' . bts_site($site)['origin'] . '/', 'Accept: text/html,application/xhtml+xml']]);
+    bts_check(str_starts_with($response['location'], '../admin/login.php'), 'So does a link to it on another page of the host (' . $response['location'] . ')');
+    $owner = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);
     bts_check_same(bts_request($site, '/admin/settings.php', $owner)['status'], 200, 'Signed in, General');
+    $content = (string)bts_request($site, '/admin/content.php?status=published', $owner)['body'];
+    $pinned = bts_request($site, '/admin/pin.php', $owner, bts_form_fields($content, 'pin.php'));
+    bts_check_same($pinned['location'], '../admin/content.php?status=published', 'Pin leads back to');
     $jar = $owner;
     $changed = sm_change($site, $owner, BTS_OWNER_PASSWORD);
     bts_check_same([sm_setting($site, 'base_url'), sm_setting($site, 'base_path')], [$here, '/blog'], 'The stored address and folder after the change');
     $cookie = 'bms_session_' . substr(hash('sha256', '/blog'), 0, 16);
     $lines = bts_show(bts_set_cookies($changed));
-    bts_check(isset($owner[$cookie]) && str_contains($lines, 'path=/blog/') && str_contains($lines, 'bms_session_root=deleted'), 'The browser gets a cookie for the new folder in place of its own (' . $lines . ')');
+    bts_check(isset($owner[$cookie]) && str_contains($lines, 'path=/blog/') && str_contains($lines, 'bms_session_root=deleted') && preg_match('#bms_remember=deleted[^"]*path=/;.*bms_remember=[a-f0-9]{24}[^"]*path=/blog/;#', $lines) === 1, 'The browser gets a cookie for the new folder in place of its own (' . $lines . ')');
     bts_check_same(bts_request($site, '/admin/settings.php', $owner)['status'], 200, 'General, still signed in');
-    bts_check_same(bts_request($site, '/admin/settings.php', $jar)['status'], 302, 'General with the earlier cookie');
+    $device = ['bms_remember' => (string)($owner['bms_remember'] ?? '')];
+    bts_check_same(bts_request($site, '/admin/settings.php', $device)['status'], 200, 'General, from the remembered device after the browser was closed');
+    unset($jar['bms_remember']);
+    bts_check_same(bts_request($site, '/admin/settings.php', $jar)['status'], 302, 'General with the earlier session cookie');
     bts_check_same(sm_names($site), sm_all($here), 'What pages, feeds and mail name then');
     bts_site_stop($site);
 });
@@ -225,6 +234,28 @@ bts_section('Behind a proxy that takes the folder away', static function (): voi
         bts_check(str_contains($general, 'href="/blog/admin/settings.php"') && !str_contains($general, '../admin') && !str_contains($general, 'use_open_address'), 'General keeps that folder and offers no change');
     }
     bts_check_same(sm_check($site, $jar, 'Site address', $at('/blog/admin/')), 'PASS The site\'s address is http://stream.example/blog.', 'System Check');
+    // A remembered device after the browser was closed, at an address typed.
+    $login = [];
+    $page = (string)bts_request($site, '/admin/login.php', $login, null, $at('/blog/admin/'))['body'];
+    bts_request($site, '/admin/login.php', $login, ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD, 'remember_me' => '1'] + bts_form_fields($page, 'name="username"'), $at('/blog/admin/login.php'));
+    $back = ['bms_remember' => (string)($login['bms_remember'] ?? '')];
+    $general = bts_request($site, '/admin/settings.php', $back, null, ['headers' => ['Host: stream.example']]);
+    $lines = bts_show(bts_set_cookies($general));
+    bts_check($general['status'] === 200 && str_contains((string)$general['body'], 'href="/blog/admin/settings.php"') && str_contains($lines, 'path=/blog/') && !str_contains($lines, 'path=/;'), 'A remembered device signs in there, and its cookies stay in that folder (' . $lines . ')');
+    bts_site_stop($site);
+
+    // The other way round: visitors open http://stream.example/, and the site
+    // gets /app from the proxy.
+    $site = sm_site('/app', 'http://stream.example', '');
+    $jar = [];
+    $login = (string)bts_request($site, '/admin/login.php', $jar, null, ['headers' => ['Host: stream.example']])['body'];
+    $sent = bts_request($site, '/admin/login.php', $jar, ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD] + bts_form_fields($login, 'name="username"'), $at('/admin/login.php'));
+    bts_check_same($sent['location'], '/admin', 'Behind one that adds a folder, signing in leads to');
+    bts_request($site, '/admin/index.php', $jar, null, $at('/admin/login.php'));
+    $general = (string)bts_request($site, '/admin/settings.php', $jar, null, ['headers' => ['Host: stream.example']])['body'];
+    bts_check(str_contains($general, 'href="/admin/settings.php"') && !str_contains($general, 'use_open_address'), 'General, typed once signed in, keeps the site\'s folder and offers no change');
+    $general = (string)bts_request($site, '/admin/settings.php', $jar, null, $at('/app/admin/'))['body'];
+    bts_check(str_contains($general, 'use_open_address'), 'Opened from an Admin page in the other folder, it offers it');
     bts_site_stop($site);
 });
 

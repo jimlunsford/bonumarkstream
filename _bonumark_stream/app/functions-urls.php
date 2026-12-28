@@ -109,7 +109,8 @@ function bms_admin_url(string $path = ''): string
  * A server or a proxy can also run the site from another folder than the one
  * visitors see, with the base path set by hand. The browser is then at the
  * stored folder, and nothing changes there. The address the server was asked
- * for says so, or the page the request came from, or a cookie that the
+ * for says so, or the page the request came from (bms_admin_came_from()), now
+ * or earlier in the session (bms_note_admin_folder()), or a cookie that the
  * browser sends only to the stored folder.
  */
 function bms_admin_opened_folder(): ?string
@@ -126,19 +127,63 @@ function bms_admin_opened_folder(): ?string
     if (bms_folder_of_path((string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH), $open, $stored) !== $open) {
         return null;
     }
-    $from = parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''));
-    if (is_array($from) && isset($from['host'], $from['path'])
-        && strcasecmp($from['host'] . (isset($from['port']) ? ':' . $from['port'] : ''), trim((string)($_SERVER['HTTP_HOST'] ?? ''))) === 0
-        && bms_folder_of_path($from['path'], $open, $stored) === $stored
-        // A link to Admin can be on any page of the host. A script asks from
-        // the page its answer is for.
-        && (($_SERVER['HTTP_SEC_FETCH_MODE'] ?? '') !== 'navigate' || bms_folder_holds(rawurldecode($stored) . '/admin', rawurldecode($from['path'])))) {
+    $from = bms_admin_came_from($open, $stored);
+    if ($from !== null) {
+        return $from === $open ? $open : null;
+    }
+    if (($_SESSION['bms_admin_served_from'] ?? null) === $open) {
         return null;
     }
-    if (!bms_folder_holds($stored, $open) && bms_cookie_text(bms_session_cookie_name($stored)) !== '') {
+    // Neither cookie is sent to $open: the browser is at the stored folder.
+    if (!bms_folder_holds($stored, $open) && (bms_cookie_text(bms_session_cookie_name($stored)) !== '' || bms_cookie_text(bms_remember_cookie_name($stored)) !== '')) {
         return null;
     }
     return $open;
+}
+
+/**
+ * The one of the folders $open and $stored that the page this request came
+ * from is in, by its Referer, or null when that doesn't say. A link or a form
+ * on any page of the host can lead to Admin, so for a page the browser opens
+ * only another Admin page counts. A script asks for the page it runs on, so
+ * for its requests every page does. Browsers name the kind of request over
+ * HTTPS only; without that, only a page asks for HTML.
+ */
+function bms_admin_came_from(string $open, string $stored): ?string
+{
+    $from = parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''));
+    if (!is_array($from) || !isset($from['host'], $from['path'])
+        || strcasecmp($from['host'] . (isset($from['port']) ? ':' . $from['port'] : ''), trim((string)($_SERVER['HTTP_HOST'] ?? ''))) !== 0) {
+        return null;
+    }
+    $folder = bms_folder_of_path($from['path'], $open, $stored);
+    $mode = (string)($_SERVER['HTTP_SEC_FETCH_MODE'] ?? '');
+    $opensPage = $mode !== '' ? $mode === 'navigate' : str_contains(strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? '')), 'text/html');
+    if ($folder === null || ($opensPage && !bms_folder_holds(rawurldecode($folder) . '/admin', rawurldecode($from['path'])))) {
+        return null;
+    }
+    return $folder;
+}
+
+/**
+ * Keep in a signed-in session that its browser is at the stored folder while
+ * the server runs Admin from another, as behind a proxy that changes the
+ * path, once a page says so (bms_admin_came_from()). An address typed later
+ * names no page it came from.
+ */
+function bms_note_admin_folder(): void
+{
+    $open = bms_request_base_path();
+    $stored = bms_base_path();
+    if (session_status() !== PHP_SESSION_ACTIVE || rawurldecode($open) === rawurldecode($stored)) {
+        return;
+    }
+    $from = bms_admin_came_from($open, $stored);
+    if ($from === $stored) {
+        $_SESSION['bms_admin_served_from'] = $open;
+    } elseif ($from !== null) {
+        unset($_SESSION['bms_admin_served_from']);
+    }
 }
 
 /**
@@ -186,6 +231,11 @@ function bms_stream_safe_return_url(string $returnTo = '', ?string $fallback = n
     $returnTo = trim(str_replace('\\', '/', $returnTo));
     if ($returnTo === '') {
         return $fallback;
+    }
+
+    // As Admin's own pages name each other where it is open in another folder.
+    if (bms_admin_opened_folder() !== null && preg_match('~^\.\./admin/(?:[a-z0-9-]+\.php)?(?:\?[^\x00-\x20#\x7F]*)?$~D', $returnTo) === 1) {
+        return $returnTo;
     }
 
     // Only an absolute path: no scheme, no host, and no control characters.

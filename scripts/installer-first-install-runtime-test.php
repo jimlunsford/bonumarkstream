@@ -208,7 +208,7 @@ bts_section('Install pressed twice', static function (): void {
     bts_check($response['location'] === '/admin/login.php' && bts_request($site, '/admin/', $late)['status'] === 302, 'And after a minute, so does the browser that installed the site');
 
     // A key file made while the site's files were lost, and put back.
-    foreach (['/install.php', '/admin/login.php'] as $path) {
+    foreach (['/install.php', '/admin/login.php', '/'] as $path) {
         file_put_contents(fi_file($site, 'setup-key.php'), "<?php\n");
         $visitor = [];
         bts_request($site, $path, $visitor);

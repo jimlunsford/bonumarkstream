@@ -49,11 +49,6 @@ function bms_remember_login_days(): int
     return $days;
 }
 
-function bms_remember_cookie_name(): string
-{
-    return 'bms_remember';
-}
-
 function bms_remember_cookie_path(): string
 {
     return bms_cookie_path(bms_cookie_folder());

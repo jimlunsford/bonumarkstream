@@ -723,6 +723,7 @@ function bms_require_login(): void
     if (!bms_is_logged_in()) {
         bms_redirect(bms_login_url_for_request());
     }
+    bms_note_admin_folder();
     bms_enforce_admin_route_capability();
     bms_finish_upgrade_for_owner();
     bms_install_missing_server_rules_for_owner();
@@ -876,6 +877,9 @@ function bms_use_open_site_address(string $confirmed): string
     $was = (string)bms_setting_or_config('base_url');
     $cookies = [bms_session_cookie_name(), bms_session_cookie_path()];
     $removal = bms_session_cookie_removal($cookies[1]);
+    // A remembered device keeps its cookie's value, in the new folder.
+    $remembered = [bms_remember_cookie_name(), bms_remember_cookie_path()];
+    $device = explode(':', bms_cookie_text($remembered[0]), 2);
     $pdo = bms_db();
     $pdo->beginTransaction();
     try {
@@ -897,6 +901,10 @@ function bms_use_open_site_address(string $confirmed): string
     }
     if ([bms_session_cookie_name(), bms_session_cookie_path()] !== $cookies && bms_regenerate_session()) {
         header($removal, false);
+    }
+    if (count($device) === 2 && [bms_remember_cookie_name(), bms_remember_cookie_path()] !== $remembered) {
+        setcookie($remembered[0], '', ['expires' => time() - 3600, 'path' => $remembered[1], 'secure' => bms_is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+        bms_set_remember_cookie($device[0], $device[1], time() + bms_remember_login_days() * 86400);
     }
     return $move['open'];
 }

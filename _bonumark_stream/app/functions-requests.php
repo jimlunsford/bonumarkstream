@@ -215,6 +215,18 @@ function bms_session_cookie_name(?string $base = null): string
 }
 
 /**
+ * The name of the remembered-device cookie of a site in the folder $folder,
+ * or in the one this site's cookies are for (bms_cookie_folder()): the plain
+ * name in the site's own folder, and another where Admin is open in another
+ * one, so the two are told apart.
+ */
+function bms_remember_cookie_name(?string $folder = null): string
+{
+    $folder ??= bms_cookie_folder();
+    return 'bms_remember' . ($folder === bms_base_path() ? '' : '_' . substr(hash('sha256', $folder), 0, 16));
+}
+
+/**
  * True when the browser says this request came from another site: its
  * Origin names another host, or, without an Origin, Sec-Fetch-Site is
  * cross-site. Only the host is compared, not the scheme, so the answer is

@@ -50,6 +50,7 @@ bms_answer_public_route($loadMore ? 'stream' : ($route !== '' ? $route : 'home')
     if (!bms_is_installed()) {
         bms_redirect_to_installer();
     }
+    bms_remove_left_setup_key();
     // Home's address is read from the configuration, so it is asked here,
     // where a config.php that can't be read gets the page's notice.
     if ($loadMore && bms_request_is_home_path()) {
