@@ -17,6 +17,7 @@ function bms_activitypub_context(bool $includeSecurity = false): array|string
     return [
         'https://www.w3.org/ns/activitystreams',
         'https://w3id.org/security/v1',
+        ['manuallyApprovesFollowers' => 'as:manuallyApprovesFollowers'],
     ];
 }
 
@@ -279,6 +280,8 @@ function bms_activitypub_actor_document(array $owner, array $identity = [], ?arr
         'outbox' => bms_activitypub_outbox_url($baseUrl),
         'followers' => bms_activitypub_followers_url($baseUrl),
         'following' => bms_activitypub_following_url($baseUrl),
+        // Whether a follow waits for the owner: other servers say so.
+        'manuallyApprovesFollowers' => bms_activitypub_follow_policy() === 'manual',
     ];
 
     $avatar = bms_activitypub_profile_image_url((string)($owner['avatar_path'] ?? ''), 'avatar', $baseUrl);

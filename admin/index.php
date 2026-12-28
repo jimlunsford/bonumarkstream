@@ -43,14 +43,18 @@ function bms_dashboard_skipped_details(array $item): void
 bms_admin_header('Dashboard');
 $comments = bms_current_user_can('manage_comments') ? bms_dashboard_pending_review('comments') : null;
 $accounts = bms_current_user_can('manage_users') ? bms_dashboard_pending_review('accounts') : null;
+// Follow requests and replies from other servers, while ActivityPub is on.
+$federates = bms_activitypub_enabled() && bms_current_user_can('manage_settings');
+$follows = $federates ? bms_dashboard_pending_review('follows') : null;
+$replies = $federates ? bms_dashboard_pending_review('replies') : null;
 $scheduled = bms_current_user_can('edit_content') ? bms_dashboard_scheduled_content() : null;
 // Due posts the scheduler skipped. A failed read shows none: the scheduled
 // source above reports its own failure.
 $skippedPosts = bms_current_user_can('edit_content') ? (bms_scheduled_posts_skipped() ?? []) : [];
-$sources = array_filter(['comments' => $comments, 'accounts' => $accounts, 'scheduled' => $scheduled], static fn($source): bool => $source !== null);
-$quiet = count($sources) === 3 && count(array_filter($sources, static fn(array $source): bool => $source['state'] === 'empty')) === 3;
+$sources = array_filter(['comments' => $comments, 'accounts' => $accounts, 'follows' => $follows, 'replies' => $replies, 'scheduled' => $scheduled], static fn($source): bool => $source !== null);
+$quiet = $comments !== null && $accounts !== null && $scheduled !== null && array_filter($sources, static fn(array $source): bool => $source['state'] !== 'empty') === [];
 $unavailable = array_filter($sources, static fn(array $source): bool => $source['state'] === 'unavailable');
-$attention = ($comments['state'] ?? '') === 'populated' || ($accounts['state'] ?? '') === 'populated' || ($scheduled['needs_review'] ?? false) || $skippedPosts !== [];
+$attention = ($comments['state'] ?? '') === 'populated' || ($accounts['state'] ?? '') === 'populated' || ($follows['state'] ?? '') === 'populated' || ($replies['state'] ?? '') === 'populated' || ($scheduled['needs_review'] ?? false) || $skippedPosts !== [];
 ?>
 <div class="dashboard-review">
   <p class="dashboard-context">Pending review and scheduled content.</p>
@@ -70,6 +74,20 @@ $attention = ($comments['state'] ?? '') === 'populated' || ($accounts['state'] ?
       <h3><?= $accounts['count'] ?> <?= $accounts['count'] === 1 ? 'commenter' : 'commenters' ?> awaiting your approval</h3>
       <p>Review <?= $accounts['count'] === 1 ? 'this account' : 'these accounts' ?> before allowing <?= $accounts['count'] === 1 ? 'it' : 'them' ?> to comment.</p>
       <a class="dashboard-review-link" href="<?= bms_dashboard_escape(bms_admin_url('users.php?status=pending')) ?>">Review commenter accounts</a>
+    </div>
+    <?php endif; ?>
+    <?php if (($follows['state'] ?? '') === 'populated'): ?>
+    <div class="dashboard-review-row" data-dashboard-source="follows">
+      <h3><?= $follows['count'] ?> follow <?= $follows['count'] === 1 ? 'request' : 'requests' ?> awaiting your approval</h3>
+      <p>Someone on another server wants to follow your site.</p>
+      <a class="dashboard-review-link" href="<?= bms_dashboard_escape(bms_admin_url('activitypub.php#ap-followers')) ?>">Review follow requests</a>
+    </div>
+    <?php endif; ?>
+    <?php if (($replies['state'] ?? '') === 'populated'): ?>
+    <div class="dashboard-review-row" data-dashboard-source="replies">
+      <h3><?= $replies['count'] ?> <?= $replies['count'] === 1 ? 'reply' : 'replies' ?> from other servers awaiting review</h3>
+      <p>Review <?= $replies['count'] === 1 ? 'this reply' : 'these replies' ?> before <?= $replies['count'] === 1 ? 'it appears' : 'they appear' ?> on your site.</p>
+      <a class="dashboard-review-link" href="<?= bms_dashboard_escape(bms_admin_url('activitypub.php#ap-replies')) ?>">Review replies</a>
     </div>
     <?php endif; ?>
     <?php if ($scheduled['needs_review'] ?? false): ?>
@@ -92,6 +110,8 @@ $attention = ($comments['state'] ?? '') === 'populated' || ($accounts['state'] ?
     $details = [
         'comments' => ['Comments', 'The number awaiting review is unknown.', 'comments.php?status=pending', 'Open Comments'],
         'accounts' => ['Commenter accounts', 'The number awaiting owner approval is unknown.', 'users.php?status=pending', 'Open commenter accounts'],
+        'follows' => ['Follow requests', 'The number awaiting your approval is unknown.', 'activitypub.php#ap-followers', 'Open Followers'],
+        'replies' => ['Replies from other servers', 'The number awaiting review is unknown.', 'activitypub.php#ap-replies', 'Open Reply moderation'],
         'scheduled' => ['Scheduled content', 'The saved schedule could not be read.', 'content.php?status=scheduled', 'Open scheduled content'],
     ][$name];
   ?>
@@ -107,6 +127,8 @@ $attention = ($comments['state'] ?? '') === 'populated' || ($accounts['state'] ?
   <div class="dashboard-known-empty">
     <?php if (($comments['state'] ?? '') === 'empty'): ?><p>No comments awaiting review.</p><?php endif; ?>
     <?php if (($accounts['state'] ?? '') === 'empty'): ?><p>No commenter accounts awaiting approval.</p><?php endif; ?>
+    <?php if (($follows['state'] ?? '') === 'empty'): ?><p>No follow requests awaiting approval.</p><?php endif; ?>
+    <?php if (($replies['state'] ?? '') === 'empty'): ?><p>No replies from other servers awaiting review.</p><?php endif; ?>
     <?php if (($scheduled['state'] ?? '') === 'empty'): ?><p>No scheduled content.</p><?php endif; ?>
   </div>
   <?php endif; ?>
@@ -123,6 +145,7 @@ $attention = ($comments['state'] ?? '') === 'populated' || ($accounts['state'] ?
     <h2 id="dashboard-quiet-heading">Nothing awaiting your review</h2>
     <p>No comments awaiting review.</p>
     <p>No commenter accounts awaiting approval.</p>
+    <?php if ($federates): ?><p>No follow requests or replies from other servers awaiting review.</p><?php endif; ?>
     <p>No scheduled content.</p>
   </section>
   <?php endif; ?>

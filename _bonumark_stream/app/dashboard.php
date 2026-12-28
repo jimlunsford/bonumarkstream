@@ -10,6 +10,10 @@ function bms_dashboard_pending_review(string $source): array
         } elseif ($source === 'accounts') {
             // email_verified_at is a nullable DATETIME, not a text column.
             $sql = "SELECT COUNT(*) FROM " . bms_table('users') . " WHERE role = 'commenter' AND status = 'pending' AND email_verified_at IS NOT NULL";
+        } elseif ($source === 'follows') {
+            $sql = "SELECT COUNT(*) FROM " . bms_table('activitypub_followers') . " WHERE state = 'pending'";
+        } elseif ($source === 'replies') {
+            $sql = "SELECT COUNT(*) FROM " . bms_table('activitypub_remote_replies') . " WHERE moderation_state = 'pending' AND lifecycle_state = 'active'";
         } else {
             throw new InvalidArgumentException('Unknown Dashboard review source.');
         }
