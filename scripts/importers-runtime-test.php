@@ -1980,6 +1980,12 @@ bts_section('WordPress text, pictures and players through one converter (Work 86
     $copy = (string)(importers_bodies($site, ['copy'])['copy'] ?? '');
     bts_check(preg_match('#^\[!\[One\]\(/media/[^)\s]+\.png "Dusk"\)\]\(https://images\.example/full\.jpg\)\n\n```\na\n\n\n\nb\n```$#', $copy) === 1, 'Import media into Media copies a linked picture with its title, and leaves a code block\'s blank lines: ' . bts_show($copy));
 
+    // An address without quotes ends at a space, as a browser reads it (Work 88B).
+    $bare = "<p><a href=$u/?p=12&q=a=b title=Old>Old</a> and <img src=$u/i.png?w=9 alt=Dusk> end</p>";
+    importers_import($site, $owner, 'bare.xml', 'text/xml', importers_wordpress_items([[32, 'post', 'Bare', $bare, 'bare', 'publish', '']]));
+    importers_import($site, $owner, 'bare.json', 'application/json', (string)json_encode([['title' => 'Bare blocks', 'slug' => 'bare-blocks', 'body' => $bare], ['title' => 'Bare inline', 'slug' => 'bare-inline', 'body' => strip_tags($bare, '<a><img>')]]));
+    bts_check_same(importers_bodies($site, ['bare', 'bare-blocks', 'bare-inline']), array_fill_keys(['bare', 'bare-blocks', 'bare-inline'], "[Old]($u/?p=12&q=a=b \"Old\") and ![Dusk]($u/i.png?w=9) end"), 'An address without quotes keeps what follows its first "="');
+
     // A JSON body keeps bold, italics and code, with or without blocks.
     importers_import($site, $owner, 'marks.json', 'application/json', (string)json_encode([['title' => 'Blocks', 'slug' => 'json-blocks', 'body' => '<p><b>One</b> <i>two</i> <code>a_b_c</code></p>'], ['title' => 'Inline', 'slug' => 'json-inline', 'body' => 'un<b>believ</b>able, <b><i>both</i></b>, <i><b>both</b></i>, <code>Vec&lt;T&gt;</code><br>next <strong>2*3</strong>']]));
     bts_check_same(importers_bodies($site, ['json-blocks', 'json-inline']), ['json-blocks' => '**One** *two* `a_b_c`', 'json-inline' => "un**believ**able, **_both_**, ***both***, `Vec<T>`  \nnext 2*3"], 'A JSON body keeps bold, italics and code');

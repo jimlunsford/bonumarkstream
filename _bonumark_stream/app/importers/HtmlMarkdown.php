@@ -1564,10 +1564,10 @@ final class BMS_HtmlMarkdown
         return self::attributeIn($this->nodes[$id][self::ATTRIBUTES], $name);
     }
 
-    /** The value of attribute $name in a tag's $attributes, decoded, or ''. */
+    /** The value of attribute $name in a tag's $attributes, decoded, or ''. One without quotes ends at a space, as a browser reads it. */
     private static function attributeIn(string $attributes, string $name): string
     {
-        preg_match_all('#([^\s"\'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'<>`=]+)))?#', $attributes, $matches, PREG_SET_ORDER);
+        preg_match_all('#([^\s"\'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'<>][^\s<>]*+)))?#', $attributes, $matches, PREG_SET_ORDER);
         foreach ($matches as $match) {
             if (strtolower($match[1]) === $name) {
                 return html_entity_decode(($match[2] ?? '') . ($match[3] ?? '') . ($match[4] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
