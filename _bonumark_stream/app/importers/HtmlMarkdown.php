@@ -332,7 +332,8 @@ final class BMS_HtmlMarkdown
                 array_pop($around);
             }
             $kinds = array_column($around, 1);
-            if (in_array('code', $kinds, true)) {
+            // Bold in bold, and italics in italics, have their marks already.
+            if (in_array('code', $kinds, true) || in_array($kind, $kinds, true)) {
                 continue;
             }
             $content = substr($html, $inner, $close - $inner);
@@ -450,7 +451,8 @@ final class BMS_HtmlMarkdown
                 $parts[$index] = $at !== null && $parts[$at] === '(' ? ')' : ']';
             }
         }
-        return implode('', $parts);
+        // Those between two backticks of the text, which the page shows as code.
+        return strtr(implode('', $parts), self::HELD_BRACKETS);
     }
 
     /**

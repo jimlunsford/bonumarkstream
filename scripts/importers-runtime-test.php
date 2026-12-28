@@ -1990,6 +1990,8 @@ bts_section('WordPress text, pictures and players through one converter (Work 86
     importers_import($site, $owner, 'words.json', 'application/json', (string)json_encode([['title' => 'Word blocks', 'slug' => 'word-blocks', 'body' => '<p>' . $words . '</p>'], ['title' => 'Word inline', 'slug' => 'word-inline', 'body' => $words]]), ['target_status' => 'published']);
     importers_import($site, $owner, 'words.xml', 'text/xml', importers_wordpress_items([[31, 'post', 'Word press', '<p>' . $words . '</p><dl><dt>un<i>believ</i>able</dt><dd>So</dd></dl>', 'word-press', 'publish', '']]), ['target_status' => 'published']);
     bts_check_same(importers_bodies($site, ['word-blocks', 'word-inline', 'word-press']), ['word-blocks' => $marked, 'word-inline' => $marked, 'word-press' => $marked . "\n\n**un*****believ*****able**\n\nSo"], 'Italics inside a word are written with asterisks');
+    importers_import($site, $owner, 'twice.json', 'application/json', (string)json_encode([['title' => 'Twice', 'slug' => 'twice', 'body' => '<b><i><strong>able</strong></i></b>, <i>a <em>b</em> c</i>']]));
+    bts_check_same(importers_bodies($site, ['twice'])['twice'] ?? '', '**_able_**, *a b c*', 'Bold in bold, and italics in italics, are marked once');
     $reader = [];
     $page = bts_request($site, '/stream/word-press/', $reader)['body'];
     bts_check(str_contains($page, 'un<em>believ</em>able, <strong>un</strong><em><strong>believ</strong></em><strong>able</strong>, <em>ab</em>c, <strong>d</strong><em>e</em>f, x<strong>g</strong> <em><strong>h</strong></em><strong>i</strong>y, <strong>go <a href="/a_b">l<em>in</em>k</a></strong>, <strong>in <em>all</em></strong> max_input_vars'), 'The post shows them in italics');
@@ -2277,6 +2279,11 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     importers_import($site, $owner, 'brackets.xml', 'text/xml', importers_wordpress_items([[40, 'post', 'Brackets', $html, 'brackets', 'publish', '']]));
     bts_check_same(importers_bodies($site, ['brackets'])['brackets'] ?? '', "So it is ([source]({$u}/s)), (see **[that (one)]({$u}/t)** too), [note] and [`a[0]`] and [![P]({$u}/p.jpg)].\n\n- ([1]({$u}/l))", 'Brackets around a link are parentheses, and others stay');
     bts_check(str_contains(bts_request($site, '/stream/brackets/', $visitor)['body'], 'So it is (<a href="' . $u . '/s">source</a>), (see <strong><a href="' . $u . '/t">that (one)</a></strong> too), [note]'), 'The post shows them around the link');
+
+    // Those between two backticks of its text stay as they are, whatever they stand around.
+    $ticks = '<p>Use `$list[0]` in PHP.</p><p>It`s [one] and it`s [two].</p><p>A `[<a href="' . $u . '/s">b</a>]` c.</p>';
+    importers_import($site, $owner, 'ticks.xml', 'text/xml', importers_wordpress_items([[41, 'post', 'Ticks', $ticks, 'ticks', 'publish', '']]));
+    bts_check_same(importers_bodies($site, ['ticks'])['ticks'] ?? '', "Use `\$list[0]` in PHP.\n\nIt`s [one] and it`s [two].\n\nA `[[b]({$u}/s)]` c.", 'Brackets between backticks stay');
 
     // Once an import is over, the archive it kept goes, and its list stays.
     $staged = static fn(): array => array_map(static fn(string $path): string => basename($path), glob(bts_site($site)['root'] . '/_bonumark_stream/import-staging/*/{source.zip,archive.json}', GLOB_BRACE) ?: []);
