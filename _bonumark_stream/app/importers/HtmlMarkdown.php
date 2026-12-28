@@ -354,7 +354,10 @@ final class BMS_HtmlMarkdown
                 continue;
             }
             $plain = html_entity_decode((string)preg_replace('#<(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#', '', $content), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $mark = self::mark($kind, $plain, in_array('bold', $kinds, true), $start > $previousTags ? '' : ($previousMark[0] === '_' ? '_' : '*'));
+            // Italics in bold text are written with underscores, which bold
+            // text between two underscores can't hold.
+            $beside = $start <= $previousTags && !($kind === 'bold' && preg_match('#<(?:em|i)[\s/>]#i', $content) === 1);
+            $mark = self::mark($kind, $plain, in_array('bold', $kinds, true), !$beside ? '' : ($previousMark[0] === '_' ? '_' : '*'));
             if ($mark === '') {
                 continue;
             }
