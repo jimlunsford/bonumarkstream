@@ -1056,6 +1056,12 @@ function bms_import_commit_step(array $preview, array $context, int $start, int 
     if ((int)$pdo->query('SELECT GET_LOCK(' . $lock . ', 0)')->fetchColumn() !== 1) {
         throw new RuntimeException('This import is already running in another window or tab. Wait for it to finish, then reload this page.');
     }
+    // Media read from a kept archive as each post is written, as an X
+    // archive's is: without the archive the step stops before it writes.
+    $library = $preview['details']['media_library'] ?? [];
+    if ((int)($preview['details']['staged_images'] ?? 0) > 0 && !empty($library['archive']) && ($context['media_policy'] ?? '') !== 'skip') {
+        bms_import_open_media_archive($library)?->close();
+    }
     $summary = bms_import_empty_summary();
     $attempted = 0;
     $first = 0;

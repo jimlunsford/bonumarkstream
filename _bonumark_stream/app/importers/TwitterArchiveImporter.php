@@ -4,8 +4,6 @@ require_once dirname(__DIR__) . '/importers.php';
 
 class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
 {
-    private const MAX_STAGED_MEDIA_BYTES = 64_000_000;
-
     public function label(): string
     {
         return 'Twitter/X Archive';
@@ -30,17 +28,34 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
             return false;
         }
         try {
-            for ($i = 0; $i < $zip->numFiles; $i++) {
-                $entry = $this->normalizeZipName((string)$zip->getNameIndex($i));
-                if ($this->isTweetDataFile($entry) || $entry === 'your_archive.html' || $entry === 'data/account.js') {
-                    return true;
-                }
-            }
+            return $this->archiveRoot($zip) !== null;
         } finally {
             $zip->close();
         }
+    }
 
-        return false;
+    /**
+     * The folder of the archive that holds data/, as '' or 'folder/': the top
+     * of the ZIP, or one folder an archive zipped again sits in. null when the
+     * ZIP holds no X archive, or more than one.
+     */
+    private function archiveRoot(ZipArchive $zip): ?string
+    {
+        $found = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $entry = $this->normalizeZipName((string)$zip->getNameIndex($i));
+            if (preg_match('#^((?:[^/]+/)?)(data/[^/]+\.js|your_archive\.html)$#i', $entry, $match) !== 1 || strcasecmp($match[1], '__MACOSX/') === 0) {
+                continue;
+            }
+            $file = strtolower($match[2]);
+            if ($this->isTweetDataFile($file) || $file === 'data/account.js' || $file === 'your_archive.html') {
+                if ($match[1] === '') {
+                    return '';
+                }
+                $found[$match[1]] = true;
+            }
+        }
+        return count($found) === 1 ? (string)array_key_first($found) : null;
     }
 
     public function importPreview(array $file, ?BMS_ImportPreviewWriter $writer = null): BMS_ImportResult
@@ -67,8 +82,13 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
         $stagingToken = bms_import_staging_token();
         $mediaEntries = [];
         $tweetDataEntries = [];
+        /** @var array<string,string> the archive's entry of each staged file, by its staged name */
+        $staged = [];
+        $stagedBytes = 0;
+        $open = true;
 
         try {
+            $root = (string)$this->archiveRoot($zip);
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $name = (string)$zip->getNameIndex($i);
                 $entry = bms_zip_entry_name($name);
@@ -78,12 +98,13 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
                     }
                     continue;
                 }
-                if (str_ends_with($entry, '/')) {
+                if (str_ends_with($entry, '/') || !str_starts_with($entry, $root)) {
                     continue;
                 }
-                if ($this->isTweetDataFile($entry)) {
+                $inRoot = substr($entry, strlen($root));
+                if ($this->isTweetDataFile($inRoot)) {
                     $tweetDataEntries[] = $entry;
-                } elseif ($this->isTweetMediaFile($entry)) {
+                } elseif ($this->isTweetMediaFile($inRoot)) {
                     $mediaEntries[] = $entry;
                 }
             }
@@ -100,23 +121,31 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
             $mediaMap = $this->indexMediaEntries($mediaEntries);
             $totalSeen = 0;
             $skippedRetweets = 0;
+            $skippedReplies = 0;
             $skippedEmpty = 0;
-            $stagedBytes = 0;
+            $videosLeftOut = 0;
+            $cutPosts = 0;
 
+            // Each data file is read a value at a time, so memory does not
+            // grow with it: first to check it, then for which posts there are
+            // and which answer another, then for its tweets.
+            $readable = [];
             foreach ($tweetDataEntries as $entry) {
                 $stat = $zip->statName($entry);
                 if (!is_array($stat) || (int)($stat['size'] ?? 0) <= 0) {
                     $result->addWarning('Skipped empty tweet data file: ' . $entry . '.');
                     continue;
                 }
-
-                // Each data file is read twice, a value at a time, so memory
-                // does not grow with it: first to check it, then for its tweets.
                 if ($this->tweetRecordCount($zip, $entry) === 0) {
                     $result->addWarning('Could not parse tweet data file: ' . $entry . '.');
                     continue;
                 }
+                $readable[] = $entry;
+            }
+            [$own, $replies] = $this->ownPosts($zip, $readable);
+            $account = $this->account($zip, $root);
 
+            foreach ($readable as $entry) {
                 foreach ($this->tweetRecords($zip, $entry) as $record) {
                     $tweet = $this->extractTweetRecord($record);
                     if (!$tweet) {
@@ -128,11 +157,21 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
                         $skippedRetweets++;
                         continue;
                     }
+                    // The owner's own threads come in, each post as one of its
+                    // own; a reply to someone else stays out.
+                    if ($this->replyTo($tweet) !== null && !$this->inOwnThread($this->tweetId($tweet), $this->replyTo($tweet), $own, $replies, $account)) {
+                        $skippedReplies++;
+                        continue;
+                    }
 
-                    $item = $this->tweetToItem($tweet, $sourceName, $entry, $zip, $mediaMap, $stagingToken, $stagedBytes);
+                    $item = $this->tweetToItem($tweet, $sourceName, $entry, $zip, $mediaMap, $stagingToken, $staged, $videosLeftOut);
                     if (trim($item->body) === '') {
                         $skippedEmpty++;
                         continue;
+                    }
+                    if ($this->isCut($tweet)) {
+                        $cutPosts++;
+                        $item->warnings[] = 'X cut this post short in the archive. It ends with a link back to the whole post on X.';
                     }
                     $result->addItem($item);
                 }
@@ -142,28 +181,160 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
             if ($skippedRetweets > 0) {
                 $result->addWarning('Skipped ' . $skippedRetweets . ' retweet(s) so only authored posts are imported.');
             }
+            if ($skippedReplies > 0) {
+                $result->addWarning('Left out ' . number_format($skippedReplies) . ' reply(ies) to other people. Your own threads come in, each post as one of its own.');
+            }
             if ($skippedEmpty > 0) {
                 $result->addWarning('Skipped ' . $skippedEmpty . ' empty or unsupported tweet record(s).');
             }
-            if ($mediaEntries) {
-                $result->addWarning('Detected ' . count($mediaEntries) . ' archive media file(s). Supported local image files are staged during preview and imported into Media during confirmation.');
+            if ($videosLeftOut > 0) {
+                $result->addWarning('Left out ' . number_format($videosLeftOut) . ' video(s) or GIF(s) that the archive doesn\'t hold or that are larger than this site\'s upload limit of ' . bms_format_bytes(bms_current_media_upload_limit_bytes()) . '. Those posts keep a still picture from X.');
             }
-            if ($stagedBytes > 0) {
-                $result->addWarning('Staged ' . bms_format_bytes($stagedBytes, 'tenths') . ' of local Twitter/X image media for this preview.');
+            if ($cutPosts > 0) {
+                $result->addWarning(number_format($cutPosts) . ' post(s) end cut short, with a link back to X for the whole post.');
+            }
+            if ($staged !== []) {
+                foreach ($staged as $name) {
+                    $stagedBytes += (int)($zip->statName($name)['size'] ?? 0);
+                }
+                $result->addWarning('Found ' . number_format(count($staged)) . ' photo(s) and video(s) of these posts in the archive, ' . bms_format_bytes($stagedBytes, 'tenths') . '. Each is copied into Media as its post is written.');
             }
             if ($totalSeen === 0) {
                 $result->addError('Tweet data files were found, but no tweet records could be read.');
                 $this->addDiagnosticWarning($result, $zip);
             } elseif (!$result->hasItems()) {
-                $result->addError('No importable authored Twitter/X posts were found. Retweets and empty records are skipped.');
+                $result->addError('No importable authored Twitter/X posts were found. Retweets, replies to other people, and empty records are skipped.');
+            }
+            // The archive is kept until the import ends, and each photo and
+            // video is read from it as its post is written.
+            if ($staged !== [] && !$result->errors && $result->hasItems()) {
+                $zip->close();
+                $open = false;
+                $archive = bms_import_keep_archive($file, $stagingToken);
+                bms_import_stage_archive_entries($stagingToken, $archive, $staged);
+                $result->mediaLibrary = ['token' => $stagingToken, 'archive' => $archive];
             }
         } catch (Throwable $e) {
+            bms_import_cleanup_staging_token($stagingToken);
             $result->addError('Twitter/X archive import failed during preview: ' . bms_failure_message($e, 'An error on this site stopped the preview. The server error log has the detail.', 'import-preview'));
         } finally {
-            $zip->close();
+            if ($open) {
+                $zip->close();
+            }
         }
 
         return $result;
+    }
+
+    /**
+     * The ids of the posts the archive holds, its retweets aside, and what
+     * each that answers another post answers.
+     *
+     * @param list<string> $entries
+     * @return array{0:array<string,true>,1:array<string,array{status:string,user:string,name:string}>}
+     */
+    private function ownPosts(ZipArchive $zip, array $entries): array
+    {
+        $own = [];
+        $replies = [];
+        foreach ($entries as $entry) {
+            foreach ($this->tweetRecords($zip, $entry) as $record) {
+                $tweet = $this->extractTweetRecord($record);
+                $id = $tweet ? $this->tweetId($tweet) : '';
+                if ($id === '' || $this->isRetweet($tweet)) {
+                    continue;
+                }
+                $own[$id] = true;
+                $reply = $this->replyTo($tweet);
+                if ($reply !== null) {
+                    $replies[$id] = $reply;
+                }
+            }
+        }
+        return [$own, $replies];
+    }
+
+    /** @param array<string,mixed> $tweet */
+    private function tweetId(array $tweet): string
+    {
+        $id = $tweet['id_str'] ?? $tweet['id'] ?? '';
+        return is_scalar($id) ? trim((string)$id) : '';
+    }
+
+    /**
+     * The post and the account a tweet answers, or null for one that answers
+     * none.
+     *
+     * @param array<string,mixed> $tweet
+     * @return array{status:string,user:string,name:string}|null
+     */
+    private function replyTo(array $tweet): ?array
+    {
+        $reply = [];
+        foreach (['status' => ['in_reply_to_status_id_str', 'in_reply_to_status_id'], 'user' => ['in_reply_to_user_id_str', 'in_reply_to_user_id'], 'name' => ['in_reply_to_screen_name', 'in_reply_to_screen_name']] as $part => [$first, $second]) {
+            $value = $tweet[$first] ?? $tweet[$second] ?? '';
+            $reply[$part] = is_scalar($value) ? trim((string)$value) : '';
+        }
+        return implode('', $reply) === '' ? null : $reply;
+    }
+
+    /**
+     * Whether a reply belongs to a thread of the owner's own: every post it
+     * answers, up to the thread's first, is the owner's. One the archive
+     * doesn't hold, such as a deleted post, counts as theirs when the reply
+     * names the owner's account.
+     *
+     * @param array{status:string,user:string,name:string} $reply
+     * @param array<string,true> $own
+     * @param array<string,array{status:string,user:string,name:string}> $replies
+     * @param array{id:string,name:string} $account
+     */
+    private function inOwnThread(string $id, array $reply, array $own, array $replies, array $account): bool
+    {
+        $seen = [$id => true];
+        while ($reply !== null) {
+            $parent = $reply['status'];
+            if ($parent !== '' && isset($own[$parent]) && !isset($seen[$parent])) {
+                $seen[$parent] = true;
+                $reply = $replies[$parent] ?? null;
+                continue;
+            }
+            return ($account['id'] !== '' && $reply['user'] === $account['id'])
+                || ($account['name'] !== '' && strcasecmp($reply['name'], $account['name']) === 0);
+        }
+        return true;
+    }
+
+    /** The owner's account id and name, from data/account.js. @return array{id:string,name:string} */
+    private function account(ZipArchive $zip, string $root): array
+    {
+        $none = ['id' => '', 'name' => ''];
+        if ($zip->statName($root . 'data/account.js') === false) {
+            return $none;
+        }
+        $text = $this->readZipEntry($zip, $root . 'data/account.js', 1_000_000);
+        $start = strpos($text, '=');
+        $data = $start === false ? null : json_decode(trim(substr($text, $start + 1), " \t\r\n;"), true);
+        $account = is_array($data) ? ($data[0]['account'] ?? null) : null;
+        if (!is_array($account)) {
+            return $none;
+        }
+        return ['id' => trim((string)($account['accountId'] ?? '')), 'name' => trim((string)($account['username'] ?? ''))];
+    }
+
+    /** Whether X cut a long post short: it ends in "…" and a link to itself. @param array<string,mixed> $tweet */
+    private function isCut(array $tweet): bool
+    {
+        if (!str_contains($this->tweetText($tweet), "\u{2026}")) {
+            return false;
+        }
+        $urls = is_array($tweet['entities']['urls'] ?? null) ? $tweet['entities']['urls'] : [];
+        foreach ($urls as $url) {
+            if (is_array($url) && preg_match('#^https?://(?:www\.)?(?:twitter|x)\.com/i/web/status/\d+#i', (string)($url['expanded_url'] ?? '')) === 1) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private function normalizeZipName(string $name): string
@@ -195,7 +366,7 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
         if (!str_contains($entry, 'tweet') || !str_contains($entry, 'media')) {
             return false;
         }
-        return preg_match('/\.(jpe?g|png|gif|webp)$/i', $entry) === 1;
+        return preg_match('/\.(jpe?g|png|gif|webp|mp4)$/i', $entry) === 1;
     }
 
     /** @param list<string> $entries @return array<string,list<string>> */
@@ -309,37 +480,70 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
         return isset($tweet['retweeted_status']) || isset($tweet['retweeted_status_result']);
     }
 
-    /** @param array<string,mixed> $tweet */
-    private function tweetToItem(array $tweet, string $sourceName, string $entry, ZipArchive $zip, array $mediaMap, string $stagingToken, int &$stagedBytes): BMS_ImportItem
+    /**
+     * @param array<string,mixed> $tweet
+     * @param array<string,list<string>> $mediaMap
+     * @param array<string,string> $staged the archive's entry of each staged file, added to
+     */
+    private function tweetToItem(array $tweet, string $sourceName, string $entry, ZipArchive $zip, array $mediaMap, string $stagingToken, array &$staged, int &$videosLeftOut): BMS_ImportItem
     {
-        $id = trim((string)($tweet['id_str'] ?? $tweet['id'] ?? ''));
+        $id = $this->tweetId($tweet);
         $dateRaw = trim((string)($tweet['created_at'] ?? $tweet['createdAt'] ?? ''));
         $text = $this->tweetText($tweet);
         $hashtags = $this->hashtags($tweet);
         $body = $this->tweetBodyToMarkdown($text, $tweet);
         $warnings = [];
 
-        $stagedMedia = [];
-        if ($id !== '' && isset($mediaMap[$id])) {
-            foreach ($mediaMap[$id] as $mediaEntry) {
-                if ($stagedBytes >= self::MAX_STAGED_MEDIA_BYTES) {
-                    $warnings[] = 'Archive media staging limit reached. Some local media files were not staged.';
-                    break;
-                }
-                $stagedUrl = $this->stageMediaEntry($zip, $mediaEntry, $stagingToken, $stagedBytes, $warnings);
-                if ($stagedUrl !== '') {
-                    $stagedMedia[] = $stagedUrl;
-                }
+        $photos = [];
+        $films = [];
+        foreach ($id !== '' ? ($mediaMap[$id] ?? []) : [] as $mediaEntry) {
+            $stagedUrl = $this->stageMediaEntry($zip, $mediaEntry, $stagingToken, $staged, $warnings);
+            if ($stagedUrl === '') {
+                continue;
+            }
+            if (str_ends_with(strtolower($mediaEntry), '.mp4')) {
+                $films[] = ['url' => $stagedUrl, 'name' => strtolower(basename($mediaEntry))];
+            } else {
+                $photos[] = $stagedUrl;
             }
         }
 
-        $remoteMedia = $this->remoteMediaUrls($tweet);
-        foreach ($stagedMedia as $url) {
+        // The still pictures of the videos the archive brings are left out.
+        $stills = [];
+        $videos = $this->videos($tweet);
+        $unused = $films;
+        foreach ($videos as $video) {
+            $chosen = null;
+            foreach ($unused as $index => $film) {
+                foreach ($video['names'] as $name) {
+                    if (str_ends_with($film['name'], '-' . $name)) {
+                        $chosen = $index;
+                        break 2;
+                    }
+                }
+            }
+            $chosen ??= array_key_first($unused);
+            if ($chosen === null) {
+                $videosLeftOut++;
+                $warnings[] = 'Its video is not brought in: the archive doesn\'t hold it, or it is larger than this site\'s upload limit.';
+                continue;
+            }
+            unset($unused[$chosen]);
+            $stills[$video['still']] = true;
+        }
+
+        $remoteMedia = array_values(array_filter($this->remoteMediaUrls($tweet), static fn(string $url): bool => !isset($stills[$url])));
+        foreach ($photos as $url) {
             $body = trim($body . "\n\n" . '![Tweet image](' . $url . ')');
         }
+        foreach ($films as $film) {
+            $body = trim($body . "\n\n" . '[Tweet video](' . $film['url'] . ')');
+        }
+        $fromX = 0;
         foreach ($remoteMedia as $url) {
-            if (!str_contains($body, $url) && !$this->hasStagedMediaForRemote($url, $stagedMedia)) {
+            if (!str_contains($body, $url) && !$this->hasStagedMediaForRemote($url, $photos)) {
                 $body = trim($body . "\n\n" . '![Tweet image](' . $url . ')');
+                $fromX++;
             }
         }
 
@@ -360,7 +564,7 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
             'body' => $body,
             'date' => $dates['date'],
             'created_at' => $dates['created_at'],
-            'description' => $this->descriptionFromText($text),
+            'description' => $this->descriptionFromText($this->expandedText($text, $tweet)),
             'status' => 'published',
             'source' => $source,
             'featured_media' => '',
@@ -371,11 +575,11 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
         foreach ($warnings as $warning) {
             $item->warnings[] = $warning;
         }
-        if ($stagedMedia) {
-            $item->warnings[] = count($stagedMedia) . ' local archive image(s) staged for Media import during confirmation.';
+        if ($photos || $films) {
+            $item->warnings[] = (count($photos) + count($films)) . ' photo(s) or video(s) from the archive are copied into Media with this post.';
         }
-        if ($remoteMedia) {
-            $item->warnings[] = count($remoteMedia) . ' remote media URL(s) detected. If no local archive image is available, the standard remote media importer can try to copy supported images during confirmation.';
+        if ($fromX > 0) {
+            $item->warnings[] = $fromX . ' remote media URL(s) detected. If no local archive image is available, the standard remote media importer can try to copy supported images during confirmation.';
         }
 
         return $item;
@@ -392,8 +596,14 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
         return '';
     }
 
-    /** @param array<string,mixed> $tweet */
+    /** A post's text as Markdown that keeps its lines. @param array<string,mixed> $tweet */
     private function tweetBodyToMarkdown(string $text, array $tweet): string
+    {
+        return BMS_HtmlMarkdown::textLineBreaks($this->expandedText($text, $tweet));
+    }
+
+    /** A post's text with its links written out, and without the addresses of its media. @param array<string,mixed> $tweet */
+    private function expandedText(string $text, array $tweet): string
     {
         $text = str_replace(["\r\n", "\r"], "\n", $text);
         $entities = is_array($tweet['entities'] ?? null) ? $tweet['entities'] : [];
@@ -423,7 +633,7 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
 
         $text = preg_replace('/[ \t]+\n/', "\n", $text) ?? $text;
         $text = preg_replace('/\n{3,}/', "\n\n", $text) ?? $text;
-        return BMS_HtmlMarkdown::textLineBreaks(trim($text));
+        return trim($text);
     }
 
     /** @param array<string,mixed> $tweet @return list<string> */
@@ -443,6 +653,33 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
             }
         }
         return bms_normalize_terms($tags);
+    }
+
+    /**
+     * The videos and GIFs of a post: the address of each one's still picture,
+     * and the names its files have.
+     *
+     * @param array<string,mixed> $tweet
+     * @return list<array{still:string,names:list<string>}>
+     */
+    private function videos(array $tweet): array
+    {
+        $videos = [];
+        $media = $tweet['extended_entities']['media'] ?? $tweet['entities']['media'] ?? [];
+        foreach (is_array($media) ? $media : [] as $one) {
+            if (!is_array($one) || !in_array(strtolower((string)($one['type'] ?? '')), ['video', 'animated_gif'], true)) {
+                continue;
+            }
+            $names = [];
+            foreach (is_array($one['video_info']['variants'] ?? null) ? $one['video_info']['variants'] : [] as $variant) {
+                $name = strtolower(basename((string)parse_url((string)($variant['url'] ?? ''), PHP_URL_PATH)));
+                if (str_ends_with($name, '.mp4')) {
+                    $names[] = $name;
+                }
+            }
+            $videos[] = ['still' => (string)($one['media_url_https'] ?? $one['media_url'] ?? ''), 'names' => $names];
+        }
+        return $videos;
     }
 
     /** @param array<string,mixed> $tweet @return list<string> */
@@ -491,44 +728,62 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
         return false;
     }
 
-    private function stageMediaEntry(ZipArchive $zip, string $entry, string $token, int &$stagedBytes, array &$warnings): string
+    /**
+     * The staged address of a photo or video of the archive, or '' for one
+     * that can't be used. Nothing is copied yet: the file is read from the
+     * archive as its post is written.
+     *
+     * @param array<string,string> $staged the archive's entry of each staged file, added to
+     * @param list<string> $warnings
+     */
+    private function stageMediaEntry(ZipArchive $zip, string $entry, string $token, array &$staged, array &$warnings): string
     {
+        $relative = basename($entry);
+        if (isset($staged[$relative])) {
+            return bms_import_staged_media_url($token, $relative);
+        }
         $stat = $zip->statName($entry);
         $size = is_array($stat) ? (int)($stat['size'] ?? 0) : 0;
         if ($size <= 0) {
             return '';
         }
-        if ($size > bms_import_remote_image_max_bytes()) {
-            $warnings[] = 'Skipped oversized archive media file: ' . basename($entry) . '.';
+        // A photo keeps the limit of one copied from another site; a video
+        // has this site's upload limit.
+        $video = str_ends_with(strtolower($entry), '.mp4');
+        if ($size > ($video ? bms_current_media_upload_limit_bytes() : bms_import_remote_image_max_bytes())) {
+            $warnings[] = 'Skipped oversized archive media file: ' . $relative . '.';
             return '';
         }
-        if ($stagedBytes + $size > self::MAX_STAGED_MEDIA_BYTES) {
-            $warnings[] = 'Skipped archive media file because staging limit would be exceeded: ' . basename($entry) . '.';
-            return '';
+        // Read once, so a damaged archive is named in the preview.
+        if ($video) {
+            $this->checkVideo($zip, $entry, $stat);
+        } else {
+            $this->readZipEntry($zip, $entry, bms_import_remote_image_max_bytes());
         }
-
-        $data = $this->readZipEntry($zip, $entry, bms_import_remote_image_max_bytes());
-        if ($data === '') {
-            return '';
-        }
-
-        $extension = strtolower(pathinfo($entry, PATHINFO_EXTENSION));
-        if (!in_array($extension, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) {
-            return '';
-        }
-
-        $relative = basename($entry);
-        $destination = bms_import_staging_path($token, $relative);
-        $dir = dirname($destination);
-        if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-            $warnings[] = 'Could not create import staging folder for archive media.';
-            return '';
-        }
-        file_put_contents($destination, $data);
-        @chmod($destination, 0600);
-        $stagedBytes += strlen($data);
-
+        $staged[$relative] = $entry;
         return bms_import_staged_media_url($token, $relative);
+    }
+
+    /** Read a video once, a piece at a time, and compare its checksum. @param array<string,mixed> $stat */
+    private function checkVideo(ZipArchive $zip, string $entry, array $stat): void
+    {
+        $handle = $zip->getStream($entry);
+        $hash = hash_init('crc32b');
+        $read = 0;
+        while ($handle && !feof($handle) && $read <= (int)$stat['size']) {
+            $chunk = fread($handle, 1048576);
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+            $read += strlen($chunk);
+            hash_update($hash, $chunk);
+        }
+        if ($handle) {
+            fclose($handle);
+        }
+        if ($read !== (int)$stat['size'] || hexdec(hash_final($hash)) !== ((int)$stat['crc'] & 0xFFFFFFFF)) {
+            throw new RuntimeException('The archive is damaged: ' . $entry . ' can\'t be read. Download it again.');
+        }
     }
 
     private function descriptionFromText(string $text): string
