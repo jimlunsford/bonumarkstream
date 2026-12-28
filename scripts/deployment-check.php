@@ -379,7 +379,7 @@ function bms_deployment_obsolete_package_files(string $root, array $manifestFile
 /**
  * The files below $root/$folder, by their paths in $root, but for the site's
  * own data. Symbolic links are neither followed nor listed. $unread gets each
- * folder this account can't read.
+ * folder this account can't read, or can list and not enter.
  *
  * @param list<string> $unread
  * @return list<string>
@@ -391,8 +391,14 @@ function bms_deployment_files_below(string $root, string $folder, array &$unread
         $unread[] = $folder;
         return [];
     }
+    $names = array_diff($names, ['.', '..']);
+    if ($names !== [] && !file_exists(rtrim($root . '/' . $folder, '/') . '/.')) {
+        // Its names can be read, and nothing in it: it can't be entered.
+        $unread[] = $folder;
+        return [];
+    }
     $files = [];
-    foreach (array_diff($names, ['.', '..']) as $name) {
+    foreach ($names as $name) {
         $relative = ltrim($folder . '/' . $name, '/');
         $path = $root . '/' . $relative;
         if (is_link($path)) {

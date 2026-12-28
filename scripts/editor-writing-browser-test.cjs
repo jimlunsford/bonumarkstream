@@ -163,6 +163,87 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await read(), '**very *good* news**\n\nMore.', 'A paragraph nobody edited keeps its marks');
   });
 
+  // Work 89: a line made bold or italic that ends in a web address is stored
+  // so that the page shows it, and a space before the last mark goes behind it.
+  await step('Bold that ends in a web address', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const all = async (name) => { await page.click('#visual-editor'); await key('Control+a'); await key('Control+' + name); };
+    const linked = () => page.evaluate(() => Array.from(document.querySelectorAll('#visual-editor a')).map((link) => [link.getAttribute('href'), link.closest('strong') !== null, link.closest('em') !== null]));
+    const at = 'https://example.com/a';
+    for (const [markdown, names, expected, links] of [
+      ['see ' + at, ['b'], '**see ' + at + '**', [[at, true, false]]],
+      ['see ' + at, ['i'], '*see ' + at + '*', [[at, false, true]]],
+      ['see ' + at, ['b', 'i'], '***see ' + at + '***', [[at, true, true]]],
+      ['\u6771\u4eac' + at + ' and ' + at + '_', ['b'], '**\u6771\u4eac' + at + ' and ' + at + '_**', [[at, true, false], [at + '_', true, false]]],
+      ['old https://web.archive.org/web/*/example.com', ['i'], '*old https://web.archive.org/web/*/example.com*', [['https://web.archive.org/web/*/example.com', false, true]]],
+      ['all https://example.com/*', ['b'], '**all https://example.com/***', [['https://example.com/*', true, false]]],
+    ]) {
+      await fill(markdown);
+      for (const name of names) { await all(name); }
+      same(await read(), expected, markdown + ' made ' + names.join(' and ') + ' is stored with its marks around it');
+      await mode('visual');
+      same(await linked(), links, 'Read again, each link has its address and its marks');
+      same(await page.evaluate(() => document.querySelector('#visual-editor').textContent.trim()), markdown, 'And no mark shows');
+    }
+    await fill('**see ' + at + ' ** and more'); await select('p', -1); await key('Control+End'); await page.keyboard.type('.');
+    await mode('markdown'); await mode('visual');
+    same(await linked(), [[at, true, false]], 'Bold text with a space before its last marks stays bold after an edit');
+  });
+
+  // Work 89: Ctrl+B and Ctrl+I both on while typing. Chrome writes one of the
+  // two as a style there, which the page does not let it use. Each letter is
+  // read by the weight and the slant the pane shows it in, and is stored so.
+  await step('Typing in bold and italics', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const shown = () => page.evaluate(() => {
+      const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT);
+      let seen = '';
+      while (walker.nextNode()) {
+        const style = getComputedStyle(walker.currentNode.parentElement);
+        const marks = (Number(style.fontWeight) >= 600 ? 'b' : '') + (style.fontStyle === 'normal' ? '' : 'i');
+        for (const letter of walker.currentNode.data.replace(/\s+/g, '')) { seen += letter + marks + ' '; }
+      }
+      return seen;
+    });
+    for (const [start, keys, expected] of [
+      ['say', [' ', '^b', '^i', 'one'], 'say ***one***'],
+      ['say', [' ', '^i', '^b', 'one', '^i', '^b', ' done'], 'say ***one*** done'],
+      ['say', [' ', '^b', '^i', 'one', '^b', ' it'], 'say ***one*** *it*'],
+      ['say', [' ', '^b', '^i', 'one', '^i', ' it'], null],
+      ['say', [' ', '^i', 'one ', '^b', 'two', '^b', '^i', ' done'], 'say *one **two*** done'],
+      ['say', [' ', '^b', 'one ', '^i', 'two', '^i', '^b', ' done'], 'say **one _two_** done'],
+      ['say', [' ', '^b', '^i', 'one', 'Enter', 'two', '^b', ' it'], 'say ***one***\n\n***two*** *it*'],
+      ['> quoted', ['^b', '^i', 'one'], '> quoted***one***'],
+      ['> quoted', [' ', '^b', '^i', 'one', 'Enter', 'two'], '> quoted ***one***\n>\n> ***two***'],
+      ['- item', ['Enter', '^b', '^i', 'one', '^b', ' it'], '- item\n- ***one*** *it*'],
+      ['say', [' ', '^b', '^i', '\u6771\u4eac', '^i', '^b', '\u3067\u3059'], 'say ***\u6771\u4eac***\u3067\u3059'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) {
+        if (/^\^/.test(one)) { await key('Control+' + one[1]); } else if (one === 'Enter') { await key(one); } else { await page.keyboard.type(one); }
+      }
+      const seen = await shown();
+      const stored = await read();
+      if (expected !== null) { same(stored, expected, keys.join(' ') + ' after ' + start + ' is stored with the marks that were on'); }
+      await mode('visual');
+      same(await shown(), seen, 'Read again, ' + keys.join(' ') + ' shows each letter as it was typed');
+    }
+    await fill('say'); await page.click('#visual-editor'); await key('Control+End');
+    await key('Control+b'); await key('Control+i'); await page.keyboard.type(' one');
+    for (let i = 0; i < 12 && await page.evaluate(() => document.querySelector('#visual-editor').textContent.trim() !== 'say'); i += 1) { await key('Control+z'); }
+    same(await read(), 'say', 'Undo takes back what was typed in bold and italics');
+    // Right before code, what is typed stays out of it.
+    await fill('some `code words` b'); await select('p', -1); await key('Control+b'); await key('Control+i'); await page.keyboard.type('aabb');
+    same(await read(), 'some ***aabb***`code words` b', 'Typed in bold and italics right before code, it stays out of the code');
+    // A selection with italics in it, made bold and then not, is as it was: Chrome leaves a style that says bold on the italics.
+    await fill('some *it* words'); await page.click('#visual-editor'); await key('Control+a'); await key('Control+b'); await key('Control+a'); await key('Control+b');
+    same([(await shown()).replace(/ /g, ''), await read()], ['someiitiwords', 'some *it* words'], 'Bold switched off for a selection with italics in it goes');
+    // What a paste brings in is read as before.
+    await fill('say'); await page.click('#visual-editor'); await key('Control+End');
+    await paste('two', '<i style="font-weight: bold;">two</i>');
+    same(await read(), 'say*two*', 'A pasted style is not read');
+  });
+
   await step('Text a code box shows', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const boxed = 'Run:\n\n```sh\nls\ncd x\n```\n\nThen **read** it.\n\nEnd.';

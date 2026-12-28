@@ -344,6 +344,27 @@ try {
         bts_check($inboxes === $expectedInboxes && count(array_unique(array_map(static fn(array $row): string => $row['event_id'] . ' ' . $row['inbox_url'], $since['deliveries']))) === 4, 'Each Create is queued once to each accepted inbox and never to the pending follower');
         bts_check(!impfed_withheld('shared-one') && !impfed_withheld('shared-draft'), 'Opted-in posts are not withheld');
 
+        // The result counts what was queued, for a step and for the whole import (Work 89).
+        $said = static fn(): string => (string)preg_replace('/\s+/', ' ', strip_tags(bts_request($site, '/admin/import.php', $owner)['body']));
+        $told = strip_tags(bts_request($site, '/admin/content.php', $owner)['body']);
+        bts_check(str_contains($told, ' 2 Stream Post(s) from this import were queued for your fediverse followers.'), 'The result says that two Stream Posts were queued');
+        $options = ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0', 'federate' => '1'];
+        $mark = impfed_mark();
+        impfed_confirm($owner, impfed_preview($owner, 'shared.json', 'application/json', (string)$json), $options);
+        bts_check(str_contains($said(), ' No Stream Post from this import was queued for your fediverse followers.') && impfed_since($mark)['deliveries'] === [], 'Imported again, with every item skipped, the result says that none was');
+        $third = static fn(string $slug, string $status): array => ['title' => ucfirst($slug), 'slug' => $slug, 'body' => 'Counted, ' . $slug . '.', 'status' => $status, 'date' => '2024-02-04'];
+        $counted = (string)json_encode(['posts' => [$third('counted-one', 'published'), $third('counted-draft', 'draft'), $third('counted-two', 'published')]]);
+        $mark = impfed_mark();
+        impfed_confirm($owner, impfed_preview($owner, 'counted.json', 'application/json', $counted), ['batch_size' => '1'] + $options);
+        $page = bts_request($site, '/admin/import.php', $owner);
+        bts_check(str_contains($page['body'], ' 1 Stream Post(s) from this step were queued for your fediverse followers.'), 'A step says what it queued');
+        bts_request($site, '/admin/import.php', $owner, bts_form_fields($page['body'], 'name="preview_token"'), ['timeout' => 120]);
+        $page = bts_request($site, '/admin/import.php', $owner);
+        bts_check(str_contains($page['body'], ' No Stream Post from this step was queued for your fediverse followers.'), 'One with a draft alone says that none was');
+        bts_request($site, '/admin/import.php', $owner, ['range_start' => '3'] + bts_form_fields($page['body'], 'name="preview_token"'), ['timeout' => 120]);
+        $told = strip_tags(bts_request($site, '/admin/content.php', $owner)['body']);
+        bts_check(str_contains($told, ' 2 Stream Post(s) from this import were queued for your fediverse followers.') && count(impfed_since($mark)['events']) === 2, 'After the last step, the result counts the whole import');
+
         $mark = impfed_mark();
         $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
         bts_request($site, '/admin/publish.php', $owner, ['csrf_token' => $token, 'file' => 'shared-draft.md', 'return' => 'content']);

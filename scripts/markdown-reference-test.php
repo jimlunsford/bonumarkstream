@@ -726,6 +726,28 @@ $claims = [
         ref_is('(see https://example.com/a_(b))', '<p>(see <a href="https://example.com/a_(b)">https://example.com/a_(b)</a>)</p>'),
         ref_is('[see https://example.com/a]', '<p>[see <a href="https://example.com/a">https://example.com/a</a>]</p>'),
     ],
+    'An address ends before the asterisks or underscores that close bold or italics opened before it: `**see https://example.com/a**, then` shows "see https://example.com/a" in bold, with `https://example.com/a` as the link.' => [
+        ref_is('**see https://example.com/a**, then', '<p><strong>see <a href="https://example.com/a">https://example.com/a</a></strong>, then</p>'),
+        ref_is('_see https://example.com/a_', '<p><em>see <a href="https://example.com/a">https://example.com/a</a></em></p>'),
+    ],
+    'What follows those marks is text, also without a space, as in `**https://example.com/a**です`.' => [
+        ref_is('**https://example.com/a**です', '<p><strong><a href="https://example.com/a">https://example.com/a</a></strong>です</p>'),
+    ],
+    'Without such an opening an address keeps its own marks: `*see* https://example.com/*` links `https://example.com/*`.' => [
+        ref_is('*see* https://example.com/*', '<p><em>see</em> <a href="https://example.com/*">https://example.com/*</a></p>'),
+        ref_is('https://example.com/a_', '<p><a href="https://example.com/a_">https://example.com/a_</a></p>'),
+    ],
+    'One `*` or `**` between parts of an address belongs to it in bold and italics too, as in `*https://web.archive.org/web/*/example.com*`, and so do marks at its end beyond those that close, or where the next marks after it close: `**https://example.com/***` and `*see https://example.com/* now*` link `https://example.com/*`.' => [
+        ref_is('*https://web.archive.org/web/*/example.com*', '<p><em><a href="https://web.archive.org/web/*/example.com">https://web.archive.org/web/*/example.com</a></em></p>'),
+        ref_is('**https://example.com/**/a**', '<p><strong><a href="https://example.com/**/a">https://example.com/**/a</a></strong></p>'),
+        ref_is('**https://example.com/***', '<p><strong><a href="https://example.com/*">https://example.com/*</a></strong></p>'),
+        ref_is('*see https://example.com/* now*', '<p><em>see <a href="https://example.com/*">https://example.com/*</a> now</em></p>'),
+    ],
+    'A mark before a space, or one that belongs to the word before it, opens nothing around an address: in `Rated 5* at https://example.com/*` and `@anna_ at https://example.com/anna_` the addresses keep theirs.' => [
+        ref_is('Rated 5* at https://example.com/*', '<p>Rated 5* at <a href="https://example.com/*">https://example.com/*</a></p>'),
+        ref_is('@anna_ at https://example.com/anna_', '<p>@anna_ at <a href="https://example.com/anna_">https://example.com/anna_</a></p>'),
+        ref_is('2 * 3 is 6, see https://example.com/a*b', '<p>2 * 3 is 6, see <a href="https://example.com/a*b">https://example.com/a*b</a></p>'),
+    ],
     'An address right after a letter from A to Z, a digit from 0 to 9, or `_` stays text, as in `seehttps://example.com`.' => [
         ref_is('seehttps://example.com 1https://example.com _https://example.com', '<p>seehttps://example.com 1https://example.com _https://example.com</p>'),
     ],

@@ -69,6 +69,36 @@ function bms_activitypub_records_publications(): bool
     return bms_activitypub_enabled() && bms_activitypub_operational_state() === 'active';
 }
 
+/** The newest publication event ActivityPub has recorded, or 0. */
+function bms_activitypub_newest_publication_event(): int
+{
+    return (int)bms_db()->query('SELECT MAX(id) FROM ' . bms_table('activitypub_publication_events'))->fetchColumn();
+}
+
+/** How many Stream Posts have a delivery to a follower from the publication events after $after. */
+function bms_activitypub_queued_posts(int $after): int
+{
+    $statement = bms_db()->prepare('SELECT COUNT(DISTINCT e.post_id) FROM ' . bms_table('activitypub_publication_events') . ' AS e INNER JOIN ' . bms_table('activitypub_deliveries') . ' AS d ON d.event_id = e.id WHERE e.id > ?');
+    $statement->execute([$after]);
+    return (int)$statement->fetchColumn();
+}
+
+/**
+ * What an import says of the followers, for Import and Markdown Folders: how
+ * many Stream Posts it queued for them, when the owner chose to send them. A
+ * post followers have as it is, one that stays on this site, and a draft are
+ * not sent. $from is what the count is of, such as " from this import".
+ */
+function bms_activitypub_import_queue_text(bool $federate, int $queued, string $from = ''): string
+{
+    if ($queued > 0) {
+        return ' ' . $queued . ' Stream Post(s)' . $from . ' were queued for your fediverse followers.';
+    }
+    return $federate
+        ? ' No Stream Post' . $from . ' was queued for your fediverse followers.'
+        : ' Nothing' . $from . ' was sent to your fediverse followers.';
+}
+
 function bms_activitypub_runs_deliveries(): bool
 {
     return bms_activitypub_enabled()

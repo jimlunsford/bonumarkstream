@@ -234,7 +234,8 @@
   // A bare address (bms_autolink_plain_urls()): http:// or https://, up to
   // a space, a quotation mark, an angle bracket, or an inline element, and
   // not right after A to Z, 0 to 9, or an underscore, which is all that \b
-  // reads as a word here.
+  // reads as a word here. It ends before the marks that close bold or italics
+  // opened before it (mdAddressEnd()).
   const MD_BARE_ADDRESS = '\\bhttps?:\\/\\/[^ \\t\\n\\x0B\\f\\r<>"\\uE000-\\uF8FF]+';
   // An image's address otherwise, as the server reads it: up to the first
   // ")", spaces included, and as short as a title or the ")" after it
@@ -270,6 +271,8 @@
   const MD_LINK = '\\[([^\\[\\]]+)' + MD_LINK_ADDRESS;
   const MD_ANGLE_WHOLE = new RegExp('^' + MD_ANGLE + '$');
   const MD_BARE_ADDRESSES = new RegExp(MD_BARE_ADDRESS, 'gi');
+  // The punctuation that can stand between an address and the marks around it.
+  const MD_ADDRESS_END = '.,;:!?)]}\'~|-';
   const MD_IMAGES = new RegExp(MD_IMAGE, 'g');
   const MD_LINKS = new RegExp(MD_LINK, 'g');
   const MD_IMAGE_WHOLE = new RegExp('^' + MD_IMAGE + '$');
@@ -1115,6 +1118,172 @@
     });
   }
 
+  // Where the punctuation of MD_ADDRESS_END and the marks other end that
+  // stand in text from at on, up to 20 of them and not past end.
+  function mdPastEnd(text, at, end, other) {
+    let past = at;
+    while (past < end && past < at + 20 && (MD_ADDRESS_END + other).indexOf(text.charAt(past)) !== -1) { past += 1; }
+    return past;
+  }
+
+  // bms_markdown_mark_runs(): the runs of asterisks and of underscores in
+  // text that can open or close bold or italics, and whether each can open
+  // them around an address (counts) or is an address's own (within): 1 for
+  // underscores inside it, before its end, 2 for those at its end where as
+  // many stand inside it, and 3 for asterisks inside it.
+  function mdMarkRuns(text) {
+    const words = {};
+    text.replace(MD_WORD_UNDERSCORES, function (whole, before, run, offset) {
+      words[offset + before.length] = true;
+      return whole;
+    });
+    const addresses = [];
+    text.replace(MD_BARE_ADDRESSES, function (whole, offset) {
+      addresses.push([offset, offset + whole.length]);
+      return whole;
+    });
+    let address = 0;
+    let inside = {};
+    const runs = [];
+    text.replace(/\*+|_+/g, function (marks, offset) {
+      if (words[offset]) { return marks; }
+      const before = offset > 0 ? text.charAt(offset - 1) : ' ';
+      const after = text.charAt(offset + marks.length) || ' ';
+      while (address < addresses.length && addresses[address][1] <= offset) { address += 1; inside = {}; }
+      const end = address < addresses.length && addresses[address][0] < offset ? addresses[address][1] : offset + marks.length;
+      const ends = mdPastEnd(text, offset + marks.length, end, marks.charAt(0) === '*' ? '_' : '*') >= end;
+      let within = ends ? 0 : 3;
+      if (marks.charAt(0) === '_') {
+        within = ends ? (inside[marks.length] ? 2 : 0) : 1;
+        if (within === 1) { inside[marks.length] = !inside[marks.length]; }
+      }
+      const own = /^\*\*/.test(marks) ? /[A-Za-z0-9]/.test(before) && /[0-9]/.test(after) : /[A-Za-z0-9@#\/\\=]/.test(before);
+      runs.push({ at: offset, length: marks.length, mark: marks.charAt(0), counts: !own && !/[ \t\n\r\x0B\f]/.test(after), within: within });
+      return marks;
+    });
+    return runs;
+  }
+
+  // bms_markdown_read_marks(): open holds where the bold and the italics that
+  // are open so far start, or -1, in the order of the rules of emphasis() in
+  // mdRenderInline(), and after them whether each counts around an address.
+  function mdReadMarks(run, open) {
+    const bold = run.mark === '*' ? 0 : 1;
+    const italic = bold + 2;
+    let length = run.length;
+    function close(pass) {
+      for (let inside = pass + 1; inside < 4; inside += 1) {
+        if (open[inside] > open[pass]) { open[inside] = -1; }
+      }
+      open[pass] = -1;
+    }
+    if (open[bold] !== -1 && length > 1) {
+      close(bold);
+      length -= 2;
+      if (length === 1 && open[italic] !== -1) {
+        close(italic);
+        length = 0;
+      } else if (length > 0) {
+        open[italic] = -1;
+      }
+    } else if (open[bold] !== -1) {
+      open[bold] = open[italic] = -1;
+    } else if (open[italic] !== -1 && (length === 1 || length === 3)) {
+      close(italic);
+      length -= 1;
+    } else if (length > 3) {
+      open[italic] = -1;
+    }
+    if (length === 1 || length === 3) { open[italic] = run.at; open[italic + 4] = run.counts; }
+    if (length > 1) { open[bold] = run.at + length - 2; open[bold + 4] = run.counts; }
+  }
+
+  // bms_markdown_closes_later(): whether the bold or italics open at an
+  // address are closed by the next marks of their kind after it, from run on.
+  // atEnd passes over underscores that end an address with their pair in it,
+  // and over asterisks inside one before others.
+  function mdClosesLater(text, runs, run, mark, bold, atEnd) {
+    function own(one) { return one.within === 1 || (atEnd && one.within === 2); }
+    for (; run < runs.length; run += 1) {
+      const next = runs[run];
+      if (next.mark !== mark || own(next) || (atEnd && next.within === 3) || (!bold && next.length !== 1) || /[/=]/.test(text.charAt(next.at - 1))) { continue; }
+      if ((bold && next.length < 2) || /[ \t\n\r\x0B\f]/.test(text.charAt(next.at - 1))) { return false; }
+      // An inline element (MD_TOKEN) stands for ASCII on the page.
+      if (!/[\u0080-\uDFFF\uF900-\uFFFF]/.test(text.charAt(next.at + next.length))) {
+        return /^(?:$|[ \t\n\r\x0B\f.,;:!?)\]}'"~|*_<>\uE000-\uF8FF-])/.test(text.charAt(next.at + next.length));
+      }
+      if (/[A-Za-z0-9]/.test(text.charAt(next.at - 1)) && /[\u2000-\u203F\u3000-\u303F]/.test(text.charAt(next.at + next.length))) { return true; }
+      let left = 0;
+      for (const last = run + 20; run < last && run < runs.length; run += 1) {
+        left += runs[run].mark === mark && !own(runs[run]) && (bold ? runs[run].length > 1 : runs[run].length === 1) ? 1 : 0;
+      }
+      return left % 2 === 1;
+    }
+    return false;
+  }
+
+  // bms_markdown_address_end(): where the bare address in text from at ends,
+  // before the marks that close bold or italics open there, or at end, where
+  // its characters end. run is the first run of marks from the address on;
+  // later has the first one after end, as run, and what was worked out of
+  // those after it.
+  function mdAddressEnd(text, at, end, runs, run, open, later) {
+    let inside = end;
+    function closesLater(mark, pass, atEnd) {
+      const key = pass + (atEnd ? 'end' : 'inside');
+      if (later[key] === undefined) { later[key] = mdClosesLater(text, runs, later.run, mark, pass < 2, atEnd); }
+      return later[key];
+    }
+    if (Math.max.apply(null, open.slice(0, 4)) === -1) { return end; }
+    const start = text.indexOf('/', at) + 2;
+    for (; run < runs.length && runs[run].at < end; run += 1) {
+      const from = runs[run].at;
+      const mark = runs[run].mark;
+      const length = runs[run].length;
+      const bold = mark === '*' ? 0 : 1;
+      const italic = bold + 2;
+      const pass = open[bold] !== -1 ? bold : italic;
+      const closing = open[pass] === -1 ? 0 : (pass === italic ? 1 : (open[italic] !== -1 && length > 2 ? 3 : 2));
+      if (closing === 0 || !open[pass + 4] || length < closing || from <= start) { continue; }
+      // Marks of the other kind that are read first, opened after these and
+      // closed right after them, leave these inside.
+      const next = runs[run + 1];
+      if (next && next.at < end && next.mark !== mark) {
+        const first = next.mark === '*' ? (next.length > 1 && open[0] !== -1 ? 0 : 2) : 1;
+        if (first < pass && open[first] > open[pass] && (first === 2 || next.length > 1)) { continue; }
+      }
+      // Past punctuation and the other kind of mark.
+      const after = from + length;
+      const past = mdPastEnd(text, after, end, mark === '*' ? '_' : '*');
+      if (past === end) {
+        if (closesLater(mark, pass, true)) { continue; }
+        // Marks more than close belong to the address.
+        return after - closing;
+      }
+      if (pass === italic && length > 1) { continue; }
+      let again = past;
+      while (text.charAt(again) === mark) { again += 1; }
+      const opens = again > past && /[A-Za-z0-9]/.test(text.charAt(again));
+      if (/^https?:\/\//i.test(text.substr(again, 8)) ||
+        (mark === '*' && (opens || /^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u0080-\uD7FF\uF900-\uFFFF]){1,4}\*[*A-Za-z0-9\u0080-\uD7FF\uD800-\uDFFF\uF900-\uFFFF]/.test(text.substr(past, 10))))) { return from; }
+      const word = /[A-Za-z0-9\u0080-\uFFFF]/.test(text.charAt(from - 1));
+      const script = opens || text.charCodeAt(past) > 127;
+      const letter = /[A-Za-z0-9]/.test(text.charAt(after));
+      if (later.asterisk === undefined) { later.asterisk = text.indexOf('*', end) !== -1; }
+      if (!(script || (pass === bold && (word || letter)) || (word && letter && !later.asterisk)) ||
+        closesLater(mark, pass, false)) { continue; }
+      // Where two marks stand in the address again, as in x**and**b**, the
+      // first of an odd number closes, and in 2**32** the last.
+      let pairs = 0;
+      for (let i = run; pass === bold && i < run + 20 && i < runs.length && runs[i].at < end; i += 1) {
+        pairs += runs[i].mark === mark && runs[i].length > 1 ? 1 : 0;
+      }
+      if (word && (pass === bold ? script || pairs % 2 === 1 : script && mark === '*')) { return from; }
+      inside = Math.min(inside, from);
+    }
+    return inside;
+  }
+
   // bms_inline_markdown(), with each element it makes carrying the Markdown
   // it came from in data-md. Code spans, raw images, images, links, bare
   // links, and line breaks become placeholder characters from the private
@@ -1160,6 +1329,22 @@
       if (clean === '#') { return whole; }
       const alt = mdAttributeValue(attributes, 'alt');
       return token(source(whole), image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), source(whole)));
+    }
+    // bms_autolink_address()
+    function bareAddress(whole) {
+      let url = whole;
+      let trailing = '';
+      while (url !== '' && /[.,;:!?)\]]$/.test(url)) {
+        const last = url.slice(-1);
+        if ((last === ')' && url.split('(').length >= url.split(')').length) || (last === ']' && url.split('[').length >= url.split(']').length)) {
+          break;
+        }
+        trailing = last + trailing;
+        url = url.slice(0, -1);
+      }
+      const clean = mdCleanUrl(url);
+      if (clean === '#') { return null; }
+      return token(url, element('a', url, escapeHtml(url), mdAttr('href', clean))) + trailing;
     }
     // bms_markdown_emphasis(): underscores inside a word are text, held as
     // one element while the marks are read.
@@ -1229,20 +1414,37 @@
       value = value.replace(MD_RAW_IMAGES_LEFT, function (whole, place, attributes) {
         return place === undefined ? whole : place + rawImage(whole.slice(place.length), attributes);
       });
-      value = value.replace(MD_BARE_ADDRESSES, function (whole) {
-        let url = whole;
-        let trailing = '';
-        while (url !== '' && /[.,;:!?)\]]$/.test(url)) {
-          const last = url.slice(-1);
-          if ((last === ')' && url.split('(').length >= url.split(')').length) || (last === ']' && url.split('[').length >= url.split(']').length)) {
-            break;
+      const runs = mdMarkRuns(value);
+      const open = [-1, -1, -1, -1];
+      let run = 0;
+      let after = 0;
+      value = value.replace(MD_BARE_ADDRESSES, function (whole, offset, text) {
+        const end = offset + whole.length;
+        while (after < runs.length && runs[after].at < end) { after += 1; }
+        const later = { run: after };
+        const next = /\bhttps?:\/\//gi;
+        let output = '';
+        let at = offset;
+        while (true) {
+          for (; run < runs.length && runs[run].at < at; run += 1) { mdReadMarks(runs[run], open); }
+          const stop = mdAddressEnd(text, at, end, runs, run, open, later);
+          const link = bareAddress(text.slice(at, stop));
+          output += link === null ? text.slice(at, stop) : link;
+          // The marks in a link are its own; those left as text count.
+          for (; link !== null && run < runs.length && runs[run].at < stop; run += 1) {
+            const left = runs[run].at + runs[run].length - stop;
+            if (left > 0) {
+              runs[run] = { at: stop, length: left, mark: runs[run].mark, counts: false, within: 0 };
+              break;
+            }
           }
-          trailing = last + trailing;
-          url = url.slice(0, -1);
+          if (stop === end) { return output; }
+          next.lastIndex = stop;
+          const found = next.exec(text);
+          if (!found || found.index + found[0].length >= end) { return output + text.slice(stop, end); }
+          at = found.index;
+          output += text.slice(stop, at);
         }
-        const clean = mdCleanUrl(url);
-        if (clean === '#') { return whole; }
-        return token(url, element('a', url, escapeHtml(url), mdAttr('href', clean))) + trailing;
       });
       // A line break: the spaces that end a paragraph line before a new
       // line (mdParagraphText()).
@@ -3034,6 +3236,53 @@
     seePaneNodes(visual);
   }
 
+  // What is typed first after Ctrl+B and Ctrl+I at the caret, where plain text
+  // turns bold and italic, or text that is both turns out of the outer of the
+  // two: Chrome would write one of them as a style, which the page's
+  // Content-Security-Policy keeps from the text, so the pane showed one mark
+  // and went on with it. Written as elements, both show, and typing goes on in
+  // them. In a quote, HTML would go beside the paragraph, so there Chrome
+  // writes it. Every other switch it writes with elements itself. A style it
+  // leaves is not read: it can say bold of text that was just switched off.
+  function typeMarked(visual, event) {
+    if (event.inputType !== 'insertText' || event.isComposing || !event.data || !selectionInside(visual)) { return; }
+    const range = rangeInside(visual);
+    const at = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
+    if (!range.collapsed || at.closest('blockquote, h1, h2, h3, h4, h5, h6, th, pre, code, a')) { return; }
+    // Right before code, the HTML would go into it.
+    let before = range.startContainer;
+    if (before.nodeType !== Node.TEXT_NODE) { before = before.childNodes[range.startOffset - 1] || before; }
+    if (before.nodeType !== Node.TEXT_NODE || before !== range.startContainer || range.startOffset === before.length) {
+      while (!before.nextSibling && before !== visual && !mdIsBlockNode(before.parentElement)) { before = before.parentElement; }
+      const next = before.nextSibling;
+      if (next && next.nodeType === Node.ELEMENT_NODE && (next.tagName === 'CODE' || next.querySelector('code'))) { return; }
+    }
+    const style = getComputedStyle(at);
+    const bold = document.queryCommandState('bold');
+    const italic = document.queryCommandState('italic');
+    const inBold = Number(style.fontWeight) >= 600;
+    const inItalic = style.fontStyle !== 'normal';
+    const innermost = at.closest('strong, b, em, i');
+    const inner = innermost && /^(em|i)$/i.test(innermost.tagName) ? bold && !italic : italic && !bold;
+    if (bold && italic) {
+      if (inBold || inItalic) { return; }
+    } else {
+      if (!inBold || !inItalic || inner) { return; }
+      // Only at the end of the text that has them, which it then follows.
+      let marked = innermost;
+      while (marked.parentElement.closest('strong, b, em, i')) { marked = marked.parentElement.closest('strong, b, em, i'); }
+      const rest = document.createRange();
+      rest.setStart(range.startContainer, range.startOffset);
+      rest.setEnd(marked, marked.childNodes.length);
+      if (rest.toString() !== '') { return; }
+    }
+    let html = escapeHtml(event.data).replace(/^ | $/g, '&nbsp;');
+    if (italic) { html = '<i>' + html + '</i>'; }
+    if (bold) { html = '<b>' + html + '</b>'; }
+    event.preventDefault();
+    document.execCommand('insertHTML', false, bold || italic ? html : '<span>' + html + '</span>');
+  }
+
   // HTML in place of what range holds, with the caret after it. What takes
   // the place of the text of several table cells goes in the first of them.
   function insertHtmlAt(range, html) {
@@ -3914,7 +4163,10 @@
     visual.addEventListener('keydown', function (event) {
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && String(event.key).toLowerCase() === 'z' && undoReplacedPane(visual)) { event.preventDefault(); }
     });
-    visual.addEventListener('beforeinput', function (event) { tidyPaneHistory(visual, event); });
+    visual.addEventListener('beforeinput', function (event) {
+      tidyPaneHistory(visual, event);
+      typeMarked(visual, event);
+    });
     visual.addEventListener('input', function (event) {
       tidyPaneHistory(visual, event);
       markVisualEdited(root);

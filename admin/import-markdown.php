@@ -4,20 +4,6 @@ require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('view_system');
 
-/** The newest publication event ActivityPub has recorded, or 0. */
-function bms_import_markdown_newest_event(): int
-{
-    return (int)bms_db()->query('SELECT MAX(id) FROM ' . bms_table('activitypub_publication_events'))->fetchColumn();
-}
-
-/** How many Stream Posts have a delivery to a follower from the events after $after. */
-function bms_import_markdown_queued_posts(int $after): int
-{
-    $statement = bms_db()->prepare('SELECT COUNT(DISTINCT e.post_id) FROM ' . bms_table('activitypub_publication_events') . ' AS e INNER JOIN ' . bms_table('activitypub_deliveries') . ' AS d ON d.event_id = e.id WHERE e.id > ?');
-    $statement->execute([$after]);
-    return (int)$statement->fetchColumn();
-}
-
 $imported = null;
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -29,18 +15,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $federationLive = bms_activitypub_records_publications();
         $federate = $federationLive && !empty($_POST['federate']);
         $report = [];
-        $newestEvent = $federate ? bms_import_markdown_newest_event() : 0;
+        $newestEvent = $federate ? bms_activitypub_newest_publication_event() : 0;
         $imported = bms_import_markdown_content_to_database($force, $federate, $report);
         $message = 'Markdown import complete. Imported or refreshed ' . (int)$imported . ' content record(s).';
-        if ($federate) {
-            // A post followers have as it is, one that stays on this site, and
-            // a draft are not sent.
-            $queued = bms_import_markdown_queued_posts($newestEvent);
-            $message .= $queued > 0
-                ? ' ' . $queued . ' Stream Post(s) were queued for your fediverse followers.'
-                : ' No Stream Post was queued for your fediverse followers.';
-        } elseif ($federationLive) {
-            $message .= ' Nothing was sent to your fediverse followers.';
+        if ($federationLive) {
+            $message .= bms_activitypub_import_queue_text($federate, $federate ? bms_activitypub_queued_posts($newestEvent) : 0);
         }
         if ($report['same'] > 0) {
             $message .= ' ' . $report['same'] . ' file(s) were passed over, because their posts hold the same.';

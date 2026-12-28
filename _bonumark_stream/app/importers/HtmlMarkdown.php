@@ -92,6 +92,9 @@ final class BMS_HtmlMarkdown
     /** The square brackets of the text, held the same way until what stands between them is known (brackets()). */
     private const HELD_BRACKETS = ["\u{FDD8}" => '[', "\u{FDD9}" => ']'];
 
+    /** What stands before a link until what stands before that is known (brackets()). */
+    private const HELD_LINK = "\u{FDDA}";
+
     /** Marks nest no deeper than this in a body written as text (linksAndImages()). */
     private const MAX_MARK_DEPTH = 8;
 
@@ -284,7 +287,7 @@ final class BMS_HtmlMarkdown
             $text = strtr(self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')), ["\u{FDD8}" => '(', "\u{FDD9}" => ']']);
             $plain = strtr($text, array_fill_keys(array_keys($images), ''));
             $markdown = self::markdownLink(self::settled(strtr($text, $images)), $plain, self::attributeIn($match[1], 'href'), self::attributeIn($match[1], 'title'));
-            return $markdown === null ? (string)$match[0] : self::asHtmlText($markdown);
+            return $markdown === null ? (string)$match[0] : self::HELD_LINK . self::asHtmlText($markdown);
         }, $html) ?? $html;
         return strtr($html, array_map(self::asHtmlText(...), $images));
     }
@@ -367,7 +370,7 @@ final class BMS_HtmlMarkdown
             // The spaces and line breaks at either end go outside every mark
             // there, those in the elements it begins or ends with too.
             $outside = ['', ''];
-            foreach (self::spacesAtEnds($html, $inner, $close, $break) as $side => $spaces) {
+            foreach (self::spacesAtEnds($html, $inner, $close, $break, $kind !== 'code') as $side => $spaces) {
                 foreach ($spaces as [$at, $length]) {
                     if (!isset($moved[$at])) {
                         $moved[$at] = true;
@@ -396,18 +399,18 @@ final class BMS_HtmlMarkdown
     }
 
     /**
-     * The spaces, new lines and line breaks ($break) at the start and at the
+     * The spaces, with $hard hard ones too, new lines and line breaks ($break) at the start and at the
      * end of the HTML from $from to $to, those behind the tags it begins with, an empty element's
-     * too, and before the end tags it ends with, each as where it stands and its length.
+     * too, and before the tags it ends with, each as where it stands and its length.
      *
      * @return array{0:list<array{0:int,1:int}>,1:list<array{0:int,1:int}>}
      */
-    private static function spacesAtEnds(string $html, int $from, int $to, string $break): array
+    private static function spacesAtEnds(string $html, int $from, int $to, string $break, bool $hard): array
     {
         $first = [];
         $at = $from;
         while ($at < $to) {
-            $length = min(strspn($html, " \t\n\r\0\x0B", $at), $to - $at);
+            $length = min($hard ? self::spaceAt($html, $at, true) : strspn($html, " \t\n\r\0\x0B", $at), $to - $at);
             if ($length === 0 && $break !== '' && substr_compare($html, $break, $at, strlen($break)) === 0) {
                 $length = strlen($break);
             }
@@ -425,13 +428,13 @@ final class BMS_HtmlMarkdown
         for ($fromEnd = 0; $to - $fromEnd > $at;) {
             $end = $to - $fromEnd;
             $tail = substr($html, max($at, $end - 1024), min(1024, $end - $at));
-            $length = strlen($tail) - strlen(rtrim($tail));
+            $length = $hard ? self::spaceBefore($tail, true) : strlen($tail) - strlen(rtrim($tail));
             if ($length === 0 && $break !== '' && str_ends_with($tail, $break)) {
                 $length = strlen($break);
             }
             if ($length > 0) {
                 $last[] = [$end - $length, $length];
-            } elseif ($html[$end - 1] === '>' && preg_match('#</(?!a\s*>)[a-z][a-z0-9]*\s*>\z#i', substr($html, max($at, $end - 32), min(32, $end - $at)), $tag) === 1) {
+            } elseif ($html[$end - 1] === '>' && preg_match('#</?(?!(?:a|img|br)[\s/>])[a-z](?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>\z#i', $tail, $tag) === 1) {
                 $length = strlen($tag[0]);
             } else {
                 break;
@@ -441,10 +444,24 @@ final class BMS_HtmlMarkdown
         return [$first, array_reverse($last)];
     }
 
+    /** How long the run of spaces and new lines, or the hard space, at $at in $text is: 0 for none. A hard space can be written as a reference in $html. */
+    private static function spaceAt(string $text, int $at, bool $html = false): int
+    {
+        $length = strspn($text, " \t\n\r\0\x0B", $at);
+        return $length === 0 && preg_match($html ? '/\G(?:\xC2\xA0|&nbsp;|&#0*+160;|&#x0*+a0;)/i' : '/\G\xC2\xA0/', $text, $space, 0, $at) === 1 ? strlen($space[0]) : $length;
+    }
+
+    /** The same at the end of $text. */
+    private static function spaceBefore(string $text, bool $html = false): int
+    {
+        $length = strlen($text) - strlen(rtrim($text));
+        return $length === 0 && preg_match($html ? '/(?:\xC2\xA0|&nbsp;|&#0{0,8}160;|&#x0{0,8}a0;)\z/i' : '/\xC2\xA0\z/', substr($text, -16), $space) === 1 ? strlen($space[0]) : $length;
+    }
+
     /** $html without the characters that stand for marks (HELD). */
     private static function withoutHeld(string $html): string
     {
-        return str_contains($html, "\xEF\xB7") ? str_replace(array_keys(self::HELD_MARKS + self::HELD_BRACKETS), '', $html) : $html;
+        return str_contains($html, "\xEF\xB7") ? str_replace([...array_keys(self::HELD_MARKS + self::HELD_BRACKETS), self::HELD_LINK], '', $html) : $html;
     }
 
     /**
@@ -459,6 +476,9 @@ final class BMS_HtmlMarkdown
         if (!str_contains($text, "\xEF\xB7")) {
             return $text;
         }
+        // Italics that end right where others with the same mark begin are one:
+        // the two marks side by side would read as bold, or as text.
+        $text = strtr($text, ["\u{FDD5}\u{FDD4}" => '', "\u{FDD7}\u{FDD6}" => '']);
         $text = self::brackets($text);
         $written = strtr($text, self::HELD_MARKS);
         if (!str_contains($written, '_') || preg_match_all(bms_markdown_word_underscores(), $written, $words, PREG_OFFSET_CAPTURE) < 1) {
@@ -500,11 +520,16 @@ final class BMS_HtmlMarkdown
      * $text with the square brackets held in it written, as the source has
      * them. "![" with a link or an image before the next "]" of the text, as in
      * "![see [a link](address)]", would read as a picture at that address, so
-     * there a space goes after the "!". What stands between two backticks is
-     * code, and stays.
+     * there a space goes after the "!", and so it does before a link right
+     * after one, as in "Look![here](address)". What stands between two
+     * backticks is code, and stays.
      */
     private static function brackets(string $text): string
     {
+        if (str_contains($text, self::HELD_LINK)) {
+            $text = preg_replace_callback('/`[^`]*+`|!' . self::HELD_LINK . '/u', static fn(array $match): string => $match[0][0] === '`' ? $match[0] : '! ', $text) ?? $text;
+            $text = str_replace(self::HELD_LINK, '', $text);
+        }
         if (!str_contains($text, "!\u{FDD8}")) {
             return strtr($text, self::HELD_BRACKETS);
         }
@@ -577,11 +602,17 @@ final class BMS_HtmlMarkdown
         return $written;
     }
 
-    /** $text between two of $mark, the spaces and line breaks at either end outside them. */
+    /** $text between two of $mark, the spaces, hard ones too, and line breaks at either end outside them. */
     private static function marks(string $text, string $mark, ?string $closing = null): string
     {
-        $start = strlen($text) - strlen(ltrim($text));
-        $end = strlen(rtrim($text));
+        $start = 0;
+        while (($length = self::spaceAt($text, $start)) > 0) {
+            $start += $length;
+        }
+        $end = strlen($text);
+        while ($end > $start && ($length = self::spaceBefore(substr($text, max($start, $end - 1024), min(1024, $end - $start)))) > 0) {
+            $end -= $length;
+        }
         return substr($text, 0, $start) . $mark . substr($text, $start, $end - $start) . ($closing ?? $mark) . substr($text, $end);
     }
 
@@ -601,7 +632,7 @@ final class BMS_HtmlMarkdown
         if ($kind === 'code') {
             return str_contains($text, '`') ? '' : '`';
         }
-        $text = strtr($text, self::HELD_MARKS + self::HELD_BRACKETS);
+        $text = strtr($text, self::HELD_MARKS + self::HELD_BRACKETS + [self::HELD_LINK => '']);
         // An address holds no mark the page reads, and those in a link's text
         // are read apart from the text around the link.
         $words = preg_replace('/\]\([^)\n]*\)/', ']', $text) ?? $text;
@@ -615,7 +646,7 @@ final class BMS_HtmlMarkdown
         // Bold is read first, so italics around it can be "*", but italics
         // inside bold cannot, but for those settled() writes so.
         $alone = preg_replace('/\*\*[^*]+\*\*/', '', $outside) ?? $outside;
-        if (($inBold || $follows === '*') && !str_contains($words, '_') && !str_contains($outside, '*')) {
+        if (($inBold || $follows === '*') && !str_contains($words, '_') && !str_contains($inBold ? $outside : $alone, '*')) {
             return '_';
         }
         return $inBold || str_contains($alone, '*') ? '' : '*';
@@ -1310,11 +1341,12 @@ final class BMS_HtmlMarkdown
     /**
      * The text of $children: decoded, with each run of spaces and new lines
      * one space, $break for each line break, and a space around each block.
-     * In preformatted text, a new line is a line break.
+     * In preformatted text, a new line is a line break. $before is the end of
+     * the text right before it, where no mark stands between the two.
      *
      * @param list<int|string> $children
      */
-    private function text(array $children, string $break, bool $preformatted = false): string
+    private function text(array $children, string $break, bool $preformatted = false, string $before = ''): string
     {
         $text = '';
         $broke = false;
@@ -1360,10 +1392,11 @@ final class BMS_HtmlMarkdown
                     $text .= $player === '' ? '' : ' ' . $player . ' ';
                 }
             } elseif (isset(self::MARKS[$name]) && !$preformatted && !$this->textOnly && $this->closed($child)) {
-                $text .= $this->marked($child, self::MARKS[$name], $break, $text);
+                $text .= $this->marked($child, self::MARKS[$name], $break, $before . substr($text, -3));
             } elseif (!isset(self::HIDDEN[$name])) {
-                $inner = $this->text($this->nodes[$child][self::CHILDREN], $break, $preformatted || $name === 'pre');
-                $text .= isset(self::BLOCK[$name]) ? ' ' . $inner . ' ' : $inner;
+                $block = isset(self::BLOCK[$name]);
+                $inner = $this->text($this->nodes[$child][self::CHILDREN], $break, $preformatted || $name === 'pre', $block ? '' : substr($before . substr($text, -3), -3));
+                $text .= $block ? ' ' . $inner . ' ' : $inner;
             }
         }
         return $text;
@@ -1393,7 +1426,7 @@ final class BMS_HtmlMarkdown
         // Only the ends are looked at: a pattern over all the text so far, or
         // over a long element, takes long or gives up.
         $last = substr(strtr(substr($before, -3), self::HELD_MARKS), -1);
-        $follows = in_array($last, ['*', '_'], true) && $inner !== '' && !str_contains(" \t\n", $inner[0]) ? $last : '';
+        $follows = in_array($last, ['*', '_'], true) && $inner !== '' && self::spaceAt($inner, 0) === 0 ? $last : '';
         $mark = self::mark($kind, str_replace($break, "\n", $inner), $this->inBold > 0, $follows);
         if ($mark === '') {
             return $inner;
@@ -1424,7 +1457,8 @@ final class BMS_HtmlMarkdown
         $plain = self::oneLine($this->text($children, ' '));
         $this->textOnly = false;
         $this->inLink = false;
-        return self::markdownLink($text, $plain, $href, $title) ?? $this->text($children, $break);
+        $link = self::markdownLink($text, $plain, $href, $title);
+        return $link === null ? $this->text($children, $break) : self::HELD_LINK . $link;
     }
 
     /** An image as Markdown (markdownImage()). */
@@ -1450,7 +1484,7 @@ final class BMS_HtmlMarkdown
     private function line(array $children, bool $bold = false): string
     {
         $line = trim(preg_replace('/[ \t\n\r\f]+/', ' ', $this->text($children, ' ')) ?? '');
-        return self::blank($line) ? '' : self::settled($bold ? implode($line, self::HELD['**']) : $line);
+        return self::blank($line) ? '' : self::settled($bold ? self::marks($line, ...self::HELD['**']) : $line);
     }
 
     private static function blank(string $text): bool
@@ -1538,6 +1572,11 @@ final class BMS_HtmlMarkdown
             $number = $before !== null && $items[$before][2] ? self::nextNumber($items[$before][3]) : $start;
         }
         $marker = $ordered ? $number . '. ' : '- ';
+        // A hard space at the start of the text would count as the marker's
+        // own on the page, and the lists under the item would not nest.
+        while (str_starts_with($text, "\u{00A0}")) {
+            $text = ltrim(substr($text, 2));
+        }
         $lines[] = str_repeat(' ', $indent) . $marker . $text;
         $items[] = [$indent, $indent + strlen($marker), $ordered, $number, null];
         $id = count($items) - 1;

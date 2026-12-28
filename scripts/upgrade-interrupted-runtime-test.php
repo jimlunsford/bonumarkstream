@@ -563,10 +563,12 @@ bts_section('A strict umask, and what is in an upgrade\'s way', static function 
     if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
         bts_skip('A folder this account can\'t read is passed over and named', 'root may read any folder.');
     } else {
-        $closed = ['_bonumark_stream/tmp/upgrades/20261201-101010-1a2b3c4d', 'docs/closed'];
+        // The last can be listed and not entered (Work 89).
+        $closed = ['_bonumark_stream/tmp/upgrades/20261201-101010-1a2b3c4d', 'docs/closed', 'docs/listed'];
         foreach ($closed as $folder) {
             mkdir($root . '/' . $folder, 0700, true);
-            chmod($root . '/' . $folder, 0);
+            file_put_contents($root . '/' . $folder . '/x.txt', 'x');
+            chmod($root . '/' . $folder, $folder === 'docs/listed' ? 0600 : 0);
         }
         $check = bts_capture([PHP_BINARY, $root . '/scripts/deployment-check.php'], null, 300, null, $root);
         bts_check($check['status'] === 0 && $check['stderr'] === '' && str_contains($check['stdout'], "NOTE: Folders this account can't read were passed over, so files in them are not checked: " . implode(', ', $closed) . '.') && str_contains($check['stdout'], '_bonumark_stream/app/mine.php') && str_contains($check['stdout'], 'Deployment check passed.'), 'A folder this account can\'t read is passed over and named, and the check goes on and passes');
@@ -577,6 +579,7 @@ bts_section('A strict umask, and what is in an upgrade\'s way', static function 
         file_put_contents($root . '/admin/help.php', $help);
         foreach ($closed as $folder) {
             chmod($root . '/' . $folder, 0700);
+            unlink($root . '/' . $folder . '/x.txt');
             rmdir($root . '/' . $folder);
         }
     }

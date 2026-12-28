@@ -12,6 +12,8 @@ The follower collection lists the accepted followers. The Following collection g
 
 Making the owner's Profile private takes the actor and WebFinger away: they answer 404, so nobody on another server can find or follow the owner. Posts still go to the followers there are. While ActivityPub is on, Edit Profile says so beside **Profile visibility**. While the Profile can't be read, the actor answers HTTP 503, never an empty profile.
 
+Turning ActivityPub on needs a public Profile. Once it is on, a pause can begin and end, and the other settings can be saved, while the Profile is private. After Resume, followers hear of the posts that changed in the pause, and of nothing in the Profile. The site's signing key is in the actor document, so while the Profile is private no other server can fetch it. A server that keeps the key from before accepts what is sent. One that asks for it at that moment gets a 404 and can refuse, so a post you took down can stay up there. Once its tries are used up, such a delivery is listed as failed in Admin → Settings → ActivityPub: make the Profile public, press **Retry All Failed**, and make it private again once the list shows it as sent.
+
 The outbox and generation-aware object routes are read-only views of already published Bonumark state. They do not create a second post store and do not scan old posts into new delivery work. Human-facing Bonumark Profile and Stream Post URLs remain the normal presentation addresses.
 
 ## Owner experience

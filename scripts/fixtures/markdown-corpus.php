@@ -234,6 +234,13 @@ function corpus_cases(): array
             ['p', 'End of addresses after letters.', ' Edited.', 'End of addresses after letters.', 'End of addresses after letters. Edited.'],
             ['p', ', but ', 'still ', ', but see', ', but still see'],
         ]],
+        // Work 89: an address ends before the marks that close bold or italics
+        // opened before it, and keeps its own marks without such an opening.
+        ['address-in-marks', "**see https://example.com/a** and **see https://example.com/b**, then **see https://example.com/c.** and ***https://example.com/d*** or _see https://example.com/e_ or __see https://example.com/f__.\n\n**\u{6771}\u{4EAC}https://example.com/g**\u{3067}\u{3059}, **https://example.com/h**,**https://example.com/i** and **one https://example.com/j and [two_](/k_l) `**` https://example.com/m**\n\nhttps://web.archive.org/web/*/example.com, https://example.com/*, *see* https://web.archive.org/web/*/example.com, https://example.com/n_ and https://example.com/__o__ keep theirs, *and https://web.archive.org/web/*/example.com does too*, as **https://example.com/***.\n\n- **see https://example.com/p**\n- *https://example.com/q*\n\n> _see https://example.com/r_\n\n## A **https://example.com/s**\n\n| **https://example.com/t** | b |\n| --- | --- |\n| `**https://example.com/u**` | *see https://example.com/v* |\n\nEnd of addresses in marks.", [
+            ['p', 'End of addresses in marks.', ' Edited.', 'End of addresses in marks.', 'End of addresses in marks. Edited.'],
+            ['p', ' or ', 'else ', ' or _see', ' or else _see'],
+            ['p', ', then ', 'on ', ', then **see', ', then on **see'],
+        ]],
         // Work 88B: a square bracket before a link is text, on the page as in
         // the panes. One with brackets in its label stays text.
         ['link-in-brackets', "A [[note](https://example.com/note)] and [sic][[source](https://example.com/source)], [[one](/one) and [two](/two)], [see [three](/three) for more], [[![Map](/media/map.png)](/four)], [ alone [five](/five), `[`[six](/six) and [a [b] c](/seven).\n\n- [ ] [task](/task)\n- [x][done](/done)\n\n| [[cell](/cell)] | b |\n| --- | --- |\n| c | [d [e](/e)] |\n\nEnd of brackets.", [

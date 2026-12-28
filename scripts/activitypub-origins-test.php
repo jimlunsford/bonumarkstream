@@ -93,6 +93,26 @@ bts_section('A remote object is accepted only from the address that is its id', 
     $row = bms_activitypub_fetch_remote_object($direct, true, $fetcher, $resolver);
     bts_check(($row['object_uri'] ?? '') === $direct, 'A note served at its own address is fetched and cached');
 
+    // Work 89: an id that is no text is refused as another's is, without a PHP warning.
+    $odd = 'https://notes.example/users/nora/notes/9';
+    $said = [];
+    set_error_handler(static function (int $level, string $message) use (&$said): bool {
+        $said[] = $message;
+        return true;
+    });
+    $answers = [];
+    foreach ([[$odd], ['id' => $odd], null, 9] as $id) {
+        $serve($odd, ['id' => $id] + $note($odd));
+        try {
+            bms_activitypub_fetch_remote_object($odd, true, $fetcher, $resolver);
+            $answers[] = 0;
+        } catch (BmsActivityPubSecurityException $e) {
+            $answers[] = $e->httpStatus();
+        }
+    }
+    restore_error_handler();
+    bts_check(array_unique($answers) === [400] && $said === [], 'A note whose id is a list, an object, nothing or a number is refused with HTTP 400, and no PHP warning (' . bts_show([$answers, $said]) . ')');
+
     $redirected = 'https://notes.example/users/nora/notes/2';
     $serve($redirected, $note($redirected), 'https://elsewhere.example/notes/2');
     try {

@@ -61,6 +61,12 @@
  * letter outside A to Z, which are links (the corpus case
  * address-after-letters).
  *
+ * Work 89: bold and italics that end in a bare address. The address ends
+ * before the marks that close what was opened before it, and an address
+ * without such an opening keeps its own: the corpus case address-in-marks,
+ * each kind of mark around an address in every place, and 12,000 generated
+ * texts in six scripts that the page and mdRenderMarkdown() must read alike.
+ *
  * Work 65A: what readers see in a post.
  *
  * - Item 1, line breaks: a paragraph line that ends in two or more spaces
@@ -400,6 +406,22 @@ $work88b = [
     ],
 ];
 
+// Work 89: the corpus case this Work adds, which had tags inside its
+// addresses at 7afeee0, as it renders between the Alpha and Omega paragraphs.
+$linked = static fn(string $address): string => '<a href="' . $address . '">' . $address . '</a>';
+$to = static fn(string $path): string => $linked('https://example.com/' . $path);
+$archive = $linked('https://web.archive.org/web/*/example.com');
+$work89 = [
+    'address-in-marks' => '<p><strong>see ' . $to('a') . '</strong> and <strong>see ' . $to('b') . '</strong>, then <strong>see ' . $to('c') . '.</strong> and <em><strong>' . $to('d') . '</strong></em> or <em>see ' . $to('e') . '</em> or <strong>see ' . $to('f') . "</strong>.</p>\n"
+        . "<p><strong>\u{6771}\u{4EAC}" . $to('g') . "</strong>\u{3067}\u{3059}, <strong>" . $to('h') . '</strong>,<strong>' . $to('i') . '</strong> and <strong>one ' . $to('j') . ' and <a href="/k_l">two_</a> <code>**</code> ' . $to('m') . "</strong></p>\n"
+        . '<p>' . $archive . ', ' . $to('*') . ', <em>see</em> ' . $archive . ', ' . $to('n_') . ' and ' . $to('__o__') . ' keep theirs, <em>and ' . $archive . ' does too</em>, as <strong>' . $to('*') . "</strong>.</p>\n"
+        . '<ul><li><strong>see ' . $to('p') . '</strong></li><li><em>' . $to('q') . "</em></li></ul>\n"
+        . '<blockquote><p><em>see ' . $to('r') . "</em></p></blockquote>\n"
+        . '<h2 id="a-https-example-com-s">A <strong>' . $to('s') . "</strong></h2>\n"
+        . '<div class="markdown-table-wrap"><table><thead><tr><th><strong>' . $to('t') . '</strong></th><th>b</th></tr></thead><tbody><tr><td><code>**https://example.com/u**</code></td><td><em>see ' . $to('v') . "</em></td></tr></tbody></table></div>\n"
+        . '<p>End of addresses in marks.</p>',
+];
+
 $snapshot = json_decode((string)file_get_contents(__DIR__ . '/fixtures/markdown-corpus-html.json'), true);
 $before = is_array($snapshot['cases'] ?? null) ? $snapshot['cases'] : [];
 $runs = corpus_runs();
@@ -417,6 +439,12 @@ foreach ($runs as $run) {
         $expected = '<p>' . CORPUS_ALPHA . '</p>' . "\n" . $lists[$id] . "\n" . '<p>' . CORPUS_OMEGA . '</p>';
         renderer_check($now['public'] === $expected && $now['plain'] === $expected, 'Corpus case ' . $id . ' renders its lists nested and numbered as written' . ($now['public'] === $expected ? '' : ' (' . json_encode($now['public'], JSON_UNESCAPED_SLASHES) . ')'));
         renderer_check(($before[$id]['public'] ?? null) !== null && $before[$id]['public'] !== $now['public'], 'Corpus case ' . $id . ' rendered its lists flat or from 1 at 7afeee0 and renders differently now');
+        continue;
+    }
+    if (isset($work89[$id])) {
+        $expected = '<p>' . CORPUS_ALPHA . "</p>\n" . $work89[$id] . "\n<p>" . CORPUS_OMEGA . '</p>';
+        renderer_check($now['public'] === $expected && $now['plain'] === $expected, 'Corpus case ' . $id . ' renders each address up to the marks that close around it, and the marks as bold and italics' . ($now['public'] === $expected ? '' : ' (' . json_encode($now['public'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')'));
+        renderer_check(($before[$id]['public'] ?? null) !== null && $before[$id]['public'] !== $now['public'], 'Corpus case ' . $id . ' rendered broken links at 7afeee0 and renders differently now');
         continue;
     }
     if (isset($work65a[$id]) || isset($work65d[$id]) || isset($work65g[$id]) || isset($work66d[$id]) || isset($work87[$id]) || isset($work88b[$id])) {
@@ -1740,6 +1768,118 @@ foreach ($linkRenders['html'] ?? [] as $index => $editorHtml) {
 }
 renderer_check($linkMisses === [] && $inBrackets > 400 && $afterLetters > 400, 'The editor reads links and the brackets around them as the public page does, for ' . (count($linkInputs) - count($linkMisses)) . ' of ' . count($linkInputs) . ' texts, ' . $inBrackets . ' of them with a link in brackets and ' . $afterLetters . ' with an address right after a letter outside A to Z' . ($linkMisses === [] ? '' : '; first: ' . implode('; ', array_slice($linkMisses, 0, 5))));
 renderer_check($linkLost === [] && $counted > 5000, 'The public page leaves out no "[" of ' . $counted . ' of them (' . count($linkLost) . ($linkLost === [] ? '' : '; first: ' . implode('; ', array_slice($linkLost, 0, 5))) . ')');
+
+// Work 89: bold and italics around bare addresses. What the page must show of
+// each text, and 12,000 generated texts in six scripts, in a paragraph, a
+// heading, a list item, a quote, or a table, whose marks and addresses
+// mdRenderMarkdown() reads as bms_markdown_to_html() does.
+$a = $to('a');
+$inMarks = [
+    '**see https://example.com/a**' => '<strong>see ' . $a . '</strong>',
+    '*see https://example.com/a*' => '<em>see ' . $a . '</em>',
+    '***https://example.com/a***' => '<em><strong>' . $a . '</strong></em>',
+    '_see https://example.com/a_' => '<em>see ' . $a . '</em>',
+    '__see https://example.com/a__' => '<strong>see ' . $a . '</strong>',
+    '**_see https://example.com/a_**' => '<strong><em>see ' . $a . '</em></strong>',
+    '_**https://example.com/a**_' => '<em><strong>' . $a . '</strong></em>',
+    '*see **https://example.com/a***' => '<em>see <strong>' . $a . '</strong></em>',
+    '**see https://example.com/a**, then' => '<strong>see ' . $a . '</strong>, then',
+    '**see https://example.com/a.**' => '<strong>see ' . $a . '.</strong>',
+    '(**see https://example.com/a**)' => '(<strong>see ' . $a . '</strong>)',
+    "**\u{6771}\u{4EAC}https://example.com/a**\u{3067}\u{3059}" => "<strong>\u{6771}\u{4EAC}" . $a . "</strong>\u{3067}\u{3059}",
+    '**see https://example.com/a**now' => '<strong>see ' . $a . '</strong>now',
+    '**https://example.com/a**/**https://example.com/b**' => '<strong>' . $a . '</strong>/<strong>' . $to('b') . '</strong>',
+    '*https://example.com/a*,*https://example.com/b*' => '<em>' . $a . '</em>,<em>' . $to('b') . '</em>',
+    "**see https://example.com/a\nand https://example.com/b**" => '<strong>see ' . $a . ' and ' . $to('b') . '</strong>',
+    '**see https://example.com/a?b=1&c=2**' => '<strong>see <a href="https://example.com/a?b=1&amp;c=2">https://example.com/a?b=1&amp;c=2</a></strong>',
+    '**https://example.com/a_(b)**' => '<strong>' . $to('a_(b)') . '</strong>',
+    '**https://example.com/a_**' => '<strong>' . $to('a_') . '</strong>',
+    '**https://example.com/***' => '<strong>' . $to('*') . '</strong>',
+    '*https://web.archive.org/web/*/example.com*' => '<em>' . $archive . '</em>',
+    '*see https://web.archive.org/web/*/example.com now*' => '<em>see ' . $archive . ' now</em>',
+    '*see https://example.com/a*, or https://example.com/*' => '<em>see ' . $a . '</em>, or ' . $to('*'),
+    '*see https://example.com/* now*' => '<em>see ' . $to('*') . ' now</em>',
+    '*see https://example.com/* and *more*' => '<em>see ' . $to('') . '</em> and <em>more</em>',
+    '*see https://example.com/a* and 2 * 3' => '<em>see ' . $a . '</em> and 2 * 3',
+    'At @_anna and https://example.com/_anna_' => 'At @_anna and ' . $to('_anna_'),
+    'Footnote* see https://web.archive.org/web/*/example.com/*' => 'Footnote* see ' . $linked('https://web.archive.org/web/*/example.com/*'),
+    'In Python 2 ** 3, see https://example.com/#**' => 'In Python 2 ** 3, see ' . $to('#**'),
+    "_voir https://example.com/Foo,_\u{00C9}tienne maintenant_" => '<em>voir ' . $to("Foo,_\u{00C9}tienne") . ' maintenant</em>',
+    "_see https://example.com/Titanic_\u{2013}_Legend_" => '<em>see ' . $to("Titanic_\u{2013}_Legend") . '</em>',
+    'n*m matrix, see https://example.com/find?q=foo* here' => 'n*m matrix, see ' . $to('find?q=foo*') . ' here',
+    '__see https://example.com/a__ and https://example.com/#object.__init__ now' => '<strong>see ' . $a . '</strong> and ' . $to('#object.__init__') . ' now',
+    "__see https://example.com/#object.__init__ now__\u{2014} then https://example.com/#object.__new__" => '<strong>see ' . $to('#object.__init__') . " now</strong>\u{2014} then " . $to('#object.__new__'),
+    "*see https://example.com/* and https://example.com/a*\u{65E5} now*" => '<em>see ' . $to('*') . ' and ' . $to("a*\u{65E5}") . ' now</em>',
+    "**\u{6771}\u{4EAC}https://example.com/** \u{6B21}\u{306F}\u{3001}**\u{5927}\u{962A}https://example.com/b**\u{3067}\u{3059}" => "<strong>\u{6771}\u{4EAC}" . $to('') . "</strong> \u{6B21}\u{306F}\u{3001}<strong>\u{5927}\u{962A}" . $to('b') . "</strong>\u{3067}\u{3059}",
+    '_see https://example.com/a_ and https://example.com/St._Louis_ now' => '<em>see ' . $a . '</em> and ' . $to('St._Louis_') . ' now',
+    "_voir https://example.com/Foo,_\u{00C9}tienne et https://example.com/Bar,_\u{00C9}mile_" => '<em>voir ' . $to("Foo,_\u{00C9}tienne") . ' et ' . $to("Bar,_\u{00C9}mile") . '</em>',
+    "_voir https://example.com/Foo,_\u{00C9}tienne et https://example.com/Bar,_\u{00C9}mile maintenant_" => '<em>voir ' . $to("Foo,_\u{00C9}tienne") . ' et ' . $to("Bar,_\u{00C9}mile") . ' maintenant</em>',
+    "_see https://example.com/__init__ and https://example.com/Foo,_\u{00C9}tienne now_" => '<em>see ' . $to('__init__') . ' and ' . $to("Foo,_\u{00C9}tienne") . ' now</em>',
+    '_see https://example.com/Foo_-_Bar.jpg now_' => '<em>see ' . $to('Foo_-_Bar.jpg') . ' now</em>',
+    "**\u{6771}\u{4EAC}https://example.com/a**\u{3067}\u{3059}\u{3002} \u{6B21}\u{306F}\u{3001}**\u{5927}\u{962A}https://example.com/b**\u{3067}\u{3059}\u{3002}" => "<strong>\u{6771}\u{4EAC}" . $a . "</strong>\u{3067}\u{3059}\u{3002} \u{6B21}\u{306F}\u{3001}<strong>\u{5927}\u{962A}" . $to('b') . "</strong>\u{3067}\u{3059}\u{3002}",
+    "**https://example.com/a**\u{2013}**https://example.com/b**" => '<strong>' . $a . "</strong>\u{2013}<strong>" . $to('b') . '</strong>',
+    '__see https://example.com/#object.__init__ now__' => '<strong>see ' . $to('#object.__init__') . ' now</strong>',
+    '**see https://example.com/2**32 ok**' => '<strong>see ' . $to('2**32') . ' ok</strong>',
+    '**see https://example.com/2**32**' => '<strong>see ' . $to('2**32') . '</strong>',
+    '**https://example.com/a**and**b**' => '<strong>' . $a . '</strong>and<strong>b</strong>',
+    '**see** https://example.com/*' => '<strong>see</strong> ' . $to('*'),
+    '_see_ https://example.com/__b__' => '<em>see</em> ' . $to('__b__'),
+    'https://example.com/a** and https://example.com/a_' => $to('a**') . ' and ' . $to('a_'),
+];
+$inMarksWrong = [];
+foreach ($inMarks as $markdown => $expected) {
+    $html = bms_markdown_to_html($markdown, false);
+    if ($html !== '<p>' . $expected . '</p>') {
+        $inMarksWrong[] = json_encode([$markdown, $html], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+}
+renderer_check($inMarksWrong === [], 'An address ends before the marks that close bold or italics opened before it, and keeps its own otherwise, in ' . (count($inMarks) - count($inMarksWrong)) . ' of ' . count($inMarks) . ' texts' . ($inMarksWrong === [] ? '' : '; ' . implode('; ', $inMarksWrong)));
+// The time to read a long text grows with its length, not with its square.
+$slow = [];
+foreach (['https://a*b*c', '*https://a/*', 'https://a/*_', '**https://a**b', '_ https://a*b '] as $piece) {
+    foreach (['', '*', '*_ '] as $start) {
+        $began = microtime(true);
+        bms_markdown_to_html($start . str_repeat($piece, intdiv(200000, strlen($piece))) . str_repeat(' _ _', 10000), false);
+        if (microtime(true) - $began > 5) {
+            $slow[] = $start . $piece;
+        }
+    }
+}
+renderer_check($slow === [], 'Texts of 200 KB with marks and addresses are rendered within 5 seconds each' . ($slow === [] ? '' : '; not: ' . implode(', ', $slow)));
+mt_srand(8901);
+$addressPieces = ['https://e.com', 'https://e.com/a', 'https://e.com/a_b', 'https://e.com/*', 'https://e.com/*/x', 'https://e.com/2026*/x', 'https://e.com/_x', 'https://e.com/a_', 'https://e.com/a_(b)', "https://e.com/\u{6771}", 'HTTP://E.COM/A*B',
+    '*', '**', '***', '_', '__', '*', '**', '_', '**', ' ', ' ', ' ', '.', ',', ')', '(', '-', '/', "'", '"', '<', '&', "\n", '`a*b_c`', '[l_m](/n_o)', '[*p*](/q)',
+    'see', "caf\u{00E9}", "\u{0441}\u{043C}\u{043E}\u{0442}\u{0440}\u{0438}", "\u{6771}\u{4EAC}", "\u{3067}\u{3059}", "\u{0928}\u{093E}", "\u{05D0}\u{05D1}", '7'];
+$addressInputs = array_map('strval', array_keys($inMarks));
+while (count($addressInputs) < 12000) {
+    $value = '';
+    for ($j = mt_rand(2, 10); $j > 0; $j--) {
+        $value .= $addressPieces[mt_rand(0, count($addressPieces) - 1)];
+    }
+    if (mt_rand(0, 2) === 0) {
+        $mark = ['*', '**', '***', '_', '__'][mt_rand(0, 4)];
+        $value = $addressPieces[mt_rand(20, count($addressPieces) - 1)] . $mark . 'see ' . $addressPieces[mt_rand(0, 10)] . $mark . $addressPieces[mt_rand(20, count($addressPieces) - 1)];
+    }
+    $value = trim($value);
+    if ($value === '' || preg_match('/\n\s*\n/', $value) === 1) {
+        continue;
+    }
+    $line = str_replace("\n", ' ', $value);
+    $addressInputs[] = [$value, $value, $value, '## ' . $line, '- ' . $line, '> ' . $value, '| a | ' . $line . " |\n| --- | --- |\n| " . $line . ' | x |'][mt_rand(0, 6)];
+}
+$addressRenders = renderer_editor_html($source . '/assets/editor.js', $addressInputs);
+renderer_check(isset($addressRenders['html']), 'Node.js runs mdRenderMarkdown() from assets/editor.js on addresses in bold and italics' . (isset($addressRenders['error']) ? ' (' . $addressRenders['error'] . ')' : ''));
+$addressMisses = [];
+$markedAddresses = 0;
+foreach ($addressRenders['html'] ?? [] as $index => $editorHtml) {
+    $pageHtml = bms_markdown_to_html($addressInputs[$index], false);
+    $markedAddresses += preg_match('/<\/a><\/(?:strong|em)>/', $pageHtml);
+    $addresses = static fn(string $html): array => array_map(static fn(array $element): array => [$element[0], $element[1]], renderer_elements($html));
+    if (renderer_shown_marks($editorHtml) !== renderer_shown_marks($pageHtml) || $addresses($editorHtml) !== $addresses($pageHtml)) {
+        $addressMisses[] = json_encode([$addressInputs[$index], $pageHtml, preg_replace('/ data-md="[^"]*"/', '', $editorHtml)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+}
+renderer_check($addressMisses === [] && $markedAddresses > 2000, 'The editor reads addresses in bold and italics as the public page does, for ' . (count($addressInputs) - count($addressMisses)) . ' of ' . count($addressInputs) . ' texts, ' . $markedAddresses . ' of them with a link at the end of bold or italics' . ($addressMisses === [] ? '' : '; first: ' . implode('; ', array_slice($addressMisses, 0, 5))));
 
 // Work 65D, item 5: the editor shows the images the public page shows. The
 // public page joins the lines of a paragraph with a space, so an image's

@@ -606,7 +606,19 @@ bts_check_same(array_keys($themes()[1]),['Midnight Ledger'],'Themes lists only t
 
 $post('activitypub',['activitypub_action'=>'save','activitypub_follow_policy'=>'automatic']);
 bts_expect($setting('activitypub_enabled')==='0'&&$setting('activitypub_paused')==='0'&&$setting('activitypub_delivery_suspended')==='0'&&$setting('activitypub_follow_policy')==='automatic','Federation Save preserves absent checkboxes and approval policy');
-$get('activitypub');$post('activitypub',['activitypub_action'=>'save','activitypub_enabled'=>1]);$html=$get('activitypub')['body'];bts_expect($setting('activitypub_enabled')==='0'&&str_contains($html,'ActivityPub cannot be enabled until the canonical HTTPS URL, root WebFinger routing, and public owner Profile are ready.')&&!str_contains($html,'ActivityPub settings saved.'),'Enable fails honestly, saying why, when isolated HTTP identity is not ready');
+$get('activitypub');$post('activitypub',['activitypub_action'=>'save','activitypub_enabled'=>1]);$html=$get('activitypub')['body'];bts_expect($setting('activitypub_enabled')==='0'&&str_contains($html,'ActivityPub settings were not saved. ActivityPub requires an absolute canonical HTTPS URL')&&!str_contains($html,'Your Profile must be public')&&!str_contains($html,'ActivityPub settings saved.'),'Enable fails honestly, saying why, when isolated HTTP identity is not ready');
+// A public Profile is asked for when ActivityPub is turned on, and not after (Work 89): a pause can begin and end while it is private.
+$address=$setting('base_url');$profile=static function(string $visibility) use($pdo,$prefix):void{$pdo->exec("UPDATE `{$prefix}users` SET profile_visibility='{$visibility}' WHERE id=1");};
+$pdo->exec("UPDATE `{$prefix}settings` SET setting_value='https://stream.example' WHERE setting_key='base_url'");
+$federation=static function(array $fields) use($get,$post):string{$get('activitypub');$post('activitypub',['activitypub_action'=>'save','activitypub_follow_policy'=>'automatic']+$fields);return $get('activitypub')['body'];};
+$profile('private');$html=$federation(['activitypub_enabled'=>1]);
+bts_expect($setting('activitypub_enabled')==='0'&&str_contains($html,'ActivityPub settings were not saved. Your Profile must be public before ActivityPub can be turned on')&&!str_contains($html,'canonical HTTPS URL without'),'Turned on with a private Profile, it says that the Profile must be public, and no more');
+$profile('public');$federation(['activitypub_enabled'=>1]);bts_expect($setting('activitypub_enabled')==='1','With a public Profile it is turned on');
+$profile('private');$federation(['activitypub_enabled'=>1,'activitypub_paused'=>1]);bts_expect($setting('activitypub_paused')==='1','On already, a pause begins while the Profile is private');
+$html=$federation(['activitypub_enabled'=>1]);bts_expect($setting('activitypub_paused')==='0'&&$setting('activitypub_enabled')==='1'&&str_contains($html,'ActivityPub settings saved.'),'And it ends');
+$pdo->exec("UPDATE `{$prefix}settings` SET setting_value='http://stream.example' WHERE setting_key='base_url'");$html=$federation(['activitypub_enabled'=>1,'activitypub_paused'=>1]);
+bts_expect($setting('activitypub_paused')==='0'&&str_contains($html,'ActivityPub requires an absolute canonical HTTPS URL')&&!str_contains($html,'Your Profile must be public'),'The site\'s address is asked for every time');
+$federation([]);$profile('public');$pdo->prepare("UPDATE `{$prefix}settings` SET setting_value=? WHERE setting_key='base_url'")->execute([$address]);bts_expect($setting('activitypub_enabled')==='0'&&$setting('base_url')===$address,'Never used, it is turned off again');
 $post('activitypub',['activitypub_action'=>'permanent_deactivation','permanent_deactivation_confirmation'=>'WRONG']);
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}activitypub_local_actor_lifecycle`")->fetchColumn()===0,'Wrong permanent confirmation cannot retire actor');
 $get('activitypub');

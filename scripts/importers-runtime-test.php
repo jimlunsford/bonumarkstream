@@ -2065,6 +2065,34 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     importers_import($site, $owner, 'captioned.xml', 'text/xml', $captioned, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote']);
     bts_check_same(count(importers_rows($site)), count($rows) + 4, 'A gallery an earlier version kept as a shortcode isn\'t added again');
 
+    // A "!" right before a link (Work 89) gets a space after it: without one, Markdown reads a picture. Each from WordPress and JSON.
+    $both = static function (string $name, array $bodies) use ($site, $owner): array {
+        $slugs = array_map(static fn(int $n): string => $name . '-' . $n, array_keys($bodies));
+        importers_import($site, $owner, $name . '.json', 'application/json', (string)json_encode(array_map(static fn(string $slug, string $body): array => ['title' => 'Json ' . $slug, 'slug' => 'json-' . $slug, 'body' => $body], $slugs, $bodies)));
+        importers_import($site, $owner, $name . '.xml', 'text/xml', importers_wordpress_items(array_map(static fn(int $n, string $slug, string $body): array => [900 + $n, 'post', 'Wp ' . $slug, $body, 'wp-' . $slug, 'publish', ''], array_keys($bodies), $slugs, $bodies)));
+        $stored = importers_bodies($site, array_merge(...array_map(static fn(string $slug): array => ['json-' . $slug, 'wp-' . $slug], $slugs)));
+        return array_map(static fn(string $from): array => array_map(static fn(string $slug): string => $stored[$from . '-' . $slug] ?? 'missing', $slugs), ['json', 'wp']);
+    };
+    $links = ['Look!<a href="' . $u . '/s">here</a>', 'Look!<span><a href="' . $u . '/s">here</a></span> now', '<b>Look!<a href="' . $u . '/s">here</a></b>', 'Look!<a href="' . $u . '/s"><img src="' . $u . '/i.png" alt="Dusk"></a>', 'Look!<b><a href="' . $u . '/s">here</a></b>', 'Look!<img src="' . $u . '/i.png" alt="Dusk">', '<code>a!</code><a href="' . $u . '/s">here</a>', '`a!<a href="' . $u . '/s">here</a>`'];
+    $kept = ["Look! [here]($u/s)", "Look! [here]($u/s) now", "**Look! [here]($u/s)**", "Look! [![Dusk]($u/i.png)]($u/s)", "Look!**[here]($u/s)**", "Look!![Dusk]($u/i.png)", "`a!`[here]($u/s)", "`a![here]($u/s)`"];
+    bts_check_same($both('after-mark', $links), [$kept, $kept], 'A "!" right before a link leaves it a link, and one before a picture stays');
+
+    // Bold and italics side by side (Work 89) come out of a WordPress post as they do of a JSON file, and italics right after italics in bold are one.
+    $shapes = ['<span><i>one</i></span><span><i>two</i></span>', '<i><b>one</b></i><i><b>two</b></i>', '<b><i>one</i></b><b><i>two</i></b>', '<b>so <i>one</i><i>two</i><i>three</i></b>', '<span><b>one</b></span><b>two</b>', '<i>one</i> <span><i>two</i></span>'];
+    $kept = ['*one*_two_', '***one***_**two**_', '**_one_****_two_**', '**so _onetwothree_**', '**one**__two__', '*one* *two*'];
+    bts_check_same($both('side', $shapes), [$kept, $kept], 'Italics and bold side by side show without their asterisks, from WordPress as from JSON');
+
+    // A hard space at either end of bold or italics (Work 89) goes outside the marks, and stays in the text.
+    $hard = ['<i>&nbsp;A thought</i>', '<i>A thought&#160;</i>of mine', "x<b>\u{00A0}one&#xA0; </b>y", '<b><i>&nbsp;both</i></b>', '<i>a&nbsp;b</i>', 'x <code>&nbsp;go</code> y', '<i>x<br><span class="s">&nbsp;</span></i>after'];
+    $space = "\u{00A0}";
+    $kept = ["$space*A thought*", "*A thought*{$space}of mine", "x$space**one**$space y", "$space**_both_**", "*a{$space}b*", "x `{$space}go` y", "*x*  \n{$space}after"];
+    bts_check_same($both('hard', $hard), [$kept, $kept], 'A hard space at either end of bold or italics goes outside the marks');
+    $visitor = [];
+    $body = bts_request($site, '/stream/wp-hard-0/', $visitor)['body'];
+    bts_check(str_contains($body, '<p><em>A thought</em></p>') && !str_contains($body, '<li>A thought'), 'So a paragraph that begins with one is no list');
+    importers_import($site, $owner, 'hard-list.xml', 'text/xml', importers_wordpress_items([[950, 'post', 'Hard list', '<ul><li><i>&nbsp;One</i><ul><li>Two</li></ul></li></ul>', 'hard-list', 'publish', '']]));
+    bts_check_same(importers_bodies($site, ['hard-list']), ['hard-list' => "- *One*\n  - Two"], 'And a list item that begins with one keeps the list in it');
+
     // A published post without an address of its own, whose title the owner changed and whose text an earlier version read without its bold and code (Work 88B).
     $record = static fn(string $title, string $body, string $date = '2024-05-06T07:08:09Z'): array => ['title' => $title, 'body' => $body, 'date' => $date, 'status' => 'published'];
     $again = static function (array $records) use ($site, &$owner): int {
