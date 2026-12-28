@@ -710,8 +710,9 @@ function bms_scheduled_task_handlers(): array
             'temporary_files',
             static function (array $context): array {
                 require_once __DIR__ . '/temporary-files.php';
-                $removed = bms_sweep_stale_temporary_files();
-                return ['ok' => true, 'count' => array_sum($removed), 'message' => bms_temporary_files_sweep_message($removed)];
+                $unread = [];
+                $removed = bms_sweep_stale_temporary_files(null, $unread);
+                return ['ok' => true, 'count' => array_sum($removed), 'message' => bms_temporary_files_sweep_message($removed, $unread)];
             },
             ['label' => 'Temporary files']
         );
