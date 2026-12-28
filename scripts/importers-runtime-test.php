@@ -1941,7 +1941,7 @@ bts_section('WordPress text, pictures and players through one converter (Work 86
         '> Ships are safe.',
         "```\n# deploy\ndef f(a):\n    return a\n\n\n    done\n```",
         "[$u/clip.mp4]($u/clip.mp4)", "[$u/talk.mp3]($u/talk.mp3)", '[https://player.example/v/1](https://player.example/v/1)',
-        'A note [[1](https://example.com/n)].',
+        'A note [(1)](https://example.com/n).',
         '[A linked card](https://example.com/card)',
     ]), 'A block post keeps its pictures, links, quotes, code and players');
     $html = bts_request($site, '/stream/blocks/', $owner)['body'];
@@ -1956,6 +1956,16 @@ bts_section('WordPress text, pictures and players through one converter (Work 86
         '[https://player.example/open](https://player.example/open)', 'Last line.',
     ]), 'A classic post keeps its lines, captions, galleries and players, and other shortcodes');
     bts_check_same((string)($bodies['gallery-only'] ?? ''), "![Image]($u/a2.jpg)\n\n![Image]($u/a1.jpg)", 'A bare gallery shows the post\'s own pictures, in their order');
+
+    // What a code block would hide, words in brackets, and pictures a page loads late.
+    $odd = "<!-- wp:verse --><pre class=\"wp-block-verse\">Roses <a href=\"https://example.com/poem\">here</a>\nViolets</pre><!-- /wp:verse -->\n<pre><img src=\"$u/inpre.jpg\" alt=\"In pre\"></pre>\n<pre><code>see <a href=\"https://example.com/d\">docs</a></code></pre>\n<ul><li><pre><a href=\"https://example.com/l\">listed</a></pre></li></ul>\n<p>[Video] A clip, [audio/visual] kit, [[gallery]].</p>\n<p><img src=\"data:image/gif;base64,R0\" data-src=\"$u/lazy.jpg\" alt=\"Lazy [gallery]\"></p>\n<p><em>" . str_repeat('long ', 120000) . "</em></p>";
+    importers_import($site, $owner, 'odd.xml', 'text/xml', importers_wordpress_items([[40, 'post', 'Odd', $odd, 'odd', 'publish', '']]));
+    $stored = (string)(importers_bodies($site, ['odd'])['odd'] ?? '');
+    bts_check_same(substr($stored, 0, (int)strpos($stored, '*long')), implode("\n\n", [
+        "Roses [here](https://example.com/poem)  \nViolets", "![In pre]($u/inpre.jpg)", "```\nsee docs\n```", '[https://example.com/d](https://example.com/d)', '- [listed](https://example.com/l)',
+        '[Video] A clip, [audio/visual] kit, [[gallery]].', "![Lazy (gallery)]($u/lazy.jpg)",
+    ]) . "\n\n", 'Verse, preformatted text, words in brackets and late pictures keep what they hold');
+    bts_check(strlen($stored) > 600000 && str_ends_with(rtrim($stored), 'long*'), 'A very long run of italics keeps its text (' . strlen($stored) . ' bytes)');
 
     // Copied into Media: a picture that is a link is copied and counted, and keeps its title.
     importers_import($site, $owner, 'copy.xml', 'text/xml', importers_wordpress_items([[30, 'post', 'Copy', "<p><a href=\"$u/full.jpg\"><img src=\"$u/one.jpg\" alt=\"One\" title=\"Dusk\"></a></p>\n<pre><code>a\n\n\n\nb</code></pre>", 'copy', 'publish', '']]), ['media_policy' => 'import']);
@@ -1990,6 +2000,12 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET content_body = 'We walked.' WHERE slug = 'a-draft-of-mine'");
     importers_import($site, $owner, 'dates.xml', 'text/xml', $xml, ['target_status' => 'original', 'duplicate_policy' => 'skip']);
     bts_check_same(array_keys(importers_rows($site)), array_keys($rows), 'Importing it again adds nothing, a draft without an address of its own included');
+    // As an earlier version stored a draft without a title: under an address made of text it read another way.
+    $untitled = importers_wordpress_items([[5, 'post', '', '<p>Harbor notes.</p>', '', 'draft', '']]);
+    importers_import($site, $owner, 'untitled.xml', 'text/xml', $untitled, ['target_status' => 'original', 'duplicate_policy' => 'skip']);
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET slug = 'caption-id-x-harbor', content_body = 'Other text.' WHERE slug = 'harbor-notes'");
+    importers_import($site, $owner, 'untitled.xml', 'text/xml', $untitled, ['target_status' => 'original', 'duplicate_policy' => 'skip']);
+    bts_check_same(count(importers_rows($site)), count($rows) + 1, 'A draft an earlier version stored under another address isn\'t added again');
     bts_site_stop($site);
 });
 

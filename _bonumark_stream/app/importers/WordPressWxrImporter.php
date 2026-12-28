@@ -700,7 +700,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
      */
     private function shortcodes(string $html, array $attachments, string $postId, array &$missing): string
     {
-        if (!str_contains($html, '[') || preg_match_all('#\[(/?)(wp_caption|caption|gallery|video|audio|playlist|embed)(?=[\s\]/])([^\[\]]*)\]#i', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
+        if (!str_contains($html, '[') || preg_match_all('#\[(/?)(wp_caption|caption|gallery|video|audio|playlist|embed)(?=[\s\]]|/\])([^\[\]]*)\]#', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
             return $html;
         }
 
@@ -717,6 +717,10 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
                 $code[count($code) - 1][1] = $mark[0][1];
             }
         }
+        // A shortcode inside a tag, as in an alt text, stays there.
+        preg_match_all('#<[A-Za-z](?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#', $html, $elements, PREG_OFFSET_CAPTURE);
+        $inside = 0;
+
         // Where each closing tag is, by name.
         $closers = [];
         foreach ($tags as $index => $tag) {
@@ -725,7 +729,9 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             }
         }
 
+        // $copied is how far $result has the HTML; no tag before $at is read.
         $result = '';
+        $copied = 0;
         $at = 0;
         $block = 0;
         $next = [];
@@ -735,12 +741,14 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
                 $block++;
             }
             $end = $start + strlen($written);
-            // [[gallery]] is how WordPress writes the words "[gallery]".
-            $escaped = $start > 0 && $html[$start - 1] === '[' && ($html[$end] ?? '') === ']';
-            if ($start < $at || $tag[1][0] === '/' || $escaped || (isset($code[$block]) && $code[$block][0] <= $start)) {
+            while (isset($elements[0][$inside]) && $elements[0][$inside][1] + strlen($elements[0][$inside][0]) <= $start) {
+                $inside++;
+            }
+            $inTag = isset($elements[0][$inside]) && $elements[0][$inside][1] < $start;
+            if ($start < $at || $tag[1][0] === '/' || $inTag || (isset($code[$block]) && $code[$block][0] <= $start)) {
                 continue;
             }
-            $name = strtolower($tag[2][0]);
+            $name = $tag[2][0];
             $attributes = $this->shortcodeAttributes($tag[3][0]);
 
             // The closing tag that ends this one, if one does.
@@ -756,6 +764,14 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
                 $inner = '';
             }
             $closedAt = $closer !== null ? $closer[0][1] + strlen($closer[0][0]) : $end;
+            // [[gallery]] and [[caption]…[/caption]] are how WordPress writes
+            // a shortcode's own words.
+            if ($start > 0 && $html[$start - 1] === '[' && ($html[$closedAt] ?? '') === ']') {
+                $at = $closedAt;
+                $result .= substr($html, $copied, $closedAt - $copied);
+                $copied = $closedAt;
+                continue;
+            }
 
             $replacement = null;
             if ($name === 'caption' || $name === 'wp_caption') {
@@ -779,10 +795,10 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             if ($replacement === null) {
                 continue;
             }
-            $result .= substr($html, $at, $start - $at) . $replacement;
-            $at = $closedAt;
+            $result .= substr($html, $copied, $start - $copied) . $replacement;
+            $at = $copied = $closedAt;
         }
-        return $result . substr($html, $at);
+        return $result . substr($html, $copied);
     }
 
     /** @return array<string,string> a shortcode's attributes, by name */

@@ -50,8 +50,9 @@ require_once dirname(__DIR__) . '/markdown.php';
  * a video, a sound file, and an embedded player become a link to their
  * address, a picture without alt text is named "Image", and the square
  * brackets of a link's text or a picture's alt text, which would end it,
- * become parentheses. A link whose whole text is in square brackets, as a
- * footnote's [1], keeps them: the closing one follows the link.
+ * become parentheses. A picture a page loads late is read from its data-src.
+ * A verse block, and preformatted text that holds links, pictures, or
+ * players and is no code, keep them, as lines of text.
  *
  * Every loop counts up. A loop that runs from the end, over the open
  * elements or a list of children or digits, works out its index from the
@@ -153,7 +154,7 @@ final class BMS_HtmlMarkdown
      * are spaces, as in HTML. With $marks, links and images are written as
      * Markdown, as in a whole body. $wordpress reads a WordPress post.
      */
-    private function __construct(private readonly string $html, private readonly bool $newLines = false, private readonly bool $marks = false, private readonly bool $wordpress = false)
+    private function __construct(private readonly string $html, private bool $newLines = false, private readonly bool $marks = false, private readonly bool $wordpress = false)
     {
     }
 
@@ -749,11 +750,11 @@ final class BMS_HtmlMarkdown
                 continue;
             }
             $name = $this->nodes[$child][self::NAME];
-            if ($name !== 'a' && !($this->wordpress && isset(self::PLAYERS[$name]))) {
+            if ($name !== 'a' && !($this->wordpress && (isset(self::PLAYERS[$name]) || $name === 'pre'))) {
                 $result[] = $child;
                 continue;
             }
-            if ($name !== 'a') {
+            if (isset(self::PLAYERS[$name])) {
                 $result[] = $child;
             }
             array_push($result, ...$this->opened($this->nodes[$child][self::CHILDREN]));
@@ -851,7 +852,7 @@ final class BMS_HtmlMarkdown
                 return $this->quoteBlocks($id);
             }
             if ($name === 'pre') {
-                return $this->codeBlocks($id);
+                return $this->wordpress ? $this->preformattedBlocks($id) : $this->codeBlocks($id);
             }
             if ($name === 'a') {
                 return $this->linkedBlocks($id);
@@ -917,6 +918,63 @@ final class BMS_HtmlMarkdown
         }
         $blocks[] = '[' . $address . '](' . $address . ')';
         return $blocks;
+    }
+
+    /**
+     * A WordPress post's preformatted text. A verse, and one that holds links,
+     * pictures, or players and is no code, keeps them in lines of text: a
+     * code block would show none. Code that holds some becomes a code block
+     * with them after it.
+     *
+     * @return list<string>
+     */
+    private function preformattedBlocks(int $id): array
+    {
+        $class = ' ' . $this->attribute($id, 'class') . ' ';
+        $embedded = $this->embedded($this->nodes[$id][self::CHILDREN]);
+        $code = str_contains($class, ' wp-block-code ') || str_contains($class, ' language-') || $this->holds($id, ['code']);
+        if (str_contains($class, ' wp-block-verse ') || (!$code && $embedded !== [])) {
+            $newLines = $this->newLines;
+            $this->newLines = true;
+            $blocks = $this->blocks($this->nodes[$id][self::CHILDREN]);
+            $this->newLines = $newLines;
+            return $blocks;
+        }
+        $blocks = $this->codeBlocks($id);
+        foreach ($embedded as $child) {
+            $name = $this->nodes[$child][self::NAME];
+            if ($name === 'img') {
+                $written = $this->image($child);
+            } elseif ($name === 'a') {
+                $address = self::address($this->withScheme($this->attribute($child, 'href')));
+                $written = $address === '' ? '' : '[' . $address . '](' . $address . ')';
+            } else {
+                $written = $this->player($child);
+            }
+            if ($written !== '') {
+                $blocks[] = $written;
+            }
+        }
+        return $blocks;
+    }
+
+    /** The links, pictures, and players in $children, at any depth. @param list<int|string> $children @return list<int> */
+    private function embedded(array $children): array
+    {
+        $found = [];
+        foreach ($children as $child) {
+            if (!is_int($child)) {
+                continue;
+            }
+            $name = $this->nodes[$child][self::NAME];
+            if ($name === 'img' || isset(self::PLAYERS[$name]) || ($name === 'a' && $this->attribute($child, 'href') !== '')) {
+                $found[] = $child;
+            }
+            if (!isset(self::PLAYERS[$name])) {
+                array_push($found, ...$this->embedded($this->nodes[$child][self::CHILDREN]));
+            }
+        }
+        return $found;
     }
 
     /** A quote as Markdown: its blocks, each line marked with ">". @return list<string> */
@@ -1040,15 +1098,18 @@ final class BMS_HtmlMarkdown
             }
             $name = $this->nodes[$child][self::NAME];
             $broke = $name === 'br';
+            // A WordPress post keeps its links and pictures in preformatted
+            // text that is one line, as in a list item.
+            $marked = !$preformatted || $this->wordpress;
             if ($name === 'br') {
                 $text .= $break;
-            } elseif ($name === 'a' && $this->marks && !$preformatted && !$this->inLink) {
+            } elseif ($name === 'a' && $this->marks && $marked && !$this->inLink) {
                 $text .= $this->link($child, $break);
-            } elseif ($name === 'img' && $this->marks && !$preformatted) {
+            } elseif ($name === 'img' && $this->marks && $marked) {
                 if (!$this->textOnly) {
                     $text .= $this->image($child);
                 }
-            } elseif ($this->isPlayer($child) && !$preformatted) {
+            } elseif ($this->isPlayer($child) && $marked) {
                 if (!$this->textOnly) {
                     $player = $this->player($child);
                     $text .= $player === '' ? '' : ' ' . $player . ' ';
@@ -1084,13 +1145,17 @@ final class BMS_HtmlMarkdown
         if ($kind === 'bold' && $this->inBold > 0) {
             return $inner;
         }
-        $mark = self::mark($kind, str_replace($break, "\n", $inner), $this->inBold > 0, preg_match('/[*_]\z/', $before) === 1 && preg_match('/\A[^ \t\n]/', $inner) === 1);
+        // Only the ends are looked at: a pattern over all the text so far, or
+        // over a long element, takes long or gives up.
+        $follows = in_array(substr($before, -1), ['*', '_'], true) && $inner !== '' && !str_contains(" \t\n", $inner[0]);
+        $mark = self::mark($kind, str_replace($break, "\n", $inner), $this->inBold > 0, $follows);
         if ($mark === '') {
             return $inner;
         }
         // Spaces and line breaks at either end stay outside the marks.
-        preg_match('/\A(\s*)(.*?)(\s*)\z/s', $inner, $parts);
-        return $parts[1] . $mark . $parts[2] . $mark . $parts[3];
+        $start = strlen($inner) - strlen(ltrim($inner));
+        $end = strlen(rtrim($inner));
+        return substr($inner, 0, $start) . $mark . substr($inner, $start, $end - $start) . $mark . substr($inner, $end);
     }
 
     /** Whether element $id holds an element named in $names, at any depth. @param list<string> $names */
@@ -1110,11 +1175,6 @@ final class BMS_HtmlMarkdown
         $children = $this->nodes[$id][self::CHILDREN];
         $href = $this->withScheme($this->attribute($id, 'href'));
         $title = $this->attribute($id, 'title');
-        if ($this->wordpress && preg_match('/\A\s*\[([^\[\]]+)\]\s*\z/', $this->text($children, ' '), $footnote) === 1
-            && ($link = self::markdownLink('[' . $footnote[1], '', $href, $title)) !== null) {
-            // The closing bracket can't be in the link's text, so it follows.
-            return $link . ']';
-        }
         $this->inLink = true;
         $text = self::oneLine($this->text($children, ' '));
         $this->textOnly = true;
@@ -1130,6 +1190,10 @@ final class BMS_HtmlMarkdown
         $src = $this->attribute($id, 'src');
         $alt = $this->attribute($id, 'alt');
         if ($this->wordpress) {
+            // A page that loads a picture late names it in data-src.
+            if (trim($src) === '' || str_starts_with(trim($src), 'data:')) {
+                $src = $this->attribute($id, 'data-src') ?: $this->attribute($id, 'data-lazy-src') ?: $src;
+            }
             $src = $this->withScheme($src);
             $alt = strtr($alt !== '' ? $alt : 'Image', '[]', '()');
         }

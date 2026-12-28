@@ -145,10 +145,12 @@ A Generic JSON body written in HTML, and a WordPress post, become Markdown block
 Besides what [HTML in imports](#html-in-imports) says, a WordPress post is read as WordPress shows it:
 
 - **New lines.** In a post that wasn't written in blocks, a new line is a line break and a blank line ends a paragraph.
-- **Pictures and links** are Markdown pictures and links, whatever quotes their attributes use, and keep their titles. A picture that is a link comes in as a picture inside a link, and is copied and counted as any other (see [Images inside links](#images-inside-links)). Square brackets in a link's text or a picture's alt text, which would end it, become parentheses; a link whose whole text is in brackets, as a footnote's `[1]`, keeps them.
+- **Pictures and links** are Markdown pictures and links, whatever quotes their attributes use, and keep their titles. A picture that is a link comes in as a picture inside a link, and is copied and counted as any other (see [Images inside links](#images-inside-links)). Square brackets in a link's text or a picture's alt text, which would end it, become parentheses, so a footnote's linked `[1]` shows as a linked `(1)`. A picture the page loads late is read from its `data-src`.
+- **Verse and preformatted text.** A verse, and preformatted text that holds links or pictures and isn't code, keep them as lines of text, since a code block would show neither. A code block with links or pictures in it has them listed after it.
 - **`[caption]`** goes, and its words stay as the picture's caption.
 - **`[gallery]`** becomes its pictures, with their captions, from the export's own attachments: those it names, or without ids those attached to the post, in their order.
 - **A video, a sound file, and an embedded player** (`<video>`, `<audio>`, `<iframe>`, `<embed>`, `<object>`, and `[video]`, `[audio]`, `[playlist]`, `[embed]`) become a link to their address. The public page plays a file of the site's own.
+- Shortcode names are read as WordPress reads them, so `[Video]` in a sentence stays as written.
 - **What the file doesn't hold**, such as a gallery picture in an export of posts alone, is counted in the preview and the result, and each post says which. A post left with nothing else is a draft.
 - **Other shortcodes**, and any shortcode in a code block or code span, stay as written.
 - **A published post without a GMT date** keeps its own date, read on this site's clock.
