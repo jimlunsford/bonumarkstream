@@ -453,6 +453,21 @@ function bms_activitypub_visibility_label(string $visibility): string
 }
 
 /**
+ * What the owner reads above the box to answer a note that wasn't sent to
+ * the public, whose answer, a post of this site, is; or '' for one that was.
+ */
+function bms_activitypub_answer_notice(string $visibility): string
+{
+    $sent = match ($visibility) {
+        'followers' => 'This note was sent to followers only.',
+        'owner' => 'This note was sent only to you.',
+        'people' => 'This note wasn’t sent to the public.',
+        default => '',
+    };
+    return $sent !== '' ? $sent . ' Your answer is a public post.' : '';
+}
+
+/**
  * What a remote reply's stored receipt says of it besides its text
  * (bms_activitypub_receipt_kept_activity()): its content warning, its
  * pictures and other media, and whom it was sent to. A receipt an earlier

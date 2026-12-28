@@ -67,7 +67,8 @@
 }
 
 .following-visibility,
-.following-reply-context {
+.following-reply-context,
+.following-answer-notice {
   overflow-wrap: anywhere;
 }
 

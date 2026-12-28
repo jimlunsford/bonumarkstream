@@ -423,6 +423,10 @@ bts_section('Following: sensitive pictures, answers to others, and a note that c
     $sensitive = apc_note($ann, '<p>Marked as sensitive</p>', ['sensitive' => true, 'attachment' => [APC_PICTURE]]);
     apc_create($ann, $sensitive);
     $html = apc_following_page([apc_following($sensitive)]);
+        // Above the box to answer it, that the answer is public (Work 87).
+        $notice = ['followers' => 'This note was sent to followers only.', 'only the owner' => 'This note was sent only to you.', 'the owner and someone else' => 'This note wasn’t sent to the public.'][$what] ?? '';
+        $answer = bms_render_public_theme_template('following', ['items' => [$row], 'site_name' => 'Test', 'title' => 'Conversation', 'csrf' => 'token', 'conversation' => true, 'conversation_found' => true, 'conversation_object_uri' => $note['id'], 'reply_composer_html' => '<form>BOX</form>']);
+        bts_check($notice === '' ? str_contains($answer, 'BOX') && !str_contains($answer, 'Your answer is a public post.') : preg_match('#<strong>' . preg_quote($notice, '#') . ' Your answer is a public post\.</strong></p></div>\s*<form>BOX#', $answer) === 1, 'Above the box to answer a note to ' . $what . ': ' . bts_show($notice));
     bts_check(preg_match('#<details class="following-sensitive"><summary>[^<]+</summary>\s*<div class="following-media.*?cat\.jpg.*?</details>#s', $html) === 1 && strpos($html, 'Marked as sensitive</p>') < strpos($html, '<details'), 'A sensitive picture waits for a press, and the text doesn\'t');
     foreach (['https://social.example/users/zed/statuses/9' => 'a post on social.example', $ann . '/statuses/1' => 'their own post'] as $parent => $label) {
         $answer = apc_note($ann, '<p>Yes, exactly!</p>', ['inReplyTo' => $parent]);
