@@ -1892,6 +1892,22 @@ bts_section('Dates and place numbers (Work 86D)', static function () use ($sourc
     $ids = array_map(static fn(string $matter): int => (int)(json_decode($matter, true)['location_place_id'] ?? 0), array_intersect_key(importers_rows($site, 'content_front_matter'), ['far' => 1, 'near' => 1]));
     $next = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/portability.php'; bts_out(bms_portability_reserve_place_id());");
     bts_check($ids['near'] === 12 && $ids['far'] > 0 && $ids['far'] < 1000 && $ids['far'] !== 12 && $next > 12 && $next < 1000, 'A place number of 19 digits becomes one of this site\'s, another stays, and the next place added gets a new one (' . bts_show($ids + ['next' => $next]) . ')');
+
+    // So with a check-in's file uploaded by itself, and one in Markdown Folders (Work 88B): the next place added here takes no number of theirs, and one
+    // that is another place here gets another.
+    $numbers = static fn(array $slugs): array => array_map(static fn(string $matter): int => (int)(json_decode($matter, true)['location_place_id'] ?? 0), array_intersect_key(importers_rows($site, 'content_front_matter'), array_flip($slugs)));
+    $add = static fn(): int => (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out(bms_place_save(['name' => 'Mill', 'category' => 'other', 'locality' => 'Paoli', 'latitude' => '38.5', 'longitude' => '-86.4'])['id']);");
+    importers_import($site, $owner, 'alone.md', 'text/markdown', $place('alone', '3000'));
+    $own = $add();
+    importers_import($site, $owner, 'taken.md', 'text/markdown', $place('taken', (string)$own));
+    $seen = $numbers(['alone', 'taken']);
+    bts_check($seen['alone'] === 3000 && $own > 3000 && $seen['taken'] > $own, 'An uploaded file\'s place number is kept apart from this site\'s (' . bts_show($seen + ['own' => $own]) . ')');
+    bts_run($site, "file_put_contents(__DIR__ . '/_bonumark_stream/content/published/folder.md', \$arguments[0]);", [$place('folder', '5000')]);
+    foreach ([[], ['force_import' => '1']] as $more) {
+        bts_request($site, '/admin/import-markdown.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/import-markdown.php', $owner)['body'])] + $more);
+    }
+    $next = $add();
+    bts_check($numbers(['folder'])['folder'] === 5000 && $next > 5000, 'And one in Markdown Folders (' . bts_show($numbers(['folder']) + ['next' => $next]) . ')');
     $old = importers_text(importers_preview($site, $owner, 'old.zip', 'application/zip', importers_export_zip(['content/published/a.md' => $place('a', '')], '0.8.3', false)));
     bts_check(str_contains($old, 'It holds no tags of posts that were imported into that site. To bring them along, upgrade that site first, then export it again.'), 'The preview of an export made by an earlier version says that it holds no tags of imported posts');
     bts_site_stop($site);

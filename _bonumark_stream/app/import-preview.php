@@ -347,7 +347,7 @@ final class BMS_ImportPreviewWriter
             $this->earliestPublished = $published;
         }
         $placeId = (int)$item->metaValue('location_place_id');
-        if ($item->metaValue('exact') === '1' && $placeId > 0 && !isset($this->places[(string)$placeId])) {
+        if ($placeId > 0 && !isset($this->places[(string)$placeId])) {
             $this->places[(string)$placeId] = ['name' => $item->metaValue('location_name'), 'locality' => $item->metaValue('location_locality')];
         }
     }

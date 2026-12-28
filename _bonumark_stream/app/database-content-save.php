@@ -734,6 +734,14 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     // bms_portability_prepare_publication_cutover().
     $instants = array_values(array_filter(array_column($files, 'published_at')));
     $cutover = $instants !== [] ? bms_portability_prepare_publication_cutover($instants) : '';
+    // The next place added here takes no number a file names. An uploaded
+    // file is given another where this site has a place under it
+    // (bms_portability_prepare_place_references()); here it keeps its own, so
+    // that it goes on being the file of its post.
+    $placeIds = array_filter(array_map(static fn(array $file): int => (int)($file['page']['location_place_id'] ?? 0), $files), static fn(int $id): bool => $id > 0 && $id <= 4000000000);
+    if ($placeIds !== [] && bms_places_table_ready() && bms_place_get(max($placeIds)) === null) {
+        bms_portability_reserve_place_id(max($placeIds));
+    }
     $files = bms_import_markdown_give_addresses($files);
     // The addresses of the Stream Post files. One whose own the Stream
     // archive keeps is given none of them, so it takes no other file's post.
