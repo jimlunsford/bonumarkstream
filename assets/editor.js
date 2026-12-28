@@ -1131,7 +1131,7 @@
       const before = offset > 0 ? text.charAt(offset - 1) : ' ';
       const after = text.charAt(offset + marks.length) || ' ';
       const own = /^\*\*/.test(marks) ? /[A-Za-z0-9]/.test(before) && /[0-9]/.test(after) : /[A-Za-z0-9@#\/\\=]/.test(before);
-      runs.push({ at: offset, length: marks.length, mark: marks.charAt(0), counts: !own && !/[ \t\n\r\x0B\f]/.test(after) });
+      runs.push({ at: offset, length: marks.length, mark: marks.charAt(0), counts: marks === '*' && /[A-Za-z]/.test(before) && /[A-Za-z\u0080-\uDFFF\uF900-\uFFFF]/.test(after) ? 1 : (own || /[ \t\n\r\x0B\f]/.test(after) ? 0 : 2) });
       return marks;
     });
     return runs;
@@ -1177,8 +1177,16 @@
     for (; run < runs.length; run += 1) {
       const next = runs[run];
       if (next.mark !== mark || (!bold && next.length !== 1) || /[/=]/.test(text.charAt(next.at - 1))) { continue; }
-      return (!bold || next.length > 1) && !/[ \t\n\r\x0B\f]/.test(text.charAt(next.at - 1)) &&
-        /^(?:$|[ \t\n\r\x0B\f.,;:!?)\]}'"~|*_<>\u0080-\uFFFF-])/.test(text.charAt(next.at + next.length));
+      if ((bold && next.length < 2) || /[ \t\n\r\x0B\f]/.test(text.charAt(next.at - 1))) { return false; }
+      // An inline element (MD_TOKEN) stands for ASCII on the page.
+      if (!/[\u0080-\uDFFF\uF900-\uFFFF]/.test(text.charAt(next.at + next.length))) {
+        return /^(?:$|[ \t\n\r\x0B\f.,;:!?)\]}'"~|*_<>\uE000-\uF8FF-])/.test(text.charAt(next.at + next.length));
+      }
+      let left = 0;
+      for (const last = run + 20; run < last && run < runs.length; run += 1) {
+        left += runs[run].mark === mark && (bold ? runs[run].length > 1 : runs[run].length === 1) ? 1 : 0;
+      }
+      return left % 2 === 1;
     }
     return false;
   }
@@ -1204,7 +1212,7 @@
       const italic = bold + 2;
       const pass = open[bold] !== -1 ? bold : italic;
       const closing = open[pass] === -1 ? 0 : (pass === italic ? 1 : (open[italic] !== -1 && length > 2 ? 3 : 2));
-      if (closing === 0 || !open[pass + 4] || length < closing || from <= start) { continue; }
+      if (closing === 0 || open[pass + 4] === 0 || length < closing || from <= start) { continue; }
       // Marks of the other kind that are read first, opened after these and
       // closed right after them, leave these inside.
       const next = runs[run + 1];
@@ -1218,16 +1226,18 @@
       let past = after;
       while (past < end && past < after + 20 && others.indexOf(text.charAt(past)) !== -1) { past += 1; }
       if (past === end) {
-        if (closesLater(mark, pass)) { continue; }
+        if ((open[pass + 4] === 1 && !/[A-Za-z0-9\u0080-\uFFFF]/.test(text.charAt(from - 1))) || closesLater(mark, pass)) { continue; }
         // Marks more than close belong to the address.
         return after - closing;
       }
-      if (pass === italic && length > 1) { continue; }
+      if ((pass === italic && length > 1) || open[pass + 4] === 1) { continue; }
       let again = past;
       while (text.charAt(again) === mark) { again += 1; }
-      if (/^https?:\/\//i.test(text.substr(again, 8)) || (again > past && /[A-Za-z0-9]/.test(text.charAt(again)))) { return from; }
+      const opens = again > past && /[A-Za-z0-9]/.test(text.charAt(again));
+      if (/^https?:\/\//i.test(text.substr(again, 8)) ||
+        (mark === '*' && (opens || /^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u0080-\uD7FF\uF900-\uFFFF]){1,4}\*[*A-Za-z0-9\u0080-\uD7FF\uD800-\uDFFF\uF900-\uFFFF]/.test(text.substr(past, 10))))) { return from; }
       const word = /[A-Za-z0-9\u0080-\uFFFF]/.test(text.charAt(from - 1));
-      const script = text.charCodeAt(past) > 127;
+      const script = opens || text.charCodeAt(past) > 127;
       const letter = /[A-Za-z0-9]/.test(text.charAt(after));
       if (later.asterisk === undefined) { later.asterisk = text.indexOf('*', end) !== -1; }
       if (!(script || (pass === bold && (word || letter)) || (word && letter && !later.asterisk)) ||
@@ -1394,7 +1404,7 @@
           for (; link !== null && run < runs.length && runs[run].at < stop; run += 1) {
             const left = runs[run].at + runs[run].length - stop;
             if (left > 0) {
-              runs[run] = { at: stop, length: left, mark: runs[run].mark, counts: false };
+              runs[run] = { at: stop, length: left, mark: runs[run].mark, counts: 0 };
               break;
             }
           }
