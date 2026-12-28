@@ -153,14 +153,17 @@ function bms_pwa_can_render_site_icon(array $source = []): bool
 /** The memory a request that makes an app icon holds beside the favicon it opens. */
 const BMS_PWA_ICON_MEMORY = 8388608;
 
-/** The most megapixels a favicon can have to be made into an app icon, or null when PHP sets no limit. */
-function bms_pwa_icon_megapixel_limit(): ?float
+/** The memory there is to open a favicon in: PHP's memory_limit, or where it has none the limit uploads have, less what the request holds. */
+function bms_pwa_icon_memory(): int
 {
     $limit = bms_php_ini_bytes((string)ini_get('memory_limit'));
-    if ($limit === null || $limit <= 0) {
-        return null;
-    }
-    return floor(max(0, $limit - BMS_PWA_ICON_MEMORY) / bms_media_image_decode_bytes(1000, 100)) / 10;
+    return max(0, ($limit === null || $limit <= 0 ? BMS_MEDIA_MEMORY_WITHOUT_LIMIT : $limit) - BMS_PWA_ICON_MEMORY);
+}
+
+/** The most megapixels a favicon can have to be made into an app icon. */
+function bms_pwa_icon_megapixel_limit(): float
+{
+    return floor(bms_pwa_icon_memory() / bms_media_image_decode_bytes(1000, 100)) / 10;
 }
 
 /**
@@ -174,9 +177,7 @@ function bms_pwa_favicon_too_large(array $source): bool
     if (!bms_pwa_can_render_site_icon($source)) {
         return false;
     }
-    $limit = bms_php_ini_bytes((string)ini_get('memory_limit'));
-    return $limit !== null && $limit > 0
-        && bms_media_image_decode_bytes((int)($source['width'] ?? 0), (int)($source['height'] ?? 0)) > $limit - BMS_PWA_ICON_MEMORY;
+    return bms_media_image_decode_bytes((int)($source['width'] ?? 0), (int)($source['height'] ?? 0)) > bms_pwa_icon_memory();
 }
 
 /** What Admin says of a favicon that is too large for an app icon, or ''. */
@@ -187,7 +188,7 @@ function bms_pwa_favicon_too_large_message(): string
         return '';
     }
     return 'This favicon is too large to be made into an app icon: ' . $source['width'] . ' × ' . $source['height'] . ' pixels, where this server can use at most '
-        . number_format((float)bms_pwa_icon_megapixel_limit(), 1) . ' megapixels. The installed app shows the Bonumark icon. Choose a smaller image.';
+        . number_format(bms_pwa_icon_megapixel_limit(), 1) . ' megapixels. The installed app shows the Bonumark icon. Choose a smaller image.';
 }
 
 function bms_pwa_site_icon_version(array $source): string

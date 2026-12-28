@@ -664,6 +664,17 @@ bts_section('The app icon kept for a year, and a favicon too large for one', sta
     $saved = bts_request($site, '/admin/site-identity.php', $jar, $fields);
     $flash = $saved['status'] === 302 ? bts_request($site, '/admin/site-identity.php', $jar)['body'] : '';
     bts_check(substr_count($flash, 'This favicon is too large to be made into an app icon') === 2, 'Site Identity says so when it is picked');
+
+    // Where PHP has no limit, the favicon has the one uploads have, 512 MB
+    // (Work 87): 8 bytes a pixel, less 8 MB, are 66 megapixels.
+    $answers = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
+        require_once __DIR__ . '/_bonumark_stream/app/pwa.php';
+        ini_set('memory_limit', '-1');
+        $said = static fn(int $side): bool => bms_pwa_favicon_too_large(['mime' => 'image/png', 'width' => $side, 'height' => $side]);
+        bts_out([$said(3000), $said(8000), $said(8200), $said(20000), bms_pwa_icon_megapixel_limit(), bms_pwa_favicon_too_large_message()]);
+        PHP);
+    bts_check_same($answers, [false, false, true, true, 66, ''], 'Without a limit of PHP\'s, a favicon of 64 megapixels is opened, and one of 67 is not');
 });
 
 /** Publish a Stream post with the composer, as the owner. */

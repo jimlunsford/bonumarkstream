@@ -173,6 +173,7 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **Above the box to answer a private note**, Following says that your answer is a public post.
 - **System Check and General name a time zone this server's PHP doesn't know.** Such a site runs on UTC, and nothing said so. General keeps the zone chosen, so a save of something else doesn't change it.
 - **A temporary folder PHP can't read no longer stops Upgrade and Import** with an error page. It is passed over, and Scheduled Tasks name it.
+- **A very large favicon has a limit** where PHP has no memory limit: the one uploads have.
 The next ones are in the upgrader itself. An upgrade is run by the version a site has, so they help from the upgrade after this one on:
 
 - **An upgrade that was stopped can be run again.** When PHP was stopped while an upgrade copied its files or changed the database, Admin refused the ZIP that would have finished it. Now the same package goes on from there, in Admin or with the owner-run script. Admin → Upgrade says what to do, and puts the last files in place itself if the upgrade stopped among them.
