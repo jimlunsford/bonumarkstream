@@ -259,14 +259,14 @@ final class BMS_HtmlMarkdown
      * image the public page cannot show is taken out. Bold, italics and code
      * are written as Markdown too, the marks of bold and italics, and the square
      * brackets of the text, by settled(), which the text as shown goes through
-     * last.
+     * last. $break is the key each line break waits under (lineBreaks()).
      */
-    public static function linksAndImages(string $html): string
+    public static function linksAndImages(string $html, string $break = ''): string
     {
         if (preg_match('#<(?:a|img|b|strong|i|em|code)[\s/>]#i', $html) !== 1) {
             return $html;
         }
-        $html = self::inlineMarks(self::withoutHeld($html));
+        $html = self::inlineMarks(self::withoutHeld($html), $break);
         // The brackets of the text, as brackets() reads them.
         $html = preg_replace_callback('#<(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>|[\[\]]#', static fn(array $match): string => strtr($match[0], strlen($match[0]) === 1 ? array_flip(self::HELD_BRACKETS) : []), $html) ?? $html;
         // Each image waits under a key that text cannot spell, so a link's
@@ -294,7 +294,7 @@ final class BMS_HtmlMarkdown
      * around text the renderer can mark so replaced by their marks. The tags
      * that stay are taken out with the others.
      */
-    private static function inlineMarks(string $html): string
+    private static function inlineMarks(string $html, string $break): string
     {
         if (preg_match_all('#<(/?)(strong|b|em|i|code)(?=[\s/>])(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#i', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
             return $html;
@@ -354,6 +354,8 @@ final class BMS_HtmlMarkdown
                 continue;
             }
             $plain = html_entity_decode((string)preg_replace('#<(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#', '', $content), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            // A line break is no word.
+            $plain = $break === '' ? $plain : str_replace($break, '', $plain);
             // Italics in bold text are written with underscores, which bold
             // text between two underscores can't hold.
             $beside = $start <= $previousTags && !($kind === 'bold' && preg_match('#<(?:em|i)[\s/>]#i', $content) === 1);
@@ -362,10 +364,10 @@ final class BMS_HtmlMarkdown
                 continue;
             }
             [$opening, $closing] = self::HELD[$mark] ?? [$mark, $mark];
-            // The spaces at either end go outside every mark there, those in
-            // the elements it begins or ends with too.
+            // The spaces and line breaks at either end go outside every mark
+            // there, those in the elements it begins or ends with too.
             $outside = ['', ''];
-            foreach (self::spacesAtEnds($html, $inner, $close) as $side => $spaces) {
+            foreach (self::spacesAtEnds($html, $inner, $close, $break) as $side => $spaces) {
                 foreach ($spaces as [$at, $length]) {
                     if (!isset($moved[$at])) {
                         $moved[$at] = true;
@@ -394,18 +396,21 @@ final class BMS_HtmlMarkdown
     }
 
     /**
-     * The spaces and new lines at the start and at the end of the HTML from
-     * $from to $to, those behind the tags it begins with and before the end
+     * The spaces, new lines and line breaks ($break) at the start and at the
+     * end of the HTML from $from to $to, those behind the tags it begins with and before the end
      * tags it ends with too, each as where it stands and its length.
      *
      * @return array{0:list<array{0:int,1:int}>,1:list<array{0:int,1:int}>}
      */
-    private static function spacesAtEnds(string $html, int $from, int $to): array
+    private static function spacesAtEnds(string $html, int $from, int $to, string $break): array
     {
         $first = [];
         $at = $from;
         while ($at < $to) {
             $length = min(strspn($html, " \t\n\r\0\x0B", $at), $to - $at);
+            if ($length === 0 && $break !== '' && substr_compare($html, $break, $at, strlen($break)) === 0) {
+                $length = strlen($break);
+            }
             if ($length > 0) {
                 $first[] = [$at, $length];
             } elseif (preg_match('#\G<(?!/|(?:a|img|br)[\s/>])[a-z](?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>#i', $html, $tag, 0, $at) === 1) {
@@ -421,6 +426,9 @@ final class BMS_HtmlMarkdown
             $end = $to - $fromEnd;
             $tail = substr($html, max($at, $end - 1024), min(1024, $end - $at));
             $length = strlen($tail) - strlen(rtrim($tail));
+            if ($length === 0 && $break !== '' && str_ends_with($tail, $break)) {
+                $length = strlen($break);
+            }
             if ($length > 0) {
                 $last[] = [$end - $length, $length];
             } elseif ($html[$end - 1] === '>' && preg_match('#</(?!a\s*>)[a-z][a-z0-9]*\s*>\z#i', substr($html, max($at, $end - 32), min(32, $end - $at)), $tag) === 1) {

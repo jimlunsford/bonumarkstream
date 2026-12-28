@@ -288,7 +288,7 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         // new line it ends, until the tags are out.
         $break = 'bmsbreak' . bin2hex(random_bytes(8));
         $body = preg_replace('#<br\b(?:[^<>"\']|"[^"]*"|\'[^\']*\')*>[ \t]*(?:\r\n|\n|\r)?#i', $break . "\n", $body) ?? $body;
-        $body = BMS_HtmlMarkdown::linksAndImages($body);
+        $body = BMS_HtmlMarkdown::linksAndImages($body, $break);
         $body = trim(html_entity_decode(bms_html_strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         return trim(BMS_HtmlMarkdown::settled(BMS_HtmlMarkdown::lineBreaks($body, $break)));
     }
