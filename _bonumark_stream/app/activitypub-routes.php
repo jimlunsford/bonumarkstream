@@ -162,7 +162,11 @@ function bms_activitypub_emit_json(array $payload, int $status, string $contentT
         header_remove('Pragma');
         http_response_code($status);
         header('Content-Type: ' . $contentType);
-        header('Content-Length: ' . strlen($json));
+        // Where the host has PHP compress every answer, the length would be
+        // the one before that, and the reader's connection breaks off.
+        if (in_array(strtolower(trim((string)ini_get('zlib.output_compression'))), ['', '0', 'off'], true)) {
+            header('Content-Length: ' . strlen($json));
+        }
         header('Cache-Control: ' . ($status >= 400 ? 'no-store, private' : 'public, max-age=60, must-revalidate'));
         header('Vary: Accept');
         header('X-Content-Type-Options: nosniff');
