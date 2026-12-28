@@ -490,7 +490,8 @@ function bms_format_bytes(int $bytes, string $style = 'compact'): string
 
 /**
  * Report the effective media upload ceiling imposed by Bonumark and PHP.
- * post_max_size=0 is treated as unlimited per PHP behavior.
+ * post_max_size=0 is treated as unlimited per PHP behavior. Where PHP's
+ * file_uploads is off, there is no size to raise, and the message says that.
  *
  * @return array{status:string,effective_bytes:int,bonumark_bytes:int,upload_max_bytes:?int,post_max_bytes:?int,message:string}
  */
@@ -523,6 +524,11 @@ function bms_upload_limit_capability(): array
     $message = implode('; ', $parts) . '. Effective PHP/Bonumark file ceiling is no higher than ' . bms_format_bytes($effective) . '. A web server or reverse proxy can impose a lower request limit.';
     if ($status !== 'pass') {
         $message .= ' The hosting PHP limits are lower than the configured Bonumark media limit.';
+    }
+    if (!filter_var(ini_get('file_uploads'), FILTER_VALIDATE_BOOLEAN)) {
+        $status = 'warning';
+        $effective = 0;
+        $message = 'PHP takes no uploads here, so none in Media, the editor or the composer either, because its setting file_uploads is off. Ask your host to turn file_uploads on.';
     }
 
     return [

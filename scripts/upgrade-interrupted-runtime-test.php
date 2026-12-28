@@ -699,6 +699,20 @@ bts_section('A server whose upload limit is too small', static function () use (
     $zip->close();
     bts_check(in_array('Needs attention: This ZIP holds Bonumark Stream\'s source repository, not a release package. Use the file named bonumark-stream-v….zip.', bui_notices(bui_upload($site, $owner, $path)['body']), true), 'A ZIP of the source repository is told which file to use');
     bts_site_stop($site);
+
+    $site = bts_site_start(['source' => $same['root'], 'php_ini' => ['display_errors=0', 'opcache.enable=0', 'file_uploads=0']]);
+    $owner = bts_sign_in($site)['cookies'];
+    $sizes = static fn(string $text): bool => str_contains($text, 'upload_max_filesize') || str_contains($text, 'post_max_size');
+    $page = bts_request($site, '/admin/upgrade.php', $owner)['body'];
+    bts_check(str_contains($page, 'PHP takes no uploads on this server, because its setting file_uploads is off.') && !$sizes($page), 'Where the host switched uploads off, Admin → Upgrade names file_uploads, and not the size limits');
+    $told = implode(' ', bui_notices(bui_upload($site, $owner, $same['zip'])['body']));
+    bts_check(str_starts_with($told, 'Needs attention: The ZIP was not uploaded. PHP takes no uploads on this server, because its setting file_uploads is off. Ask your host to turn file_uploads on, or put the ZIP on the server') && !$sizes($told), 'So does the answer to a ZIP sent all the same (' . $told . ')');
+    $check = bts_request($site, '/admin/system-check.php', $owner)['body'];
+    foreach (['Web-based software upgrades', 'Media upload ceiling'] as $label) {
+        $row = bui_check_row($check, $label);
+        bts_check(preg_match('/^WARN/', $row) === 1 && str_contains($row, 'Ask your host to turn file_uploads on.') && !$sizes($row), 'and System Check\'s row ' . $label . ' (' . $row . ')');
+    }
+    bts_site_stop($site);
 });
 
 bts_section('The owner-run helper beside an older site', static function () use ($source): void {
