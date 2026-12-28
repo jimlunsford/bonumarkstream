@@ -300,7 +300,9 @@ function bms_dispatch_activitypub_route(string $route): bool
         }
 
         if ($route === 'activitypub_actor') {
-            $identity = bms_profile_identity_for_user((int)($owner['id'] ?? 0), $owner);
+            // A Profile that can't be read is answered with 503 below, never
+            // as an empty one, which other servers would show.
+            $identity = bms_stored_profile_identity((int)($owner['id'] ?? 0), $owner);
             $key = bms_activitypub_active_signing_key(false);
             bms_activitypub_emit_json(bms_activitypub_actor_document($owner, $identity, $key, $baseUrl), 200, $contentType);
         }
