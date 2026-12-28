@@ -121,7 +121,7 @@ bts_section('Remote reply text in Admin → ActivityPub', static function () use
     };
     $to = $press('approve', $fields);
     bts_check($state() === 'pending', 'A reply that changed after the page was opened is not approved');
-    bts_check($to === '/admin/activitypub.php#ap-reply-' . $fields['reply_id'] && str_contains($page['body'], 'This reply changed after you opened the page, so it wasn’t approved.') && reply_lines_shown((string)$page['body'], $actorUri) === ['Something else now'], 'The page says that it changed, and shows it as it is now (' . $to . ')');
+    bts_check($to === '/admin/activitypub.php?reply_changed=' . $fields['reply_id'] . '#ap-reply-' . $fields['reply_id'] && substr_count($page['body'], 'This is how it reads now.') === 1 && str_contains($page['body'], 'This reply changed after you opened the page, so it wasn’t approved.') && reply_lines_shown((string)preg_replace('#<p><strong>This reply changed.*?</p>#s', '', $page['body']), $actorUri) === ['Something else now'], 'The page says that it changed, and shows it as it is now (' . $to . ')');
     $press('approve', $form((string)$page['body'], $actorUri));
     bts_check($state() === 'approved' && str_contains($page['body'], 'Remote reply moderation state updated.'), 'Read again, it is approved');
     $press('reject', $fields);
