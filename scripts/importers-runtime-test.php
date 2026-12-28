@@ -2274,11 +2274,17 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     importers_import($site, $owner, 'code.zip', 'application/zip', importers_export_zip(['markdown/posts/published/kept-code.md' => $export, 'media/2026/01/x.jpg' => (string)file_get_contents(bts_site($site)['root'] . '/_bonumark_stream/import-download-double.png'), 'media-manifest.json' => $manifest]), ['media_policy' => 'skip']);
     bts_check_same(importers_bodies($site, ['kept-code'])['kept-code'] ?? '', "```\n![x](/media/2026/01/x.jpg)\n\n\n\nend\n```\n\n shown", 'A Bonumark export without its media keeps its code');
 
-    // Square brackets around a link of a WordPress post become parentheses.
-    $html = '<p>So it is [<a href="' . $u . '/s">source</a>], [see <b><a href="' . $u . '/t">that [one]</a></b> too], [note] and [<code>a[0]</code>] and [<img src="' . $u . '/p.jpg" alt="P">].</p><ul><li>[<a href="' . $u . '/l">1</a>]</li></ul>';
+    // Square brackets around a link stay as the source has them (Work 88B), from WordPress and JSON, with blocks and without. A "!" before
+    // them would make a picture of the link, so a space goes after it.
+    $html = '<p>So it is [<a href="' . $u . '/s">source</a>], [see <b><a href="' . $u . '/t">that [one]</a></b> too], [note] and [<code>a[0]</code>] and [<img src="' . $u . '/p.jpg" alt="P">].</p><ul><li>[<a href="' . $u . '/l">1</a>]</li><li>[ ] <a href="' . $u . '/m">task</a></li></ul><p>As he said [sic][<a href="' . $u . '/s">source</a>], wow![see <a href="' . $u . '/t">this</a>], `![` and ![a] <a href="' . $u . '/v">b</a>.</p>';
     importers_import($site, $owner, 'brackets.xml', 'text/xml', importers_wordpress_items([[40, 'post', 'Brackets', $html, 'brackets', 'publish', '']]));
-    bts_check_same(importers_bodies($site, ['brackets'])['brackets'] ?? '', "So it is ([source]({$u}/s)), (see **[that (one)]({$u}/t)** too), [note] and [`a[0]`] and [![P]({$u}/p.jpg)].\n\n- ([1]({$u}/l))", 'Brackets around a link are parentheses, and others stay');
-    bts_check(str_contains(bts_request($site, '/stream/brackets/', $visitor)['body'], 'So it is (<a href="' . $u . '/s">source</a>), (see <strong><a href="' . $u . '/t">that (one)</a></strong> too), [note]'), 'The post shows them around the link');
+    bts_check_same(importers_bodies($site, ['brackets'])['brackets'] ?? '', $kept = "So it is [[source]({$u}/s)], [see **[that (one)]({$u}/t)** too], [note] and [`a[0]`] and [![P]({$u}/p.jpg)].\n\n- [[1]({$u}/l)]\n- [ ] [task]({$u}/m)\n\nAs he said [sic][[source]({$u}/s)], wow! [see [this]({$u}/t)], `![` and ![a] [b]({$u}/v).", 'Brackets around a link stay, and a space keeps a "!" from making a picture of it');
+    $shows = '[<a href="' . $u . '/s">source</a>], [see <strong><a href="' . $u . '/t">that (one)</a></strong> too], [note]';
+    $page = (string)bts_request($site, '/stream/brackets/', $visitor)['body'];
+    bts_check(str_contains($page, 'So it is ' . $shows) && str_contains($page, 'As he said [sic][<a href="' . $u . '/s">source</a>], wow! [see <a href="' . $u . '/t">this</a>], <code>![</code> and ![a] <a href="' . $u . '/v">b</a>.'), 'The post shows them around the link');
+    $inline = 'As he said [sic][<a href="' . $u . '/s">source</a>], wow![see <a href="' . $u . '/t">this</a>], and ![Mine](' . $u . '/m.png) and <a href="' . $u . '/v">b [c</a>.';
+    importers_import($site, $owner, 'brackets.json', 'application/json', (string)json_encode([['title' => 'Blocks', 'slug' => 'json-brackets', 'body' => str_replace('that [one]', 'that (one)', $html)], ['title' => 'Inline', 'slug' => 'json-inline-brackets', 'body' => $inline]]));
+    bts_check_same(importers_bodies($site, ['json-brackets', 'json-inline-brackets']), ['json-brackets' => $kept, 'json-inline-brackets' => "As he said [sic][[source]({$u}/s)], wow! [see [this]({$u}/t)], and ![Mine]({$u}/m.png) and [b (c]({$u}/v)."], 'They stay in a JSON body too, and a picture written as Markdown is one still');
 
     // Those between two backticks of its text stay as they are, whatever they stand around.
     $ticks = '<p>Use `$list[0]` in PHP.</p><p>It`s [one] and it`s [two].</p><p>A `[<a href="' . $u . '/s">b</a>]` c.</p>';

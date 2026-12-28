@@ -50,7 +50,7 @@ require_once dirname(__DIR__) . '/markdown.php';
  * a video, a sound file, and an embedded player become a link to their
  * address, a picture without alt text is named "Image", and the square
  * brackets of a link's text or a picture's alt text, which would end it,
- * and those around a link, become parentheses. A picture a page loads late is
+ * become parentheses. Those around a link stay. A picture a page loads late is
  * read from its data-src. A verse block, and preformatted text that holds
  * links, pictures, or players and is no code, keep them, as lines of text.
  *
@@ -89,7 +89,7 @@ final class BMS_HtmlMarkdown
         "\u{FDD4}" => '*', "\u{FDD5}" => '*', "\u{FDD6}" => '_', "\u{FDD7}" => '_',
     ];
 
-    /** The square brackets of a WordPress post's text, held the same way until what stands between them is known (brackets()). */
+    /** The square brackets of the text, held the same way until what stands between them is known (brackets()). */
     private const HELD_BRACKETS = ["\u{FDD8}" => '[', "\u{FDD9}" => ']'];
 
     /** Marks nest no deeper than this in a body written as text (linksAndImages()). */
@@ -257,8 +257,9 @@ final class BMS_HtmlMarkdown
      * entities, as the Generic JSON importer does next, gives the Markdown
      * back as written. A link Markdown cannot hold is left as it was, and an
      * image the public page cannot show is taken out. Bold, italics and code
-     * are written as Markdown too, the marks of bold and italics by settled(),
-     * which the text as shown goes through last.
+     * are written as Markdown too, the marks of bold and italics, and the square
+     * brackets of the text, by settled(), which the text as shown goes through
+     * last.
      */
     public static function linksAndImages(string $html): string
     {
@@ -266,6 +267,8 @@ final class BMS_HtmlMarkdown
             return $html;
         }
         $html = self::inlineMarks(self::withoutHeld($html));
+        // The brackets of the text, as brackets() reads them.
+        $html = preg_replace_callback('#<(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>|[\[\]]#', static fn(array $match): string => strtr($match[0], strlen($match[0]) === 1 ? array_flip(self::HELD_BRACKETS) : []), $html) ?? $html;
         // Each image waits under a key that text cannot spell, so a link's
         // text can be read with and without the images in it.
         $key = 'bmsimage' . bin2hex(random_bytes(8));
@@ -278,7 +281,7 @@ final class BMS_HtmlMarkdown
         // A link's text holds no other link, so a tag left open is left at
         // the next one and isn't looked past from each.
         $html = preg_replace_callback('#<a\b((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>((?:[^<]++|<(?!/?a[\s/>]))*+)</a\s*>#is', static function (array $match) use ($images): string {
-            $text = self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $text = strtr(self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')), ["\u{FDD8}" => '(', "\u{FDD9}" => ']']);
             $plain = strtr($text, array_fill_keys(array_keys($images), ''));
             $markdown = self::markdownLink(self::settled(strtr($text, $images)), $plain, self::attributeIn($match[1], 'href'), self::attributeIn($match[1], 'title'));
             return $markdown === null ? (string)$match[0] : self::asHtmlText($markdown);
@@ -423,35 +426,34 @@ final class BMS_HtmlMarkdown
     }
 
     /**
-     * $text with the square brackets held in it written: those around a link
-     * as parentheses, since the renderer would read the first as the start
-     * of the link's text, and the others as they are.
+     * $text with the square brackets held in it written, as the source has
+     * them. "![" with a link or an image before the next "]" of the text, as in
+     * "![see [a link](address)]", would read as a picture at that address, so
+     * there a space goes after the "!". What stands between two backticks is
+     * code, and stays.
      */
     private static function brackets(string $text): string
     {
-        if (!str_contains($text, "\u{FDD8}")) {
+        if (!str_contains($text, "!\u{FDD8}")) {
             return strtr($text, self::HELD_BRACKETS);
         }
-        // The opening ones without an end yet. A link that begins makes them
-        // all parentheses: the first $linked of them are already.
+        $parts = preg_split('/(`[^`]*+`|[\x{FDD8}\x{FDD9}]|\]\()/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$text];
+        // Those right after a "!" that no "]" has followed yet.
         $open = [];
-        $linked = 0;
-        $parts = preg_split('/(`[^`]*+`|[\x{FDD8}\x{FDD9}]|(?<!!)\[(?=(?:[^\]]|!\[[^\]]*+\]\([^)]*+\))*+\]\())/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$text];
         foreach ($parts as $index => $part) {
             if ($part === "\u{FDD8}") {
-                $open[] = $index;
-                $parts[$index] = '[';
-            } elseif ($part === '[') {
-                for ($count = count($open); $linked < $count; $linked++) {
-                    $parts[$open[$linked]] = '(';
+                if (str_ends_with($parts[$index - 1], '!')) {
+                    $open[] = $index;
                 }
             } elseif ($part === "\u{FDD9}") {
-                $at = array_pop($open);
-                $linked = min($linked, count($open));
-                $parts[$index] = $at !== null && $parts[$at] === '(' ? ')' : ']';
+                $open = [];
+            } elseif ($part === '](') {
+                foreach ($open as $at) {
+                    $parts[$at] = ' [';
+                }
+                $open = [];
             }
         }
-        // Those between two backticks of the text, which the page shows as code.
         return strtr(implode('', $parts), self::HELD_BRACKETS);
     }
 
@@ -1248,8 +1250,12 @@ final class BMS_HtmlMarkdown
         foreach ($this->opened($children) as $child) {
             if (is_string($child)) {
                 $child = html_entity_decode($child, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                if ($this->wordpress) {
-                    $child = $this->inLink ? strtr($child, '[]', '()') : strtr($child, array_flip(self::HELD_BRACKETS));
+                if ($this->inLink) {
+                    // A link's text holds none on the page. Elsewhere than in
+                    // a WordPress post, one with a "]" is no link.
+                    $child = $this->wordpress ? strtr($child, '[]', '()') : strtr($child, '[', '(');
+                } elseif ($this->marks) {
+                    $child = strtr($child, array_flip(self::HELD_BRACKETS));
                 }
                 if (!$preformatted && !$this->newLines) {
                     $text .= preg_replace('/[ \t\n\r\f]+/', ' ', $child) ?? $child;
