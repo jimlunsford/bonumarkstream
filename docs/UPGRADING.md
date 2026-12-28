@@ -153,6 +153,13 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **Visitors wait for a moment instead of seeing errors.** While the new files are put in place, pages answer HTTP 503 with `Retry-After` and say that the site is being updated. A stopped upgrade keeps no page shut for more than ten minutes.
 - **Run Upgrade pressed twice, or a lost connection, no longer hides the result.** The button is off once it's pressed. Your next visit to Admin says that the upgrade is complete, and runs its last step.
 - **New files get the rights of the files beside them,** whatever the umask of the account that runs the upgrade, and an upgrade run as `root` leaves none of the software to `root`. A lock file another account made no longer stops an upgrade.
+- **A WordPress import keeps your pictures, bold, code and quotes.** A picture that was a link showed as broken text and wasn't copied, and a picture or link written with single quotes was lost. Bold, italics and code came in as plain text, in JSON imports too, and code blocks lost their spaces. A post now comes in through the same reading of HTML as a JSON body, with its picture titles. Posts imported earlier keep what they were stored with; to bring one in again, move it to Trash first.
+- **WordPress captions, galleries and players come in.** `[caption]` and `[gallery]` showed as code, and videos, sound files and players vanished. Now a gallery shows its pictures and a player is a link to its address. What the file doesn't hold is counted.
+- **Line breaks stay** in imports of older WordPress posts and of X and Bluesky posts.
+- **A published WordPress post without a GMT date keeps its date**, instead of getting the day of the import, and a post whose title is in another script, such as Japanese or Russian, is imported under an address by its date.
+- **An X archive brings its videos and all its photos.** A video became a still picture at X, and photos past about 61 MB were asked of X instead of read from your archive. Your own threads now come in, replies to other people stay out, an archive zipped again is read, and the preview counts what stays out or comes in cut.
+- **A Bluesky import keeps your own threads** and counts replies to others, quotes and videos. An account with many likes no longer stops with an error page, a file cut short says so, and importing again after a change of time zone adds no posts twice.
+- **Long HTML is previewed at once.** A file of a few hundred kilobytes with comments left open could take minutes.
 
 ## v0.8.11 development build
 
