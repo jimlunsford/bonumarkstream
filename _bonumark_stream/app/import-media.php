@@ -332,6 +332,8 @@ function bms_import_stage_archive_entries(string $token, array $archive, array $
  */
 function bms_import_read_staged_from_archive(string $token, string $relative, string $path): bool
 {
+    require_once __DIR__ . '/importers-restore.php';
+    require_once __DIR__ . '/zip-entries.php';
     static $lists = [];
     if (!array_key_exists($token, $lists)) {
         $list = bms_import_staging_root($token) . '/archive.json';
