@@ -181,27 +181,36 @@ bts_section('A check-in without words says what its page says', static function 
     bts_check(count(apc_activities($id)) === 1, 'and another "Show as" sends nothing for it');
 });
 
-bts_section('A check-in from before an upgrade, and a pause', static function (): void {
+bts_section('A check-in from before an upgrade, and a pause', static function () use ($root): void {
     $place = ['location_place_id' => '1', 'location_name' => 'Rose Café', 'location_locality' => 'Indianapolis', 'location_display_mode' => 'exact'];
-    [$old, $new, $changed] = [apc_save('', $place), apc_save('', $place), apc_save('', $place)];
+    [$old, $new, $changed, $hidden] = [apc_save('', $place), apc_save('', $place), apc_save('', $place), apc_save('', $place)];
+    $picture = '![](/' . apc_media($root, 'p.png', '') . ')';
+    $placed = apc_save($picture);
     // What the version before stored: the hash without the place.
     $before = hash('sha256', (string)json_encode(['body' => '', 'featured_media' => '', 'media_gallery' => []], JSON_UNESCAPED_SLASHES));
     foreach (['activitypub_local_objects', 'activitypub_publication_events'] as $table) {
-        apd_sql("UPDATE {p}{$table} SET content_hash = ? WHERE post_id = ?", [$before, $old]);
+        apd_sql("UPDATE {p}{$table} SET content_hash = ? WHERE post_id IN (?, ?)", [$before, $old, $hidden]);
+    }
+    // All were published a minute before the pause, in one second each.
+    foreach ([['posts', 'id'], ['activitypub_local_objects', 'post_id']] as [$table, $column]) {
+        apd_sql("UPDATE {p}{$table} SET updated_at = ? WHERE {$column} IN (?, ?, ?, ?, ?)", [apd_time(-60), $old, $new, $changed, $hidden, $placed]);
     }
     apx_setting('activitypub_paused', '1');
     bms_activitypub_recording_changed(true);
-    foreach ([$old, $new] as $id) {
-        apc_save('', $place, $id);
+    // Paused by an earlier version, which didn't keep when: every post is looked at.
+    apx_setting('activitypub_paused_at', '');
+    apc_save('', $place, $new);
+    foreach ([$changed, $hidden] as $id) {
+        apc_save('', ['location_display_mode' => 'city'] + $place, $id);
     }
-    apc_save('', ['location_display_mode' => 'city'] + $place, $changed);
+    apc_save($picture, $place, $placed);
     apx_setting('activitypub_paused', '0');
     bms_activitypub_recording_changed(false);
     for ($run = 0; $run < 5; $run++) {
         bms_activitypub_catch_up();
     }
-    bts_check(array_map(static fn(int $id): int => count(apc_activities($id)), [$old, $new, $changed]) === [1, 1, 2], 'Saved unchanged in a pause, neither an old one nor a new one is told again; one shown another way is');
-    bts_check(!str_contains((string)json_encode(apc_sent($changed)), 'Rose'), 'and by the city only');
+    bts_check(array_map(static fn(int $id): int => count(apc_activities($id)), [$old, $new, $changed, $hidden, $placed]) === [1, 1, 2, 2, 2], 'An old one that nobody touched and a new one saved unchanged are not told again. One shown another way since is, also an old one, and so is a place added to a picture');
+    bts_check(!str_contains((string)json_encode([apc_sent($changed), apc_sent($hidden)]), 'Rose'), 'and by the city only');
 });
 
 bts_section('An answer names the one it answers, and its page says what it answers', static function () use ($ann, $annId): void {

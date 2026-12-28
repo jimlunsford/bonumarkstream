@@ -95,9 +95,10 @@ function bms_publication_state(?array $content, bool $withPlace = true): ?array
             'media_gallery' => $gallery,
         ];
         // A check-in without words says where it was, so there the place as
-        // the post shows it is what followers read, and its change is told.
-        $place = $postType === 'page' || !$withPlace ? '' : bms_publication_check_in_label(['body' => $body, 'front_matter' => $frontMatter] + $content);
-        if ($place !== '' || ($withPlace && $postType !== 'page' && trim($body) === '')) {
+        // the post shows it is what followers read, and its change is told. A
+        // text without words has that part of the hash without a place, too.
+        $place = $postType === 'page' || !$withPlace ? null : bms_publication_check_in_label(['body' => $body, 'front_matter' => $frontMatter] + $content);
+        if ($place !== null) {
             $material['place'] = $place;
         }
         $material = json_encode($material, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -119,17 +120,22 @@ function bms_publication_state(?array $content, bool $withPlace = true): ?array
     ];
 }
 
-/** The place a post shows when its text has no words, or ''. */
-function bms_publication_check_in_label(array $content): string
+/** The place a post shows when its text has no words, '' when it shows none then, or null for a text with words. */
+function bms_publication_check_in_label(array $content): ?string
 {
     require_once __DIR__ . '/places.php';
     $label = bms_place_shown_label($content);
-    if ($label === '' || trim((string)$content['body']) === '') {
+    $body = trim((string)$content['body']);
+    if ($body === '') {
         return $label;
+    }
+    // Only a picture or a first heading leaves a text without words.
+    if (preg_match('/!\[|<img|\A#/i', $body) !== 1) {
+        return null;
     }
     require_once __DIR__ . '/markdown.php';
     require_once __DIR__ . '/media.php';
-    return trim(html_entity_decode(strip_tags(bms_markdown_to_html((string)$content['body'], true)), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '' ? $label : '';
+    return trim(html_entity_decode(strip_tags(bms_markdown_to_html($body, true)), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '' ? $label : null;
 }
 
 function bms_publication_transition(?array $before, ?array $after, array $context = []): ?array

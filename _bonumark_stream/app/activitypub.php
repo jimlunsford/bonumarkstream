@@ -525,7 +525,7 @@ function bms_activitypub_catch_up(int $limit = 50): array
     }
     $limit = max(1, min(500, $limit));
     $since = (string)bms_setting('activitypub_paused_at', '');
-    $stmt = bms_db()->prepare('SELECT o.id, o.post_id, o.content_hash, o.last_human_url, p.id AS published_id FROM ' . bms_table('activitypub_local_objects') . ' o LEFT JOIN ' . bms_table('posts') . " p ON p.id = o.post_id AND p.post_type = 'stream' AND p.status = 'published'"
+    $stmt = bms_db()->prepare('SELECT o.id, o.post_id, o.content_hash, o.last_human_url, p.id AS published_id, p.updated_at > o.updated_at AS saved_since FROM ' . bms_table('activitypub_local_objects') . ' o LEFT JOIN ' . bms_table('posts') . " p ON p.id = o.post_id AND p.post_type = 'stream' AND p.status = 'published'"
         . ' WHERE o.id > :after AND o.deleted_at IS NULL AND (p.id IS NULL OR (p.updated_at >= o.updated_at AND p.updated_at >= :since)) ORDER BY o.id ASC LIMIT ' . $limit);
     $stmt->execute(['after' => (int)$after, 'since' => $since !== '' ? $since : '1000-01-01 00:00:00']);
     $rows = $stmt->fetchAll() ?: [];
@@ -563,8 +563,11 @@ function bms_activitypub_catch_up_post(array $row): bool
         return bms_activitypub_record_actionable_publication_transition(['event_type' => 'unpublished', 'source' => 'resumed', 'post_id' => $postId, 'post_type' => 'stream', 'slug' => $slug, 'content_hash' => $before['content_hash'], 'before' => $before, 'after' => null]);
     }
     $state = (array)bms_publication_state($post);
+    // The hash an earlier version stored leaves the place of a check-in out.
+    // It says that nothing changed only of one that wasn't saved since: any
+    // other may show its place another way now, and is told.
     $unchanged = hash_equals($before['content_hash'], (string)$state['content_hash'])
-        || hash_equals($before['content_hash'], (string)(bms_publication_state($post, false)['content_hash'] ?? ''));
+        || (!(int)$row['saved_since'] && hash_equals($before['content_hash'], (string)(bms_publication_state($post, false)['content_hash'] ?? '')));
     if ($unchanged && ($slug === '' || hash_equals($slug, (string)$state['slug']))) {
         return false;
     }

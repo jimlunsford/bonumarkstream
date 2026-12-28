@@ -40,7 +40,7 @@ A post's hashtags are sent as `Hashtag` entries: those typed in its text, such a
 
 A check-in without words says where it was, as its page does, by the post's own **Show as**: `Checked in at` and the place, the city, or the area. When **Show as** or the place changes there, followers get an `Update`. A post with words is sent without its place, as before.
 
-Posts that are out already are not sent again for any of this. Their own addresses serve it, and so does their next `Update`.
+Posts that are out already are not sent again for any of this. Their own addresses serve it, and so does their next `Update`. One exception: a post without words that an earlier version sent, saved while ActivityPub is paused, gets one `Update` after Resume, whether or not its place changed, so that a place hidden meanwhile stays with nobody.
 
 ### Posts followers never received
 
