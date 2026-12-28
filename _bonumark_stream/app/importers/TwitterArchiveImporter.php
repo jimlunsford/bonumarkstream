@@ -423,7 +423,7 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
 
         $text = preg_replace('/[ \t]+\n/', "\n", $text) ?? $text;
         $text = preg_replace('/\n{3,}/', "\n\n", $text) ?? $text;
-        return trim($text);
+        return BMS_HtmlMarkdown::textLineBreaks(trim($text));
     }
 
     /** @param array<string,mixed> $tweet @return list<string> */

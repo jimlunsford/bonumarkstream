@@ -610,7 +610,7 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         foreach ($replacements as $replacement) {
             $text = substr($text, 0, (int)$replacement['start']) . (string)$replacement['value'] . substr($text, (int)$replacement['end']);
         }
-        return trim($text);
+        return BMS_HtmlMarkdown::textLineBreaks(trim($text));
     }
 
     private function tagsFromPost(array $record, string $text): array
