@@ -388,10 +388,8 @@ fwrite(STDOUT, 'Checked ' . count($apiCatches) . " catch blocks in the Remote AP
 // Stored and displayed messages: the ActivityPub error records, System
 // Check and the import and media results.
 $stored = [
-    ['_bonumark_stream/app/activitypub-delivery.php', "\$lastError = bms_failure_message(\$e, 'The delivery stopped because of an error on this site. The server error log has the detail.', 'activitypub-delivery');", 'A publication delivery error record'],
+    ['_bonumark_stream/app/activitypub-delivery.php', "bms_activitypub_store_failed_try(\$row, 0, bms_failure_message(\$e, 'The delivery stopped because of an error on this site. The server error log has the detail.', 'activitypub-delivery'));", 'The error record of a delivery, of a post, an answer to a follower or an action of the owner,'],
     ['_bonumark_stream/app/activitypub-inbox.php', "\$lastError = bms_failure_message(\$error, 'The remote actor could not be fetched because of an error on this site. The server error log has the detail.', 'activitypub-actor-fetch')", 'A remote actor fetch error record'],
-    ['_bonumark_stream/app/activitypub-inbox.php', "'last_error' => bms_text_substr(bms_failure_message(\$e, 'The follower response could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-follower-response'), 0, 1000),", 'A follower response delivery error record'],
-    ['_bonumark_stream/app/activitypub-owner.php', "bms_failure_message(\$e, 'The activity could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-owner-delivery')", 'An owner activity delivery error record'],
     ['_bonumark_stream/app/import-media.php', "'Could not import media ' . \$url . ': ' . bms_failure_message(\$e, ", 'An import media warning'],
     ['_bonumark_stream/app/importers-restore.php', "'Could not restore media ' . basename(\$original) . ': ' . bms_failure_message(\$e, ", 'A media restore warning'],
     ['_bonumark_stream/app/media.php', "\$results['messages'][] = bms_failure_message(\$e, ", 'A bulk media action result'],

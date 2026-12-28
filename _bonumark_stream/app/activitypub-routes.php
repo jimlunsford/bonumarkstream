@@ -254,7 +254,7 @@ function bms_dispatch_activitypub_route(string $route): bool
             );
         } catch (BmsActivityPubSecurityException $e) {
             error_log('Bonumark Stream ActivityPub inbox rejected a request: ' . $e->getMessage());
-            bms_activitypub_emit_error($e->httpStatus(), 'The inbox request was rejected.', ['Cache-Control: no-store, private']);
+            bms_activitypub_emit_error($e->httpStatus(), 'The inbox request was rejected.', array_merge(['Cache-Control: no-store, private'], $e->httpStatus() === 503 ? ['Retry-After: ' . BMS_PUBLIC_RETRY_SECONDS] : []));
         } catch (Throwable $e) {
             error_log('Bonumark Stream ActivityPub inbox failed: ' . $e->getMessage());
             bms_activitypub_emit_error(503, 'The inbox is temporarily unavailable.', ['Cache-Control: no-store, private', 'Retry-After: ' . BMS_PUBLIC_RETRY_SECONDS]);

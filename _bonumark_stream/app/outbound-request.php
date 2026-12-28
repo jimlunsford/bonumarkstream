@@ -249,7 +249,7 @@ function bms_outbound_curl_check_item(): array
 /**
  * One request over cURL to a target bms_outbound_target() checked. $request
  * holds the caller's method, body, headers, user_agent, connect_timeout,
- * timeout, schemes, max_bytes and oversize: 'fail' refuses a larger body,
+ * timeout, deadline, schemes, max_bytes and oversize: 'fail' refuses a larger body,
  * 'truncate' keeps its first max_bytes bytes.
  *
  * @return array{status:int,headers:array<string,list<string>>,body:string,content_type:string,primary_ip:string,truncated:bool}
@@ -294,13 +294,16 @@ function bms_outbound_curl_transport(array $target, array $request): array
     if ($curl === false) {
         throw new BmsOutboundRequestException('init');
     }
+    $milliseconds = static fn(string $limit, int $default): int => max(1, (int)($request[$limit] ?? $default)) * 1000;
+    $left = isset($request['deadline']) ? max(1, (int)(((float)$request['deadline'] - microtime(true)) * 1000)) : PHP_INT_MAX;
     $options = [
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_HTTPHEADER => array_values(array_map('strval', (array)($request['headers'] ?? []))),
         CURLOPT_RETURNTRANSFER => false,
         CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_CONNECTTIMEOUT => max(1, (int)($request['connect_timeout'] ?? 3)),
-        CURLOPT_TIMEOUT => max(1, (int)($request['timeout'] ?? 10)),
+        CURLOPT_NOSIGNAL => true,
+        CURLOPT_CONNECTTIMEOUT_MS => min($left, $milliseconds('connect_timeout', 3)),
+        CURLOPT_TIMEOUT_MS => min($left, $milliseconds('timeout', 10)),
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_PROTOCOLS => $protocols,
@@ -387,6 +390,8 @@ function bms_outbound_curl_transport(array $target, array $request): array
  *   schemes, ports, fragment          what a URL may be (bms_outbound_url())
  *   method, body, headers, user_agent, connect_timeout, timeout, max_bytes, oversize
  *                                     the request (bms_outbound_curl_transport())
+ *   deadline                          when the request and its redirects must
+ *                                     end together, as microtime(true) gives it
  *   max_redirects                     how many redirects to follow (default 0)
  *   relative_redirects                see bms_outbound_redirect_url()
  *   return_redirect                   at the limit, return the redirect
@@ -406,6 +411,9 @@ function bms_outbound_request(string $url, array $options = []): array
     for ($redirects = 0; ; $redirects++) {
         try {
             $target = bms_outbound_target($current, $options, $resolver);
+            if (isset($options['deadline']) && microtime(true) >= (float)$options['deadline']) {
+                throw new BmsOutboundRequestException('transfer', 'Timeout was reached');
+            }
             $response = $transport($target, $options);
             if (!is_array($response)) {
                 throw new BmsOutboundRequestException('response');

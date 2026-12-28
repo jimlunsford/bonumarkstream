@@ -116,11 +116,13 @@ bts_section('An activity\'s id is on its actor\'s own host', static function () 
     bts_check($send($like($erin, 'https://OWN.example/users/erin#likes/2'))['status'] === 202, 'An id on the actor\'s host is taken, whatever the letter case of the host');
 });
 
-bts_section('Receipts are kept per actor and id', static function () use ($actor, $send, $remoteActor): void {
+bts_section('Receipts are kept per actor and id', static function () use ($actor, $send, $remoteActor, $like): void {
     // Two actors on one site: one uses the other's Delete id first.
     $victim = $actor('https://shared.example/users/victim');
     $other = $actor('https://shared.example/users/other');
     $deleteId = $victim . '#delete';
+    // The site knows the first one.
+    bts_expect($send($like($victim, $victim . '#likes/1'))['status'] === 202, 'An earlier activity of the actor is taken');
     $claimed = $send(['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $deleteId, 'type' => 'Delete', 'actor' => $other, 'object' => $other . '/statuses/1']);
     bts_check($claimed['status'] === 202, 'Another actor\'s activity with the Delete id is taken (' . bts_show($claimed) . ')');
     $real = $send(['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $deleteId, 'type' => 'Delete', 'actor' => $victim, 'object' => $victim]);
