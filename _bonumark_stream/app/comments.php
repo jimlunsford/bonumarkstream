@@ -406,13 +406,23 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
                 $displayName = $username !== '' ? $username : 'Remote participant';
             }
             $initial = bms_text_substr($displayName, 0, 1);
+            $bodyHtml = (string)$reply['content_html'];
+            if ($bodyHtml === '' && $reply['media'] !== []) {
+                // Only a picture: pages show none from elsewhere, so it is a
+                // link to the reply, with the picture's description.
+                $kind = ['video' => 'Video', 'audio' => 'Audio'][$reply['media'][0]['kind']] ?? 'Picture';
+                $description = (string)$reply['media'][0]['alt_text'];
+                $bodyHtml = '<p><a href="' . htmlspecialchars(bms_activitypub_remote_link_url((string)$reply['remote_object_uri']) ?: '#', ENT_QUOTES, 'UTF-8') . '" rel="nofollow noopener noreferrer">'
+                    . htmlspecialchars($description !== '' ? $kind . ': ' . $description : $kind . ' on ' . $domain, ENT_QUOTES, 'UTF-8') . '</a></p>';
+            }
             $comments[] = [
                 'author_name' => $displayName,
                 'username' => $username !== '' ? $username . ($domain !== '' ? '@' . $domain : '') : $domain,
                 'profile_url' => bms_activitypub_remote_link_url($actorUri) ?: '#',
                 'avatar_html' => '<span class="stream-author-avatar stream-author-initials">' . htmlspecialchars(strtoupper($initial !== '' ? $initial : 'R'), ENT_QUOTES, 'UTF-8') . '</span>',
                 'body' => (string)$reply['content_text'],
-                'body_html' => (string)$reply['content_html'],
+                'body_html' => $bodyHtml,
+                'content_warning' => (string)$reply['content_warning'],
                 'created_at' => (string)($reply['remote_published_at'] ?? '') ?: (string)$reply['created_at'],
                 'identity' => $username !== '' ? '@' . $username . ($domain !== '' ? '@' . $domain : '') : $actorUri,
                 'source' => 'activitypub',

@@ -367,6 +367,7 @@ function bms_handle_account_route(): void
         'has_avatar' => $user ? bms_user_avatar_url($user) !== '' || bms_profile_image_stored((string)($user['avatar_path'] ?? ''), 'avatar') : false,
         'profile_unreadable' => $profileUnreadable,
         'profile_form' => $editing && !$profileUnreadable ? bms_profile_form_to_show($user, $profileIdentity, $profileForm) : [],
+        'profile_visibility_note' => $editing ? bms_activitypub_profile_visibility_note($user) : '',
         'profile_featured_stream_options' => $profileFeaturedOptions['stream'] ?? [],
         'profile_featured_page_options' => $profileFeaturedOptions['page'] ?? [],
         'profile_cover_url' => $user ? bms_profile_image_url((string)($profileIdentity['cover_image_path'] ?? ''), 'cover') : '',

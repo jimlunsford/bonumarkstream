@@ -393,6 +393,7 @@ $formatDate = static function ($value): string {
                   </select>
                 </label>
                 <p class="field-help account-profile-help">Private profiles stay hidden from public profile pages unless you are signed in as that account or as an admin.</p>
+                <?php if ((string)($data['profile_visibility_note'] ?? '') !== ''): ?><p class="field-help account-profile-help"><?= htmlspecialchars((string)$data['profile_visibility_note'], ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
 
                 <fieldset class="profile-options-fieldset">
                   <legend>Optional details</legend>

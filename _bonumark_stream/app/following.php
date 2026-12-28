@@ -51,13 +51,6 @@ function bms_activitypub_following_actor_avatar(array $row): string
     return is_string($url) ? bms_activitypub_remote_link_url($url) : '';
 }
 
-function bms_activitypub_following_actor_handle(array $row): string
-{
-    $username = trim((string)($row['preferred_username'] ?? ''));
-    $host = strtolower((string)(parse_url((string)($row['actor_uri'] ?? ''), PHP_URL_HOST) ?: ''));
-    return $username !== '' && $host !== '' ? '@' . $username . '@' . $host : '';
-}
-
 function bms_activitypub_following_timestamp(string $value): array
 {
     $value = trim($value);
@@ -108,9 +101,16 @@ function bms_activitypub_following_presentation_row(array $row): array
     }
     $contentHtml = '';
     if ($state === 'active' && trim((string)($row['content_html'] ?? '')) !== '') {
-        $sanitized = bms_activitypub_sanitize_remote_html((string)$row['content_html']);
-        $contentHtml = (string)$sanitized['html'];
+        try {
+            $contentHtml = (string)bms_activitypub_sanitize_remote_html((string)$row['content_html'])['html'];
+        } catch (Throwable $e) {
+            // One note that can't be cleaned again, such as one an earlier
+            // version kept, is shown as its text: the others stay readable.
+            $contentHtml = '<p>' . nl2br(htmlspecialchars(trim((string)($row['content_text'] ?? '')), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false) . '</p>';
+        }
     }
+    $visibility = bms_activitypub_text_field($metadata, 'visibility');
+    $inReplyTo = bms_activitypub_remote_link_url((string)($metadata['inReplyTo'] ?? ''));
     $objectUri = bms_activitypub_remote_link_url((string)($row['object_uri'] ?? ''));
     $actorUri = bms_activitypub_remote_link_url((string)($row['actor_uri'] ?? ''));
     $humanUrl = bms_activitypub_remote_link_url((string)($row['human_url'] ?? ''));
@@ -122,14 +122,22 @@ function bms_activitypub_following_presentation_row(array $row): array
         'object_uri' => $objectUri,
         'actor_uri' => $actorUri,
         'actor_name' => bms_activitypub_remote_plain_text(trim((string)($row['display_name'] ?? '')) ?: trim((string)($row['preferred_username'] ?? '')) ?: 'Remote actor', 200),
-        'actor_handle' => bms_activitypub_following_actor_handle($row),
+        'actor_handle' => bms_activitypub_actor_handle($row),
         'actor_avatar_url' => bms_activitypub_following_actor_avatar($row),
         'content_html' => $contentHtml,
         'content_text' => $state === 'active' ? bms_activitypub_remote_plain_text((string)($row['content_text'] ?? ''), 10000) : '',
         'summary' => bms_activitypub_remote_plain_text((string)($metadata['summary'] ?? ''), 1000),
         'sensitive' => !empty($metadata['sensitive']),
         'media' => $state === 'active' ? $media : [],
-        'in_reply_to' => bms_activitypub_remote_link_url((string)($metadata['inReplyTo'] ?? '')),
+        'visibility_label' => bms_activitypub_visibility_label($visibility),
+        // The server refuses a Boost of a note that wasn't sent to the public.
+        'can_boost' => in_array($visibility, ['public', ''], true),
+        'in_reply_to' => $inReplyTo,
+        'in_reply_to_label' => match (true) {
+            $inReplyTo === '' => '',
+            $actorUri !== '' && str_starts_with($inReplyTo, rtrim($actorUri, '/') . '/') => 'their own post',
+            default => 'a post on ' . bms_activitypub_actor_domain($inReplyTo),
+        },
         'permalink' => $humanUrl !== '' ? $humanUrl : $objectUri,
         'lifecycle_state' => $state === 'deleted' ? 'deleted' : 'active',
         'published_datetime' => $time['datetime'],

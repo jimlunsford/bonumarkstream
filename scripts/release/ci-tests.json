@@ -590,6 +590,20 @@
       ]
     },
     {
+      "name": "Run ActivityPub content test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "run": [
+        "php scripts/activitypub-content-test.php"
+      ]
+    },
+    {
+      "name": "Run ActivityPub content over HTTP test",
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 8},
+      "run": [
+        "php scripts/activitypub-content-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run migration/schema smoke test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [

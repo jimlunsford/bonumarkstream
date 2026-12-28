@@ -40,6 +40,9 @@ ml_open_document($data, [
               $announce = is_array($item['announce'] ?? null) ? $item['announce'] : [];
               $media = is_array($item['media'] ?? null) ? $item['media'] : [];
               $hasContentWarning = !empty($item['sensitive']) && (string)($item['summary'] ?? '') !== '';
+              $hidesMedia = !empty($item['sensitive']) && !$hasContentWarning && $media;
+              $visibilityLabel = (string)($item['visibility_label'] ?? '');
+              $replyLabel = (string)($item['in_reply_to_label'] ?? '');
               $conversationUrl = (string)($item['conversation_url'] ?? '');
               $replyUrl = (string)($item['reply_url'] ?? $conversationUrl);
               $replyAnchorId = (string)($item['reply_anchor_id'] ?? '');
@@ -74,6 +77,8 @@ ml_open_document($data, [
                     <?php if ($deleted): ?>
                       <div class="following-tombstone"><p>This post was deleted and is no longer available.</p></div>
                     <?php else: ?>
+                      <?php if ($visibilityLabel !== ''): ?><div class="following-visibility stream-card-content"><p><strong><?= $h($visibilityLabel) ?></strong></p></div><?php endif; ?>
+                      <?php if ($replyLabel !== ''): ?><div class="following-reply-context stream-card-content"><p>In reply to <a href="<?= $h((string)$item['in_reply_to']) ?>" rel="nofollow noopener noreferrer"><?= $h($replyLabel) ?></a></p></div><?php endif; ?>
                       <?php if ($hasContentWarning): ?>
                         <details class="following-sensitive">
                           <summary><?= $h((string)$item['summary']) ?></summary>
@@ -83,6 +88,7 @@ ml_open_document($data, [
                       <div class="following-content stream-card-content"><?= (string)($item['content_html'] ?? '') ?></div>
 
                       <?php if ($media): ?>
+                        <?php if ($hidesMedia): ?><details class="following-sensitive"><summary>Marked as sensitive. Show the media</summary><?php endif; ?>
                         <div class="following-media stream-card-media<?= count($media) > 1 ? ' is-gallery' : '' ?>">
                           <?php foreach ($media as $attachment):
                             $kind = (string)($attachment['kind'] ?? '');
@@ -103,6 +109,7 @@ ml_open_document($data, [
                             <?php endif; ?>
                           <?php endforeach; ?>
                         </div>
+                        <?php if ($hidesMedia): ?></details><?php endif; ?>
                       <?php endif; ?>
                       <?php if ($hasContentWarning): ?></details><?php endif; ?>
                     <?php endif; ?>
@@ -121,6 +128,7 @@ ml_open_document($data, [
                             <button type="submit" class="stream-meta-pill<?= !empty($like['active']) ? ' is-active' : '' ?>"><?= !empty($like['active']) ? 'Unlike' : 'Like' ?></button>
                           </form>
 
+                          <?php if (!empty($announce['active']) || ($item['can_boost'] ?? true)): ?>
                           <form method="post" class="following-action-form">
                             <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
                             <input type="hidden" name="object_uri" value="<?= $h((string)$item['object_uri']) ?>">
@@ -128,6 +136,7 @@ ml_open_document($data, [
                             <?php if (!empty($announce['active'])): ?><input type="hidden" name="interaction_id" value="<?= (int)($announce['interaction_id'] ?? 0) ?>"><?php endif; ?>
                             <button type="submit" class="stream-meta-pill<?= !empty($announce['active']) ? ' is-active' : '' ?>"><?= !empty($announce['active']) ? 'Unboost' : 'Boost' ?></button>
                           </form>
+                          <?php endif; ?>
                         <?php endif; ?>
                       </div>
                     </div>

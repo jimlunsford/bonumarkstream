@@ -222,6 +222,14 @@ function bms_activitypub_actor_domain(string $actorUri): string
     return strtolower(rtrim((string)(parse_url($actorUri, PHP_URL_HOST) ?? ''), '.'));
 }
 
+/** A remote actor's handle, such as @ann@masto.example, from its preferred_username and actor_uri, or ''. */
+function bms_activitypub_actor_handle(array $actor): string
+{
+    $username = trim((string)($actor['preferred_username'] ?? ''));
+    $host = bms_activitypub_actor_domain((string)($actor['actor_uri'] ?? ''));
+    return $username !== '' && $host !== '' ? '@' . $username . '@' . $host : '';
+}
+
 function bms_activitypub_actor_is_blocked(string $actorUri): bool
 {
     $stmt = bms_db()->prepare("SELECT 1 FROM " . bms_table('activitypub_followers') . " WHERE actor_uri = :actor_uri AND state = 'blocked' LIMIT 1");
@@ -342,11 +350,153 @@ function bms_activitypub_remote_note_content(array $note, bool $allowEmpty = fal
     return $content;
 }
 
+/**
+ * The object of a Create or an Update as the Note the site keeps, or null
+ * when it is something it doesn't. A poll is its text, its options, and a
+ * link to it. An article is its title, its summary, and a link to it. Its
+ * summary is a content warning instead when the article is marked sensitive.
+ */
+function bms_activitypub_object_as_note(mixed $object): ?array
+{
+    if (!is_array($object) || array_is_list($object)) {
+        return null;
+    }
+    $type = strtolower(bms_activitypub_text_field($object, 'type'));
+    if ($type === 'note') {
+        return $object;
+    }
+    if (!in_array($type, ['question', 'article'], true)) {
+        return null;
+    }
+    $escape = static fn(string $text): string => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    // A name is text, not HTML.
+    $name = static fn(mixed $named): string => is_array($named) ? $escape(bms_text_substr(bms_activitypub_text_field($named, 'name'), 0, 500)) : '';
+    $title = $name($object);
+    $url = bms_activitypub_remote_link_url(bms_activitypub_text_field($object, 'url')) ?: bms_activitypub_remote_link_url(bms_activitypub_text_field($object, 'id'));
+    $link = static fn(string $words): string => $url !== '' ? '<p><a href="' . $escape($url) . '">' . $words . '</a></p>' : '';
+    if ($type === 'question') {
+        $options = '';
+        foreach (['oneOf', 'anyOf'] as $field) {
+            foreach (is_array($object[$field] ?? null) ? array_slice($object[$field], 0, 20) : [] as $option) {
+                $options .= $name($option) !== '' ? '<li>' . $name($option) . '</li>' : '';
+            }
+        }
+        $text = bms_activitypub_text_field($object, 'content');
+        $object['content'] = ($text !== '' ? $text : '<p>' . $title . '</p>') . ($options !== '' ? '<ul>' . $options . '</ul>' : '') . $link('Open the poll');
+    } else {
+        $sensitive = !empty($object['sensitive']);
+        $object['content'] = ($title !== '' ? '<p><strong>' . $title . '</strong></p>' : '')
+            . ($sensitive ? '' : '<div>' . bms_activitypub_text_field($object, 'summary') . '</div>') . $link('Read the article');
+        if (!$sensitive) {
+            unset($object['summary']);
+        }
+    }
+    $object['type'] = 'Note';
+    return $object;
+}
+
+/**
+ * Whom a remote note was sent to: 'public', 'followers' of its author,
+ * 'owner' when it names only the site's owner, or 'people' when it names
+ * others too, or nobody.
+ */
+function bms_activitypub_note_visibility(array $note): string
+{
+    if (bms_activitypub_note_is_public($note)) {
+        return 'public';
+    }
+    $addresses = bms_activitypub_note_addresses($note);
+    foreach ($addresses as $address) {
+        if (bms_activitypub_is_followers_address($address)) {
+            return 'followers';
+        }
+    }
+    return $addresses === [bms_activitypub_actor_url()] ? 'owner' : 'people';
+}
+
+/** Whether $address is an account's list of followers, by how servers name it. */
+function bms_activitypub_is_followers_address(string $address): bool
+{
+    return preg_match('#/followers/?$#D', $address) === 1;
+}
+
+/**
+ * The addresses in a Note's to, cc and audience, each once and as it came,
+ * as bms_activitypub_note_public_addressing() reads them.
+ *
+ * @return list<string>
+ */
+function bms_activitypub_note_addresses(array $note): array
+{
+    $addresses = [];
+    foreach (['to', 'cc', 'audience'] as $field) {
+        $values = $note[$field] ?? [];
+        foreach (is_array($values) && array_is_list($values) ? $values : [$values] as $value) {
+            $id = is_string($value) ? $value : (is_array($value) && is_string($value['id'] ?? null) ? $value['id'] : '');
+            if (trim($id) !== '') {
+                $addresses[$id] = true;
+            }
+        }
+    }
+    return array_map('strval', array_keys($addresses));
+}
+
+/** What the owner reads about a note that wasn't sent to the public, or '' for one that was. */
+function bms_activitypub_visibility_label(string $visibility): string
+{
+    return match ($visibility) {
+        'followers' => 'Sent to followers only',
+        'owner' => 'Private: sent only to you',
+        'people' => 'Private: not sent to the public',
+        default => '',
+    };
+}
+
+/**
+ * What a remote reply's stored receipt says of it besides its text
+ * (bms_activitypub_receipt_kept_activity()): its content warning, its
+ * pictures and other media, and whom it was sent to. A receipt an earlier
+ * version stored has no warning and no media, and complete says so.
+ *
+ * @return array{warning:string,media:list<array>,visibility:string,complete:bool}
+ */
+function bms_activitypub_reply_receipt_details(string $receiptJson): array
+{
+    $receipt = json_decode($receiptJson, true);
+    return bms_activitypub_kept_reply_details(is_array($receipt) && is_array($receipt['object'] ?? null) ? $receipt['object'] : null);
+}
+
+/** bms_activitypub_reply_receipt_details() of the note a receipt keeps, or of none. */
+function bms_activitypub_kept_reply_details(?array $note): array
+{
+    return [
+        'warning' => $note !== null ? bms_activitypub_remote_plain_text(bms_activitypub_text_field($note, 'summary'), 1000) : '',
+        'media' => $note !== null ? bms_activitypub_remote_media_items($note['attachment'] ?? []) : [],
+        'complete' => isset($note['type']) || isset($note['summary']),
+        // An emptied receipt says nothing, and neither does the owner's screen.
+        'visibility' => $note !== null ? bms_activitypub_note_visibility($note) : '',
+    ];
+}
+
+/**
+ * Whether two receipts' details (bms_activitypub_reply_receipt_details()) show
+ * the same: the warning, and each picture with its description. Of a reply an
+ * earlier version stored, the pictures aren't known, and the site showed none.
+ */
+function bms_activitypub_reply_shows_same(array $left, array $right): bool
+{
+    if (!$left['complete']) {
+        return $right['warning'] === '';
+    }
+    $media = static fn(array $details): array => array_map(static fn(array $item): array => [$item['url'], $item['alt_text']], $details['media']);
+    return $left['warning'] === $right['warning'] && $media($left) === $media($right);
+}
+
 function bms_activitypub_process_reply_create(array $activity, array $remoteActor, int $receiptId): string
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
-    $note = $activity['object'] ?? null;
-    if (!is_array($note) || array_is_list($note) || strcasecmp(bms_activitypub_text_field($note, 'type'), 'Note') !== 0) {
+    $note = bms_activitypub_object_as_note($activity['object'] ?? null);
+    if ($note === null) {
         throw new BmsActivityPubSecurityException('Create must contain a remote Note.', 400);
     }
     if (!hash_equals($actorUri, bms_activitypub_note_actor($note))) {
@@ -368,7 +518,8 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
     }
     $local = $target['local'];
     $retired = !empty($local['deleted_at']);
-    $content = bms_activitypub_remote_note_content($note);
+    // A reply can be only a picture.
+    $content = bms_activitypub_remote_note_content($note, bms_activitypub_remote_media_items($note['attachment'] ?? []) !== []);
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
     $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_remote_replies') . ' (remote_actor_id, actor_uri, remote_object_uri, create_activity_uri, last_activity_uri, created_receipt_id, last_receipt_id, target_post_id, target_publication_generation, target_object_uri, parent_reply_id, in_reply_to_uri, content_html, content_text, content_hash, moderation_state, lifecycle_state, remote_published_at, remote_updated_at, deleted_at, moderated_at, moderator_user_id, created_at, updated_at) VALUES (:remote_actor_id, :actor_uri, :remote_object_uri, :create_activity_uri, :last_activity_uri, :created_receipt_id, :last_receipt_id, :target_post_id, :target_generation, :target_object_uri, :parent_reply_id, :in_reply_to_uri, :content_html, :content_text, :content_hash, :moderation_state, :lifecycle_state, :remote_published_at, :remote_updated_at, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
     $stmt->execute([
@@ -385,11 +536,17 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
     return $retired ? 'reply_target_retired' : 'reply_pending';
 }
 
+/**
+ * Take an author's edit of a reply. An approved reply whose cleaned text,
+ * pictures or warning differ waits for approval again, and isn't public until
+ * then. It keeps the moderator who approved it and loses the time, which
+ * tells it from one that never was (bms_activitypub_reply_changed_since_approval()).
+ */
 function bms_activitypub_process_reply_update(array $activity, int $receiptId): string
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
-    $note = $activity['object'] ?? null;
-    if (!is_array($note) || array_is_list($note) || strcasecmp(bms_activitypub_text_field($note, 'type'), 'Note') !== 0) {
+    $note = bms_activitypub_object_as_note($activity['object'] ?? null);
+    if ($note === null) {
         throw new BmsActivityPubSecurityException('Update must contain a remote Note.', 400);
     }
     if (!hash_equals($actorUri, bms_activitypub_note_actor($note))) {
@@ -409,13 +566,27 @@ function bms_activitypub_process_reply_update(array $activity, int $receiptId): 
     if (isset($note['inReplyTo']) && !hash_equals((string)$reply['in_reply_to_uri'], bms_activitypub_identifier_uri(bms_activitypub_target_object_id($note['inReplyTo']), false))) {
         throw new BmsActivityPubSecurityException('A remote reply cannot change its parent or publication generation.', 400);
     }
-    $content = bms_activitypub_remote_note_content($note);
+    $content = bms_activitypub_remote_note_content($note, bms_activitypub_remote_media_items($note['attachment'] ?? []) !== []);
     $hash = hash('sha256', (string)$content['html']);
+    $receipt = bms_db()->prepare('SELECT activity_json FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE id = :id LIMIT 1');
+    $receipt->execute(['id' => (int)$reply['last_receipt_id']]);
+    $same = hash_equals((string)$reply['content_hash'], $hash) && bms_activitypub_reply_shows_same(
+        bms_activitypub_reply_receipt_details((string)$receipt->fetchColumn()),
+        bms_activitypub_reply_receipt_details(bms_activitypub_receipt_json($activity))
+    );
+    $waits = !$same && (string)$reply['moderation_state'] === 'approved';
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, content_html = :content_html, content_text = :content_text, content_hash = :content_hash, remote_updated_at = :remote_updated_at, updated_at = UTC_TIMESTAMP() WHERE id = :id');
+    $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, content_html = :content_html, content_text = :content_text, content_hash = :content_hash, remote_updated_at = :remote_updated_at, ' . ($waits ? "moderation_state = 'pending', moderated_at = NULL, " : '') . 'updated_at = UTC_TIMESTAMP() WHERE id = :id');
     $stmt->execute(['activity_uri' => $activityUri, 'receipt_id' => $receiptId, 'content_html' => (string)$content['html'], 'content_text' => (string)$content['text'], 'content_hash' => $hash, 'remote_updated_at' => bms_activitypub_remote_datetime($note['updated'] ?? null), 'id' => (int)$reply['id']]);
     bms_activitypub_clear_receipt_json((int)$reply['last_receipt_id'], $receiptId);
-    return hash_equals((string)$reply['content_hash'], $hash) ? 'reply_update_unchanged' : 'reply_updated';
+    return $same ? 'reply_update_unchanged' : 'reply_updated';
+}
+
+/** Whether a reply that waits for approval was approved before, and its author changed it since. */
+function bms_activitypub_reply_changed_since_approval(array $reply): bool
+{
+    return (string)($reply['moderation_state'] ?? '') === 'pending'
+        && ($reply['moderated_at'] ?? null) === null && (int)($reply['moderator_user_id'] ?? 0) > 0;
 }
 
 function bms_activitypub_process_reply_delete(array $activity, int $receiptId): string
@@ -524,12 +695,17 @@ function bms_activitypub_result_is_ignored(string $result): bool
         || in_array($result, ['reply_parent_deleted', 'blocked_actor'], true);
 }
 
+/**
+ * Remote replies for Reply moderation, those that wait for approval first,
+ * then the newest. receipt_json is what bms_activitypub_reply_receipt_details()
+ * reads.
+ */
 function bms_activitypub_remote_reply_rows(string $state = '', int $limit = 200, int $offset = 0): array
 {
     $limit = max(1, min(500, $limit));
     $offset = max(0, $offset);
     $where = $state !== '' ? ' WHERE r.moderation_state = :state' : '';
-    $stmt = bms_db()->prepare('SELECT r.*, a.preferred_username, a.display_name, p.slug AS post_slug, p.title AS post_title FROM ' . bms_table('activitypub_remote_replies') . ' r INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = r.remote_actor_id LEFT JOIN ' . bms_table('posts') . ' p ON p.id = r.target_post_id' . $where . ' ORDER BY r.updated_at DESC, r.id DESC LIMIT ' . $limit . ' OFFSET ' . $offset);
+    $stmt = bms_db()->prepare('SELECT r.*, a.preferred_username, a.display_name, p.slug AS post_slug, p.title AS post_title, receipt.activity_json AS receipt_json FROM ' . bms_table('activitypub_remote_replies') . ' r INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = r.remote_actor_id LEFT JOIN ' . bms_table('activitypub_inbox_receipts') . ' receipt ON receipt.id = r.last_receipt_id LEFT JOIN ' . bms_table('posts') . ' p ON p.id = r.target_post_id' . $where . " ORDER BY (r.moderation_state = 'pending' AND r.lifecycle_state = 'active') DESC, r.updated_at DESC, r.id DESC LIMIT " . $limit . ' OFFSET ' . $offset);
     $stmt->execute($state !== '' ? ['state' => $state] : []);
     return $stmt->fetchAll() ?: [];
 }
@@ -788,7 +964,7 @@ function bms_activitypub_lift_block(string $actorUri, string $since): void
     $actor = ['actor_uri' => $actorUri];
     $pdo->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'blocked'")->execute($actor);
     // Earlier versions left the moderator on a reply a block hid.
-    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'pending', moderated_at = NULL, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active' AND moderation_state = 'hidden' AND (moderator_user_id IS NULL OR moderated_at BETWEEN :since AND DATE_ADD(:until, INTERVAL 1 MINUTE))")->execute($actor + ['since' => $since, 'until' => $since]);
+    $pdo->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'pending', moderator_user_id = NULL, moderated_at = NULL, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active' AND moderation_state = 'hidden' AND (moderator_user_id IS NULL OR moderated_at BETWEEN :since AND DATE_ADD(:until, INTERVAL 1 MINUTE))")->execute($actor + ['since' => $since, 'until' => $since]);
     $pdo->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'active', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'blocked'")->execute($actor);
     // Its cached notes were emptied. One that a like, a boost or a reply of
     // the owner's names is fetched again when it is used; the others go.
@@ -875,7 +1051,8 @@ function bms_activitypub_public_reply_rows(array $postIds): array
         unset($row['visibility_receipt']);
         if (!$blocked[$actor] && is_array($note) && bms_activitypub_note_is_public($note)
             && ($note['id'] ?? '') === $row['remote_object_uri']) {
-            $rows[] = $row;
+            $details = bms_activitypub_kept_reply_details($note);
+            $rows[] = $row + ['content_warning' => $details['warning'], 'media' => $details['media']];
         }
     }
     return $rows;

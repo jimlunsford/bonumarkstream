@@ -162,7 +162,11 @@ function bms_activitypub_emit_json(array $payload, int $status, string $contentT
         header_remove('Pragma');
         http_response_code($status);
         header('Content-Type: ' . $contentType);
-        header('Content-Length: ' . strlen($json));
+        // Where the host has PHP compress every answer, the length would be
+        // the one before that, and the reader's connection breaks off.
+        if (in_array(strtolower(trim((string)ini_get('zlib.output_compression'))), ['', '0', 'off'], true)) {
+            header('Content-Length: ' . strlen($json));
+        }
         header('Cache-Control: ' . ($status >= 400 ? 'no-store, private' : 'public, max-age=60, must-revalidate'));
         header('Vary: Accept');
         header('X-Content-Type-Options: nosniff');
@@ -300,7 +304,9 @@ function bms_dispatch_activitypub_route(string $route): bool
         }
 
         if ($route === 'activitypub_actor') {
-            $identity = bms_profile_identity_for_user((int)($owner['id'] ?? 0), $owner);
+            // A Profile that can't be read is answered with 503 below, never
+            // as an empty one, which other servers would show.
+            $identity = bms_stored_profile_identity((int)($owner['id'] ?? 0), $owner);
             $key = bms_activitypub_active_signing_key(false);
             bms_activitypub_emit_json(bms_activitypub_actor_document($owner, $identity, $key, $baseUrl), 200, $contentType);
         }
@@ -310,7 +316,7 @@ function bms_dispatch_activitypub_route(string $route): bool
         }
 
         if ($route === 'activitypub_following') {
-            bms_activitypub_emit_json(bms_activitypub_relationship_collection_document(bms_activitypub_following_url($baseUrl), bms_activitypub_collection_actor_uris('following')), 200, $contentType);
+            bms_activitypub_emit_json(bms_activitypub_following_count_document(count(bms_activitypub_collection_actor_uris('following')), $baseUrl), 200, $contentType);
         }
 
         if ($route === 'activitypub_outbox') {
@@ -394,7 +400,7 @@ function bms_dispatch_activitypub_route(string $route): bool
                     // The post's current text (bms_activitypub_live_object()).
                     $durableObject = bms_activitypub_live_object($postId, $localObject);
                     if (is_array($durableObject)) {
-                        bms_activitypub_emit_json(['@context' => bms_activitypub_context()] + $durableObject, 200, $contentType);
+                        bms_activitypub_emit_json(['@context' => bms_activitypub_object_context($durableObject)] + $durableObject, 200, $contentType);
                     }
                 }
                 if ($generation > 1) {

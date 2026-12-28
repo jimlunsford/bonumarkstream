@@ -61,7 +61,12 @@ function bms_publication_import_withholds_federation(): bool
     return $context !== null && !$context['federate'];
 }
 
-function bms_publication_state(?array $content): ?array
+/**
+ * What of a post followers are told a change of: null for no post. Without
+ * $withPlace the hash is the one earlier versions stored, which left out the
+ * place of a check-in without words.
+ */
+function bms_publication_state(?array $content, bool $withPlace = true): ?array
 {
     if ($content === null) {
         return null;
@@ -84,11 +89,19 @@ function bms_publication_state(?array $content): ?array
         $body = str_replace(["\r\n", "\r"], "\n", (string)($content['content_body'] ?? $content['body'] ?? ''));
         $featured = (string)($content['featured_media'] ?? $frontMatter['featured_media'] ?? '');
         $gallery = bms_normalize_media_gallery($content['media_gallery'] ?? $frontMatter['media_gallery'] ?? [], $featured);
-        $material = json_encode([
+        $material = [
             'body' => $body,
             'featured_media' => $featured,
             'media_gallery' => $gallery,
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        ];
+        // A check-in without words says where it was, so there the place as
+        // the post shows it is what followers read, and its change is told. A
+        // text without words has that part of the hash without a place, too.
+        $place = $postType === 'page' || !$withPlace ? null : bms_publication_check_in_label(['body' => $body, 'front_matter' => $frontMatter] + $content);
+        if ($place !== null) {
+            $material['place'] = $place;
+        }
+        $material = json_encode($material, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $contentHash = hash('sha256', is_string($material) ? $material : $body);
     } elseif (preg_match('/^[a-f0-9]{64}$/', $contentHash) !== 1) {
         $body = (string)($content['raw'] ?? '');
@@ -105,6 +118,25 @@ function bms_publication_state(?array $content): ?array
         'published_at' => trim((string)($content['published_at'] ?? $content['stream_created_at'] ?? '')),
         'updated_at' => trim((string)($content['updated_at'] ?? '')),
     ];
+}
+
+/** The place a post shows when its text has no words, '' when it shows none then, or null for a text with words. */
+function bms_publication_check_in_label(array $content): ?string
+{
+    require_once __DIR__ . '/places.php';
+    $label = bms_place_shown_label($content);
+    $body = trim((string)$content['body']);
+    if ($body === '') {
+        return $label;
+    }
+    // A text beside a place is always read as followers get it. Without one,
+    // only what a picture or a first heading may leave without words is.
+    if ($label === '' && preg_match('/!\[|<img|\A#/i', $body) !== 1) {
+        return null;
+    }
+    require_once __DIR__ . '/markdown.php';
+    require_once __DIR__ . '/media.php';
+    return trim(html_entity_decode(strip_tags(bms_markdown_to_html($body, true)), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '' ? $label : null;
 }
 
 function bms_publication_transition(?array $before, ?array $after, array $context = []): ?array

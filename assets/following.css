@@ -66,6 +66,11 @@
   display: inline-flex;
 }
 
+.following-visibility,
+.following-reply-context {
+  overflow-wrap: anywhere;
+}
+
 button.stream-meta-pill,
 .following-sensitive > summary {
   cursor: pointer;

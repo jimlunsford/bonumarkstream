@@ -699,7 +699,7 @@ function bms_activitypub_take_new_followed_note_places(string $actorUri, string 
 
 /**
  * Whether $activity is a Create that would cache a new note from an
- * account the owner follows: a Note by that account that the site does
+ * account the owner follows: a Note, a poll or an article by that account that the site does
  * not have, from an account that accepted the owner's follow and is not
  * blocked, and not a remote reply. The account is found as the site keeps
  * it, by any spelling of its id that the database takes for it, and the
@@ -708,9 +708,8 @@ function bms_activitypub_take_new_followed_note_places(string $actorUri, string 
  */
 function bms_activitypub_activity_adds_followed_note(array $activity): bool
 {
-    $note = $activity['object'] ?? null;
-    if (trim((string)($activity['type'] ?? '')) !== 'Create' || !is_array($note) || array_is_list($note)
-        || strcasecmp(bms_activitypub_text_field($note, 'type'), 'Note') !== 0) {
+    $note = bms_activitypub_object_as_note($activity['object'] ?? null);
+    if (trim((string)($activity['type'] ?? '')) !== 'Create' || $note === null) {
         return false;
     }
     try {
@@ -896,11 +895,14 @@ function bms_activitypub_existing_receipt(string $actorUri, string $activityUri)
  *   (bms_activitypub_follow_response_document()): its id, its type, its
  *   actor and its object, as addresses, until a newer Follow from the same
  *   follower takes its place (bms_activitypub_upsert_follower()).
- * - A Create or Update keeps what the visibility check of a remote reply
- *   reads (bms_activitypub_public_reply_rows()): its id, its type, its
- *   actor, and its object's id and public addressing. Once it is processed,
- *   it keeps them only while it is the latest activity of a reply
- *   (bms_activitypub_settle_receipt_json()).
+ * - A Create or Update keeps what a remote reply is shown by
+ *   (bms_activitypub_public_reply_rows(),
+ *   bms_activitypub_reply_receipt_details()): its id, its type, its actor,
+ *   and its object's id, public addressing, content warning, and pictures
+ *   and other media, as addresses with their descriptions. Of a reply not
+ *   sent to the public it keeps at most two addresses, which say whom it was
+ *   for. Once it is processed, it keeps them only while it is the latest
+ *   activity of a reply (bms_activitypub_settle_receipt_json()).
  * - Every other activity keeps nothing: its receipt holds its id, its type
  *   and the hash of the body it came in, with who sent it.
  * A kept activity is its own kept activity.
@@ -925,13 +927,31 @@ function bms_activitypub_receipt_kept_activity(array $activity): array
         $kept['object'] = $address(bms_activitypub_target_object_id($activity['object'] ?? null));
         return $kept;
     }
-    $note = $activity['object'] ?? null;
+    $note = bms_activitypub_object_as_note($activity['object'] ?? null) ?? $activity['object'] ?? null;
     if (is_array($note) && !array_is_list($note)) {
         // The check compares the id as it came, so an id is kept as it
         // came, unless it is too long to be any reply's.
         $object = is_string($note['id'] ?? null) && strlen((string)$note['id']) <= 2048 ? ['id' => (string)$note['id']] : [];
         foreach (bms_activitypub_note_public_addressing($note) as $field => $addresses) {
             $object[$field] = array_values(array_unique($addresses));
+        }
+        if (!bms_activitypub_note_is_public($note)) {
+            $addresses = array_filter(bms_activitypub_note_addresses($note), static fn(string $value): bool => strlen($value) <= 2048);
+            $followers = array_filter($addresses, 'bms_activitypub_is_followers_address');
+            if ($addresses !== []) {
+                $object['to'] = array_slice(array_values($followers !== [] ? $followers : $addresses), 0, $followers !== [] ? 1 : 2);
+            }
+        }
+        // Kept when there is none, too. What an earlier version kept of a note,
+        // which has neither its type nor this, says nothing of it, and stays so.
+        if (isset($note['type']) || isset($note['summary'])) {
+            $object['summary'] = trim(bms_text_substr(bms_activitypub_text_field($note, 'summary'), 0, 1000));
+        }
+        $attachments = is_array($note['attachment'] ?? null) ? $note['attachment'] : [];
+        foreach (array_slice(array_is_list($attachments) ? $attachments : [$attachments], 0, 8) as $attachment) {
+            foreach (bms_activitypub_remote_media_items([$attachment]) as $item) {
+                $object['attachment'][] = ['mediaType' => $item['media_type'], 'url' => $item['url'], 'name' => trim(bms_text_substr(bms_activitypub_text_field($attachment, 'name'), 0, 1000))];
+            }
         }
         $kept['object'] = $object;
     }
@@ -1858,12 +1878,13 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     }
 }
 
+/** Followers for Admin, those that wait for approval first, then the ones that changed last. */
 function bms_activitypub_follower_rows(string $state = '', int $limit = 100, int $offset = 0): array
 {
     $limit = max(1, min(500, $limit));
     $offset = max(0, $offset);
     $where = $state !== '' ? ' WHERE f.state = :state' : '';
-    $stmt = bms_db()->prepare('SELECT f.*, a.preferred_username, a.display_name, a.inbox_url, a.shared_inbox_url FROM ' . bms_table('activitypub_followers') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = f.remote_actor_id' . $where . ' ORDER BY f.updated_at DESC, f.id DESC LIMIT ' . $limit . ' OFFSET ' . $offset);
+    $stmt = bms_db()->prepare('SELECT f.*, a.preferred_username, a.display_name, a.inbox_url, a.shared_inbox_url FROM ' . bms_table('activitypub_followers') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = f.remote_actor_id' . $where . " ORDER BY f.state = 'pending' DESC, f.updated_at DESC, f.id DESC LIMIT " . $limit . ' OFFSET ' . $offset);
     $stmt->execute($state !== '' ? ['state' => $state] : []);
     return $stmt->fetchAll() ?: [];
 }

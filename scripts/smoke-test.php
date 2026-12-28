@@ -562,6 +562,8 @@ if ($isRepositoryTree) {
         'Run ActivityPub deliveries test' => ['activitypub', 'deliveries'],
         'Run ActivityPub blocks test' => ['activitypub', 'blocks'],
         'Run ActivityPub pause test' => ['activitypub', 'posts changed during a pause'],
+        'Run ActivityPub content test' => ['activitypub', 'the content of posts, replies and notes'],
+        'Run ActivityPub content over HTTP test' => ['http', 'account and collections'],
         'Run ActivityPub folder addresses HTTP regression test' => ['http', "ActivityPub's folder addresses"],
         'Run ActivityPub stored activities HTTP regression test' => ['http', 'stored activities'],
         'Run ActivityPub withdrawn post HTTP regression test' => ['http', 'withdrawn posts'],

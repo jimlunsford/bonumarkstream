@@ -17,7 +17,16 @@ function bms_activitypub_context(bool $includeSecurity = false): array|string
     return [
         'https://www.w3.org/ns/activitystreams',
         'https://w3id.org/security/v1',
+        ['manuallyApprovesFollowers' => 'as:manuallyApprovesFollowers'],
     ];
+}
+
+/** The context of $object, or of an activity that carries it: a hashtag's type is no word of the plain one. */
+function bms_activitypub_object_context(array $object): array|string
+{
+    return in_array('Hashtag', array_column((array)($object['tag'] ?? []), 'type'), true)
+        ? [bms_activitypub_context(), ['Hashtag' => 'as:Hashtag']]
+        : bms_activitypub_context();
 }
 
 function bms_activitypub_absolute_url(string $path = '', ?string $baseUrl = null): string
@@ -271,6 +280,8 @@ function bms_activitypub_actor_document(array $owner, array $identity = [], ?arr
         'outbox' => bms_activitypub_outbox_url($baseUrl),
         'followers' => bms_activitypub_followers_url($baseUrl),
         'following' => bms_activitypub_following_url($baseUrl),
+        // Whether a follow waits for the owner: other servers say so.
+        'manuallyApprovesFollowers' => bms_activitypub_follow_policy() === 'manual',
     ];
 
     $avatar = bms_activitypub_profile_image_url((string)($owner['avatar_path'] ?? ''), 'avatar', $baseUrl);
@@ -311,7 +322,14 @@ function bms_activitypub_actor_tombstone_document(array $retirement, ?string $ba
     ];
 }
 
-function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null): array
+/**
+ * The post's pictures and files as attachments: the gallery's, then the
+ * pictures in its text, which $contentHtml, its content as it is sent, has.
+ * Servers such as Mastodon show no picture of the text itself. Together they
+ * are at most four, as a gallery is. An attachment has a name only when the
+ * owner described it: a file's own name says what the owner never published.
+ */
+function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null, string $contentHtml = ''): array
 {
     $featured = (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? '');
     $gallery = bms_normalize_media_gallery(
@@ -319,12 +337,13 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
         $featured
     );
     $attachments = [];
-    foreach ($gallery as $item) {
+    $items = array_map(static fn(string $item): array => ['address' => $item, 'alt' => ''], array_map('strval', $gallery));
+    foreach (array_merge($items, bms_activitypub_content_images($contentHtml)) as ['address' => $item, 'alt' => $writtenAlt]) {
         $url = bms_activitypub_profile_media_url((string)$item, $baseUrl);
         if ($url === '' && preg_match('#^https?://#i', (string)$item) === 1) {
             $url = filter_var((string)$item, FILTER_VALIDATE_URL) ? (string)$item : '';
         }
-        if ($url === '') {
+        if ($url === '' || isset($attachments[$url]) || count($attachments) >= 4) {
             continue;
         }
         $media = null;
@@ -335,7 +354,7 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
         }
         if (str_starts_with($relative, 'media/') && bms_is_installed()) {
             try {
-                $mediaStmt = bms_db()->prepare('SELECT mime_type, width, height, alt_text, original_filename FROM ' . bms_table('media') . ' WHERE public_path = :public_path LIMIT 1');
+                $mediaStmt = bms_db()->prepare('SELECT mime_type, width, height, alt_text FROM ' . bms_table('media') . ' WHERE public_path = :public_path LIMIT 1');
                 $mediaStmt->execute(['public_path' => $relative]);
                 $mediaRow = $mediaStmt->fetch();
                 $media = is_array($mediaRow) ? $mediaRow : null;
@@ -349,15 +368,114 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
             'type' => str_starts_with($mediaType, 'image/') ? 'Image' : 'Document',
             'mediaType' => $mediaType,
             'url' => $url,
-            'name' => trim((string)($media['alt_text'] ?? '')) ?: (trim((string)($media['original_filename'] ?? '')) ?: rawurldecode(basename((string)(parse_url($url, PHP_URL_PATH) ?? 'Media')))),
         ];
+        $name = bms_activitypub_image_description($writtenAlt) ?: bms_activitypub_image_description((string)($media['alt_text'] ?? ''));
+        if ($name !== '') {
+            $attachment['name'] = $name;
+        }
         if ((int)($media['width'] ?? 0) > 0 && (int)($media['height'] ?? 0) > 0) {
             $attachment['width'] = (int)$media['width'];
             $attachment['height'] = (int)$media['height'];
         }
-        $attachments[] = $attachment;
+        $attachments[$url] = $attachment;
     }
-    return $attachments;
+    return array_values($attachments);
+}
+
+/** The description the owner gave a picture, or '' for the words an upload or an import without one gets. */
+function bms_activitypub_image_description(string $alt): string
+{
+    $alt = trim($alt);
+    return in_array(strtolower($alt), ['uploaded image', 'uploaded media', 'imported image', 'imported media'], true) ? '' : $alt;
+}
+
+/**
+ * The pictures in a post's HTML, in order: each address, and the description
+ * written with it. One whose address doesn't say that it is a picture is left
+ * out, since another server would have to be told what it is.
+ *
+ * @return list<array{address:string,alt:string}>
+ */
+function bms_activitypub_content_images(string $html): array
+{
+    $images = [];
+    preg_match_all('~<img\s((?:[^>"\']++|"[^"]*"|\'[^\']*\')*+)>~i', $html, $tags);
+    foreach ($tags[1] ?? [] as $attributes) {
+        $value = static fn(string $name): string => preg_match('~(?:^|\s)' . $name . '="([^"]*)"~i', $attributes, $match) === 1
+            ? trim(html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8')) : '';
+        $address = $value('src');
+        if (preg_match('#^https?://#i', $address) === 1 && str_starts_with(bms_activitypub_media_type($address), 'image/')) {
+            $images[] = ['address' => $address, 'alt' => $value('alt')];
+        }
+    }
+    return $images;
+}
+
+/**
+ * The hashtags of the post $postId: the ones typed in its text, which
+ * $contentHtml, its content as it is sent, has, and those of its tags whose
+ * words are in that text. The site shows a post's tags nowhere, so another
+ * one is not sent: nobody would know that it went out. A name has no spaces,
+ * dashes or apostrophes there, so the tag "snow day" is #snowday; a tag with
+ * any other mark, such as C++, would mean something else and is not sent.
+ * Each links the search for it here, which finds the post by its text.
+ *
+ * @return list<array{type:string,href:string,name:string}>
+ */
+function bms_activitypub_post_hashtags(int $postId, string $contentHtml, ?string $baseUrl = null): array
+{
+    // Code and links are no place for a hashtag: #include, or .../page#part.
+    $html = preg_replace('~<(pre|code|a)\b[^>]*>.*?</\1>~is', ' ', $contentHtml) ?? '';
+    $text = static fn(string $html): string => html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    preg_match_all('/(?<![\p{L}\p{M}\p{N}_&\/#])#([\p{L}\p{M}\p{N}_]+)/u', $text($html), $typed);
+    $names = array_combine($typed[1] ?? [], $typed[1] ?? []);
+    if ($postId > 0 && bms_is_installed()) {
+        $stmt = bms_db()->prepare('SELECT t.name FROM ' . bms_table('post_terms') . ' pt INNER JOIN ' . bms_table('terms') . " t ON t.id = pt.term_id WHERE pt.post_id = :post_id AND t.term_type = 'tag' ORDER BY pt.term_id ASC");
+        $stmt->execute(['post_id' => $postId]);
+        $shown = $text($contentHtml);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: [] as $tag) {
+            $tag = ltrim(trim((string)$tag), '#');
+            if ($tag !== '' && preg_match('/(?<![\p{L}\p{M}\p{N}_])' . preg_quote($tag, '/') . '(?![\p{L}\p{M}\p{N}_])/iu', $shown) === 1) {
+                $names[$tag] = preg_replace('/[\s\p{Zs}\p{Pd}\'’]+/u', '', $tag) ?? '';
+            }
+        }
+    }
+    $tags = [];
+    foreach ($names as $words => $name) {
+        if (preg_match('/^[\p{L}\p{M}\p{N}_]+$/u', (string)$name) === 1 && preg_match('/\p{L}/u', (string)$name) === 1) {
+            $tags[bms_text_lower((string)$name)] ??= ['type' => 'Hashtag', 'href' => bms_activitypub_absolute_url('/search.php?q=' . rawurlencode((string)$words), $baseUrl), 'name' => '#' . $name];
+        }
+    }
+    return array_values($tags);
+}
+
+/**
+ * What the content of a check-in without words says: where, as the post's
+ * page does, by the post's own "Show as". '' for a post whose text has words,
+ * and for one whose page shows no place.
+ */
+function bms_activitypub_check_in_html(array $page, string $contentHtml): string
+{
+    require_once __DIR__ . '/places.php';
+    $label = trim(html_entity_decode(strip_tags($contentHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '' ? bms_place_shown_label($page) : '';
+    return $label !== '' ? '<p>' . htmlspecialchars(bms_place_check_in_line($label), ENT_QUOTES, 'UTF-8') . '</p>' : '';
+}
+
+/**
+ * Whom the owner's answer is for: the author of the note it answers, unless
+ * the owner blocked them since. Their server tells them of a post that has
+ * their address in its cc and in a Mention.
+ *
+ * @return array{type:string,href:string,name:string}|null
+ */
+function bms_activitypub_reply_mention(array $replyTarget): ?array
+{
+    $actorUri = trim((string)($replyTarget['actor_uri'] ?? ''));
+    if ($actorUri === '' || bms_activitypub_actor_is_blocked($actorUri)) {
+        return null;
+    }
+    $handle = bms_activitypub_actor_handle($replyTarget);
+    return ['type' => 'Mention', 'href' => $actorUri, 'name' => $handle !== '' ? $handle : $actorUri];
 }
 
 /**
@@ -386,7 +504,10 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
     // The post finds library files by its own rule for names
     // (bms_content_with_media_names()).
     $content = (string)bms_content_with_media_names($page, static fn(): string => bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page['body'] ?? ''), true), $baseUrl));
+    $content = bms_activitypub_check_in_html($page, $content) . $content;
     $followers = bms_activitypub_followers_url($baseUrl);
+    $replyTarget = bms_activitypub_reply_target_for_post($postId);
+    $mention = is_array($replyTarget) ? bms_activitypub_reply_mention($replyTarget) : null;
 
     $object = [
         'id' => $objectUri,
@@ -396,26 +517,26 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
         'mediaType' => 'text/html',
         'url' => bms_activitypub_post_public_url($page, $baseUrl),
         'to' => ['https://www.w3.org/ns/activitystreams#Public'],
-        'cc' => [$followers],
+        'cc' => $mention !== null ? [$followers, $mention['href']] : [$followers],
     ];
-    if ($includeContext) {
-        $object = ['@context' => bms_activitypub_context()] + $object;
-    }
     if ($published !== '') {
         $object['published'] = $published;
     }
     if ($updated !== '' && $updated !== $published) {
         $object['updated'] = $updated;
     }
-    $replyTarget = bms_activitypub_reply_target_for_post($postId);
     if (is_array($replyTarget) && trim((string)($replyTarget['in_reply_to_uri'] ?? '')) !== '') {
         $object['inReplyTo'] = (string)$replyTarget['in_reply_to_uri'];
     }
-    $attachments = (array)bms_content_with_media_names($page, static fn(): array => bms_activitypub_post_attachments($page, $baseUrl));
+    $attachments = (array)bms_content_with_media_names($page, static fn(): array => bms_activitypub_post_attachments($page, $baseUrl, $content));
     if ($attachments !== []) {
         $object['attachment'] = $attachments;
     }
-    return $object;
+    $tags = array_merge($mention !== null ? [$mention] : [], bms_activitypub_post_hashtags($postId, $content, $baseUrl));
+    if ($tags !== []) {
+        $object['tag'] = $tags;
+    }
+    return $includeContext ? ['@context' => bms_activitypub_object_context($object)] + $object : $object;
 }
 
 function bms_activitypub_create_activity(array $page, ?string $baseUrl = null, bool $includeContext = true): array
@@ -426,16 +547,17 @@ function bms_activitypub_create_activity(array $page, ?string $baseUrl = null, b
         $activityUri = bms_activitypub_create_activity_url($postId, $baseUrl);
     }
     $published = bms_activitypub_datetime((string)($page['published_at'] ?? $page['stream_created_at'] ?? $page['created_at'] ?? ''));
+    $object = bms_activitypub_post_object($page, $baseUrl, false);
     $activity = [
         'id' => $activityUri,
         'type' => 'Create',
         'actor' => bms_activitypub_actor_url($baseUrl),
-        'to' => ['https://www.w3.org/ns/activitystreams#Public'],
-        'cc' => [bms_activitypub_followers_url($baseUrl)],
-        'object' => bms_activitypub_post_object($page, $baseUrl, false),
+        'to' => $object['to'],
+        'cc' => $object['cc'],
+        'object' => $object,
     ];
     if ($includeContext) {
-        $activity = ['@context' => bms_activitypub_context()] + $activity;
+        $activity = ['@context' => bms_activitypub_object_context($object)] + $activity;
     }
     if ($published !== '') {
         $activity['published'] = $published;
@@ -458,13 +580,28 @@ function bms_activitypub_publication_activity(string $type, array $object, strin
         'type' => $type,
         'actor' => bms_activitypub_actor_url($baseUrl),
         'to' => ['https://www.w3.org/ns/activitystreams#Public'],
-        'cc' => [bms_activitypub_followers_url($baseUrl)],
+        // Whoever the post is for hears of each change to it.
+        'cc' => array_values(array_filter((array)($object['cc'] ?? []), 'is_string')) ?: [bms_activitypub_followers_url($baseUrl)],
         'object' => $type === 'Delete'
             ? ['id' => $objectId, 'type' => 'Tombstone', 'formerType' => (string)($object['type'] ?? 'Note'), 'deleted' => gmdate('Y-m-d\TH:i:s\Z')]
             : array_diff_key($object, ['@context' => true]),
         'published' => gmdate('Y-m-d\TH:i:s\Z'),
     ];
-    return $includeContext ? ['@context' => bms_activitypub_context()] + $activity : $activity;
+    return $includeContext ? ['@context' => $type === 'Delete' ? bms_activitypub_context() : bms_activitypub_object_context($object)] + $activity : $activity;
+}
+
+/**
+ * How many accounts the owner follows, as other servers are told it, and not
+ * which: the list is the owner's own.
+ */
+function bms_activitypub_following_count_document(int $count, ?string $baseUrl = null): array
+{
+    return [
+        '@context' => bms_activitypub_context(),
+        'id' => bms_activitypub_following_url($baseUrl),
+        'type' => 'OrderedCollection',
+        'totalItems' => max(0, $count),
+    ];
 }
 
 function bms_activitypub_relationship_collection_document(string $collectionUrl, array $actorUris): array
@@ -500,16 +637,17 @@ function bms_activitypub_outbox_document(array $posts, int $total, ?int $page = 
     }
 
     $page = max(1, $page);
+    $items = array_values(array_map(
+        static fn(array $post): array => bms_activitypub_create_activity($post, $baseUrl, false),
+        $posts
+    ));
     $document = [
-        '@context' => bms_activitypub_context(),
+        '@context' => bms_activitypub_object_context(['tag' => array_merge(...array_map(static fn(array $item): array => $item['object']['tag'] ?? [], $items))]),
         'id' => $outboxUrl . '?page=' . $page,
         'type' => 'OrderedCollectionPage',
         'partOf' => $outboxUrl,
         'totalItems' => $total,
-        'orderedItems' => array_values(array_map(
-            static fn(array $post): array => bms_activitypub_create_activity($post, $baseUrl, false),
-            $posts
-        )),
+        'orderedItems' => $items,
     ];
     if ($page > 1) {
         $document['prev'] = $outboxUrl . '?page=' . ($page - 1);

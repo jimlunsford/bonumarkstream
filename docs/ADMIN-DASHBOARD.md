@@ -8,16 +8,18 @@ Dashboard is a read-only presentation of owner review work and the next saved sc
 | --- | --- | --- | --- | --- |
 | Comments | Count of local comments with `status = pending` | Explicit count `0` | `state = unavailable`, `count = null` | `comments.php?status=pending` |
 | Commenter approvals | Count with `role = commenter`, `status = pending`, and verified email | Explicit count `0`; pending email verification does not count | `state = unavailable`, `count = null` | `users.php?status=pending` |
+| Follow requests, while ActivityPub is on | Count of followers with `state = pending` | Explicit count `0` | `state = unavailable`, `count = null` | `activitypub.php#ap-followers` |
+| Replies from other servers, while ActivityPub is on | Count of remote replies with `moderation_state = pending` that their author hasn't deleted | Explicit count `0` | `state = unavailable`, `count = null` | `activitypub.php#ap-replies` |
 | Scheduled content | All scheduled Stream records; earliest saved UTC due time, ordered by ID for ties | Empty scheduled set, not an empty future-only subset | `state = unavailable`, `count = null`, no preview | `content.php?status=scheduled` |
 
 `_bonumark_stream/app/dashboard.php` queries each source independently. Database exceptions and failed query returns produce unavailable results. Compatibility helpers that return zero or an empty array on error are not used. Technical exception details are never included in the page.
 
 ## Presentation
 
-- **Needs attention:** independently conditional pending-comment and owner-approval rows. A saved timestamp at or before the current instant adds **Scheduled content needs review**, its saved title and time, and a management link. This does not diagnose scheduler failure.
+- **Needs attention:** independently conditional rows for pending comments, commenter approvals, follow requests, and replies from other servers. A saved timestamp at or before the current instant adds **Scheduled content needs review**, its saved title and time, and a management link. This does not diagnose scheduler failure.
 - **Scheduled post not published:** one row in Needs attention for each due post the last scheduled-task run skipped because it could not be published, while it stays scheduled: its title (or body excerpt), the reason, such as a published post that already has its slug, and a link to its editor. `bms_scheduled_posts_skipped()` in `_bonumark_stream/app/scheduler.php` reads them. A failed read shows no row; the Scheduled content source reports its own failure.
 - **Scheduled next:** shown only when the earliest saved due time across the whole scheduled set lies in the future. The saved title (or body excerpt for an untitled record), date, time, configured IANA timezone and date-appropriate abbreviation are displayed. Other records remain on the Scheduled list.
-- **Quiet:** **Nothing awaiting your review** requires all three sources to be included, successfully queried and empty. Its three absence statements are scoped to these sources.
+- **Quiet:** **Nothing awaiting your review** requires every source to be included, successfully queried and empty: comments, commenter approvals and scheduled content, and with ActivityPub on, follow requests and replies from other servers. Its absence statements are scoped to these sources.
 - **Unavailable:** names each failed source with a management link. Independently verified work and empty results remain visible. No full quiet statement appears.
 - **Missing or invalid due time:** the existing record prevents quiet and requires review. No date is invented. Such a record takes priority over a future preview until its saved schedule can be interpreted.
 

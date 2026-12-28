@@ -121,13 +121,13 @@ function apd_run(?BmsActivityPubDeliveryRun $run = null): void
     bms_activitypub_run_response_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher'], $run);
 }
 
-/** A note of the account at https://$host/users/$name in the site's cache. Returns its address. */
-function apd_note(int $actorId, string $host, string $name): string
+/** A note of the account at https://$host/users/$name in the site's cache, sent to $visibility. Returns its address. */
+function apd_note(int $actorId, string $host, string $name, string $visibility = 'public'): string
 {
     static $number = 0;
     $uri = "https://{$host}/notes/" . ++$number;
     apd_insert('activitypub_remote_objects', ['remote_actor_id' => $actorId, 'actor_uri' => "https://{$host}/users/{$name}", 'object_uri' => $uri, 'object_type' => 'Note', 'content_html' => '<p>Hi</p>', 'content_text' => 'Hi', 'content_hash' => hash('sha256', 'Hi'),
-        'metadata_json' => '{}', 'lifecycle_state' => 'active', 'fetched_at' => apd_time(0), 'expires_at' => apd_time(3600), 'created_at' => apd_time(0), 'updated_at' => apd_time(0)]);
+        'metadata_json' => (string)json_encode($visibility !== '' ? ['visibility' => $visibility] : new stdClass()), 'lifecycle_state' => 'active', 'fetched_at' => apd_time(0), 'expires_at' => apd_time(3600), 'created_at' => apd_time(0), 'updated_at' => apd_time(0)]);
     return $uri;
 }
 

@@ -5,6 +5,7 @@ if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
     exit;
 }
 require_once __DIR__ . '/../_bonumark_stream/app/functions.php';
+require_once __DIR__ . '/../_bonumark_stream/app/activitypub-interactions.php';
 /** Core owner-facing ActivityPub presentation helpers. */
 function bms_ap_admin_h($value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 function bms_ap_admin_page_number($value): int { return max(1, min(100000, (int)$value)); }
@@ -46,6 +47,24 @@ function bms_ap_admin_reply_lines(array $reply): string {
         if ($line!=='') { $lines[]=$line; }
     }
     return implode("\n",$lines);
+}
+/** What the owner has to know of a remote reply before approving it, above its text. */
+function bms_ap_admin_reply_marks(array $reply, array $details): void {
+    $marks=[];
+    if ((string)($reply['lifecycle_state']??'')==='active' && bms_activitypub_reply_changed_since_approval($reply)) {
+        $marks[]='You approved this reply before, and it has changed since. It isn’t public until you approve it again.';
+    }
+    $private=bms_activitypub_visibility_label($details['visibility']);
+    if ($private!=='') { $marks[]=$private.'. Visitors don’t see it, even when you approve it.'; }
+    if ($details['warning']!=='') { $marks[]='Content warning: '.$details['warning']; }
+    foreach ($marks as $mark) { echo '<p><strong>'.bms_ap_admin_h($mark).'</strong></p>'; }
+}
+/** The pictures and other media of a remote reply, as links to them. */
+function bms_ap_admin_reply_media(array $media): void {
+    foreach ($media as $item) {
+        $kind=['video'=>'Video','audio'=>'Audio'][$item['kind']] ?? 'Picture';
+        echo '<p><a href="'.bms_ap_admin_h($item['url']).'" rel="nofollow noopener noreferrer">'.bms_ap_admin_h($kind.($item['alt_text']!=='' ? ': '.$item['alt_text'] : ', without a description')).'</a></p>';
+    }
 }
 function bms_ap_admin_attention(array $checks, array $queueSummary, array $queueIssues): array {
     $failures=array_values(array_filter($checks, static fn(array $c): bool => ($c['status']??'')!=='pass'));
