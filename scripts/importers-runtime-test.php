@@ -2267,6 +2267,18 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     bts_check(str_contains($exact, 'The Harbor Cafe') && str_contains($city, 'Paoli'), 'Its page shows the place, or the city, as the file says');
     bts_check(!str_contains($city, 'The Harbor Cafe') && !str_contains($city, 'Riverside'), 'A place the file hides is not on its page');
 
+    // A mode the site doesn't know shows the least, the city alone, uploaded or from Markdown Folders. No mode is the place's name and city, as before (Work 88B).
+    foreach (['hidden' => 'hidden', 'none' => ''] as $name => $mode) {
+        importers_import($site, $owner, "check-in-{$name}.md", 'text/markdown', $file('check-in-' . $name, $mode), ['target_status' => 'published']);
+        bts_run($site, "file_put_contents(__DIR__ . '/_bonumark_stream/content/published/folder-{$name}.md', \$arguments['text']);", ['text' => $file('folder-' . $name, $mode)]);
+    }
+    bts_request($site, '/admin/import-markdown.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/import-markdown.php', $owner)['body'])]);
+    foreach (['check-in-', 'folder-'] as $from) {
+        $hidden = bts_request($site, '/stream/' . $from . 'hidden/', $visitor)['body'];
+        bts_check(str_contains($hidden, 'Coffee.') && str_contains($hidden, 'Paoli') && !str_contains($hidden, 'The Harbor Cafe') && !str_contains($hidden, 'Riverside'), $from . 'hidden: a word the site doesn\'t know as the display mode shows the city alone');
+        bts_check(str_contains(bts_request($site, '/stream/' . $from . 'none/', $visitor)['body'], 'The Harbor Cafe'), $from . 'none: a place without a display mode shows its name');
+    }
+
     // The media choice leaves code as it is, and counts nothing in it.
     $u = 'https://images.example';
     $code = "Look:\n\n```\n![a]({$u}/block.jpg)\n\n\n\n[b]({$u}/b)\n```\n\nIn `![c]({$u}/span.jpg)` and\n\n> ```\n> ![d]({$u}/quoted.jpg)\n> ```\n\n![e]({$u}/shown.jpg) [`f`]({$u}/f)";

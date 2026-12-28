@@ -33,9 +33,18 @@ function bms_place_display_modes(): array
     ];
 }
 
+/**
+ * How a place shows, as one of bms_place_display_modes(). No mode is Place
+ * name and city, as posts and files from before there were modes have none. A
+ * word this site doesn't know, as one typed in a Markdown file, is City only,
+ * which shows the least: it can't be told what it was meant to hide.
+ */
 function bms_place_normalize_display_mode(string $mode): string
 {
-    return array_key_exists($mode, bms_place_display_modes()) ? $mode : 'exact';
+    if (trim($mode) === '') {
+        return 'exact';
+    }
+    return array_key_exists($mode, bms_place_display_modes()) ? $mode : 'city';
 }
 
 function bms_place_normalize_category(string $category): string
