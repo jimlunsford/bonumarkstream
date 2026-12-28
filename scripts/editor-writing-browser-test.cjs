@@ -190,6 +190,52 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await linked(), [[at, true, false]], 'Bold text with a space before its last marks stays bold after an edit');
   });
 
+  // Work 89: Ctrl+B and Ctrl+I both on while typing. Chrome writes one of the
+  // two as a style there, which the page does not let it use. Each letter is
+  // read by the weight and the slant the pane shows it in, and is stored so.
+  await step('Typing in bold and italics', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const shown = () => page.evaluate(() => {
+      const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT);
+      let seen = '';
+      while (walker.nextNode()) {
+        const style = getComputedStyle(walker.currentNode.parentElement);
+        const marks = (Number(style.fontWeight) >= 600 ? 'b' : '') + (style.fontStyle === 'normal' ? '' : 'i');
+        for (const letter of walker.currentNode.data.replace(/\s+/g, '')) { seen += letter + marks + ' '; }
+      }
+      return seen;
+    });
+    for (const [start, keys, expected] of [
+      ['say', [' ', '^b', '^i', 'one'], 'say ***one***'],
+      ['say', [' ', '^i', '^b', 'one', '^i', '^b', ' done'], 'say ***one*** done'],
+      ['say', [' ', '^b', '^i', 'one', '^b', ' it'], 'say ***one*** *it*'],
+      ['say', [' ', '^b', '^i', 'one', '^i', ' it'], null],
+      ['say', [' ', '^i', 'one ', '^b', 'two', '^b', '^i', ' done'], 'say *one **two*** done'],
+      ['say', [' ', '^b', 'one ', '^i', 'two', '^i', '^b', ' done'], 'say **one _two_** done'],
+      ['say', [' ', '^b', '^i', 'one', 'Enter', 'two', '^b', ' it'], 'say ***one***\n\n***two*** *it*'],
+      ['- item', ['Enter', '^b', '^i', 'one', '^b', ' it'], '- item\n- ***one*** *it*'],
+      ['say', [' ', '^b', '^i', '\u6771\u4eac', '^i', '^b', '\u3067\u3059'], 'say ***\u6771\u4eac***\u3067\u3059'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) {
+        if (/^\^/.test(one)) { await key('Control+' + one[1]); } else if (one === 'Enter') { await key(one); } else { await page.keyboard.type(one); }
+      }
+      const seen = await shown();
+      const stored = await read();
+      if (expected !== null) { same(stored, expected, keys.join(' ') + ' after ' + start + ' is stored with the marks that were on'); }
+      await mode('visual');
+      same(await shown(), seen, 'Read again, ' + keys.join(' ') + ' shows each letter as it was typed');
+    }
+    await fill('say'); await page.click('#visual-editor'); await key('Control+End');
+    await key('Control+b'); await key('Control+i'); await page.keyboard.type(' one');
+    for (let i = 0; i < 12 && await page.evaluate(() => document.querySelector('#visual-editor').textContent.trim() !== 'say'); i += 1) { await key('Control+z'); }
+    same(await read(), 'say', 'Undo takes back what was typed in bold and italics');
+    // What a paste brings in is read as before.
+    await fill('say'); await page.click('#visual-editor'); await key('Control+End');
+    await paste('two', '<i style="font-weight: bold;">two</i>');
+    same(await read(), 'say*two*', 'A pasted style is not read');
+  });
+
   await step('Text a code box shows', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const boxed = 'Run:\n\n```sh\nls\ncd x\n```\n\nThen **read** it.\n\nEnd.';

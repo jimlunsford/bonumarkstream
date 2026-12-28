@@ -2600,8 +2600,124 @@
     return mdKeepsBlocks(level, assembled) ? assembled.lines : mdAssemble(level, pieces, false).lines;
   }
 
+  // Bold and italics that Chrome wrote as the style of an element: typing with
+  // both on gives <i style="font-weight: bold;">. The elements of holder with
+  // such a style and no other, each with whether it gives bold and italics
+  // (true), takes them away (false), or says nothing of them (null). The page's
+  // Content-Security-Policy keeps a style attribute from the element's style,
+  // so what it says is read by itself. One that only takes away what no bold or
+  // italic element gives, as bold typed in a heading does, isn't among them.
+  function mdStyledNodes(holder) {
+    const found = [];
+    holder.querySelectorAll('b[style], strong[style], i[style], em[style], span[style]').forEach(function (node) {
+      const style = document.createElement('span').style;
+      style.cssText = node.getAttribute('style');
+      const names = Array.from(style);
+      if (!names.length || names.some(function (name) { return name !== 'font-weight' && name !== 'font-style'; })) { return; }
+      const gives = names.map(function (name) {
+        const value = style.getPropertyValue(name);
+        const given = /^(?:inherit|initial|unset|revert)/.test(value) ? null
+          : (name === 'font-style' ? value !== 'normal' : (/^\d/.test(value) ? Number(value) >= 600 : /^bold/.test(value)));
+        const elements = name === 'font-style' ? 'em, i' : 'strong, b';
+        const around = node.closest(elements);
+        return { elements: elements, tag: name === 'font-style' ? 'i' : 'b', given: given === false && (!around || !holder.contains(around)) ? null : given };
+      });
+      if (gives.some(function (mark) { return mark.given !== null; })) { found.push({ node: node, style: style.cssText, gives: gives }); }
+    });
+    return found;
+  }
+
+  // The pane shows what such a style says, so what is typed next, and Ctrl+B
+  // or Ctrl+I after it, go on from what the owner sees.
+  function showStyledNodes(visual) {
+    mdStyledNodes(visual).forEach(function (styled) {
+      if (styled.node.style.cssText !== styled.style) { styled.node.style.cssText = styled.style; }
+    });
+  }
+
+  // What is typed first after Ctrl+B and Ctrl+I at the caret, where plain text
+  // turns bold and italic, or text that is both turns out of the outer of the
+  // two: Chrome would write one of them as a style, which the page's
+  // Content-Security-Policy keeps from the text, so the pane showed one mark
+  // and went on with it. Written as elements, both show, and typing goes on in
+  // them. Every other switch Chrome writes with elements itself.
+  function typeMarked(visual, event) {
+    if (event.inputType !== 'insertText' || event.isComposing || !event.data || !selectionInside(visual)) { return; }
+    const range = rangeInside(visual);
+    const at = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
+    if (!range.collapsed || at.closest('h1, h2, h3, h4, h5, h6, th, pre, code, a')) { return; }
+    const style = getComputedStyle(at);
+    const bold = document.queryCommandState('bold');
+    const italic = document.queryCommandState('italic');
+    const inBold = Number(style.fontWeight) >= 600;
+    const inItalic = style.fontStyle !== 'normal';
+    const innermost = at.closest('strong, b, em, i');
+    const inner = innermost && /^(em|i)$/i.test(innermost.tagName) ? bold && !italic : italic && !bold;
+    if (!(bold && italic && !inBold && !inItalic) && (!inBold || !inItalic || (bold && italic) || inner)) { return; }
+    let html = escapeHtml(event.data).replace(/^ | $/g, '&nbsp;');
+    if (italic) { html = '<i>' + html + '</i>'; }
+    if (bold) { html = '<b>' + html + '</b>'; }
+    event.preventDefault();
+    document.execCommand('insertHTML', false, bold || italic ? html : '<span>' + html + '</span>');
+  }
+
+  // container with each of those styles as an element, <b><i>: container
+  // itself where it holds none, and a copy otherwise, so the pane stays as the
+  // browser made it.
+  function mdStyledMarks(container) {
+    if (!mdStyledNodes(container).length) { return container; }
+    const copy = container.cloneNode(true);
+    mdStyledNodes(copy).forEach(function (styled) {
+      let node = styled.node;
+      node.removeAttribute('style');
+      styled.gives.forEach(function (mark) {
+        const around = node.closest(mark.elements);
+        const inside = around !== null && copy.contains(around);
+        if (mark.given === true && !inside) {
+          const wrap = document.createElement(mark.tag);
+          node.replaceWith(wrap);
+          wrap.appendChild(node);
+        } else if (mark.given === false && inside) {
+          node = mdTakenOut(node, around);
+        }
+      });
+    });
+    return copy;
+  }
+
+  // node out of around, the bold or italic element it is or is in, which is
+  // left in two where node stood inside it. What stands between the two goes
+  // with node. A link or a block between them keeps node where it is.
+  function mdTakenOut(node, around) {
+    if (node === around) {
+      const plain = document.createElement('span');
+      plain.append.apply(plain, Array.from(node.childNodes));
+      node.replaceWith(plain);
+      return plain;
+    }
+    for (let parent = node.parentElement; parent !== around; parent = parent.parentElement) {
+      if (parent.tagName === 'A' || mdIsBlockNode(parent)) { return node; }
+    }
+    let moved = node;
+    for (let parent = node.parentElement, last = false; !last; parent = moved.parentElement) {
+      last = parent === around;
+      const rest = parent.cloneNode(false);
+      while (moved.nextSibling) { rest.appendChild(moved.nextSibling); }
+      parent.after(moved);
+      if (rest.childNodes.length) { moved.after(rest); }
+      if (!parent.childNodes.length) { parent.remove(); }
+      if (!last) {
+        const wrap = rest.cloneNode(false);
+        moved.replaceWith(wrap);
+        wrap.appendChild(moved);
+        moved = wrap;
+      }
+    }
+    return node;
+  }
+
   function mdMergeVisual(documentLevel, visual) {
-    return mdMergeLevel(documentLevel, visual).map(function (line) { return line.text; }).join('\n');
+    return mdMergeLevel(documentLevel, mdStyledMarks(visual)).map(function (line) { return line.text; }).join('\n');
   }
 
   function stripUnsafeEditorNodes(holder) {
@@ -4051,9 +4167,13 @@
     visual.addEventListener('keydown', function (event) {
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && String(event.key).toLowerCase() === 'z' && undoReplacedPane(visual)) { event.preventDefault(); }
     });
-    visual.addEventListener('beforeinput', function (event) { tidyPaneHistory(visual, event); });
+    visual.addEventListener('beforeinput', function (event) {
+      tidyPaneHistory(visual, event);
+      typeMarked(visual, event);
+    });
     visual.addEventListener('input', function (event) {
       tidyPaneHistory(visual, event);
+      showStyledNodes(visual);
       markVisualEdited(root);
     });
 
