@@ -32,10 +32,15 @@ function bms_profile_normalize_public_url(string $url, string $label = 'URL', in
     return $url;
 }
 
-/** The links of the form's rows ('label', 'url'), checked. A row without either is none. */
-function bms_profile_normalize_links_input(array $rows): array
+/**
+ * The links of the form's rows ('label', 'url'), checked. A row without
+ * either is none. An address that is in $stored, the Profile's links as they
+ * are stored, stays as it is: one from before a limit stops no save.
+ */
+function bms_profile_normalize_links_input(array $rows, array $stored = []): array
 {
     $links = [];
+    $known = array_map(static fn(mixed $link): string => is_array($link) ? trim((string)($link['url'] ?? '')) : '', $stored);
     foreach ($rows as $row) {
         $label = bms_profile_text_with_limit($row['label'], 60, 'Profile link label');
         $urlRaw = trim($row['url']);
@@ -48,9 +53,15 @@ function bms_profile_normalize_links_input(array $rows): array
         if ($urlRaw === '') {
             throw new RuntimeException('Each profile link needs a URL.');
         }
+        if (!in_array($urlRaw, $known, true)) {
+            if (bms_text_length((preg_match('#^https?://#i', $urlRaw) === 1 ? '' : 'https://') . $urlRaw) > BMS_PROFILE_LINK_LIMIT) {
+                throw new RuntimeException('The URL of the Profile link "' . $label . '" is too long. Keep it under ' . BMS_PROFILE_LINK_LIMIT . ' characters.');
+            }
+            $urlRaw = bms_profile_normalize_public_url($urlRaw, 'profile link URL');
+        }
         $links[] = [
             'label' => $label,
-            'url' => bms_profile_normalize_public_url($urlRaw, 'profile link URL'),
+            'url' => $urlRaw,
         ];
     }
 
