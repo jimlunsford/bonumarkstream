@@ -176,6 +176,22 @@ bts_section('A delivery is tried for nearly three days', static function (): voi
         [$row, $waits] = $tries(20);
         bts_check($row['status'] === 'dead' && $waits === $right, 'After HTTP 429 with Retry-After ' . $after . ' the tries wait ' . implode(', ', $waits) . ' minutes');
     }
+    // A number of seconds or a date of HTTP, whatever the site's time zone (Work 89). Anything else is no answer.
+    $zone = date_default_timezone_get();
+    $wrong = [];
+    foreach (['America/New_York', 'Asia/Tokyo', 'UTC'] as $name) {
+        date_default_timezone_set($name);
+        $at = time() + 7200;
+        foreach (['600' => 600, '0' => 1, '999999' => 86400, gmdate('D, d M Y H:i:s', $at) . ' GMT' => 7200, gmdate('l, d-M-y H:i:s', $at) . ' GMT' => 7200, gmdate('D M ', $at) . str_pad(gmdate('j', $at), 2, ' ', STR_PAD_LEFT) . gmdate(' H:i:s Y', $at) => 7200, 'Wed, 21 Oct 2015 07:28:00 GMT' => 1,
+            '' => 77, '-5' => 77, '+5' => 77, '1.5' => 77, 'tomorrow' => 77, 'soon' => 77, '5 minutes' => 77, '2099-01-01' => 77, 'Mon, 21 Oct 2099 07:28:00 GMT' => 77, 'Wed, 99 Oct 2099 07:28:00 GMT' => 77] as $value => $right) {
+            $seconds = bms_activitypub_retry_after_seconds(['headers' => ['retry-after' => [(string)$value]]], 77);
+            if (abs($seconds - $right) > ($right === 7200 ? 2 : 0)) {
+                $wrong[] = $name . ' ' . $value . ': ' . $seconds;
+            }
+        }
+    }
+    date_default_timezone_set($zone);
+    bts_check($wrong === [], 'Retry-After is read as seconds or as a date of HTTP, and as nothing else (' . bts_show($wrong) . ')');
     $GLOBALS['apd_headers'] = [];
     $GLOBALS['apd_answers']['https://masto.example/inbox'] = 503;
 

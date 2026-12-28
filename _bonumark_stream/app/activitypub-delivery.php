@@ -804,6 +804,11 @@ function bms_activitypub_manual_retry_publication_delivery(int $deliveryId): boo
     return $stmt->rowCount() > 0;
 }
 
+/**
+ * How long another server asks to wait: Retry-After is a number of seconds or
+ * a date of HTTP, in any of its three forms. Anything else is no answer, and
+ * $fallback holds.
+ */
 function bms_activitypub_retry_after_seconds(array $response, int $fallback): int
 {
     $headers = is_array($response['headers'] ?? null) ? $response['headers'] : [];
@@ -812,8 +817,15 @@ function bms_activitypub_retry_after_seconds(array $response, int $fallback): in
     if (preg_match('/^[0-9]+$/', $value) === 1) {
         return max(1, min(86400, (int)$value));
     }
-    $timestamp = $value !== '' ? strtotime($value) : false;
-    return $timestamp !== false ? max(1, min(86400, $timestamp - time())) : $fallback;
+    $value = (string)preg_replace('/\s+/', ' ', $value);
+    foreach (['D, d M Y H:i:s \\G\\M\\T', 'l, d-M-y H:i:s \\G\\M\\T', 'D M j H:i:s Y'] as $form) {
+        $time = DateTimeImmutable::createFromFormat('!' . $form, $value, new DateTimeZone('UTC'));
+        // One that doesn't exist is read as another.
+        if ($time !== false && $time->format($form) === $value) {
+            return max(1, min(86400, $time->getTimestamp() - time()));
+        }
+    }
+    return $fallback;
 }
 
 /** The ids of the remote actors a delivery is for. */
