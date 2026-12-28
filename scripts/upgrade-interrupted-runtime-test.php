@@ -559,6 +559,27 @@ bts_section('A strict umask, and what is in an upgrade\'s way', static function 
     file_put_contents($root . '/_bonumark_stream/app/mine.php', "<?php\n");
     $check = bts_capture([PHP_BINARY, $root . '/scripts/deployment-check.php'], null, 300, null, $root);
     bts_check($check['status'] === 0 && str_contains($check['stdout'], 'kept by upgrades as yours: _bonumark_stream/app/mine.php, admin/my-notes.php, assets/my-logo.svg.'), 'The deployment check passes with files of the owner\'s in place, and names each');
+    // Folders only another account may open, as an export's working folder is.
+    if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+        bts_skip('A folder this account can\'t read is passed over and named', 'root may read any folder.');
+    } else {
+        $closed = ['_bonumark_stream/tmp/upgrades/20261201-101010-1a2b3c4d', 'docs/closed'];
+        foreach ($closed as $folder) {
+            mkdir($root . '/' . $folder, 0700, true);
+            chmod($root . '/' . $folder, 0);
+        }
+        $check = bts_capture([PHP_BINARY, $root . '/scripts/deployment-check.php'], null, 300, null, $root);
+        bts_check($check['status'] === 0 && $check['stderr'] === '' && str_contains($check['stdout'], "NOTE: Folders this account can't read were passed over, so files in them are not checked: " . implode(', ', $closed) . '.') && str_contains($check['stdout'], '_bonumark_stream/app/mine.php') && str_contains($check['stdout'], 'Deployment check passed.'), 'A folder this account can\'t read is passed over and named, and the check goes on and passes');
+        $help = file_get_contents($root . '/admin/help.php');
+        file_put_contents($root . '/admin/help.php', 'cut');
+        $check = bts_capture([PHP_BINARY, $root . '/scripts/deployment-check.php'], null, 300, null, $root);
+        bts_check($check['status'] === 1 && str_contains($check['stderr'], 'admin/help.php'), 'It still fails for a changed file of the release');
+        file_put_contents($root . '/admin/help.php', $help);
+        foreach ($closed as $folder) {
+            chmod($root . '/' . $folder, 0700);
+            rmdir($root . '/' . $folder);
+        }
+    }
     unlink($root . '/_bonumark_stream/app/mine.php');
     // A page that looks at the lock can hold it as the upgrade hands over to the migrations.
     $holder = proc_open([PHP_BINARY, '-r', '$lock = fopen($argv[1], "r"); flock($lock, LOCK_EX); echo "held\n"; usleep(600000);', $root . '/_bonumark_stream/tmp/migration.lock'], [1 => ['pipe', 'w']], $pipes);
