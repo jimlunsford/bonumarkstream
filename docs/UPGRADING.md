@@ -155,6 +155,13 @@ These changes are in the source after v0.8.11 and will ship in the next developm
 - **Admin says why an upgrade can't run.** Admin → Upgrade shows the largest ZIP this server takes, names it when yours is larger, and points to the owner-run script. A ZIP of the source repository is told which file to use. A database change that fails points to PHP's error log, and to a missing right of the database user as the usual cause. System Check warns when PHP's upload limit is too small for a release.
 - **System Check has a Package integrity row.** It compares every file of the release with what the release shipped, names those that differ or are missing, and says how to put them right.
 - **The owner-run script works from outside an older site again,** back to v0.6.0, and `--check` names everything in an upgrade's way: folders, files, the lock and the disk. [Installation](INSTALL.md#fresh-install-on-a-locked-down-application-tree) has a worked example of the rights two accounts need.
+- **A WordPress import keeps your pictures, bold, code and quotes.** A picture that was a link showed as broken text and wasn't copied, and a picture or link written with single quotes was lost. Bold, italics and code came in as plain text, in JSON imports too, and code blocks lost their spaces. A post now comes in through the same reading of HTML as a JSON body, with its picture titles. Posts imported earlier keep what they were stored with; to bring one in again, move it to Trash first.
+- **WordPress captions, galleries and players come in.** `[caption]` and `[gallery]` showed as code, and videos, sound files and players vanished. Now a gallery shows its pictures and a player is a link to its address. What the file doesn't hold is counted.
+- **Line breaks stay** in imports of older WordPress posts and of X and Bluesky posts.
+- **A published WordPress post without a GMT date keeps its date**, instead of getting the day of the import, and a post whose title is in another script, such as Japanese or Russian, is imported under an address by its date.
+- **An X archive brings its videos and all its photos.** A video became a still picture at X, and photos past about 61 MB were asked of X instead of read from your archive. Your own threads now come in, replies to other people stay out, an archive zipped again is read, and the preview counts what stays out or comes in cut.
+- **A Bluesky import keeps your own threads** and counts replies to others, quotes and videos. An account with many likes no longer stops with an error page, a file cut short says so, and importing again after a change of time zone adds no posts twice.
+- **Long HTML is previewed at once.** A file of a few hundred kilobytes with comments left open could take minutes.
 
 The next ones are in the upgrader itself. An upgrade is run by the version a site has, so they help from the upgrade after this one on:
 
@@ -163,13 +170,6 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **Visitors wait for a moment instead of seeing errors.** While the new files are put in place, pages answer HTTP 503 with `Retry-After` and say that the site is being updated. A stopped upgrade keeps no page shut for more than ten minutes.
 - **Run Upgrade pressed twice, or a lost connection, no longer hides the result.** The button is off once it's pressed. Your next visit to Admin says that the upgrade is complete, and runs its last step.
 - **New files get the rights of the files beside them,** whatever the umask of the account that runs the upgrade, and an upgrade run as `root` leaves none of the software to `root`. A lock file another account made no longer stops an upgrade.
-- **A WordPress import keeps your pictures, bold, code and quotes.** A picture that was a link showed as broken text and wasn't copied, and a picture or link written with single quotes was lost. Bold, italics and code came in as plain text, in JSON imports too, and code blocks lost their spaces. A post now comes in through the same reading of HTML as a JSON body, with its picture titles. Posts imported earlier keep what they were stored with; to bring one in again, move it to Trash first.
-- **WordPress captions, galleries and players come in.** `[caption]` and `[gallery]` showed as code, and videos, sound files and players vanished. Now a gallery shows its pictures and a player is a link to its address. What the file doesn't hold is counted.
-- **Line breaks stay** in imports of older WordPress posts and of X and Bluesky posts.
-- **A published WordPress post without a GMT date keeps its date**, instead of getting the day of the import, and a post whose title is in another script, such as Japanese or Russian, is imported under an address by its date.
-- **An X archive brings its videos and all its photos.** A video became a still picture at X, and photos past about 61 MB were asked of X instead of read from your archive. Your own threads now come in, replies to other people stay out, an archive zipped again is read, and the preview counts what stays out or comes in cut.
-- **A Bluesky import keeps your own threads** and counts replies to others, quotes and videos. An account with many likes no longer stops with an error page, a file cut short says so, and importing again after a change of time zone adds no posts twice.
-- **Long HTML is previewed at once.** A file of a few hundred kilobytes with comments left open could take minutes.
 
 ## v0.8.11 development build
 
