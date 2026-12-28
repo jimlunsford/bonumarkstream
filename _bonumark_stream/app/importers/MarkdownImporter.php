@@ -62,6 +62,12 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
         $tags = isset($parsed['tags']) && is_array($parsed['tags']) ? $parsed['tags'] : [];
 
         $notPublic = bms_import_not_public_reason($frontMatter);
+        // The place of a check-in, and how it shows, as Markdown Folders
+        // reads them.
+        $place = [];
+        foreach (bms_portability_location_keys() as $key) {
+            $place[$key] = (string)($parsed[$key] ?? '');
+        }
         $item = bms_import_make_item([
             'title' => $title,
             'slug' => $slug,
@@ -82,7 +88,7 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
                 'source_not_public' => $notPublic !== '' ? '1' : '',
                 'unpublished_draft' => bms_import_markdown_is_unpublished($parsed) ? '1' : '',
                 'remote_api' => bms_content_is_remote_api_post(['front_matter' => $frontMatter]) ? '1' : '',
-            ],
+            ] + $place,
         ]);
         if ($publishedAt === '' && ($dated = bms_import_markdown_created_raw($parsed)) !== '') {
             $result->addWarning($name . ': ' . bms_import_date_unread_text($dated));
