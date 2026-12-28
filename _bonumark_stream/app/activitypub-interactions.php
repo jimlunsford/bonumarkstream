@@ -495,11 +495,17 @@ function bms_activitypub_kept_reply_details(?array $note): array
 
 /**
  * Whether two receipts' details (bms_activitypub_reply_receipt_details()) show
- * the same: the warning, and each picture with its description. Of a reply an
- * earlier version stored, the pictures aren't known, and the site showed none.
+ * the same: the warning, and each picture with its description. One that was
+ * private and isn't any more doesn't: visitors would see it for the first
+ * time. Of a reply an earlier version stored, the pictures aren't known, and
+ * the site showed none. Whom a reply was sent to isn't known when its receipt
+ * keeps nothing of it, and that is no change.
  */
 function bms_activitypub_reply_shows_same(array $left, array $right): bool
 {
+    if ($right['visibility'] === 'public' && !in_array($left['visibility'], ['public', ''], true)) {
+        return false;
+    }
     if (!$left['complete']) {
         return $right['warning'] === '';
     }
@@ -553,8 +559,8 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
 
 /**
  * Take an author's edit of a reply. An approved reply whose cleaned text,
- * pictures or warning differ waits for approval again, and isn't public until
- * then. It keeps the moderator who approved it and loses the time, which
+ * pictures or warning differ, or that was private and is sent to the public
+ * now, waits for approval again, and isn't public until then. It keeps the moderator who approved it and loses the time, which
  * tells it from one that never was (bms_activitypub_reply_changed_since_approval()).
  */
 function bms_activitypub_process_reply_update(array $activity, int $receiptId): string

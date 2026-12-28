@@ -11,7 +11,8 @@
  * - an answer to a note names its author, and its page says what it answers
  *   when that note is public;
  * - replies and followed notes that are only a picture, polls and articles;
- * - an approved reply that changes waits for approval again;
+ * - an approved reply that changes waits for approval again, and so does a
+ *   private one that is sent to the public;
  * - whom a note was sent to, and no Boost of one that isn't public;
  * - content warnings, sensitive pictures, and a stored note that can't be
  *   cleaned again.
@@ -404,6 +405,35 @@ bts_section('Content warnings, private replies and pictures in moderation and on
         bms_activitypub_trim_inbox_receipts();
         apc_update($ann, $old);
         bts_check(apc_reply_row($old)['moderation_state'] === $state, 'An earlier version\'s approved reply with ' . $what . ', sent again unchanged: ' . $state);
+    }
+
+    // A private reply the owner approved, which its author then sends to the public with the same words.
+    foreach (['only to the owner' => [[APC_ACTOR], []], 'to followers' => [[$ann . '/followers'], [APC_ACTOR]], 'to others too' => [[APC_ACTOR, 'https://other.example/users/bo'], []]] as $whom => [$to, $cc]) {
+        $words = 'Sent first ' . $whom;
+        apd_sql('DELETE FROM {p}throttle_hits');
+        $reply = apc_note($ann, '<p>' . $words . '</p>', ['inReplyTo' => $object, 'to' => $to, 'cc' => $cc]);
+        apc_create($ann, $reply);
+        $id = (int)apc_reply_row($reply)['id'];
+        bms_activitypub_moderate_remote_reply($id, 'approve', 1);
+        $again = apc_update($ann, ['updated' => gmdate('Y-m-d\TH:i:s\Z')] + $reply);
+        bts_check($again === '202 reply_update_unchanged' && apc_reply_row($reply)['moderation_state'] === 'approved', 'Sent again ' . $whom . ', it stays approved');
+        apc_update($ann, ['to' => [APC_PUBLIC]] + $reply);
+        bts_check(apc_reply_row($reply)['moderation_state'] === 'pending' && !str_contains(apc_comments($post), $words) && bms_activitypub_reply_changed_since_approval(apc_reply_row($reply)), 'Sent to the public then, it waits for approval again');
+        bms_activitypub_moderate_remote_reply($id, 'approve', 1, $shown($reply)[1]);
+        apc_update($ann, ['updated' => gmdate('Y-m-d\TH:i:s\Z'), 'to' => [APC_PUBLIC]] + $reply);
+        bts_check(apc_reply_row($reply)['moderation_state'] === 'approved' && str_contains(apc_comments($post), $words), 'Approved again, it is public, and stays so');
+        apc_update($ann, $reply);
+        bts_check(apc_reply_row($reply)['moderation_state'] === 'approved' && !str_contains(apc_comments($post), $words), 'Made private, it is off the page, and nobody has to approve that');
+    }
+    // An earlier version kept whether a reply was public, and one whose receipt keeps nothing says nothing.
+    foreach (['wasn\'t public' => [['id' => ''], 'pending'], 'isn\'t known' => [null, 'approved']] as $what => [$kept, $state]) {
+        $old = apc_note($ann, '<p>From before: ' . $what . '</p>', ['inReplyTo' => $object, 'to' => [APC_ACTOR], 'cc' => []]);
+        apc_create($ann, $old);
+        $row = apc_reply_row($old);
+        apd_sql('UPDATE {p}activitypub_inbox_receipts SET activity_json = ? WHERE id = ?', [json_encode(['id' => $row['last_activity_uri'], 'type' => 'Create', 'actor' => $ann] + ($kept !== null ? ['object' => ['id' => $old['id']]] : [])), $row['last_receipt_id']]);
+        bms_activitypub_moderate_remote_reply((int)$row['id'], 'approve', 1);
+        apc_update($ann, ['to' => [APC_PUBLIC]] + $old);
+        bts_check(apc_reply_row($old)['moderation_state'] === $state, 'An earlier version\'s approved reply of which it ' . $what . ', sent to the public: ' . $state);
     }
 
     // What a reply's receipt keeps doesn't change when it is read again.
