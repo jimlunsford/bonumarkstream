@@ -2073,8 +2073,8 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
         $stored = importers_bodies($site, array_merge(...array_map(static fn(string $slug): array => ['json-' . $slug, 'wp-' . $slug], $slugs)));
         return array_map(static fn(string $from): array => array_map(static fn(string $slug): string => $stored[$from . '-' . $slug] ?? 'missing', $slugs), ['json', 'wp']);
     };
-    $links = ['Look!<a href="' . $u . '/s">here</a>', 'Look!<span><a href="' . $u . '/s">here</a></span> now', '<b>Look!<a href="' . $u . '/s">here</a></b>', 'Look!<a href="' . $u . '/s"><img src="' . $u . '/i.png" alt="Dusk"></a>', 'Look!<b><a href="' . $u . '/s">here</a></b>', 'Look!<img src="' . $u . '/i.png" alt="Dusk">', '<code>a!</code><a href="' . $u . '/s">here</a>'];
-    $kept = ["Look! [here]($u/s)", "Look! [here]($u/s) now", "**Look! [here]($u/s)**", "Look! [![Dusk]($u/i.png)]($u/s)", "Look!**[here]($u/s)**", "Look!![Dusk]($u/i.png)", "`a!`[here]($u/s)"];
+    $links = ['Look!<a href="' . $u . '/s">here</a>', 'Look!<span><a href="' . $u . '/s">here</a></span> now', '<b>Look!<a href="' . $u . '/s">here</a></b>', 'Look!<a href="' . $u . '/s"><img src="' . $u . '/i.png" alt="Dusk"></a>', 'Look!<b><a href="' . $u . '/s">here</a></b>', 'Look!<img src="' . $u . '/i.png" alt="Dusk">', '<code>a!</code><a href="' . $u . '/s">here</a>', '`a!<a href="' . $u . '/s">here</a>`'];
+    $kept = ["Look! [here]($u/s)", "Look! [here]($u/s) now", "**Look! [here]($u/s)**", "Look! [![Dusk]($u/i.png)]($u/s)", "Look!**[here]($u/s)**", "Look!![Dusk]($u/i.png)", "`a!`[here]($u/s)", "`a![here]($u/s)`"];
     bts_check_same($both('after-mark', $links), [$kept, $kept], 'A "!" right before a link leaves it a link, and one before a picture stays');
 
     // Bold and italics side by side (Work 89) come out of a WordPress post as they do of a JSON file, and italics right after italics in bold are one.
@@ -2083,9 +2083,9 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     bts_check_same($both('side', $shapes), [$kept, $kept], 'Italics and bold side by side show without their asterisks, from WordPress as from JSON');
 
     // A hard space at either end of bold or italics (Work 89) goes outside the marks, and stays in the text.
-    $hard = ['<i>&nbsp;A thought</i>', '<i>A thought&#160;</i>of mine', "x<b>\u{00A0}one&#xA0; </b>y", '<b><i>&nbsp;both</i></b>', '<i>a&nbsp;b</i>'];
+    $hard = ['<i>&nbsp;A thought</i>', '<i>A thought&#160;</i>of mine', "x<b>\u{00A0}one&#xA0; </b>y", '<b><i>&nbsp;both</i></b>', '<i>a&nbsp;b</i>', 'x <code>&nbsp;go</code> y', '<i>x<br><span class="s">&nbsp;</span></i>after'];
     $space = "\u{00A0}";
-    $kept = ["$space*A thought*", "*A thought*{$space}of mine", "x$space**one**$space y", "$space**_both_**", "*a{$space}b*"];
+    $kept = ["$space*A thought*", "*A thought*{$space}of mine", "x$space**one**$space y", "$space**_both_**", "*a{$space}b*", "x `{$space}go` y", "*x*  \n{$space}after"];
     bts_check_same($both('hard', $hard), [$kept, $kept], 'A hard space at either end of bold or italics goes outside the marks');
     $visitor = [];
     $body = bts_request($site, '/stream/wp-hard-0/', $visitor)['body'];

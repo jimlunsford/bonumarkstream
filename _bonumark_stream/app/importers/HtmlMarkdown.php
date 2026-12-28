@@ -370,7 +370,7 @@ final class BMS_HtmlMarkdown
             // The spaces and line breaks at either end go outside every mark
             // there, those in the elements it begins or ends with too.
             $outside = ['', ''];
-            foreach (self::spacesAtEnds($html, $inner, $close, $break) as $side => $spaces) {
+            foreach (self::spacesAtEnds($html, $inner, $close, $break, $kind !== 'code') as $side => $spaces) {
                 foreach ($spaces as [$at, $length]) {
                     if (!isset($moved[$at])) {
                         $moved[$at] = true;
@@ -399,18 +399,18 @@ final class BMS_HtmlMarkdown
     }
 
     /**
-     * The spaces, hard ones too, new lines and line breaks ($break) at the start and at the
+     * The spaces, with $hard hard ones too, new lines and line breaks ($break) at the start and at the
      * end of the HTML from $from to $to, those behind the tags it begins with, an empty element's
-     * too, and before the end tags it ends with, each as where it stands and its length.
+     * too, and before the tags it ends with, each as where it stands and its length.
      *
      * @return array{0:list<array{0:int,1:int}>,1:list<array{0:int,1:int}>}
      */
-    private static function spacesAtEnds(string $html, int $from, int $to, string $break): array
+    private static function spacesAtEnds(string $html, int $from, int $to, string $break, bool $hard): array
     {
         $first = [];
         $at = $from;
         while ($at < $to) {
-            $length = min(self::spaceAt($html, $at, true), $to - $at);
+            $length = min($hard ? self::spaceAt($html, $at, true) : strspn($html, " \t\n\r\0\x0B", $at), $to - $at);
             if ($length === 0 && $break !== '' && substr_compare($html, $break, $at, strlen($break)) === 0) {
                 $length = strlen($break);
             }
@@ -428,13 +428,13 @@ final class BMS_HtmlMarkdown
         for ($fromEnd = 0; $to - $fromEnd > $at;) {
             $end = $to - $fromEnd;
             $tail = substr($html, max($at, $end - 1024), min(1024, $end - $at));
-            $length = self::spaceBefore($tail, true);
+            $length = $hard ? self::spaceBefore($tail, true) : strlen($tail) - strlen(rtrim($tail));
             if ($length === 0 && $break !== '' && str_ends_with($tail, $break)) {
                 $length = strlen($break);
             }
             if ($length > 0) {
                 $last[] = [$end - $length, $length];
-            } elseif ($html[$end - 1] === '>' && preg_match('#</(?!a\s*>)[a-z][a-z0-9]*\s*>\z#i', substr($html, max($at, $end - 32), min(32, $end - $at)), $tag) === 1) {
+            } elseif ($html[$end - 1] === '>' && preg_match('#</?(?!(?:a|img|br)[\s/>])[a-z](?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>\z#i', $tail, $tag) === 1) {
                 $length = strlen($tag[0]);
             } else {
                 break;
@@ -526,7 +526,10 @@ final class BMS_HtmlMarkdown
      */
     private static function brackets(string $text): string
     {
-        $text = strtr($text, ['!' . self::HELD_LINK => '! ', self::HELD_LINK => '']);
+        if (str_contains($text, self::HELD_LINK)) {
+            $text = preg_replace_callback('/`[^`]*+`|!' . self::HELD_LINK . '/u', static fn(array $match): string => $match[0][0] === '`' ? $match[0] : '! ', $text) ?? $text;
+            $text = str_replace(self::HELD_LINK, '', $text);
+        }
         if (!str_contains($text, "!\u{FDD8}")) {
             return strtr($text, self::HELD_BRACKETS);
         }
