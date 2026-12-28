@@ -20,6 +20,8 @@ function bms_activitypub_publication_payload_max_bytes(): int
  */
 const BMS_ACTIVITYPUB_POST_NOT_PUBLISHED = 'Not sent: the post is no longer published.';
 const BMS_ACTIVITYPUB_POST_PUBLISHED_ANEW = 'Not sent: the post was withdrawn, then published again as a new one.';
+/** Why a delivery to a profile the owner blocked since is not sent. */
+const BMS_ACTIVITYPUB_RECIPIENT_BLOCKED = 'Not sent: you blocked who it was for.';
 
 function bms_activitypub_find_stream_post(int $postId): ?array
 {
@@ -74,23 +76,16 @@ function bms_activitypub_generation_is_live(int $postId, int $generation): bool
 
 /**
  * The object a live publication generation serves, at its object address
- * and in each Create and Update stored for it: the post's current text. That
- * is the object the generation stored last, with its Create or its latest
- * Update, while it was made from the post's text as it is now. Once the
- * post's text has changed with no Update stored, as when it was edited while
- * ActivityPub was paused, it is the post as it renders now. So an edit
- * withdraws the text it replaced. Null when the post is not published.
+ * and in each Create and Update stored for it: the post as it renders now,
+ * with its text, its address and its pictures' descriptions. So a change
+ * withdraws what it replaced, also one that sent no Update, as while
+ * ActivityPub was paused. Null when the post is not published.
  */
 function bms_activitypub_live_object(int $postId, array $localObject): ?array
 {
     $post = bms_activitypub_find_published_stream_post($postId);
     if (!is_array($post)) {
         return null;
-    }
-    $stored = json_decode((string)($localObject['last_object_json'] ?? ''), true, bms_activitypub_json_max_depth());
-    $current = (string)(bms_publication_state($post)['content_hash'] ?? '');
-    if (is_array($stored) && !array_is_list($stored) && $current !== '' && hash_equals((string)($localObject['content_hash'] ?? ''), $current)) {
-        return $stored;
     }
     $objectUri = trim((string)($localObject['object_uri'] ?? ''));
     $publishedAt = trim((string)($localObject['published_at'] ?? ''));
@@ -246,6 +241,85 @@ function bms_activitypub_actor_advertises_rfc9421(array $actor): bool
     return false;
 }
 
+/**
+ * What one run of the deliveries knows of the servers it asked: the ones that
+ * didn't answer, and how long it has been going.
+ */
+final class BmsActivityPubDeliveryRun
+{
+    /** How long a run goes on starting deliveries, in seconds. */
+    public const SECONDS = 25.0;
+
+    private float $began;
+    /** @var array<string,true> */
+    private array $unanswered = [];
+
+    public function __construct()
+    {
+        $this->began = microtime(true);
+    }
+
+    /** Whether the run may start something more: it is younger than $seconds. */
+    public function hasTime(float $seconds = self::SECONDS): bool
+    {
+        return microtime(true) - $this->began < $seconds;
+    }
+
+    /** The server at $url didn't answer. */
+    public function noAnswerFrom(string $url): void
+    {
+        $this->unanswered[bms_activitypub_actor_domain($url)] = true;
+    }
+
+    public function heardNothingFrom(string $url): bool
+    {
+        return isset($this->unanswered[bms_activitypub_actor_domain($url)]);
+    }
+
+    /**
+     * SQL that leaves out the addresses in $column on a server that didn't
+     * answer, and its parameters.
+     *
+     * @return array{sql:string,params:array<string,string>}
+     */
+    public function answeringSql(string $column): array
+    {
+        $sql = '';
+        $params = [];
+        foreach (array_keys($this->unanswered) as $index => $host) {
+            foreach (['/', ':'] as $place => $separator) {
+                $sql .= ' AND ' . $column . ' NOT LIKE :unanswered' . $index . '_' . $place;
+                $params['unanswered' . $index . '_' . $place] = 'https://' . addcslashes((string)$host, '\\%_') . $separator . '%';
+            }
+        }
+        return ['sql' => $sql, 'params' => $params];
+    }
+}
+
+/**
+ * Whether $error says that another server didn't answer: it couldn't be
+ * found or reached, or broke off. An answer it gave, or an error on this
+ * site, is something else.
+ */
+function bms_activitypub_is_no_answer(Throwable $error): bool
+{
+    return $error instanceof BmsActivityPubSecurityException && $error->securityReason() === 'no_answer';
+}
+
+/**
+ * The inbox a remote actor's deliveries go to, from its row: the shared inbox
+ * of its server when that is on the same host as the actor's own inbox, so
+ * one delivery reaches everyone there, and its own inbox otherwise. An actor
+ * can name any address as a shared inbox, so one on another host is not used,
+ * nor is one stored earlier.
+ */
+function bms_activitypub_actor_delivery_inbox(array $actor): string
+{
+    $own = trim((string)($actor['inbox_url'] ?? ''));
+    $shared = trim((string)($actor['shared_inbox_url'] ?? ''));
+    return $shared !== '' && $own !== '' && hash_equals(bms_activitypub_actor_domain($own), bms_activitypub_actor_domain($shared)) ? $shared : $own;
+}
+
 function bms_activitypub_publication_targets(int $postId = 0): array
 {
     $stmt = bms_db()->query("SELECT a.id, a.actor_uri, a.inbox_url, a.shared_inbox_url, a.document_json FROM " . bms_table('activitypub_followers') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . " a ON a.id = f.remote_actor_id WHERE f.state = 'accepted' ORDER BY a.id ASC");
@@ -267,7 +341,7 @@ function bms_activitypub_publication_targets(int $postId = 0): array
         if (!is_array($actor)) {
             continue;
         }
-        $target = trim((string)($actor['shared_inbox_url'] ?? '')) ?: trim((string)($actor['inbox_url'] ?? ''));
+        $target = bms_activitypub_actor_delivery_inbox($actor);
         if (!bms_activitypub_delivery_url_is_structurally_safe($target)) {
             continue;
         }
@@ -526,7 +600,7 @@ function bms_activitypub_store_publication_transition(array $transition): bool
         $updateObject = $pdo->prepare('UPDATE ' . bms_table('activitypub_local_objects') . ' SET content_hash = :content_hash, last_object_json = :object_json, last_human_url = :human_url, transition_sequence = :sequence, published_at = CASE WHEN :published_activity_type = \'Create\' THEN :generation_published_at ELSE published_at END, updated_at = UTC_TIMESTAMP(), deleted_at = CASE WHEN :deleted_activity_type = \'Delete\' THEN UTC_TIMESTAMP() ELSE NULL END WHERE id = :id');
         $updateObject->execute([
             // Of the text the object was made from, which a later change can
-            // have written: bms_activitypub_live_object() goes by it.
+            // have written: bms_activitypub_catch_up() goes by it.
             'content_hash' => (string)($effectiveActivityType !== 'Delete' && is_array($page) ? bms_publication_state($page)['content_hash'] ?? '' : $transition['content_hash'] ?? ''),
             'object_json' => is_string($snapshotJson) ? $snapshotJson : null,
             'human_url' => $humanUrl !== '' ? $humanUrl : null,
@@ -674,21 +748,42 @@ function bms_activitypub_activity_to_send(array $delivery, array $event, array $
 }
 
 /**
- * Stop a retry in Admin of a Create or an Update that is not sent any more
- * (bms_activitypub_activity_to_send()), with the reason.
+ * Stop a retry in Admin of a delivery that is not to be sent any more, with
+ * the reason: a Create or an Update as bms_activitypub_activity_to_send()
+ * says, and an owner's action or an answer to a follower as
+ * bms_activitypub_outdated_reason() does. It is superseded then.
  */
 function bms_activitypub_require_sendable_delivery(int $deliveryId): void
 {
-    $select = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_deliveries') . " WHERE id = :id AND delivery_type = 'publication' AND status IN ('retry', 'dead')");
+    $select = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_deliveries') . " WHERE id = :id AND status IN ('retry', 'dead')");
     $select->execute(['id' => $deliveryId]);
     $delivery = $select->fetch();
-    $event = is_array($delivery) ? bms_activitypub_publication_event((int)$delivery['event_id']) : null;
+    if (!is_array($delivery)) {
+        return;
+    }
+    if ((string)$delivery['delivery_type'] !== 'publication') {
+        $reason = bms_activitypub_outdated_reason($delivery);
+        if ($reason !== '') {
+            bms_activitypub_supersede_delivery($delivery, $reason);
+            throw new RuntimeException($reason);
+        }
+        return;
+    }
+    $event = bms_activitypub_publication_event((int)$delivery['event_id']);
     $document = is_array($event) ? json_decode((string)$event['payload_json'], true, bms_activitypub_json_max_depth()) : null;
     $activity = is_array($document) ? bms_activitypub_activity_to_send($delivery, $event, $document) : [];
     if (is_string($activity)) {
         bms_activitypub_update_publication_event_status((int)$event['id']);
         throw new RuntimeException($activity);
     }
+}
+
+/** Mark a delivery that is not to be sent any more superseded, with the reason Admin shows. */
+function bms_activitypub_supersede_delivery(array $delivery, string $reason): void
+{
+    $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = 'superseded', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('pending', 'retry', 'processing', 'dead')");
+    $update->execute(['reason' => $reason, 'id' => (int)$delivery['id']]);
+    bms_activitypub_sync_delivery_parent($delivery);
 }
 
 function bms_activitypub_manual_retry_publication_delivery(int $deliveryId): bool
@@ -714,74 +809,211 @@ function bms_activitypub_retry_after_seconds(array $response, int $fallback): in
     return $timestamp !== false ? max(1, min(86400, $timestamp - time())) : $fallback;
 }
 
-function bms_activitypub_reconcile_publication_delivery_target(array $delivery, ?callable $fetcher = null, ?callable $resolver = null): ?array
+/** The ids of the remote actors a delivery is for. */
+function bms_activitypub_delivery_recipient_ids(array $delivery): array
 {
     $actorIds = json_decode((string)($delivery['recipient_actor_ids_json'] ?? '[]'), true);
-    $actorIds = is_array($actorIds) ? array_values(array_unique(array_filter(array_map('intval', $actorIds)))) : [];
-    if ($actorIds === []) {
-        throw new RuntimeException('The publication delivery has no durable recipient actors.');
-    }
-    $groups = [];
-    foreach ($actorIds as $actorId) {
-        $stmt = bms_db()->prepare('SELECT actor_uri FROM ' . bms_table('activitypub_remote_actors') . ' WHERE id = :id LIMIT 1');
-        $stmt->execute(['id' => $actorId]);
-        $actorUri = trim((string)($stmt->fetchColumn() ?: ''));
-        if ($actorUri === '') {
-            throw new RuntimeException('A publication recipient actor is unavailable.');
-        }
-        $actor = bms_activitypub_cached_remote_actor($actorUri, false);
-        if (!is_array($actor)) {
-            $actor = bms_activitypub_known_remote_actor($actorUri, true, $fetcher, $resolver);
-        }
-        $target = trim((string)($actor['shared_inbox_url'] ?? '')) ?: trim((string)($actor['inbox_url'] ?? ''));
-        bms_activitypub_validate_remote_url($target, $resolver, false);
-        $key = hash('sha256', $target);
-        if (!isset($groups[$key])) {
-            $groups[$key] = ['inbox_url' => $target, 'actor_ids' => [], 'rfc9421' => true];
-        }
-        $groups[$key]['actor_ids'][] = $actorId;
-        $groups[$key]['rfc9421'] = !empty($groups[$key]['rfc9421']) && bms_activitypub_actor_advertises_rfc9421($actor);
-    }
+    return is_array($actorIds) ? array_values(array_unique(array_filter(array_map('intval', $actorIds)))) : [];
+}
 
-    $currentUrl = (string)$delivery['inbox_url'];
-    $currentGroup = null;
-    foreach ($groups as $group) {
-        if (hash_equals($currentUrl, (string)$group['inbox_url'])) {
-            $currentGroup = $group;
+/**
+ * The stored rows of the remote actors a delivery is for, without those that
+ * are deleted.
+ *
+ * @return list<array<string,mixed>>
+ */
+function bms_activitypub_delivery_recipients(array $delivery): array
+{
+    $actorIds = bms_activitypub_delivery_recipient_ids($delivery);
+    if ($actorIds === []) {
+        return [];
+    }
+    $stmt = bms_db()->prepare('SELECT a.*, a.expires_at > UTC_TIMESTAMP() AS is_fresh FROM ' . bms_table('activitypub_remote_actors') . ' a WHERE a.id IN (' . implode(',', array_fill(0, count($actorIds), '?')) . ") AND a.lifecycle_state <> 'deleted' ORDER BY a.id ASC");
+    $stmt->execute($actorIds);
+    return $stmt->fetchAll() ?: [];
+}
+
+/**
+ * Bring a delivery in line with the inboxes stored for its recipients, before
+ * it is sent. Recipients whose inbox is another one now get a delivery of
+ * their own there. Nothing is fetched for this: a profile that is out of
+ * date, or can't be had, holds up neither its own delivery nor anyone
+ * else's (bms_activitypub_refresh_due_profiles()). The answer is the delivery
+ * as it is then, or null when none of its recipients is left at its address,
+ * and it is superseded.
+ */
+function bms_activitypub_reconcile_delivery_target(array $delivery): ?array
+{
+    $type = (string)$delivery['delivery_type'];
+    if (bms_activitypub_delivery_recipient_ids($delivery) === []) {
+        if ($type === 'publication') {
+            throw new RuntimeException('The publication delivery has no durable recipient actors.');
+        }
+        return $delivery;
+    }
+    // A profile the owner blocked gets nothing new, but what takes something
+    // back, and the answer to its follow.
+    $toBlocked = $type === 'follower_response' || bms_activitypub_delivery_activity_type($delivery) === 'Delete';
+    $blocked = false;
+    $groups = [];
+    foreach (bms_activitypub_delivery_recipients($delivery) as $actor) {
+        if (!$toBlocked && bms_activitypub_actor_is_blocked((string)$actor['actor_uri'])) {
+            $blocked = true;
             continue;
         }
-        $ids = array_values(array_unique(array_map('intval', (array)$group['actor_ids'])));
-        sort($ids, SORT_NUMERIC);
-        $idsJson = json_encode($ids, JSON_UNESCAPED_SLASHES);
-        $targetUrl = (string)$group['inbox_url'];
-        $dedupeKey = hash('sha256', "publication\n" . (int)$delivery['event_id'] . "\n" . $targetUrl);
-        $insert = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, last_attempt_at, delivered_at, http_status, last_error, created_at, updated_at) VALUES (\'publication\', :event_id, :generation, :object_uri, :activity_uri, :payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, \'pending\', 0, UTC_TIMESTAMP(), NULL, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
-        $insert->execute([
-            'event_id' => (int)$delivery['event_id'],
-            'generation' => (int)($delivery['publication_generation'] ?? 0),
-            'object_uri' => (string)($delivery['object_uri'] ?? ''),
-            'activity_uri' => (string)$delivery['activity_uri'],
-            'payload_json' => (string)$delivery['payload_json'],
-            'dedupe_key' => $dedupeKey,
-            'inbox_url' => $targetUrl,
-            'actor_ids' => is_string($idsJson) ? $idsJson : '[]',
-            'signature_mode' => !empty($group['rfc9421']) ? 'rfc9421' : 'legacy',
-        ]);
+        $target = bms_activitypub_actor_delivery_inbox($actor);
+        if (!bms_activitypub_delivery_url_is_structurally_safe($target)) {
+            continue;
+        }
+        $groups[$target] ??= ['actor_ids' => [], 'rfc9421' => true];
+        $groups[$target]['actor_ids'][] = (int)$actor['id'];
+        $groups[$target]['rfc9421'] = $groups[$target]['rfc9421'] && bms_activitypub_actor_advertises_rfc9421($actor);
     }
-    if (!is_array($currentGroup)) {
-        $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'superseded', last_error = 'Recipient inbox changed before delivery.', updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND event_id IS NOT NULL");
-        $update->execute(['id' => (int)$delivery['id']]);
+    // When it was tried before this run took it: an action that never was
+    // needs no Undo at the new inbox either.
+    $triedAt = trim((string)($delivery['last_attempt_at'] ?? '')) ?: null;
+    $current = null;
+    foreach ($groups as $target => $group) {
+        $target = (string)$target;
+        $values = [
+            'actor_ids' => (string)json_encode($group['actor_ids'], JSON_UNESCAPED_SLASHES),
+            'signature_mode' => $group['rfc9421'] ? 'rfc9421' : 'legacy',
+            'id' => (int)$delivery['id'],
+        ];
+        if (hash_equals((string)$delivery['inbox_url'], $target)) {
+            $current = $values;
+            continue;
+        }
+        $identity = $type === 'publication' ? (string)(int)$delivery['event_id'] : (string)$delivery['activity_uri'];
+        $insert = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('activitypub_deliveries') . ' (delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, dedupe_key, inbox_url, recipient_actor_ids_json, signature_mode, status, attempt_count, available_at, last_attempt_at, created_at, updated_at) SELECT delivery_type, event_id, publication_generation, object_uri, activity_uri, payload_json, :dedupe_key, :inbox_url, :actor_ids, :signature_mode, \'pending\', 0, UTC_TIMESTAMP(), :tried_at, UTC_TIMESTAMP(), UTC_TIMESTAMP() FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = :id');
+        $insert->execute($values + ['dedupe_key' => hash('sha256', $type . "\n" . $identity . "\n" . $target), 'inbox_url' => $target, 'tried_at' => $triedAt]);
+    }
+    if ($current === null) {
+        $reason = $groups !== [] ? 'Recipient inbox changed before delivery.' : ($blocked ? BMS_ACTIVITYPUB_RECIPIENT_BLOCKED : 'Not sent: nobody it was for is left at this address.');
+        bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'superseded', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE id = :id")->execute(['reason' => $reason, 'id' => (int)$delivery['id']]);
         return null;
     }
-    $ids = array_values(array_unique(array_map('intval', (array)$currentGroup['actor_ids'])));
-    sort($ids, SORT_NUMERIC);
-    $idsJson = json_encode($ids, JSON_UNESCAPED_SLASHES);
-    $mode = !empty($currentGroup['rfc9421']) ? 'rfc9421' : 'legacy';
-    $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . ' SET recipient_actor_ids_json = :actor_ids, signature_mode = :signature_mode, updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = \'publication\' AND event_id IS NOT NULL');
-    $update->execute(['actor_ids' => is_string($idsJson) ? $idsJson : '[]', 'signature_mode' => $mode, 'id' => (int)$delivery['id']]);
-    $delivery['recipient_actor_ids_json'] = is_string($idsJson) ? $idsJson : '[]';
-    $delivery['signature_mode'] = $mode;
-    return $delivery;
+    bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . ' SET recipient_actor_ids_json = :actor_ids, signature_mode = :signature_mode, updated_at = UTC_TIMESTAMP() WHERE id = :id')->execute($current);
+    return ['recipient_actor_ids_json' => $current['actor_ids'], 'signature_mode' => $current['signature_mode']] + $delivery;
+}
+
+/**
+ * Fetch the profile of a remote actor the site has a row for again, within 10
+ * seconds, and store it. A profile that can't be had changes only its own
+ * row, and one that is gone ends that actor's relationships
+ * (bms_activitypub_mark_remote_actor_fetch_failure()). Whether it was stored.
+ */
+function bms_activitypub_refresh_stored_profile(string $actorUri, BmsActivityPubDeliveryRun $run, ?callable $fetcher = null, ?callable $resolver = null): bool
+{
+    $failures = static function () use ($actorUri): int {
+        $stmt = bms_db()->prepare('SELECT failure_count FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
+        $stmt->execute(['actor_uri' => $actorUri]);
+        return (int)$stmt->fetchColumn();
+    };
+    $before = $failures();
+    try {
+        bms_activitypub_known_remote_actor($actorUri, true, $fetcher ?? static fn(string $url): array => bms_activitypub_fetch_json($url, null, $resolver, null, microtime(true) + 10.0), $resolver);
+        return true;
+    } catch (Throwable $e) {
+        // A server whose name can't be found, or a profile that isn't valid,
+        // is refused before the failure is stored.
+        if ($failures() === $before) {
+            bms_activitypub_mark_remote_actor_fetch_failure($actorUri, $e);
+        }
+        if (bms_activitypub_is_no_answer($e)) {
+            $run->noAnswerFrom($actorUri);
+        }
+        return false;
+    }
+}
+
+/**
+ * Fetch the followers' profiles that are a day old or older again, at most
+ * $limit in a run, the oldest first. One that failed waits a day too. An
+ * actor stored with an identifier longer than 500 bytes is not fetched again
+ * (bms_activitypub_known_remote_actor()).
+ */
+function bms_activitypub_refresh_due_profiles(int $limit = 5, ?callable $fetcher = null, ?callable $resolver = null, ?BmsActivityPubDeliveryRun $run = null): array
+{
+    if (!bms_activitypub_runs_deliveries()) {
+        return ['ok' => true, 'count' => 0, 'message' => ''];
+    }
+    $run ??= new BmsActivityPubDeliveryRun();
+    $limit = max(1, min(50, $limit));
+    $short = implode('', array_map(static fn(string $column): string => ' AND COALESCE(OCTET_LENGTH(a.' . $column . '), 0) <= ' . bms_activitypub_identifier_max_bytes(), ['actor_uri', 'inbox_url', 'shared_inbox_url', 'public_key_id', 'key_owner_uri']));
+    $stored = 0;
+    for ($try = 0; $try < $limit && $run->hasTime(); $try++) {
+        $answering = $run->answeringSql('a.actor_uri');
+        $stmt = bms_db()->prepare('SELECT a.actor_uri FROM ' . bms_table('activitypub_followers') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . " a ON a.id = f.remote_actor_id WHERE f.state = 'accepted' AND a.lifecycle_state <> 'deleted'"
+            . ' AND a.fetched_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) AND (a.last_failed_at IS NULL OR a.last_failed_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY))' . $short . $answering['sql']
+            . ' ORDER BY a.fetched_at ASC, a.id ASC LIMIT 1');
+        $stmt->execute($answering['params']);
+        $actorUri = $stmt->fetchColumn();
+        if ($actorUri === false) {
+            break;
+        }
+        $stored += bms_activitypub_refresh_stored_profile((string)$actorUri, $run, $fetcher, $resolver) ? 1 : 0;
+    }
+    return ['ok' => true, 'count' => $stored, 'message' => $stored > 0 ? 'Fetched ' . $stored . ' follower profile' . ($stored === 1 ? '' : 's') . ' again.' : ''];
+}
+
+/**
+ * What an inbox that answered 404 or 410 means for its delivery. The profiles
+ * of those it is for are fetched again, unless the site has them fresh: each
+ * for itself, at most five for one delivery. A profile that is gone ends that
+ * actor's relationships and nobody else's, and so does one that was not found
+ * three times.
+ *
+ * 'nobody' when none of its recipients is left, 'moved' when one of them has
+ * another inbox now, 'unchecked' when a profile is still to be fetched, and
+ * otherwise 'final': the inbox is the right one, and is gone.
+ */
+function bms_activitypub_check_gone_inbox(array $delivery, BmsActivityPubDeliveryRun $run, ?callable $fetcher = null, ?callable $resolver = null): string
+{
+    $fetched = 0;
+    $unchecked = false;
+    foreach (bms_activitypub_delivery_recipients($delivery) as $actor) {
+        $triedAt = trim((string)($actor['last_failed_at'] ?? ''));
+        if (!empty($actor['is_fresh']) || ($triedAt !== '' && $triedAt >= (string)$delivery['created_at'])) {
+            continue;
+        }
+        if ($fetched >= 5 || !$run->hasTime() || $run->heardNothingFrom((string)$actor['actor_uri'])) {
+            $unchecked = true;
+            continue;
+        }
+        $fetched++;
+        bms_activitypub_refresh_stored_profile((string)$actor['actor_uri'], $run, $fetcher, $resolver);
+    }
+    $recipients = bms_activitypub_delivery_recipients($delivery);
+    $lost = array_values(array_map(static fn(array $actor): int => (int)$actor['id'], array_filter($recipients, static fn(array $actor): bool => (string)$actor['lifecycle_state'] === 'unavailable' && (int)$actor['failure_count'] >= 3)));
+    if ($lost !== []) {
+        $marks = implode(',', array_fill(0, count($lost), '?'));
+        bms_db()->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE remote_actor_id IN (" . $marks . ") AND state NOT IN ('removed', 'blocked')")->execute($lost);
+        bms_db()->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = COALESCE(removed_at, UTC_TIMESTAMP()), last_error = 'Remote inbox and profile were repeatedly not found.', updated_at = UTC_TIMESTAMP() WHERE remote_actor_id IN (" . $marks . ") AND state <> 'removed'")->execute($lost);
+    }
+    if ($recipients === [] && bms_activitypub_delivery_recipient_ids($delivery) !== []) {
+        return 'nobody';
+    }
+    foreach ($recipients as $actor) {
+        if (!hash_equals((string)$delivery['inbox_url'], bms_activitypub_actor_delivery_inbox($actor))) {
+            return 'moved';
+        }
+    }
+    return $unchecked ? 'unchecked' : 'final';
+}
+
+/**
+ * An inbox of an actor's own that takes a delivery shows that the actor is
+ * there again. A shared inbox says nothing of any one of its actors.
+ */
+function bms_activitypub_note_reached_recipients(array $delivery): void
+{
+    $actorIds = bms_activitypub_delivery_recipient_ids($delivery);
+    if ($actorIds === []) {
+        return;
+    }
+    $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = 'active', last_fetch_status = NULL, last_fetch_error = NULL, failure_count = 0, last_failed_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id IN (" . implode(',', array_fill(0, count($actorIds), '?')) . ") AND lifecycle_state = 'unavailable' AND inbox_url = ?");
+    $stmt->execute(array_merge($actorIds, [(string)$delivery['inbox_url']]));
 }
 
 function bms_activitypub_deliver_publication_row(array $delivery, array $key, ?callable $transport = null, ?callable $resolver = null): array
@@ -862,7 +1094,170 @@ function bms_activitypub_update_publication_event_status(int $eventId): void
     $update->execute(['status' => $status, 'processed_status' => $status, 'id' => $eventId]);
 }
 
-function bms_activitypub_run_publication_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null, ?callable $fetcher = null): array
+/**
+ * How often a delivery is tried: at once, then 1, 2, 4 and up to 1,024 minutes
+ * later, each time twice as long, nearly three days in all.
+ */
+const BMS_ACTIVITYPUB_DELIVERY_TRIES = 14;
+
+/**
+ * How often a delivery that got HTTP 401 is tried again before it counts as
+ * failed. A server that can't fetch the site's key for a moment answers so.
+ */
+const BMS_ACTIVITYPUB_UNAUTHORIZED_RETRIES = 5;
+
+/**
+ * The first delivery about the same post, or the same thing the owner acted
+ * on, that still waits to go to the same inbox before $delivery, with is_due,
+ * or null. The order is by id + 0, so that the database finds the few that
+ * wait by their type and status, and doesn't walk through every delivery that
+ * was sent.
+ */
+function bms_activitypub_earlier_delivery(array $delivery): ?array
+{
+    $about = trim((string)($delivery['object_uri'] ?? ''));
+    if ($about === '' || !in_array((string)$delivery['delivery_type'], ['publication', 'owner_activity'], true)) {
+        return null;
+    }
+    $stmt = bms_db()->prepare('SELECT *, available_at <= UTC_TIMESTAMP() AS is_due FROM ' . bms_table('activitypub_deliveries') . " WHERE delivery_type = :delivery_type AND status IN ('pending', 'retry', 'processing') AND inbox_url = :inbox_url AND object_uri = :object_uri AND id < :id ORDER BY id + 0 ASC LIMIT 1");
+    $stmt->execute(['delivery_type' => (string)$delivery['delivery_type'], 'inbox_url' => (string)$delivery['inbox_url'], 'object_uri' => $about, 'id' => (int)$delivery['id']]);
+    $earlier = $stmt->fetch();
+    return is_array($earlier) ? $earlier : null;
+}
+
+/**
+ * Take the next delivery of $type that is due and count the try: one that was
+ * never tried before one that was, so a new post doesn't wait behind servers
+ * that don't answer, and then the one that waits longest. What a server is
+ * still to get of one post goes out in the order it was made. Passed over are those in $taken, which this run tried
+ * already, and those for a server that didn't answer in this run: they wait
+ * for the next. So does an action of the owner's while an earlier one about
+ * the same thing waits for the same inbox: a like that was taken back and
+ * made again arrives in that order. Null when there is none.
+ *
+ * @param list<int> $taken
+ */
+function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliveryRun $run, array &$taken, float $seconds = BmsActivityPubDeliveryRun::SECONDS): ?array
+{
+    $table = bms_table('activitypub_deliveries');
+    while ($run->hasTime($seconds)) {
+        $answering = $run->answeringSql('d.inbox_url');
+        $next = bms_db()->prepare('SELECT d.id FROM ' . $table . " d WHERE d.delivery_type = :delivery_type AND d.event_id IS " . ($type === 'publication' ? 'NOT NULL' : 'NULL') . " AND d.status IN ('pending', 'retry') AND d.available_at <= UTC_TIMESTAMP()"
+            . ($taken !== [] ? ' AND d.id NOT IN (' . implode(',', $taken) . ')' : '') . $answering['sql'] . ' ORDER BY (d.attempt_count > 0 OR d.last_attempt_at IS NOT NULL) ASC, d.available_at ASC, d.id ASC LIMIT 1');
+        $next->execute(['delivery_type' => $type] + $answering['params']);
+        $id = (int)$next->fetchColumn();
+        if ($id < 1) {
+            return null;
+        }
+        $select = bms_db()->prepare('SELECT * FROM ' . $table . ' WHERE id = :id');
+        $select->execute(['id' => $id]);
+        $row = $select->fetch();
+        $earlier = is_array($row) ? bms_activitypub_earlier_delivery($row) : null;
+        if ($earlier !== null) {
+            if (!empty($earlier['is_due']) && !in_array((int)$earlier['id'], $taken, true)) {
+                $row = $earlier;
+                $id = (int)$row['id'];
+            } elseif ($type === 'owner_activity') {
+                $taken[] = $id;
+                continue;
+            }
+        }
+        $taken[] = $id;
+        if (!is_array($row) || $run->heardNothingFrom((string)$row['inbox_url'])) {
+            continue;
+        }
+        $claim = bms_db()->prepare('UPDATE ' . $table . " SET status = 'processing', attempt_count = attempt_count + 1, last_attempt_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('pending', 'retry')");
+        $claim->execute(['id' => $id]);
+        if ($claim->rowCount() > 0) {
+            return ['status' => 'processing', 'attempt_count' => (int)$row['attempt_count'] + 1] + $row;
+        }
+    }
+    return null;
+}
+
+/**
+ * Store a try that failed: with its next time when it is tried again, or as
+ * failed. One that got no answer, or HTTP 408, 425, 429 or 5xx, is tried
+ * again, and so is one that $again says to try. HTTP 401 has its own number
+ * of tries, counted in the message. Any other answer is final. A delivery
+ * that was withdrawn while it was under way stays so.
+ */
+function bms_activitypub_store_failed_try(array $delivery, int $status, string $error, bool $again = false, array $response = []): void
+{
+    $attempts = (int)$delivery['attempt_count'];
+    $transient = $again || $status === 0 || in_array($status, [408, 425, 429], true) || $status >= 500;
+    if ($status === 401) {
+        $refused = preg_match('/^The remote inbox returned HTTP 401(?:, ([0-9]+) times in a row)?\.$/D', (string)($delivery['last_error'] ?? ''), $before) === 1 ? (int)($before[1] ?? 1) + 1 : 1;
+        $transient = $refused <= BMS_ACTIVITYPUB_UNAUTHORIZED_RETRIES;
+        $error = 'The remote inbox returned HTTP 401' . ($refused > 1 ? ', ' . $refused . ' times in a row' : '') . '.';
+    }
+    $delay = 60 * (2 ** min(10, max(0, $attempts - 1)));
+    if ($status === 429) {
+        $delay = bms_activitypub_retry_after_seconds($response, $delay);
+    }
+    $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . ' SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ' . $delay . " SECOND), http_status = :http_status, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'processing'");
+    $update->execute([
+        'status' => $transient && $attempts < BMS_ACTIVITYPUB_DELIVERY_TRIES ? 'retry' : 'dead',
+        'http_status' => $status > 0 ? $status : null,
+        'last_error' => bms_text_substr($error, 0, 1000),
+        'id' => (int)$delivery['id'],
+    ]);
+}
+
+/**
+ * Send up to $limit deliveries of $type that are due, one after another, and
+ * store what came of each. $deliver sends one and returns the answer, or
+ * ['superseded' => reason] when it was not to be sent any more; $settled is
+ * told of each once its outcome is stored. A server that doesn't answer is
+ * not asked again in this run, and no delivery starts once the run is
+ * $seconds old. Returns how many were taken.
+ */
+function bms_activitypub_run_deliveries(string $type, int $limit, BmsActivityPubDeliveryRun $run, callable $deliver, callable $settled, ?callable $fetcher = null, ?callable $resolver = null, float $seconds = BmsActivityPubDeliveryRun::SECONDS): int
+{
+    $table = bms_table('activitypub_deliveries');
+    $stale = bms_db()->prepare('UPDATE ' . $table . " SET status = 'retry', available_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE delivery_type = :delivery_type AND status = 'processing' AND last_attempt_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)");
+    $stale->execute(['delivery_type' => $type]);
+    $delivered = 0;
+    $taken = [];
+    for ($number = 0; $number < max(1, min(100, $limit)) && $run->hasTime($seconds); $number++) {
+        $row = bms_activitypub_claim_next_delivery($type, $run, $taken, $seconds);
+        if ($row === null) {
+            break;
+        }
+        try {
+            // The end of the account goes to everyone who followed it then.
+            $reconciled = $type === 'actor_delete' ? $row : bms_activitypub_reconcile_delivery_target($row);
+            $response = $reconciled === null ? ['superseded' => ''] : $deliver($reconciled);
+            if (!isset($response['superseded'])) {
+                $row = (array)$reconciled;
+                $status = (int)($response['status'] ?? 0);
+                if ($status >= 200 && $status < 300) {
+                    $update = bms_db()->prepare('UPDATE ' . $table . " SET status = 'delivered', delivered_at = UTC_TIMESTAMP(), http_status = :http_status, last_error = NULL, signature_mode = CASE WHEN :fallback = 'legacy' THEN 'legacy' ELSE signature_mode END, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'processing'");
+                    $update->execute(['http_status' => $status, 'fallback' => (string)($response['signature_fallback'] ?? ''), 'id' => (int)$row['id']]);
+                    bms_activitypub_note_reached_recipients($row);
+                    $delivered++;
+                } else {
+                    // After a 404 or a 410 the next try goes to the inboxes
+                    // the recipients' profiles name by then.
+                    $again = $type !== 'actor_delete' && in_array($status, [404, 410], true)
+                        && bms_activitypub_check_gone_inbox($row, $run, $fetcher, $resolver) !== 'final';
+                    bms_activitypub_store_failed_try($row, $status, 'The remote inbox returned HTTP ' . $status . '.', $again, $response);
+                }
+            }
+        } catch (Throwable $e) {
+            if (bms_activitypub_is_no_answer($e)) {
+                $run->noAnswerFrom((string)$row['inbox_url']);
+            }
+            // Only a message Bonumark wrote is kept for Admin to show; the
+            // detail of anything else goes to the error log.
+            bms_activitypub_store_failed_try($row, 0, bms_failure_message($e, 'The delivery stopped because of an error on this site. The server error log has the detail.', 'activitypub-delivery'));
+        }
+        $settled($row);
+    }
+    return $delivered;
+}
+
+function bms_activitypub_run_publication_deliveries(int $limit = 20, ?callable $transport = null, ?callable $resolver = null, ?callable $fetcher = null, ?BmsActivityPubDeliveryRun $run = null): array
 {
     if (!bms_activitypub_runs_deliveries()) {
         return ['ok' => true, 'count' => 0, 'message' => 'ActivityPub publication delivery is paused or suspended.'];
@@ -875,55 +1270,8 @@ function bms_activitypub_run_publication_deliveries(int $limit = 20, ?callable $
     if (!is_array($key)) {
         return ['ok' => false, 'count' => 0, 'message' => 'ActivityPub publications are waiting for an active signing key.'];
     }
-    $limit = max(1, min(100, $limit));
-    bms_db()->exec("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', available_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE delivery_type = 'publication' AND event_id IS NOT NULL AND status = 'processing' AND last_attempt_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)");
-    $stmt = bms_db()->query("SELECT * FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'publication' AND event_id IS NOT NULL AND status IN ('pending', 'retry') AND available_at <= UTC_TIMESTAMP() ORDER BY available_at ASC, id ASC LIMIT " . $limit);
-    $rows = $stmt ? ($stmt->fetchAll() ?: []) : [];
-    $delivered = 0;
-    foreach ($rows as $row) {
-        $claim = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'processing', attempt_count = attempt_count + 1, last_attempt_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND event_id IS NOT NULL AND status IN ('pending', 'retry')");
-        $claim->execute(['id' => (int)$row['id']]);
-        if ($claim->rowCount() < 1) {
-            continue;
-        }
-        $row['attempt_count'] = (int)$row['attempt_count'] + 1;
-        $eventId = (int)$row['event_id'];
-        try {
-            $row = bms_activitypub_reconcile_publication_delivery_target($row, $fetcher, $resolver);
-            if (!is_array($row)) {
-                bms_activitypub_update_publication_event_status($eventId);
-                continue;
-            }
-            $response = bms_activitypub_deliver_publication_row($row, $key, $transport, $resolver);
-            if (isset($response['superseded'])) {
-                bms_activitypub_update_publication_event_status($eventId);
-                continue;
-            }
-            $statusCode = (int)($response['status'] ?? 0);
-            bms_activitypub_record_delivery_recipient_outcome($row, $statusCode);
-            if ($statusCode >= 200 && $statusCode < 300) {
-                $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'delivered', delivered_at = UTC_TIMESTAMP(), http_status = :http_status, last_error = NULL, signature_mode = CASE WHEN :fallback = 'legacy' THEN 'legacy' ELSE signature_mode END, updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND event_id IS NOT NULL");
-                $update->execute(['http_status' => $statusCode, 'fallback' => (string)($response['signature_fallback'] ?? ''), 'id' => (int)$row['id']]);
-                $delivered++;
-            } else {
-                $attempts = (int)$row['attempt_count'];
-                $transient = $statusCode === 0 || in_array($statusCode, [408, 425, 429], true) || $statusCode >= 500;
-                $permanent = !$transient || $attempts >= 8;
-                $fallback = min(86400, 60 * (2 ** min(10, max(0, $attempts - 1))));
-                $delay = $statusCode === 429 ? bms_activitypub_retry_after_seconds($response, $fallback) : $fallback;
-                $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . (int)$delay . " SECOND), http_status = :http_status, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND event_id IS NOT NULL");
-                $update->execute(['status' => $permanent ? 'dead' : 'retry', 'http_status' => $statusCode > 0 ? $statusCode : null, 'last_error' => 'The remote inbox returned HTTP ' . $statusCode . '.', 'id' => (int)$row['id']]);
-            }
-        } catch (Throwable $e) {
-            $attempts = (int)$row['attempt_count'];
-            $delay = min(86400, 60 * (2 ** min(10, max(0, $attempts - 1))));
-            $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . (int)$delay . " SECOND), http_status = NULL, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND event_id IS NOT NULL");
-            // Only a message Bonumark wrote is kept for Admin to show; the
-            // detail of anything else goes to the error log.
-            $lastError = bms_failure_message($e, 'The delivery stopped because of an error on this site. The server error log has the detail.', 'activitypub-delivery');
-            $update->execute(['status' => $attempts >= 8 ? 'dead' : 'retry', 'last_error' => bms_text_substr($lastError, 0, 1000), 'id' => (int)$row['id']]);
-        }
-        bms_activitypub_update_publication_event_status($eventId);
-    }
+    $delivered = bms_activitypub_run_deliveries('publication', $limit, $run ?? new BmsActivityPubDeliveryRun(),
+        static fn(array $row): array => bms_activitypub_deliver_publication_row($row, $key, $transport, $resolver),
+        static fn(array $row) => bms_activitypub_update_publication_event_status((int)$row['event_id']), $fetcher, $resolver);
     return ['ok' => true, 'count' => $delivered, 'message' => $delivered > 0 ? 'Delivered ' . $delivered . ' publication' . ($delivered === 1 ? '' : 's') . '.' : 'No publications were delivered.'];
 }

@@ -20,7 +20,7 @@ try {
     }
     $original = $page ??= bms_find_database_content_by_markdown_path('published', $file);
     $page = bms_unpublish_file($file, $page);
-    bms_flash('Moved “' . $page['title'] . '” back to drafts. The public stream post was removed.', 'success');
+    bms_flash('Moved “' . $page['title'] . '” back to drafts. The public stream post was removed.' . bms_activitypub_withdrawal_notice([(int)($page['post_id'] ?? 0)]), 'success');
     bms_settle_markdown_folder_files([$original]);
     bms_redirect(bms_admin_url('content.php?status=draft'));
 } catch (Throwable $e) {

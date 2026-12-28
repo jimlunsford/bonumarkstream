@@ -75,7 +75,7 @@ try {
     $deleted = bms_delete_content_file('published', $file, $page, $expectedHash);
     bms_stream_trash_finish([
         'ok' => true,
-        'message' => 'Post moved to Trash.',
+        'message' => 'Post moved to Trash.' . bms_activitypub_withdrawal_notice([(int)($deleted['post_id'] ?? 0)]),
         'title' => (string)($deleted['title'] ?? 'Untitled'),
         'redirect_url' => $returnTo,
         'trash_url' => bms_admin_url('content.php?status=trash'),

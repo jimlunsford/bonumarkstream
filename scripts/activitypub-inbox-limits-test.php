@@ -283,6 +283,80 @@ try {
     $unknownAfter = $receive(lim_legacy_request(lim_like('https://fresh.example/users/missing', 'f'), 'https://fresh.example/users/missing#main-key', null, $now, '203.0.113.70'));
     bts_check($statuses($fresh) === [202 => 12] && $fetchesOf('fresh.example/users/ok-') === 12, 'Twelve new actors whose requests authenticate are all accepted from one network');
     bts_check($unknownAfter['status'] === 404 && $fetchesOf('fresh.example/users/missing') === 1, 'Authenticated lookups leave the network limit unused');
+
+    // 8. An account the site knows is looked up again though others used up
+    // its host's failed lookups, and its own failures count for it alone.
+    $pdo->prepare('UPDATE ' . bms_table('activitypub_remote_actors') . ' SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE actor_uri = ?')->execute([$known]);
+    $before = count($fetches);
+    $stale = $receive(lim_legacy_request(lim_like($known, 'stale'), $known . '#main-key', $keys['private'], $now, '203.0.113.80'));
+    bts_check($stale['status'] === 202 && count($fetches) === $before + 1, 'An account the site knows is looked up again and taken, though its host has no failed lookups left (' . bts_show($stale) . ')');
+    $lookups = static fn(string $value): int => bms_throttle_count('activitypub_lookup', [null, $value], 600, ['failures_only' => true])['hits'];
+    $onHost = $lookups('steady.example');
+    $receive(lim_legacy_request(lim_like($steady, 'forged'), $steady . '#other-key', null, $now, '203.0.113.81'));
+    bts_check($onHost === 0 && $lookups('steady.example') === 0 && $lookups($steady) > 0, 'Failed lookups of an account the site knows count for that account, not for its host');
+
+    // 9. A server that deletes an account this site never knew.
+    $before = count($fetches);
+    $deleted = [];
+    for ($index = 1; $index <= 12; $index++) {
+        $actor = 'https://steady.example/users/deleted-' . $index;
+        $deleted[] = $receive(lim_legacy_request(['type' => 'Delete', 'object' => $actor] + lim_like($actor, 'delete'), $actor . '#main-key', null, $now, '203.0.113.82'));
+    }
+    bts_check($statuses($deleted) === [202 => 12] && count($fetches) === $before, 'Twelve accounts it never knew that are deleted get HTTP 202 and no lookup (' . bts_show($statuses($deleted)) . ')');
+    $documents['https://steady.example/users/newcomer'] = lim_actor_document('https://steady.example/users/newcomer', $keys['public']);
+    $newcomer = $receive(lim_legacy_request(lim_like('https://steady.example/users/newcomer', 'first'), 'https://steady.example/users/newcomer#main-key', $keys['private'], $now, '203.0.113.82'));
+    bts_check($newcomer['status'] === 202, 'Someone new of that server is taken after them (' . bts_show($newcomer) . ')');
+    $pdo->prepare('UPDATE ' . bms_table('activitypub_remote_actors') . ' SET expires_at = UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE actor_uri = ?')->execute([$steady]);
+    $own = $receive(lim_legacy_request(['type' => 'Delete', 'object' => $steady] + lim_like($steady, 'delete'), $steady . '#main-key', $keys['private'], $now, '203.0.113.82'));
+    bts_check($own['result'] === 'remote_actor_deleted', 'One it knows is deleted (' . bts_show($own) . ')');
+
+    // 10. Two lookups at once for the site, and one for each host. Another
+    // connection holds the places, as another request would.
+    $elsewhere = bts_pdo();
+    $lock = static fn(string $place): string => $elsewhere->quote('bms_ap_lookup_' . substr(hash('sha256', (string)getenv('BMS_DB_NAME') . '|' . $prefix . '|' . $place), 0, 32));
+    $newRequest = static function (string $host) use (&$documents, $keys, $receive, &$now): array {
+        static $number = 0;
+        $actor = "https://{$host}/users/busy-" . ++$number;
+        $documents[$actor] = lim_actor_document($actor, $keys['public']);
+        return $receive(lim_legacy_request(lim_like($actor, 'busy'), $actor . '#main-key', $keys['private'], $now, '203.0.113.90'));
+    };
+    $counted = static fn(): array => $pdo->query('SELECT bucket, COUNT(*) AS n FROM ' . bms_table('throttle_hits') . ' GROUP BY bucket ORDER BY bucket')->fetchAll();
+    $held = static function (array $places, callable $work) use ($elsewhere, $lock): mixed {
+        foreach ($places as $place) {
+            bts_expect((int)$elsewhere->query('SELECT GET_LOCK(' . $lock($place) . ', 0)')->fetchColumn() === 1, 'Another request holds the place "' . $place . '"');
+        }
+        try {
+            return $work();
+        } finally {
+            foreach ($places as $place) {
+                $elsewhere->query('SELECT RELEASE_LOCK(' . $lock($place) . ')')->fetchAll();
+            }
+        }
+    };
+    $before = [count($fetches), $counted()];
+    $sameHost = $held(['host busy.example'], static fn(): array => $newRequest('busy.example'));
+    bts_check($sameHost['status'] === 503 && [count($fetches), $counted()] === $before, 'While a lookup for its host is under way, another one gets HTTP 503 at once, without a lookup or a place taken (' . bts_show($sameHost) . ')');
+    $bothBusy = $held(['slot 1', 'slot 2'], static fn(): array => ['new' => $newRequest('quiet.example')['status'], 'known' => $receive(lim_legacy_request(lim_like($known, 'busy'), $known . '#main-key', $keys['private'], $now, '203.0.113.91'))['status']]);
+    bts_check($bothBusy === ['new' => 503, 'known' => 202], 'While two lookups are under way, a new account gets HTTP 503, and one with a fresh copy is taken (' . bts_show($bothBusy) . ')');
+    $oneBusy = $held(['slot 1', 'host busy.example'], static fn(): int => $newRequest('quiet.example')['status']);
+    bts_check($oneBusy === 202 && $newRequest('busy.example')['status'] === 202, 'Beside one, another host\'s is made; and with none under way every one is');
+
+    // 11. All fetches for one request end together, redirects included.
+    $asked = 0;
+    $slow = static function (array $target) use (&$asked): array {
+        $asked++;
+        usleep(400000);
+        return ['status' => 302, 'headers' => ['location' => ['https://slow.example/' . $asked]], 'body' => '', 'primary_ip' => '93.184.216.34'];
+    };
+    $began = microtime(true);
+    try {
+        bms_activitypub_fetch_json('https://slow.example/0', $slow, $resolver, null, $began + 0.6);
+        $ended = 'fetched';
+    } catch (BmsActivityPubSecurityException $e) {
+        $ended = $e->securityReason();
+    }
+    bts_check($ended === 'no_answer' && $asked === 2 && microtime(true) - $began < 1.0, 'A profile that redirects slowly is given up when the time is over (' . $asked . ' requests, ' . round(microtime(true) - $began, 1) . ' s)');
+    bts_check(bms_activitypub_timed_resolver(microtime(true) - 1)('slow.example') === [], 'Past that time no name server is asked');
 } catch (Throwable $e) {
     bts_check(false, 'The inbox limits test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
 }

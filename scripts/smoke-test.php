@@ -565,6 +565,9 @@ if ($isRepositoryTree) {
         'Run ActivityPub inbox receipts test' => ['activitypub', 'inbox receipts'],
         'Run ActivityPub addresses and ids test' => ['activitypub', 'addresses and ids'],
         'Run ActivityPub followed notes test' => ['activitypub', 'followed notes'],
+        'Run ActivityPub deliveries test' => ['activitypub', 'deliveries'],
+        'Run ActivityPub blocks test' => ['activitypub', 'blocks'],
+        'Run ActivityPub pause test' => ['activitypub', 'posts changed during a pause'],
         'Run ActivityPub folder addresses HTTP regression test' => ['http', "ActivityPub's folder addresses"],
         'Run ActivityPub stored activities HTTP regression test' => ['http', 'stored activities'],
         'Run ActivityPub withdrawn post HTTP regression test' => ['http', 'withdrawn posts'],
@@ -1089,8 +1092,9 @@ if (str_contains($activityPubRoutes, 'curl_')
     || !str_contains($outboundRequestSource, 'CURLOPT_FOLLOWLOCATION => false')
     || !str_contains($activityPubSecurity, 'function bms_activitypub_prepare_rfc9421_http_signature')
     || !str_contains($activityPubSecurity, "'format' => 'rfc9421'")
-    || !str_contains($activityPubInbox, "delivery_type = 'follower_response'")
-    || !str_contains($activityPubInbox, 'event_id IS NULL')) {
+    || !str_contains($activityPubInbox, "bms_activitypub_run_deliveries('follower_response'")
+    || !str_contains($activityPubInbox, "\$delivery['event_id'] !== null")
+    || !str_contains($activityPubDelivery, "d.event_id IS \" . (\$type === 'publication' ? 'NOT NULL' : 'NULL')")) {
     bm_smoke_fail($failures, 'The Stage 3 inbox and response-delivery security boundary is incomplete.');
 }
 

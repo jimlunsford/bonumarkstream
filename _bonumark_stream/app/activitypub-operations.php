@@ -16,6 +16,10 @@ function bms_activitypub_operational_delivery_rows(int $limit = 200, int $offset
     return $rows ? ($rows->fetchAll() ?: []) : [];
 }
 
+/**
+ * The deliveries that need a look, each with its issue_code. No two can be the
+ * same one: dedupe_key is unique.
+ */
 function bms_activitypub_queue_issues(int $limit = 200): array
 {
     $limit = max(1, min(500, $limit));
@@ -29,13 +33,6 @@ function bms_activitypub_queue_issues(int $limit = 200): array
           WHEN d.payload_json IS NULL OR JSON_VALID(d.payload_json) = 0 THEN 'invalid_payload'
           WHEN d.activity_uri IS NULL OR d.activity_uri = '' THEN 'missing_activity_identity'
           WHEN d.inbox_url NOT LIKE 'https://%' THEN 'unsafe_inbox_url'
-          WHEN EXISTS (
-            SELECT 1 FROM " . bms_table('activitypub_deliveries') . " d2
-            WHERE d2.id <> d.id AND d2.delivery_type = d.delivery_type AND d2.inbox_url = d.inbox_url
-              AND ((d.delivery_type = 'publication' AND d2.event_id = d.event_id)
-                OR (d.delivery_type <> 'publication' AND d2.activity_uri = d.activity_uri))
-              AND d2.status IN ('pending', 'retry', 'processing', 'dead')
-          ) THEN 'duplicate_identity_target'
           ELSE NULL
         END AS issue_code
       FROM " . bms_table('activitypub_deliveries') . " d
@@ -71,7 +68,7 @@ function bms_activitypub_validate_delivery_for_retry(array $row): bool
             && hash_equals((string)$event['payload_json'], (string)$row['payload_json']);
     }
     $allowed = $type === 'follower_response' ? ['Accept', 'Reject'] : ($type === 'actor_delete' ? ['Delete'] : ['Follow', 'Undo', 'Like', 'Announce']);
-    if (!in_array((string)($document['type'] ?? ''), $allowed, true)) {
+    if (!in_array((string)($document['type'] ?? ''), $allowed, true) && !($type === 'owner_activity' && bms_activitypub_is_actor_update($document))) {
         return false;
     }
     if ($type === 'actor_delete') {
@@ -90,31 +87,6 @@ function bms_activitypub_sync_delivery_parent(array $row): void
         bms_activitypub_update_publication_event_status((int)$row['event_id']);
     } elseif ((string)($row['delivery_type'] ?? '') === 'owner_activity') {
         bms_activitypub_mark_owner_delivery_result($row, 'queued', (string)($row['last_error'] ?? ''));
-    }
-}
-
-function bms_activitypub_record_delivery_recipient_outcome(array $delivery, int $httpStatus): void
-{
-    $actorIds = json_decode((string)($delivery['recipient_actor_ids_json'] ?? '[]'), true);
-    $actorIds = is_array($actorIds) ? array_values(array_unique(array_filter(array_map('intval', $actorIds)))) : [];
-    if ($actorIds === []) {
-        return;
-    }
-    $pdo = bms_db();
-    $placeholders = implode(',', array_fill(0, count($actorIds), '?'));
-    if ($httpStatus >= 200 && $httpStatus < 300) {
-        $stmt = $pdo->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = CASE WHEN lifecycle_state = 'unavailable' THEN 'active' ELSE lifecycle_state END, last_fetch_status = NULL, last_fetch_error = NULL, failure_count = 0, last_failed_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id IN (" . $placeholders . ") AND lifecycle_state <> 'deleted'");
-        $stmt->execute($actorIds);
-        return;
-    }
-    $terminalInbox = in_array($httpStatus, [404, 410], true);
-    $stmt = $pdo->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = CASE WHEN ? = 1 AND last_fetch_status IN (404, 410) AND failure_count >= 2 THEN 'unavailable' ELSE lifecycle_state END, failure_count = CASE WHEN ? = 1 THEN CASE WHEN last_fetch_status IN (404, 410) THEN failure_count + 1 ELSE 1 END ELSE failure_count + 1 END, last_fetch_status = ?, last_fetch_error = ?, last_failed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id IN (" . $placeholders . ") AND lifecycle_state <> 'deleted'");
-    $stmt->execute(array_merge([$terminalInbox ? 1 : 0, $terminalInbox ? 1 : 0, $httpStatus > 0 ? $httpStatus : null, 'Remote inbox delivery returned HTTP ' . $httpStatus . '.'], $actorIds));
-    if ($terminalInbox) {
-        $pdo->exec("UPDATE " . bms_table('activitypub_followers') . " f INNER JOIN " . bms_table('activitypub_remote_actors') . " a ON a.id = f.remote_actor_id SET f.state = 'removed', f.moderated_at = UTC_TIMESTAMP(), f.updated_at = UTC_TIMESTAMP() WHERE a.lifecycle_state = 'unavailable' AND f.state <> 'removed'");
-        if (bms_database_table_exists($pdo, bms_table('activitypub_following'))) {
-            $pdo->exec("UPDATE " . bms_table('activitypub_following') . " f INNER JOIN " . bms_table('activitypub_remote_actors') . " a ON a.id = f.remote_actor_id SET f.state = 'removed', f.state_changed_at = UTC_TIMESTAMP(), f.removed_at = COALESCE(f.removed_at, UTC_TIMESTAMP()), f.last_error = 'Remote inbox repeatedly returned a permanent failure.', f.updated_at = UTC_TIMESTAMP() WHERE a.lifecycle_state = 'unavailable' AND f.state <> 'removed'");
-        }
     }
 }
 
@@ -144,16 +116,51 @@ function bms_activitypub_retry_delivery(int $deliveryId): bool
     if (!bms_activitypub_validate_delivery_for_retry($row)) {
         return false;
     }
-    if ($type === 'publication') {
-        bms_activitypub_require_sendable_delivery($deliveryId);
-    }
+    bms_activitypub_require_sendable_delivery($deliveryId);
     $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', attempt_count = 0, available_at = UTC_TIMESTAMP(), last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('dead', 'retry')");
     $update->execute(['id' => $deliveryId]);
-    if ($update->rowCount() === 1) {
-        bms_activitypub_sync_delivery_parent($row);
-        return true;
+    if ($update->rowCount() !== 1) {
+        return false;
     }
-    return false;
+    if ($type === 'owner_activity') {
+        // A follow whose request failed waits for its answer again.
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_following') . " SET state = 'pending', last_error = NULL, state_changed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE follow_activity_uri = :activity_uri AND state = 'failed'")->execute(['activity_uri' => (string)$row['activity_uri']]);
+    }
+    bms_activitypub_sync_delivery_parent($row);
+    return true;
+}
+
+/**
+ * Send every failed delivery again that is still right to send, each as
+ * bms_activitypub_retry_delivery() does, for up to $seconds. One that is out
+ * of date is superseded instead.
+ *
+ * @return array{queued:int,outdated:int,left:int}
+ */
+function bms_activitypub_retry_failed_deliveries(float $seconds = 15.0): array
+{
+    $ends = microtime(true) + $seconds;
+    $queued = 0;
+    $outdated = 0;
+    $last = 0;
+    $next = bms_db()->prepare('SELECT id FROM ' . bms_table('activitypub_deliveries') . " WHERE status = 'dead' AND id > :last ORDER BY id ASC LIMIT 1");
+    while (microtime(true) < $ends) {
+        $next->execute(['last' => $last]);
+        $last = (int)$next->fetchColumn();
+        if ($last < 1) {
+            break;
+        }
+        try {
+            $queued += bms_activitypub_retry_delivery($last) ? 1 : 0;
+        } catch (RuntimeException $e) {
+            if ($e instanceof PDOException) {
+                throw $e;
+            }
+            $outdated++;
+        }
+    }
+    $left = bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_deliveries') . " WHERE status = 'dead'");
+    return ['queued' => $queued, 'outdated' => $outdated, 'left' => $left ? (int)$left->fetchColumn() : 0];
 }
 
 function bms_activitypub_cancel_delivery(int $deliveryId): bool
@@ -208,6 +215,25 @@ function bms_activitypub_reconcile_queue(): array
         }
     }
     return ['recovered' => $recovered, 'cancelled' => $cancelled, 'remaining_issues' => count(bms_activitypub_queue_issues(500))];
+}
+
+/** How long the record of a delivery that was sent, or that was not to be sent any more, is kept, in days. */
+function bms_activitypub_delivery_retention_days(): int
+{
+    return 30;
+}
+
+/**
+ * Remove the records of deliveries that were sent or superseded longer ago
+ * than the retention period, at most $limit in a run, the oldest first. One
+ * that failed or was cancelled stays, and so does one that waits. Returns how
+ * many were removed.
+ */
+function bms_activitypub_prune_deliveries(int $limit = 1000): int
+{
+    $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('activitypub_deliveries') . " WHERE status IN ('delivered', 'superseded') AND updated_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL " . bms_activitypub_delivery_retention_days() . ' DAY) ORDER BY id ASC LIMIT ' . max(1, min(10000, $limit)));
+    $stmt->execute();
+    return $stmt->rowCount();
 }
 
 function bms_activitypub_cleanup_remote_cache(int $limit = 200): array
