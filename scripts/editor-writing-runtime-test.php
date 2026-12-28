@@ -70,6 +70,11 @@ $ids = bts_run($site, <<<'PHP'
     $make('harbor', 'published', 'Some text.', 'page');
     $ids['numbered'] = $make('harbor-2', 'draft', 'Some text.', 'page', ['title' => 'Harbor']);
     $ids['card'] = $make('writing-card', 'published', 'See https://example.com/a', 'stream', ['link_preview_url' => 'https://example.com/b', 'link_preview_title' => 'A card']);
+    require_once __DIR__ . '/_bonumark_stream/app/places.php';
+    $ids['place'] = (int)bms_place_save(['name' => 'Community Health Center of the Whole of Bartholomew County', 'category' => 'healthcare', 'locality' => 'Columbus', 'region' => 'Indiana', 'latitude' => '39.2', 'longitude' => '-85.9', 'default_display_mode' => 'exact'])['id'];
+    $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, file_size, width, height, uploaded_by, created_at, updated_at) VALUES (?, ?, ?, 'image/png', 1000, 1600, 1200, ?, NOW(), NOW())")
+        ->execute(['bms-0123456789abcdef0123456789abcdef.png', str_repeat('LongPhotoName_', 6) . '.png', 'media/2026/12/bms-0123456789abcdef0123456789abcdef.png', $owner]);
+    $ids['media'] = (int)$pdo->lastInsertId();
     $pdo->exec("UPDATE `{$prefix}posts` SET created_at = created_at - INTERVAL 3 DAY, updated_at = updated_at - INTERVAL 3 DAY");
     bts_out($ids);
     PHP);
