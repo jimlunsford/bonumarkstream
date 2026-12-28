@@ -175,6 +175,14 @@ bts_section('A check-in without words says what its page says', static function 
     bts_check(str_contains(apc_sent($id)['content'], 'Broad Ripple') && !str_contains((string)json_encode(apc_sent($id)), 'Rose'), 'Shown as the area: ' . bts_show(apc_sent($id)['content']));
     apc_save('', ['location_place_id' => '2', 'location_name' => 'Rose Café', 'location_display_mode' => 'city'], $id);
     bts_check(apc_sent($id)['content'] === '' && count(apc_activities($id)) === 4, 'With a place that has no city, shown as the city, its page shows no place, and nothing of it is sent: ' . bts_show([apc_sent($id)['content'], array_column(apc_activities($id), 'type')]));
+    foreach (['a video' => '[My clip](/media/2026/12/a.mp4)', 'a sound file' => '[My song](/media/2026/12/a.mp3)', 'a line' => '---', 'a picture' => '![](https://a.example/b.png)', 'a heading' => '# Lunch'] as $what => $body) {
+        $id = apc_save($body, $place + ['location_display_mode' => 'exact']);
+        $first = (string)apc_sent($id)['content'];
+        apc_save($body, $place + ['location_display_mode' => 'exact'], $id);
+        $saved = count(apc_activities($id));
+        apc_save($body, $place + ['location_display_mode' => 'city'], $id);
+        bts_check(str_contains($first, 'Rose') && $saved === 1 && count(apc_activities($id)) === 2 && !str_contains((string)json_encode(apc_sent($id)), 'Rose'), 'With only ' . $what . ' in its text, the change of its place is told too');
+    }
     $id = apc_save('Good coffee.', $place + ['location_display_mode' => 'exact']);
     bts_check(!str_contains((string)json_encode(apc_sent($id)), 'Rose'), 'A post with words is sent as before');
     apc_save('Good coffee.', $place + ['location_display_mode' => 'city'], $id);

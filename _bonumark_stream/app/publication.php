@@ -129,8 +129,9 @@ function bms_publication_check_in_label(array $content): ?string
     if ($body === '') {
         return $label;
     }
-    // Only a picture or a first heading leaves a text without words.
-    if (preg_match('/!\[|<img|\A#/i', $body) !== 1) {
+    // A text beside a place is always read as followers get it. Without one,
+    // only what a picture or a first heading may leave without words is.
+    if ($label === '' && preg_match('/!\[|<img|\A#/i', $body) !== 1) {
         return null;
     }
     require_once __DIR__ . '/markdown.php';
