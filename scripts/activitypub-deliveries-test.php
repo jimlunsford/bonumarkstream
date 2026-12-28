@@ -12,8 +12,9 @@
  *   apart, and an inbox that is gone makes the site look at each profile of
  *   its own;
  * - a shared inbox on another host than the follower's own inbox isn't used;
- * - a delivery is tried for nearly three days, HTTP 401 five more times, and
- *   a server that doesn't answer is asked once in a run;
+ * - a delivery is tried for nearly three days, also when HTTP 429 names a
+ *   short time, HTTP 401 five more times, and a server that doesn't answer is
+ *   asked once in a run;
  * - Admin's Retry All Failed sends what is still right to send;
  * - what the owner takes back arrives in order: an action that was never
  *   tried isn't sent, nor is its Undo; one that was is followed by its Undo;
@@ -164,6 +165,19 @@ bts_section('A delivery is tried for nearly three days', static function (): voi
     apd_publish('While the server is away.');
     [$row, $waits] = $tries(20);
     bts_check($row['status'] === 'dead' && (int)$row['attempt_count'] === 14 && $waits === [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 1024, 1024, 1024], 'A post for a server that is away is tried 14 times, over ' . round(array_sum(array_slice($waits, 0, 13)) / 1440, 1) . ' days');
+
+    // Too many requests: the longer of Retry-After and the usual time.
+    $usual = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 1024, 1024, 1024];
+    $GLOBALS['apd_answers']['https://masto.example/inbox'] = 429;
+    foreach (['none' => [[], $usual], '600' => [['retry-after' => ['600']], [10, 10, 10, 10, 16, 32, 64, 128, 256, 512, 1024, 1024, 1024, 1024]], '7200' => [['retry-after' => ['7200']], [120, 120, 120, 120, 120, 120, 120, 128, 256, 512, 1024, 1024, 1024, 1024]],
+        'a day, and a long one' => [['retry-after' => ['999999']], array_fill(0, 14, 1440)], 'a date gone by' => [['retry-after' => ['Wed, 21 Oct 2015 07:28:00 GMT']], $usual]] as $after => [$headers, $right]) {
+        $GLOBALS['apd_headers'] = ['https://masto.example/inbox' => $headers];
+        apd_publish('Too many: ' . $after);
+        [$row, $waits] = $tries(20);
+        bts_check($row['status'] === 'dead' && $waits === $right, 'After HTTP 429 with Retry-After ' . $after . ' the tries wait ' . implode(', ', $waits) . ' minutes');
+    }
+    $GLOBALS['apd_headers'] = [];
+    $GLOBALS['apd_answers']['https://masto.example/inbox'] = 503;
 
     apd_publish('Refused.');
     [$row] = $tries(3);

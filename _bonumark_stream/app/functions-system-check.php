@@ -438,9 +438,9 @@ function bms_security_status(bool $packageFiles = false): array
         if ($uploadLimit < bms_release_upload_room()) {
             $upgradeStatus = 'warn';
             $upgradeMessage = 'Package-managed application files are writable by the web/PHP process, but ' . ($uploadLimit > 0
-                ? 'PHP takes uploads of at most ' . bms_format_bytes($uploadLimit) . ' here, which is too small for a release ZIP: they are about 2 MB and grow.'
-                : 'PHP takes no uploads here, so no release ZIP either.')
-                . ' Ask your host to raise upload_max_filesize and post_max_size to 8 MB or more. Until then, put the ZIP on the server and run php scripts/deploy-update.php as the account that owns the site\'s files.';
+                ? 'PHP takes uploads of at most ' . bms_format_bytes($uploadLimit) . ' here, which is too small for a release ZIP: they are about 2 MB and grow. Ask your host to raise upload_max_filesize and post_max_size to 8 MB or more.'
+                : 'PHP takes no uploads here, so no release ZIP either, because its setting file_uploads is off. Ask your host to turn file_uploads on.')
+                . ' Until then, put the ZIP on the server and run php scripts/deploy-update.php as the account that owns the site\'s files.';
         }
     } elseif (($automaticUpgrade['status'] ?? '') === 'unknown') {
         $upgradeMessage = 'Web-based software upgrade capability could not be determined because the installed release manifest is unavailable or invalid.';

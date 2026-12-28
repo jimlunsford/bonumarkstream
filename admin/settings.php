@@ -123,6 +123,7 @@ bms_admin_header('General settings');
     <?php endif; ?>
     <?php if (bms_activitypub_enabled()): ?>
     <p><strong>ActivityPub is on.</strong> Followers on other servers follow the site at its old address, and keep it: they don't move with the site, and have to follow it again at the new one. ActivityPub needs an https address at the top of its domain, not in a folder.</p>
+    <p><strong>What you want taken down or changed on other servers, do first,</strong> and wait until it is sent. After the change, nothing here can take down or change what your old followers' servers hold, and new posts reach only those who follow the new address.</p>
     <?php endif; ?>
     <form method="post" class="settings-general-form">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">

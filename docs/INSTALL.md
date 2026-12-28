@@ -277,7 +277,7 @@ Changing only the scheme works where neither the address nor the one Admin is op
 
 The installer stores the site's address, with its folder. Pages, the feeds, the sitemap, `robots.txt` and the links in the site's mail use the stored address, never the one a request names, so they go on naming the old one after a move until you change it.
 
-1. Take a backup of the database and the site's files.
+1. Take a backup of the database and the site's files. With ActivityPub on, first take down or change the posts you want gone or changed on other servers, and wait until that is sent: after step 5 it can't be done any more.
 2. Move the site: to another domain on the same server, into or out of a folder, or to another server. On another server, copy all of its files, `_bonumark_stream/config.php`, `_bonumark_stream/installed.lock` and `media/` included, and the database. Then put the new database's name, user, password and host in `_bonumark_stream/config.php` ([Editing `config.php`](#editing-configphp)). Keep its `security_salt`: saved passwords, such as the one for SMTP, can't be read without it.
 3. On Nginx, change the folder in the site's server block too: see [Nginx](server/NGINX.md). Apache and LiteSpeed read the `.htaccess` files that move with the site.
 4. Open Admin at the new address, over HTTPS where the site has it, such as `https://new.example/admin/` or `https://example.com/blog/admin/`, and sign in. Admin works there before the address is changed. The site's public pages may show without their styles until then.
@@ -288,7 +288,7 @@ What the move doesn't change:
 
 - Links you wrote in posts and Pages with the old address in full, or with its folder, stay as you wrote them. Images in the text still show.
 - Feed readers may show existing posts as new once, because the feeds use a post's full address as its ID.
-- With ActivityPub on, followers on other servers follow the site at its old address, and keep it. They don't move with the site, and have to follow it again at the new one. ActivityPub needs an `https` address at the top of its domain, not in a folder.
+- With ActivityPub on, followers on other servers follow the site at its old address, and keep it. They don't move with the site, and have to follow it again at the new one. Once the address is changed, nothing on the site can take down or change what the old followers' servers hold, and new posts reach only those who follow the new address. ActivityPub needs an `https` address at the top of its domain, not in a folder.
 - An app installed on a phone or computer keeps the old address. Install it again from the new one.
 
 General makes the same offer when Admin is only open at a second name of the site, such as `www.example.com`. If the site didn't move, leave the address as it is.

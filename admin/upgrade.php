@@ -22,13 +22,15 @@ function bms_upgrade_page_completed(): array
     return is_array($completed) && $completed !== [] ? $completed : bms_upgrade_waiting_finish();
 }
 
-/** Say that the ZIP is too large for this server, and how to upgrade with it. */
+/** Say that the ZIP is too large for this server, or that PHP takes no uploads here, and how to upgrade with it. */
 function bms_upgrade_page_too_large(): never
 {
     $limit = bms_release_upload_limit();
     bms_flash('The ZIP was not uploaded. '
-        . ($limit > 0 ? 'It is larger than this server takes: ' . bms_format_bytes($limit) . '.' : 'PHP takes no uploads on this server.')
-        . ' Ask your host to raise upload_max_filesize and post_max_size in PHP\'s settings, or put the ZIP on the server and run php scripts/deploy-update.php /path/to/release.zip as the account that owns the site\'s files.', 'error');
+        . ($limit > 0
+            ? 'It is larger than this server takes: ' . bms_format_bytes($limit) . '. Ask your host to raise upload_max_filesize and post_max_size in PHP\'s settings,'
+            : 'PHP takes no uploads on this server, because its setting file_uploads is off. Ask your host to turn file_uploads on,')
+        . ' or put the ZIP on the server and run php scripts/deploy-update.php /path/to/release.zip as the account that owns the site\'s files.', 'error');
     bms_redirect(bms_admin_url('upgrade.php'));
 }
 
@@ -143,7 +145,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    if (in_array($_FILES['upgrade_zip']['error'] ?? null, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+    if (in_array($_FILES['upgrade_zip']['error'] ?? null, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || bms_release_upload_limit() <= 0) {
         bms_upgrade_page_too_large();
     }
     if (empty($_FILES['upgrade_zip']) || $_FILES['upgrade_zip']['error'] !== UPLOAD_ERR_OK) {
@@ -186,7 +188,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $upgradeRunning = $upgradeRecovery && $upgradeRecovery['status'] !== 'recovery_required' && bms_upgrade_another_is_running();
 $uploadLimit = bms_release_upload_limit();
 $uploadLimitText = $uploadLimit <= 0
-    ? 'PHP takes no uploads on this server. Put the ZIP on the server and run php scripts/deploy-update.php /path/to/release.zip.'
+    ? 'PHP takes no uploads on this server, because its setting file_uploads is off. Ask your host to turn it on, or put the ZIP on the server and run php scripts/deploy-update.php /path/to/release.zip.'
     : 'Maximum ' . bms_format_bytes($uploadLimit) . ($uploadLimit < 20 * 1024 * 1024 ? ', this server\'s limit for uploads. A larger ZIP is installed with php scripts/deploy-update.php /path/to/release.zip.' : '.');
 $installedUpgradeCapability = bms_automatic_upgrade_capability();
 

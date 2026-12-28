@@ -111,6 +111,66 @@ function bms_activitypub_current_actor_document(): ?array
     return $document;
 }
 
+/** Why an Update of the owner's account is not sent any more, as Admin's list of deliveries says it. */
+const BMS_ACTIVITYPUB_PROFILE_PRIVATE = 'Not sent: your profile is private.';
+
+/**
+ * End each Update of the owner's account that isn't sent yet when the Profile
+ * is private, and return whether it is. That is asked of the account itself:
+ * bms_activitypub_current_actor_document() has nothing for other reasons too,
+ * and those end nothing. Some followers may have got the change and others
+ * not, so what they were told counts as unknown from then on: once the Profile
+ * is public again, all of them get one Update of it as it is by then.
+ */
+function bms_activitypub_end_updates_of_private_profile(): bool
+{
+    $shown = bms_db()->query('SELECT MAX(profile_visibility <> \'private\') FROM ' . bms_table('users') . " WHERE role = 'admin' AND status = 'active'")->fetchColumn();
+    if ($shown === null || $shown === false || (int)$shown === 1) {
+        return false;
+    }
+    bms_activitypub_transaction(static function (): void {
+        $actorUri = bms_activitypub_actor_url();
+        $end = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = 'superseded', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE delivery_type = 'owner_activity' AND object_uri = :actor_uri AND status IN ('pending', 'retry', 'processing', 'dead') AND activity_uri LIKE :updates");
+        $end->execute(['reason' => BMS_ACTIVITYPUB_PROFILE_PRIVATE, 'actor_uri' => $actorUri, 'updates' => addcslashes($actorUri, '\\%_') . '#updates/%']);
+        if ($end->rowCount() > 0) {
+            bms_set_setting('activitypub_actor_told', (string)json_encode(['actor' => $actorUri, 'hash' => ''], JSON_UNESCAPED_SLASHES));
+        }
+    });
+    return true;
+}
+
+/**
+ * The delivery of an Update of the owner's account as it is to be sent now:
+ * with the account as its address serves it at this moment, so a later try
+ * carries no name, picture or About the owner has changed since. Otherwise
+ * what became of it: 'superseded' with the reason while the Profile is
+ * private, or 'waits' when the account can't be told here just now
+ * (bms_activitypub_current_actor_document()). That try doesn't count, and the
+ * next one comes five minutes later.
+ */
+function bms_activitypub_actor_update_to_send(array $delivery, array $document): array
+{
+    $current = null;
+    try {
+        if (bms_activitypub_end_updates_of_private_profile()) {
+            return ['superseded' => BMS_ACTIVITYPUB_PROFILE_PRIVATE];
+        }
+        $current = bms_activitypub_current_actor_document();
+    } catch (Throwable $e) {
+        bms_log_sanitized_exception('activitypub-delivery', $e, 'the owner\'s profile was not read');
+    }
+    if ($current === null) {
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = 'retry', attempt_count = GREATEST(attempt_count, 1) - 1, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 MINUTE), last_error = 'Waiting: your profile, or a picture of it, can''t be read just now.', updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'processing'")
+            ->execute(['id' => (int)$delivery['id']]);
+        return ['waits' => true];
+    }
+    $payload = json_encode(array_replace($document, ['@context' => $current['@context'], 'object' => array_diff_key($current, ['@context' => true])]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (!is_string($payload)) {
+        throw new RuntimeException('The activity about the owner\'s account could not be encoded safely.');
+    }
+    return ['payload_json' => $payload] + $delivery;
+}
+
 /**
  * Send followers one Update of the owner's account when it isn't what they
  * were last told: a new name, picture or About. A new key alone sends none,
@@ -118,11 +178,15 @@ function bms_activitypub_current_actor_document(): ?array
  * activitypub_actor_told keeps a hash of the rest, with the account's address.
  * The first time it is only remembered, and so it is under a new address.
  * While ActivityPub is paused nothing is compared, so a change waits. An
- * Update that still waits to be sent gives way to a newer one.
+ * Update that still waits to be sent gives way to a newer one, and ends when
+ * the Profile is private (bms_activitypub_end_updates_of_private_profile()).
  */
 function bms_activitypub_announce_actor(): array
 {
     $nothing = ['ok' => true, 'count' => 0, 'message' => ''];
+    if (bms_activitypub_enabled() && bms_activitypub_end_updates_of_private_profile()) {
+        return $nothing;
+    }
     $document = bms_activitypub_records_publications() ? bms_activitypub_current_actor_document() : null;
     if ($document === null) {
         return $nothing;
@@ -848,7 +912,7 @@ function bms_activitypub_process_followed_note_create(array $activity, array $re
     if ($note === null) {
         throw new BmsActivityPubSecurityException('Create must contain a remote Note.', 400);
     }
-    $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+    $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
     $existing = bms_db()->prepare('SELECT actor_uri, lifecycle_state FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1');
     $existing->execute(['object_uri' => $objectUri]);
     $existingRow = $existing->fetch();
@@ -874,7 +938,7 @@ function bms_activitypub_process_followed_note_update(array $activity, array $re
     if ($note === null) {
         throw new BmsActivityPubSecurityException('Update must contain a remote Note.', 400);
     }
-    $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+    $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
     $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1 FOR UPDATE');
     $stmt->execute(['object_uri' => $objectUri]);
     $existing = $stmt->fetch();
@@ -1284,6 +1348,13 @@ function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transp
             if ($outdated !== '') {
                 bms_activitypub_supersede_delivery($row, $outdated);
                 return ['superseded' => $outdated];
+            }
+            $document = json_decode((string)$row['payload_json'], true, bms_activitypub_json_max_depth());
+            if (is_array($document) && bms_activitypub_is_actor_update($document)) {
+                $row = bms_activitypub_actor_update_to_send($row, $document);
+                if (isset($row['superseded']) || isset($row['waits'])) {
+                    return $row;
+                }
             }
             return bms_activitypub_deliver_owner_row($row, $key, $transport, $resolver);
         },

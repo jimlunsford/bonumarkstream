@@ -200,6 +200,8 @@ function bms_dispatch_publication_transition(?array $before, ?array $after, arra
     $import = bms_publication_import_context();
     if ($import !== null) {
         $transition['import'] = $import;
+        // The hash an earlier version stored for the post as the import found it.
+        $transition['before_earlier_hash'] = (string)(bms_publication_state($before, false)['content_hash'] ?? '');
     }
     $waiting = &bms_waiting_publication_transitions();
     if ($waiting !== null) {

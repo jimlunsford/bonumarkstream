@@ -17,8 +17,8 @@ function apd_start(string $source, string $label): string
     $GLOBALS['apd_key'] = apx_key_pair();
     // What each profile answers: a document, or an HTTP status; and each
     // inbox, 202 unless it is here: a status, or 0 for a server that doesn't
-    // answer.
-    foreach (['apd_answers', 'apd_profiles', 'apd_posted', 'apd_bodies', 'apd_fetched'] as $list) {
+    // answer. apd_headers holds the headers an inbox answers with.
+    foreach (['apd_answers', 'apd_headers', 'apd_profiles', 'apd_posted', 'apd_bodies', 'apd_fetched'] as $list) {
         $GLOBALS[$list] = [];
     }
     $GLOBALS['apd_resolver'] = static fn(string $host): array => ['93.184.216.34'];
@@ -39,7 +39,7 @@ function apd_start(string $source, string $label): string
         if ($answer === 0) {
             throw new BmsOutboundRequestException('transfer', 'Timeout was reached');
         }
-        return ['status' => $answer, 'headers' => [], 'body' => '', 'primary_ip' => '93.184.216.34'];
+        return ['status' => $answer, 'headers' => $GLOBALS['apd_headers'][$url] ?? [], 'body' => '', 'primary_ip' => '93.184.216.34'];
     };
     return $root;
 }

@@ -369,7 +369,9 @@ bts_section('A reply is shown or not as its whole activity says', static functio
     bts_check(!$isShown(), 'It is no longer shown');
     bts_check(($receipt($writer . '/creates/changing')['activity_json'] ?? null) === '', 'Its Create, which nothing reads any more, keeps none of its JSON');
     bts_expect($send(rct_wrap('Update', $note, 'changing-2'), $network)['status'] === 202, 'Another Update makes it public again');
-    bts_check($isShown(), 'It is shown again');
+    bts_check(!$isShown(), 'It waits for approval again');
+    bms_activitypub_moderate_remote_reply((int)$reply((string)$note['id'])['id'], 'approve', $owner);
+    bts_check($isShown(), 'Approved, it is shown again');
     bts_check(($receipt($writer . '/updates/changing-1')['activity_json'] ?? null) === '', 'The earlier Update keeps none of its JSON');
     bts_check(is_array(json_decode((string)($receipt($writer . '/updates/changing-2')['activity_json'] ?? ''), true)), 'The latest Update keeps what the check reads');
     $delete = ['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $writer . '/deletes/changing', 'type' => 'Delete', 'actor' => $writer, 'object' => $note['id']];
