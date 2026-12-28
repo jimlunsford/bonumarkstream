@@ -195,7 +195,8 @@ bts_section('The scheduled task trims receipts stored whole, a batch at a time, 
     $reads = static fn(): array => [
         'followers' => bms_activitypub_follower_rows('', 500),
         'shown' => $shown(),
-        'moderation' => bms_activitypub_remote_reply_rows('', 500),
+        // What moderation reads of a reply's receipt, not the receipt itself.
+        'moderation' => array_map(static fn(array $row): array => ['receipt_json' => bms_activitypub_reply_receipt_details((string)$row['receipt_json'])] + $row, bms_activitypub_remote_reply_rows('', 500)),
         'following' => bms_activitypub_following_presentation_rows(bms_activitypub_following_cached_rows()),
         'deliveries' => bms_db()->query('SELECT * FROM ' . bms_table('activitypub_deliveries') . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
     ];
@@ -458,8 +459,8 @@ bts_section('One network adds at most 1,000 new replies a day', static function 
     $writer = $actor('https://daily.example/users/writer');
 
     // A Create that turns out to add no reply gives its place back.
-    $article = ['type' => 'Article'] + rct_note($writer, 'article', $postObject, ['to' => [RCT_PUBLIC]]);
-    bts_check($send(rct_wrap('Create', $article, 'article'), $network)['status'] === 400, 'A Create of an Article in reply is refused, and adds no reply');
+    $event = ['type' => 'Event'] + rct_note($writer, 'event', $postObject, ['to' => [RCT_PUBLIC]]);
+    bts_check($send(rct_wrap('Create', $event, 'event'), $network)['status'] === 400, 'A Create of an Event in reply is refused, and adds no reply');
     $first = rct_note($writer, 'first', $postObject, ['to' => [RCT_PUBLIC]]);
     bts_check($send(rct_wrap('Create', $first, 'first'), $network)['status'] === 202 && $reply((string)$first['id']) !== [], 'The 1,000th reply of the day is taken and stored');
     $second = rct_note($writer, 'second', $postObject, ['to' => [RCT_PUBLIC]]);
