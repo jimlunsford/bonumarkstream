@@ -28,14 +28,14 @@ As of 2026-12-28:
 - **Latest delivered build:** v0.8.11 (`7e065e4`), a development build, delivered 2026-12-20. Not a public release. It packages Works 71 to 75.
 - **`main`:** `VERSION` reads 0.8.11.
 - **Next build number:** 0.8.12.
-- **Active Work:** the fixes the owner chose from the second wave of reviews, ActivityPub, Import and Export, and Install and Upgrade, in two rounds: Works 86A, 86D and 86E, then 86B, 86C and 86F, and what those left, in Work 87. Six areas are done: Accounts and Sessions; Public Pages, Feeds and Search; and, with Works 85A, 85B and 85C, the four of the first wave: Comments, Likes and Profiles; Editor and Markdown; Media and Outbound Requests; and Posts and Publishing. The third wave's three areas are left. When to build 0.8.12, and a public release, are the owner's call.
+- **Active Work:** the small things the second wave's last check brought, in Works 88A (ActivityPub, upgrades and Admin) and 88B (the editor and imports), side by side. Nine areas are done: Accounts and Sessions; Public Pages, Feeds and Search; with Works 85A, 85B and 85C, the four of the first wave: Comments, Likes and Profiles; Editor and Markdown; Media and Outbound Requests; and Posts and Publishing; and, with Works 86A to 86F and 87, the three of the second: Install and Upgrade; ActivityPub; and Import and Export. The third wave's three areas are left. When to build 0.8.12, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
 **Version:** 0.8.12, not built yet. When to build it is the owner's call. v0.8.11 was delivered as a development build on 2026-12-20 (see [`BUILDS.json`](../../BUILDS.json)); whether a build becomes a public release is the owner's decision.
 
-**Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80, 81A, 81B, 82, 83, 84A and 84B, merged since v0.8.11 (see Done Since v0.8.11), Works 85A, 85B and 85C, Works 86A to 86F, Work 87, and the Works that follow them.
+**Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80, 81A, 81B, 82, 83, 84A and 84B, merged since v0.8.11 (see Done Since v0.8.11), Works 85A, 85B and 85C, Works 86A to 86F, Work 87, Works 88A and 88B, and the Works that follow them.
 
 ### Done Since v0.8.11
 
@@ -164,7 +164,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 6. **The build, 0.8.9.** Done: delivered on 2026-12-17 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 7. **The backlog decided for 0.8.10.** Done, in Works 69 and 70.
 8. **The build, 0.8.10.** Done: delivered on 2026-12-18 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
-9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time is reviewed, the owner chooses what's fixed, and a check confirms the fixes. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, and done. Public Pages, Feeds and Search second: reviewed, fixed in Works 76, 77A, 77B, 77C and 78 (with Work 79 taking out the labels above headings, and Work 80 the sitemap's styled page), checked again with Works 81A, 81B, 82, 83, 84A and 84B for what that asked, and done. The ten left are reviewed in three waves, side by side. The first wave's fixes are Works 85A, 85B and 85C, and it is done. The second wave's are Works 86A to 86F, in two rounds, and Work 87 for what they left.
+9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time is reviewed, the owner chooses what's fixed, and a check confirms the fixes. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, and done. Public Pages, Feeds and Search second: reviewed, fixed in Works 76, 77A, 77B, 77C and 78 (with Work 79 taking out the labels above headings, and Work 80 the sitemap's styled page), checked again with Works 81A, 81B, 82, 83, 84A and 84B for what that asked, and done. The ten left are reviewed in three waves, side by side. The first wave's fixes are Works 85A, 85B and 85C, and it is done. The second wave's are Works 86A to 86F, in two rounds, and Work 87 for what they left; it is done, and Works 88A and 88B take the small things its last check brought.
 10. **The build, 0.8.11.** Done: delivered on 2026-12-20 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.

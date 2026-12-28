@@ -74,6 +74,7 @@ $variantEnvironment = is_array($variantReport['environment'] ?? null) ? $variant
 $variantTargets = is_array($variantReport['targets'] ?? null) ? $variantReport['targets'] : [];
 $variantSummary = $variantReport ? bms_media_variant_status_text($variantReport) : 'Not applicable';
 $privacy = bms_media_privacy_shown($media);
+$followersKeep = $isImage && !$isTrashed && bms_activitypub_enabled();
 bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
     ['label' => 'Media Library', 'href' => bms_admin_url('media.php'), 'style' => 'secondary'],
     ['label' => 'Media Trash', 'href' => bms_admin_url('media.php?status=trash'), 'style' => 'secondary'],
@@ -179,8 +180,11 @@ bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="id" value="<?= (int)$id ?>">
         <label for="alt_text">Alt text / description</label>
-        <input id="alt_text" type="text" name="alt_text" data-alt-text-limit="255" aria-describedby="alt-text-help" value="<?= htmlspecialchars((string)($media['alt_text'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"<?= $isTrashed ? ' disabled' : '' ?>>
+        <input id="alt_text" type="text" name="alt_text" data-alt-text-limit="255" aria-describedby="alt-text-help<?= $followersKeep ? ' alt-text-followers' : '' ?>" value="<?= htmlspecialchars((string)($media['alt_text'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"<?= $isTrashed ? ' disabled' : '' ?>>
         <p id="alt-text-help" class="field-help">Describe what this image communicates, using up to 255 characters. Write an image-specific description. Leave it empty only when the image adds no information beyond nearby text.</p>
+        <?php if ($followersKeep): ?>
+        <p id="alt-text-followers" class="field-help">ActivityPub is on: followers who have this picture among a post's photos see a new description once you next change that post's text or photos. Saving the post without a change sends nothing.</p>
+        <?php endif; ?>
 
         <label for="caption">Caption</label>
         <textarea id="caption" name="caption" class="small-textarea" maxlength="500"<?= $isTrashed ? ' disabled' : '' ?>><?= htmlspecialchars((string)($media['caption'] ?? ''), ENT_QUOTES, 'UTF-8') ?></textarea>

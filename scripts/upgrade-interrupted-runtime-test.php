@@ -432,7 +432,7 @@ bts_section('The owner-run script after a stop among the files', static function
     unlink($root . '/assets/our-name.txt');
 });
 
-bts_section('Links to folders in the software\'s folders', static function () use ($site, $root, $later, &$owner, $whole, $backups): void {
+bts_section('Links in the software\'s folders', static function () use ($site, $root, $later, &$owner, $whole, $backups): void {
     $allowRoot = function_exists('posix_geteuid') && posix_geteuid() === 0 ? ['--allow-root'] : [];
     $away = bts_temp_dir('links');
     mkdir($away . '/films/deep', 0755, true);
@@ -451,7 +451,11 @@ bts_section('Links to folders in the software\'s folders', static function () us
     $shipped = array_map('basename', array_filter(glob($away . '/server/*') ?: [], 'is_file'));
     $shipped = array_values(array_diff($shipped, ['our-own.bin']));
     sort($shipped);
-    $links = ['assets/films', 'docs/site', 'assets/mine/up', 'docs/server'];
+    // Links to files, one of them in a custom theme.
+    symlink($away . '/films/big.bin', $root . '/assets/film.bin');
+    mkdir($root . '/assets/themes/mine');
+    symlink($away . '/films/big.bin', $root . '/assets/themes/mine/film.bin');
+    $links = ['assets/films', 'docs/site', 'assets/mine/up', 'docs/server', 'assets/film.bin', 'assets/themes/mine/film.bin'];
     foreach (['Admin → Upgrade' => '99.0.66', 'The owner-run script' => '99.0.67'] as $way => $number) {
         $before = $backups();
         $package = $later($number);
@@ -468,12 +472,50 @@ bts_section('Links to folders in the software\'s folders', static function () us
         sort($kept);
         bts_check($kept === $shipped && $shipped !== [] && !is_link($backup . '/docs/server'), 'Its backup holds the files the release ships behind such a link, and no others (' . bts_show($kept) . ')');
         bts_check(!file_exists($backup . '/assets/films') && !file_exists($backup . '/docs/site') && !file_exists($backup . '/assets/mine') && is_file($backup . '/docs/ARCHITECTURE.md') && is_file($backup . '/assets/style.css'), 'It holds nothing of what the owner\'s own links lead to');
+        bts_check(!file_exists($backup . '/assets/film.bin') && !file_exists($backup . '/assets/themes/mine/film.bin'), 'Nor what the owner\'s links to files lead to');
+        $own = json_decode((string)@file_get_contents($backup . '/own-files.json'), true);
+        bts_check(is_array($own) && array_diff(['assets/film.bin', 'assets/themes/mine/film.bin'], $own) === [], 'own-files.json names those links');
         bts_check(array_filter($links, static fn(string $link): bool => !is_link($root . '/' . $link)) === [] && is_file($away . '/films/big.bin') && is_file($away . '/server/our-own.bin'), 'The links and what they lead to stay');
     }
-    foreach (['assets/films', 'docs/site', 'assets/mine/up', 'docs/server'] as $link) {
+    // A file releases ship that is a link: Admin and the script refuse to
+    // upgrade such a site, so the backup is made here.
+    rename($root . '/docs/MARKDOWN.md', $away . '/MARKDOWN.md');
+    symlink($away . '/MARKDOWN.md', $root . '/docs/MARKDOWN.md');
+    $backup = (string)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/upgrader.php'; \$to = bms_upgrade_create_backup_folder(); bms_upgrade_make_backup(['docs', 'assets'], [], \$to, bms_public_path(), '1', '2'); bts_out(\$to);");
+    bts_check(is_file($backup . '/docs/MARKDOWN.md') && !is_link($backup . '/docs/MARKDOWN.md') && md5_file($backup . '/docs/MARKDOWN.md') === md5_file($away . '/MARKDOWN.md') && !file_exists($backup . '/assets/film.bin'), 'A backup holds a shipped file that is a link by its content');
+    unlink($root . '/docs/MARKDOWN.md');
+    rename($away . '/MARKDOWN.md', $root . '/docs/MARKDOWN.md');
+
+    // An upgrade that can't put its files in place puts everything back, the links included.
+    $files = static function () use ($root): array {
+        $found = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $file) {
+            $name = substr($file->getPathname(), strlen($root) + 1);
+            if (preg_match('#^_bonumark_stream/(tmp|data|backups)/|^http\\.log$#', $name) !== 1) {
+                $found[$name] = $file->isLink() ? 'to ' . readlink($file->getPathname()) : md5_file($file->getPathname());
+            }
+        }
+        ksort($found);
+        return $found;
+    };
+    // A new file of the release whose place a folder has taken once the copies are made.
+    $was = $files();
+    $package = $later('99.0.68', "return ['DO 0'];", false, ['docs/zz-taken.txt' => 'new']);
+    $process = bts_start(array_merge([PHP_BINARY, $root . '/scripts/deploy-update.php', '--yes', '--confirm-db-backup'], $allowRoot, [$package['zip']]), $log = bts_temp_file('fails', '.log'), $root);
+    $taken = bui_until(static fn(): bool => (bui_marker($root)['step'] ?? '') === 'placing');
+    mkdir($root . '/docs/zz-taken.txt');
+    bui_until(static fn(): bool => !proc_get_status($process)['running'], 60);
+    bts_stop($process);
+    rmdir($root . '/docs/zz-taken.txt');
+    clearstatcache();
+    $said = (string)file_get_contents($log);
+    $now = $files();
+    bts_check($taken && str_contains($said, 'restored only the software changed') && $now === $was, 'An upgrade that fails puts every file back, and the owner\'s links are untouched' . ($now === $was ? '' : ': ' . bts_show(array_slice(array_diff_assoc($now, $was) + array_diff_assoc($was, $now), 0, 5)) . substr($said, -300)));
+    foreach ($links as $link) {
         unlink($root . '/' . $link);
     }
     rmdir($root . '/assets/mine');
+    rmdir($root . '/assets/themes/mine');
     unlink($away . '/server/back');
     unlink($away . '/server/our-own.bin');
     rename($away . '/server', $root . '/docs/server');
@@ -517,6 +559,27 @@ bts_section('A strict umask, and what is in an upgrade\'s way', static function 
     file_put_contents($root . '/_bonumark_stream/app/mine.php', "<?php\n");
     $check = bts_capture([PHP_BINARY, $root . '/scripts/deployment-check.php'], null, 300, null, $root);
     bts_check($check['status'] === 0 && str_contains($check['stdout'], 'kept by upgrades as yours: _bonumark_stream/app/mine.php, admin/my-notes.php, assets/my-logo.svg.'), 'The deployment check passes with files of the owner\'s in place, and names each');
+    // Folders only another account may open, as an export's working folder is.
+    if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+        bts_skip('A folder this account can\'t read is passed over and named', 'root may read any folder.');
+    } else {
+        $closed = ['_bonumark_stream/tmp/upgrades/20261201-101010-1a2b3c4d', 'docs/closed'];
+        foreach ($closed as $folder) {
+            mkdir($root . '/' . $folder, 0700, true);
+            chmod($root . '/' . $folder, 0);
+        }
+        $check = bts_capture([PHP_BINARY, $root . '/scripts/deployment-check.php'], null, 300, null, $root);
+        bts_check($check['status'] === 0 && $check['stderr'] === '' && str_contains($check['stdout'], "NOTE: Folders this account can't read were passed over, so files in them are not checked: " . implode(', ', $closed) . '.') && str_contains($check['stdout'], '_bonumark_stream/app/mine.php') && str_contains($check['stdout'], 'Deployment check passed.'), 'A folder this account can\'t read is passed over and named, and the check goes on and passes');
+        $help = file_get_contents($root . '/admin/help.php');
+        file_put_contents($root . '/admin/help.php', 'cut');
+        $check = bts_capture([PHP_BINARY, $root . '/scripts/deployment-check.php'], null, 300, null, $root);
+        bts_check($check['status'] === 1 && str_contains($check['stderr'], 'admin/help.php'), 'It still fails for a changed file of the release');
+        file_put_contents($root . '/admin/help.php', $help);
+        foreach ($closed as $folder) {
+            chmod($root . '/' . $folder, 0700);
+            rmdir($root . '/' . $folder);
+        }
+    }
     unlink($root . '/_bonumark_stream/app/mine.php');
     // A page that looks at the lock can hold it as the upgrade hands over to the migrations.
     $holder = proc_open([PHP_BINARY, '-r', '$lock = fopen($argv[1], "r"); flock($lock, LOCK_EX); echo "held\n"; usleep(600000);', $root . '/_bonumark_stream/tmp/migration.lock'], [1 => ['pipe', 'w']], $pipes);
@@ -635,6 +698,20 @@ bts_section('A server whose upload limit is too small', static function () use (
     $zip->addFromString('bonumarkstream-main/admin/index.php', '<?php');
     $zip->close();
     bts_check(in_array('Needs attention: This ZIP holds Bonumark Stream\'s source repository, not a release package. Use the file named bonumark-stream-v….zip.', bui_notices(bui_upload($site, $owner, $path)['body']), true), 'A ZIP of the source repository is told which file to use');
+    bts_site_stop($site);
+
+    $site = bts_site_start(['source' => $same['root'], 'php_ini' => ['display_errors=0', 'opcache.enable=0', 'file_uploads=0']]);
+    $owner = bts_sign_in($site)['cookies'];
+    $sizes = static fn(string $text): bool => str_contains($text, 'upload_max_filesize') || str_contains($text, 'post_max_size');
+    $page = bts_request($site, '/admin/upgrade.php', $owner)['body'];
+    bts_check(str_contains($page, 'PHP takes no uploads on this server, because its setting file_uploads is off.') && !$sizes($page), 'Where the host switched uploads off, Admin → Upgrade names file_uploads, and not the size limits');
+    $told = implode(' ', bui_notices(bui_upload($site, $owner, $same['zip'])['body']));
+    bts_check(str_starts_with($told, 'Needs attention: The ZIP was not uploaded. PHP takes no uploads on this server, because its setting file_uploads is off. Ask your host to turn file_uploads on, or put the ZIP on the server') && !$sizes($told), 'So does the answer to a ZIP sent all the same (' . $told . ')');
+    $check = bts_request($site, '/admin/system-check.php', $owner)['body'];
+    foreach (['Web-based software upgrades', 'Media upload ceiling'] as $label) {
+        $row = bui_check_row($check, $label);
+        bts_check(preg_match('/^WARN/', $row) === 1 && str_contains($row, 'Ask your host to turn file_uploads on.') && !$sizes($row), 'and System Check\'s row ' . $label . ' (' . $row . ')');
+    }
     bts_site_stop($site);
 });
 

@@ -282,7 +282,9 @@ bts_section('Behind a proxy that takes the folder away', static function (): voi
 bts_section('With ActivityPub on', static function (): void {
     $site = sm_site('', 'https://old.example', '', ['activitypub_enabled' => '1']);
     $owner = bts_login($site);
-    bts_check(str_contains(sm_text((string)bts_request($site, '/admin/settings.php', $owner)['body']), 'ActivityPub is on. Followers on other servers follow the site at its old address, and keep it'), 'General says that followers keep the old address');
+    $page = (string)bts_request($site, '/admin/settings.php', $owner)['body'];
+    bts_check(str_contains(sm_text($page), 'ActivityPub is on. Followers on other servers follow the site at its old address, and keep it'), 'General says that followers keep the old address');
+    bts_check(str_contains($page, 'do first,</strong> and wait until it is sent.') && strpos($page, 'do first,</strong>') < strpos($page, '>Use this address</button>'), 'and, before the button, what to take down first');
     bts_site_stop($site);
 });
 

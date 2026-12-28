@@ -974,7 +974,8 @@ function bms_upgrade_copy_recursive(string $source, string $destination, array $
 /**
  * The files in the software folders that no release shipped, and that the new
  * package, whose files are $package, doesn't bring either: an upgrade doesn't
- * touch them, so its backup leaves them out. None when the installed release's
+ * touch them, so its backup leaves them out. Symbolic links to files are among
+ * them, those in a custom theme too. None when the installed release's
  * manifest, whose files are $installed, can't be read.
  *
  * @param array<string,mixed> $installed
@@ -983,7 +984,26 @@ function bms_upgrade_copy_recursive(string $source, string $destination, array $
  */
 function bms_upgrade_own_files(string $publicRoot, array $installed, array $package = []): array
 {
-    return $installed === [] ? [] : bms_release_other_files($publicRoot, $installed + $package)['other'];
+    if ($installed === []) {
+        return [];
+    }
+    $shipped = $installed + $package + array_fill_keys(bms_release_retired_files(), '');
+    $own = bms_release_other_files($publicRoot, $installed + $package)['other'];
+    foreach (bms_release_software_folders() as $folder) {
+        $path = $publicRoot . '/' . rtrim($folder, '/');
+        if (!is_dir($path) || is_link($path)) {
+            continue;
+        }
+        $items = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+        foreach ($items as $item) {
+            $relative = substr(str_replace('\\', '/', $item->getPathname()), strlen($publicRoot) + 1);
+            if ($item->isLink() && is_file($item->getPathname()) && !isset($shipped[$relative])) {
+                $own[] = $relative;
+            }
+        }
+    }
+    sort($own);
+    return $own;
 }
 
 /**
@@ -1837,7 +1857,7 @@ function bms_upgrade_make_backup(array $softwareItems, array $software, string $
         "To: {$toVersion}\n" .
         "Date: " . gmdate('c') . "\n" .
         "This folder holds the software as it was before that upgrade. Files the upgrade removed are in _removed-software/ too.\n" .
-        "Not in it, since upgrades leave them in place: _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, files in the software's folders that no release shipped" . ($ownFiles !== [] ? ', which own-files.json names' : '') . ", and what symbolic links to folders lead to, but for the files releases ship.\n");
+        "Not in it, since upgrades leave them in place: _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, files in the software's folders that no release shipped" . ($ownFiles !== [] ? ', which own-files.json names' : '') . ", and what symbolic links lead to, but for the files releases ship.\n");
 }
 
 /**

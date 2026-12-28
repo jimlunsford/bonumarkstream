@@ -209,6 +209,12 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         $add('media@390', '/admin/media.php', $phone, $media);
         $add('media-details@1440', '/admin/media.php', $desktop, $media, $openDetails);
         $add('media-details@390', '/admin/media.php', $phone, $media, $openDetails);
+        $mediaEdit = ['labels' => $p('.media-diagnostic-header > .status-pill', [], ['each' => true]), 'cards' => $p('.media-edit-fields > .media-diagnostic-card', [], ['each' => true]), 'texts' => $p('.media-diagnostic-header > div', [], ['each' => true])];
+        $mediaEditWidths = [320, 390, 720, 721, 900, 901, 1024, 1100, 1101, 1180, 1440];
+        $photo = '/admin/media-edit.php?id=' . (int)(bts_row($site, 'media', "mime_type = 'image/jpeg' OR mime_type = 'image/png' ")['id'] ?? 0);
+        foreach ($mediaEditWidths as $width) {
+            $add('media-edit@' . $width, $photo, [$width, 844], $mediaEdit);
+        }
 
         $comments = [
             'records' => $p('.comment-record', ['grid-template-columns'], ['each' => true]),
@@ -435,6 +441,19 @@ bts_section('Admin layout', static function () use ($source, $report): void {
             }
         };
         $visibleItems = static fn(array $list): array => array_values(array_filter($list, static fn(array $item): bool => (bool)($item['visible'] ?? false)));
+
+        // Edit Media fits the window, and each label its card, beside or below the text.
+        $problems = [];
+        foreach ($mediaEditWidths as $width) {
+            $page = 'media-edit@' . $width;
+            [$labels, $cards, $texts] = array_map(static fn(string $name): array => array_column($items($page, $name), 'box'), ['labels', 'cards', 'texts']);
+            $fits($problems, $page, array_merge($labels, $cards));
+            $want($problems, count($labels) === 2 && count($cards) === 2 && count($texts) === 2, $page . ' has ' . count($labels) . ' labels');
+            foreach ($labels as $index => $label) {
+                $want($problems, (float)$label['right'] <= (float)($cards[$index]['right'] ?? 0) + 0.5 && (float)($texts[$index]['width'] ?? 0) >= 150, $page . ' has a label past its card, or little room for its text');
+            }
+        }
+        $check($problems, 'Edit Media fits the window at ' . count($mediaEditWidths) . ' widths from 320 to 1440 pixels');
 
         // The shell.
         $problems = [];

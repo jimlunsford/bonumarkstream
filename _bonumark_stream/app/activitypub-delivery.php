@@ -752,7 +752,8 @@ function bms_activitypub_activity_to_send(array $delivery, array $event, array $
 /**
  * Stop a retry in Admin of a delivery that is not to be sent any more, with
  * the reason: a Create or an Update as bms_activitypub_activity_to_send()
- * says, and an owner's action or an answer to a follower as
+ * says, an Update of the owner's account while the Profile is private, and an
+ * owner's action or an answer to a follower as
  * bms_activitypub_outdated_reason() does. It is superseded then.
  */
 function bms_activitypub_require_sendable_delivery(int $deliveryId): void
@@ -768,6 +769,10 @@ function bms_activitypub_require_sendable_delivery(int $deliveryId): void
         if ($reason !== '') {
             bms_activitypub_supersede_delivery($delivery, $reason);
             throw new RuntimeException($reason);
+        }
+        $document = json_decode((string)$delivery['payload_json'], true, bms_activitypub_json_max_depth());
+        if (is_array($document) && bms_activitypub_is_actor_update($document) && bms_activitypub_end_updates_of_private_profile()) {
+            throw new RuntimeException(BMS_ACTIVITYPUB_PROFILE_PRIVATE);
         }
         return;
     }
@@ -1180,7 +1185,8 @@ function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliver
 /**
  * Store a try that failed: with its next time when it is tried again, or as
  * failed. One that got no answer, or HTTP 408, 425, 429 or 5xx, is tried
- * again, and so is one that $again says to try. HTTP 401 has its own number
+ * again, and so is one that $again says to try. After a 429 the next try
+ * waits for Retry-After when that is longer. HTTP 401 has its own number
  * of tries, counted in the message. Any other answer is final. A delivery
  * that was withdrawn while it was under way stays so.
  */
@@ -1195,7 +1201,8 @@ function bms_activitypub_store_failed_try(array $delivery, int $status, string $
     }
     $delay = 60 * (2 ** min(10, max(0, $attempts - 1)));
     if ($status === 429) {
-        $delay = bms_activitypub_retry_after_seconds($response, $delay);
+        // A short Retry-After doesn't use the tries up in an hour or two.
+        $delay = max($delay, bms_activitypub_retry_after_seconds($response, $delay));
     }
     $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . ' SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ' . $delay . " SECOND), http_status = :http_status, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'processing'");
     $update->execute([
@@ -1209,8 +1216,9 @@ function bms_activitypub_store_failed_try(array $delivery, int $status, string $
 /**
  * Send up to $limit deliveries of $type that are due, one after another, and
  * store what came of each. $deliver sends one and returns the answer, or
- * ['superseded' => reason] when it was not to be sent any more; $settled is
- * told of each once its outcome is stored. A server that doesn't answer is
+ * ['superseded' => reason] when it was not to be sent any more, or
+ * ['waits' => true] when it was put back to wait; $settled is told of each
+ * once its outcome is stored. A server that doesn't answer is
  * not asked again in this run, and no delivery starts once the run is
  * $seconds old. Returns how many were taken.
  */
@@ -1230,7 +1238,7 @@ function bms_activitypub_run_deliveries(string $type, int $limit, BmsActivityPub
             // The end of the account goes to everyone who followed it then.
             $reconciled = $type === 'actor_delete' ? $row : bms_activitypub_reconcile_delivery_target($row);
             $response = $reconciled === null ? ['superseded' => ''] : $deliver($reconciled);
-            if (!isset($response['superseded'])) {
+            if (!isset($response['superseded']) && !isset($response['waits'])) {
                 $row = (array)$reconciled;
                 $status = (int)($response['status'] ?? 0);
                 if ($status >= 200 && $status < 300) {

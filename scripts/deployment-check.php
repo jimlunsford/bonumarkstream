@@ -110,7 +110,13 @@ if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
 
     // A file no release shipped is the owner's: upgrades keep it, and this
     // check names it.
-    $obsoleteFiles = bms_deployment_obsolete_package_files($root, $manifestFileSet);
+    $unread = [];
+    $obsoleteFiles = bms_deployment_obsolete_package_files($root, $manifestFileSet, $unread);
+    if ($unread !== []) {
+        $notes[] = "Folders this account can't read were passed over, so files in them are not checked: "
+            . implode(', ', array_slice($unread, 0, 25))
+            . (count($unread) > 25 ? ' (+' . (count($unread) - 25) . ' more)' : '') . '.';
+    }
     $ownFiles = array_values(array_filter($obsoleteFiles, static fn(string $relative): bool => bms_deployment_own_file($root, $relative)));
     $obsoleteFiles = array_values(array_diff($obsoleteFiles, $ownFiles));
     if ($ownFiles !== []) {
@@ -322,12 +328,14 @@ function bms_deployment_run_php(string $root, array $arguments): ?int
 
 /**
  * Report package-managed files that are no longer present in the installed
- * release manifest while preserving runtime data and custom themes.
+ * release manifest while preserving runtime data and custom themes. A folder
+ * this account can't read is passed over, and $unread gets its path.
  *
  * @param array<string,bool> $manifestFiles
+ * @param list<string> $unread
  * @return list<string>
  */
-function bms_deployment_obsolete_package_files(string $root, array $manifestFiles): array
+function bms_deployment_obsolete_package_files(string $root, array $manifestFiles, array &$unread = []): array
 {
     if (!is_dir($root)) {
         return [];
@@ -336,19 +344,9 @@ function bms_deployment_obsolete_package_files(string $root, array $manifestFile
     $privateThemeSlugs = bms_deployment_manifest_theme_slugs($manifestFiles, '_bonumark_stream/themes');
     $publicThemeSlugs = bms_deployment_manifest_theme_slugs($manifestFiles, 'assets/themes');
     $obsolete = [];
-    $normalizedRoot = rtrim(str_replace('\\', '/', $root), '/');
 
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
-        RecursiveIteratorIterator::LEAVES_ONLY
-    );
-    foreach ($iterator as $item) {
-        if (!$item->isFile() || $item->isLink()) {
-            continue;
-        }
-        $path = str_replace('\\', '/', $item->getPathname());
-        $relative = ltrim(substr($path, strlen($normalizedRoot)), '/');
-        if ($relative === '' || isset($manifestFiles[$relative]) || bms_deployment_persistent_path($relative)) {
+    foreach (bms_deployment_files_below(rtrim(str_replace('\\', '/', $root), '/'), '', $unread) as $relative) {
+        if (isset($manifestFiles[$relative])) {
             continue;
         }
 
@@ -376,6 +374,37 @@ function bms_deployment_obsolete_package_files(string $root, array $manifestFile
     $obsolete = array_values(array_unique($obsolete));
     sort($obsolete);
     return $obsolete;
+}
+
+/**
+ * The files below $root/$folder, by their paths in $root, but for the site's
+ * own data. Symbolic links are neither followed nor listed. $unread gets each
+ * folder this account can't read.
+ *
+ * @param list<string> $unread
+ * @return list<string>
+ */
+function bms_deployment_files_below(string $root, string $folder, array &$unread): array
+{
+    $names = @scandir(rtrim($root . '/' . $folder, '/'));
+    if ($names === false) {
+        $unread[] = $folder;
+        return [];
+    }
+    $files = [];
+    foreach (array_diff($names, ['.', '..']) as $name) {
+        $relative = ltrim($folder . '/' . $name, '/');
+        $path = $root . '/' . $relative;
+        if (is_link($path)) {
+            continue;
+        }
+        if (is_dir($path)) {
+            array_push($files, ...bms_deployment_files_below($root, $relative, $unread));
+        } elseif (is_file($path) && !bms_deployment_persistent_path($relative)) {
+            $files[] = $relative;
+        }
+    }
+    return $files;
 }
 
 /** @param array<string,bool> $manifestFiles */

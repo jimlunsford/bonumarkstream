@@ -8,12 +8,18 @@ function bms_activitypub_queue_summary(): array
     return $rows ? ($rows->fetchAll() ?: []) : [];
 }
 
+/**
+ * The deliveries of every kind that wait, failed or were cancelled, the last
+ * changed first, and the changes of the owner's profile that weren't sent
+ * because the Profile is private: no other list shows those with the reason.
+ */
 function bms_activitypub_operational_delivery_rows(int $limit = 200, int $offset = 0): array
 {
     $limit = max(1, min(500, $limit));
     $offset = max(0, $offset);
-    $rows = bms_db()->query("SELECT * FROM " . bms_table('activitypub_deliveries') . " WHERE status IN ('pending', 'retry', 'processing', 'dead', 'cancelled') ORDER BY updated_at DESC, id DESC LIMIT " . $limit . ' OFFSET ' . $offset);
-    return $rows ? ($rows->fetchAll() ?: []) : [];
+    $rows = bms_db()->prepare("SELECT * FROM " . bms_table('activitypub_deliveries') . " WHERE status IN ('pending', 'retry', 'processing', 'dead', 'cancelled') OR (status = 'superseded' AND last_error = :profile) ORDER BY updated_at DESC, id DESC LIMIT " . $limit . ' OFFSET ' . $offset);
+    $rows->execute(['profile' => BMS_ACTIVITYPUB_PROFILE_PRIVATE]);
+    return $rows->fetchAll() ?: [];
 }
 
 /**

@@ -1541,6 +1541,8 @@ function bms_api_smoke_verify_activitypub_stage5(): void
     $restorePublic = $update;
     $restorePublic['id'] = $alphaUri . '/activities/restore-public-reply';
     $send($restorePublic);
+    $assertPublicComments(2);
+    bms_activitypub_moderate_remote_reply((int)$updatedStored['id'], 'approve', 1);
     $assertPublicComments(3);
     $wrongUpdate = $update;
     $wrongUpdate['id'] = $betaUri . '/activities/wrong-update';
