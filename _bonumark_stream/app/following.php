@@ -108,8 +108,13 @@ function bms_activitypub_following_presentation_row(array $row): array
     }
     $contentHtml = '';
     if ($state === 'active' && trim((string)($row['content_html'] ?? '')) !== '') {
-        $sanitized = bms_activitypub_sanitize_remote_html((string)$row['content_html']);
-        $contentHtml = (string)$sanitized['html'];
+        try {
+            $contentHtml = (string)bms_activitypub_sanitize_remote_html((string)$row['content_html'])['html'];
+        } catch (Throwable $e) {
+            // One note that can't be cleaned again, such as one an earlier
+            // version kept, is shown as its text: the others stay readable.
+            $contentHtml = '<p>' . nl2br(htmlspecialchars(trim((string)($row['content_text'] ?? '')), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false) . '</p>';
+        }
     }
     $objectUri = bms_activitypub_remote_link_url((string)($row['object_uri'] ?? ''));
     $actorUri = bms_activitypub_remote_link_url((string)($row['actor_uri'] ?? ''));
