@@ -254,8 +254,8 @@ bts_section('Off its base path, signing out deletes every copy', static function
     $settings = '`' . bts_site($site)['prefix'] . 'settings`';
     bts_pdo()->exec('INSERT INTO ' . $settings . " (setting_key, setting_value, updated_at) VALUES ('base_path', '/elsewhere', NOW()) ON DUPLICATE KEY UPDATE setting_value = '/elsewhere', updated_at = NOW()");
     $off = $attributes(false);
-    bts_check($off === ['the sign-in page' => 'data-every-copy defer', 'the account page' => 'data-every-copy defer'],
-        'With a base path that names another folder, the sign-in page and the account page, where a sign-out lands, mark it data-every-copy (' . bts_show($off) . ')');
+    bts_check($off === ['the sign-in page' => 'data-every-copy="/elsewhere/" defer', 'the account page' => 'data-every-copy defer'],
+        'With a base path that names another folder, the sign-in page and the account page, where a sign-out lands, mark it data-every-copy, and the sign-in page, which loads it from its own folder, names the site\'s (' . bts_show($off) . ')');
 });
 
 if (!$keepReport) {

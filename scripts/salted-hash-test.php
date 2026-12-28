@@ -178,7 +178,8 @@ foreach ($iterator as $file) {
         continue;
     }
     foreach (file($file->getPathname()) ?: [] as $number => $line) {
-        if (str_contains($line, "['security_salt']")) {
+        // The installer writes one, and doesn't read it.
+        if (preg_match('/\[\'security_salt\'\](?!\s*=[^=>])/', $line) === 1) {
             $readers[] = substr($file->getPathname(), strlen($source) + 1) . ':' . ($number + 1);
         }
     }

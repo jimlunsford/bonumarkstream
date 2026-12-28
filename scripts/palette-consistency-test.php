@@ -196,7 +196,7 @@ foreach ($scopes as $relative => $scope) {
 }
 $preview = (string)@file_get_contents($root . '/_bonumark_stream/app/preview.php');
 $admin = (string)@file_get_contents($root . '/assets/admin.css');
-$expect(!str_contains($preview, "assets/admin.css'") && str_contains($preview, "bms_asset_url('assets/admin-shell.css')") && str_contains($preview, "bms_asset_url('assets/admin-preview-bar.css')")
+$expect(!str_contains($preview, "assets/admin.css'") && str_contains($preview, "bms_admin_asset_url('assets/admin-shell.css')") && str_contains($preview, "bms_admin_asset_url('assets/admin-preview-bar.css')")
     && !str_contains($admin, '.bonumark-preview-bar'), 'An Admin preview links the preview bar\'s stylesheets, not admin.css, and admin.css holds no preview bar rule');
 
 // 3. Every custom property the bundled theme's stylesheets use is defined in

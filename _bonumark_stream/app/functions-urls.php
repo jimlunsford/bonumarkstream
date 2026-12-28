@@ -36,6 +36,17 @@ function bms_request_at_base_path(): bool
     return bms_request_base_path() === bms_base_path();
 }
 
+/** What an Admin page and the sign-in page add to the script tag of assets/sign-out.js, with a space before it, or ''. */
+function bms_sign_out_script_attribute(): string
+{
+    if (bms_request_at_base_path()) {
+        return '';
+    }
+    // Loaded from the folder Admin is open in, the script can't read the
+    // site's own from its address.
+    return bms_admin_opened_folder() === null ? ' data-every-copy' : ' data-every-copy="' . htmlspecialchars(bms_url_path(), ENT_QUOTES, 'UTF-8') . '"';
+}
+
 function bms_url_path(string $path = ''): string
 {
     $base = bms_base_path();
