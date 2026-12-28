@@ -26,7 +26,7 @@ bms_admin_header('System Check', [
       <?php foreach ($checks as $check): $status = strtolower((string)($check['status'] ?? 'warning')); $severity = $status === 'pass' ? 'pass' : (in_array($status, ['fail', 'error'], true) ? 'fail' : 'warning'); if ($severity !== $group) { continue; } ?>
       <article class="system-check-row">
         <span class="operation-risk-label <?= $severity === 'pass' ? 'is-safe' : ($severity === 'fail' ? 'is-destructive' : 'is-warning') ?>"><?= $severity === 'warning' ? 'WARN' : strtoupper($severity) ?></span>
-        <div><h3><?= htmlspecialchars((string)($check['label'] ?? 'Check'), ENT_QUOTES, 'UTF-8') ?></h3><p><?= htmlspecialchars((string)($check['message'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p></div>
+        <div><h3><?= htmlspecialchars((string)($check['label'] ?? 'Check'), ENT_QUOTES, 'UTF-8') ?></h3><p><?= htmlspecialchars((string)($check['message'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p><?php if (is_array($check['link'] ?? null)): ?><p><a class="system-text-link" href="<?= htmlspecialchars(bms_admin_url((string)$check['link']['page']), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string)$check['link']['label'], ENT_QUOTES, 'UTF-8') ?></a></p><?php endif; ?></div>
       </article>
       <?php endforeach; ?>
     <?php endforeach; ?>
