@@ -435,6 +435,11 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await fill('Intro.'); await select('p', -1);
     await paste('x', '<p>One <img src="' + held + '" alt="a"> two <img src="file:///C:/a.png" alt="b"></p><p><img src="' + base + '/a.png" alt="c"></p>');
     same([await note(), await read()], ['2 pictures in it were not pasted. Use Add Media to upload them and put them here.', 'Intro.\n\nOne two\n\n![c](' + base + '/a.png)'], 'So is one on the computer it was copied from, and a picture with an address stays');
+    // Code marks in a picture's words would make it code, and so would they
+    // in a link's title. A picture that was there keeps what is written.
+    await fill('![A ` mark](' + base + '/b.png "One ` more")\n\nIntro.'); await select('p[data-md-block="1"]', -1);
+    await paste('x', '<p>One <img src="' + base + '/a.png" alt="The `ls` command" title="Its `-l` option"> and <a href="' + base + '/x" title="The `ls` page">a <code>link</code></a></p>');
+    same(await read(), '![A ` mark](' + base + '/b.png "One ` more")\n\nIntro.One ![The \'ls\' command](' + base + '/a.png "Its \'-l\' option") and [a `link`](' + base + '/x "The \'ls\' page")', 'A pasted picture and a pasted link with code marks in their words keep them as apostrophes');
   });
 
   await step('Bullets and Numbers', async () => {

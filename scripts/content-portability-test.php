@@ -264,6 +264,14 @@ bms_port_section('Linked images (Work 65A)', static function (): void {
         $html = bms_markdown_to_html($marked, false);
         bms_port_check('The public page shows that image, and the link with its code', str_contains($html, "<img src=\"/media/2026/11/r.png\" alt=\"The &#039;ls&#039; command, a &#039; and &#039;&#039;x&#039;&#039;\"") && str_contains($html, '<a href="/media/2026/11/notes.pdf">Notes on <code>ls</code> here</a>'));
     }
+    // So are the marks of a picture an import leaves where it is, and those of
+    // a title, a link's as well (Work 92).
+    require_once dirname(__DIR__) . '/_bonumark_stream/app/importers/HtmlMarkdown.php';
+    $written = BMS_HtmlMarkdown::linksAndImages('<img src="https://remote.example/r.png" alt="The `ls` command, a ` and ``x``" title="Its `-l` option"> and <a href="https://example.com/x" title="The `ls` page">a <code>link</code></a>');
+    if (function_exists('bms_markdown_to_html')) {
+        $html = bms_markdown_to_html(trim((string)preg_replace('/[\x{FDD0}-\x{FDEF}]/u', '', $written)), false);
+        bms_port_check('A picture an import leaves where it is, and a link, show with an apostrophe for each code mark in alt text and titles (' . $html . ')', preg_match('#<img src="https://remote\.example/r\.png" alt="The &\#039;ls&\#039; command, a &\#039; and &\#039;&\#039;x&\#039;&\#039;"[^>]* title="Its &\#039;-l&\#039; option">#', $html) === 1 && preg_match('#<a href="https://example\.com/x" title="The &\#039;ls&\#039; page"[^>]*>a <code>link</code></a>#', $html) === 1);
+    }
     $skipped = $policy('skip');
     bms_port_check('Remove remote media references removes an image inside a link and keeps the link, labeled with the alt text', $skipped['body'] === "[Remote & <r> \"q\"](javascript:alert(1)) and [![Data](data:image/png;base64,AAAA)](data:text/html;base64,PHNjcmlwdD4=) and" && $skipped['removed'] === 2);
     bms_port_check('Leave remote media URLs keeps it as written', $policy('remote')['body'] === $remote);
