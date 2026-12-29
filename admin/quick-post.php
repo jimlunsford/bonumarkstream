@@ -93,7 +93,7 @@ try {
         if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
             throw new RuntimeException('One of the selected media files is too large for this server or the configured upload limit.');
         }
-        $validatedFiles[] = bms_media_validate_upload($file);
+        $validatedFiles[] = bms_media_validate_upload($file, true);
     }
     if (count($validatedFiles) > 1) {
         foreach ($validatedFiles as $valid) {

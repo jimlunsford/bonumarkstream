@@ -91,6 +91,8 @@ Require explicit publish confirmation: On
 Token scopes: status:read, stream:draft, stream:publish
 ```
 
+A token that publishes needs `stream:draft` as well as `stream:publish`: with only **Publish remotely**, every post is refused.
+
 A request for `published` also needs confirmation when confirmation is required:
 
 ```json
@@ -115,7 +117,7 @@ A request for `scheduled` needs a `scheduled_at` value in the site timezone, mor
 
 ## Token storage
 
-Bonumark Stream only stores a token hash. The full token is shown once when it is created.
+Bonumark Stream only stores a token hash. The full token is shown once when it is created. A token with an expiration date works until the end of that day on the site's clock, and one whose date has passed is not made.
 
 Store the token somewhere safe. If you lose it, revoke the old token and create a new one.
 
@@ -235,7 +237,7 @@ Endpoint:
 POST /api/v1/media
 ```
 
-Remote media upload is image-only in this pass. Bonumark Stream uses the existing media upload validation and upload-size setting. The response includes a media URL and a ready-to-use Markdown image embed.
+Remote media upload is image-only in this pass: JPG, PNG, GIF, or WebP, by what is in the file and not by its name. Bonumark Stream uses the existing media upload validation and upload-size setting. The response includes a media URL and a ready-to-use Markdown image embed.
 
 Example JSON request:
 
@@ -273,6 +275,7 @@ This does not automatically create or update a post. Use the returned `markdown`
 - Tokens can be revoked.
 - API activity is logged.
 - Rate limiting is enforced. A request over the limit gets HTTP 429 with `Retry-After`.
+- A token stores at most 1 GB of images in 24 hours, and two requests at most import images from other servers at the same moment; see [Rate limits](API.md#rate-limits).
 - Direct publishing is disabled by default.
 - Publish confirmation is required by default.
 - Remote image upload and URL import are disabled by default.

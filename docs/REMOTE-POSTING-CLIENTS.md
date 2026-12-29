@@ -54,7 +54,7 @@ curl -sS "$BONUMARK_SITE/api/v1/stream/posts?status=published&per_page=100&page=
   -H "Authorization: Bearer $BONUMARK_TOKEN"
 ```
 
-Use `id=42` to retrieve one stable Stream post, `modified_after=` for incremental reads, and `include_html=1` when rendered HTML is needed alongside Markdown.
+Use `id=42` to retrieve one stable Stream post, `modified_after=` for incremental reads, with a `modified_at` the API gave as it is, and `include_html=1` when rendered HTML is needed alongside Markdown.
 
 ## Common request values
 
@@ -107,6 +107,8 @@ Import a public image URL and embed it in the same post:
 
 PowerShell is a good Windows test client because it can send JSON, bearer tokens, and multipart file uploads.
 
+The examples send the JSON as UTF-8 bytes and say so. Windows PowerShell, and PowerShell before 7.4, send plain text in another character set: the site refuses a post with accents as invalid JSON, or gets `?` in place of an emoji.
+
 ### Check status
 
 ```powershell
@@ -131,20 +133,21 @@ $Token = "YOUR_API_TOKEN_HERE"
 
 $Headers = @{
   Authorization = "Bearer $Token"
-  "Content-Type" = "application/json"
   "Idempotency-Key" = "powershell-draft-001"
 }
 
-$Body = @{
+$Json = @{
   content = "Posted from Windows PowerShell."
   status = "draft"
   client_request_id = "powershell-draft-001"
 } | ConvertTo-Json -Depth 10
+$Body = [System.Text.Encoding]::UTF8.GetBytes($Json)
 
 Invoke-RestMethod `
   -Method Post `
   -Uri "$Site/api/v1/stream/posts" `
   -Headers $Headers `
+  -ContentType "application/json; charset=utf-8" `
   -Body $Body
 ```
 
@@ -156,25 +159,28 @@ $Token = "YOUR_API_TOKEN_HERE"
 
 $Headers = @{
   Authorization = "Bearer $Token"
-  "Content-Type" = "application/json"
   "Idempotency-Key" = "powershell-publish-001"
 }
 
-$Body = @{
+$Json = @{
   content = "Published from Windows PowerShell."
   status = "published"
   confirm_publish = $true
   client_request_id = "powershell-publish-001"
 } | ConvertTo-Json -Depth 10
+$Body = [System.Text.Encoding]::UTF8.GetBytes($Json)
 
 Invoke-RestMethod `
   -Method Post `
   -Uri "$Site/api/v1/stream/posts" `
   -Headers $Headers `
+  -ContentType "application/json; charset=utf-8" `
   -Body $Body
 ```
 
 ### Upload a local image
+
+`-Form` needs PowerShell 7. Windows PowerShell 5.1 doesn't have it: see the example after this one.
 
 ```powershell
 $Site = "https://example.com"
@@ -197,6 +203,33 @@ Invoke-RestMethod `
   -Uri "$Site/api/v1/media" `
   -Headers $Headers `
   -Form $Form
+```
+
+In Windows PowerShell 5.1, send the image as JSON:
+
+```powershell
+$Site = "https://example.com"
+$Token = "YOUR_API_TOKEN_HERE"
+$ImagePath = "C:\Users\You\Pictures\example.jpg"
+
+$Headers = @{
+  Authorization = "Bearer $Token"
+}
+
+$Json = @{
+  filename = "example.jpg"
+  content_base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ImagePath))
+  alt_text = "Example image uploaded from PowerShell"
+  client_request_id = "powershell-media-002"
+} | ConvertTo-Json
+$Body = [System.Text.Encoding]::UTF8.GetBytes($Json)
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "$Site/api/v1/media" `
+  -Headers $Headers `
+  -ContentType "application/json; charset=utf-8" `
+  -Body $Body
 ```
 
 Use the returned `media.markdown` value in a later post, or use the returned `media.media_id` as `media_id` or `media_ids` in `POST /api/v1/stream/posts`.
@@ -549,6 +582,10 @@ When a tool cannot send custom headers, it should not be used with the Bonumark 
 | `remote_publish_disabled` | Client requested `published` or `scheduled` but direct publishing is off. No post is created. | Use `draft` or enable direct publishing. |
 | `publish_confirmation_required` | Published request did not include confirmation. | Add `confirm_publish: true`. |
 | `invalid_json` | Request body is not valid JSON. | Validate the JSON body and content type. |
+| `invalid_field` | A field is of another kind than the API takes, such as a list where text goes, or an ID sent as text. The message names it. | Send the kind the [API documentation](API.md#create-stream-post) gives. In a no-code tool, map the ID as a number. |
+| `media_upload_invalid` or `payload_too_large` with a size | The image is larger than the site or its server takes. | Send a smaller image, or ask the host to raise PHP's `upload_max_filesize` and `post_max_size`. |
+| `media_import_busy` | Two other requests are importing images. | Send the same request again after the seconds in `Retry-After`. |
+| `media_daily_limit` | The token has stored 1 GB of images in 24 hours. | Stop the client if it is in a loop. Otherwise go on after the seconds in `Retry-After`. |
 | `idempotency_key_conflict` | Same key was reused for different content. | Use a new unique key for changed content. |
 | `idempotency_key_processing` | A request with the same key is still creating its post. | Send the same request again after a few seconds to get its stored response. |
 | `server_error` | An error on the site stopped the request. If it came once the post was being saved, the post may exist, and the same request sent again with the same key gets this answer again. | Look for the post in Admin before sending the request again with a new key. The site's PHP error log has the detail. |
