@@ -208,6 +208,7 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **Run Upgrade pressed twice, or a lost connection, no longer hides the result.** The button is off once it's pressed. Your next visit to Admin says that the upgrade is complete, and runs its last step.
 - **A backup follows no links.** Where a folder in `assets/`, `docs/` or another of the software's folders is a symbolic link of your own, each upgrade copied what it led to into its backup. Now it leaves that out, as it does your other files. Where a folder the release ships is a link itself, the backup holds the files the release ships. The same goes for a link to a file: `own-files.json` in the backup names it.
 - **New files get the rights of the files beside them,** whatever the umask of the account that runs the upgrade, and an upgrade run as `root` leaves none of the software to `root`. A lock file another account made no longer stops an upgrade.
+- **A Static Site Export's menu has no Profile link.** The export holds no Profile page, so the link answered 404 there. The menu on the site itself keeps it.
 
 ## v0.8.11 development build
 

@@ -360,7 +360,7 @@ if (!$archiveOnly) {
     }
     unlink($root . '/navigation.zip');
     $clean('static navigation');
-    bts_check_same(array_map('json_decode', array_keys($staticMenus)), [['Home -> /', 'Exported link -> /pages/public-page/', 'Profile -> /profile/owner']], 'Every page of the owner\'s Static Site Export shows the menu without account links (' . count($staticMenus[array_key_first($staticMenus) ?? ''] ?? []) . ' pages)');
+    bts_check_same(array_map('json_decode', array_keys($staticMenus)), [['Home -> /', 'Exported link -> /pages/public-page/']], 'Every page of the owner\'s Static Site Export shows the menu without account links, and without the Profile, which it has no page of (' . count($staticMenus[array_key_first($staticMenus) ?? ''] ?? []) . ' pages)');
     // The export builder renders with the static state on and puts back the
     // state it found, when a phase stops early and when it fails.
     $renderState = bts_run($site, <<<'PHP'
@@ -404,12 +404,12 @@ PHP);
     bts_check_same($renderState, [
         'before' => ['Home', 'Exported link', 'Profile', 'Sign in'],
         'stops' => ['stopped', false],
-        'during' => [true, ['Home', 'Exported link', 'Profile']],
+        'during' => [true, ['Home', 'Exported link']],
         'finishes' => ['finished', false],
         'fails' => ['Synthetic stop', false],
         'nested' => ['stopped', true],
         'after' => ['Home', 'Exported link', 'Profile', 'Sign in'],
-    ], 'Static rendering leaves account links out of the menu and puts the render state back after a phase stops, finishes, fails or runs nested');
+    ], 'Static rendering leaves account links and the Profile out of the menu and puts the render state back after a phase stops, finishes, fails or runs nested');
     foreach (['tools', 'system-check', 'scheduled-tasks', 'export', 'import', 'import-markdown', 'upgrade', 'help'] as $route) {
         $response = bts_request($site, '/admin/' . $route . '.php', $owner);
         bms_export_check($response['status'] === 200, 'System route remains available: ' . $route);

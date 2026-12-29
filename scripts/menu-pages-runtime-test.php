@@ -26,9 +26,11 @@
  * - Settings -> Navigation goes on listing every item, says which one
  *   visitors don't see, and why. Moving a Page to Drafts or Trash, or
  *   changing its Slug, says so when the menu has that Page, and only then.
- * - The Static Site Export's menu follows the same rule. It links to the
- *   owner's Profile only when a visitor would see that Profile, and nothing
- *   else in the export links to a private one.
+ * - The Static Site Export's menu follows the same rule. It has no link to
+ *   the owner's Profile, whose page the export doesn't hold, public or
+ *   private, and nothing else in the export links to a private one.
+ * - The menu holds 100 items. One more, a Page or a link, is refused with a
+ *   message that says so, and the menu stays as it is.
  * - A menu label is cut at 80 letters, in any script and in emoji, whether
  *   it was typed or is a Page's title, and the other items stay. A menu that
  *   can't be written, here for a label that isn't valid UTF-8, is refused
@@ -511,7 +513,8 @@ bts_section('The Static Site Export', static function () use ($site, &$owner, $e
     $visibility('public');
     $menus = $exported($site, $owner);
     $files = ['static/index.html', 'static/stream/index.html', 'static/stream/a-post/index.html', 'static/pages/mooring-rates/index.html'];
-    bts_check(array_diff($files, array_keys($menus)) === [] && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Rates","Profile"]'], 'Every page of the export has the menu with the published Page, the owner\'s Profile, and no other Page (' . bts_show($menus) . ')');
+    bts_check(array_diff($files, array_keys($menus)) === [] && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Rates"]'], 'Every page of the export has the menu with the published Page and no other, and no link to the owner\'s Profile, which the export has no page of (' . bts_show($menus) . ')');
+    bts_check(in_array('Profile', mp_labels(mp_visit($site, '/')['body']), true), 'On the site itself visitors see that link');
     // Private, as the live site shows it to visitors.
     $visibility('private');
     $linked = [];
@@ -576,7 +579,7 @@ bts_section('The site\'s own links while Pages of the menu are hidden', static f
     mp_check($site, 'With two of its Pages in Drafts', ['Home', 'Now', 'Feed', 'Code', 'Profile', 'Sign in'], ['/pages/about/', '/pages/contact/']);
     bts_check_same(mp_labels(bts_request($site, '/', $owner)['body']), ['Home', 'Now', 'Feed', 'Code', 'Profile', 'Dashboard'], 'The menu the owner sees');
     $menus = $exported($site, $owner);
-    bts_check(isset($menus['static/index.html']) && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Now","Feed","Code","Profile"]'], 'So does the menu of every page of the export (' . bts_show($menus) . ')');
+    bts_check(isset($menus['static/index.html']) && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Now","Feed","Code"]'], 'The menu of every page of the export has the same Pages (' . bts_show($menus) . ')');
     $set('private', '0');
 });
 
