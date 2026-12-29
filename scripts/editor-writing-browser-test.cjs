@@ -462,6 +462,11 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     const atTop = async (text) => { await mode('markdown'); await page.fill('#body_markdown', text); await page.click('#body_markdown'); await key('Control+Home'); };
     await atTop('First.\n\nSecond.'); await add('alt');
     same(await shown(), '![alt](x)\n\nFirst.\n\nSecond.', 'In the Markdown field, at the very top too');
+    // Code marks in alt text would make it code: "!" and a link, and no picture.
+    await atTop('First.'); await add('The `ls` command');
+    same(await shown(), "![The 'ls' command](x)\n\nFirst.", 'Alt text with code marks keeps its picture, in the Markdown field');
+    await fill('First.'); await select('p', -1); await add('The `ls` command');
+    same(await shown(), "First.![The 'ls' command](x)", 'and in Visual mode');
     await atTop('First.\n\nSecond.'); await key('Shift+ArrowRight', 6); await page.click('[data-markdown-command="rule"]');
     same(await read(), '---\n\nSecond.', 'A rule replaces a selection from the top, and nothing is copied');
     await atTop('First.\nSecond.'); await key('ArrowDown'); await key('Home'); await page.click('[data-markdown-command="rule"]');

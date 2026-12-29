@@ -255,6 +255,15 @@ bms_port_section('Linked images (Work 65A)', static function (): void {
     };
     $imported = $policy('import');
     bms_port_check('Import media into Media points an image inside a link at its copy, and the link keeps its address', $imported['body'] === "[![Remote & <r> \"q\"](/media/2026/11/r.png \"T\")](javascript:alert(1)) and [![Data](data:image/png;base64,AAAA)](data:text/html;base64,PHNjcmlwdD4=) and ![Plain](/media/2026/11/p.png)");
+    // Alt text with code marks would be code, and the page would show "!" and
+    // a link. A file link's label shows them as code.
+    $cache = ['https://remote.example/r.png' => '/media/2026/11/r.png', 'bms-import-media://0123456789abcdef01234567/notes.pdf' => '/media/2026/11/notes.pdf'];
+    $marked = bms_import_apply_media_policy_to_body('![The `ls` command, a ` and ``x``](https://remote.example/r.png "T") and [Notes on `ls` here](bms-import-media://0123456789abcdef01234567/notes.pdf)', 'import', $cache)['body'];
+    bms_port_check('An image copied into Media has an apostrophe for each code mark in its alt text, and a file\'s link keeps them (' . $marked . ')', $marked === "![The 'ls' command, a ' and ''x''](/media/2026/11/r.png \"T\") and [Notes on `ls` here](/media/2026/11/notes.pdf)");
+    if (function_exists('bms_markdown_to_html')) {
+        $html = bms_markdown_to_html($marked, false);
+        bms_port_check('The public page shows that image, and the link with its code', str_contains($html, "<img src=\"/media/2026/11/r.png\" alt=\"The &#039;ls&#039; command, a &#039; and &#039;&#039;x&#039;&#039;\"") && str_contains($html, '<a href="/media/2026/11/notes.pdf">Notes on <code>ls</code> here</a>'));
+    }
     $skipped = $policy('skip');
     bms_port_check('Remove remote media references removes an image inside a link and keeps the link, labeled with the alt text', $skipped['body'] === "[Remote & <r> \"q\"](javascript:alert(1)) and [![Data](data:image/png;base64,AAAA)](data:text/html;base64,PHNjcmlwdD4=) and" && $skipped['removed'] === 2);
     bms_port_check('Leave remote media URLs keeps it as written', $policy('remote')['body'] === $remote);
