@@ -35,6 +35,13 @@
  * or after), when it lines up with more than one earlier block, or when it
  * was moved. Restore is offered only for a found block.
  *
+ * A revision is kept by the save that replaced it, so its time is when that
+ * save was made. Only a save made before the site left v0.8.7
+ * (bms_editor_recovery_left_v087_at()) can be that editor's. In a later one
+ * a list numbered again or a title taken out is the owner's own edit, so a
+ * block is followed back through it only as it is. An imported revision
+ * keeps the time it had where it was made.
+ *
  * A post is read through its newest BMS_EDITOR_RECOVERY_MAX_REVISIONS
  * revisions and at most BMS_EDITOR_RECOVERY_POST_BYTES of their text. A post
  * that still had blocks to follow back when that ran out is listed with a
@@ -98,6 +105,42 @@ function bms_editor_recovery_lines(string $text): array
         $offset = $end + (($text[$end] === "\r" && $end + 1 < $length && $text[$end + 1] === "\n") ? 2 : 1);
     }
     return ['lines' => $lines, 'starts' => $starts, 'ends' => $ends];
+}
+
+/**
+ * When this site left v0.8.7, or an earlier version, in UTC: when migration
+ * 0036 ran, which came with the release whose editor keeps a post's text. A
+ * site installed later ran it as it was installed. '' when it has not run,
+ * or when that can't be read: then any save can be the old editor's.
+ */
+function bms_editor_recovery_left_v087_at(): string
+{
+    static $at = null;
+    if ($at === null) {
+        try {
+            $statement = bms_db()->prepare('SELECT ran_at FROM ' . bms_table('migrations') . ' WHERE migration = ?');
+            $statement->execute(['0036_posts_generated_text']);
+            $at = (string)$statement->fetchColumn();
+        } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_editor_recovery_left_v087_at', $e);
+            $at = '';
+        }
+    }
+    return $at;
+}
+
+/** Whether a post has a revision that a save made up to $left kept; $left is '' for any. */
+function bms_editor_recovery_has_save_before(array $row, string $left): bool
+{
+    if ($left === '') {
+        return true;
+    }
+    [$condition, $parameters] = bms_link_recovery_revision_condition($row);
+    $statement = bms_db()->prepare('SELECT 1 FROM ' . bms_table('revisions') . ' WHERE ' . $condition . ' AND created_at <= ? LIMIT 1');
+    $statement->execute([...$parameters, $left]);
+    $found = $statement->fetchColumn() !== false;
+    $statement->closeCursor();
+    return $found;
 }
 
 /** True when a line is blank to the renderer. */
@@ -213,8 +256,11 @@ function bms_editor_recovery_address_pattern(string $line, array $spans): string
  * matches (lines of the later text, groups of the earlier one, or both); and
  * evidence, whether this step was a v0.8.7 save: a block it rewrote, or the
  * whole text exactly as v0.8.7 saved it.
+ *
+ * With $rewrites false, the save was made after the site left v0.8.7, so
+ * nothing in it is a rewrite: a block only stays as it is.
  */
-function bms_editor_recovery_step(array $newer, array $older, array $outputs): array
+function bms_editor_recovery_step(array $newer, array $older, array $outputs, bool $rewrites = true): array
 {
     $dictionary = [];
     $later = bms_editor_recovery_shape($newer, $dictionary);
@@ -244,7 +290,7 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs): a
         $variants = [];
         $changes = false;
         foreach ($group['texts'] as $k => $text) {
-            if ($text === $original) {
+            if ($text === $original || !$rewrites) {
                 continue;
             }
             $changes = true;
@@ -341,7 +387,7 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs): a
     }
     $whole = trim(implode("\n", $newer));
     foreach ($outputs['texts'] as $k => $text) {
-        if ($text === $whole) {
+        if ($rewrites && $text === $whole) {
             $evidence = true;
             $evidenceVariants[] = $k;
         }
@@ -618,6 +664,11 @@ function bms_editor_recovery_analyze(array $row): array
     if (trim($body) === '' || !in_array((string)($row['post_type'] ?? ''), ['stream', 'page'], true)) {
         return $result;
     }
+    $left = bms_editor_recovery_left_v087_at();
+    if (!bms_editor_recovery_has_save_before($row, $left)) {
+        // Every save it has a revision of was made by a later editor.
+        return $result;
+    }
     $currentLines = bms_editor_recovery_lines($body)['lines'];
 
     // Items: blocks of the current Markdown followed back, each with its
@@ -659,7 +710,7 @@ function bms_editor_recovery_analyze(array $row): array
             $result['unreadable'] = true;
             break;
         }
-        $step = bms_editor_recovery_step($newer, $olderLines, $outputs);
+        $step = bms_editor_recovery_step($newer, $olderLines, $outputs, $left === '' || $revision['created_at'] <= $left);
         unset($outputs);
         if ($items === null) {
             $items = [];

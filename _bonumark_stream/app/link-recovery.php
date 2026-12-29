@@ -599,24 +599,34 @@ function bms_link_recovery_item_counts(): array
 }
 
 /**
- * The revisions that may hold an earlier version of an item, newest first:
- * those recorded for its id, and for a Stream Post those recorded without an
- * id under its slug since it was created (a scheduled post's revisions are).
- * At most $limit of them.
+ * The SQL condition, and its parameters, for the revisions that may hold an
+ * earlier version of an item: those recorded for its id, and for a Stream
+ * Post those recorded without an id under its slug since it was created (a
+ * scheduled post's revisions are).
+ *
+ * @return array{0:string, 1:list<int|string>}
+ */
+function bms_link_recovery_revision_condition(array $row): array
+{
+    $postId = (int)($row['id'] ?? 0);
+    if ((string)($row['post_type'] ?? '') !== 'stream' || trim((string)($row['slug'] ?? '')) === '') {
+        return ['post_id = ?', [$postId]];
+    }
+    return ['(post_id = ? OR (post_id IS NULL AND slug = ? AND created_at >= ?' . (bms_revisions_post_type_ready() ? " AND post_type = 'stream'" : '') . '))',
+        [$postId, (string)$row['slug'], (string)($row['created_at'] ?? '1970-01-01 00:00:00')]];
+}
+
+/**
+ * The revisions that may hold an earlier version of an item
+ * (bms_link_recovery_revision_condition()), newest first, at most $limit of
+ * them.
  *
  * @return list<array{id:int, created_at:string, status:string}>
  */
 function bms_link_recovery_revision_list(array $row, int $limit = BMS_LINK_RECOVERY_MAX_REVISIONS): array
 {
-    $postId = (int)($row['id'] ?? 0);
-    $sql = 'SELECT id, created_at, status FROM ' . bms_table('revisions') . ' WHERE post_id = ?';
-    $parameters = [$postId];
-    if ((string)($row['post_type'] ?? '') === 'stream' && trim((string)($row['slug'] ?? '')) !== '') {
-        $sql = 'SELECT id, created_at, status FROM ' . bms_table('revisions') . ' WHERE post_id = ? OR (post_id IS NULL AND slug = ? AND created_at >= ?'
-            . (bms_revisions_post_type_ready() ? " AND post_type = 'stream'" : '') . ')';
-        $parameters = [$postId, (string)$row['slug'], (string)($row['created_at'] ?? '1970-01-01 00:00:00')];
-    }
-    $statement = bms_db()->prepare($sql . ' ORDER BY id DESC LIMIT ' . max(1, $limit));
+    [$condition, $parameters] = bms_link_recovery_revision_condition($row);
+    $statement = bms_db()->prepare('SELECT id, created_at, status FROM ' . bms_table('revisions') . ' WHERE ' . $condition . ' ORDER BY id DESC LIMIT ' . max(1, $limit));
     $statement->execute($parameters);
     $list = [];
     foreach ($statement->fetchAll(PDO::FETCH_ASSOC) ?: [] as $revision) {

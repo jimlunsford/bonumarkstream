@@ -23,7 +23,9 @@
  *   revisions (Work 65E); a post the owner only edited (also one whose figure
  *   was deleted with the paragraph next to it edited), a post without
  *   revisions and a post in Trash are not listed, and the screen says a Page
- *   edited before Pages kept revisions has none;
+ *   edited before Pages kept revisions has none; what v0.8.7 would have made
+ *   of a text is the owner's own edit in a save made after the upgrade, and
+ *   not listed, while a block it rewrote before is still found through one;
  * - a block the owner also edited, after v0.8.7 rewrote it or in the save
  *   that rewrote it, is unsure, with Compare Revision and no Restore; so is a
  *   block that cannot be lined up with one earlier block: one that two
@@ -202,6 +204,8 @@ function editor_recovery_posts(array $v087): array
     $post = static fn(string $title, string $body, array $revisions, ?string $restored, string $status = 'published', string $type = 'stream'): array =>
         ['title' => $title, 'status' => $status, 'type' => $type, 'body' => $body, 'revisions' => $revisions, 'restored' => $restored];
     $revision = static fn(string $body, string $status = 'published'): array => ['body' => $body, 'status' => $status];
+    // A revision kept by a save made on this site, which left v0.8.7 as it was installed.
+    $since = static fn(string $body): array => ['body' => $body, 'status' => 'published', 'created_at' => gmdate('Y-m-d H:i:s', time() + 60)];
     // Each corpus document, as a save from Visual mode stored it.
     foreach ($v087 as $name => $texts) {
         $posts['visual-' . $name] = $post(editor_recovery_title($name), $texts['visual'], [$revision($texts['original'])], $texts['original']) + ['kind' => $name];
@@ -248,7 +252,14 @@ function editor_recovery_posts(array $v087): array
     $posts['file-revision'] = $post('File revision', $v087['image-title']['visual'], [['body' => $v087['image-title']['original'], 'status' => 'published', 'file' => true]], $v087['image-title']['original']);
     $posts['saved-again'] = $post('Saved again unchanged', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original']), $revision($v087['nested-list']['visual']), $revision($v087['nested-list']['visual'])], $v087['nested-list']['original']);
     $posts['about-page'] = $post('About page', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'])], $v087['nested-list']['original'], 'published', 'page');
+    // The owner added a paragraph after the upgrade: the list v0.8.7 made flat is still found.
+    $posts['added-since'] = $post('Added to since', $v087['nested-list']['visual'] . "\nA new paragraph.\n", [$revision($v087['nested-list']['original']), $since($v087['nested-list']['visual'])], $v087['nested-list']['original'] . "\nA new paragraph.\n");
     // Not listed.
+    // What v0.8.7 would have made of the text, in a save made since: the owner's own edit.
+    $posts['numbered-since'] = $post('Numbered again since', $v087['ordered-start']['visual'], [$since($v087['ordered-start']['original'])], null);
+    $posts['title-out-since'] = $post('Title taken out since', $v087['link-title']['visual'], [$since($v087['link-title']['original'])], null);
+    $posts['flat-since'] = $post('Made flat since', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'] . "\nMore.\n"), $since($v087['nested-list']['original'])], null);
+    $posts['page-since'] = $post('Page numbered since', $v087['ordered-start']['visual'], [$since($v087['ordered-start']['original'])], null, 'published', 'page');
     // As above, with the edit in the paragraph next to the figure: one edit of the owner's.
     $posts['figure-beside-edit'] = $post('Figure deleted beside an edit', editor_recovery_replace($figure['visual'], 'Before the figure.', 'Before the figure, edited.'), [$revision($figure['original'])], null);
     $posts['owner-edit'] = $post('Owner edit only', editor_recovery_replace($v087['hard-wrap']['original'], 'line breaks.', 'line breaks, edited.'), [$revision($v087['hard-wrap']['original'])], null);
@@ -620,7 +631,9 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check($compare['status'] === 200 && str_contains($compare['body'], 'One A'), 'Compare Revision opens the revision of an unsure block (HTTP ' . $compare['status'] . ')');
 
     // Not listed.
-    foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'In Trash' => 'A post in Trash'] as $title => $label) {
+    foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'In Trash' => 'A post in Trash',
+        'Numbered again since' => 'A list the owner numbered from 1 after the upgrade', 'Title taken out since' => 'A link whose title the owner took out after the upgrade',
+        'Made flat since' => 'A list the owner made flat after the upgrade', 'Page numbered since' => 'A Page\'s list the owner numbered from 1 after the upgrade'] as $title => $label) {
         bts_check(!isset($all['items'][$title]), $label . ' is not listed');
     }
     $tools = bts_request($site, '/admin/tools.php', $owner);
