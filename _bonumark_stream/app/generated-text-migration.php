@@ -21,15 +21,21 @@
  *
  * A stored value is made again, with the current generator and as saving
  * the post now would make it, only when it equals exactly what the old
- * generator makes from the post's current text and the current generator
- * makes something different, also as it read links before Work 65D
- * (bms_stream_text_made_before_65d()). A value the owner wrote, one an
- * import brought, and one made from text edited since stay as they are. So
- * does one that differs only in the rest of a link's address with
- * parentheses, such as "Foo) is great.", which is shown as it is. Slugs,
- * dates, and every other value stay too, and nothing is sent to ActivityPub
- * followers. Whether the sitemap lists each post is then computed again,
- * since a post with media whose text read as nothing was marked noindex.
+ * generator makes from the post's current text, on any of the dates the
+ * post is known by, and the current generator makes something different,
+ * also as it read links before Work 65D (bms_stream_text_made_before_65d()).
+ * So is one that v0.8.5 and earlier spelled with a backslash before each
+ * quotation mark, such as He said \"no\", in a post made while the site ran
+ * such a version. A value the owner wrote, one an import brought, and one
+ * made from text edited since stay as they are. So does one that differs
+ * only in the rest of a link's address with parentheses, such as "Foo) is
+ * great.", which is shown as it is. Slugs, dates, and every other value stay
+ * too, and nothing is sent to ActivityPub followers. Whether the sitemap
+ * lists each post is then computed again, since a post with media whose text
+ * read as nothing was marked noindex.
+ *
+ * Sites ran this, and 0037 for Trash, before the rule knew the dates and
+ * that spelling. Migration 0045 runs both once more for those two alone.
  *
  * Restoring a revision applies the same rule, bms_generated_text_changes(),
  * to the values it restores, read from the revision's own text
@@ -286,13 +292,50 @@ function bms_generated_text_stream_inputs(array $frontMatter, string $body): arr
 }
 
 /**
+ * The times a Stream Post is known by, as its row $row, its front matter and
+ * $createdAt, what bms_generated_text_stream_inputs() gives, hold them. A
+ * post with no text of its own to the old generator got a title with a date,
+ * the site's own at the time. The full editor of v0.8.7 and earlier then
+ * stored a published post's time in UTC in its front matter, which in the
+ * evening, west of Greenwich, is the next day. So its other times count too:
+ * its date, and those of its row, which are in UTC, on the site's clock.
+ *
+ * @return list<string>
+ */
+function bms_generated_text_dates(array $row, array $frontMatter, string $createdAt): array
+{
+    $dates = [$createdAt, (string)($row['date_published'] ?? ''), (string)($row['published_at'] ?? '')];
+    if (is_scalar($frontMatter['date'] ?? null)) {
+        $dates[] = (string)$frontMatter['date'];
+    }
+    foreach (['created_at', 'published_at', 'scheduled_at'] as $column) {
+        $time = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string)($row[$column] ?? ''), bms_utc_timezone());
+        if ($time !== false) {
+            $dates[] = $time->setTimezone(bms_site_timezone())->format('Y-m-d H:i:s');
+        }
+    }
+    return array_values(array_unique(array_filter(array_map('trim', $dates), static fn(string $date): bool => $date !== ''))) ?: [''];
+}
+
+/**
  * For one row of the posts table, the values to store: field => new value,
  * where 'title', 'description', and 'seo_title' (in the front matter) can
- * appear. Each is one the old generator made from the post's current text
- * and the current generator makes differently, now and as it read links
- * before Work 65D.
+ * appear. Each is one the old generator made from the post's current text,
+ * with any of the dates the post is known by (bms_generated_text_dates())
+ * where the date is part of it, and the current generator makes differently,
+ * now and as it read links before Work 65D; or one that either generator
+ * makes as v0.8.5 and earlier spelled it, with a backslash before each
+ * quotation mark (bms_text_is_spelled_through_v085()). A post made while the
+ * site ran such a version can have one of those, and one that an export of
+ * such a site brought, whose three values are all alike. In any other post
+ * it is the owner's.
+ *
+ * With $passedOver, only what migrations 0036 and 0037 passed over before the
+ * rule knew it counts: that spelling, and a date other than the one they
+ * tried. Any other value the old generator makes is one the owner typed since
+ * they ran, such as "Moving day" on "Moving day <em>at last</em>!".
  */
-function bms_generated_text_changes(array $row): array
+function bms_generated_text_changes(array $row, bool $passedOver = false): array
 {
     require_once __DIR__ . '/renderer.php';
     $postType = (string)($row['post_type'] ?? '');
@@ -302,40 +345,182 @@ function bms_generated_text_changes(array $row): array
     $stored = ['description' => $row['description'] ?? null];
     if ($postType === 'stream') {
         [$text, $createdAt, $featuredMedia, $media] = bms_generated_text_stream_inputs($frontMatter, $body);
-        $stored['title'] = $row['title'] ?? null;
-        $stored['seo_title'] = $frontMatter['seo_title'] ?? null;
-        $old = [
-            'title' => [bms_generated_text_old_post_title($text, $createdAt, $featuredMedia, $media, 70)],
+        $stored = ['title' => $row['title'] ?? null, 'seo_title' => $frontMatter['seo_title'] ?? null] + $stored;
+        // The date is part of a value only where there is no text.
+        $dates = bms_generated_text_old_clean($text) === '' ? bms_generated_text_dates($row, $frontMatter, $createdAt) : [$createdAt];
+        $old = static fn(string $field, string $date): array => match ($field) {
+            'title' => [bms_generated_text_old_post_title($text, $date, $featuredMedia, $media, 70)],
             'seo_title' => [
-                bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, false),
-                bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, true),
+                bms_generated_text_old_seo_title($text, $date, $featuredMedia, $media, false),
+                bms_generated_text_old_seo_title($text, $date, $featuredMedia, $media, true),
             ],
-            'description' => [bms_generated_text_old_description($text, $createdAt, $featuredMedia)],
-        ];
-        $new = [
-            'title' => static fn(): string => bms_stream_admin_title_from_body($text, $createdAt, $featuredMedia, $media),
-            'seo_title' => static fn(): string => bms_stream_generated_seo_title($text, $createdAt, $featuredMedia, $media),
-            'description' => static fn(): string => bms_stream_generated_description($text, $createdAt, $featuredMedia),
-        ];
+            'description' => [bms_generated_text_old_description($text, $date, $featuredMedia)],
+        };
+        $new = static fn(string $field, string $date): string => match ($field) {
+            'title' => bms_stream_admin_title_from_body($text, $date, $featuredMedia, $media),
+            'seo_title' => bms_stream_generated_seo_title($text, $date, $featuredMedia, $media),
+            'description' => bms_stream_generated_description($text, $date, $featuredMedia),
+        };
     } elseif ($postType === 'page') {
-        $old = ['description' => [bms_generated_text_old_excerpt($body, 160)]];
-        $new = ['description' => static fn(): string => bms_plain_excerpt($body, 160)];
+        $createdAt = '';
+        $dates = [''];
+        $old = static fn(string $field, string $date): array => [bms_generated_text_old_excerpt($body, 160)];
+        $new = static fn(string $field, string $date): string => bms_plain_excerpt($body, 160);
     } else {
         return [];
     }
 
     $changes = [];
-    foreach ($old as $field => $values) {
-        $value = $stored[$field] ?? null;
-        if (!is_string($value) || !in_array($value, $values, true)) {
+    $spelled = [];
+    foreach ($stored as $field => $value) {
+        if (!is_string($value)) {
             continue;
         }
-        $current = $new[$field]();
-        if ($current !== $value && bms_stream_text_made_before_65d($new[$field]) !== $value) {
-            $changes[$field] = $current;
+        foreach ($dates as $date) {
+            $make = static fn(): string => $new($field, $date);
+            $current = $make();
+            $before = bms_stream_text_made_before_65d($make);
+            if ($value === $current || $value === $before) {
+                break;
+            }
+            if (in_array($value, $old($field, $date), true)) {
+                if (!$passedOver || $date !== $createdAt) {
+                    $changes[$field] = $current;
+                }
+                break;
+            }
+            if (bms_text_is_spelled_through_v085($value, [$current, $before], static fn(): array => $old($field, $date))) {
+                $spelled[$field] = $current;
+                break;
+            }
         }
     }
+    if ($spelled !== [] && (count($spelled) === 3 || bms_generated_text_made_through_v085($row, $frontMatter))) {
+        $changes += $spelled;
+    }
     return $changes;
+}
+
+/** Whether the post or Page of $row was made while this site ran v0.8.5 or earlier. */
+function bms_generated_text_made_through_v085(array $row, array $frontMatter): bool
+{
+    $made = bms_stream_post_made_at(['created_at' => $row['created_at'] ?? '', 'front_matter' => $frontMatter]);
+    return $made !== '' && $made <= bms_left_v085_at();
+}
+
+/**
+ * Store $set, column => value, in the row of $table whose id is $row['id'],
+ * while the row is still the one read: each column in $row holds, byte for
+ * byte, what it held then. Returns false, with nothing written, when the row
+ * was saved in between, or is gone.
+ */
+function bms_generated_text_store(PDO $pdo, string $table, array $row, array $set): bool
+{
+    $where = ['id = ?'];
+    $params = [...array_values($set), (int)$row['id']];
+    foreach ($row as $column => $value) {
+        if ($column !== 'id') {
+            $where[] = 'CAST(' . $column . ' AS BINARY) <=> CAST(? AS BINARY)';
+            $params[] = $value === null ? null : (string)$value;
+        }
+    }
+    $assignments = implode(', ', array_map(static fn(string $column): string => $column . ' = ?', array_keys($set)));
+    $statement = $pdo->prepare('UPDATE ' . $table . ' SET ' . $assignments . ' WHERE ' . implode(' AND ', $where));
+    $statement->execute($params);
+    // Every value in $set is another one than the row's, so a row that
+    // matched was changed.
+    return $statement->rowCount() === 1;
+}
+
+/**
+ * Work out what to store for $row with $changes, column => value and counts,
+ * and store it with bms_generated_text_store(). A row saved since it was
+ * read is read again with $read, and worked out again from what it holds
+ * now; one that is gone is left. Adds what was stored to $counts.
+ *
+ * @param callable(array<string,mixed>):array{0:array<string,mixed>,1:list<string>} $changes
+ * @param callable(int):?array<string,mixed> $read
+ * @param array<string,int> $counts
+ */
+function bms_generated_text_store_changes(PDO $pdo, string $table, ?array $row, callable $changes, callable $read, array &$counts): void
+{
+    // A row saved again each time it is read is right by its last save.
+    for ($attempt = 0; $row !== null && $attempt < 20; $attempt++) {
+        [$set, $fields] = $changes($row);
+        if ($set === []) {
+            return;
+        }
+        if (bms_generated_text_store($pdo, $table, $row, $set)) {
+            foreach ($fields as $field) {
+                $counts[$field]++;
+            }
+            return;
+        }
+        $row = $read((int)$row['id']);
+    }
+}
+
+/**
+ * What migration 0036's step stores for one row of the posts table: column
+ * => value, and the names of the values that change, for its counts;
+ * $passedOver as for bms_generated_text_changes().
+ *
+ * @return array{0:array<string,mixed>,1:list<string>}
+ */
+function bms_generated_text_post_changes(array $row, bool $passedOver = false): array
+{
+    require_once __DIR__ . '/sitemap.php';
+    $set = [];
+    $fields = [];
+    $changes = bms_generated_text_changes($row, $passedOver);
+    if ($changes === [] && $passedOver) {
+        return [[], []];
+    }
+    if ($changes !== []) {
+        $before = (string)$row['content_front_matter'];
+        $frontMatter = json_decode($before, true);
+        $frontMatter = is_array($frontMatter) ? $frontMatter : [];
+        $edited = $frontMatter;
+        foreach ($changes as $field => $value) {
+            $stored = $field === 'seo_title' ? $frontMatter['seo_title'] : $row[$field];
+            if (array_key_exists($field, $edited) && $edited[$field] === $stored) {
+                $edited[$field] = $value;
+            }
+        }
+        $encoded = $edited !== $frontMatter ? json_encode($edited, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $before;
+        if (!is_string($encoded)) {
+            // Front matter that cannot be written again keeps every
+            // value, so the columns keep theirs too.
+            $changes = [];
+            $encoded = $before;
+        }
+        foreach ($changes as $field => $value) {
+            if ($field !== 'seo_title') {
+                $row[$field] = $value;
+                $set[$field] = $value;
+            }
+            $fields[] = $field;
+        }
+        if ($encoded !== $before) {
+            $row['content_front_matter'] = $encoded;
+            $set['content_front_matter'] = $encoded;
+            $body = (string)$row['content_body'];
+            if (hash_equals((string)($row['content_hash'] ?? ''), hash('sha256', $body . "\n" . $before))) {
+                $set['content_hash'] = hash('sha256', $body . "\n" . $encoded);
+            }
+        }
+    }
+    // The sitemap's choice reads the post as it now stands. A post
+    // with no stored place yet gets one, this with it, when a list
+    // is next read.
+    if ($row['in_sitemap'] !== null) {
+        $listed = bms_stream_sitemap_lists(bms_database_row_to_content_page($row)) ? 1 : 0;
+        if ($listed !== (int)$row['in_sitemap']) {
+            $fields[] = 'in_sitemap';
+            $set['in_sitemap'] = $listed;
+        }
+    }
+    return [$set, $fields];
 }
 
 /**
@@ -346,19 +531,30 @@ function bms_generated_text_changes(array $row): array
  * where a save stores them too, along with the search title. The content
  * hash follows the front matter, as a save computes it, if it matched
  * before. Then it stores whether the sitemap lists the post, where that
- * changed. Repeating it changes nothing more. Returns how many values it
- * changed: ['title' => n, 'seo_title' => n, 'description' => n,
- * 'in_sitemap' => n].
+ * changed. A post saved while the step runs keeps what that save stored: it
+ * is written only while it is as it was read, and otherwise read again.
+ * Repeating it changes nothing more. With $passedOver, as migration 0045
+ * runs it, it changes only what it passed over before
+ * (bms_generated_text_changes()), and the sitemap's choice only for those
+ * posts. Returns how many values it changed: ['title' => n, 'seo_title' => n,
+ * 'description' => n, 'in_sitemap' => n].
  */
-function bms_generated_text_migrate(PDO $pdo, string $prefix, int $batch = 500): array
+function bms_generated_text_migrate(PDO $pdo, string $prefix, int $batch = 500, bool $passedOver = false): array
 {
     require_once __DIR__ . '/sitemap.php';
     bms_setting_forget();
     bms_apply_site_timezone();
 
     $table = '`' . $prefix . 'posts`';
-    $select = $pdo->prepare('SELECT id, author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_hash, markdown_path, date_published, created_at, updated_at, published_at, scheduled_at, in_sitemap'
-        . ' FROM ' . $table . ' WHERE id > ? ORDER BY id LIMIT ' . max(1, $batch));
+    $columns = 'SELECT id, author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_hash, markdown_path, date_published, created_at, updated_at, published_at, scheduled_at, in_sitemap FROM ' . $table;
+    $select = $pdo->prepare($columns . ' WHERE id > ? ORDER BY id LIMIT ' . max(1, $batch));
+    $one = $pdo->prepare($columns . ' WHERE id = ?');
+    $read = static function (int $id) use ($one): ?array {
+        $one->execute([$id]);
+        $row = $one->fetch(PDO::FETCH_ASSOC);
+        $one->closeCursor();
+        return is_array($row) ? $row : null;
+    };
     $counts = ['title' => 0, 'seo_title' => 0, 'description' => 0, 'in_sitemap' => 0];
     $after = 0;
     while (true) {
@@ -369,61 +565,7 @@ function bms_generated_text_migrate(PDO $pdo, string $prefix, int $batch = 500):
         }
         foreach ($rows as $row) {
             $after = (int)$row['id'];
-            $set = [];
-            $params = [];
-            $changes = bms_generated_text_changes($row);
-            if ($changes !== []) {
-                $before = (string)$row['content_front_matter'];
-                $frontMatter = json_decode($before, true);
-                $frontMatter = is_array($frontMatter) ? $frontMatter : [];
-                $edited = $frontMatter;
-                foreach ($changes as $field => $value) {
-                    $stored = $field === 'seo_title' ? $frontMatter['seo_title'] : $row[$field];
-                    if (array_key_exists($field, $edited) && $edited[$field] === $stored) {
-                        $edited[$field] = $value;
-                    }
-                }
-                $encoded = $edited !== $frontMatter ? json_encode($edited, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $before;
-                if (!is_string($encoded)) {
-                    // Front matter that cannot be written again keeps every
-                    // value, so the columns keep theirs too.
-                    $changes = [];
-                    $encoded = $before;
-                }
-                foreach ($changes as $field => $value) {
-                    if ($field !== 'seo_title') {
-                        $row[$field] = $value;
-                        $set[] = $field . ' = ?';
-                        $params[] = $value;
-                    }
-                    $counts[$field]++;
-                }
-                if ($encoded !== $before) {
-                    $row['content_front_matter'] = $encoded;
-                    $set[] = 'content_front_matter = ?';
-                    $params[] = $encoded;
-                    $body = (string)$row['content_body'];
-                    if (hash_equals((string)($row['content_hash'] ?? ''), hash('sha256', $body . "\n" . $before))) {
-                        $set[] = 'content_hash = ?';
-                        $params[] = hash('sha256', $body . "\n" . $encoded);
-                    }
-                }
-            }
-            // The sitemap's choice reads the post as it now stands. A post
-            // with no stored place yet gets one, this with it, when a list
-            // is next read.
-            if ($row['in_sitemap'] !== null) {
-                $listed = bms_stream_sitemap_lists(bms_database_row_to_content_page($row)) ? 1 : 0;
-                if ($listed !== (int)$row['in_sitemap']) {
-                    $counts['in_sitemap']++;
-                    $set[] = 'in_sitemap = ?';
-                    $params[] = $listed;
-                }
-            }
-            if ($set !== []) {
-                $params[] = (int)$row['id'];
-                $pdo->prepare('UPDATE ' . $table . ' SET ' . implode(', ', $set) . ' WHERE id = ?')->execute($params);
-            }
+            bms_generated_text_store_changes($pdo, $table, $row, static fn(array $row): array => bms_generated_text_post_changes($row, $passedOver), $read, $counts);
         }
     }
 }

@@ -43,7 +43,9 @@
  * - changes no slug, date, body, or other column, and no other table;
  * - leaves every post with blank fields holding what a save now makes from
  *   its text, which the public page and the sitemap show;
- * - changes nothing when run again, by its step or through the helper.
+ * - changes nothing when run again, by its step or through the helper;
+ * - keeps what a save stores in a post between the step's reading and its
+ *   writing, and makes the values of a post that changed otherwise.
  *
  * It prints how many values changed, and the helper's time and peak memory.
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -528,6 +530,66 @@ bts_section('Running it again changes nothing', static function () use ($site): 
     $again = gt_snapshot($site);
     bts_check($helper['code'] === 0 && str_contains($helper['output'], GT_MIGRATION) && gt_recorded($site), 'The helper runs 0036 again when the ledger lacks it');
     bts_check($again === $after, 'and it changes nothing (' . count(gt_post_changes($after, $again)) . ' posts changed)');
+});
+
+bts_section('A post saved while the step runs keeps what the save stored', static function () use ($site, $ids): void {
+    // Two posts as they were before the step, and the second saved by the
+    // site's own save between the step's reading and its writing: as the
+    // step is about to write the first.
+    $result = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        require_once __DIR__ . '/_bonumark_stream/app/generated-text-migration.php';
+        final class GtSavingPdo extends PDO
+        {
+            public ?Closure $beforeUpdate = null;
+            public function prepare(string $query, array $options = []): PDOStatement|false
+            {
+                if ($this->beforeUpdate !== null && str_starts_with($query, 'UPDATE')) {
+                    $save = $this->beforeUpdate;
+                    $this->beforeUpdate = null;
+                    $save();
+                }
+                return parent::prepare($query, $options);
+            }
+        }
+        $table = '`' . $prefix . 'posts`';
+        $row = static function (int $id) use ($pdo, $table): array {
+            $statement = $pdo->prepare('SELECT * FROM ' . $table . ' WHERE id = ?');
+            $statement->execute([$id]);
+            return $statement->fetch(PDO::FETCH_ASSOC);
+        };
+        foreach ([$arguments['first'], $arguments['second'], $arguments['third']] as $id) {
+            $front = ['title' => 'Intro', 'seo_title' => 'Intro', 'description' => 'Intro'] + (json_decode((string)$row($id)['content_front_matter'], true) ?: []);
+            $front = json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $body = "\nIntro <ul><li>a</li></ul> tail\n";
+            $pdo->prepare('UPDATE ' . $table . " SET title = 'Intro', description = 'Intro', content_body = ?, content_front_matter = ?, content_hash = ? WHERE id = ?")->execute([$body, $front, hash('sha256', $body . "\n" . $front), $id]);
+        }
+        $config = bms_db_config();
+        $saving = new GtSavingPdo(bms_db_dsn($config), (string)$config['user'], (string)$config['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+        $saving->exec("SET time_zone = '+00:00'");
+        $saving->beforeUpdate = static function () use ($row, $arguments): void {
+            // One given words of its owner's, and one whose place in the
+            // front matter changed and whose title is still to be made.
+            $page = bms_database_row_to_content_page($row((int)$arguments['second']));
+            $typed = ['title' => 'Typed meanwhile', 'seo_title' => 'Searched meanwhile', 'description' => 'Described meanwhile'];
+            bms_sync_stream_metadata($typed + ['front_matter' => $typed + $page['front_matter']] + $page, 'published', $page['filename'], 1);
+            $third = $row((int)$arguments['third']);
+            $front = json_encode(['robots' => 'noindex'] + json_decode($third['content_front_matter'], true), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            bms_db()->prepare('UPDATE ' . bms_table('posts') . ' SET content_front_matter = ?, content_hash = ? WHERE id = ?')->execute([$front, hash('sha256', $third['content_body'] . "\n" . $front), $arguments['third']]);
+        };
+        $counts = bms_generated_text_migrate($saving, $prefix);
+        $stored = static function (int $id) use ($row): array {
+            $post = $row($id);
+            $front = json_decode((string)$post['content_front_matter'], true);
+            return [$post['title'], $front['title'], $front['seo_title'], $post['description'], $front['description'], $front['robots'] ?? '', $post['content_hash'] === hash('sha256', $post['content_body'] . "\n" . $post['content_front_matter'])];
+        };
+        bts_out(['ran' => $saving->beforeUpdate === null, 'counts' => $counts, 'first' => $stored((int)$arguments['first']), 'second' => $stored((int)$arguments['second']), 'third' => $stored((int)$arguments['third'])]);
+        PHP, ['first' => $ids['gt-list'], 'second' => $ids['gt-heart'], 'third' => $ids['gt-code']]);
+    bts_check(($result['ran'] ?? false) === true && array_slice($result['first'], 0, 5) === array_fill(0, 5, 'Intro a tail'), 'The step makes the first post\'s values again (' . gt_show($result) . ')');
+    bts_check(array_slice($result['second'], 0, 5) === ['Typed meanwhile', 'Typed meanwhile', 'Searched meanwhile', 'Described meanwhile', 'Described meanwhile'] && $result['second'][6],
+        'The title, search title and description saved after the step read the post stay (' . gt_show($result['second']) . ')');
+    bts_check($result['third'] === ['Intro a tail', 'Intro a tail', 'Intro a tail', 'Intro a tail', 'Intro a tail', 'noindex', true],
+        'A post that changed otherwise is read again: its values are made, and the change stays (' . gt_show($result['third']) . ')');
 });
 
 bts_site_stop($site);

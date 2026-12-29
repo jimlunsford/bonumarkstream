@@ -594,11 +594,11 @@ bts_section('What an earlier version made is the site\'s too', static function (
 
 bts_section('What Recovery puts back, the post follows', static function () use ($site, &$owner): void {
     $prefix = bts_site($site)['prefix'];
-    // As an old editor left a numbered list, and the revision it was before.
+    // As an old editor left a numbered list, and the revision it was before, kept before the upgrade.
     foreach (['a draft' => 'draft', 'a post that is out' => 'publish'] as $what => $action) {
         $id = pv_compose($site, $owner, ['stream_body' => '1. Kowalskifirm is over, for ' . $what . '.'], $action);
         $slug = pv_post($site, $id)['slug'];
-        bts_pdo()->prepare("INSERT INTO `{$prefix}revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'stream', ?, 'x', ?, 'x.md', 'x', ?, '{}', 'database', 'x', 1, NOW())")
+        bts_pdo()->prepare("INSERT INTO `{$prefix}revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'stream', ?, 'x', ?, 'x.md', 'x', ?, '{}', 'database', 'x', 1, '2025-06-01 12:00:00')")
             ->execute([$id, $slug, $action === 'publish' ? 'published' : 'draft', "\n7. Kowalskifirm is over, for " . $what . ".\n"]);
         $form = '';
         foreach (preg_split('#(?=<form)#', bts_request($site, '/admin/editor-recovery.php', $owner)['body']) ?: [] as $part) {

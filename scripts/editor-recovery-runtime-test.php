@@ -23,9 +23,13 @@
  *   revisions (Work 65E); a post the owner only edited (also one whose figure
  *   was deleted with the paragraph next to it edited), a post without
  *   revisions and a post in Trash are not listed, and the screen says a Page
- *   edited before Pages kept revisions has none;
+ *   edited before Pages kept revisions has none; what v0.8.7 would have made
+ *   of a text is the owner's own edit in a save made after the upgrade, and
+ *   not listed, while a block it rewrote before is still found through one;
  * - a block the owner also edited, after v0.8.7 rewrote it or in the save
- *   that rewrote it, is unsure, with Compare Revision and no Restore; so is a
+ *   that rewrote it, is unsure, with Compare Revision and no Restore, also
+ *   when it is the only one in its post, and, when another save rewrote it
+ *   again, with the text before the first save as its original; so is a
  *   block that cannot be lined up with one earlier block: one that two
  *   different earlier blocks could be, and one the owner moved; and so is a
  *   block whose Restore could undo the owner's own change: a # link the
@@ -34,7 +38,11 @@
  * - Restore of one block, and of every block of a post, writes back exactly
  *   those blocks, keeps the version before as a revision, and changes no
  *   other byte or field; restoring every found block of each post gives back
- *   the text v0.8.7 was given, and nothing restored is listed again;
+ *   the text v0.8.7 was given, and nothing restored is listed again, also
+ *   where the blocks were rewritten in two saves, or the first goes in where
+ *   the next one begins; a numbered list with bullets under its items comes
+ *   back nested; a block edited after it was restored is not listed either,
+ *   and one whose restore was taken back is offered again;
  * - a Page's block is restored the same way, and the version before is kept
  *   as a revision of the Page;
  * - a request without a valid token, a form for a post that changed after
@@ -202,6 +210,8 @@ function editor_recovery_posts(array $v087): array
     $post = static fn(string $title, string $body, array $revisions, ?string $restored, string $status = 'published', string $type = 'stream'): array =>
         ['title' => $title, 'status' => $status, 'type' => $type, 'body' => $body, 'revisions' => $revisions, 'restored' => $restored];
     $revision = static fn(string $body, string $status = 'published'): array => ['body' => $body, 'status' => $status];
+    // A revision kept by a save made on this site, which left v0.8.7 as it was installed.
+    $since = static fn(string $body): array => ['body' => $body, 'status' => 'published', 'created_at' => gmdate('Y-m-d H:i:s', time() + 60)];
     // Each corpus document, as a save from Visual mode stored it.
     foreach ($v087 as $name => $texts) {
         $posts['visual-' . $name] = $post(editor_recovery_title($name), $texts['visual'], [$revision($texts['original'])], $texts['original']) + ['kind' => $name];
@@ -221,6 +231,16 @@ function editor_recovery_posts(array $v087): array
     $posts['edited-after'] = $post('Edited after', editor_recovery_replace($both['visual'], "- One C\n", "- One C, written later\n"), [$revision($both['original']), $revision($both['visual'])], null);
     // The owner added "One C" in the editor and saved: v0.8.7 rewrote the list with the edit.
     $posts['edited-in-save'] = $post('Edited in the save', $both['visual'], [$revision(editor_recovery_replace($both['original'], "  - One C\n", ''))], null);
+    // The only block v0.8.7 rewrote, which the owner edited in that save: a
+    // list, a link that lost its title, and an address that lost its underscore.
+    $posts['only-list-edited'] = $post('Only list, edited', editor_recovery_replace($v087['nested-list']['visual'], '- One B', '- One B, twice'), [$revision($v087['nested-list']['original'])], null);
+    $posts['only-link-edited'] = $post('Only link, edited', editor_recovery_replace($v087['link-title']['visual'], ' for more.', ' for more of it.'), [$revision($v087['link-title']['original'])], null);
+    $posts['only-address-edited'] = $post('Only address, edited', editor_recovery_replace($v087['emphasis-stray']['visual'], ' text.', ' text and more.'), [$revision($v087['emphasis-stray']['original'])], null);
+    // The same, saved again: v0.8.7 rewrote the address once more, so the
+    // text between the two saves is damaged as well.
+    $posts['edited-then-saved'] = $post('Edited, then saved again', editor_recovery_replace($v087['emphasis-stray']['visual-twice'], ' text.', ' text and more.'), [$revision($v087['emphasis-stray']['original']), $revision($posts['only-address-edited']['body'])], null);
+    $posts['steps-edited'] = $post('Steps with notes, edited', "\nHow to move:\n\n1. Stop\n\n- the web server\n- the queue\n\n1. Copy it all\n2. Start\n", [$revision("\nHow to move:\n\n1. Stop\n   - the web server\n   - the queue\n2. Copy\n3. Start\n"),
+        $revision("\nHow to move:\n\n1. Stop\n\n- the web server\n- the queue\n\n1. Copy\n2. Start\n")], null);
     // Blocks that cannot be lined up with one earlier block. The owner later
     // deleted the text and one of two lists v0.8.7 made the same: the list
     // left lines up with either.
@@ -248,7 +268,48 @@ function editor_recovery_posts(array $v087): array
     $posts['file-revision'] = $post('File revision', $v087['image-title']['visual'], [['body' => $v087['image-title']['original'], 'status' => 'published', 'file' => true]], $v087['image-title']['original']);
     $posts['saved-again'] = $post('Saved again unchanged', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original']), $revision($v087['nested-list']['visual']), $revision($v087['nested-list']['visual'])], $v087['nested-list']['original']);
     $posts['about-page'] = $post('About page', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'])], $v087['nested-list']['original'], 'published', 'page');
+    // The owner added a paragraph after the upgrade: the list v0.8.7 made flat is still found.
+    $posts['added-since'] = $post('Added to since', $v087['nested-list']['visual'] . "\nA new paragraph.\n", [$revision($v087['nested-list']['original']), $since($v087['nested-list']['visual'])], $v087['nested-list']['original'] . "\nA new paragraph.\n");
+    // A picture at the start of the post that v0.8.7 removed, and the
+    // paragraph after it that it rewrote: one goes in where the other begins.
+    $posts['picture-first'] = $post('Picture first', "\nThe dock at six, still empty.\n\nCoffee after.\n", [$revision("\n![Dock](../images/dock.jpg)\n\nThe dock at six,\nstill empty.\n\nCoffee after.\n")], "\n![Dock](../images/dock.jpg)\n\nThe dock at six,\nstill empty.\n\nCoffee after.\n");
+    // Saved twice, with a numbered list added in between: the three blocks
+    // that come back were rewritten in two saves.
+    $list = "- Hull\n  - scrape\n  - paint\n- Sails";
+    $link = 'Read [the guide](https://example.com/ "By Anna").';
+    $posts['two-saves'] = $post('Rewritten in two saves', "\n- Hull\n- scrape\n- paint\n- Sails\n\n1. Rope\n2. Tar\n\nRead [the guide](https://example.com/).\n", [$revision("\n" . $list . "\n\n" . $link . "\n"),
+        $revision("\n- Hull\n- scrape\n- paint\n- Sails\n\n7. Rope\n8. Tar\n\nRead [the guide](https://example.com/).\n")], "\n" . $list . "\n\n7. Rope\n8. Tar\n\n" . $link . "\n");
+    // Lists of two kinds, one under the other's items: v0.8.7 made a list of
+    // each run of one kind, with a blank line between.
+    $steps = "\nHow to move:\n\n1. Stop\n   - the web server\n   - the queue\n2. Copy\n3. Start\n";
+    $parts = "\nHow to move:\n\n1. Stop\n\n- the web server\n- the queue\n\n1. Copy\n2. Start\n";
+    $posts['steps-with-notes'] = $post('Steps with notes', $parts, [$revision($steps)], $steps);
+    $posts['notes-with-steps'] = $post('Notes with steps', "\n- Tools\n\n1. saw\n2. hammer\n\n- Wood\n", [$revision("\n- Tools\n  1. saw\n  2. hammer\n- Wood\n")], "\n- Tools\n  1. saw\n  2. hammer\n- Wood\n");
+    // One restored part by part, as Restore did through v0.8.11: its blank lines still keep the parts from hanging together.
+    $posts['steps-in-parts'] = $post('Steps restored in parts', "\nHow to move:\n\n1. Stop\n\n   - the web server\n   - the queue\n\n2. Copy\n3. Start\n", [$revision($steps), $since($parts)], $steps);
+    // A list right under a line of text, with that line edited since: the list is still found.
+    $posts['list-under-text'] = $post('List under text', "\nJobs for the boat:\n\n- Hull\n- paint\n- Sails\n", [$revision("\nBoat jobs:\n- Hull\n  - paint\n- Sails\n"), $revision("\nBoat jobs:\n\n- Hull\n- paint\n- Sails\n")], "\nJobs for the boat:\n\n- Hull\n  - paint\n- Sails\n");
+    // Restored since, and that taken back with Restore Over Current: offered again.
+    $posts['restore-taken-back'] = $post('Restore taken back', $parts, [$revision($steps), $since($parts), $since($steps)], $steps);
+    $posts['picture-taken-back'] = $post('Picture taken back', "\nThe dock at six.\n\nCoffee after.\n", [$revision("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n"), $since("\nThe dock at six.\n\nCoffee after.\n"), $since("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n")], "\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n");
+    // And with an edit after that, beside it.
+    $posts['taken-back-then-edited'] = $post('Taken back, then edited', editor_recovery_replace($parts, 'How to move:', 'How we move:'), [$revision($steps), $since($parts), $since($steps), $since($parts)], editor_recovery_replace($steps, 'How to move:', 'How we move:'));
+    // A block each save damaged further, restored and taken back.
+    $grown = $v087['emphasis-stray'];
+    $posts['grown-taken-back'] = $post('Grown, then taken back', $grown['visual-twice'], [$revision($grown['original']), $revision($grown['visual']), $since($grown['visual-twice']), $since($grown['original'])], $grown['original']);
     // Not listed.
+    // Restored since, and numbered again from 1 by the owner, with a line added.
+    $posts['restored-then-renumbered'] = $post('Restored, then numbered again', $v087['ordered-start']['visual'] . "\nA new line.\n", [$revision($v087['ordered-start']['original']), $since($v087['ordered-start']['visual']), $since($v087['ordered-start']['original'])], null);
+    // Restored since, and then edited, or taken out with another edit.
+    $posts['restored-then-edited'] = $post('Restored, then edited', editor_recovery_replace($steps, 'Copy', 'Copy it all'), [$revision($steps), $since($parts), $since($steps)], null);
+    $posts['restored-then-out'] = $post('Restored, then taken out', "\nThe dock at six.\n\nCoffee after, and cake.\n", [$revision("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n"), $since("\nThe dock at six.\n\nCoffee after.\n"), $since("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n")], null);
+    // What v0.8.7 would have made of the text, in a save made since: the owner's own edit.
+    $posts['numbered-since'] = $post('Numbered again since', $v087['ordered-start']['visual'], [$since($v087['ordered-start']['original'])], null);
+    $posts['title-out-since'] = $post('Title taken out since', $v087['link-title']['visual'], [$since($v087['link-title']['original'])], null);
+    $posts['flat-since'] = $post('Made flat since', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'] . "\nMore.\n"), $since($v087['nested-list']['original'])], null);
+    $posts['page-since'] = $post('Page numbered since', $v087['ordered-start']['visual'], [$since($v087['ordered-start']['original'])], null, 'published', 'page');
+    // A list numbered from 3 that the owner added another list to, by Quick edit: no sign of v0.8.7.
+    $posts['list-added'] = $post('List added', editor_recovery_replace($v087['ordered-start']['original'], "7. Seventh\n", "7. Seventh\n1. Another list\n"), [$revision($v087['ordered-start']['original'])], null);
     // As above, with the edit in the paragraph next to the figure: one edit of the owner's.
     $posts['figure-beside-edit'] = $post('Figure deleted beside an edit', editor_recovery_replace($figure['visual'], 'Before the figure.', 'Before the figure, edited.'), [$revision($figure['original'])], null);
     $posts['owner-edit'] = $post('Owner edit only', editor_recovery_replace($v087['hard-wrap']['original'], 'line breaks.', 'line breaks, edited.'), [$revision($v087['hard-wrap']['original'])], null);
@@ -573,8 +634,8 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         }
         $blocks = $all['items'][$post['title']]['blocks'] ?? [];
         $revisionIds = array_unique(array_column($blocks, 'revision'));
-        bts_check($blocks !== [] && array_unique(array_column($blocks, 'state')) === ['found'] && count($revisionIds) === 1,
-            $post['title'] . ': found, from one revision (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ': ' . $block['changes'], $blocks)) . ')');
+        bts_check($blocks !== [] && array_unique(array_column($blocks, 'state')) === ['found'] && count($revisionIds) === ($slug === 'two-saves' ? 2 : 1),
+            $post['title'] . ': found, from ' . ($slug === 'two-saves' ? 'the two revisions' : 'one revision') . ' (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ': ' . $block['changes'], $blocks)) . ')');
     }
     $twice = editor_recovery_state($site, (int)$ids['twice-linked-image']);
     $saved = editor_recovery_state($site, (int)$ids['saved-again']);
@@ -595,6 +656,24 @@ bts_section('Editor recovery screen', static function () use ($source): void {
             && str_contains($blocks[0]['reason'], 'so it is not restored') && str_contains($blocks[0]['original'], '  - One A') && $blocks[1]['restore'] && str_contains($blocks[1]['changes'], 'Titles'),
             'A list ' . $how . ' is unsure, with Compare Revision and no Restore; the other rewritten block of the post is found (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $blocks)) . ')');
     }
+    // A list of two kinds is one block, so an edit in one of its parts makes it unsure as a whole.
+    $notes = $all['items']['Steps with notes']['blocks'] ?? [];
+    bts_check(count($notes) === 1 && $notes[0]['original'] === "1. Stop\n   - the web server\n   - the queue\n2. Copy\n3. Start" && str_contains($notes[0]['changes'], 'Nesting'),
+        'A numbered list with bullets under its items is one block, with its nesting (' . editor_recovery_show($notes) . ')');
+    $notes = $all['items']['Steps with notes, edited']['blocks'] ?? [];
+    bts_check(array_column($notes, 'state') === ['unsure'] && $notes[0]['original'] === "1. Stop\n   - the web server\n   - the queue\n2. Copy\n3. Start" && str_starts_with($notes[0]['now'] ?? '', '1. Stop') && str_ends_with($notes[0]['now'] ?? '', '2. Start'),
+        'With one of its items edited since, it is unsure as a whole, and no part of it is found (' . editor_recovery_show($notes) . ')');
+    // The only rewritten block of its post, edited in that save.
+    foreach (['Only list, edited' => ['nested-list', 'a list'], 'Only link, edited' => ['link-title', 'a link that lost its title'], 'Only address, edited' => ['emphasis-stray', 'an address that lost its underscore']] as $title => [$name, $what]) {
+        $blocks = $all['items'][$title]['blocks'] ?? [];
+        bts_check(array_column($blocks, 'state') === ['unsure'] && !$blocks[0]['restore'] && $blocks[0]['compare'] === $blocks[0]['revision'] && $blocks[0]['original'] !== ''
+            && str_contains($v087[$name]['original'], $blocks[0]['original']) && str_starts_with($blocks[0]['reason'], 'This block was also edited in the save that rewrote it,'),
+            ucfirst($what) . ' the owner edited in the save that rewrote it is unsure, also as the only one in its post (' . editor_recovery_show($blocks) . ')');
+    }
+    $blocks = $all['items']['Edited, then saved again']['blocks'] ?? [];
+    bts_check(array_column($blocks, 'state') === ['unsure'] && !$blocks[0]['restore'] && $blocks[0]['original'] === trim($v087['emphasis-stray']['original'])
+        && $blocks[0]['revision'] < (int)(editor_recovery_state($site, (int)$ids['edited-then-saved'])['revisions'][1]['id'] ?? 0),
+        'A block edited in the first of two saves is unsure, with the text before the first as its original, and not found with the one between them (' . editor_recovery_show($blocks) . ')');
     $edited = (string)($all['items']['Edited after']['blocks'][0]['reason'] ?? '');
     bts_check(str_starts_with($edited, 'This block was also edited after the editor of v0.5.0 to v0.8.7 rewrote it,'), 'The reason an edited block is not restored names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($edited));
     // Blocks that cannot be lined up with one earlier block.
@@ -620,7 +699,11 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check($compare['status'] === 200 && str_contains($compare['body'], 'One A'), 'Compare Revision opens the revision of an unsure block (HTTP ' . $compare['status'] . ')');
 
     // Not listed.
-    foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'In Trash' => 'A post in Trash'] as $title => $label) {
+    foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'In Trash' => 'A post in Trash',
+        'Restored, then numbered again' => 'A list the owner numbered from 1 after it was restored',
+        'Restored, then edited' => 'A list the owner edited after it was restored', 'Restored, then taken out' => 'A picture the owner took out after it was restored',
+        'List added' => 'A list the owner added another one to, with no sign of v0.8.7,', 'Numbered again since' => 'A list the owner numbered from 1 after the upgrade', 'Title taken out since' => 'A link whose title the owner took out after the upgrade',
+        'Made flat since' => 'A list the owner made flat after the upgrade', 'Page numbered since' => 'A Page\'s list the owner numbered from 1 after the upgrade'] as $title => $label) {
         bts_check(!isset($all['items'][$title]), $label . ' is not listed');
     }
     $tools = bts_request($site, '/admin/tools.php', $owner);
@@ -751,9 +834,11 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         $left[$title] = array_column($item['blocks'], 'state');
     }
     ksort($left);
-    bts_check($left === ['Address typed later' => ['unsure'], 'Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Figure deleted' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
+    bts_check($left === ['Address typed later' => ['unsure'], 'Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Edited, then saved again' => ['unsure'], 'Figure deleted' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure'], 'Only address, edited' => ['unsure'], 'Only link, edited' => ['unsure'], 'Only list, edited' => ['unsure'], 'Steps with notes, edited' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
     $edited = editor_recovery_state($site, $editedId)['row']['content_body'];
     bts_check(str_contains($edited, '- One C, written later') && str_contains($edited, '"Read the docs"'), 'Restoring the found block of a post with an unsure one leaves the unsure block as it is');
+    $public = bts_request($site, '/stream/steps-in-parts/', $owner);
+    bts_check($public['status'] === 200 && str_contains((string)preg_replace('/>\s+</', '><', $public['body']), '<ol><li>Stop<ul><li>the web server</li><li>the queue</li></ul></li><li>Copy</li><li>Start</li></ol>'), 'The public page shows a restored list of two kinds nested, as one list');
     $public = bts_request($site, '/stream/visual-link-title/', $owner);
     bts_check($public['status'] === 200 && str_contains($public['body'], 'title="Read the docs"'), 'The public page shows the restored link title');
 

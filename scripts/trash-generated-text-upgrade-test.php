@@ -37,6 +37,7 @@
  *   since, every generated value that was already right, and every slug;
  * - changes no other column of the trash table, and no other table;
  * - changes nothing when run again, by its step or through the helper;
+ * - keeps what changed in a copy between the step's reading and its writing;
  *
  * and that restoring from Trash in Admin brings the Stream Posts and Pages
  * back with the new values, which their public pages show, and the values
@@ -505,6 +506,44 @@ bts_section('Restoring from Trash brings the new values back', static function (
         $head = tg_head((string)bts_request($site, '/pages/' . $slug . '/', $visitor)['body']);
         bts_check($head['description'] === $want, 'Its public page shows the description ' . tg_show($want) . ' (' . tg_show($head['description']) . ')');
     }
+});
+
+bts_section('A copy that changes while the step runs keeps the change', static function () use ($site, $trashIds): void {
+    $result = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/generated-text-trash-migration.php';
+        final class TgSavingPdo extends PDO
+        {
+            public ?Closure $beforeUpdate = null;
+            public function prepare(string $query, array $options = []): PDOStatement|false
+            {
+                if ($this->beforeUpdate !== null && str_starts_with($query, 'UPDATE')) {
+                    $save = $this->beforeUpdate;
+                    $this->beforeUpdate = null;
+                    $save();
+                }
+                return parent::prepare($query, $options);
+            }
+        }
+        $id = (int)$arguments['id'];
+        $body = "\nIntro <ul><li>a</li></ul> tail\n";
+        $write = static function (array $front) use ($id, $body): void {
+            $json = json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            bms_db()->prepare('UPDATE ' . bms_table('trash') . ' SET title = ?, content_body = ?, content_front_matter = ?, content_hash = ? WHERE id = ?')->execute([$front['title'], $body, $json, hash('sha256', $body . "\n" . $json), $id]);
+        };
+        $write(['title' => 'Intro', 'seo_title' => 'Intro', 'description' => 'Intro']);
+        $config = bms_db_config();
+        $saving = new TgSavingPdo(bms_db_dsn($config), (string)$config['user'], (string)$config['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+        // As the step is about to write the copy it read.
+        $saving->beforeUpdate = static fn() => $write(['title' => 'Another title', 'seo_title' => 'Intro', 'description' => 'Intro']);
+        $counts = bms_generated_text_migrate_trash($saving, $prefix);
+        $statement = $pdo->prepare('SELECT title, content_body, content_front_matter, content_hash FROM `' . $prefix . 'trash` WHERE id = ?');
+        $statement->execute([$id]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+        $front = json_decode($row['content_front_matter'], true);
+        bts_out(['ran' => $saving->beforeUpdate === null, 'counts' => $counts, 'title' => $row['title'], 'front' => $front, 'hash' => $row['content_hash'] === hash('sha256', $row['content_body'] . "\n" . $row['content_front_matter'])]);
+        PHP, ['id' => $trashIds['tg-list']]);
+    bts_check($result === ['ran' => true, 'counts' => ['title' => 0, 'seo_title' => 1, 'description' => 1], 'title' => 'Another title', 'front' => ['title' => 'Another title', 'seo_title' => 'Intro a tail', 'description' => 'Intro a tail'], 'hash' => true],
+        'The copy keeps the title it got after the step read it, and its search title and description are made again (' . tg_show($result) . ')');
 });
 
 bts_site_stop($site);
