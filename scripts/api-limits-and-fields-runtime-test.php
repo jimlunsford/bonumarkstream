@@ -14,6 +14,10 @@
  *   media_daily_limit with Retry-After, and nothing is stored.
  * - A request whose address holds bytes that are no text, or is very long, is
  *   in the audit log as any other is.
+ * - A field of another kind than docs/openapi/bonumark-stream-api.json gives
+ *   is refused by its name with 422 invalid_field and stores nothing: every
+ *   field, sent as every other kind. A field that is null, or an empty text
+ *   where none is taken, was not sent. An unknown field is ignored.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -226,6 +230,94 @@ bts_section('Every request with a token is in the audit log', static function ()
             PHP, ['address' => $address]);
         bts_check_same($line, [1, $route], 'A request sent to ' . $what . ': its lines in the log, and their route,');
     }
+});
+
+/** Post a multipart form to POST /api/v1/media, written byte by byte, so names and values can be anything. */
+$form = static function (string $id, string $bearer, array $fields, array $files): array {
+    $boundary = 'alf' . bin2hex(random_bytes(8));
+    $body = '';
+    foreach ($fields as $name => $value) {
+        $body .= "--{$boundary}\r\nContent-Disposition: form-data; name=\"{$name}\"\r\n\r\n{$value}\r\n";
+    }
+    foreach ($files as $name => [$filename, $bytes]) {
+        $body .= "--{$boundary}\r\nContent-Disposition: form-data; name=\"{$name}\"; filename=\"{$filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n{$bytes}\r\n";
+    }
+    $cookies = [];
+    $response = bts_request($id, ALF_MEDIA, $cookies, null, ['method' => 'POST', 'body' => $body . "--{$boundary}--\r\n", 'headers' => ['Content-Type: multipart/form-data; boundary=' . $boundary, 'Authorization: Bearer ' . $bearer]]);
+    return $response + ['json' => json_decode((string)$response['body'], true)];
+};
+
+bts_section('A field of the wrong kind is refused with its name', static function () use ($root, $send, $form, $site, $full, $refused, $code, $said, $answer, $count, $png): void {
+    $schemas = json_decode((string)file_get_contents($root . '/docs/openapi/bonumark-stream-api.json'), true)['components']['schemas'];
+    $kind = static function (array $schema) use (&$kind): string {
+        $named = basename((string)($schema['$ref'] ?? ''));
+        return match (true) {
+            $named !== '' => 'object',
+            ($schema['type'] ?? '') === 'array' => 'array',
+            default => (string)$schema['type'],
+        };
+    };
+    $image = base64_encode($png());
+    $values = ['string' => 'text', 'integer' => 17, 'boolean' => true, 'array' => ['text'], 'object' => ['id' => 17], 'number' => 1.5];
+    // The answers to $field of $base sent as every kind but $kind that are not the refusal.
+    $wrong = static function (string $path, array $base, string $field, string $kind, string $within) use ($values, $send, $code, $said): array {
+        $bad = [];
+        foreach ($values as $other => $value) {
+            if ($other === $kind) {
+                continue;
+            }
+            $payload = $base;
+            if ($within === '') {
+                $payload[$field] = $value;
+            } else {
+                $payload[$within] = [[$field => $value] + ($base[$within][0] ?? [])];
+            }
+            $name = $within === '' ? $field : $within . '[0].' . $field;
+            $response = $send($path, $payload);
+            if ($response['status'] !== 422 || $code($response) !== 'invalid_field' || !str_starts_with($said($response), $name . ' must be ')) {
+                $bad[] = $name . ' as ' . $other . ': HTTP ' . $response['status'] . ' ' . $said($response);
+            }
+        }
+        return $bad;
+    };
+    $before = [$count('posts'), $count('media')];
+    $bad = [];
+    $tried = 0;
+    foreach ([
+        [ALF_POSTS, 'CreateStreamPostRequest', ['content' => 'Hello', 'status' => 'draft'], ''],
+        [ALF_POSTS, 'EmbeddedMediaReference', ['content' => 'Hello', 'media_items' => [['media_id' => 1]]], 'media_items'],
+        [ALF_POSTS, 'EmbeddedMediaUpload', ['content' => 'Hello', 'media_uploads' => [['filename' => 'a.png', 'content_base64' => $image]]], 'media_uploads'],
+        [ALF_POSTS, 'ImportMediaRequest', ['content' => 'Hello', 'media_imports' => [['image_url' => 'http://127.0.0.1/a.png']]], 'media_imports'],
+        [ALF_MEDIA, 'UploadMediaJsonRequest', ['filename' => 'a.png', 'content_base64' => $image], ''],
+        [ALF_IMPORT, 'ImportMediaRequest', ['image_url' => 'http://127.0.0.1/a.png'], ''],
+    ] as [$path, $schema, $base, $within]) {
+        foreach ($schemas[$schema]['properties'] as $field => $property) {
+            $tried++;
+            array_push($bad, ...$wrong($path, $base, $field, $kind($property), $within));
+        }
+    }
+    bts_check($tried > 60 && $bad === [], 'Each of the ' . $tried . ' fields of the OpenAPI file, sent as every other kind, is refused by its name (' . bts_show(array_slice($bad, 0, 6)) . ')');
+    foreach ([
+        'a list of ids with an object in it' => [['media_ids' => [1, ['id' => 2]]], 'media_ids[1] must be a whole number from 1 up.'],
+        'an id as text' => [['media_id' => '17'], 'media_id must be a whole number from 1 up.'],
+        'the id 0' => [['media_id' => 0], 'media_id must be a whole number from 1 up.'],
+        'a list for one upload' => [['media_upload' => [['filename' => 'a.png']]], 'media_upload must be an object.'],
+        'an object for a list of addresses' => [['media_urls' => ['a' => '/media/a.png']], 'media_urls must be a list.'],
+        'the words of an image at an address' => [['image_url' => 'http://127.0.0.1/a.png', 'alt_text' => ['A', 'B']], 'alt_text must be text.'],
+    ] as $what => [$fields, $message]) {
+        $refused('A post with ' . $what, $send(ALF_POSTS, ['content' => 'Hello'] + $fields), 422, 'invalid_field', $message);
+    }
+    $refused('A form whose alt text is a list', $form($site, $full, ['alt_text[]' => 'A'], ['media_file' => ['a.png', $png()]]), 422, 'invalid_field', 'alt_text must be text.');
+    $refused('A form with a list of files', $form($site, $full, [], ['media_file[]' => ['a.png', $png()]]), 422, 'invalid_field', 'media_file must be one file.');
+    foreach (['published', 'draft'] as $status) {
+        $refused('A ' . $status . ' post with a time to come', $send(ALF_POSTS, ['content' => 'For later', 'status' => $status, 'confirm_publish' => true, 'scheduled_at' => '2030-06-25T09:30']), 422, 'invalid_field', 'scheduled_at is for a scheduled post.');
+    }
+    bts_check([$count('posts'), $count('media')] === $before, 'None of them stored anything');
+    $uploaded = $send(ALF_MEDIA, ['filename' => 'a.png', 'content_base64' => $image, 'caption' => null]);
+    $id = $uploaded['json']['media']['media_id'] ?? 0;
+    $taken = $send(ALF_POSTS, ['content' => null, 'body' => 'Fields left empty', 'title' => null, 'media_id' => '', 'media_ids' => (float)$id === 0.0 ? [] : [(float)$id], 'media_items' => null, 'media_import' => '', 'confirm_publish' => '', 'scheduled_at' => '',
+        'tags' => ['a', 'b'], 'caption' => ['unknown here'], 'anything' => ['else' => 1]]);
+    bts_check($taken['status'] === 201 && ($taken['json']['post']['embedded_media'][0]['media_id'] ?? null) === $id, 'Fields that are null or empty, 17.0 for 17, and fields the API doesn\'t know are taken (' . $answer($taken) . ')');
 });
 
 bts_finish('API limits and fields test');

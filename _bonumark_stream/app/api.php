@@ -831,7 +831,8 @@ function bms_api_read_json_body(int $maxBytes = 2097152): array
 
 function bms_api_request_id_from_payload(array $payload): string
 {
-    $id = trim((string)($payload['client_request_id'] ?? $payload['request_id'] ?? ''));
+    $id = $payload['client_request_id'] ?? $payload['request_id'] ?? '';
+    $id = is_string($id) ? trim($id) : '';
     if ($id === '') {
         return '';
     }
@@ -863,6 +864,106 @@ function bms_api_token_author_id(array $token): ?int
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_api_token_author_id', $e);
         return null;
+    }
+}
+
+/**
+ * The fields a request's JSON may hold and the kind of each, as
+ * docs/openapi/bonumark-stream-api.json gives them, for 'post', 'upload',
+ * 'import' and 'reference': 'text', 'id' (a whole number from 1 up),
+ * 'yes or no', the name of another of these for an object, or a list of one
+ * kind, written [kind]. Any other field is ignored.
+ *
+ * @return array<string,string|list<string>>
+ */
+function bms_api_field_kinds(string $of): array
+{
+    $text = static fn(string ...$names): array => array_fill_keys($names, 'text');
+    return match ($of) {
+        'post' => $text('content', 'body', 'body_markdown', 'status', 'confirmation', 'publish_confirmation', 'client_request_id', 'request_id', 'idempotency_key',
+            'title', 'slug', 'description', 'excerpt', 'seo_title', 'robots', 'date', 'scheduled_at', 'publish_at', 'media_url', 'public_path',
+            'media_position', 'embed_position', 'media_display', 'media_import_url', 'remote_image_url', 'image_url') + [
+                'confirm_publish' => 'yes or no', 'media_id' => 'id', 'media_ids' => ['id'], 'media_urls' => ['text'], 'public_paths' => ['text'],
+                'media_items' => ['reference'], 'media_upload' => 'upload', 'media_uploads' => ['upload'], 'media_import' => 'import', 'media_imports' => ['import or address'],
+            ],
+        'upload' => $text('filename', 'name', 'original_filename', 'content_base64', 'file_base64', 'data_base64', 'data', 'alt_text', 'alt', 'description', 'caption', 'client_request_id', 'request_id'),
+        'import' => $text('image_url', 'media_import_url', 'remote_image_url', 'source_url', 'url', 'filename', 'alt_text', 'alt', 'description', 'caption', 'client_request_id', 'request_id'),
+        'reference' => ['media_id' => 'id'] + $text('media_url', 'url', 'public_path', 'alt_text', 'alt', 'caption'),
+    };
+}
+
+/**
+ * $payload, the fields of a request of the kind $of
+ * (bms_api_field_kinds()), once each has the kind it takes: one of another
+ * kind is refused by its name with invalid_field, before anything is stored,
+ * and never made into text or a number. A field that is null, or an empty
+ * text where none is taken, was not sent and is left out.
+ */
+function bms_api_checked_fields(array $payload, string $of, string $within = ''): array
+{
+    foreach (bms_api_field_kinds($of) as $field => $kind) {
+        if (!array_key_exists($field, $payload)) {
+            continue;
+        }
+        if ($payload[$field] === null || ($payload[$field] === '' && $kind !== 'text')) {
+            unset($payload[$field]);
+            continue;
+        }
+        $name = $within . $field;
+        if (!is_array($kind)) {
+            $payload[$field] = bms_api_checked_field($payload[$field], $kind, $name);
+            continue;
+        }
+        if (!is_array($payload[$field]) || !array_is_list($payload[$field])) {
+            throw new BMS_Api_Exception($name . ' must be a list.', 422, 'invalid_field');
+        }
+        foreach ($payload[$field] as $index => $value) {
+            $payload[$field][$index] = bms_api_checked_field($value, $kind[0], $name . '[' . $index . ']');
+        }
+    }
+    if ($of === 'post' && array_intersect_key($payload, ['image_url' => 1, 'media_import_url' => 1, 'remote_image_url' => 1]) !== []) {
+        // The words of the one image such a post names by its address.
+        foreach (['alt_text', 'alt', 'caption'] as $field) {
+            if (isset($payload[$field])) {
+                $payload[$field] = bms_api_checked_field($payload[$field], 'text', $field);
+            }
+        }
+    }
+    return $payload;
+}
+
+/** $value, once it has the kind $kind (bms_api_field_kinds()) that the field $name takes. */
+function bms_api_checked_field(mixed $value, string $kind, string $name): mixed
+{
+    if ($kind === 'import or address') {
+        $kind = is_string($value) ? 'text' : 'import';
+    }
+    // JSON has one kind of number: 17.0 is 17.
+    if ($kind === 'id' && is_float($value) && $value === floor($value) && abs($value) < 1e15) {
+        $value = (int)$value;
+    }
+    $problem = match ($kind) {
+        'text' => !is_string($value) ? 'text' : (preg_match('//u', $value) !== 1 ? 'UTF-8 text' : ''),
+        'id' => !is_int($value) || $value < 1 ? 'a whole number from 1 up' : '',
+        'yes or no' => !is_bool($value) ? 'true or false' : '',
+        default => !is_array($value) || ($value !== [] && array_is_list($value)) ? 'an object' : '',
+    };
+    if ($problem !== '') {
+        throw new BMS_Api_Exception($name . ' must be ' . $problem . '.', 422, 'invalid_field');
+    }
+    return is_array($value) ? bms_api_checked_fields($value, $kind, $name . '.') : $value;
+}
+
+/**
+ * Refuse a scheduled_at for a post that is not scheduled, which would go
+ * out at once, before anything is stored.
+ */
+function bms_api_check_post_values(array $payload, string $targetStatus): void
+{
+    foreach (['scheduled_at', 'publish_at'] as $field) {
+        if ($targetStatus !== 'scheduled' && trim((string)($payload[$field] ?? '')) !== '') {
+            throw new BMS_Api_Exception($field . ' is for a scheduled post. Send it with status scheduled or with no status, or leave it out.', 422, 'invalid_field');
+        }
     }
 }
 
@@ -1004,6 +1105,9 @@ function bms_api_uploaded_file_from_json_payload(array $payload): array
 function bms_api_uploaded_file_from_request(?array $payload = null): array
 {
     foreach (['media_file', 'file', 'media', 'image'] as $key) {
+        if (is_array($_FILES[$key]['error'] ?? null)) {
+            throw new BMS_Api_Exception($key . ' must be one file.', 422, 'invalid_field');
+        }
         if (isset($_FILES[$key]) && is_array($_FILES[$key]) && ($_FILES[$key]['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_NO_FILE) {
             return $_FILES[$key];
         }
@@ -2266,13 +2370,10 @@ function bms_api_handle_media_endpoint(): never
         if ($isJson) {
             $payload = bms_api_read_json_body(max(2097152, (int)ceil(bms_current_media_upload_limit_bytes() * 1.6)));
         } else {
-            $payload = [
-                'alt_text' => (string)($_POST['alt_text'] ?? $_POST['alt'] ?? $_POST['description'] ?? ''),
-                'caption' => (string)($_POST['caption'] ?? ''),
-                'client_request_id' => (string)($_POST['client_request_id'] ?? $_POST['request_id'] ?? ''),
-            ];
+            $payload = array_intersect_key($_POST, ['alt_text' => 1, 'alt' => 1, 'description' => 1, 'caption' => 1, 'client_request_id' => 1, 'request_id' => 1]);
         }
         $requestId = bms_api_request_id_from_payload($payload);
+        $payload = bms_api_checked_fields($payload, 'upload');
         // Only a JSON request carries its image in the body; any other needs a file.
         $file = bms_api_uploaded_file_from_request($isJson ? $payload : null);
         $tmpFile = !empty($file['_bms_api_tmp']) ? (string)($file['tmp_name'] ?? '') : '';
@@ -2322,6 +2423,7 @@ function bms_api_handle_media_import_endpoint(): never
         $token = bms_api_authenticate(['media:upload']);
         $payload = bms_api_read_json_body(32768);
         $requestId = bms_api_request_id_from_payload($payload);
+        $payload = bms_api_checked_fields($payload, 'import');
         $media = bms_api_import_remote_media($payload, $token);
         $response = [
             'ok' => true,
@@ -2405,8 +2507,9 @@ function bms_api_handle_stream_posts_endpoint(): never
         // the scopes the body asks for once it has been.
         $token = bms_api_authenticate(['stream:draft']);
         $tokenId = (int)($token['id'] ?? 0);
-        $payload = bms_api_read_json_body(max(2097152, (int)ceil(bms_current_media_upload_limit_bytes() * 1.6) + 524288));
-        $requestId = bms_api_request_id_from_payload($payload);
+        $sent = bms_api_read_json_body(max(2097152, (int)ceil(bms_current_media_upload_limit_bytes() * 1.6) + 524288));
+        $requestId = bms_api_request_id_from_payload($sent);
+        $payload = bms_api_checked_fields($sent, 'post');
         $targetStatus = bms_api_normalize_requested_status($payload);
         $requiredScopes = [];
         if (in_array($targetStatus, ['published', 'scheduled'], true)) {
@@ -2417,7 +2520,7 @@ function bms_api_handle_stream_posts_endpoint(): never
         }
         bms_api_require_scopes($token, $requiredScopes);
         $idempotencyKey = bms_api_idempotency_key_from_payload($payload);
-        $requestHash = bms_api_request_hash($payload);
+        $requestHash = bms_api_request_hash($sent);
 
         $stored = bms_api_idempotency_begin($tokenId, $idempotencyKey, $requestHash);
         if ($stored !== null) {
@@ -2428,6 +2531,8 @@ function bms_api_handle_stream_posts_endpoint(): never
         }
         // The key's record is this request's own from here, until it holds this request's answer.
         $ownsIdempotencyRecord = $idempotencyKey !== '';
+
+        bms_api_check_post_values($payload, $targetStatus);
 
         $post = bms_api_create_remote_stream_post($payload, $token, $targetStatus, $postMayExist);
         $statusCode = 201;
