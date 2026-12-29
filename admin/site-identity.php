@@ -168,6 +168,9 @@ $poweredByEnabled = $typed !== null ? isset($typed['show_powered_by']) : bms_sho
 // them, and after a refused save the ones picked in it.
 $optionIds = array_map(static fn(array $media): int => (int)($media['id'] ?? 0), $imageOptions);
 $listed = static fn(int $id): int => in_array($id, $optionIds, true) ? $id : 0;
+// What it showed as it opened: a form that comes back goes on from there, so
+// an older tab picks nothing by it. One without the field had picked what it holds.
+$shown = static fn(string $field, int $current): int => $typed === null ? $listed($current) : (int)($typed[$field . '_shown'] ?? $typed[$field] ?? 0);
 $pickedFaviconId = $listed((int)($typed['site_favicon_media_id'] ?? $currentFaviconId));
 $pickedShareImageId = $listed((int)($typed['site_share_image_media_id'] ?? $currentShareImageId));
 $faviconActionValue = (string)($typed['favicon_action'] ?? 'keep');
@@ -185,8 +188,8 @@ bms_admin_header('Site Identity', [
 
 <form method="post" enctype="multipart/form-data" class="appearance-identity-form">
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-  <input type="hidden" name="site_favicon_media_id_shown" value="<?= $listed($currentFaviconId) ?>">
-  <input type="hidden" name="site_share_image_media_id_shown" value="<?= $listed($currentShareImageId) ?>">
+  <input type="hidden" name="site_favicon_media_id_shown" value="<?= $shown('site_favicon_media_id', $currentFaviconId) ?>">
+  <input type="hidden" name="site_share_image_media_id_shown" value="<?= $shown('site_share_image_media_id', $currentShareImageId) ?>">
   <div class="appearance-identity-layout">
     <section class="panel appearance-identity-copy-panel">
       <div class="appearance-section-heading">

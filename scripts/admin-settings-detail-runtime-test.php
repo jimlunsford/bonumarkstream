@@ -504,6 +504,13 @@ $identity(array_merge($old,['site_name'=>'Named in an older tab']));
 bts_check_same([$stored(),$setting('site_name')],[['third','third'],'Named in an older tab'],'A tab opened before they were changed saves the name and leaves the new pictures');
 $identity(array_diff_key(array_merge($old,['site_name'=>'Named before the upgrade']),['site_favicon_media_id_shown'=>1,'site_share_image_media_id_shown'=>1]));
 bts_check_same([$stored(),$setting('site_name')],[['third','third'],'Named before the upgrade'],'So does a form opened before the upgrade');
+// The same tab, once a save of it was refused and corrected.
+foreach(['as it opened'=>[],'opened before the upgrade'=>['site_favicon_media_id_shown'=>1,'site_share_image_media_id_shown'=>1]] as $which=>$without){
+    $back=bts_form_fields($identity(array_diff_key(array_merge($old,['site_name'=>'Corrected in an older tab','share_image_action'=>'select','site_share_image_media_id'=>'0']),$without)),'name="site_name"');
+    $identity(array_merge($back,['share_image_action'=>'keep']));
+    bts_check_same([$back['site_name'],$stored(),$setting('site_name')],['Corrected in an older tab',['third','third'],'Corrected in an older tab'],'Refused, corrected and saved, an older tab '.$which.' leaves the new pictures too');
+    $identity(array_merge($opened(),['site_name'=>'Named before the upgrade']));
+}
 $identity(array_merge($opened(),['site_favicon_media_id'=>'0','share_image_action'=>'remove','site_share_image_media_id'=>$pictures['first']]));
 bts_check_same($stored(),['third','none'],'Choose an image with the action at Keep keeps the picture, and Remove removes it whatever is picked');
 $typed=['site_name'=>'A "new" name & more','site_tagline'=>'A tagline with <a href="https://example.test/">a link</a>','site_footer_text'=>'A new footer','site_share_image_media_id'=>$pictures['second'],'favicon_action'=>'upload'];
