@@ -9,6 +9,9 @@
  *   stored nothing, and can be sent again with its key.
  * - A post whose text many others have gets the next number after them with
  *   a few dozen questions to the database.
+ * - A token stores at most 1 GB of media in 24 hours, smaller sizes counted.
+ *   Past it an upload, an import and a post that brings an image get 429
+ *   media_daily_limit with Retry-After, and nothing is stored.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -163,6 +166,41 @@ bts_section('A post whose text many others have', static function () use ($site,
         $given[] = bms_first_free_slug($base, static fn(string $slug): bool => isset($taken[$slug]));
     }
     bts_check_same($given, ['a-4', 'b-3', 'c-2', 'd-31', 'e'], 'The free address next to a, b, c, d and e');
+});
+
+bts_section('What one token stores in a day', static function () use ($pdo, $prefix, $send, $refused, $answer, $count, $newToken, $png): void {
+    $uploads = $newToken('Uploads probe', ['stream:draft', 'media:upload']);
+    $other = $newToken('Other uploads probe', ['media:upload']);
+    $id = (int)$pdo->query("SELECT MAX(id) FROM `{$prefix}api_tokens` WHERE token_name = 'Uploads probe'")->fetchColumn();
+    $row = $pdo->prepare("INSERT INTO `{$prefix}media` (filename, public_path, mime_type, file_size, image_variants_json, api_token_id, created_at, updated_at) VALUES (?, ?, 'image/png', ?, ?, ?, DATE_SUB(NOW(), INTERVAL ? MINUTE), NOW())");
+    $megabyte = 1024 * 1024;
+    $variants = static fn(int $bytes): string => (string)json_encode(['small' => ['path' => 'media/_generated/a.png', 'width' => 480, 'file_size' => $bytes], 'large' => ['path' => 'media/_generated/b.png', 'width' => 1200, 'file_size' => $bytes]]);
+    foreach ([['old', 900 * $megabyte, null, 25 * 60], ['first', 100 * $megabyte, $variants(100 * $megabyte), 23 * 60], ['second', 700 * $megabyte, 'not JSON', 60]] as $index => [$name, $bytes, $json, $minutes]) {
+        $row->execute([$name . '.png', 'media/2026/01/day-' . $name . '.png', $bytes, $json, $id, $minutes]);
+    }
+    $upload = static fn(int $shade): array => ['filename' => 'day.png', 'content_base64' => base64_encode($png(40, 30, $shade))];
+    $response = $send(ALF_MEDIA, $upload(1), $uploads);
+    bts_check($response['status'] === 201, 'With 1,000 MB stored in the last day, and more before it, an upload is taken (' . $answer($response) . ')');
+    $row->execute(['third.png', 'media/2026/01/day-third.png', 24 * $megabyte, null, $id, 30]);
+    $before = [$count('media'), $count('posts')];
+    foreach ([
+        'an upload' => [ALF_MEDIA, $upload(2)],
+        'an import, before its image is asked for' => [ALF_IMPORT, ['image_url' => 'http://127.0.0.1/photo.png']],
+        'a post with an upload' => [ALF_POSTS, ['content' => 'With a photo', 'media_uploads' => [$upload(3)]]],
+        'a post with an import' => [ALF_POSTS, ['content' => 'With a photo', 'media_imports' => ['http://127.0.0.1/photo.png']]],
+    ] as $what => [$path, $payload]) {
+        $response = $send($path, $payload, $uploads);
+        $wait = (int)bts_header($response, 'Retry-After');
+        $refused('With 1 GB stored in the last day, ' . $what . ' is refused', $response, 429, 'media_daily_limit', '1 GB');
+        bts_check($wait > 3500 && $wait <= 3601, 'and can be sent again once the first of it is a day old, in an hour (' . $wait . ' seconds)');
+    }
+    bts_check([$count('media'), $count('posts')] === $before, 'Nothing is stored for any of them');
+    bts_check($send(ALF_POSTS, ['content' => 'Without a photo'], $uploads)['status'] === 201 && $send(ALF_MEDIA, $upload(4), $other)['status'] === 201, 'A post without an image is taken, and another token\'s upload');
+    $pdo->exec("UPDATE `{$prefix}media` SET file_size = " . (100 * $megabyte - 200) . " WHERE filename = 'first.png'");
+    $two = $send(ALF_POSTS, ['content' => 'With two photos', 'media_uploads' => [$upload(5), $upload(6)]], $uploads);
+    $refused('A post whose second image would go past it is refused whole', $two, 429, 'media_daily_limit');
+    bts_check($count('media') === $before[0] + 1, 'and stores neither');
+    $pdo->exec("DELETE FROM `{$prefix}media` WHERE public_path LIKE 'media/2026/01/day-%'");
 });
 
 bts_finish('API limits and fields test');

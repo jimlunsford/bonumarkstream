@@ -1095,6 +1095,62 @@ function bms_api_create_remote_media(array $payload, array $token, array $file):
     return bms_api_media_response($media);
 }
 
+/** The most one token stores in 24 hours, in bytes: its images as they are kept, with their smaller sizes. */
+const BMS_API_MEDIA_BYTES_A_DAY = 1024 * 1024 * 1024;
+
+/**
+ * The bytes the library items $token stored in the last 24 hours take, their
+ * smaller sizes included; an item deleted for good takes none. 0 before
+ * migration 0043, which has items record their token.
+ */
+function bms_api_media_bytes_stored(array $token): int
+{
+    $tokenId = (int)($token['id'] ?? 0);
+    if ($tokenId < 1 || !bms_media_api_token_ready()) {
+        return 0;
+    }
+    $stmt = bms_db()->prepare('SELECT COALESCE(SUM(' . bms_api_media_bytes_sql() . '), 0) FROM ' . bms_table('media') . ' WHERE api_token_id = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 DAY)');
+    $stmt->execute([$tokenId]);
+    return (int)$stmt->fetchColumn();
+}
+
+/** The bytes a row of the media table takes: its file's, and its smaller sizes' as the upload recorded them. */
+function bms_api_media_bytes_sql(): string
+{
+    $sizes = array_map(static fn(string $label): string => "COALESCE(JSON_EXTRACT(image_variants_json, '$." . $label . ".file_size'), 0)", array_keys(bms_media_upload_derivative_widths()));
+    return 'file_size + CASE WHEN JSON_VALID(image_variants_json) = 1 THEN ' . implode(' + ', $sizes) . ' ELSE 0 END';
+}
+
+/**
+ * Refuse with media_daily_limit when $bytes more would bring what $token
+ * stored in a day over BMS_API_MEDIA_BYTES_A_DAY. The answer says when enough
+ * of it will be a day old. $stored is bms_api_media_bytes_stored(), when the
+ * caller has it. Requests at the same moment don't see each other's files.
+ */
+function bms_api_check_media_allowance(array $token, int $bytes, ?int $stored = null): void
+{
+    $over = ($stored ?? bms_api_media_bytes_stored($token)) + max(1, $bytes) - BMS_API_MEDIA_BYTES_A_DAY;
+    if ($over <= 0) {
+        return;
+    }
+    $wait = 86400;
+    $after = 0;
+    $stmt = bms_db()->prepare('SELECT id, ' . bms_api_media_bytes_sql() . ' AS bytes, TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age FROM ' . bms_table('media') . ' WHERE api_token_id = ? AND id > ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 DAY) ORDER BY id LIMIT 200');
+    do {
+        $stmt->execute([(int)($token['id'] ?? 0), $after]);
+        $rows = $stmt->fetchAll();
+        foreach ($rows as $row) {
+            $after = (int)$row['id'];
+            $over -= (int)$row['bytes'];
+            if ($over <= 0) {
+                $wait = max(1, 86401 - (int)$row['age']);
+                break 2;
+            }
+        }
+    } while ($rows !== []);
+    throw new BMS_Api_Exception('A token can store ' . bms_format_bytes(BMS_API_MEDIA_BYTES_A_DAY) . ' of media in a day, and this would go past it. Send it again later.', 429, 'media_daily_limit', null, $wait);
+}
+
 /**
  * Whether a token may embed a media item: any item with media:read, and
  * otherwise only one it uploaded itself, through the media endpoints or a
@@ -1198,8 +1254,11 @@ function bms_api_download_remote_media(array $payload, float $deadline): array
 
 function bms_api_import_remote_media(array $payload, array $token): array
 {
+    $stored = bms_api_media_bytes_stored($token);
+    bms_api_check_media_allowance($token, 0, $stored);
     $download = bms_api_with_import_place(static fn(float $deadline): array => bms_api_download_remote_media($payload, $deadline));
     try {
+        bms_api_check_media_allowance($token, (int)$download['file']['size'], $stored);
         $media = bms_api_create_remote_media($payload, $token, $download['file']);
         $media['source_url'] = $download['url'];
         return $media;
@@ -1423,17 +1482,27 @@ function bms_api_embedded_media_plan(array $payload, array $token): array
         $items[] = ['embed' => $embed];
     }
 
+    // What this post would store is counted before any of it is, and before
+    // an image is asked for from another server.
+    $stored = $uploadItems !== [] || $importItems !== [] ? bms_api_media_bytes_stored($token) : 0;
+    $count = static function (int $bytes) use ($token, &$stored): void {
+        bms_api_check_media_allowance($token, $bytes, $stored);
+        $stored += $bytes;
+    };
     $planned = false;
     try {
         foreach ($uploadItems as $uploadPayload) {
             $file = bms_api_uploaded_file_from_json_payload($uploadPayload);
+            $count((int)$file['size']);
             $items[] = ['payload' => $uploadPayload, 'file' => $file, 'source' => 'uploaded', 'url' => ''];
             $items[array_key_last($items)]['embed'] = bms_api_planned_embed($uploadPayload, $file, 'uploaded');
         }
         if ($importItems !== []) {
-            bms_api_with_import_place(static function (float $deadline) use ($importItems, &$items): void {
+            $count(0);
+            bms_api_with_import_place(static function (float $deadline) use ($importItems, $count, &$items): void {
                 foreach ($importItems as $importPayload) {
                     $download = bms_api_download_remote_media($importPayload, $deadline);
+                    $count((int)$download['file']['size']);
                     $items[] = ['payload' => $importPayload, 'file' => $download['file'], 'source' => 'imported', 'url' => $download['url']];
                     $items[array_key_last($items)]['embed'] = bms_api_planned_embed($importPayload, $download['file'], 'imported');
                 }
@@ -2197,6 +2266,7 @@ function bms_api_handle_media_endpoint(): never
         $file = bms_api_uploaded_file_from_request($isJson ? $payload : null);
         $tmpFile = !empty($file['_bms_api_tmp']) ? (string)($file['tmp_name'] ?? '') : '';
         try {
+            bms_api_check_media_allowance($token, (int)($file['size'] ?? 0));
             $media = bms_api_create_remote_media($payload, $token, $file);
         } finally {
             // Stored in the media library or refused: the upload's own copy goes now.
