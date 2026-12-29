@@ -210,12 +210,13 @@ function bms_import_remote_image_filename(string $url, string $extension): strin
         }
     }
 
+    // The library keeps 255 characters of a name, and only text.
     $path = (string)(parse_url($url, PHP_URL_PATH) ?: '');
-    $name = basename($path);
-    $name = $name !== '' ? urldecode($name) : 'imported-image.' . $extension;
+    $name = mb_scrub(urldecode(basename($path)), 'UTF-8');
+    $name = $name !== '' ? $name : 'imported-image.' . $extension;
     $currentExtension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
-    if ($currentExtension === '') {
-        $name .= '.' . $extension;
+    if ($currentExtension === '' || bms_text_length($name) > 255) {
+        $name = bms_text_substr((string)pathinfo($name, PATHINFO_FILENAME), 0, 240) . '.' . ($currentExtension !== '' && strlen($currentExtension) < 10 ? $currentExtension : $extension);
     }
     return $name;
 }

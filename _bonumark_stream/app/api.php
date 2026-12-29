@@ -955,8 +955,11 @@ function bms_api_checked_field(mixed $value, string $kind, string $name): mixed
 }
 
 /**
- * Refuse a scheduled_at for a post that is not scheduled, which would go
- * out at once, before anything is stored.
+ * Refuse the values of a post's fields that no post can have, before
+ * anything is stored: a scheduled_at for a post that is not scheduled, which
+ * would go out at once, and a date that is no day, or a day to come. A client
+ * may be a day ahead of the site's clock, and a scheduled post gets the day
+ * it goes out.
  */
 function bms_api_check_post_values(array $payload, string $targetStatus): void
 {
@@ -965,6 +968,45 @@ function bms_api_check_post_values(array $payload, string $targetStatus): void
             throw new BMS_Api_Exception($field . ' is for a scheduled post. Send it with status scheduled or with no status, or leave it out.', 422, 'invalid_field');
         }
     }
+    $date = trim((string)($payload['date'] ?? ''));
+    if ($date === '') {
+        return;
+    }
+    if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $part) !== 1 || (int)$part[1] < 1000 || !checkdate((int)$part[2], (int)$part[3], (int)$part[1])) {
+        throw new BMS_Api_Exception('date must be a day of the calendar, written YYYY-MM-DD.', 422, 'invalid_date');
+    }
+    if ($targetStatus !== 'scheduled' && $date > (new DateTimeImmutable('tomorrow', bms_site_timezone()))->format('Y-m-d')) {
+        throw new BMS_Api_Exception('date can\'t be a day to come. To publish a post later, send scheduled_at.', 422, 'invalid_date');
+    }
+}
+
+/**
+ * The UTC time of the site's time $value in a request's scheduled_at, which
+ * has to be one the calendar and the database have.
+ */
+function bms_api_scheduled_at_utc(string $value): string
+{
+    $written = str_replace('T', ' ', trim($value));
+    if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/D', $written) === 1) {
+        try {
+            $real = (new DateTimeImmutable($written, bms_utc_timezone()))->format(strlen($written) > 16 ? 'Y-m-d H:i:s' : 'Y-m-d H:i') === $written;
+        } catch (Throwable $e) {
+            $real = false;
+        }
+        if (!$real) {
+            throw new BMS_Api_Exception('scheduled_at must be a day and time of the calendar.', 422, 'invalid_scheduled_at');
+        }
+    }
+    try {
+        $utc = (string)bms_scheduled_input_to_utc($value);
+    } catch (RuntimeException $e) {
+        throw bms_api_refused($e, 'invalid_scheduled_at');
+    }
+    // The last days of the year 9999 are past it in UTC.
+    if (strlen($utc) > 19) {
+        throw new BMS_Api_Exception('scheduled_at must be before the year 10000.', 422, 'invalid_scheduled_at');
+    }
+    return $utc;
 }
 
 function bms_api_string_field(array $payload, array $keys, int $limit = 255): string
@@ -1058,7 +1100,7 @@ function bms_api_remove_temp_file(string $path): void
 
 function bms_api_uploaded_file_from_json_payload(array $payload): array
 {
-    $filename = bms_api_string_field($payload, ['filename', 'name', 'original_filename'], 255);
+    $filename = bms_api_string_field($payload, ['filename', 'name', 'original_filename'], 0);
     if ($filename === '') {
         throw new BMS_Api_Exception('Media filename is required for JSON uploads.', 422, 'media_filename_required');
     }
@@ -1158,9 +1200,18 @@ function bms_api_reject_placeholder_media_upload(array $payload, array $file): v
     }
 }
 
+/** Refuse a file name the media library can't keep: one that is not UTF-8, or is longer than 255 characters. */
+function bms_api_check_file_name(string $name): void
+{
+    $problem = preg_match('//u', $name) !== 1 ? 'UTF-8 text' : (bms_text_length($name) > 255 ? '255 characters or fewer' : '');
+    if ($problem !== '') {
+        throw new BMS_Api_Exception('The file name of the image must be ' . $problem . '.', 422, 'invalid_field');
+    }
+}
+
 /**
  * Check an image upload or import as storing it will, without storing it:
- * remote uploads are on, the file is no known placeholder, its alt text is
+ * remote uploads are on, the library can keep the file's name, the file is no known placeholder, its alt text is
  * valid, and the media library takes it as an image. Returns the file as
  * the media library reads it (bms_media_validate_upload()), with the alt
  * text and caption it will be stored with.
@@ -1172,6 +1223,7 @@ function bms_api_check_remote_media(array $payload, array $file): array
     if (!bms_api_remote_media_upload_enabled()) {
         throw new BMS_Api_Exception('Remote media uploads are disabled.', 403, 'remote_media_upload_disabled');
     }
+    bms_api_check_file_name((string)($file['name'] ?? ''));
     bms_api_reject_placeholder_media_upload($payload, $file);
     $altText = bms_api_alt_text($payload, ['alt_text', 'alt', 'description']);
     $caption = bms_api_string_field($payload, ['caption'], 500);
@@ -1345,6 +1397,8 @@ function bms_api_download_remote_media(array $payload, float $deadline): array
         throw new BMS_Api_Exception('Remote media imports are disabled.', 403, 'remote_media_upload_disabled');
     }
     $url = bms_api_remote_media_import_url($payload);
+    $filename = bms_api_string_field($payload, ['filename'], 0);
+    bms_api_check_file_name($filename);
     try {
         $download = bms_import_download_remote_image($url, null, null, $deadline);
     } catch (RuntimeException|InvalidArgumentException $e) {
@@ -1356,7 +1410,7 @@ function bms_api_download_remote_media(array $payload, float $deadline): array
     }
     return [
         'file' => [
-            'name' => (string)($payload['filename'] ?? $download['filename'] ?? 'imported-image'),
+            'name' => $filename !== '' ? $filename : (string)($download['filename'] ?? 'imported-image'),
             'type' => (string)($download['mime'] ?? ''),
             'tmp_name' => $path,
             'error' => UPLOAD_ERR_OK,
@@ -2176,11 +2230,7 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
         bms_api_check_remote_post_body($content, array_column($plan['items'], 'embed'), $plan['display'], $plan['position']);
         $scheduledAtUtc = '';
         if ($targetStatus === 'scheduled') {
-            try {
-                $scheduledAtUtc = (string)bms_scheduled_input_to_utc(bms_api_string_field($payload, ['scheduled_at', 'publish_at'], 32));
-            } catch (RuntimeException $e) {
-                throw bms_api_refused($e, 'invalid_scheduled_at');
-            }
+            $scheduledAtUtc = bms_api_scheduled_at_utc(bms_api_string_field($payload, ['scheduled_at', 'publish_at'], 32));
             if ($scheduledAtUtc === '') {
                 throw new BMS_Api_Exception('scheduled_at is required when status is scheduled.', 422, 'scheduled_at_required');
             }
@@ -2240,6 +2290,17 @@ function bms_api_check_remote_post_body(string $content, array $embeds, string $
 }
 
 /**
+ * A free address for a remote post from $slug. One that is taken gets a
+ * number, and a long one makes room for it: the posts table keeps 190
+ * letters (bms_page_slug_beginning()).
+ */
+function bms_api_free_slug(string $slug): string
+{
+    $free = bms_stream_unique_slug($slug);
+    return strlen($free) > 190 ? bms_stream_unique_slug(bms_page_slug_beginning($slug)) : $free;
+}
+
+/**
  * Save a remote post whose embedded media is stored
  * (bms_api_store_embedded_media()) and whose content and schedule are
  * checked. Returns the API's answer for it. $postMayExist is true while an
@@ -2284,7 +2345,7 @@ function bms_api_save_remote_stream_post(array $payload, array $token, string $t
     $fields['remote_api'] = '1';
 
     if ($slugInput !== '') {
-        $fields['slug'] = bms_stream_unique_slug((string)$fields['slug']);
+        $fields['slug'] = bms_api_free_slug((string)$fields['slug']);
     }
 
     $authorId = bms_api_token_author_id($token);
@@ -2314,7 +2375,7 @@ function bms_api_save_remote_stream_post(array $payload, array $token, string $t
         } catch (BmsSlugTakenException $taken) {
             // Refused before anything was saved.
             $postMayExist = false;
-            $fields['slug'] = bms_stream_unique_slug((string)$page['slug']);
+            $fields['slug'] = bms_api_free_slug((string)$page['slug']);
         }
     }
     if ($postId < 1) {

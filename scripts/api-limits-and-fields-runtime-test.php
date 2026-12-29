@@ -18,6 +18,12 @@
  *   is refused by its name with 422 invalid_field and stores nothing: every
  *   field, sent as every other kind. A field that is null, or an empty text
  *   where none is taken, was not sent. An unknown field is ignored.
+ * - A value the site can't store, or no post can have, is refused by its
+ *   name before anything is stored: a date that is no day or is to come, a
+ *   time the calendar or the database doesn't have, a file name or caption
+ *   that is not UTF-8, a file name over 255 characters, a scheduled_at for a
+ *   post that isn't scheduled. The corrected request can use the same key. A
+ *   slug of 190 letters that is taken gets the next free one.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -318,6 +324,59 @@ bts_section('A field of the wrong kind is refused with its name', static functio
     $taken = $send(ALF_POSTS, ['content' => null, 'body' => 'Fields left empty', 'title' => null, 'media_id' => '', 'media_ids' => (float)$id === 0.0 ? [] : [(float)$id], 'media_items' => null, 'media_import' => '', 'confirm_publish' => '', 'scheduled_at' => '',
         'tags' => ['a', 'b'], 'caption' => ['unknown here'], 'anything' => ['else' => 1]]);
     bts_check($taken['status'] === 201 && ($taken['json']['post']['embedded_media'][0]['media_id'] ?? null) === $id, 'Fields that are null or empty, 17.0 for 17, and fields the API doesn\'t know are taken (' . $answer($taken) . ')');
+});
+
+bts_section('A value the site can\'t store is refused with its name', static function () use ($site, $full, $send, $form, $get, $refused, $answer, $count, $png): void {
+    $image = ['filename' => 'photo.png', 'content_base64' => base64_encode($png(40, 30, 7))];
+    $before = [$count('posts'), $count('media')];
+    $day = static fn(string $when): string => (new DateTimeImmutable($when, new DateTimeZone('UTC')))->format('Y-m-d');
+    $scheduled = ['content' => 'For later', 'status' => 'scheduled'];
+    foreach ([
+        'the date 2026-02-31' => [['date' => '2026-02-31'], 'invalid_date', 'date'],
+        'the date 0000-00-00' => [['date' => '0000-00-00'], 'invalid_date', 'date'],
+        'the date June 10' => [['date' => 'June 10'], 'invalid_date', 'YYYY-MM-DD'],
+        'the date 9999-12-31' => [['date' => '9999-12-31'], 'invalid_date', 'a day to come'],
+        'a date three days ahead' => [['date' => $day('+3 days')], 'invalid_date', 'a day to come'],
+        'a schedule for February 30' => [$scheduled + ['scheduled_at' => '2030-02-30T09:30'], 'invalid_scheduled_at', 'scheduled_at'],
+        'a schedule at 24:00' => [$scheduled + ['publish_at' => '2030-02-20 24:00'], 'invalid_scheduled_at', 'scheduled_at'],
+    ] as $what => [$fields, $error, $word]) {
+        $refused('A post with ' . $what, $send(ALF_POSTS, $fields + ['content' => 'x', 'media_uploads' => [$image]], '', ['Idempotency-Key: values']), 422, $error, $word);
+    }
+    $refused('A file name that is not UTF-8', $form($site, $full, [], ['media_file' => ["caf\xE9.png", $png()]]), 422, 'invalid_field', 'file name', 'UTF-8');
+    $refused('A caption that is not UTF-8', $form($site, $full, ['caption' => "caf\xE9"], ['media_file' => ['a.png', $png()]]), 422, 'invalid_field', 'caption must be UTF-8 text.');
+    foreach (['An import named' => [ALF_IMPORT, ['image_url' => 'https://93.184.216.34/a.png', 'filename' => str_repeat('é', 252) . '.png']], 'An upload named' => [ALF_MEDIA, ['filename' => str_repeat('é', 252) . '.png'] + $image]] as $what => [$path, $payload]) {
+        $refused($what . ' with 256 letters', $send($path, $payload), 422, 'invalid_field', 'file name', '255 characters');
+    }
+    bts_check([$count('posts'), $count('media')] === $before, 'None of them stored anything');
+    $fixed = $send(ALF_POSTS, ['content' => 'x', 'date' => $day('today'), 'media_uploads' => [$image]], '', ['Idempotency-Key: values']);
+    bts_check($fixed['status'] === 201, 'The corrected post is taken with the same key (' . $answer($fixed) . ')');
+    $named = $send(ALF_MEDIA, ['filename' => str_repeat('é', 251) . '.png'] + $image);
+    bts_check($named['status'] === 201 && ($named['json']['media']['original_filename'] ?? '') === str_repeat('é', 251) . '.png', 'A name of 255 letters is kept whole (' . $answer($named) . ')');
+    $tomorrow = $send(ALF_POSTS, ['content' => 'x', 'date' => $day('+1 day')]);
+    $old = $send(ALF_POSTS, ['content' => 'x', 'date' => '1931-05-04']);
+    bts_check($tomorrow['status'] === 201 && $old['status'] === 201, 'Tomorrow, which is today further east, and a day long ago are taken (' . $answer($tomorrow) . ', ' . $answer($old) . ')');
+    $later = $send(ALF_POSTS, $scheduled + ['scheduled_at' => '2030-02-28T09:30:15', 'date' => '2030-02-28']);
+    bts_check(($later['json']['post']['scheduled_at'] ?? '') === '2030-02-28 09:30:15', 'A schedule with its own day as date is taken (' . $answer($later) . ')');
+
+    // A slug as long as the posts table keeps.
+    $slugs = [];
+    foreach ([190, 190, 190, 189, 189, 200] as $length) {
+        $slugs[] = (string)($send(ALF_POSTS, ['content' => 'x', 'slug' => str_repeat('b', $length)])['json']['post']['slug'] ?? '');
+    }
+    bts_check_same($slugs, [str_repeat('b', 190), str_repeat('b', 180), str_repeat('b', 180) . '-2', str_repeat('b', 189), str_repeat('b', 180) . '-3', str_repeat('b', 180) . '-4'], 'Slugs of 189 letters and more, taken again and again,');
+});
+
+bts_section('The schedule at the end of the calendar', static function () use ($refused): void {
+    // Where the site is behind UTC, the last hours of 9999 are in the year 10000 there.
+    $west = bts_site_start(['timezone' => 'America/New_York', 'config' => ['remote_posting_enabled' => '1', 'remote_posting_direct_publish_enabled' => '1']]);
+    try {
+        $token = (string)bts_run($west, 'require_once __DIR__ . "/_bonumark_stream/app/api.php"; bts_out(bms_api_create_token("West", ["stream:draft", "stream:publish"], null, 1)["plain_token"]);');
+        $cookies = [];
+        $response = bts_request($west, ALF_POSTS, $cookies, null, ['method' => 'POST', 'body' => '{"content":"x","scheduled_at":"9999-12-31T23:59"}', 'headers' => ['Content-Type: application/json', 'Authorization: Bearer ' . $token]]);
+        $refused('A schedule for the last minute of 9999 in New York', $response + ['json' => json_decode($response['body'], true)], 422, 'invalid_scheduled_at', 'year 10000');
+    } finally {
+        bts_site_stop($west);
+    }
 });
 
 bts_finish('API limits and fields test');
