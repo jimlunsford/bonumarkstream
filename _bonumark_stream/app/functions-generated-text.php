@@ -622,7 +622,8 @@ function bms_stream_values_made_again(array $stored, array $fields, string $body
  * The addresses the site makes from the Stream Post $page as it is stored,
  * each without the number it gets when others have it, with what it is made
  * from: 'text' for the post's text, its media or its place, 'place' for its
- * place shown another way, 'title' for its title.
+ * place shown another way, 'name' for the stored name of its first file, as
+ * versions through v0.8.11 made one, 'title' for its title.
  *
  * @return list<array{base:string,from:string}>
  */
@@ -637,10 +638,9 @@ function bms_stream_slugs_from_post(array $page): array
             $slugs[] = ['base' => $base, 'from' => $number === 0 ? 'text' : 'place'];
         }
     }
-    // Versions through v0.8.11 made one from the stored name of the post's file.
     $name = bms_stream_stored_name_words($sources['media']);
     if ($name !== '') {
-        $slugs[] = ['base' => bms_slugify($name), 'from' => 'text'];
+        $slugs[] = ['base' => bms_slugify($name), 'from' => 'name'];
     }
     $title = trim((string)($page['title'] ?? ''));
     if (!bms_stream_title_needs_generation($title)) {
@@ -754,7 +754,9 @@ function bms_stream_slug_is_made_of(string $slug, string $base, ?int $titledPost
  * what is being saved, or '' when it stays: when it is not one the site
  * made, when what it was made from has not changed, and when the post was
  * ever public (bms_post_was_public()). An address made from the text
- * follows the text, and one made from the title follows the title.
+ * follows the text, and one made from the title follows the title. One that
+ * is the stored name of the first file gives way with that file, too: it
+ * would name one the post no longer has, or no longer has first.
  */
 function bms_stream_slug_made_again(array $stored, array $fields, string $body): string
 {
@@ -772,7 +774,7 @@ function bms_stream_slug_made_again(array $stored, array $fields, string $body):
     $title = trim((string)($fields['title'] ?? ''));
     $same = $from === 'title'
         ? $base($now, $title) === $base($before, trim((string)($stored['title'] ?? '')))
-        : $from === 'text' && $base($now, '') === $base($before, '');
+        : ($from === 'text' || ($from === 'name' && $now['media'] === $before['media'])) && $base($now, '') === $base($before, '');
     if ($same || bms_post_was_public($stored)) {
         return '';
     }

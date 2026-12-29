@@ -913,6 +913,21 @@ bts_section('A photo without words is called by its day, not by its file\'s name
     $post = pv_post($site, $draft);
     bts_check_same([$post['title'], $post['seo_title'], $post['slug']], ['The pier at noon', 'The pier at noon', 'the-pier-at-noon'], 'With words added, the draft\'s title, search title and address');
 
+    // Such a draft whose photos change places first: its address names the
+    // photo that was first, so it gives way with it. A public one stays.
+    foreach (['draft' => 'the-pier-at-dusk', 'publish' => ''] as $action => $follows) {
+        $id = pv_compose($site, $owner, ['stream_body' => ''], $action, 2);
+        pv_named_by_file($site, $id);
+        $address = pv_post($site, $id)['slug'];
+        $form = pv_form($site, $owner, 'edit', $id);
+        pv_save($site, $owner, 'edit', $id, ['featured_media' => $form['media_gallery[]'], 'media_gallery[]' => $form['featured_media']]);
+        $post = pv_post($site, $id);
+        bts_check_same([basename((string)$post['front']['featured_media']) === basename($form['media_gallery[]']), $post['title'], $action === 'draft' ? (bool)preg_match('/^stream-post(-\d+)?$/D', $post['slug']) : $post['slug'] === $address], [true, $day($id), true], 'With its photos in another order, the ' . ($action === 'draft' ? 'draft' : 'public post') . '\'s first photo, its title and whether its address is right');
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'The pier at dusk.']);
+        $post = pv_post($site, $id);
+        bts_check_same([$post['title'], $post['slug']], ['The pier at dusk', $follows ?: $address], 'And with words added after that, its title and address');
+    }
+
     // A post that got words from an old version, which left the titles.
     $old = pv_compose($site, $owner, ['stream_body' => 'Fog on the pier.'], 'publish', 1);
     pv_named_by_file($site, $old, false);
