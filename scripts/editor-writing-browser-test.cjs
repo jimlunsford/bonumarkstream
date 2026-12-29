@@ -254,6 +254,31 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     }
   });
 
+  // Work 90C: bold or italics that hold only line breaks and spaces are not
+  // stored, and marks stand inside the line breaks at their ends.
+  await step('Bold and italics around a line break', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    for (const [start, keys, expected] of [
+      ['One', ['^b', 'Shift+Enter'], 'One'],
+      ['One', ['^b', 'Shift+Enter', 'two'], 'One  \n**two**'],
+      ['One', ['^i', 'Shift+Enter', 'two', '^i', ' three'], 'One  \n*two* three'],
+      ['One', ['^b', 'Shift+Enter', '^b', 'two'], 'One  \ntwo'],
+      ['One', [' ', '^b', 'two', 'Shift+Enter', '^b', 'three'], 'One **two**  \nthree'],
+      ['One', [' ', '^b', 'two', 'Shift+Enter', 'three', '^b', ' four'], 'One **two  \nthree** four'],
+      ['One', ['^b', '^i', 'Shift+Enter', 'two'], 'One  \n***two***'],
+      ['- One', ['^b', 'Shift+Enter', 'two'], '- One **two**'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) {
+        if (/^\^/.test(one)) { await key('Control+' + one[1]); } else if (one === 'Shift+Enter') { await key(one); } else { await page.keyboard.type(one); }
+      }
+      same(await read(), expected, keys.join(' ') + ' after ' + start);
+    }
+    // In the middle of a text.
+    await fill('One two'); await select('p', 3); await key('Control+b'); await key('Shift+Enter'); await page.keyboard.type('new');
+    same((await read()).replace(/ +\n/, '\n'), 'One\n**new** two', 'A line break and a word in bold typed in the middle of a text');
+  });
+
   // Work 89: Ctrl+B and Ctrl+I both on while typing. Chrome writes one of the
   // two as a style there, which the page does not let it use. Each letter is
   // read by the weight and the slant the pane shows it in, and is stored so.

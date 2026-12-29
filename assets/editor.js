@@ -1420,7 +1420,6 @@
       const open = [-1, -1, -1, -1];
       const later = { run: 0, asterisk: value.lastIndexOf('*'), known: {} };
       let run = 0;
-      let after = 0;
       value = value.replace(MD_BARE_ADDRESSES, function (whole, offset, text) {
         const end = offset + whole.length;
         while (later.run < runs.length && runs[later.run].at < end) { later.run += 1; }
@@ -1683,12 +1682,17 @@
     return mdRenderedInline[written] === node.outerHTML ? written : null;
   }
 
+  // content between two marks, which stand inside the spaces and the line
+  // breaks at its ends, typed ones (MD_HARD_BREAK) included: marks around
+  // those would show. Text with nothing else gets none.
   function mdWrapMarker(content, marker) {
-    const lead = content.match(/^\s*/)[0];
-    const rest = content.slice(lead.length);
-    const core = rest.slice(0, mdWhiteSpaceEnd(rest));
-    if (core === '') { return content; }
-    return lead + marker + core + marker + content.slice(lead.length + core.length);
+    const blank = /[\s\u0000]/;
+    let start = 0;
+    let end = content.length;
+    while (start < end && blank.test(content.charAt(start))) { start += 1; }
+    while (end > start && blank.test(content.charAt(end - 1))) { end -= 1; }
+    if (start === end) { return content; }
+    return content.slice(0, start) + marker + content.slice(start, end) + marker + content.slice(end);
   }
 
   function mdLinkParts(written) {
@@ -1835,10 +1839,6 @@
     return mark.repeat(character === MD_BOLD_OPEN || character === MD_BOLD_CLOSE ? 2 : 1);
   }
 
-  // Whether bold or italic text in nodes was made or changed in the pane. A
-  // link's text is written by itself.
-  function mdMarksChanged(nodes) {
-    return nodes.some(function (node) {
   // A copy of nodes with links put in another way of writing the same
   // address: instead(link) gives the element for one, or null to leave it.
   // nodes themselves where it leaves them all.
@@ -1889,6 +1889,10 @@
     return address === null || address.charAt(0) === '[' || !link.closest('strong, b, em, i') ? null : mdLinkWritten(link, '[' + address + '](' + address + ')');
   }
 
+  // Whether bold or italic text in nodes was made or changed in the pane. A
+  // link's text is written by itself.
+  function mdMarksChanged(nodes) {
+    return nodes.some(function (node) {
       if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'A') { return false; }
       if (/^(STRONG|B|EM|I)$/.test(node.tagName)) { return mdUnchangedSource(node) === null; }
       return mdMarksChanged(Array.from(node.childNodes));

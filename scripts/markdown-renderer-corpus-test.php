@@ -1503,7 +1503,7 @@ function renderer_editor_spaces(string $editor, array $inputs, array $images): a
                 (v) => { const lines = v.split('\n'); return lines.map((line, index) => md.mdHardBreakSpaces(lines, index)).join('|'); }],
             mdOneLine: [(v) => v.replace(/ *\n/g, ' '), (v) => md.mdOneLine(v)],
             mdWithoutDescriptor: [(v) => v.replace(/[ \t\n\x0B\f\r]+\d+[wx]$/i, ''), (v) => md.mdWithoutDescriptor(v)],
-            mdWrapMarker: [(v) => { const lead = v.match(/^\s*/)[0]; const core = v.slice(lead.length).replace(/\s+$/, ''); return core === '' ? v : lead + '**' + core + '**' + v.slice(lead.length + core.length); }, (v) => md.mdWrapMarker(v, '**')],
+            mdWrapMarker: [(v) => { const lead = v.match(/^[\s\u0000]*/)[0]; const core = v.slice(lead.length).replace(/[\s\u0000]+$/, ''); return core === '' ? v : lead + '**' + core + '**' + v.slice(lead.length + core.length); }, (v) => md.mdWrapMarker(v, '**')],
             MD_TABLE_DIVIDER: [(v) => oldDivider.test(v), (v) => md.MD_TABLE_DIVIDER.test(v)],
         };
         const same = {};
