@@ -292,7 +292,14 @@ function editor_recovery_posts(array $v087): array
     // Restored since, and that taken back with Restore Over Current: offered again.
     $posts['restore-taken-back'] = $post('Restore taken back', $parts, [$revision($steps), $since($parts), $since($steps)], $steps);
     $posts['picture-taken-back'] = $post('Picture taken back', "\nThe dock at six.\n\nCoffee after.\n", [$revision("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n"), $since("\nThe dock at six.\n\nCoffee after.\n"), $since("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n")], "\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n");
+    // And with an edit after that, beside it.
+    $posts['taken-back-then-edited'] = $post('Taken back, then edited', editor_recovery_replace($parts, 'How to move:', 'How we move:'), [$revision($steps), $since($parts), $since($steps), $since($parts)], editor_recovery_replace($steps, 'How to move:', 'How we move:'));
+    // A block each save damaged further, restored and taken back.
+    $grown = $v087['emphasis-stray'];
+    $posts['grown-taken-back'] = $post('Grown, then taken back', $grown['visual-twice'], [$revision($grown['original']), $revision($grown['visual']), $since($grown['visual-twice']), $since($grown['original'])], $grown['original']);
     // Not listed.
+    // Restored since, and numbered again from 1 by the owner, with a line added.
+    $posts['restored-then-renumbered'] = $post('Restored, then numbered again', $v087['ordered-start']['visual'] . "\nA new line.\n", [$revision($v087['ordered-start']['original']), $since($v087['ordered-start']['visual']), $since($v087['ordered-start']['original'])], null);
     // Restored since, and then edited, or taken out with another edit.
     $posts['restored-then-edited'] = $post('Restored, then edited', editor_recovery_replace($steps, 'Copy', 'Copy it all'), [$revision($steps), $since($parts), $since($steps)], null);
     $posts['restored-then-out'] = $post('Restored, then taken out', "\nThe dock at six.\n\nCoffee after, and cake.\n", [$revision("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n"), $since("\nThe dock at six.\n\nCoffee after.\n"), $since("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n")], null);
@@ -693,6 +700,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
 
     // Not listed.
     foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'In Trash' => 'A post in Trash',
+        'Restored, then numbered again' => 'A list the owner numbered from 1 after it was restored',
         'Restored, then edited' => 'A list the owner edited after it was restored', 'Restored, then taken out' => 'A picture the owner took out after it was restored',
         'List added' => 'A list the owner added another one to, with no sign of v0.8.7,', 'Numbered again since' => 'A list the owner numbered from 1 after the upgrade', 'Title taken out since' => 'A link whose title the owner took out after the upgrade',
         'Made flat since' => 'A list the owner made flat after the upgrade', 'Page numbered since' => 'A Page\'s list the owner numbered from 1 after the upgrade'] as $title => $label) {

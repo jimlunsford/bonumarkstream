@@ -39,8 +39,9 @@
  * save was made. Only a save made before the site left v0.8.7
  * (bms_editor_recovery_left_v087_at()) can be that editor's. In a later one
  * a list numbered again or a title taken out is the owner's own edit, so a
- * block is followed back through it only as it is. An imported revision
- * keeps the time it had where it was made.
+ * block is followed back through it only as it is. Later saves that left the
+ * post as it was before them cancel out: a restore that was taken back can be
+ * made again. An imported revision keeps the time it had where it was made.
  *
  * A post is read through its newest BMS_EDITOR_RECOVERY_MAX_REVISIONS
  * revisions and at most BMS_EDITOR_RECOVERY_POST_BYTES of their text. A post
@@ -141,6 +142,37 @@ function bms_editor_recovery_has_save_before(array $row, string $left): bool
     $found = $statement->fetchColumn() !== false;
     $statement->closeCursor();
     return $found;
+}
+
+/**
+ * The hash of the text of each of $revisions, a post's newest first, that a
+ * save made after $left kept, by its place in the list: as
+ * bms_editor_recovery_analyze() compares texts, without the blank lines
+ * around them. Reads at most BMS_EDITOR_RECOVERY_POST_BYTES of text, and
+ * nothing where fewer than two are that new, since two saves can't cancel out.
+ *
+ * @param list<array{id:int, created_at:string, status:string}> $revisions
+ * @return array<int, string>
+ */
+function bms_editor_recovery_hashes_since(array $revisions, string $left): array
+{
+    $new = $left === '' ? [] : array_filter($revisions, static fn(array $revision): bool => $revision['created_at'] > $left);
+    if (count($new) < 2) {
+        return [];
+    }
+    $hashes = [];
+    $bytes = 0;
+    foreach ($new as $at => $revision) {
+        $body = bms_link_recovery_revision_body($revision['id']);
+        $bytes += strlen((string)$body);
+        if ($bytes > BMS_EDITOR_RECOVERY_POST_BYTES) {
+            break;
+        }
+        if ($body !== null) {
+            $hashes[$at] = hash('sha256', trim(implode("\n", bms_editor_recovery_lines($body)['lines'])));
+        }
+    }
+    return $hashes;
 }
 
 /** True when a line is blank to the renderer. */
@@ -899,18 +931,27 @@ function bms_editor_recovery_analyze(array $row): array
     // learned about it. They start at the first revision that differs.
     $items = null;
     $findings = [];
-    // The texts between the saves made since the site left v0.8.7, newest first.
-    $since = [];
+    // The texts between the saves made since the site left v0.8.7.
+    $since = '';
     $newer = $currentLines;
     $newerText = trim(implode("\n", $currentLines));
     // One more than is read, to know whether older revisions are left.
     $revisions = bms_link_recovery_revision_list($row, BMS_EDITOR_RECOVERY_MAX_REVISIONS + 1);
     $unread = count($revisions) > BMS_EDITOR_RECOVERY_MAX_REVISIONS;
     $revisions = array_slice($revisions, 0, BMS_EDITOR_RECOVERY_MAX_REVISIONS);
-    foreach ($revisions as $revision) {
+    $hashes = bms_editor_recovery_hashes_since($revisions, $left);
+    for ($at = 0; $at < count($revisions); $at++) {
         if ($items === []) {
             break;
         }
+        // Where the post was once the same, letter by letter, the saves since
+        // then cancel out, as a restore and Restore Over Current after it do.
+        $same = $hashes === [] ? [] : array_keys($hashes, hash('sha256', $newerText), true);
+        if ($same !== [] && end($same) >= $at) {
+            $at = end($same);
+            continue;
+        }
+        $revision = $revisions[$at];
         if ($result['bytes'] >= BMS_EDITOR_RECOVERY_POST_BYTES) {
             $result['revisions_capped'] = true;
             break;
@@ -940,7 +981,7 @@ function bms_editor_recovery_analyze(array $row): array
         unset($outputs);
         if (!$rewrites) {
             $step['regions'] = bms_editor_recovery_restored_regions($step, $newer, $olderLines);
-            $since[] = "\n" . trim(implode("\n", $olderLines), "\n") . "\n";
+            $since .= "\n" . implode("\n", $olderLines) . "\n\0";
         }
         if ($items === null) {
             $items = [];
@@ -965,16 +1006,6 @@ function bms_editor_recovery_analyze(array $row): array
 
     // Keep what still differs from its original, and check any address put back since.
     $currentText = implode("\n", $currentLines);
-    // Whether a block was put back since. Where $now is the text it was put
-    // back into, the restore was taken back, as with Restore Over Current.
-    $putBack = static function (string $original, string $now) use ($since): bool {
-        foreach ($since as $index => $text) {
-            if (str_contains($text, "\n" . $original . "\n")) {
-                return !in_array($now, array_slice($since, $index + 1), true);
-            }
-        }
-        return false;
-    };
     $filled = static fn(string $text): array => array_values(array_filter(explode("\n", $text), static fn(string $line): bool => !bms_editor_recovery_blank($line)));
     $blocks = [];
     foreach ($findings as $finding) {
@@ -983,22 +1014,19 @@ function bms_editor_recovery_analyze(array $row): array
             if ($now === $finding['original']) {
                 continue;
             }
-            $edited = $finding['reason'] === 'edited';
-            $asLeft = $edited && $now === ($finding['left'] ?? null);
-            if ($edited && !$asLeft && $putBack($finding['original'], '')) {
+            if ($finding['reason'] === 'edited' && str_contains($since, "\n" . $finding['original'] . "\n")) {
                 // It was put back since, and edited after that.
                 continue;
             }
-            if ($edited && !empty($finding['lined_up']) && ($asLeft || $filled($now) === $filled($finding['original']))) {
-                // As v0.8.7 left it: put back since, and that taken back. Or
-                // the parts of a list of two kinds, put back one by one, as
+            if ($finding['reason'] === 'edited' && !empty($finding['lined_up']) && $filled($now) === $filled($finding['original'])) {
+                // The parts of a list of two kinds, put back one by one, as
                 // Restore did through v0.8.11: only the blank lines are left.
                 $finding['state'] = 'found';
                 $finding['reason'] = '';
             }
         } else {
             $now = '';
-            if (str_contains($currentText, $finding['original']) || $putBack($finding['original'], "\n" . trim($currentText, "\n") . "\n")) {
+            if (str_contains($currentText, $finding['original']) || str_contains($since, "\n" . $finding['original'] . "\n")) {
                 continue;
             }
         }
@@ -1183,11 +1211,7 @@ function bms_editor_recovery_advance(array $items, array $step, array $revision,
             // is the block before the oldest rewrite: a block the owner
             // edited, or restored, after a rewrite is compared with that.
             $reason = $item['tainted'] ? 'edited' : ($item['moved'] ? 'moved' : (($item['ambiguous'] || !$forced) ? 'ambiguous' : ''));
-            $item['findings'] = [$finding($reason === '' ? 'found' : 'unsure', $reason) + [
-                'lined_up' => $forced && !$item['moved'] && !$item['ambiguous'],
-                // The text this save left, for a block taken back to it since.
-                'left' => implode("\n", array_slice($newerLines, $item['n'][0], $item['n'][1] - $item['n'][0] + 1)),
-            ]];
+            $item['findings'] = [$finding($reason === '' ? 'found' : 'unsure', $reason) + ['lined_up' => $forced && !$item['moved'] && !$item['ambiguous']]];
             if (!$strict || $item['moved']) {
                 array_push($findings, ...$item['findings']);
                 continue;
