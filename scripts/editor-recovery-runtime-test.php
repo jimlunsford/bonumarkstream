@@ -254,6 +254,9 @@ function editor_recovery_posts(array $v087): array
     $posts['about-page'] = $post('About page', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'])], $v087['nested-list']['original'], 'published', 'page');
     // The owner added a paragraph after the upgrade: the list v0.8.7 made flat is still found.
     $posts['added-since'] = $post('Added to since', $v087['nested-list']['visual'] . "\nA new paragraph.\n", [$revision($v087['nested-list']['original']), $since($v087['nested-list']['visual'])], $v087['nested-list']['original'] . "\nA new paragraph.\n");
+    // A picture at the start of the post that v0.8.7 removed, and the
+    // paragraph after it that it rewrote: one goes in where the other begins.
+    $posts['picture-first'] = $post('Picture first', "\nThe dock at six, still empty.\n\nCoffee after.\n", [$revision("\n![Dock](../images/dock.jpg)\n\nThe dock at six,\nstill empty.\n\nCoffee after.\n")], "\n![Dock](../images/dock.jpg)\n\nThe dock at six,\nstill empty.\n\nCoffee after.\n");
     // Saved twice, with a numbered list added in between: the three blocks
     // that come back were rewritten in two saves.
     $list = "- Hull\n  - scrape\n  - paint\n- Sails";

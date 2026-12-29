@@ -1428,7 +1428,10 @@ function bms_editor_recovery_apply(string $body, array $blocks): string
         $nextBlank = !isset($split['lines'][$after + 1]) || bms_editor_recovery_blank($split['lines'][$after + 1]);
         $edits[] = [$split['ends'][$after], $split['ends'][$after], "\n\n" . $original . ($nextBlank ? '' : "\n")];
     }
-    usort($edits, static fn(array $a, array $b): int => $b[0] <=> $a[0]);
+    // From the end of the text back. Where a removed block goes in right
+    // before a block that is replaced, both start at the same byte: the
+    // block is replaced first, and the other put in before it.
+    usort($edits, static fn(array $a, array $b): int => [$b[0], $b[1]] <=> [$a[0], $a[1]]);
     $end = PHP_INT_MAX;
     foreach ($edits as [$start, $stop, $text]) {
         if ($stop > $end) {
