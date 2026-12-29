@@ -28,7 +28,8 @@
  *   not listed, while a block it rewrote before is still found through one;
  * - a block the owner also edited, after v0.8.7 rewrote it or in the save
  *   that rewrote it, is unsure, with Compare Revision and no Restore, also
- *   when it is the only one in its post; so is a
+ *   when it is the only one in its post, and, when another save rewrote it
+ *   again, with the text before the first save as its original; so is a
  *   block that cannot be lined up with one earlier block: one that two
  *   different earlier blocks could be, and one the owner moved; and so is a
  *   block whose Restore could undo the owner's own change: a # link the
@@ -231,6 +232,9 @@ function editor_recovery_posts(array $v087): array
     $posts['only-list-edited'] = $post('Only list, edited', editor_recovery_replace($v087['nested-list']['visual'], '- One B', '- One B, twice'), [$revision($v087['nested-list']['original'])], null);
     $posts['only-link-edited'] = $post('Only link, edited', editor_recovery_replace($v087['link-title']['visual'], ' for more.', ' for more of it.'), [$revision($v087['link-title']['original'])], null);
     $posts['only-address-edited'] = $post('Only address, edited', editor_recovery_replace($v087['emphasis-stray']['visual'], ' text.', ' text and more.'), [$revision($v087['emphasis-stray']['original'])], null);
+    // The same, saved again: v0.8.7 rewrote the address once more, so the
+    // text between the two saves is damaged as well.
+    $posts['edited-then-saved'] = $post('Edited, then saved again', editor_recovery_replace($v087['emphasis-stray']['visual-twice'], ' text.', ' text and more.'), [$revision($v087['emphasis-stray']['original']), $revision($posts['only-address-edited']['body'])], null);
     // Blocks that cannot be lined up with one earlier block. The owner later
     // deleted the text and one of two lists v0.8.7 made the same: the list
     // left lines up with either.
@@ -630,6 +634,10 @@ bts_section('Editor recovery screen', static function () use ($source): void {
             && str_contains($v087[$name]['original'], $blocks[0]['original']) && str_starts_with($blocks[0]['reason'], 'This block was also edited in the save that rewrote it,'),
             ucfirst($what) . ' the owner edited in the save that rewrote it is unsure, also as the only one in its post (' . editor_recovery_show($blocks) . ')');
     }
+    $blocks = $all['items']['Edited, then saved again']['blocks'] ?? [];
+    bts_check(array_column($blocks, 'state') === ['unsure'] && !$blocks[0]['restore'] && $blocks[0]['original'] === trim($v087['emphasis-stray']['original'])
+        && $blocks[0]['revision'] < (int)(editor_recovery_state($site, (int)$ids['edited-then-saved'])['revisions'][1]['id'] ?? 0),
+        'A block edited in the first of two saves is unsure, with the text before the first as its original, and not found with the one between them (' . editor_recovery_show($blocks) . ')');
     $edited = (string)($all['items']['Edited after']['blocks'][0]['reason'] ?? '');
     bts_check(str_starts_with($edited, 'This block was also edited after the editor of v0.5.0 to v0.8.7 rewrote it,'), 'The reason an edited block is not restored names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($edited));
     // Blocks that cannot be lined up with one earlier block.
@@ -788,7 +796,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         $left[$title] = array_column($item['blocks'], 'state');
     }
     ksort($left);
-    bts_check($left === ['Address typed later' => ['unsure'], 'Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Figure deleted' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure'], 'Only address, edited' => ['unsure'], 'Only link, edited' => ['unsure'], 'Only list, edited' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
+    bts_check($left === ['Address typed later' => ['unsure'], 'Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Edited, then saved again' => ['unsure'], 'Figure deleted' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure'], 'Only address, edited' => ['unsure'], 'Only link, edited' => ['unsure'], 'Only list, edited' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
     $edited = editor_recovery_state($site, $editedId)['row']['content_body'];
     bts_check(str_contains($edited, '- One C, written later') && str_contains($edited, '"Read the docs"'), 'Restoring the found block of a post with an unsure one leaves the unsure block as it is');
     $public = bts_request($site, '/stream/visual-link-title/', $owner);

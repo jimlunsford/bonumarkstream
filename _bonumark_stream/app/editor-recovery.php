@@ -419,6 +419,7 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
                 'certain' => ($previous === null || $previous['strict']) && ($match === null || $match['strict']),
                 'moved' => null,
                 'signs' => false,
+                'texts' => [],
             ];
         }
         $previous = $match;
@@ -460,10 +461,11 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
                 $texts[$k] = isset($texts[$k]) ? $texts[$k] . "\n\n" . $text : $text;
             }
         }
+        $region['texts'] = array_values(array_unique($texts));
         $region['signs'] = bms_editor_recovery_signs(
             array_slice($newer, $region['from'], $region['to'] - $region['from'] + 1),
             array_slice($older, $groups[$groupFrom]['first'], $groups[$groupTo]['last'] - $groups[$groupFrom]['first'] + 1),
-            array_values(array_unique($texts))
+            $region['texts']
         );
         $signs = $signs || $region['signs'];
     }
@@ -957,7 +959,7 @@ function bms_editor_recovery_advance(array $items, array $step, array $revision,
             $g = $region['moved']['group'];
             $pieces[] = ['kind' => 'moved_' . $region['moved']['kind'], 'from' => $region['from'], 'to' => $region['to'], 'groups' => [$g, $g]];
         } else {
-            $pieces[] = ['kind' => $region['groups'] === null ? 'new' : 'edited', 'from' => $region['from'], 'to' => $region['to'], 'groups' => $region['groups']];
+            $pieces[] = ['kind' => $region['groups'] === null ? 'new' : 'edited', 'from' => $region['from'], 'to' => $region['to'], 'groups' => $region['groups'], 'texts' => $region['signs'] ? $region['texts'] : []];
         }
     }
 
@@ -1042,8 +1044,8 @@ function bms_editor_recovery_advance(array $items, array $step, array $revision,
         }
         $span = [$step['groups'][$groupFrom]['first'], $step['groups'][$groupTo]['last']];
         $original = implode("\n", array_slice($olderLines, $span[0], $span[1] - $span[0] + 1));
-        $finding = static fn(string $state, string $reason): array => [
-            'state' => $state, 'reason' => $reason, 'from' => $item['c'][0], 'to' => $item['c'][1], 'insert' => null,
+        $finding = static fn(string $state, string $reason, ?array $at = null): array => [
+            'state' => $state, 'reason' => $reason, 'from' => ($at ?? $item['c'])[0], 'to' => ($at ?? $item['c'])[1], 'insert' => null,
             'original' => $original, 'revision' => $source, 'variants' => array_values(array_unique($variants)), 'addresses' => $item['addresses'],
         ];
         $rewritten = isset($kinds['damage']) || isset($kinds['dropped']) || isset($kinds['moved_damage']);
@@ -1057,8 +1059,22 @@ function bms_editor_recovery_advance(array $items, array $step, array $revision,
                 $changed = $changed || $step['groups'][$g]['changes'];
             }
             if ($item['findings'] !== []) {
-                // Rewritten in a later save; this edit came before that.
-                array_push($findings, ...$item['findings']);
+                // Rewritten in a later save; this edit came before that. If
+                // this save was v0.8.7's too and rewrote the block as well,
+                // the text it left is no original: this one is.
+                $damaged = [];
+                foreach ($component['items'] as $index) {
+                    if ($items[$index]['findings'] !== [] && !bms_editor_recovery_rewritten_here($items[$index]['n'], array_map(static fn(int $p): array => $pieces[$p], $component['pieces'] ?? []), $step['groups'], $newerLines, $olderLines)) {
+                        array_push($findings, ...$items[$index]['findings']);
+                    } else {
+                        $damaged[] = $items[$index];
+                    }
+                }
+                if ($step['saved'] && $changed && $damaged !== []) {
+                    $findings[] = $finding('unsure', 'edited_in_save', bms_editor_recovery_join($damaged, $currentLines)['c']);
+                } else {
+                    array_push($findings, ...array_merge(...array_column($damaged, 'findings')));
+                }
                 continue;
             }
             if ($step['saved'] && $changed) {
@@ -1122,6 +1138,36 @@ function bms_editor_recovery_advance(array $items, array $step, array $revision,
         ];
     }
     return $next;
+}
+
+/**
+ * Whether the lines $lines (the first and last in $newerLines) of a text a
+ * save left hold what v0.8.7 made of the text before it, given the $pieces
+ * of that step around them: they are in a block it rewrote, or among lines
+ * the owner also edited and as it writes them (bms_editor_recovery_signs()).
+ */
+function bms_editor_recovery_rewritten_here(array $lines, array $pieces, array $groups, array $newerLines, array $olderLines): bool
+{
+    foreach ($pieces as $piece) {
+        if ($piece['to'] < $lines[0] || $piece['from'] > $lines[1]) {
+            continue;
+        }
+        if ($piece['kind'] === 'damage' || $piece['kind'] === 'moved_damage') {
+            return true;
+        }
+        if (($piece['texts'] ?? []) !== []) {
+            $first = $groups[$piece['groups'][0]]['first'];
+            $from = max($lines[0], $piece['from']);
+            if (bms_editor_recovery_signs(
+                array_slice($newerLines, $from, min($lines[1], $piece['to']) - $from + 1),
+                array_slice($olderLines, $first, $groups[$piece['groups'][1]]['last'] - $first + 1),
+                $piece['texts']
+            )) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /**
