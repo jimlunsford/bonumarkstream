@@ -55,6 +55,27 @@ $linkText = static function (array $link): string {
     return bms_text_length($text) > 120 ? bms_text_substr($text, 0, 120) . '…' : $text;
 };
 $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+// The sentence a link stands in, and the line before it where the sentence does not tell it from another.
+$standsIn = static fn(string $sentence, string $after): string => match (true) {
+    $sentence !== '' && $after !== '' => 'In “' . $sentence . '”, after “' . $after . '”',
+    $sentence !== '' => 'In “' . $sentence . '”',
+    $after !== '' => 'After “' . $after . '”',
+    default => '',
+};
+// Each earlier address, with where it stood when that is not where the link stands now.
+$earlierAddresses = static function (array $link) use ($escape, $standsIn): string {
+    $addresses = $link['state'] === 'found' ? [(string)$link['original']] : (array)$link['candidates'];
+    return implode(' or ', array_map(static function (string $address) use ($link, $escape, $standsIn): string {
+        $then = $standsIn(...$link['places'][$address]);
+        return '<code>' . $escape($address) . '</code>' . ($then !== '' && $then !== $standsIn($link['sentence'], $link['after']) ? '<p class="meta">' . $escape($then) . '</p>' : '');
+    }, $addresses)) . (!empty($link['more']) ? ' or another address in that revision' : '');
+};
+$unsureReasons = [
+    'moved' => 'This link is in another place in that revision, so it is not restored.',
+    'words' => 'Other words are around this link in that revision, so it is not restored.',
+    'uneven' => 'The links with this text do not line up one to one with that revision, so it is not restored.',
+    'ambiguous' => 'More than one link with this text could be the one, so it is not restored.',
+];
 $restoreForm = static function (array $item, array $plan, string $label, string $description, string $class) use ($escape, $screen): string {
     return '<form method="post" class="inline-form">'
         . '<input type="hidden" name="csrf_token" value="' . $escape(bms_csrf_token()) . '">'
@@ -109,7 +130,7 @@ echo bms_admin_recovery_views('link-recovery.php');
     </dl>
 
     <section class="system-section" id="links-with-original" aria-labelledby="links-with-original-heading">
-      <div class="settings-record-heading"><div><h2 id="links-with-original-heading">Links with an original</h2><p class="meta">An earlier revision had an address in the same place, next to the same link text. Restore puts that address back and changes nothing else. The version before the restore is kept as a revision. A link marked unsure is not restored: open the post and choose.</p></div><span class="operation-risk-label is-sensitive">Restore writes the post</span></div>
+      <div class="settings-record-heading"><div><h2 id="links-with-original-heading">Links with an original</h2><p class="meta">An earlier revision had an address in the same place, next to the same link text. Restore puts that address back and changes nothing else. The version before the restore is kept as a revision. A link marked unsure is not restored: compare the sentences, open the post and choose.</p></div><span class="operation-risk-label is-sensitive">Restore writes the post</span></div>
       <?php if ($withOriginal === []): ?>
         <div class="settings-empty-state"><h3><?= $multiplePages ? 'None on this page.' : 'No earlier addresses were found.' ?></h3><p class="meta">No revision has an address in the place of <?= $multiplePages ? 'the links on this page' : 'these links' ?>. They are listed under Original unknown.</p></div>
       <?php else: ?>
@@ -136,8 +157,8 @@ echo bms_admin_recovery_views('link-recovery.php');
               <?php foreach ($links as $link): ?>
                 <?php $revision = (array)($link['revision'] ?? []); ?>
                 <article class="settings-history-record">
-                  <div class="settings-record-cell is-primary"><span class="settings-mobile-label">Link text</span><strong><?= $escape($linkText($link)) ?></strong><?php if ($link['kind'] === 'image'): ?><small>Image</small><?php endif; ?></div>
-                  <div class="settings-record-cell"><span class="settings-mobile-label">Earlier address</span><?php if ($link['state'] === 'found'): ?><code><?= $escape((string)$link['original']) ?></code><?php else: ?><?= implode(' or ', array_map(static fn(string $candidate): string => '<code>' . $escape($candidate) . '</code>', (array)$link['candidates'])) ?><?php endif; ?></div>
+                  <div class="settings-record-cell is-primary"><span class="settings-mobile-label">Link text</span><strong><?= $escape($linkText($link)) ?></strong><?php if ($link['kind'] === 'image'): ?><small>Image</small><?php endif; ?><?php $where = $standsIn($link['sentence'], $link['after']); ?><?php if ($where !== ''): ?><p class="meta"><?= $escape($where) ?></p><?php endif; ?></div>
+                  <div class="settings-record-cell"><span class="settings-mobile-label">Earlier address</span><?= $earlierAddresses($link) ?></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Now</span><code>#</code></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Result</span><span class="static-pill <?= $link['state'] === 'found' ? 'generated' : 'warning' ?>"><?= $link['state'] === 'found' ? 'FOUND' : 'UNSURE' ?></span></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Earlier revision</span>
@@ -145,7 +166,7 @@ echo bms_admin_recovery_views('link-recovery.php');
                     <?php if ($link['state'] === 'found' && isset($plan[(int)$link['ordinal']])): ?>
                       <?= $restoreForm($item, [(int)$link['ordinal'] => $plan[(int)$link['ordinal']]], 'Restore', '“' . $linkText($link) . '” in “' . $item['title'] . '”', 'button-link secondary') ?>
                     <?php elseif ($link['state'] === 'unsure'): ?>
-                      <p class="meta"><?= ($link['reason'] ?? '') === 'moved' ? 'This link is in another place in that revision, so it is not restored.' : 'More than one link with this text could be the one, so it is not restored.' ?></p>
+                      <p class="meta"><?= $escape($unsureReasons[$link['reason'] ?? ''] ?? $unsureReasons['ambiguous']) ?></p>
                     <?php endif; ?>
                   </div>
                 </article>
@@ -169,7 +190,7 @@ echo bms_admin_recovery_views('link-recovery.php');
             <h3><?= $escape($item['title'] !== '' ? $item['title'] : 'Untitled') ?></h3>
             <ul class="import-problem-list">
               <?php foreach ($links as $link): ?>
-                <li><span class="import-problem-name"><?= $escape($linkText($link)) ?></span><?= $link['kind'] === 'image' ? ' (image)' : '' ?> points at <code>#</code>.</li>
+                <li><span class="import-problem-name"><?= $escape($linkText($link)) ?></span><?= $link['kind'] === 'image' ? ' (image)' : '' ?><?php $where = $standsIn($link['sentence'], $link['after']); ?><?= $where !== '' ? ', ' . $escape(lcfirst($where)) . ',' : '' ?> points at <code>#</code>.</li>
               <?php endforeach; ?>
             </ul>
             <?php if (!empty($item['revisions_capped'])): ?><p class="system-note">Only the newest <?= BMS_LINK_RECOVERY_MAX_REVISIONS ?> revisions of this post were read.</p><?php endif; ?>

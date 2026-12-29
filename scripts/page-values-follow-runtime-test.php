@@ -485,9 +485,9 @@ bts_section('An old draft\'s Meta Description follows its text after a restore o
 });
 
 bts_section('A Meta Description follows the text that Recovery puts back', static function () use ($site, &$owner): void {
-    // As an old editor left a numbered list, and the revision it was before.
+    // As an old editor left a numbered list, and the revision it was before, kept before the upgrade.
     $id = pg_new($site, $owner, ['page_title' => 'Steps', 'body_markdown' => '1. Kowalskifirm is over.']);
-    bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'page', 'steps', 'Steps', 'draft', 'steps.md', 'x', ?, '{}', 'database', 'x', 1, NOW())")
+    bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'page', 'steps', 'Steps', 'draft', 'steps.md', 'x', ?, '{}', 'database', 'x', 1, '2025-06-01 12:00:00')")
         ->execute([$id, "\n7. Kowalskifirm is over.\n"]);
     bts_request($site, '/admin/editor-recovery.php', $owner, bts_form_fields(bts_request($site, '/admin/editor-recovery.php', $owner)['body'], 'name="post_id" value="' . $id . '"'));
     bts_check_same(pg_made($site, $id), ['steps', '7. Kowalskifirm is over.'], 'Restored, its address and description');
