@@ -1033,6 +1033,20 @@ function bms_api_alt_text(array $payload, array $keys): string
 }
 
 /**
+ * The Markdown that shows the library item $media in a post, at $url: an
+ * image with the alt text $altText, and any other file as Media in Admin
+ * writes it (bms_media_markdown()), a link the page makes a player of.
+ */
+function bms_api_media_markdown(array $media, string $url, string $altText): string
+{
+    $mime = bms_media_mime_type($media);
+    if ($mime !== '' && !bms_media_is_image_item($media)) {
+        return bms_media_markdown(['alt_text' => $altText] + $media);
+    }
+    return '![' . bms_api_markdown_alt_text($altText) . '](' . $url . ')';
+}
+
+/**
  * $text as the alt text of an image in the Markdown the API writes, on one
  * line. Markdown has no escape for a bracket in alt text, so [ and ] are
  * written as ( and ), and a ` that would begin code as an apostrophe: the
@@ -1052,7 +1066,6 @@ function bms_api_media_response(array $media): array
     $publicPath = trim((string)($media['public_path'] ?? ''));
     $url = $publicPath !== '' ? bms_site_url($publicPath) : '';
     $altText = trim((string)($media['alt_text'] ?? ''));
-    $markdownAlt = bms_api_markdown_alt_text($altText);
     $privacy = bms_media_privacy_status($media);
     return [
         'media_id' => (int)($media['id'] ?? 0),
@@ -1069,7 +1082,7 @@ function bms_api_media_response(array $media): array
         'privacy_status' => (string)($privacy['status'] ?? ''),
         'privacy_label' => (string)($privacy['label'] ?? ''),
         'privacy_note' => (string)($privacy['note'] ?? ''),
-        'markdown' => '![' . $markdownAlt . '](' . $url . ')',
+        'markdown' => bms_api_media_markdown($media, $url, $altText),
         'edit_url' => bms_site_url('admin/media-edit.php?id=' . urlencode((string)($media['id'] ?? ''))),
     ];
 }
@@ -1596,7 +1609,7 @@ function bms_api_media_embed_item_from_record(array $media, string $source = 'li
     $item = bms_api_media_response($media);
     if ($altOverride !== '') {
         $item['alt_text'] = $altOverride;
-        $item['markdown'] = '![' . bms_api_markdown_alt_text($altOverride) . '](' . $item['url'] . ')';
+        $item['markdown'] = bms_api_media_markdown($media, (string)$item['url'], $altOverride);
     }
     if ($captionOverride !== '') {
         $item['caption'] = $captionOverride;
