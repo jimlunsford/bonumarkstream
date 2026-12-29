@@ -24,9 +24,13 @@
  * to a link of a revision by its text and its place: the links of both are
  * aligned in order, as the longest common subsequence of their texts. A link
  * that pairs with exactly one earlier address in every such alignment is
- * found. One that could pair with links of different addresses, or whose
- * text is there only out of order, is unsure: it is listed with what the
- * revision had, and it is not restored.
+ * found, if the words around it agree: the same words, where its text is
+ * there more than once in either version, as "here" often is, and otherwise
+ * more than half of them (bms_link_recovery_same_words(),
+ * bms_link_recovery_shares_words()). One that could pair with links of
+ * different addresses, has no partner in some best alignment, or stands
+ * among other words is unsure: it is listed with what the revision had, and
+ * it is not restored.
  */
 
 require_once __DIR__ . '/database.php';
@@ -48,9 +52,10 @@ const BMS_LINK_RECOVERY_MAX_FILE_BYTES = 4194304;
  * Each token has kind ('link' or 'image'), label (the text between the
  * brackets, as written), target (the address as written, trimmed),
  * target_start and target_length (the trimmed address's bytes in $markdown),
- * start, and key (kind and label normalized, for matching).
+ * start and end (its first byte and the byte after its last), and key (kind
+ * and label normalized, for matching).
  *
- * @return list<array{kind:string,label:string,target:string,target_start:int,target_length:int,start:int,key:string}>
+ * @return list<array{kind:string,label:string,target:string,target_start:int,target_length:int,start:int,end:int,key:string}>
  */
 function bms_link_recovery_tokens(string $markdown): array
 {
@@ -115,6 +120,7 @@ function bms_link_recovery_token(string $kind, string $markdown, array $match): 
         'target_start' => $targetStart,
         'target_length' => strlen($trimmed),
         'start' => $start,
+        'end' => $start + strlen((string)$match[0][0]),
         'key' => bms_link_recovery_label_key($kind, $label),
     ];
 }
@@ -181,6 +187,226 @@ function bms_link_recovery_label_key(string $kind, string $label): string
     return $kind . "\0" . $text;
 }
 
+/**
+ * The words of a piece of Markdown that the editors that wrote # left as
+ * they were: lower case, without punctuation, Markdown marks, the addresses
+ * of links, whose text counts, or images, some of which they took out.
+ *
+ * @return list<string>
+ */
+function bms_link_recovery_words(string $markdown): array
+{
+    $text = preg_replace('/!\[[^\]]*\]\([^)]*\)/', ' ', $markdown) ?? $markdown;
+    $text = preg_replace('/\]\((?:[^()\n]|\([^()\n]*\))*+\)/', ' ', $text) ?? $text;
+    $text = str_replace(['*', '_', '`', '~', '\\'], '', html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    $text = function_exists('mb_strtolower') ? mb_strtolower($text, 'UTF-8') : strtolower($text);
+    if (preg_match_all('/[\p{L}\p{N}\p{M}]+|\p{So}/u', $text, $found) === false) {
+        preg_match_all('/[^\s[:punct:]]+/', $text, $found);
+    }
+    return $found[0];
+}
+
+/**
+ * Where each of $tokens, the links and images of $markdown, stands among its
+ * words: words, those of the whole text but its code blocks, in order; and
+ * places, by the token's index, each with at and to (its own first word and
+ * the word after its last), first and end (the same of the line it is on),
+ * and start and stop (that line's bytes). A line is what the page shows as
+ * one: a paragraph, whatever its line breaks, a list item, a heading or a
+ * table's row.
+ *
+ * @return array{words: list<string>, places: list<array{at:int,to:int,first:int,end:int,start:int,stop:int}>}
+ */
+function bms_link_recovery_places(string $markdown, array $tokens): array
+{
+    // The lines: [first byte, byte after the last], and whether the next line can go on with it.
+    $lines = [];
+    $goesOn = false;
+    $quoted = false;
+    $fenced = false;
+    $next = 0;
+    $hold = 0;
+    $length = strlen($markdown);
+    for ($start = 0; $start <= $length; $start = $end + 1) {
+        $break = strpos($markdown, "\n", $start);
+        $end = $break === false ? $length : $break;
+        for (; $next < count($tokens) && $tokens[$next]['start'] < $start; $next++) {
+            $hold = max($hold, $tokens[$next]['end']);
+        }
+        $line = substr($markdown, $start, $end - $start);
+        if ($start < $hold) {
+            // Inside a link's text, which can run over a line break.
+            $lines[count($lines) - 1][1] = $end;
+            continue;
+        }
+        if (preg_match('/^\s*```/', $line) === 1) {
+            $fenced = !$fenced;
+            $goesOn = false;
+            continue;
+        }
+        preg_match('/^(?:>\s?)*/', $line, $quote);
+        $text = substr($line, strlen($quote[0]));
+        if ($fenced || trim($text) === '') {
+            $goesOn = false;
+            continue;
+        }
+        $alone = preg_match('/^\s*(?:[-*+]|\d+\.)\s+/', $text, $marker) === 1 || preg_match('/^(?:#{1,6}\s+|\s*\|)/', $text, $marker) === 1;
+        if ($goesOn && !$alone && $quoted === ($quote[0] !== '')) {
+            $lines[count($lines) - 1][1] = $end;
+            continue;
+        }
+        $lines[] = [$start + strlen($quote[0]) + strlen($marker[0] ?? ''), $end];
+        $goesOn = !$alone;
+        $quoted = $quote[0] !== '';
+    }
+
+    $words = [];
+    $places = [];
+    $token = 0;
+    foreach ($lines as [$start, $stop]) {
+        $cuts = [$start => true, $stop => true];
+        $first = $token;
+        for (; $token < count($tokens) && $tokens[$token]['start'] < $stop; $token++) {
+            $cuts[max($start, $tokens[$token]['start'])] = true;
+            $cuts[min($stop, max($start, $tokens[$token]['end']))] = true;
+        }
+        $begin = count($words);
+        if ($token === $first) {
+            array_push($words, ...bms_link_recovery_words(substr($markdown, $start, $stop - $start)));
+            continue;
+        }
+        ksort($cuts);
+        $cuts = array_keys($cuts);
+        $count = [$start => $begin];
+        for ($cut = 1; $cut < count($cuts); $cut++) {
+            array_push($words, ...bms_link_recovery_words(substr($markdown, $cuts[$cut - 1], $cuts[$cut] - $cuts[$cut - 1])));
+            $count[$cuts[$cut]] = count($words);
+        }
+        for ($index = $first; $index < $token; $index++) {
+            $places[$index] = [
+                'at' => $count[max($start, $tokens[$index]['start'])],
+                'to' => $count[min($stop, max($start, $tokens[$index]['end']))],
+                'first' => $begin, 'end' => count($words), 'start' => $start, 'stop' => $stop,
+            ];
+        }
+    }
+    return ['words' => $words, 'places' => $places];
+}
+
+/**
+ * Whether link $i of the text $now stands among the words that link $j of
+ * the earlier text $then does, both as bms_link_recovery_places() gives
+ * them: the words of its line before it and after it are the same. v0.8.7
+ * split a list item at its links, so the words may run on over more lines.
+ */
+function bms_link_recovery_same_words(array $now, int $i, array $then, int $j): bool
+{
+    $a = $now['places'][$i] ?? null;
+    $b = $then['places'][$j] ?? null;
+    if ($a === null || $b === null) {
+        return false;
+    }
+    $before = $b['at'] - $b['first'];
+    $after = $b['end'] - $b['to'];
+    if ($a['at'] - $a['first'] > $before || $a['end'] - $a['to'] > $after || $a['at'] < $before || $a['to'] + $after > count($now['words'])) {
+        return false;
+    }
+    for ($back = 1; $back <= $before; $back++) {
+        if ($now['words'][$a['at'] - $back] !== $then['words'][$b['at'] - $back]) {
+            return false;
+        }
+    }
+    for ($on = 0; $on < $after; $on++) {
+        if ($now['words'][$a['to'] + $on] !== $then['words'][$b['to'] + $on]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * The links $indexes of $then (bms_link_recovery_places()) by the word before
+ * each on its line, as 'w' and the word, or '' for one that is first.
+ *
+ * @return array<string, list<int>>
+ */
+function bms_link_recovery_by_word_before(array $then, array $indexes): array
+{
+    $found = [];
+    foreach ($indexes as $index) {
+        $place = $then['places'][$index] ?? null;
+        if ($place !== null) {
+            $found[$place['at'] > $place['first'] ? 'w' . $then['words'][$place['at'] - 1] : ''][] = $index;
+        }
+    }
+    return $found;
+}
+
+/**
+ * Whether more than half of the words beside link $i of $now, or beside link
+ * $j of the earlier text $then, whichever has fewer, are beside the other
+ * too: a line the owner edited, and not another one with a link of the same
+ * text. A link alone on its line has no words to tell by.
+ */
+function bms_link_recovery_shares_words(array $now, int $i, array $then, int $j): bool
+{
+    $beside = static function (array $text, int $index): array {
+        $place = $text['places'][$index] ?? null;
+        return $place === null ? [] : array_merge(array_slice($text['words'], $place['first'], $place['at'] - $place['first']), array_slice($text['words'], $place['to'], $place['end'] - $place['to']));
+    };
+    $a = $beside($now, $i);
+    $b = $beside($then, $j);
+    if ($a === [] || $b === []) {
+        return true;
+    }
+    $left = array_count_values($b);
+    $shared = 0;
+    foreach ($a as $word) {
+        if (($left[$word] ?? 0) > 0) {
+            $left[$word]--;
+            $shared++;
+        }
+    }
+    return $shared * 2 > min(count($a), count($b));
+}
+
+/**
+ * The sentence $token, a link or image of $markdown, stands in, as plain
+ * text, for telling links with the same text apart; '' when it has no other
+ * words. $place is the token's of bms_link_recovery_places().
+ */
+function bms_link_recovery_sentence(string $markdown, array $token, ?array $place): string
+{
+    if ($place === null) {
+        return '';
+    }
+    $plain = static function (string $text): string {
+        $text = preg_replace('/^[ \t]*(?:>[ \t]?)+/m', '', $text) ?? $text;
+        $text = preg_replace('/!?\[([^\[\]]*)\]\((?:[^()\n]|\([^()\n]*\))*+\)/', '$1', $text) ?? $text;
+        $text = preg_replace('/^[^\[\]]*\]\((?:[^()\n]|\([^()\n]*\))*+\)|!?\[$/', '', $text) ?? $text;
+        $text = preg_replace('/(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/u', '', $text) ?? $text;
+        $text = str_replace(['*', '`', '~~', '\\', '|'], ['', '', '', '', ' '], html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        return preg_replace('/\s+/', ' ', $text) ?? $text;
+    };
+    $start = max($place['start'], $token['start'] - 600);
+    $stop = min($place['stop'], $token['end'] + 600);
+    $before = $plain(mb_scrub(substr($markdown, $start, $token['start'] - $start), 'UTF-8'));
+    $after = $plain(mb_scrub(substr($markdown, $token['end'], $stop - $token['end']), 'UTF-8'));
+    $before = ltrim(preg_replace('/^.*[.!?\x{2026}]["\')\]\x{201D}\x{2019}]*\s(?=.*\S)/su', '', $before) ?? $before);
+    $after = rtrim(preg_replace('/^(.*?[.!?\x{2026}]["\')\]\x{201D}\x{2019}]*)\s.*$/su', '$1', $after) ?? $after);
+    if (preg_match('/[\p{L}\p{N}\p{So}]/u', $before . $after) !== 1) {
+        return '';
+    }
+    if (bms_text_length($before) > 80) {
+        $before = '…' . ltrim(preg_replace('/^\S*\s/u', '', bms_text_substr($before, -80)) ?? '');
+    }
+    if (bms_text_length($after) > 80) {
+        $after = rtrim(preg_replace('/\s\S*$/u', '', bms_text_substr($after, 0, 80)) ?? '') . '…';
+    }
+    $label = trim($plain($token['label']));
+    return trim($before . ($label === '' && $token['kind'] === 'image' ? 'image' : $label) . $after);
+}
+
 /** True when a written address is the placeholder # that stands for no address. */
 function bms_link_recovery_is_placeholder(string $target): bool
 {
@@ -191,12 +417,13 @@ function bms_link_recovery_is_placeholder(string $target): bool
  * For each current token index in $wanted, the revision token indexes it
  * pairs with in some longest alignment of the two token lists, compared by
  * key. 'moved' is true when the text is in the revision only out of order,
- * so the indexes are every revision token with the same key.
+ * so the indexes are every revision token with the same key. 'certain' is
+ * true when the token has a partner in every longest alignment.
  *
  * @param list<string> $currentKeys
  * @param list<string> $revisionKeys
  * @param list<int> $wanted
- * @return array<int, array{indexes: list<int>, moved: bool}>
+ * @return array<int, array{indexes: list<int>, moved: bool, certain: bool}>
  */
 function bms_link_recovery_align(array $currentKeys, array $revisionKeys, array $wanted): array
 {
@@ -239,11 +466,11 @@ function bms_link_recovery_align(array $currentKeys, array $revisionKeys, array 
         foreach ($wanted as $i) {
             $key = $currentKeys[$i];
             if (!isset($currentPlace[$i])) {
-                $result[$i] = ['indexes' => [], 'moved' => false];
+                $result[$i] = ['indexes' => [], 'moved' => false, 'certain' => false];
                 continue;
             }
             $unique = ($counts[$key] ?? 0) === 1 && ($revisionCounts[$key] ?? 0) === 1;
-            $result[$i] = ['indexes' => $sameKey($key), 'moved' => !$unique];
+            $result[$i] = ['indexes' => $sameKey($key), 'moved' => !$unique, 'certain' => $unique];
         }
         return $result;
     }
@@ -290,18 +517,25 @@ function bms_link_recovery_align(array $currentKeys, array $revisionKeys, array 
     $longest = (int)$forward[$n * $width + $m];
     foreach ($wanted as $i) {
         if (!isset($currentPlace[$i])) {
-            $result[$i] = ['indexes' => [], 'moved' => false];
+            $result[$i] = ['indexes' => [], 'moved' => false, 'certain' => false];
             continue;
         }
         $place = $currentPlace[$i];
         $key = $current[$place];
         $indexes = [];
+        // The longest alignment that leaves this token without a partner.
+        $without = 0;
+        for ($j = 0; $j <= $m; $j++) {
+            $without = max($without, (int)$forward[$place * $width + $j] + (int)$backward[($place + 1) * $width + $j]);
+        }
         for ($j = 0; $j < $m; $j++) {
             if ($revision[$j] === $key && (int)$forward[$place * $width + $j] + 1 + (int)$backward[($place + 1) * $width + $j + 1] === $longest) {
                 $indexes[] = $revisionIndex[$j];
             }
         }
-        $result[$i] = $indexes !== [] ? ['indexes' => $indexes, 'moved' => false] : ['indexes' => $sameKey($key), 'moved' => true];
+        $result[$i] = $indexes !== []
+            ? ['indexes' => $indexes, 'moved' => false, 'certain' => $without < $longest]
+            : ['indexes' => $sameKey($key), 'moved' => true, 'certain' => false];
     }
     return $result;
 }
@@ -422,10 +656,15 @@ function bms_link_recovery_revision_body(int $revisionId): ?string
  * revisions say about it. $row is the item's posts row.
  *
  * Each link has ordinal (its place among the item's # links, from 0), kind,
- * label, target_start, and state: 'found' with original and revision,
- * 'unsure' with candidates (the addresses the revision had) and revision,
- * or 'unknown'. Revisions are read newest first, one at a time; a link is
- * settled by the newest revision that has a real address in its place.
+ * label, sentence (what it stands in, bms_link_recovery_sentence()),
+ * target_start, and state: 'found' with original and revision, 'unsure'
+ * with candidates (the addresses the revision had), revision and reason
+ * ('moved' when it is in another place there, 'ambiguous' when more than
+ * one link could be the one, 'words' when it stands among other words), or
+ * 'unknown'. A found or unsure one also has sentences, the sentence each of
+ * those addresses stood in, by address. Revisions are read newest first, one
+ * at a time; a link is settled by the newest revision that has a real
+ * address in its place.
  *
  * @return array{links: list<array<string, mixed>>, revisions_read: int, revisions_capped: bool}
  */
@@ -450,6 +689,11 @@ function bms_link_recovery_analyze(array $row): array
         ];
         $open[$index] = true;
     }
+    $now = $links === [] ? null : bms_link_recovery_places($body, $tokens);
+    foreach (array_keys($links) as $index) {
+        $links[$index]['sentence'] = bms_link_recovery_sentence($body, $tokens[$index], $now['places'][$index] ?? null);
+    }
+    $times = array_count_values($keys);
     $read = 0;
     $revisions = $links === [] ? [] : bms_link_recovery_revision_list($row);
     foreach ($revisions as $revision) {
@@ -462,37 +706,67 @@ function bms_link_recovery_analyze(array $row): array
             continue;
         }
         $earlier = bms_link_recovery_tokens($revisionBody);
-        unset($revisionBody);
         if ($earlier === []) {
             continue;
         }
-        $pairs = bms_link_recovery_align($keys, array_column($earlier, 'key'), array_keys($open));
+        $earlierKeys = array_column($earlier, 'key');
+        $withKey = [];
+        $hasAddress = [];
+        foreach ($earlierKeys as $j => $key) {
+            $withKey[$key][] = $j;
+            if (!bms_link_recovery_is_placeholder($earlier[$j]['target'])) {
+                $hasAddress[$key] = true;
+            }
+        }
+        $real = static fn(array $indexes): array => array_values(array_unique(array_filter(array_map(static fn(int $j): string => $earlier[$j]['target'], $indexes), static fn(string $target): bool => !bms_link_recovery_is_placeholder($target))));
+        $then = null;
+        $after = [];
+        $pairs = bms_link_recovery_align($keys, $earlierKeys, array_keys($open));
         foreach ($pairs as $index => $pair) {
-            if ($pair['indexes'] === []) {
-                continue;
-            }
-            $targets = [];
-            foreach ($pair['indexes'] as $j) {
-                $targets[$earlier[$j]['target']] = true;
-            }
-            $real = array_values(array_filter(array_keys($targets), static fn(string $target): bool => !bms_link_recovery_is_placeholder($target)));
-            if ($real === []) {
+            $same = $withKey[$keys[$index]] ?? [];
+            if ($pair['indexes'] === [] || !isset($hasAddress[$keys[$index]])) {
                 // This revision had # here too; an older one may not.
                 continue;
             }
-            $source = ['id' => $revision['id'], 'created_at' => $revision['created_at'], 'status' => $revision['status']];
-            if (!$pair['moved'] && count($targets) === 1) {
-                $links[$index]['state'] = 'found';
-                $links[$index]['original'] = $real[0];
-            } else {
-                $links[$index]['state'] = 'unsure';
-                $links[$index]['candidates'] = $real;
-                $links[$index]['reason'] = $pair['moved'] ? 'moved' : 'ambiguous';
+            $then ??= bms_link_recovery_places($revisionBody, $earlier);
+            $often = $times[$keys[$index]] > 1 || count($same) > 1;
+            // The links with this text that stand among the same words: of
+            // those after the same word, or first on their line.
+            $alike = [];
+            if ($often) {
+                $after[$keys[$index]] ??= bms_link_recovery_by_word_before($then, $same);
+                $at = $now['places'][$index]['at'] ?? 0;
+                $near = array_merge($after[$keys[$index]][''] ?? [], $at > 0 ? $after[$keys[$index]]['w' . $now['words'][$at - 1]] ?? [] : []);
+                $alike = array_values(array_filter($near, static fn(int $j): bool => bms_link_recovery_same_words($now, $index, $then, $j)));
+                sort($alike);
             }
-            $links[$index]['revision'] = $source;
+            $agrees = !$pair['moved'] && ($often ? array_intersect($pair['indexes'], $alike) !== [] : bms_link_recovery_shares_words($now, $index, $then, $pair['indexes'][0]));
+            if ($real($alike !== [] ? $alike : $pair['indexes']) === [] || ($agrees && $real($pair['indexes']) === [])) {
+                // Its own place had # here too.
+                continue;
+            }
+            $oneTarget = $agrees && count(array_unique(array_map(static fn(int $j): string => $earlier[$j]['target'], $pair['indexes']))) === 1;
+            if ($pair['certain'] && $oneTarget) {
+                $from = $pair['indexes'];
+                $candidates = $real($from);
+                $links[$index]['state'] = 'found';
+                $links[$index]['original'] = $candidates[0];
+            } else {
+                $from = $alike !== [] ? $alike : $same;
+                $candidates = $real($from);
+                $links[$index]['state'] = 'unsure';
+                $links[$index]['candidates'] = $candidates;
+                $links[$index]['reason'] = count($candidates) > 1 ? 'ambiguous' : ($agrees || $alike !== [] || (!$often && $pair['moved']) ? 'moved' : 'words');
+            }
+            $sentences = [];
+            foreach ($from as $j) {
+                $sentences[$earlier[$j]['target']] ??= bms_link_recovery_sentence($revisionBody, $earlier[$j], $then['places'][$j] ?? null);
+            }
+            $links[$index]['sentences'] = $sentences;
+            $links[$index]['revision'] = ['id' => $revision['id'], 'created_at' => $revision['created_at'], 'status' => $revision['status']];
             unset($open[$index]);
         }
-        unset($earlier);
+        unset($earlier, $earlierKeys, $withKey, $then, $revisionBody);
     }
     return [
         'links' => array_values($links),

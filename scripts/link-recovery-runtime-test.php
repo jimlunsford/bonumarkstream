@@ -18,7 +18,10 @@
  *   post's revision recorded without a post id, a revision kept as a file,
  *   and a Page; it lists a link no revision explains as Original unknown,
  *   and a link that could be either of two earlier links as unsure, without
- *   Restore; a link inside square brackets has its address too, and a link
+ *   Restore; links that share a text are told apart by the words around
+ *   them, so one whose paragraph moved, or went and gave way to another, is
+ *   unsure and not found with another link's address, and the sentence each
+ *   stands in, and stood in, is shown; a link inside square brackets has its address too, and a link
  *   after a bracket left open in a very long paragraph is listed; # inside
  *   code, and Trash, are not listed;
  * - Restore of one link, and of every link of a post, writes back exactly
@@ -159,6 +162,55 @@ function link_recovery_fixture(): array
             'body' => "\nIt says [see the minutes](#) for more] there.\n",
             'revisions' => [['body' => "\nIt says [see [the minutes](docs/minutes.html) for more] there.\n", 'status' => 'published']],
             'expect' => [['see the minutes', 'found', 'docs/minutes.html']],
+        ],
+        // Links that share a text are told apart by the words around them.
+        // The owner moved the map's paragraph up: in order, the first
+        // [here] would get the mail address and the second the map's.
+        'moved-up' => [
+            'title' => 'Moved up', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nThe map is [here](#).\n\nFor tickets, write to us [here](#).\n\nBye.\n",
+            'revisions' => [['body' => "\nFor tickets, write to us [here](mailto:tickets@example.test).\n\nThe map is [here](map/).\n\nBye.\n", 'status' => 'published']],
+            'expect' => [['here', 'unsure', 'map/'], ['here', 'unsure', 'mailto:tickets@example.test']],
+        ],
+        // One paragraph taken out and a new one written.
+        'one-out-one-in' => [
+            'title' => 'One out, one in', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nThe map is [here](#).\n\nNews is [here](https://example.org/news).\n",
+            'revisions' => [['body' => "\nFor tickets, write to us [here](mailto:tickets@example.test).\n\nThe map is [here](map/).\n", 'status' => 'published']],
+            'expect' => [['here', 'unsure', 'map/']],
+        ],
+        // The same in the save that wrote #: no revision has the new link's address.
+        'another-link' => [
+            'title' => 'Another link', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nThe map is [here](#).\n",
+            'revisions' => [['body' => "\nFor tickets, write to us [here](mailto:tickets@example.test).\n", 'status' => 'published']],
+            'expect' => [['here', 'unsure', 'mailto:tickets@example.test']],
+        ],
+        // A later revision has # for the map too, and another [here] now stands in its place.
+        'own-place-had-none' => [
+            'title' => 'Its own place had none', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nNews is [here](https://example.org/news).\n\nThe map is [here](#).\n",
+            'revisions' => [
+                ['body' => "\nNews is [here](https://example.org/news).\n\nThe map is [here](map/).\n", 'status' => 'published'],
+                ['body' => "\nThe map is [here](#).\n\nNews is [here](https://example.org/news).\n", 'status' => 'published'],
+            ],
+            'expect' => [['here', 'found', 'map/']],
+        ],
+        // Two paragraphs swapped: either link could be the one that stayed.
+        'swapped' => [
+            'title' => 'Swapped', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nRead [the minutes](#) first.\n\nThen see [the plan](#) again.\n",
+            'revisions' => [['body' => "\nThen see [the plan](plan.html) again.\n\nRead [the minutes](minutes.html) first.\n", 'status' => 'published']],
+            'expect' => [['the minutes', 'unsure', 'minutes.html'], ['the plan', 'unsure', 'plan.html']],
+        ],
+        // Links that share a text, as the editor left them: a wrapped
+        // paragraph on one line, a list item split at its link, a list
+        // numbered from 1, a quote's lines joined.
+        'same-words' => [
+            'title' => 'The same words', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nThe big map is [here](#) for all.\n\n- Tickets are\n\n[here](#)\n\nfrom noon\n\n1. News is [here](#)\n\n> Said Anna: it is [here](#) too.\n",
+            'revisions' => [['body' => "\nThe big\nmap is [here](map/)\nfor all.\n\n- Tickets are [here](tickets/) from noon\n\n4. News is [here](news/)\n\n> Said Anna:\n> it is [here](anna/) too.\n", 'status' => 'published']],
+            'expect' => [['here', 'found', 'map/'], ['here', 'found', 'tickets/'], ['here', 'found', 'news/'], ['here', 'found', 'anna/']],
         ],
         'code-only' => [
             'title' => 'Code only', 'status' => 'published', 'type' => 'stream',
@@ -349,6 +401,14 @@ bts_section('Link recovery screen', static function () use ($source): void {
     }
     bts_check(count($restoreRows) === count(array_filter($links, static fn(array $link): bool => $link[1] === 'found')) && in_array('Contact page: Email', $restoreRows, true) && !array_filter($restoreRows, static fn(string $row): bool => str_starts_with($row, 'Ambiguous')),
         'Restore is offered for each found link, the Page\'s too, and not for the unsure link (' . count($restoreRows) . ')');
+    // The words that tell them apart, and why they are not restored.
+    $moved = substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['moved-up'] . '"'));
+    $moved = substr($moved, 0, (int)strpos($moved, '</article>\n          </article>') ?: (int)strpos($moved, '<article class="import-preview-item"'));
+    bts_check(substr_count($moved, 'In “The map is here.”') === 1 && substr_count($moved, 'In “For tickets, write to us here.”') === 1 && substr_count($moved, 'This link is in another place in that revision, so it is not restored.') === 2,
+        'Each of two links with the same text is shown with its sentence, and why it is not restored');
+    $other = substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['another-link'] . '"'), 4000);
+    bts_check(str_contains($other, 'In “The map is here.”') && str_contains($other, 'In “For tickets, write to us here.”') && str_contains($other, 'Other words are around this link in that revision, so it is not restored.'),
+        'A link among other words than the earlier one with its text is shown with both sentences');
     bts_check(!str_contains($response['body'], 'Restore is not offered here') && str_contains($response['body'], 'a Page has revisions only of the saves made since Pages began keeping them'),
         'The screen no longer says Pages keep no revisions, and says a Page has revisions only of saves made since');
     bts_check(str_contains($response['body'], '/admin/revisions.php?post_id=' . (int)$ids['contact-page'] . '&amp;view='), 'A Page\'s earlier revision opens among the Page\'s revisions');
