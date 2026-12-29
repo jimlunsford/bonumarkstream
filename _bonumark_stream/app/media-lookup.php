@@ -142,7 +142,7 @@ function bms_media_look_up_together(array $names): bool
     }
     $any = false;
     foreach ($byRule as $rule => $part) {
-        foreach (array_chunk($part, 500, true) as $chunk) {
+        foreach (array_chunk($part, 400, true) as $chunk) {
             $paths = bms_media_paths_by_name($chunk, $rule);
             foreach ($paths ?? [] as $key => $candidates) {
                 $lookups['found'][$key] = bms_media_first_path($candidates);
@@ -164,10 +164,10 @@ function bms_media_look_up_together(array $names): bool
  * them for one, or null when they can't be read. The library is read once
  * for the names files are stored under and once for those they were uploaded
  * with. Any number of items can share one of the latter, as with image.jpg,
- * so the newest 50 of each are taken. Then each name finds its own among
- * these few.
+ * so the newest 50 of each are taken, and one stands for them where the
+ * names are told apart.
  *
- * @param array<string,string> $filenames a name by key
+ * @param array<string,string> $filenames a name by key, few enough that a list of their spellings stays under a thousand
  * @return array<string,list<string>>|null
  */
 function bms_media_paths_by_name(array $filenames, string $rule): ?array
@@ -186,33 +186,31 @@ function bms_media_paths_by_name(array $filenames, string $rule): ?array
     $media = bms_table('media');
     $marks = implode(',', array_fill(0, count($names), '?'));
     $owner = $rule === 'every' || !bms_media_api_token_ready() ? '' : ' AND api_token_id IS NULL';
+    $items = [];
     try {
         $pdo = bms_db();
-        $stmt = $pdo->prepare('SELECT id FROM ' . $media . ' WHERE filename IN (' . $marks . ") OR SUBSTRING_INDEX(public_path, '/', -1) IN (" . $marks . ')');
+        $stmt = $pdo->prepare('SELECT id, public_path FROM ' . $media . ' WHERE filename IN (' . $marks . ") OR SUBSTRING_INDEX(public_path, '/', -1) IN (" . $marks . ')');
         $stmt->execute([...$names, ...$names]);
-        $parts = [[$stmt->fetchAll(PDO::FETCH_COLUMN) ?: [], "m.filename = n.name OR m.public_path LIKE n.ending ESCAPE '!'"]];
+        // Items by the one that stands for them: a stored name is one item's own.
+        $stored = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$id, $path]) {
+            $stored[(int)$id] = [(int)$id => (string)$path];
+        }
+        $uploaded = [];
         if ($rule !== 'stored') {
-            $stmt = $pdo->prepare('SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY original_filename ORDER BY id DESC) AS place FROM ' . $media . ' WHERE original_filename IN (' . $marks . ')' . $owner . ') named WHERE place <= 50');
+            $stmt = $pdo->prepare('SELECT shared, id, public_path FROM (SELECT id, public_path, DENSE_RANK() OVER (ORDER BY original_filename) AS shared, ROW_NUMBER() OVER (PARTITION BY original_filename ORDER BY id DESC) AS place'
+                . ' FROM ' . $media . ' WHERE original_filename IN (' . $marks . ')' . $owner . ') named WHERE place <= 50 ORDER BY shared, id DESC');
             $stmt->execute($names);
-            $parts[] = [$stmt->fetchAll(PDO::FETCH_COLUMN) ?: [], 'm.original_filename = n.name'];
-        }
-        // Which name each of them has, as the database compares names.
-        $rows = [];
-        $values = [];
-        foreach ($names as $place => $name) {
-            $rows[] = 'SELECT ' . $place . ' AS place, CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS name, CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS ending';
-            array_push($values, $name, bms_media_path_ending($name));
-        }
-        $items = [];
-        foreach ($parts as [$ids, $match]) {
-            if ($ids === []) {
-                continue;
+            $first = [];
+            foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$shared, $id, $path]) {
+                $first[$shared] ??= (int)$id;
+                $uploaded[$first[$shared]][(int)$id] = (string)$path;
             }
-            $stmt = $pdo->prepare('SELECT n.place, m.id, m.public_path FROM ' . $media . ' m JOIN (' . implode(' UNION ALL ', $rows) . ') n ON ' . $match . ' WHERE m.id IN (' . implode(',', array_map('intval', $ids)) . ')');
-            $stmt->execute($values);
-            foreach ($stmt->fetchAll(PDO::FETCH_NUM) ?: [] as [$place, $id, $path]) {
-                foreach ($keys[$names[(int)$place]] as $key) {
-                    $items[$key][(int)$id] = (string)$path;
+        }
+        foreach ([["m.filename = CONCAT(n.name) OR m.public_path LIKE n.ending ESCAPE '!'", $stored], ['m.original_filename = CONCAT(n.name)', $uploaded]] as [$match, $groups]) {
+            foreach (bms_media_name_places($names, $match, array_keys($groups)) as [$place, $id]) {
+                foreach ($keys[$names[$place]] as $key) {
+                    $items[$key] = ($items[$key] ?? []) + $groups[$id];
                 }
             }
         }
@@ -225,6 +223,34 @@ function bms_media_paths_by_name(array $filenames, string $rule): ?array
         $paths[$key] = array_values(array_slice($found, 0, 50));
     }
     return $paths;
+}
+
+/**
+ * Which of $names each of the library items $ids has by $match, as the
+ * database compares names: pairs of a name's place in $names and an id. In
+ * $match, n.name is a name and n.ending what LIKE matches a path that ends in
+ * it by. n.name stands inside CONCAT(): compared as it is, MariaDB looks it
+ * up by a key it makes, which misses a name equal but for a character the
+ * collation passes over, as the separate accent in a file name from a Mac.
+ *
+ * @param list<string> $names
+ * @param list<int> $ids
+ * @return list<array{0:int,1:int}>
+ */
+function bms_media_name_places(array $names, string $match, array $ids): array
+{
+    if ($ids === []) {
+        return [];
+    }
+    $rows = [];
+    $values = [];
+    foreach ($names as $place => $name) {
+        $rows[] = 'SELECT ' . $place . ' AS place, CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS name, CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS ending';
+        array_push($values, $name, bms_media_path_ending($name));
+    }
+    $stmt = bms_db()->prepare('SELECT n.place, m.id FROM ' . bms_table('media') . ' m JOIN (' . implode(' UNION ALL ', $rows) . ') n ON ' . $match . ' WHERE m.id IN (' . implode(',', array_map('intval', $ids)) . ')');
+    $stmt->execute($values);
+    return array_map(static fn(array $row): array => [(int)$row[0], (int)$row[1]], $stmt->fetchAll(PDO::FETCH_NUM) ?: []);
 }
 
 /** The first of the library's paths $paths whose file exists, or ''. */

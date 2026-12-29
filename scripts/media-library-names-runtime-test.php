@@ -315,6 +315,37 @@ bts_section('A post with many pictures', static function () use ($site, $paths, 
     bts_check(($run['eager'] ?? 0) === 1 && ($run['eager first'] ?? false) === true, 'The first picture, and only it, loads at once with high priority');
 });
 
+bts_section('Names the database counts equal', static function () use ($site): void {
+    // A Mac writes an accent in a file's name as a character of its own.
+    // Alone and beside other names, each name of a text finds the file that
+    // it finds when it is looked up by itself.
+    $uploads = ["Mo\u{308}we.png", "Cafe\u{301} am See.png", "nin\u{303}o.png", "emoji\u{200d}joined.png", 'Straße.png', 'Übung_1%.png', '100!.png', "か\u{3099}っこう.png"];
+    $written = ['Möwe.png', 'Café am See.png', 'NIÑO.png', 'emojijoined.png', 'strasse.png', 'ubung_1%.png', '100!.png', 'がっこう.png'];
+    $found = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        $insert = $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, created_at, updated_at) VALUES (?, ?, ?, 'image/png', NOW(), NOW())");
+        foreach ($arguments['uploads'] as $n => $name) {
+            $path = 'media/2026/01/bms-equal-' . $n . '.png';
+            @mkdir(__DIR__ . '/media/2026/01', 0755, true);
+            file_put_contents(__DIR__ . '/' . $path, 'data');
+            $insert->execute([basename($path), $name, $path]);
+        }
+        $written = $arguments['written'];
+        $together = array_map('bms_media_first_path', bms_media_paths_by_name($written, 'library') ?? []);
+        $out = ['together' => array_values($together), 'alone' => [], 'pairs' => []];
+        foreach ($written as $n => $name) {
+            $out['alone'][] = bms_media_look_up_filename($name, 'library');
+            $out['pairs'][] = bms_media_first_path(bms_media_paths_by_name([$name, 'another-' . $n . '.png'], 'library')[0] ?? []);
+        }
+        $pdo->exec("DELETE FROM `{$prefix}media` WHERE filename LIKE 'bms-equal-%'");
+        bts_out($out);
+        PHP, ['uploads' => $uploads, 'written' => $written]);
+    $expected = array_map(static fn(int $n): string => 'media/2026/01/bms-equal-' . $n . '.png', array_keys($uploads));
+    foreach (['alone' => 'each looked up by itself', 'pairs' => 'each beside one other', 'together' => 'all together'] as $how => $label) {
+        bts_check_same($found[$how] ?? null, $expected, 'The files that ' . implode(', ', $written) . ' find, ' . $label . ',');
+    }
+});
+
 bts_section('The Remote API', static function () use ($site, $prefix, $paths, $sources): void {
     $token = (string)bts_run($site, <<<'PHP'
         require_once __DIR__ . '/_bonumark_stream/app/api.php';
