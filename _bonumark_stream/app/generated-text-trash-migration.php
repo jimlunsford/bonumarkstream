@@ -43,13 +43,14 @@ function bms_generated_text_trash_post(array $row, array $times): array
 /**
  * What migration 0037's step stores for one row of the trash table: column
  * => value, and the names of the values that change, for its counts. $times
- * are those of the post it is a copy of (bms_generated_text_trash_post()).
+ * are those of the post it is a copy of (bms_generated_text_trash_post());
+ * $passedOver as for bms_generated_text_changes().
  *
  * @return array{0:array<string,mixed>,1:list<string>}
  */
-function bms_generated_text_trash_changes(array $row, array $times): array
+function bms_generated_text_trash_changes(array $row, array $times, bool $passedOver = false): array
 {
-    $changes = bms_generated_text_changes(bms_generated_text_trash_post($row, $times));
+    $changes = bms_generated_text_changes(bms_generated_text_trash_post($row, $times), $passedOver);
     if ($changes === []) {
         return [[], []];
     }
@@ -92,10 +93,11 @@ function bms_generated_text_trash_changes(array $row, array $times): array
  * copy has them and they equal what the old generator made. The content
  * hash follows the front matter, as moving to Trash computes it, if it
  * matched before. A copy is written only while it is as it was read, as
- * 0036's step writes a post. Repeating it changes nothing more. Returns how
- * many values it changed: ['title' => n, 'seo_title' => n, 'description' => n].
+ * 0036's step writes a post. Repeating it changes nothing more. With
+ * $passedOver, as migration 0045 runs it, it changes only what it passed over
+ * before. Returns how many values it changed: ['title' => n, 'seo_title' => n, 'description' => n].
  */
-function bms_generated_text_migrate_trash(PDO $pdo, string $prefix, int $batch = 500): array
+function bms_generated_text_migrate_trash(PDO $pdo, string $prefix, int $batch = 500, bool $passedOver = false): array
 {
     // The code 0036's step loads, so that the current generator, such as
     // bms_plain_excerpt() for a Page, reads a copy as it reads a post.
@@ -113,11 +115,11 @@ function bms_generated_text_migrate_trash(PDO $pdo, string $prefix, int $batch =
         return is_array($row) ? $row : null;
     };
     $post = $pdo->prepare('SELECT date_published, created_at, published_at, scheduled_at FROM `' . $prefix . 'posts` WHERE id = ?');
-    $changes = static function (array $row) use ($post): array {
+    $changes = static function (array $row) use ($post, $passedOver): array {
         $post->execute([(int)$row['post_id']]);
         $times = $post->fetch(PDO::FETCH_ASSOC);
         $post->closeCursor();
-        return bms_generated_text_trash_changes($row, is_array($times) ? $times : []);
+        return bms_generated_text_trash_changes($row, is_array($times) ? $times : [], $passedOver);
     };
     $counts = ['title' => 0, 'seo_title' => 0, 'description' => 0];
     $after = 0;

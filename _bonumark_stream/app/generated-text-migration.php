@@ -35,7 +35,7 @@
  * read as nothing was marked noindex.
  *
  * Sites ran this, and 0037 for Trash, before the rule knew the dates and
- * that spelling. Migration 0045 runs both once more.
+ * that spelling. Migration 0045 runs both once more for those two alone.
  *
  * Restoring a revision applies the same rule, bms_generated_text_changes(),
  * to the values it restores, read from the revision's own text
@@ -329,8 +329,13 @@ function bms_generated_text_dates(array $row, array $frontMatter, string $create
  * site ran such a version can have one of those, and one that an export of
  * such a site brought, whose three values are all alike. In any other post
  * it is the owner's.
+ *
+ * With $passedOver, only what migrations 0036 and 0037 passed over before the
+ * rule knew it counts: that spelling, and a date other than the one they
+ * tried. Any other value the old generator makes is one the owner typed since
+ * they ran, such as "Moving day" on "Moving day <em>at last</em>!".
  */
-function bms_generated_text_changes(array $row): array
+function bms_generated_text_changes(array $row, bool $passedOver = false): array
 {
     require_once __DIR__ . '/renderer.php';
     $postType = (string)($row['post_type'] ?? '');
@@ -357,6 +362,7 @@ function bms_generated_text_changes(array $row): array
             'description' => bms_stream_generated_description($text, $date, $featuredMedia),
         };
     } elseif ($postType === 'page') {
+        $createdAt = '';
         $dates = [''];
         $old = static fn(string $field, string $date): array => [bms_generated_text_old_excerpt($body, 160)];
         $new = static fn(string $field, string $date): string => bms_plain_excerpt($body, 160);
@@ -378,7 +384,9 @@ function bms_generated_text_changes(array $row): array
                 break;
             }
             if (in_array($value, $old($field, $date), true)) {
-                $changes[$field] = $current;
+                if (!$passedOver || $date !== $createdAt) {
+                    $changes[$field] = $current;
+                }
                 break;
             }
             if (bms_text_is_spelled_through_v085($value, [$current, $before], static fn(): array => $old($field, $date))) {
@@ -454,16 +462,20 @@ function bms_generated_text_store_changes(PDO $pdo, string $table, ?array $row, 
 
 /**
  * What migration 0036's step stores for one row of the posts table: column
- * => value, and the names of the values that change, for its counts.
+ * => value, and the names of the values that change, for its counts;
+ * $passedOver as for bms_generated_text_changes().
  *
  * @return array{0:array<string,mixed>,1:list<string>}
  */
-function bms_generated_text_post_changes(array $row): array
+function bms_generated_text_post_changes(array $row, bool $passedOver = false): array
 {
     require_once __DIR__ . '/sitemap.php';
     $set = [];
     $fields = [];
-    $changes = bms_generated_text_changes($row);
+    $changes = bms_generated_text_changes($row, $passedOver);
+    if ($changes === [] && $passedOver) {
+        return [[], []];
+    }
     if ($changes !== []) {
         $before = (string)$row['content_front_matter'];
         $frontMatter = json_decode($before, true);
@@ -521,11 +533,13 @@ function bms_generated_text_post_changes(array $row): array
  * before. Then it stores whether the sitemap lists the post, where that
  * changed. A post saved while the step runs keeps what that save stored: it
  * is written only while it is as it was read, and otherwise read again.
- * Repeating it changes nothing more. Returns how many values it
- * changed: ['title' => n, 'seo_title' => n, 'description' => n,
- * 'in_sitemap' => n].
+ * Repeating it changes nothing more. With $passedOver, as migration 0045
+ * runs it, it changes only what it passed over before
+ * (bms_generated_text_changes()), and the sitemap's choice only for those
+ * posts. Returns how many values it changed: ['title' => n, 'seo_title' => n,
+ * 'description' => n, 'in_sitemap' => n].
  */
-function bms_generated_text_migrate(PDO $pdo, string $prefix, int $batch = 500): array
+function bms_generated_text_migrate(PDO $pdo, string $prefix, int $batch = 500, bool $passedOver = false): array
 {
     require_once __DIR__ . '/sitemap.php';
     bms_setting_forget();
@@ -551,7 +565,7 @@ function bms_generated_text_migrate(PDO $pdo, string $prefix, int $batch = 500):
         }
         foreach ($rows as $row) {
             $after = (int)$row['id'];
-            bms_generated_text_store_changes($pdo, $table, $row, 'bms_generated_text_post_changes', $read, $counts);
+            bms_generated_text_store_changes($pdo, $table, $row, static fn(array $row): array => bms_generated_text_post_changes($row, $passedOver), $read, $counts);
         }
     }
 }

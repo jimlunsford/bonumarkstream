@@ -19,8 +19,9 @@
  * - makes those values again, in the columns and in the front matter, with
  *   what saving the post now would store, and the content hash follows;
  * - keeps every value the owner wrote, also one that reads like such a value
- *   in a post made after the site left v0.8.5, and one made from text edited
- *   since;
+ *   in a post made after the site left v0.8.5, one that is what the old
+ *   helpers would have made, typed since 0036 ran, and one made from text
+ *   edited since;
  * - changes no slug, time, text or other column, and no other table;
  * - changes nothing when run again;
  *
@@ -76,6 +77,9 @@ function ga_cases(): array
         'ga-brought' => ['created_at' => '2025-12-20 15:00:00', 'front_time' => '2025-12-20 10:00:00', 'what' => 'quotation marks in all three, made since the site left v0.8.5'] + $quotes,
         // The owner's.
         'ga-own-backslash' => ['created_at' => '2025-12-20 15:00:00', 'front_time' => '2025-12-20 10:00:00', 'before' => ['He said \"no\" and left the room', 'Another', 'My words'], 'after' => [null, null, null], 'what' => 'a title with backslashes the owner typed since'] + $quotes,
+        // What the old helpers would have made, typed since 0036 ran.
+        'ga-own-short' => ['body' => 'Moving day <em>at last</em>! Photos below.', 'before' => ['Moving day', 'Moving day', 'Moving day'], 'after' => [null, null, null], 'created_at' => '2026-02-10 15:00:00', 'what' => 'a short title the owner typed since'],
+        'ga-own-short-page' => ['body' => 'Dinner <3 for two, by the harbour.', 'type' => 'page', 'before' => ['Dinner', '', 'Dinner'], 'after' => [null, null, null], 'created_at' => '2026-02-10 15:00:00', 'what' => 'a short description the owner typed since, a Page'],
         'ga-own-date' => ['before' => ['Media post from Nov 18, 2025', 'Media post from Nov 18, 2025', 'My words'], 'after' => [null, null, null], 'what' => 'a title with a date of the owner\'s'] + $evening,
         'ga-edited' => ['body' => 'He said "yes" after all.', 'before' => $quotes['before'], 'after' => [null, null, null], 'what' => 'text edited since'],
         'ga-right' => ['before' => $quotes['after'], 'after' => [null, null, null], 'what' => 'values that are right'] + $quotes,
@@ -177,8 +181,8 @@ bts_section('The upgrade runs migration 0045', static function () use ($site): v
 
 bts_section('Running it again changes nothing', static function () use ($site): void {
     $before = ga_snapshot($site);
-    $counts = bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/generated-text-trash-migration.php"; bts_out([bms_generated_text_migrate($pdo, $prefix), bms_generated_text_migrate_trash($pdo, $prefix)]);');
-    bts_check($counts === [['title' => 0, 'seo_title' => 0, 'description' => 0, 'in_sitemap' => 0], ['title' => 0, 'seo_title' => 0, 'description' => 0]] && ga_snapshot($site) === $before, 'Its steps, run again, change nothing (' . ga_show($counts) . ')');
+    bts_run($site, '(require __DIR__ . "/_bonumark_stream/migrations/php/' . GA_MIGRATION . '.php")($pdo, $prefix); bts_out(true);');
+    bts_check(ga_snapshot($site) === $before, 'Its step, run again, changes nothing');
 });
 
 bts_site_stop($site);
