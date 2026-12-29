@@ -55,9 +55,14 @@ The rate limit set in Remote Posting counts each endpoint on its own: `/api/v1/s
 
 A request without a token is never refused with `429`, and a request to `/api/v1/status` without a token is not counted. See [Error responses](#error-responses) for the `Retry-After` header.
 
+Images have two limits of their own:
+
+- **A day.** A token stores at most 1 GB of images in any 24 hours, the smaller sizes the site makes of them included: through `POST /api/v1/media`, `POST /api/v1/media/import` and the uploads and imports of a post. A request that would go past it gets `429 media_daily_limit` and stores nothing. `Retry-After` is the time until enough of what the token stored is a day old. An image deleted for good in Media no longer counts. The limit is checked before an image is stored, so the last ones, with their smaller sizes, can bring it a little past 1 GB.
+- **Imports.** The images one request imports from other servers have 20 seconds to arrive, all together, redirects included. Two requests can import at the same moment. The next one gets `429 media_import_busy`, before it has done anything: send it again, with the same idempotency key, after the seconds in `Retry-After`.
+
 ## Audit log
 
-Remote Posting's **Recent API activity** lists the latest entries of the API audit log. A request is recorded only when its token matches an active token, under that token: a request without a token, with a token that matches none, or sent while the API is disabled adds nothing to the log. A request refused for its token's scopes is recorded as `scope_denied`, and one refused by its token's rate limit as `rate_limited`. A status check with a token, `GET /api/v1/status`, is recorded as `status_check` once its answer is built. Once its token has been checked, any other failure of a request to `/api/v1/status`, `/api/v1/stream/posts`, `/api/v1/media` or `/api/v1/media/import` is recorded with its HTTP status and error code, `500 server_error` included: a status check as `status_check_error`; a read, `GET /api/v1/stream/posts`, as `stream_read_error`; a post, `POST /api/v1/stream/posts`, as `remote_draft_error`, `remote_publish_error` or `remote_schedule_error`, by the status it asked for; a media upload as `remote_media_error`; and a media import as `remote_media_import_error`. Creating and revoking a token in Admin are recorded too. A repeat of a post request that gets its stored answer (see [Idempotency](#idempotency)) is recorded as `idempotency_replay`, with the stored answer's status, and is shown as a success or a failure as that answer was: a stored `500 server_error` is a failure. Each new entry removes up to 100 entries older than 90 days, the oldest first; nothing else removes them. While no entry is recorded, as while the API is off or no client uses it, older entries stay, and Recent API activity still lists the latest of them.
+Remote Posting's **Recent API activity** lists the latest entries of the API audit log. A request is recorded only when its token matches an active token, under that token: a request without a token, with a token that matches none, or sent while the API is disabled adds nothing to the log. A request refused for its token's scopes is recorded as `scope_denied`, and one refused by its token's rate limit as `rate_limited`. A status check with a token, `GET /api/v1/status`, is recorded as `status_check` once its answer is built. Once its token has been checked, any other failure of a request to `/api/v1/status`, `/api/v1/stream/posts`, `/api/v1/media` or `/api/v1/media/import` is recorded with its HTTP status and error code, `500 server_error` included: a status check as `status_check_error`; a read, `GET /api/v1/stream/posts`, as `stream_read_error`; a post, `POST /api/v1/stream/posts`, as `remote_draft_error`, `remote_publish_error` or `remote_schedule_error`, by the status it asked for; a media upload as `remote_media_error`; and a media import as `remote_media_import_error`. Creating and revoking a token in Admin are recorded too. An entry keeps the address the request was sent to, up to 255 characters, with `?` in place of bytes that are no text. A repeat of a post request that gets its stored answer (see [Idempotency](#idempotency)) is recorded as `idempotency_replay`, with the stored answer's status, and is shown as a success or a failure as that answer was: a stored `500 server_error` is a failure. Each new entry removes up to 100 entries older than 90 days, the oldest first; nothing else removes them. While no entry is recorded, as while the API is off or no client uses it, older entries stay, and Recent API activity still lists the latest of them.
 
 ## Idempotency
 
@@ -163,7 +168,7 @@ By default it returns published posts ordered by ascending database ID. Supporte
 - `per_page`: `1` through `100`
 - `orderby`: `id`, `created_at`, `updated_at`, or `published_at`
 - `order`: `asc` or `desc`
-- `modified_after`: a date or ISO-8601 timestamp
+- `modified_after`: a date or ISO-8601 timestamp, in UTC unless it says otherwise. A `modified_at` this API gave works as it is, such as `modified_after=2026-12-29T01:01:21+00:00`: an address turns the `+` into a space, and it is read as the `+` it was. `%2B`, or `Z` for `+00:00`, works too
 - `include_html`: `1` to include rendered HTML alongside Markdown
 - `id`: retrieve one Stream post by stable database ID
 
@@ -173,6 +178,8 @@ Example catalog request:
 curl -H "Authorization: Bearer YOUR_API_TOKEN_HERE" \
   "https://example.com/api/v1/stream/posts?status=published&per_page=100&page=1&orderby=id&order=asc&include_html=1"
 ```
+
+`title` is the title of the post's own page, without the site's name: its search title, or the one the site makes from its text, up to 65 characters. The Internal title, which a request that creates a post sends as `title`, is the owner's: no page, feed or search shows it, and the read API doesn't give it. `content.markdown` is the post's text as it was sent.
 
 The catalog response includes `posts`, `pagination`, and normalized filters. Each published post includes its stable ID, title, slug, status, permalink, description, category, tags, Markdown content, optional rendered HTML, content hash where the site has a usable `security_salt` (see below), pin state, timestamps, and public metadata. The response also sends `X-Bonumark-Total` and `X-Bonumark-Total-Pages` headers.
 A category and each tag have an `id`, a `name` and a `slug`. The `name` tells two tags apart. The `slug` keeps the name's Latin letters and digits, with a number after it when another name has the same one: `C++` is `c`, and `C#` then `c-2`. For a name without a Latin letter or digit, it is made from the name.
@@ -281,7 +288,7 @@ Use `media_display: "gallery"` with one to four existing, uploaded, or imported 
 }
 ```
 
-The first gallery image becomes `featured_media` for social metadata and backward compatibility. Non-image media is rejected in gallery mode. Existing clients keep the current inline behavior when `media_display` is omitted.
+The first gallery image becomes `featured_media` for social metadata and backward compatibility. Non-image media is rejected in gallery mode. A gallery shows the alt text and caption the media library has for a picture. So for one named by its ID or address, an `alt_text` or `caption` sent in `media_items` is not used, and the answer gives the library's words. An image the request uploads or imports is stored with the words sent for it, and shows those. Existing clients keep the current inline behavior when `media_display` is omitted.
 
 ### Create a post and upload image media in the same request
 
@@ -344,6 +351,7 @@ Optional fields:
 
 Notes:
 
+- **Each field has one kind,** as `docs/openapi/bonumark-stream-api.json` gives it: text, a whole number from 1 up for a media ID, `true` or `false`, an object, or a list of one of these. A field of another kind, such as a list for `content`, `17` or `["17"]` for `media_ids`, or the text `"17"` for `media_id`, is refused with `invalid_field`, whose message names the field, such as `media_ids[0]`. It is never made into text or a number. A field that is `null`, or an empty text where none is taken, counts as not sent. A field the API doesn't know, such as `tags`, is ignored.
 - `content` may also be sent as `body` or `body_markdown`.
 - `date` is a day of the calendar, written `YYYY-MM-DD`, up to today; tomorrow is taken too, for a client ahead of the site's clock. Any other is refused with `invalid_date`. The site keeps it with the post, and the read API gives it as `metadata.date_published`. It doesn't change when the post goes out, or the date its page, the Stream and the feeds show: that is when it was sent. A scheduled post gets the day it goes out.
 - Posts may be text-only, media-only, or text with embedded media.
@@ -351,6 +359,8 @@ Notes:
 - `media_display` defaults to `inline`. Use `gallery` to store one to four image items as an ordered photo gallery without inserting them into the Markdown body.
 - A post embeds at most four media items, inline as in a gallery, counting every reference, upload, and import together. A post with more is refused with `media_limit`, or `media_gallery_limit` in a gallery.
 - The whole post is checked before any media it uploads or imports is stored: its media, its content and length, and its schedule. A refused post stores no media. If the post fails before it is saved, after its media was stored, the media is removed. An error on the site while the post is being saved keeps the media, since the post may have been saved.
+- An entry of `media_imports` may also be the image's address alone, as text.
+- A library item that is no image, named by its ID or address, shows as **Admin → Media** writes it: a link, which the page makes a player of for a video or a sound. Its `markdown` is that link, with the `alt_text` sent for it, or its own, as the words.
 - Gallery mode accepts images only. The first gallery image also becomes `featured_media` for existing themes, feeds, and social metadata.
 - Content plus embedded media must be 5,000 characters or fewer.
 - Referenced media URLs must point to existing Bonumark media library items.
@@ -358,11 +368,11 @@ Notes:
 - One-step uploads and URL imports inside `POST /api/v1/stream/posts` only work when remote media uploads are enabled and the token also has the `media:upload` scope.
 - URL imports accept public HTTP/HTTPS image URLs only. Bonumark rejects local, private, reserved, unsafe, non-image, oversized, or unsupported remote files.
 - Known fake 1x1 placeholder uploads are rejected with `placeholder_media_rejected`.
-- In the Markdown the API writes for an embedded image, a `[` or `]` in the alt text is written as `(` or `)`, so the image shows: alt text `Chart [2024]` is written `![Chart (2024)](https://example.com/media/2026/01/chart.png)`. The media item keeps its alt text as sent.
-- Slugs are normalized and made unique if needed.
+- In the Markdown the API writes for an embedded image, a `[` or `]` in the alt text is written as `(` or `)`, and a code mark (`` ` ``) as an apostrophe, so the image shows: alt text `Chart [2024]` is written `![Chart (2024)](https://example.com/media/2026/01/chart.png)`. The media item keeps its alt text as sent.
+- Slugs are normalized and made unique if needed. One so long that a number doesn't fit after it is cut to 180 letters first.
 - A request always creates a new post and never changes one that exists. When the slug, the one asked for or the one made from the text, is taken, the post gets the next free slug, such as `my-post-2`, also when another post takes the slug while the request is saved.
 - `title`, `description`, `seo_title`, and `robots` are each kept on one line: a line break, vertical tab, form feed, or line or paragraph separator (U+0085, U+2028, U+2029) in them is stored as a space.
-- `scheduled_at` and `publish_at` take a date and time in the site timezone, written `YYYY-MM-DDTHH:MM` or `YYYY-MM-DD HH:MM` with optional seconds, and are stored internally as UTC. A time with `Z` or a UTC offset, or one not more than 60 seconds ahead, is refused with `invalid_scheduled_at`.
+- `scheduled_at` and `publish_at` take a date and time in the site timezone, written `YYYY-MM-DDTHH:MM` or `YYYY-MM-DD HH:MM` with optional seconds, and are stored internally as UTC. A time with `Z` or a UTC offset, one the calendar doesn't have, such as February 30, or one not more than 60 seconds ahead, is refused with `invalid_scheduled_at`. With the status `draft` or `published`, either field is refused with `invalid_field`: the post would not wait for that time.
 
 ### Draft response
 
@@ -450,7 +460,9 @@ Remote media uploads only work when all of these are true:
 - Remote image uploads are enabled by the Admin.
 - The token has the `media:upload` scope.
 - The uploaded file passes the existing Bonumark media validation rules.
-- The uploaded file is an image. Non-image media remains admin-only in this pass.
+- The uploaded file is a JPG, PNG, GIF, or WebP image. What is in the file decides, not its name: a WebP named `photo.jpg`, or a photo named `IMG_4021`, is taken, and stored with its own ending. Non-image media remains admin-only in this pass.
+- The file fits the server: at most the site's own limit under **Admin → Settings → Writing**, and for a multipart form PHP's `upload_max_filesize` and `post_max_size`, which are 2 MB and 8 MB unless the host raised them. The answer names the size it takes. PHP's two limits don't apply to a JSON upload.
+- The file's name is UTF-8 text of at most 255 characters.
 - The image fits the memory the server has to process it: its width × height × 8 bytes is no more than the memory PHP has left. A larger one is refused with `media_upload_invalid` and a message that names the size to resize it to. See `docs/MEDIA-PRIVACY.md`.
 
 Multipart form request fields:
@@ -526,7 +538,8 @@ Remote media imports only work when all of these are true:
 - The URL is public HTTP or HTTPS on port 80 or 443.
 - The URL resolves only to public IP addresses.
 - The downloaded file passes Bonumark media validation.
-- The downloaded file is an image.
+- The downloaded file is a JPG, PNG, GIF, or WebP image, whatever its address ends in or the server calls it.
+- The image arrives within 20 seconds, redirects included; see [Rate limits](#rate-limits).
 
 Request:
 
@@ -573,12 +586,14 @@ Error codes, by HTTP status:
 | `405` | `method_not_allowed` | The endpoint does not serve the request's method. See [Methods](#methods). |
 | `409` | `idempotency_key_conflict` | The idempotency key was already used for a different request. |
 | `409` | `idempotency_key_processing` | A matching idempotent request is still processing. |
-| `413` | `payload_too_large` | The request body is larger than the endpoint accepts. |
-| `413` | `media_too_large` | A JSON base64 image is larger than the media upload limit set under **Admin → Settings → Writing**. A multipart upload over that limit gets `422 media_upload_invalid`. An image import over 8 MB gets `422 media_import_failed`, and one over the media upload limit `422 media_upload_invalid`. |
+| `413` | `payload_too_large` | The request body is larger than the endpoint accepts, or a multipart upload is larger than PHP's `post_max_size`; its message then names both sizes. |
+| `413` | `media_too_large` | A JSON base64 image is larger than the media upload limit set under **Admin → Settings → Writing**. A multipart upload over that limit, or over PHP's `upload_max_filesize`, gets `422 media_upload_invalid`. An image import over 8 MB gets `422 media_import_failed`, and one over the media upload limit `422 media_upload_invalid`. |
 | `413` | `content_too_large` | The post is longer than 5,000 characters, counting the Markdown of any embedded media. |
 | `413` | `post_too_large` | Generated post document exceeds the API size limit. |
+| `422` | `invalid_field` | A field is of another kind than the API takes, or holds a value it can't store; the message names it. See the notes under [Create stream post](#create-stream-post). |
+| `422` | `invalid_date` | `date` is not a day of the calendar written `YYYY-MM-DD`, or is a day to come. |
 | `422` | `invalid_status` | Status must be `draft`, `published`, or `scheduled`; when reading posts, `published`. |
-| `422` | `invalid_scheduled_at` | The scheduled date/time is not a date and time in the site timezone, such as one with `Z` or a UTC offset, or it is not more than 60 seconds ahead. |
+| `422` | `invalid_scheduled_at` | The scheduled date/time is not a date and time in the site timezone, such as one with `Z` or a UTC offset, the calendar doesn't have it, or it is not more than 60 seconds ahead. |
 | `422` | `scheduled_at_required` | A scheduled request has no time: `scheduled_at`, or `publish_at` when `scheduled_at` is not sent, is missing or empty. |
 | `422` | `content_required` | Content is empty and no media is embedded. |
 | `422` | `invalid_media_display` | `media_display` is neither `inline` nor `gallery`. |
@@ -604,11 +619,14 @@ Error codes, by HTTP status:
 | `422` | `invalid_modified_after` | `modified_after` is not a valid date or ISO-8601 timestamp. |
 | `428` | `publish_confirmation_required` | A published request needs explicit confirmation. |
 | `429` | `rate_limited` | The token, or the client address, reached the rate limit on this endpoint; see [Rate limits](#rate-limits). The `Retry-After` header gives the whole seconds, at least 1, until a request is taken again. While a site's upgrade waits for its database migration, every request with a token gets this answer, with `Retry-After: 60`. |
+| `429` | `media_daily_limit` | The image would bring what the token stored in 24 hours over 1 GB; see [Rate limits](#rate-limits). |
+| `429` | `media_import_busy` | Two other requests are importing images; see [Rate limits](#rate-limits). |
 | `500` | `idempotency_failed` | The idempotency key could not be checked or recorded. |
 | `500` | `idempotency_response_invalid` | The response stored for a repeated idempotency key could not be read. |
 | `500` | `media_temp_failed` | A base64 image upload could not be written to a temporary file. |
 | `500` | `server_error` | An error on the site stopped the request. |
 | `503` | `not_installed` | Bonumark Stream is not installed. |
+| `503` | `site_updating` | An upgrade is putting its files in place, which takes a moment. Nothing was done: send the request again after the seconds in `Retry-After`. |
 | `503` | `server_error` | The site's database can't be read. Nothing was done: send the request again after the seconds in `Retry-After`. |
 
 A `422` error's message is Bonumark's own reason, such as "The uploaded file does not appear to be a valid image." Any other failure, such as a database error, answers HTTP `500` with the code `server_error` and the message "The API request could not be completed."; the site's PHP error log keeps the detail. The other `500` codes, `idempotency_failed`, `idempotency_response_invalid`, and `media_temp_failed`, name the step that failed, and the error log records them too.
