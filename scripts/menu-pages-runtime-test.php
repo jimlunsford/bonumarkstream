@@ -26,9 +26,11 @@
  * - Settings -> Navigation goes on listing every item, says which one
  *   visitors don't see, and why. Moving a Page to Drafts or Trash, or
  *   changing its Slug, says so when the menu has that Page, and only then.
- * - The Static Site Export's menu follows the same rule. It links to the
- *   owner's Profile only when a visitor would see that Profile, and nothing
- *   else in the export links to a private one.
+ * - The Static Site Export's menu follows the same rule. It has no link to
+ *   the owner's Profile, whose page the export doesn't hold, public or
+ *   private, and nothing else in the export links to a private one.
+ * - The menu holds 100 items. One more, a Page or a link, is refused with a
+ *   message that says so, and the menu stays as it is.
  * - A menu label is cut at 80 letters, in any script and in emoji, whether
  *   it was typed or is a Page's title, and the other items stay. A menu that
  *   can't be written, here for a label that isn't valid UTF-8, is refused
@@ -511,7 +513,8 @@ bts_section('The Static Site Export', static function () use ($site, &$owner, $e
     $visibility('public');
     $menus = $exported($site, $owner);
     $files = ['static/index.html', 'static/stream/index.html', 'static/stream/a-post/index.html', 'static/pages/mooring-rates/index.html'];
-    bts_check(array_diff($files, array_keys($menus)) === [] && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Rates","Profile"]'], 'Every page of the export has the menu with the published Page, the owner\'s Profile, and no other Page (' . bts_show($menus) . ')');
+    bts_check(array_diff($files, array_keys($menus)) === [] && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Rates"]'], 'Every page of the export has the menu with the published Page and no other, and no link to the owner\'s Profile, which the export has no page of (' . bts_show($menus) . ')');
+    bts_check(in_array('Profile', mp_labels(mp_visit($site, '/')['body']), true), 'On the site itself visitors see that link');
     // Private, as the live site shows it to visitors.
     $visibility('private');
     $linked = [];
@@ -576,7 +579,7 @@ bts_section('The site\'s own links while Pages of the menu are hidden', static f
     mp_check($site, 'With two of its Pages in Drafts', ['Home', 'Now', 'Feed', 'Code', 'Profile', 'Sign in'], ['/pages/about/', '/pages/contact/']);
     bts_check_same(mp_labels(bts_request($site, '/', $owner)['body']), ['Home', 'Now', 'Feed', 'Code', 'Profile', 'Dashboard'], 'The menu the owner sees');
     $menus = $exported($site, $owner);
-    bts_check(isset($menus['static/index.html']) && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Now","Feed","Code","Profile"]'], 'So does the menu of every page of the export (' . bts_show($menus) . ')');
+    bts_check(isset($menus['static/index.html']) && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Now","Feed","Code"]'], 'The menu of every page of the export has the same Pages (' . bts_show($menus) . ')');
     $set('private', '0');
 });
 
@@ -632,6 +635,27 @@ $meet = static function (string $first, bool $saved) use ($site, &$owner): void 
 bts_section('A Page and a custom link added at the same moment, the Page first', static fn() => $meet('page', true));
 bts_section('A Page and a custom link added at the same moment, the link first', static fn() => $meet('custom', true));
 bts_section('The same on a site that never saved a menu', static fn() => $meet('page', false));
+
+bts_section('A menu with all the items it holds', static function () use ($site, &$owner): void {
+    $items = [['Home', '/']];
+    for ($number = 2; $number < 100; $number++) {
+        $items[] = ['Link ' . $number, '/link-' . $number . '/'];
+    }
+    mp_menu($site, $items);
+    $add = static function (string $kind) use ($site, &$owner): array {
+        $form = ['csrf_token' => bts_token(bts_request($site, '/admin/navigation.php', $owner)['body']), 'primary_navigation_enabled' => '1'];
+        $answer = bts_request($site, '/admin/navigation.php', $owner, $form + ($kind === 'page' ? ['nav_action' => 'add_page', 'page_slug' => 'now'] : ['nav_action' => 'add_custom', 'custom_label' => $kind, 'custom_url' => '/' . $kind . '/']));
+        return mp_notices($answer['status'] === 302 ? bts_request($site, '/admin/navigation.php', $owner)['body'] : $answer['body']);
+    };
+    $full = ['The menu holds 100 items, and it is full, so nothing was added. Remove an item first.'];
+    bts_check_same($add('last'), ['Custom link added to navigation.'], 'The 100th item');
+    $labels = array_column(mp_listed($site, $owner), 0);
+    bts_check(count($labels) === 100 && end($labels) === 'last', 'The menu has it, and 100 in all (' . count($labels) . ')');
+    bts_check_same([$add('one-more'), $add('page')], [$full, $full], 'A 101st, a link and a Page');
+    bts_check_same(array_column(mp_listed($site, $owner), 0), $labels, 'The menu then');
+    mp_menu($site, array_slice($items, 0, 98));
+    bts_check_same($add('page'), ['Page added to navigation.'], 'Once an item is removed');
+});
 
 bts_section('What an addition refuses, and what Save writes', static function () use ($site, &$owner): void {
     $now = ['nav_action' => 'add_page', 'page_slug' => 'now', 'primary_navigation_enabled' => '1'];

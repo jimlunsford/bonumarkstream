@@ -132,9 +132,22 @@ Themes should allow grid/flex children to shrink with `min-width: 0`, constrain 
 
 ## Theme Health
 
-Theme Health validates installed theme metadata and every declared layout before activation. It lists errors, which keep a theme from being activated, and from being used while it is active, and warnings, which do not: a theme that declares no stylesheet or no screenshot, and an SVG image or screenshot its `theme.json` declares.
+Theme Health validates installed theme metadata and every declared layout before activation. It lists errors, which keep a theme from being activated, and from being used while it is active, and warnings, which do not: a theme that declares no stylesheet or no screenshot, and an SVG image or screenshot its `theme.json` declares. While the chosen theme has an error, the site shows Midnight Ledger, and **Admin → Settings → Themes** and System Check's **Public theme** row say why.
 
 A declared but missing, malformed, unsupported, or structurally invalid layout must fail validation. Bonumark Stream does not execute or interpret unvalidated theme input.
+
+## What a stylesheet can load
+
+A theme's stylesheets load files of the theme alone. Name each by its address relative to the stylesheet, such as `url("../images/paper.webp")` in `assets/css/theme.css`, or write it as a `data:` address. Any other address is an error in Theme Health:
+
+- one on another server, such as `https://fonts.example/font.css`, `//cdn.example/paper.webp`, or an `@import` of either: ship the font or the image with the theme, and declare it in `theme.json`
+- one on the site itself but outside the theme's folder, such as `/media/2026/01/paper.jpg` or `../../../other-theme/assets/images/paper.webp`: copy the file into the theme
+
+**Install Theme** refuses such a theme and names the stylesheet and the address. A theme that is installed already is not loaded until it is corrected: the site shows Midnight Ledger. So a visitor's browser, and yours, asks no other server for anything on a theme's account.
+
+The stylesheet is read as a browser reads it. `url()` with and without quotes, `@import`, `image-set()`, `image()`, `src()`, upper case, escapes such as `\75rl(`, `//` addresses, and backslashes all count; comments and the text of `content` don't. Some things can't be checked and are errors too: an address that `image-set()`, `image()` or `src()` takes from another value, as in `image-set(var(--paper))`, for which `background: var(--paper)` with `--paper: url(...)` does the same; an `@import` of a `data:` address; an `@import` of a file that isn't a `.css` file; and a stylesheet in a character set other than UTF-8, or one so long that PHP can't read it.
+
+The account page, with sign-in, password reset and Edit Profile, also has a policy of its own: whatever a stylesheet asks for, the browser loads images there only from the site itself.
 
 ## Theme asset versioning
 

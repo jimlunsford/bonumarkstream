@@ -652,12 +652,78 @@
         renderSelectedFiles();
       }
 
+      // url, which starts at start in text, without the marks that close bold
+      // or italics around it, as in **see https://example.com/a**: marks that
+      // open before it in its paragraph, at its end or before a letter outside
+      // ASCII. Of several underscores the last close, as in Foo_-_Bar_, and
+      // of asterisks those that leave the ones after them in pairs. Where the
+      // next ones after it close, those in it are its own, as in
+      // *see https://example.com/* now*.
+      // bms_link_preview_without_marks() reads the same.
+      function withoutMarks(text, start, url) {
+        if (!/[*_]/.test(url)) {
+          return url;
+        }
+        // Marks in code, and underscores inside a word, are text.
+        function plain(part) {
+          return part.replace(/(`[^`]*`)|([\p{L}\p{N}]\p{M}*)(_+)(?=[\p{L}\p{N}])/gu, function (whole, code, letter, marks) {
+            return code ? 'x'.repeat(code.length) : letter + 'x'.repeat(marks.length);
+          });
+        }
+        var rest = plain(text.slice(start + url.length).split(/\n[ \t\r]*\n/)[0]);
+        var before = plain(text.slice(0, start).split(/\n[ \t\r]*\n/).pop());
+        before = before.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1')
+          .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1$2').replace(/(^|[^_])_([^_]+)_(?!_)/g, '$1$2');
+        // 1 for italics, 2 for bold and 3 for both, by their mark.
+        var open = { '*': 0, '_': 0 };
+        before.replace(/\*+|_+/g, function (marks, offset) {
+          if (!/[A-Za-z0-9@#\/\\=]/.test(before.charAt(offset - 1)) && !/\s/.test(before.charAt(offset + marks.length))) {
+            open[marks.charAt(0)] |= Math.min(marks.length, 3);
+          }
+          return marks;
+        });
+        function closesLater(mark, bold) {
+          var marks = mark === '*' ? /\*+/g : /_+/g;
+          for (var next = marks.exec(rest); next; next = marks.exec(rest)) {
+            var last = rest.charAt(next.index - 1);
+            if ((bold || next[0].length === 1) && last !== '/' && last !== '=') {
+              return (!bold || next[0].length > 1) && /\S/.test(last) && !/[A-Za-z0-9]/.test(rest.charAt(next.index + next[0].length));
+            }
+          }
+          return false;
+        }
+        var marks = /\*+|_+/g;
+        var held = plain(url);
+        var ends = { '*': url.length, '_': url.length };
+        for (var run = marks.exec(held); run; run = marks.exec(held)) {
+          var mark = run[0].charAt(0);
+          var length = run[0].length;
+          var closing = open[mark] === 3 && length < 3 ? 2 : open[mark];
+          var after = held.slice(run.index + length).replace(/^[.,;:!?)\]}'~|*_-]+/, '');
+          if (closing === 0 || length < closing || run.index < 9) {
+            continue;
+          }
+          if (/^https?:\/\//i.test(after)) {
+            return url.slice(0, run.index);
+          }
+          if ((after !== '' && !/^[^\x00-\x7F]/.test(after)) || closesLater(mark, closing > 1)) {
+            continue;
+          }
+          var pairs = (held.slice(run.index + length).match(/\*+/g) || []).filter(function (other) { return other.length >= closing; }).length % 2 === 0;
+          if (mark === '_' || (pairs && ends[mark] === url.length)) {
+            ends[mark] = run.index + (after === '' ? length - closing : 0);
+          }
+        }
+        return url.slice(0, Math.min(ends['*'], ends['_']));
+      }
+
       // The first address in the text, as bms_link_preview_first_url() finds
       // it: a bracket belongs to it while its pair does, as in
       // /wiki/Bit_(horse), and an apostrophe inside it does too. Punctuation
-      // after it does not.
+      // after it does not, nor do the marks of bold or italics around it.
       function firstUrl(text) {
-        var match = String(text || '').match(/\bhttps?:\/\/[^\s<>"]+/i);
+        text = String(text || '');
+        var match = text.match(/\bhttps?:\/\/[^\s<>"]+/i);
         if (!match) {
           return '';
         }
@@ -676,7 +742,7 @@
             open.pop();
           }
         }
-        return url.slice(0, open.length ? open[0][0] : end).replace(/[.,;:!?']+$/, '');
+        return withoutMarks(text, match.index, url.slice(0, open.length ? open[0][0] : end)).replace(/[.,;:!?']+$/, '');
       }
 
       function setLinkPreviewFields(previewData, enabled) {
@@ -793,6 +859,8 @@
           body.set('csrf_token', token);
         }
         var requestId = ++linkPreviewRequestId;
+        // The card that was there gives way to this one.
+        linkPreviewLastUrl = '';
         linkPreview.hidden = false;
         linkPreview.innerHTML = '<div class="stream-compose-link-preview-loading">Loading link preview…</div>';
         linkPreview.classList.add('is-visible', 'is-loading');
@@ -832,17 +900,26 @@
           return;
         }
         var url = firstUrl(textarea.value);
+        // One that waits is for the text as it was a moment ago, as before the
+        // second mark of the ** that closes bold.
+        if (linkPreviewTimer) {
+          window.clearTimeout(linkPreviewTimer);
+          linkPreviewTimer = null;
+        }
         if (!url) {
           linkPreviewLastUrl = '';
           linkPreviewRemovedUrl = '';
           clearLinkPreview(false);
           return;
         }
+        if (url === linkPreviewRemovedUrl && url !== linkPreviewLastUrl) {
+          // Back at the address whose card was removed, from another one.
+          linkPreviewRequestId += 1;
+          linkPreviewLastUrl = url;
+          clearLinkPreview(false);
+        }
         if (url === linkPreviewRemovedUrl || url === linkPreviewLastUrl) {
           return;
-        }
-        if (linkPreviewTimer) {
-          window.clearTimeout(linkPreviewTimer);
         }
         linkPreviewTimer = window.setTimeout(function () {
           fetchLinkPreview(url);

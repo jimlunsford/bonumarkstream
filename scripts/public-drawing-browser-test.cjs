@@ -2,7 +2,12 @@
 // (scripts/fixtures/public-tour.php) draw, signed out, at 1440 x 900 and
 // 390 x 844. Started by scripts/public-drawing-runtime-test.php.
 //
-//   node public-drawing-browser-test.cjs <base URL> <report directory>
+//   node public-drawing-browser-test.cjs <base URL> <report directory> [<visits>]
+//
+// With <visits>, a file of pages to open, each {who, path, cookies}, it opens
+// those alone and writes visits: each page with the addresses it asked
+// https://pictures.example for, the names of the images of that site that
+// show, and the body's cursor.
 //
 // Writes results.json, per size (desktop, phone):
 //   code     per page (Home's card of the code-note post, the post's own
@@ -36,7 +41,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const [base, out] = process.argv.slice(2);
+const [base, out, visits] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install is required.');
 }
@@ -124,7 +129,50 @@ const likeRow = (row) => {
   };
 };
 
+// Opens each page of the file visits, and answers what it asks of
+// https://pictures.example with an image of one pixel.
+const openVisits = async () => {
+  const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
+  const seen = {visits: [], errors: []};
+  for (const {who, path: address, cookies} of JSON.parse(fs.readFileSync(visits, 'utf8'))) {
+    const context = await browser.newContext({viewport: SIZES[0][1]});
+    await context.addCookies(Object.entries(cookies).map(([name, value]) => ({name, value: decodeURIComponent(value), url: base})));
+    const asked = new Set();
+    await context.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === 'https://pictures.example') {
+        asked.add(url.pathname);
+        return route.fulfill({contentType: 'image/png', body: picture});
+      }
+      return url.origin === base ? route.continue() : route.abort();
+    });
+    const page = await context.newPage();
+    try {
+      await page.goto(base + address, {waitUntil: 'networkidle'});
+      // An image that loads when it comes into view.
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await page.waitForLoadState('networkidle');
+      await page.waitForTimeout(150);
+      const [shown, cursor] = await page.evaluate(() => [
+        Array.from(document.images).filter((image) => image.src.startsWith('https://pictures.example/') && image.complete && image.naturalWidth > 0).map((image) => image.src.split('/').pop()).sort(),
+        getComputedStyle(document.body).cursor,
+      ]);
+      seen.visits.push({who, path: address, asked: Array.from(asked).sort(), shown, cursor});
+    } catch (error) {
+      seen.errors.push(address + ': ' + String(error.message || error).split('\n')[0]);
+    }
+    await context.close();
+  }
+  await browser.close();
+  fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(seen));
+};
+
 (async () => {
+  if (visits) {
+    await openVisits();
+    return;
+  }
   // Likes from a client of its own, to reach the site's limit: the
   // browser's like is then refused too, as the limit counts the address.
   const likes = await request.newContext({baseURL: base});

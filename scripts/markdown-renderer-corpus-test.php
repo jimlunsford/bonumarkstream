@@ -1503,7 +1503,7 @@ function renderer_editor_spaces(string $editor, array $inputs, array $images): a
                 (v) => { const lines = v.split('\n'); return lines.map((line, index) => md.mdHardBreakSpaces(lines, index)).join('|'); }],
             mdOneLine: [(v) => v.replace(/ *\n/g, ' '), (v) => md.mdOneLine(v)],
             mdWithoutDescriptor: [(v) => v.replace(/[ \t\n\x0B\f\r]+\d+[wx]$/i, ''), (v) => md.mdWithoutDescriptor(v)],
-            mdWrapMarker: [(v) => { const lead = v.match(/^\s*/)[0]; const core = v.slice(lead.length).replace(/\s+$/, ''); return core === '' ? v : lead + '**' + core + '**' + v.slice(lead.length + core.length); }, (v) => md.mdWrapMarker(v, '**')],
+            mdWrapMarker: [(v) => { const lead = v.match(/^[\s\u0000]*/)[0]; const core = v.slice(lead.length).replace(/[\s\u0000]+$/, ''); return core === '' ? v : lead + '**' + core + '**' + v.slice(lead.length + core.length); }, (v) => md.mdWrapMarker(v, '**')],
             MD_TABLE_DIVIDER: [(v) => oldDivider.test(v), (v) => md.MD_TABLE_DIVIDER.test(v)],
         };
         const same = {};
@@ -1846,6 +1846,22 @@ foreach (['https://a*b*c', '*https://a/*', 'https://a/*_', '**https://a**b', '_ 
     }
 }
 renderer_check($slow === [], 'Texts of 200 KB with marks and addresses are rendered within 5 seconds each' . ($slow === [] ? '' : '; not: ' . implode(', ', $slow)));
+// Work 90C: also where the marks after an address say nothing until the end,
+// which each address of the text asks for.
+$slow = [];
+foreach (['*a |https://e.com/a/* |z*', '**a |https://e.com/a/** |z**', '_a |https://e.com/a/_ |z_', '*a |https://e.com/a/*b/* |z*', '*a |https://e.com/a* =* |z*', '**a |https://e.com/a=**b |', '*a |https://e.com/a* ** |z*'] as $text) {
+    [$start, $piece, $end] = explode('|', $text);
+    $fastest = INF;
+    for ($run = 0; $run < 2; $run++) {
+        $began = microtime(true);
+        bms_markdown_to_html($start . str_repeat($piece, intdiv(200000, strlen($piece))) . $end, false);
+        $fastest = min($fastest, microtime(true) - $began);
+    }
+    if ($fastest > 1) {
+        $slow[] = $text . ' (' . round($fastest, 1) . ' s)';
+    }
+}
+renderer_check($slow === [], 'Texts of 200 KB whose addresses all look to the end for the marks that close take under a second each' . ($slow === [] ? '' : '; not: ' . implode(', ', $slow)));
 mt_srand(8901);
 $addressPieces = ['https://e.com', 'https://e.com/a', 'https://e.com/a_b', 'https://e.com/*', 'https://e.com/*/x', 'https://e.com/2026*/x', 'https://e.com/_x', 'https://e.com/a_', 'https://e.com/a_(b)', "https://e.com/\u{6771}", 'HTTP://E.COM/A*B',
     '*', '**', '***', '_', '__', '*', '**', '_', '**', ' ', ' ', ' ', '.', ',', ')', '(', '-', '/', "'", '"', '<', '&', "\n", '`a*b_c`', '[l_m](/n_o)', '[*p*](/q)',

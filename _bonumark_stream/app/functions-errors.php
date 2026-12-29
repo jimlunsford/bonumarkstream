@@ -242,6 +242,11 @@ function bms_answer_public_route(string $kind, callable $route): void
         'room' => str_repeat("\0", 262144),
     ];
     register_shutdown_function('bms_finish_public_route');
+    if ($kind === 'account') {
+        // Before anything sends the page's headers, and for the notice in
+        // the page's place too.
+        bms_load_images_from_this_site_only();
+    }
     try {
         // This runs config.php, where an error can stop PHP as well. A buffer
         // it opens, such as one that compresses the page, is under the route's own.

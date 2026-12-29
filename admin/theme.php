@@ -40,6 +40,7 @@ foreach ($packages as $themePackage) {
     }
 }
 $activeThemeName = (string)($packages[$activePackage]['name'] ?? $activePackage);
+$notLoaded = bms_public_theme_not_loaded();
 
 bms_admin_header('Themes', [
     ['label' => 'Install Theme', 'href' => bms_admin_url('theme-install.php'), 'style' => 'primary'],
@@ -48,6 +49,9 @@ bms_admin_header('Themes', [
 <div class="appearance-detail">
 <p class="meta settings-detail-intro">Choose the public site presentation. Themes do not change Admin appearance.</p>
 <p class="meta">Active: <strong><?= htmlspecialchars($activeThemeName, ENT_QUOTES, 'UTF-8') ?></strong> · <?= (int)$themeCount ?> installed</p>
+<?php if ($notLoaded !== null): ?>
+<div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong><?= htmlspecialchars($notLoaded['name'], ENT_QUOTES, 'UTF-8') ?> is chosen, but the site can't use it.</strong><p><?= htmlspecialchars(implode(' ', $notLoaded['errors']), ENT_QUOTES, 'UTF-8') ?></p></div></div></div>
+<?php endif; ?>
 
 <?php if ($discoveryIssues): ?>
   <section class="panel appearance-attention-panel">

@@ -11,14 +11,15 @@ const BMS_LINK_PREVIEW_IMAGE_LIMIT = 2048;
  * The first http or https address in $text, as the composer finds the one it
  * makes a card of (firstUrl() in assets/stream-owner.js). A bracket belongs
  * to it while its pair does, as in /wiki/Bit_(horse), and an apostrophe
- * inside it does too. Punctuation after it does not.
+ * inside it does too. Punctuation after it does not, nor do the marks of
+ * bold or italics around it.
  */
 function bms_link_preview_first_url(string $text): string
 {
-    if (preg_match('~\bhttps?://[^\s<>"]+~iu', $text, $m) !== 1) {
+    if (preg_match('~(?<![A-Za-z0-9_])https?://[^\s<>"]+~iu', $text, $m, PREG_OFFSET_CAPTURE) !== 1) {
         return '';
     }
-    $url = $m[0];
+    [$url, $start] = $m[0];
     $pairs = ['(' => ')', '[' => ']', '{' => '}'];
     $open = [];
     $length = strlen($url);
@@ -32,7 +33,70 @@ function bms_link_preview_first_url(string $text): string
             array_pop($open);
         }
     }
-    return bms_link_preview_clean_url(rtrim(substr($url, 0, $open === [] ? $i : $open[0][0]), '.,;:!?\''));
+    return bms_link_preview_clean_url(rtrim(bms_link_preview_without_marks($text, $start, substr($url, 0, $open === [] ? $i : $open[0][0])), '.,;:!?\''));
+}
+
+/**
+ * $url, which starts at $start in $text, without the marks that close bold or
+ * italics around it, as in **see https://example.com/a**: marks that open
+ * before it in its paragraph, at its end or before a letter outside ASCII. Of
+ * several underscores the last close, as in Foo_-_Bar_, and of asterisks
+ * those that leave the ones after them in pairs. Where the next ones after it
+ * close, those in it are its own, as in *see https://example.com/* now*.
+ * withoutMarks() in assets/stream-owner.js reads the same.
+ */
+function bms_link_preview_without_marks(string $text, int $start, string $url): string
+{
+    if (strpbrk($url, '*_') === false) {
+        return $url;
+    }
+    // Marks in code, and underscores inside a word, are text.
+    $plain = static fn(string $part): string => preg_replace_callback('/(`[^`]*`)|([\p{L}\p{N}]\p{M}*)(_+)(?=[\p{L}\p{N}])/u', static fn(array $m): string => $m[1] !== '' ? str_repeat('x', strlen($m[1])) : $m[2] . str_repeat('x', strlen($m[3])), $part) ?? $part;
+    $rest = $plain((preg_split('/\n[ \t\r]*\n/', substr($text, $start + strlen($url)), 2) ?: [''])[0]);
+    $before = preg_split('/\n[ \t\r]*\n/', substr($text, 0, $start)) ?: [''];
+    $before = $plain((string)end($before));
+    foreach (['/\*\*([^*]+)\*\*/', '/__([^_]+)__/', '/(?<!\*)\*([^*]+)\*(?!\*)/', '/(?<!_)_([^_]+)_(?!_)/'] as $pair) {
+        $before = preg_replace($pair, '$1', $before) ?? $before;
+    }
+    // 1 for italics, 2 for bold and 3 for both, by their mark.
+    $open = ['*' => 0, '_' => 0];
+    preg_match_all('~(?<![A-Za-z0-9@#/\\\\=*])\*++(?!\s)|(?<![A-Za-z0-9@#/\\\\=_])_++(?!\s)~', $before, $marks);
+    foreach ($marks[0] as $mark) {
+        $open[$mark[0]] |= min(strlen($mark), 3);
+    }
+    $closesLater = static function (string $mark, bool $bold) use ($rest): bool {
+        preg_match_all('/\\' . $mark . '+/', $rest, $runs, PREG_OFFSET_CAPTURE);
+        foreach ($runs[0] as [$run, $at]) {
+            $last = $at > 0 ? $rest[$at - 1] : '';
+            if (($bold || strlen($run) === 1) && $last !== '/' && $last !== '=') {
+                return (!$bold || strlen($run) > 1) && trim($last) !== '' && !ctype_alnum($rest[$at + strlen($run)] ?? '');
+            }
+        }
+        return false;
+    };
+    $held = $plain($url);
+    $ends = ['*' => strlen($url), '_' => strlen($url)];
+    preg_match_all('/\*+|_+/', $held, $runs, PREG_OFFSET_CAPTURE);
+    foreach ($runs[0] as [$run, $at]) {
+        $length = strlen($run);
+        $closing = $open[$run[0]] === 3 && $length < 3 ? 2 : $open[$run[0]];
+        $after = ltrim(substr($held, $at + $length), '.,;:!?)]}\'~|*_-');
+        if ($closing === 0 || $length < $closing || $at < 9) {
+            continue;
+        }
+        if (preg_match('~^https?://~i', $after) === 1) {
+            return substr($url, 0, $at);
+        }
+        if (($after !== '' && ord($after) < 128) || $closesLater($run[0], $closing > 1)) {
+            continue;
+        }
+        preg_match_all('/\*+/', substr($held, $at + $length), $others);
+        $pairs = count(array_filter($others[0], static fn(string $other): bool => strlen($other) >= $closing)) % 2 === 0;
+        if ($run[0] === '_' || ($pairs && $ends['*'] === strlen($url))) {
+            $ends[$run[0]] = $at + ($after === '' ? $length - $closing : 0);
+        }
+    }
+    return substr($url, 0, min($ends));
 }
 
 function bms_link_preview_clean_url(string $url): string

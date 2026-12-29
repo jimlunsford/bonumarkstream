@@ -254,7 +254,8 @@ if (!str_contains($upgradeDocsEarly, 'Owner-run CLI upgrade')
 }
 if (!str_contains($manualThemeDocs, '_bonumark_stream/themes/<slug>/')
     || !str_contains($manualThemeDocs, 'assets/themes/<slug>/')
-    || !str_contains($manualThemeDocs, 'Theme Health')) {
+    || !str_contains($manualThemeDocs, 'Theme Health')
+    || !str_contains($manualThemeDocs, 'An SVG file it doesn\'t declare gets no warning')) {
     bm_smoke_fail($failures, 'Manual locked-tree theme deployment documentation is incomplete.');
 }
 

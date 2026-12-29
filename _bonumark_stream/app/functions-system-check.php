@@ -486,6 +486,8 @@ function bms_security_status(bool $packageFiles = false): array
         'message' => (string)($themeInstall['message'] ?? 'Theme ZIP installation capability could not be determined.'),
     ];
 
+    $items[] = bms_public_theme_check_item();
+
     $uploadCapability = bms_upload_limit_capability();
     $items[] = [
         'label' => 'Media upload ceiling',
@@ -585,6 +587,27 @@ function bms_package_integrity_check_item(): array
 function bms_media_rules_check_item(string $webServerFamily): array
 {
     return bms_folder_rules_check_item('media/.htaccess', $webServerFamily);
+}
+
+/**
+ * System Check row for the public theme: whether the site uses the one chosen
+ * in Admin, and what Theme Health finds wrong with it where it can't.
+ * Reports only.
+ */
+function bms_public_theme_check_item(): array
+{
+    require_once __DIR__ . '/themes.php';
+    $row = ['label' => 'Public theme', 'status' => 'warn'];
+    $left = bms_public_theme_not_loaded();
+    if ($left !== null) {
+        return $row + ['message' => 'The theme ' . $left['name'] . ' is chosen, but the site can\'t use it and shows Midnight Ledger instead. ' . implode(' ', $left['errors']) . ' Install a corrected version, or choose another theme in Admin → Settings → Themes.'];
+    }
+    $theme = bms_active_public_theme();
+    $errors = (array)($theme['health']['errors'] ?? []);
+    if ($errors !== []) {
+        return $row + ['message' => 'The theme ' . (string)$theme['name'] . ' is active, and Theme Health finds something wrong with it. ' . implode(' ', $errors)];
+    }
+    return ['status' => 'pass'] + $row + ['message' => 'The theme ' . (string)$theme['name'] . ' is active, and Theme Health finds nothing wrong with it.'];
 }
 
 /**

@@ -749,7 +749,9 @@ function bms_public_navigation_items(bool $includeAccountItems = true): array
     // Bonumark Stream has one publishing owner and one existing Stream. The
     // owner's public Profile is the identity counterpart to that Stream, not a
     // second feed. Add it as a normal navigation destination when it is public.
-    if (function_exists('bms_public_site_owner_user') && function_exists('bms_public_profile_url_for_user')) {
+    // A Static Site Export holds no Profile page for it to lead to.
+    $staticExport = function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering();
+    if (!$staticExport && function_exists('bms_public_site_owner_user') && function_exists('bms_public_profile_url_for_user')) {
         $owner = bms_public_site_owner_user();
         if (is_array($owner)) {
             $ownerProfileUrl = bms_public_profile_url_for_user($owner);
@@ -770,7 +772,7 @@ function bms_public_navigation_items(bool $includeAccountItems = true): array
     $followingVisible = $includeAccountItems
         && bms_activitypub_enabled()
         && function_exists('bms_current_user_can') && bms_current_user_can('view_admin')
-        && !(function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering());
+        && !$staticExport;
     if ($followingVisible && !bms_navigation_has_url($items, bms_url_path('following/'))) {
         $normalized = bms_normalize_navigation_item([
             'label' => 'Following',
@@ -903,15 +905,19 @@ function bms_navigation_item_is_active(array $item, ?string $currentPath = null)
     return $current === $itemPath;
 }
 
+/** How many items the menu holds. */
+const BMS_NAVIGATION_MAX_ITEMS = 100;
+
 /**
- * Store $items as the menu. Throws, and the stored menu stays, when they
- * can't be written, as when a label or a URL isn't valid UTF-8.
+ * Store $items as the menu. Throws, and the stored menu stays, when there
+ * are more than it holds, and when they can't be written, as when a label or
+ * a URL isn't valid UTF-8.
  */
 function bms_save_navigation_items(array $items): void
 {
     $normalizedItems = [];
     $position = 0;
-    foreach (array_slice($items, 0, 100) as $item) {
+    foreach ($items as $item) {
         if (!is_array($item)) {
             continue;
         }
@@ -921,6 +927,9 @@ function bms_save_navigation_items(array $items): void
         }
         $normalizedItems[] = $normalized;
         $position++;
+    }
+    if (count($normalizedItems) > BMS_NAVIGATION_MAX_ITEMS) {
+        throw new RuntimeException('The menu holds ' . BMS_NAVIGATION_MAX_ITEMS . ' items, and it is full, so nothing was added. Remove an item first.');
     }
 
     $menu = json_encode(bms_sort_navigation_items($normalizedItems), JSON_UNESCAPED_SLASHES);

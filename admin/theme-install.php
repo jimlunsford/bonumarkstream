@@ -78,7 +78,7 @@ bms_admin_header('Install Theme', [
     <ul class="appearance-rule-list">
       <li><strong>Required</strong><span><code>theme.json</code> with valid theme metadata.</span></li>
       <li><strong>Allowed</strong><span>CSS, PNG, JPEG, GIF, WebP, and ICO images, WOFF and WOFF2 fonts, screenshots, Markdown, text documentation, and declared private <code>layouts/*.json</code> files.</span></li>
-      <li><strong>Rejected</strong><span>PHP, JavaScript, HTML, SVG, server configuration, symlinks, and executable files.</span></li>
+      <li><strong>Rejected</strong><span>PHP, JavaScript, HTML, SVG, server configuration, symlinks, and executable files, and stylesheets that load anything from outside the theme.</span></li>
       <li><strong>Protected</strong><span>Bundled core themes cannot be replaced through the uploader.</span></li>
     </ul>
     <pre class="appearance-package-tree"><code>theme-name/

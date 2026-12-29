@@ -950,10 +950,22 @@ function bms_take_back_session_cache_headers(string $limiter): void
 }
 
 /**
+ * Have the page being made load images from this site alone, whatever else
+ * sends its headers (bms_send_security_headers()). For the account page,
+ * whose own images are all the site's.
+ */
+function bms_load_images_from_this_site_only(): void
+{
+    $GLOBALS['bms_images_from_this_site_only'] = true;
+}
+
+/**
  * Send the headers every page is sent with. A page also names its own type
  * and character set, unless the answer has named another: a browser takes
  * the header's word over the page's, reads the page by it, and sends its
- * forms back in it.
+ * forms back in it. A post and a link card can show an image of any other
+ * site, so every page may load one, but for those that
+ * bms_load_images_from_this_site_only() names.
  */
 function bms_send_security_headers(): void
 {
@@ -968,7 +980,8 @@ function bms_send_security_headers(): void
     header('X-Frame-Options: DENY');
     header('Referrer-Policy: same-origin');
     header('Permissions-Policy: geolocation=(self), microphone=(), camera=()');
-    header("Content-Security-Policy: default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob: https: http:; style-src 'self'; script-src 'self'");
+    $images = "'self' data: blob:" . (empty($GLOBALS['bms_images_from_this_site_only']) ? ' https: http:' : '');
+    header("Content-Security-Policy: default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; img-src " . $images . "; style-src 'self'; script-src 'self'");
 }
 
 /**

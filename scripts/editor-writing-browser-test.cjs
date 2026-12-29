@@ -5,7 +5,8 @@
 //   node editor-writing-browser-test.cjs <base URL> <JSON arguments> <report directory>
 //
 // Arguments: password; ids, the posts and Pages by name; photos, two files
-// that together pass what the server takes. Writes results.json: checks, each
+// that together pass what the server takes; addresses, texts and the address
+// the composer asks for a link card of. Writes results.json: checks, each
 // [passed, label, what was seen], and errors.
 const {chromium} = require('playwright-core');
 const fs = require('fs');
@@ -15,7 +16,7 @@ const [base, rawArguments, out] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install is required.');
 }
-const {password, ids, photos} = JSON.parse(rawArguments);
+const {password, ids, photos, addresses} = JSON.parse(rawArguments);
 const result = {checks: [], errors: []};
 const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen) === JSON.stringify(expected), label, JSON.stringify(seen)]);
 
@@ -188,6 +189,116 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await fill('**see ' + at + ' ** and more'); await select('p', -1); await key('Control+End'); await page.keyboard.type('.');
     await mode('markdown'); await mode('visual');
     same(await linked(), [[at, true, false]], 'Bold text with a space before its last marks stays bold after an edit');
+  });
+
+  // Work 90C: a link that shows its own address, made bold or italic as a
+  // whole, is stored as the address in its marks, so that those the address
+  // has itself are no marks. Next to other bold text it stays a link.
+  await step('A whole web address made bold or italic', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const star = 'https://web.archive.org/web/*/example.com';
+    const init = 'https://example.com/__init__';
+    const made = async (names) => {
+      await page.evaluate(() => {
+        const link = document.querySelector('#visual-editor a');
+        document.querySelector('#visual-editor').focus();
+        getSelection().selectAllChildren(link);
+      });
+      for (const name of names) { await key('Control+' + name); }
+    };
+    const seen = () => page.evaluate(() => [document.querySelector('#visual-editor').textContent.replace(/\s+/g, ' ').trim(),
+      ...Array.from(document.querySelectorAll('#visual-editor a')).map((link) => [link.getAttribute('href'), link.closest('strong, b') !== null || link.querySelector('strong, b') !== null, link.closest('em, i') !== null || link.querySelector('em, i') !== null])]);
+    for (const [markdown, names, expected] of [
+      ['See ' + star + ' now', 'b', 'See **' + star + '** now'],
+      ['See ' + init, 'i', 'See *' + init + '*'],
+      [init + ', then', 'bi', '***' + init + '***, then'],
+      ['- https://example.com/a', 'b', '- **https://example.com/a**'],
+      ['https://example.com/*', 'b', '**https://example.com/***'],
+      ['_so_ [https://example.com/a](https://example.com/a) it is', 'b', '_so_ **https://example.com/a** it is'],
+      // Another address, a title, or a letter right before it: as a link.
+      ['[https://example.com/a](https://example.com/b)', 'b', '[**https://example.com/a**](https://example.com/b)'],
+      ['[https://example.com/a](https://example.com/a "A title")', 'b', '[**https://example.com/a**](https://example.com/a "A title")'],
+      ['x[https://example.com/a](https://example.com/a)', 'i', 'x[*https://example.com/a*](https://example.com/a)'],
+    ]) {
+      await fill(markdown);
+      await made(names);
+      const shown = await seen();
+      same(await read(), expected, markdown + ' with its address made ' + Array.from(names).join(' and '));
+      await mode('visual');
+      same(await seen(), shown, 'Read again, it shows as it was made');
+      if (names === 'b') {
+        await made(names);
+        same((await read()).includes('**'), false, 'And bold goes off it again');
+      }
+    }
+    // An edit right after the marks, where the page would read them as the
+    // address's own: the address is written as a link then.
+    for (const [markdown, key, expected] of [
+      ['Go *see https://example.com/a*, ok', 'z', 'Go *see [https://example.com/a](https://example.com/a)*,z ok'],
+      ['Go **see https://example.com/a**, ok', 'z', 'Go **see https://example.com/a**,z ok'],
+      ['Go **see https://example.com/a** ok', 'z', 'Go **see https://example.com/a** zok'],
+      // Marks nobody touched keep the space before the last of them.
+      ['Go *see https://example.com/a * **more** x', 'z', 'Go *see https://example.com/a * **more** xz'],
+    ]) {
+      await fill(markdown);
+      await page.evaluate(() => {
+        const last = document.querySelector('#visual-editor p').lastChild;
+        document.querySelector('#visual-editor').focus();
+        getSelection().collapse(last, /^, /.test(last.data) || last.data === ' ok' ? 1 : last.length);
+      });
+      await page.keyboard.type(key);
+      const shown = await seen();
+      same(await read(), expected, 'With ' + key + ' typed after it, ' + markdown);
+      await mode('visual');
+      same(await seen(), shown, 'Read again, it shows as it was typed');
+    }
+    // A part of a link's text made italic stays a part of that link.
+    for (const [markdown, end, expected] of [
+      ['See https://example.com/a now', 20, 'See [*https://example.com/*a](https://example.com/a) now'],
+      ['See [read https://example.com/a,here](https://example.com/z) now', 26, 'See [*read https://example.com/a*,here](https://example.com/z) now'],
+    ]) {
+      await fill(markdown); await select('a', 0, 'a', end); await key('Control+i');
+      same(await read(), expected, 'The first ' + end + ' letters of the link in ' + markdown + ' made italic');
+    }
+    // So is an address typed just now, which the pane shows as text.
+    await fill(''); await page.click('#visual-editor');
+    await page.keyboard.type('Hi '); await key('Control+i'); await page.keyboard.type('see https://example.com/a?b=1&c=2'); await key('Control+i'); await page.keyboard.type(',then');
+    same(await read(), 'Hi *see [https://example.com/a?b=1&c=2](https://example.com/a?b=1&c=2)*,then', 'An address typed in italics, with a word typed right after them');
+    await fill(''); await page.click('#visual-editor');
+    await page.keyboard.type('Hi '); await key('Control+b'); await page.keyboard.type('see https://example.com/a'); await key('Control+b'); await page.keyboard.type(', then');
+    same(await read(), 'Hi **see https://example.com/a**, then', 'With a space there it stays an address');
+  });
+
+  // Work 90C: bold or italics that hold only line breaks and spaces are not
+  // stored, and marks stand inside the line breaks at their ends.
+  await step('Bold and italics around a line break', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    for (const [start, keys, expected] of [
+      ['One', ['^b', 'Shift+Enter'], 'One'],
+      ['One', ['^b', 'Shift+Enter', 'two'], 'One  \n**two**'],
+      ['One', ['^i', 'Shift+Enter', 'two', '^i', ' three'], 'One  \n*two* three'],
+      ['One', ['^b', 'Shift+Enter', '^b', 'two'], 'One  \ntwo'],
+      ['One', [' ', '^b', 'two', 'Shift+Enter', '^b', 'three'], 'One **two**  \nthree'],
+      ['One', [' ', '^b', 'two', 'Shift+Enter', 'three', '^b', ' four'], 'One **two  \nthree** four'],
+      ['One', ['^b', '^i', 'Shift+Enter', 'two'], 'One  \n***two***'],
+      ['- One', ['^b', 'Shift+Enter', 'two'], '- One **two**'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) {
+        if (/^\^/.test(one)) { await key('Control+' + one[1]); } else if (one === 'Shift+Enter') { await key(one); } else { await page.keyboard.type(one); }
+      }
+      same(await read(), expected, keys.join(' ') + ' after ' + start);
+    }
+    // A blank line before or after bold text stays.
+    for (const [selector, at, expected] of [['strong', 0, 'One  \n**  \ntwo** three'], ['strong', -1, 'One **two  \n**  \nthree'], ['em', 0, 'One  \n*  \ntwo* three']]) {
+      await fill(selector === 'em' ? 'One *two* three' : 'One **two** three'); await select(selector, at); await key('Shift+Enter', 2);
+      same((await read()).replace(/\n +/g, '\n'), expected, 'Two line breaks ' + (at ? 'after' : 'before') + ' a word in ' + selector);
+      await mode('visual');
+      same(await page.evaluate(() => [document.querySelectorAll('#visual-editor br').length, document.querySelector('#visual-editor').textContent.includes('*')]), [2, false], 'Read again, both are there, and no mark shows');
+    }
+    // In the middle of a text.
+    await fill('One two'); await select('p', 3); await key('Control+b'); await key('Shift+Enter'); await page.keyboard.type('new');
+    same((await read()).replace(/ +\n/, '\n'), 'One\n**new** two', 'A line break and a word in bold typed in the middle of a text');
   });
 
   // Work 89: Ctrl+B and Ctrl+I both on while typing. Chrome writes one of the
@@ -501,6 +612,30 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await compose("Read https://127.0.0.1/wiki/Bit_(horse)'s_day, today");
     await page.waitForRequest((request) => request.url().includes('link-preview.php'));
     same(asked, ["https://127.0.0.1/wiki/Bit_(horse)'s_day"], "A link's address keeps its brackets and apostrophe");
+    asked.length = 0;
+    for (const [text, address] of Object.entries(addresses)) {
+      const request = page.waitForRequest((request) => request.url().includes('link-preview.php') && new URLSearchParams(request.postData() || '').get('url') === address, {timeout: 3000}).catch(() => null);
+      await page.locator('[data-stream-body]').first().fill(text);
+      await request;
+    }
+    same(asked, Object.values(addresses), 'Of addresses in bold and italics, the composer asks for each without the marks around it');
+    // The card of an address stays while its bold is closed, a mark at a time,
+    // and one that was removed doesn't come back.
+    await page.route('**/link-preview.php', (route) => { const url = new URLSearchParams(route.request().postData()).get('url'); return route.fulfill({json: {ok: true, preview: {url, title: 'Card of ' + url}}}); });
+    const card = () => page.locator('.stream-compose-link-preview-title').allTextContents();
+    for (const pause of [80, 900]) {
+      for (const removed of [false, true]) {
+        await compose('');
+        asked.length = 0;
+        await page.locator('[data-stream-body]').first().pressSequentially('**see https://example.com/a');
+        await page.locator('.stream-compose-link-preview-title').waitFor();
+        if (removed) { await page.locator('.stream-compose-link-preview-dismiss').click(); }
+        await page.locator('[data-stream-body]').first().press('*'); await page.waitForTimeout(pause);
+        await page.locator('[data-stream-body]').first().press('*'); await page.waitForTimeout(900);
+        same(await card(), removed ? [] : ['Card of https://example.com/a'], 'With ' + pause + ' ms between the two marks, the card ' + (removed ? 'that was removed stays away' : 'is of the address'));
+      }
+    }
+    await page.unroute('**/link-preview.php');
     await compose('Two photos.');
     let sent = 0;
     page.on('request', (request) => { sent += request.url().includes('quick-post.php') ? 1 : 0; });

@@ -23,6 +23,17 @@
  *   while the row keeps its layout: each item keeps its place and size in
  *   the row, and the row and the card keep their size.
  *
+ * On a second site, whose stylesheet names an image of another site for every
+ * page, and one for the account page's forms:
+ *
+ * - The account page loads images only from its own site, in every state:
+ *   signed out, Forgot password, a reset link, a form it answers, signed in
+ *   as the owner and as a commenter, Edit Profile, and when it can't be
+ *   shown. Its Content-Security-Policy says so, and Chrome asks the other
+ *   site for nothing. The theme's stylesheet still applies.
+ * - Every other page goes on showing images of other sites: a post's image
+ *   and its link card's, signed out and as the owner.
+ *
  * BMS_PUBLIC_DRAWING_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Needs Chrome and the
  * playwright-core module (NODE_PATH). Requires BMS_DB_HOST, BMS_DB_NAME,
@@ -158,6 +169,80 @@ bts_section('Public pages in Chrome', static function () use ($source): void {
 
     $errors = (array)($result['errors'] ?? []);
     bts_check($errors === [], 'Chrome reports no script error or failed step on the public pages' . ($errors === [] ? '' : ': ' . implode(' | ', array_slice($errors, 0, 5))));
+    bts_remove_tree($report);
+    bts_site_stop($site);
+});
+
+bts_section('Images of other sites', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'accounts' => ['reader' => 'commenter']]);
+    $theme = bts_site($site)['root'] . '/assets/themes/default/assets/css/theme.css';
+    $rules = "\nbody { background-image: url(https://pictures.example/page.png) !important; cursor: help; }\n";
+    $rules .= ".account-form { background-image: url(https://pictures.example/form.png) !important; }\n";
+    file_put_contents($theme, $rules, FILE_APPEND);
+    $token = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/password-recovery.php';
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        bms_upsert_database_content(['slug' => 'pier', 'title' => 'Pier', 'description' => 'A pier.', 'body' => "![The pier](https://pictures.example/pier.png)\n\nhttps://news.example/story", 'date' => '2026-03-01', 'stream_created_at' => '2026-03-01 09:00:00', 'content_type' => 'stream', 'post_type' => 'stream',
+            'link_preview_url' => 'https://news.example/story', 'link_preview_title' => 'The story', 'link_preview_description' => 'A story.', 'link_preview_image' => 'https://pictures.example/card.png', 'link_preview_site_name' => 'News'], 'published', 'pier.md', $owner);
+        $token = bin2hex(random_bytes(32));
+        bms_password_recovery_store_token($owner, $token);
+        bts_out($token);
+        PHP);
+    $jars = ['a visitor' => [], 'the owner' => bts_login($site), 'a commenter' => bts_login($site, 'reader')];
+    $images = static function (array $answer): string {
+        return preg_match('/(?:^|;)\s*img-src ([^;]*)/', bts_header($answer, 'Content-Security-Policy'), $match) === 1 ? trim($match[1]) : '';
+    };
+    $rest = static fn(array $answer): string => (string)preg_replace('/img-src [^;]*;/', '', bts_header($answer, 'Content-Security-Policy'));
+    $home = bts_request($site, '/', $jars['a visitor']);
+    $accountPages = ['/account.php', '/account.php?action=forgot', '/account.php?action=reset&token=' . $token, '/account.php?action=reset&token=none', '/account.php?action=verify&token=none', '/account.php?section=profile', '/index.php?__bonumark_route=account'];
+    foreach ($jars as $who => $jar) {
+        $seen = [];
+        foreach ($accountPages as $path) {
+            $answer = bts_request($site, $path, $jar);
+            $seen[$path] = [$answer['status'], $images($answer), $rest($answer) === $rest($home)];
+        }
+        bts_check_same($seen, array_fill_keys($accountPages, [200, "'self' data: blob:", true]), 'The account page, for ' . $who . ', takes images from its own site alone, and the rest of its policy is every page\'s:');
+        $seen = [];
+        foreach (['/', '/stream/pier/', '/search/?q=pier', '/profile/owner', '/none/'] as $path) {
+            $seen[$path] = $images(bts_request($site, $path, $jar));
+        }
+        bts_check_same(array_values(array_unique($seen)), ["'self' data: blob: https: http:"], 'Home, a post, search, a Profile and a page that isn\'t there, for ' . $who . ', take them from any site:');
+    }
+    $answer = bts_request($site, '/account.php', $jars['a visitor'], ['action' => 'login', 'username' => 'owner', 'password' => 'not the password', 'csrf_token' => bts_token(bts_request($site, '/account.php', $jars['a visitor'])['body'])]);
+    bts_check($answer['status'] === 200 && $images($answer) === "'self' data: blob:", 'So does the page a refused sign-in is answered with (HTTP ' . $answer['status'] . ', ' . $images($answer) . ')');
+    $posts = '`' . bts_site($site)['prefix'] . 'posts`';
+    bts_pdo()->exec('RENAME TABLE ' . $posts . ' TO `' . bts_site($site)['prefix'] . 'posts_away`');
+    try {
+        $answer = bts_request($site, '/account.php', $jars['the owner']);
+        bts_check($answer['status'] === 503 && $images($answer) === "'self' data: blob:", 'And the notice in its place when it can\'t be shown (HTTP ' . $answer['status'] . ', ' . $images($answer) . ')');
+    } finally {
+        bts_pdo()->exec('RENAME TABLE `' . bts_site($site)['prefix'] . 'posts_away` TO ' . $posts);
+    }
+
+    if (!bts_node_module('playwright-core')) {
+        bts_skip('What Chrome loads: Node.js can\'t load playwright-core (set NODE_PATH)');
+        return;
+    }
+    $report = sys_get_temp_dir() . '/bms-public-images-' . bin2hex(random_bytes(4));
+    mkdir($report, 0700, true);
+    $visits = [];
+    foreach (['a visitor' => [$accountPages[0], $accountPages[1], $accountPages[2]], 'the owner' => [$accountPages[0], $accountPages[5]], 'a commenter' => [$accountPages[0], $accountPages[5]]] as $who => $paths) {
+        foreach ([...$paths, '/', '/stream/pier/'] as $path) {
+            $visits[] = ['who' => $who, 'path' => $path, 'cookies' => $jars[$who]];
+        }
+    }
+    file_put_contents($report . '/visits.json', json_encode($visits));
+    $status = bts_command(['node', __DIR__ . '/public-drawing-browser-test.cjs', bts_site($site)['base'], $report, $report . '/visits.json'], $report . '/browser.log')['status'];
+    $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
+    bts_check($status === 0 && ($result['errors'] ?? null) === [] && count($result['visits'] ?? []) === count($visits), 'Chrome opened each page' . (($result['errors'] ?? []) === [] ? '' : ': ' . implode(' | ', $result['errors'])));
+    foreach ((array)($result['visits'] ?? []) as $visit) {
+        $what = explode('&token=', $visit['path'])[0] . ' for ' . $visit['who'];
+        if (str_starts_with($visit['path'], '/account.php')) {
+            bts_check($visit['asked'] === [] && $visit['cursor'] === 'help', 'Chrome asks no other site for an image on ' . $what . ', and the theme\'s stylesheet applies (' . bts_show([$visit['asked'], $visit['cursor']]) . ')');
+        } else {
+            bts_check(array_diff(['/card.png', '/page.png', '/pier.png'], $visit['asked']) === [] && $visit['shown'] === ['card.png', 'pier.png'], 'The post\'s image and its link card\'s show on ' . $what . ' (' . bts_show([$visit['asked'], $visit['shown']]) . ')');
+        }
+    }
     bts_remove_tree($report);
     bts_site_stop($site);
 });

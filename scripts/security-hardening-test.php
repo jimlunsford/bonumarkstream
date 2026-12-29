@@ -280,6 +280,22 @@ function bms_sec_child(string $tree, string $check): void
             $report['warnings'] = array_values((array)($health['warnings'] ?? []));
             $report['active_slug'] = bms_active_public_theme_slug();
             $report['screenshot_url'] = bms_public_theme_screenshot_url('legacy-svg');
+        } elseif ($check === 'theme-stylesheets') {
+            // What Theme Health says of a theme with each stylesheet.
+            foreach (json_decode((string)file_get_contents($fixtures . '/stylesheets.json'), true) as $name => $css) {
+                $folder = $fixtures . '/stylesheet-' . $name . '/assets/css';
+                mkdir($folder, 0700, true);
+                file_put_contents($folder . '/theme.css', base64_decode($css));
+                $report[$name] = bms_theme_stylesheets_errors(dirname($folder, 2), ['assets/css/theme.css']);
+            }
+            // A folder that is a link, and one that leads back to itself.
+            mkdir($fixtures . '/linked/assets/css', 0700, true);
+            mkdir($fixtures . '/elsewhere', 0700, true);
+            file_put_contents($fixtures . '/linked/assets/css/theme.css', '@import "more/paper.css";');
+            file_put_contents($fixtures . '/elsewhere/paper.css', 'a { background: url(https://a.example/x) }');
+            symlink($fixtures . '/elsewhere', $fixtures . '/linked/assets/css/more');
+            symlink($fixtures . '/linked', $fixtures . '/elsewhere/back');
+            $report['linked'] = bms_theme_stylesheets_errors($fixtures . '/linked', ['assets/css/theme.css']);
         } elseif ($check === 'bundled-theme') {
             $manifest = bms_read_theme_manifest('default');
             $health = is_array($manifest) ? bms_public_theme_package_health($manifest) : [];
@@ -458,6 +474,72 @@ bms_sec_section('H1', static function () use ($tree): void {
     $bundled = bms_sec_run_child($tree, 'bundled-theme');
     bms_sec_check('H1', 'Midnight Ledger declares a PNG screenshot', ($bundled['screenshot'] ?? '') === 'assets/images/screenshot.png' && ($bundled['images'] ?? []) === ['assets/images/screenshot.png']);
     bms_sec_check('H1', 'Midnight Ledger passes Theme Health with no SVG warning', !empty($bundled['valid']) && !array_filter((array)($bundled['warnings'] ?? []), static fn($w): bool => str_contains((string)$w, 'SVG')));
+});
+
+// A theme's stylesheets load files of the theme and data: addresses alone.
+// Each stylesheet, and what Theme Health names in it: an address, or a part
+// of the sentence. null for one that is right.
+$stylesheets = [
+    // Files of the theme.
+    "@charset \"utf-8\"; @import 'more/base.css' screen; a { background: url(../images/a.png), URL( \"../fonts/../images/b.png?v=1#x\" ), url('') }" => null,
+    'a { background: url(data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22/>); mask: url(#cut) }' => null,
+    'a { background: image-set("../images/a.webp" 1x type("image/webp"), url(../images/a.png) 2x, linear-gradient(red, var(--tint)) 3x) }' => null,
+    // Text that is no address.
+    '/* url(https://a.example/x) @import "//a.example/y"; */ a[href^="https://a.example"]::after { content: "url(https://a.example/x)" }' => null,
+    '@namespace svg url(http://www.w3.org/2000/svg); @namespace "http://www.w3.org/1999/xhtml"; .url\\( { color: red } a { background: myurl(//a.example/x) }' => null,
+    // Addresses outside the theme, in each way to write them.
+    'a { background: url(https://a.example/x.png) }' => 'https://a.example/x.png',
+    'a { background: URL( "HTTPS://A.example/x.png" ) }' => 'HTTPS://A.example/x.png',
+    "@import '//a.example/x.css' screen;" => '//a.example/x.css',
+    "@IMPORT/**/url(//a.example/x.css);" => '//a.example/x.css',
+    'a { background: \\75rl(https://a.example/x) }' => 'https://a.example/x',
+    'a { background: u\\000072 l("\\68ttps\\3a //a.example/x") }' => 'https://a.example/x',
+    "a { background: \\55\nRL('ht\\\ntp://a.example/x') }" => 'http://a.example/x',
+    "@\\69mport \"h\\74\ntp://a.example/x\";" => 'http://a.example/x',
+    'a { background: url(\\\\\\\\a.example/x) }' => '\\\\a.example/x',
+    'a { background: url("/\\\\a.example/x") }' => '/\\a.example/x',
+    'a { background: url(" \\9 ht\\a tp:a.example/x") }' => 'tp:a.example/x',
+    'a { background: image-set("https://a.example/x" 1x) }' => 'https://a.example/x',
+    'a { background: -WEBKIT-image-set( /* a ) */ \'//a.example/x\' 1x) }' => '//a.example/x',
+    '@font-face { src: src("https://a.example/x.woff2"), local("Paper") }' => 'https://a.example/x.woff2',
+    'a { --paper: url(https://a.example/x); background: var(--paper) }' => 'https://a.example/x',
+    "a::after { content: 'it\\'s /*' } b { background: url(https://a.example/x) } /* ' */" => 'https://a.example/x',
+    "a { content: \"left open\n; background: url(https://a.example/x) } b { content: \"\" }" => 'https://a.example/x',
+    '@namespace x {} a { background: url(https://a.example/x) }' => 'https://a.example/x',
+    '<!--@import "https://a.example/x.css";-->' => 'https://a.example/x.css',
+    'a { background: url(a"b) } b { background: url(https://a.example/x) }' => 'https://a.example/x',
+    // On the site, and outside the theme.
+    'a { background: url(/media/2026/01/a.jpg) }' => '/media/2026/01/a.jpg',
+    'a { background: url(../../../other/assets/images/a.png) }' => '../../../other/assets/images/a.png',
+    'a { background: url(..\\\\%2e%2e/%2E./a.png) }' => '..\\%2e%2e/%2E./a.png',
+    // What can't be checked.
+    'a { --paper: "https://a.example/x"; background: image-set(var(--paper) 1x) }' => 'image-set(var())',
+    '@import "data:text/css,a%7Bcolor:red%7D";' => 'imports a stylesheet written in a data: address',
+    "\xFF\xFEa\x00 \x00{\x00}\x00" => 'is not in UTF-8',
+    '@charset "shift_jis"; a { color: red }' => 'is not in UTF-8',
+    '@import "../fonts/paper.txt";' => 'imports a file that is not a .css file, which can\'t be checked: ../fonts/paper.txt.',
+    '@import "../fonts/paper.css.woff2?as=a.css";' => 'imports a file that is not a .css file, which can\'t be checked: ../fonts/paper.css.woff2?as=a.css.',
+    '@import "Paper.CSS?v=2#x"; @import url( paper.css );' => null,
+    'a { background: url(about:blank) }' => null,
+    // Longer than PHP reads in one piece: refused, or read whole, and never let through.
+    'a { background: url("' . str_repeat('\\20 ', 400000) . 'https://a.example/x") }' => 'can\'t be checked',
+    'a { background: url(' . str_repeat('\\20 ', 400000) . 'https://a.example/x) }' => 'can\'t be checked',
+    '@import' . str_repeat('/**/', 500000) . '"https://a.example/x.css";' => 'can\'t be checked',
+    '@font-face { src: url(data:font/woff2;base64,' . str_repeat('QUJD', 400000) . ') }' => null,
+];
+file_put_contents($tree . '/fixtures/stylesheets.json', json_encode(array_map(static fn($css): string => base64_encode((string)$css), array_combine(array_keys(array_keys($stylesheets)), array_keys($stylesheets)))));
+
+bms_sec_section('H1', static function () use ($tree, $stylesheets): void {
+    $seen = bms_sec_run_child($tree, 'theme-stylesheets');
+    $wrong = [];
+    foreach (array_values($stylesheets) as $index => $named) {
+        $errors = $seen[$index] ?? ['nothing was said'];
+        if ($named === null ? $errors !== [] : count($errors) !== 1 || !str_starts_with((string)$errors[0], 'assets/css/theme.css ') || !(str_contains((string)$errors[0], $named) || ($named === 'can\'t be checked' && str_contains((string)$errors[0], 'https://a.example/x')))) {
+            $wrong[] = substr((string)array_keys($stylesheets)[$index], 0, 200) . ' => ' . json_encode($errors, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        }
+    }
+    bms_sec_check('H1', 'Theme Health names each address outside the theme in a stylesheet, as a browser reads it, and nothing else, in ' . (count($stylesheets) - count($wrong)) . ' of ' . count($stylesheets) . ' stylesheets' . ($wrong === [] ? '' : '; not: ' . implode("\n    ", $wrong)), $wrong === []);
+    bms_sec_check('H1', 'It reads those in a folder that is a link too (' . json_encode($seen['linked'] ?? null, JSON_UNESCAPED_SLASHES) . ')', count((array)($seen['linked'] ?? [])) === 1 && str_starts_with((string)$seen['linked'][0], 'assets/css/more/paper.css names an address outside the theme: https://a.example/x.'));
 });
 
 bms_sec_section('H1', static function () use ($root): void {

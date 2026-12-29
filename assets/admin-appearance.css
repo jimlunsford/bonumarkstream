@@ -60,8 +60,7 @@ body.bonumark-admin .appearance-theme-status {
 
 body.bonumark-admin .appearance-summary-grid span,
 body.bonumark-admin .appearance-theme-facts dt,
-body.bonumark-admin .appearance-detail-facts dt,
-body.bonumark-admin .appearance-favicon-current .appearance-favicon-fallback {
+body.bonumark-admin .appearance-detail-facts dt {
   color: var(--admin-muted);
   font-size: .75rem;
   font-weight: 800;
@@ -668,11 +667,6 @@ body.bonumark-admin .appearance-favicon-fallback {
   font-size: 2rem;
   font-weight: 900;
   justify-content: center;
-}
-
-/* Color only: keep the fallback letter readable on its accent tile. */
-body.bonumark-admin .appearance-favicon-current .appearance-favicon-fallback {
-  color: var(--admin-accent-text);
 }
 
 body.bonumark-admin .appearance-favicon-current > div {

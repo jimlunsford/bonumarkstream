@@ -13,7 +13,9 @@
  * Sendmail path with working message delivery, absolute verification links,
  * and Markdown output in a rendered post and Profile.
  *
- * Also checks: Install Theme where _bonumark_stream/themes is not writable
+ * Also checks: a theme whose stylesheet names an address outside the theme,
+ * refused, and not loaded where it is installed already, with the reason in
+ * Themes and System Check; Install Theme where _bonumark_stream/themes is not writable
  * by PHP (it says themes are deployed by hand there, its controls are
  * disabled, and a theme ZIP posted anyway installs nothing; skipped when the
  * test runs with permission to write to any folder); the private layout
@@ -239,6 +241,56 @@ $validZip = bms_security_runtime_zip([
 $csrf = bts_token($after['body']);
 $upload = bts_request($site, '/admin/theme-install.php', $owner, ['csrf_token' => $csrf], ['files' => ['theme_zip' => ['png-runtime.zip', 'application/zip', $validZip]]]);
 bts_check($upload['status'] === 302 && str_contains($upload['location'], 'theme.php') && is_file($root . '/assets/themes/png-runtime/assets/images/screenshot.png'), 'A PNG theme still installs through Admin');
+
+// A theme whose stylesheet names an address outside the theme is refused with
+// the file and the address, and one that is installed already isn't loaded.
+bts_section('A theme that loads from outside itself', static function () use ($site, $root, &$owner, $setting): void {
+    $text = static fn(string $html): string => trim((string)preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    $zip = static fn(string $css): string => bms_security_runtime_zip([
+        'font-runtime/theme.json' => bms_security_runtime_theme_manifest('font-runtime', '', [], ['assets/css/theme.css']),
+        'font-runtime/assets/css/theme.css' => $css,
+    ]);
+    $install = static function (string $css) use ($site, &$owner, $zip): array {
+        $form = ['csrf_token' => bts_token(bts_request($site, '/admin/theme-install.php', $owner)['body']), 'activate_theme' => '1', 'replace_existing' => '1'];
+        $upload = bts_request($site, '/admin/theme-install.php', $owner, $form, ['files' => ['theme_zip' => ['font-runtime.zip', 'application/zip', $zip($css)]]]);
+        return [$upload, bts_request($site, $upload['location'] === '' ? '/admin/theme-install.php' : (string)parse_url($upload['location'], PHP_URL_PATH), $owner)['body']];
+    };
+    $public = static function () use ($site): string {
+        $visitor = [];
+        return bts_request($site, '/', $visitor)['body'];
+    };
+    $row = static function () use ($site, &$owner, $text): string {
+        $page = $text(bts_request($site, '/admin/system-check.php', $owner)['body']);
+        $at = strpos($page, 'Public theme');
+        return $at === false ? '' : substr($page, $at, 700);
+    };
+    $was = $setting('active_public_theme');
+    $outside = "@import url('https://fonts.example/paper.css');\nbody { color: #000; }\n";
+    [$upload, $after] = $install($outside);
+    $said = 'assets/css/theme.css names an address outside the theme: https://fonts.example/paper.css.';
+    bts_check($upload['status'] === 302 && str_contains($text($after), $said), 'Install Theme refuses it and names the stylesheet and the address');
+    bts_check(!is_dir($root . '/_bonumark_stream/themes/font-runtime') && !is_dir($root . '/assets/themes/font-runtime') && $setting('active_public_theme') === $was, 'It is neither installed nor activated');
+    $right = "@import 'paper.css';\nbody { color: #000; background: url(data:image/gif;base64,R0lGODlhAQABAAAAACw=); }\n";
+    $install($right);
+    bts_check($setting('active_public_theme') === 'font-runtime' && str_contains($public(), 'assets/themes/font-runtime/assets/css/theme.css') && str_contains($row(), 'is active, and Theme Health finds nothing wrong with it.'), 'Without the address it is installed and in use, and System Check says so');
+
+    // As one installed before this rule, or by hand.
+    file_put_contents($root . '/assets/themes/font-runtime/assets/css/theme.css', $outside);
+    $page = $public();
+    bts_check(!str_contains($page, 'assets/themes/font-runtime/') && str_contains($page, 'assets/themes/default/assets/css/theme.css'), 'Once its stylesheet names the address, the site shows Midnight Ledger');
+    $themes = $text(bts_request($site, '/admin/theme.php', $owner)['body']);
+    bts_check(str_contains($themes, 'is chosen, but the site can\'t use it.') && str_contains($themes, $said), 'Themes says that the chosen theme isn\'t used, and why');
+    bts_check(str_contains($row(), 'is chosen, but the site can\'t use it and shows Midnight Ledger instead.') && str_contains($row(), $said), 'So does System Check (' . substr($row(), 0, 160) . ')');
+    // An update puts it right, and it is in use again.
+    $install($right);
+    bts_check(str_contains($public(), 'assets/themes/font-runtime/assets/css/theme.css') && !str_contains($text(bts_request($site, '/admin/theme.php', $owner)['body']), 'is chosen, but the site can\'t use it.'), 'An update without the address is in use again');
+    // A stylesheet theme.json doesn't declare can be imported.
+    file_put_contents($root . '/assets/themes/font-runtime/assets/css/paper.css', 'a { background: url(//a.example/x) }');
+    bts_check(!str_contains($public(), 'assets/themes/font-runtime/') && str_contains($text(bts_request($site, '/admin/theme.php', $owner)['body']), 'assets/css/paper.css names an address outside the theme: //a.example/x.'), 'So does an address in a stylesheet beside it that theme.json doesn\'t declare count');
+    bts_run($site, "bms_set_setting('active_public_theme', " . var_export((string)($was ?? 'default'), true) . ');');
+    bts_remove_tree($root . '/assets/themes/font-runtime');
+    bts_remove_tree($root . '/_bonumark_stream/themes/font-runtime');
+});
 
 // Install Theme follows the hosting capability: where PHP cannot write
 // _bonumark_stream/themes, it says theme ZIPs are deployed by hand there,

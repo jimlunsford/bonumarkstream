@@ -63,7 +63,7 @@ The public menu shows an item for a Page only while that Page is published (`bms
 - The links the site adds, Profile, Following and the account links, come after all of the menu's own, also while an item is left out.
 - The item itself is kept. It is there again once a Page with that slug is published, and Navigation goes on listing it, marked **Not shown**, and says why: the Page is a draft or in Trash, or no Page has the address.
 - Moving a Page to Drafts or Trash, and changing its Slug, say so when the menu has the Page, unless another Page is published at that address, which the item then shows. The item keeps its address, so after a new Slug its URL is changed in Navigation. Where visitors go on seeing the item with the old address, as with a link that differs by `www.`, Admin says that too.
-- The Static Site Export's menu follows the same rule. Its pages are for visitors, whoever makes it, so its menu links to the owner's Profile only when a visitor would see that Profile (`bms_profile_user_is_viewable()`).
+- The Static Site Export's menu follows the same rule. It holds no Profile page, so the site adds no Profile link to its menu, whether the Profile is public or private. Its pages are for visitors, whoever makes it.
 - The Pages of the whole menu are read in one query, and Trash in a second one only for a link that differs by `www.`. When a read fails, a public page answers HTTP 503 with its notice, which names no Page, and the export stops: neither shows a shorter menu. The page that says what became of a form or a mailed link is shown without the items of Pages.
 
 ## What is not promised

@@ -28,7 +28,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Mobile shares are limited to 30 in five minutes per network, and registration to 8 failed attempts an hour per network, username, or email address.
 - Search is rate limited per network. The signed-in owner is not limited.
 - The sitemap is made by one request at a time and kept for up to five minutes in a private folder, which the others get it from. A change to a post, a Page or a listed Profile ends that at once.
-- The public menu, and the Static Site Export's, show an item for a Page only while that Page is published, whether it was added as a Page or typed as a link at the site's own address, however its name is spelled. The export names the owner's Profile only when a visitor would see it.
+- The public menu, and the Static Site Export's, show an item for a Page only while that Page is published, whether it was added as a Page or typed as a link at the site's own address, however its name is spelled. The site adds no link to the owner's Profile to the export's menu, whether the Profile is public or private.
 - While they are still what the site made, a Stream Post's title, search title and description are made again from the post at each save, and so is its address, while the post was never public. An address that is public stays until the owner changes Slug, and the full editor says there when it names a place the post no longer shows.
 - With analytics on, the collector records a view only of Home, the Stream and its pages up to the last, and a Stream post or Page while it is published, under its own address. It records at most 60 page views in ten minutes from one network.
 - Rate limits keep their hits in one database table, as salted hashes of the addresses, networks, accounts, usernames, and email addresses they count by. The installer's setup key limit, which runs before the database is set up, keeps its wrong attempts in `_bonumark_stream/tmp/setup-key-attempts.json`, under a keyed hash of each network, and the file is removed once the site is installed.
@@ -55,6 +55,8 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - An image is refused before anything decodes it when processing it would take more memory than PHP has left: 8 bytes for each pixel.
 - With Strict privacy on, restoring an export cleans every image again, whatever privacy status the export gives it.
 - SVG uploads are blocked.
+- The account page, in every state, loads images only from the site itself: its Content-Security-Policy names no other source, so a stylesheet can't ask another server for one there. Other pages load images from anywhere, as posts and link cards need.
+- A theme's stylesheets load only the theme's own files and `data:` addresses. Install Theme refuses a theme whose stylesheet names any other address, read as a browser reads it, and a theme installed before that names one is not loaded: the site shows Midnight Ledger, and Themes and System Check say why.
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.
 - Upgrade and theme packages are held to their size limits by the bytes written as they are unpacked, not only by the sizes the ZIP lists.
 - `_bonumark_stream/` and `scripts/` are protected by `.htaccess` on Apache and LiteSpeed; the package also ships a maintained Nginx configuration example.

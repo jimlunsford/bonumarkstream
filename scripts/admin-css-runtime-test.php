@@ -95,6 +95,13 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         // Colophon goes to the Pages Trash, whose actions are Restore and Delete permanently.
         $session = bts_login($site);
         $trashed = bts_request($site, '/admin/page-delete.php', $session, ['csrf_token' => bts_token(bts_request($site, '/admin/pages.php', $session)['body']), 'type' => 'published', 'file' => 'colophon.md']);
+        // A second theme, beside Midnight Ledger on Themes.
+        foreach (['_bonumark_stream/themes/', 'assets/themes/'] as $folder) {
+            mkdir(bts_site($site)['root'] . '/' . $folder . 'second');
+            bts_copy_tree(bts_site($site)['root'] . '/' . $folder . 'default', bts_site($site)['root'] . '/' . $folder . 'second');
+        }
+        $manifest = bts_site($site)['root'] . '/_bonumark_stream/themes/second/theme.json';
+        file_put_contents($manifest, json_encode(['slug' => 'second', 'name' => 'Second'] + json_decode((string)file_get_contents($manifest), true)));
         // An upgrade review and an import preview, each in a session of its own.
         $packages = bat_packages($out . '/packages');
         $review = bts_login($site);
@@ -118,7 +125,7 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         $settle = ['pause' => 600];
         $openMenu = static fn(string $record): array => [['click' => $record . ' .content-actions-menu > summary'], ['wait' => '.content-actions-menu[open] .content-actions-menu-panel']];
 
-        $tokens = ['--admin-bg', '--admin-text', '--admin-muted', '--admin-accent', '--admin-danger', '--admin-border', '--admin-surface-2', '--admin-control-outline', '--admin-sidebar-width'];
+        $tokens = ['--admin-bg', '--admin-text', '--admin-muted', '--admin-accent', '--admin-accent-text', '--admin-danger', '--admin-border', '--admin-surface-2', '--admin-control-outline', '--admin-sidebar-width'];
         $shell = [
             'body' => $p('body', array_merge($tokens, ['background-color', 'color', 'color-scheme', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'font-family', 'line-height'])),
             'shell' => $p('.admin-shell', ['display', 'grid-template-columns']),
@@ -265,6 +272,7 @@ bts_section('Admin layout', static function () use ($source, $report): void {
             'navFields' => $p('.appearance-navigation-item-fields', ['grid-template-columns']),
             'facts' => $p('.appearance-active-theme-facts', ['grid-template-columns']),
             'factItems' => $p('.appearance-active-theme-facts > div', ['grid-template-columns'], ['each' => true]),
+            'iconTile' => $p('.appearance-favicon-fallback', ['font-size', 'color', 'letter-spacing'], ['textBox' => true]),
         ];
         foreach (['theme' => '/admin/theme.php', 'identity' => '/admin/site-identity.php', 'navigation' => '/admin/navigation.php'] as $name => $url) {
             $add($name . '@1440', $url, $desktop, $appearance);
@@ -272,6 +280,17 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         }
         foreach (['1440' => $desktop, '641' => [641, 900], '640' => [640, 900], '390' => $phone] as $size => $viewport) {
             $add('theme-settings@' . $size, '/admin/theme-settings.php', $viewport, $appearance, ['actions' => [['click' => '.appearance-active-theme-panel > summary']]]);
+        }
+
+        // Panels side by side: each screen's rows of two.
+        $rows = ['analytics' => ['/admin/analytics.php', '.analytics-settings-grid:not(:last-of-type)', '.analytics-settings-grid:last-of-type'],
+            'theme-details' => ['/admin/theme-details.php', '.appearance-theme-detail-layout', '.appearance-detail-record-grid'],
+            'theme' => ['/admin/theme.php', '.appearance-theme-grid'],
+            'theme-install' => ['/admin/theme-install.php', '.appearance-install-layout'],
+            'place-delete' => ['/admin/place-delete.php?id=' . (int)$seeded['place'], '.places-delete-layout']];
+        foreach ($rows as $name => $row) {
+            $url = array_shift($row);
+            $add('panels-' . $name . '@1440', $url, $desktop, array_map(static fn(string $grid): array => $p($grid . ' > .panel', [], ['all' => true]), $row));
         }
 
         $settings = [
@@ -998,6 +1017,24 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         }
         $same($problems, 'analytics@1440', 'danger', 'background-color', $token('--admin-surface-2'));
         $check($problems, 'The Analytics danger zone is outlined in the --admin-danger token on the --admin-surface-2 background');
+        $problems = [];
+        foreach ($rows as $name => $row) {
+            foreach (array_keys(array_slice($row, 1)) as $index) {
+                $panels = array_map(static fn(array $part): array => $part + ['top' => -1.0, 'left' => 0.0], $boxes('panels-' . $name . '@1440', (string)$index));
+                $want($problems, count($panels) === 2 && (float)$panels[1]['left'] > (float)$panels[0]['left'] && $near((float)$panels[0]['top'], (float)$panels[1]['top'], 0.5),
+                    $name . ' row ' . ($index + 1) . ' at ' . implode(' and ', array_map(static fn(array $panel): string => round((float)$panel['left']) . ',' . round((float)$panel['top']), $panels)));
+            }
+        }
+        $check($problems, 'Two panels side by side start at one line, on Analytics, Themes, Theme Details, Install Theme and Delete Place');
+        $problems = [];
+        foreach (['identity@1440' => 84.0, 'identity@390' => 72.0] as $page => $size) {
+            $tile = $box($probe($page, 'iconTile'));
+            $same($problems, $page, 'iconTile', 'font-size', '32px');
+            $same($problems, $page, 'iconTile', 'letter-spacing', 'normal');
+            $same($problems, $page, 'iconTile', 'color', $token('--admin-accent-text'));
+            $want($problems, $near((float)$tile['width'], $size) && $near((float)$tile['height'], $size), $page . ' tile ' . $tile['width'] . 'x' . $tile['height']);
+        }
+        $check($problems, 'The letter that stands in for a favicon is 32px in its tile, in the --admin-accent-text token');
 
         // Local Places.
         $problems = [];

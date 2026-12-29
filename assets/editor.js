@@ -1201,38 +1201,41 @@
   // bms_markdown_closes_later(): whether the bold or italics open at an
   // address are closed by the next marks of their kind after it, from run on.
   // atEnd passes over underscores that end an address with their pair in it,
-  // and over asterisks inside one before others.
+  // and over asterisks inside one before others. Gives the run that says so
+  // too, or the number of runs where none does.
   function mdClosesLater(text, runs, run, mark, bold, atEnd) {
     function own(one) { return one.within === 1 || (atEnd && one.within === 2); }
     for (; run < runs.length; run += 1) {
       const next = runs[run];
       if (next.mark !== mark || own(next) || (atEnd && next.within === 3) || (!bold && next.length !== 1) || /[/=]/.test(text.charAt(next.at - 1))) { continue; }
-      if ((bold && next.length < 2) || /[ \t\n\r\x0B\f]/.test(text.charAt(next.at - 1))) { return false; }
+      if ((bold && next.length < 2) || /[ \t\n\r\x0B\f]/.test(text.charAt(next.at - 1))) { return [run, false]; }
       // An inline element (MD_TOKEN) stands for ASCII on the page.
       if (!/[\u0080-\uDFFF\uF900-\uFFFF]/.test(text.charAt(next.at + next.length))) {
-        return /^(?:$|[ \t\n\r\x0B\f.,;:!?)\]}'"~|*_<>\uE000-\uF8FF-])/.test(text.charAt(next.at + next.length));
+        return [run, /^(?:$|[ \t\n\r\x0B\f.,;:!?)\]}'"~|*_<>\uE000-\uF8FF-])/.test(text.charAt(next.at + next.length))];
       }
-      if (/[A-Za-z0-9]/.test(text.charAt(next.at - 1)) && /[\u2000-\u203F\u3000-\u303F]/.test(text.charAt(next.at + next.length))) { return true; }
+      if (/[A-Za-z0-9]/.test(text.charAt(next.at - 1)) && /[\u2000-\u203F\u3000-\u303F]/.test(text.charAt(next.at + next.length))) { return [run, true]; }
       let left = 0;
-      for (const last = run + 20; run < last && run < runs.length; run += 1) {
-        left += runs[run].mark === mark && !own(runs[run]) && (bold ? runs[run].length > 1 : runs[run].length === 1) ? 1 : 0;
+      for (let i = run; i < run + 20 && i < runs.length; i += 1) {
+        left += runs[i].mark === mark && !own(runs[i]) && (bold ? runs[i].length > 1 : runs[i].length === 1) ? 1 : 0;
       }
-      return left % 2 === 1;
+      return [run, left % 2 === 1];
     }
-    return false;
+    return [run, false];
   }
 
   // bms_markdown_address_end(): where the bare address in text from at ends,
   // before the marks that close bold or italics open there, or at end, where
-  // its characters end. run is the first run of marks from the address on;
-  // later has the first one after end, as run, and what was worked out of
-  // those after it.
+  // its characters end. run is the first run of marks from the address on.
+  // later goes from one address of the text to the next, as in
+  // bms_markdown_later_closes(): the first run after end, as run, where the
+  // last asterisk of the text is, and what was worked out of the marks after
+  // an address (known), which holds until the run that said so is passed.
   function mdAddressEnd(text, at, end, runs, run, open, later) {
     let inside = end;
     function closesLater(mark, pass, atEnd) {
       const key = pass + (atEnd ? 'end' : 'inside');
-      if (later[key] === undefined) { later[key] = mdClosesLater(text, runs, later.run, mark, pass < 2, atEnd); }
-      return later[key];
+      if (!later.known[key] || later.run > later.known[key][0]) { later.known[key] = mdClosesLater(text, runs, later.run, mark, pass < 2, atEnd); }
+      return later.known[key][1];
     }
     if (Math.max.apply(null, open.slice(0, 4)) === -1) { return end; }
     const start = text.indexOf('/', at) + 2;
@@ -1269,8 +1272,7 @@
       const word = /[A-Za-z0-9\u0080-\uFFFF]/.test(text.charAt(from - 1));
       const script = opens || text.charCodeAt(past) > 127;
       const letter = /[A-Za-z0-9]/.test(text.charAt(after));
-      if (later.asterisk === undefined) { later.asterisk = text.indexOf('*', end) !== -1; }
-      if (!(script || (pass === bold && (word || letter)) || (word && letter && !later.asterisk)) ||
+      if (!(script || (pass === bold && (word || letter)) || (word && letter && later.asterisk < end)) ||
         closesLater(mark, pass, false)) { continue; }
       // Where two marks stand in the address again, as in x**and**b**, the
       // first of an odd number closes, and in 2**32** the last.
@@ -1416,12 +1418,11 @@
       });
       const runs = mdMarkRuns(value);
       const open = [-1, -1, -1, -1];
+      const later = { run: 0, asterisk: value.lastIndexOf('*'), known: {} };
       let run = 0;
-      let after = 0;
       value = value.replace(MD_BARE_ADDRESSES, function (whole, offset, text) {
         const end = offset + whole.length;
-        while (after < runs.length && runs[after].at < end) { after += 1; }
-        const later = { run: after };
+        while (later.run < runs.length && runs[later.run].at < end) { later.run += 1; }
         const next = /\bhttps?:\/\//gi;
         let output = '';
         let at = offset;
@@ -1681,12 +1682,17 @@
     return mdRenderedInline[written] === node.outerHTML ? written : null;
   }
 
+  // content between two marks, which stand inside the spaces and the line
+  // breaks at its ends, typed ones (MD_HARD_BREAK) included: marks around
+  // those would show. Text with nothing else gets none.
   function mdWrapMarker(content, marker) {
-    const lead = content.match(/^\s*/)[0];
-    const rest = content.slice(lead.length);
-    const core = rest.slice(0, mdWhiteSpaceEnd(rest));
-    if (core === '') { return content; }
-    return lead + marker + core + marker + content.slice(lead.length + core.length);
+    const blank = /[\s\u0000]/;
+    let start = 0;
+    let end = content.length;
+    while (start < end && blank.test(content.charAt(start))) { start += 1; }
+    while (end > start && blank.test(content.charAt(end - 1))) { end -= 1; }
+    if (start === end) { return content; }
+    return content.slice(0, start) + marker + content.slice(start, end) + marker + content.slice(end);
   }
 
   function mdLinkParts(written) {
@@ -1742,7 +1748,7 @@
     const href = mdCleanUrl(target);
     visual.querySelectorAll('a[href="' + marker + '"]').forEach(function (link) {
       link.setAttribute('href', href);
-      link.setAttribute('data-md', '[' + mdTrim(mdInlineText(Array.from(link.childNodes), true)) + '](' + target + ')');
+      link.setAttribute('data-md', '[' + mdTrim(mdMarkedText(Array.from(link.childNodes), true)) + '](' + target + ')');
     });
   }
 
@@ -1793,15 +1799,21 @@
 
   // The Markdown of nodes read in a row, with a space between the text of
   // an element of MD_SPACED_TAGS and the text beside it where nothing else
-  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text".
+  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text". A blank
+  // line right before or after bold or italic text stays, by the marks that
+  // stand on it: where two line breaks meet there, one of them is in the text.
   function mdInlineNodes(nodes, singleLine) {
     let markdown = '';
     let apart = false;
+    let marked = false;
     nodes.forEach(function (node) {
-      const value = mdInline(node, singleLine);
+      let value = mdInline(node, singleLine);
       if (value === '') { return; }
       const spaced = node.nodeType === Node.ELEMENT_NODE && MD_SPACED_TAGS.indexOf(node.tagName.toLowerCase()) !== -1;
       if ((apart || spaced) && /[^\s\u0000]$/.test(markdown) && /^[^\s\u0000]/.test(value)) { markdown += ' '; }
+      if (marked && /^\u0000\n/.test(value)) { markdown = markdown.replace(/([^\s\u0000*])(\*{1,3}|[\uFDD1\uFDD3]{1,2})\u0000\n$/, '$1\u0000\n$2'); }
+      marked = /^(STRONG|B|EM|I)$/.test(node.nodeName);
+      if (marked && /\u0000\n$/.test(markdown)) { value = value.replace(/^\u0000\n(\*{1,3}|[\uFDD0\uFDD2]{1,2})(?=[^\s\u0000*])/, '$1\u0000\n'); }
       markdown += value;
       apart = spaced;
     });
@@ -1833,6 +1845,85 @@
     return mark.repeat(character === MD_BOLD_OPEN || character === MD_BOLD_CLOSE ? 2 : 1);
   }
 
+  // A copy of nodes with links put in another way of writing the same
+  // address: instead(link) gives the element for one, or null to leave it.
+  // nodes themselves where it leaves them all.
+  function mdRewrittenLinks(nodes, instead) {
+    if (!nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.tagName === 'A' || node.querySelector('a')); })) { return nodes; }
+    const holder = document.createElement('div');
+    nodes.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    let changed = false;
+    holder.querySelectorAll('a').forEach(function (link) {
+      const other = link.hasAttribute('title') || link.querySelector('img, audio, video, code') ? null : instead(link);
+      if (!other) { return; }
+      link.replaceWith(other);
+      changed = true;
+    });
+    return changed ? Array.from(holder.childNodes) : nodes;
+  }
+
+  // The link that written reads as, where it has the text and the address of
+  // link, or null.
+  function mdLinkWritten(link, written) {
+    const template = document.createElement('template');
+    template.innerHTML = mdRenderInline(written);
+    const read = template.content.firstChild;
+    return template.content.childNodes.length === 1 && read.nodeName === 'A' && read.textContent === link.textContent
+      && read.getAttribute('href') === link.getAttribute('href') ? read : null;
+  }
+
+  // A link that shows its own address, all of it made bold or italic in the
+  // pane, as the address in its marks, to be written **address**: in a
+  // link's label, the marks in the address itself would count.
+  function mdMarkedAddress(link) {
+    const marks = Array.from(new Set(mdShown([link]).match(MD_SHOWN_MARKS)));
+    if (marks.length !== 1 || marks[0].length < 3 || mdUnchangedSource(link) !== null) { return null; }
+    let marked = mdLinkWritten(link, link.textContent);
+    ['em', 'strong'].forEach(function (tag) {
+      if (!marked || marks[0].indexOf(tag === 'em' ? 'i' : 'b') === -1) { return; }
+      const around = document.createElement(tag);
+      around.appendChild(marked);
+      marked = around;
+    });
+    return marked;
+  }
+
+  // nodes with each bare address in their bold and italic text as a link with
+  // the address as its label, which ends where it says and not at the next
+  // space: those that are links in the pane, and those typed since.
+  function mdLabelledAddresses(nodes) {
+    function labelled(link) { return mdLinkWritten(link, '[' + link.textContent + '](' + link.textContent + ')'); }
+    const marks = 'strong, b, em, i';
+    if (!nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.matches(marks) || node.querySelector(marks)); })) { return nodes; }
+    const linked = mdRewrittenLinks(nodes, function (link) {
+      const written = mdUnchangedSource(link);
+      return written === null || written.charAt(0) === '[' || !link.closest(marks) ? null : labelled(link);
+    });
+    const holder = document.createElement('div');
+    linked.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    let changed = linked !== nodes;
+    holder.querySelectorAll(marks).forEach(function (mark) {
+      Array.from(mark.childNodes).forEach(function (node) {
+        if (node.nodeType !== Node.TEXT_NODE || mark.closest('a, code')) { return; }
+        const text = document.createElement('div');
+        let html = '';
+        let last = 0;
+        node.data.replace(MD_BARE_ADDRESSES, function (address, offset) {
+          html += escapeHtml(node.data.slice(last, offset)) + mdRenderInline(address);
+          last = offset + address.length;
+          return address;
+        });
+        text.innerHTML = html + escapeHtml(node.data.slice(last));
+        const links = Array.from(text.querySelectorAll('a')).map(function (link) { return [link, labelled(link)]; });
+        if (!links.length || !links.every(function (pair) { return pair[1]; }) || text.textContent !== node.data) { return; }
+        links.forEach(function (pair) { pair[0].replaceWith(pair[1]); });
+        node.replaceWith.apply(node, Array.from(text.childNodes));
+        changed = true;
+      });
+    });
+    return changed ? Array.from(holder.childNodes) : nodes;
+  }
+
   // Whether bold or italic text in nodes was made or changed in the pane. A
   // link's text is written by itself.
   function mdMarksChanged(nodes) {
@@ -1852,7 +1943,29 @@
       && (around.textContent || '').trim() !== (node.textContent || '').trim();
   }
 
-  // The Markdown of the nodes of one line, paragraph, or label. Bold and
+  // The Markdown of the nodes of one line or paragraph. An address that is
+  // bold or italic as a whole is written in its marks, where that reads as it
+  // shows (mdMarkedAddress()). Where a bare address would take in the marks
+  // around it, as when something is typed right after them, so that they would
+  // show, it is written as a link (mdLabelledAddresses()).
+  function mdInlineText(nodes, singleLine) {
+    const marked = mdRewrittenLinks(nodes, mdMarkedAddress);
+    if (marked !== nodes) {
+      const markdown = mdMarkedText(marked, singleLine);
+      if (mdShownOf(markdown) === mdShown(nodes)) { return markdown; }
+    }
+    const written = mdMarkedText(nodes, singleLine);
+    if (!/https?:\/\//i.test(written) || !/[*_]/.test(written)) { return written; }
+    // Letters typed on to an address become a part of it, as before.
+    const read = mdShownOf(written).replace(/<a>/g, '');
+    if (read === mdShown(nodes).replace(/<a>/g, '')) { return written; }
+    const labelled = mdLabelledAddresses(nodes);
+    if (labelled === nodes) { return written; }
+    const markdown = mdMarkedText(labelled, singleLine);
+    return mdShownOf(markdown).replace(/<a>/g, '') === mdShown(nodes).replace(/<a>/g, '') ? markdown : written;
+  }
+
+  // The Markdown of nodes, with marks that read as they show. Bold and
   // italic text keeps the underscores it is written with while it reads with
   // them as the pane shows it, and italic text in bold text is written with
   // them. Where one comes to stand inside a word, or beside an underscore of
@@ -1862,7 +1975,7 @@
   // asterisks in the text leave no way to write it, or the text typed is
   // Markdown of its own, a mark inside a word is left out, so it shows as no
   // underscore. Text whose marks nobody touched stays as it was written.
-  function mdInlineText(nodes, singleLine) {
+  function mdMarkedText(nodes, singleLine) {
     const held = mdInlineNodes(nodes, singleLine);
     if (held.search(MD_HELD_MARKS) === -1 && !mdMarksChanged(nodes)) { return held; }
     // Each mark, where it stands in the text written with underscores.
@@ -2064,7 +2177,8 @@
       return code === '' ? '' : '`' + code + '`';
     }
     if (tag === 'a') {
-      const label = mdTrim(mdInlineText(Array.from(node.childNodes), true));
+      // An address in a link's text is no link of its own.
+      const label = mdTrim(mdMarkedText(Array.from(node.childNodes), true));
       const target = mdTarget(node, 'href', written);
       if (label === '') { return ''; }
       if (written !== '' && written.charAt(0) !== '[' && label === written) { return label; }
