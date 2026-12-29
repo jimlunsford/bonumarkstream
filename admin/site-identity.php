@@ -41,14 +41,30 @@ function bms_site_identity_store_image_media(string $kind, array $media): void
     bms_set_setting($pathSetting, (string)($media['public_path'] ?? ''));
 }
 
+/**
+ * What to do with the favicon or the share image: the action chosen for it,
+ * or 'select' where that stayed at Keep and another picture was picked than
+ * the form showed as it opened, in the field $field with _shown after its
+ * name. A form without that field, one opened before it was there, keeps the
+ * picture; so does one opened before the picture was changed elsewhere.
+ */
+function bms_site_identity_image_action(string $actionField, string $field): string
+{
+    $action = (string)($_POST[$actionField] ?? 'keep');
+    $picked = max(0, (int)($_POST[$field] ?? 0));
+    return $action === 'keep' && isset($_POST[$field . '_shown']) && $picked > 0 && $picked !== (int)$_POST[$field . '_shown'] ? 'select' : $action;
+}
+
+// What was typed, for the form that comes back when a save is refused.
+$typed = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
     $siteName = trim((string)($_POST['site_name'] ?? 'Bonumark Stream'));
     $tagline = bms_sanitize_site_identity_html((string)($_POST['site_tagline'] ?? ''));
     $footer = bms_sanitize_site_identity_html((string)($_POST['site_footer_text'] ?? ''));
     $powered = isset($_POST['show_powered_by']) ? '1' : '0';
-    $faviconAction = (string)($_POST['favicon_action'] ?? 'keep');
-    $shareImageAction = (string)($_POST['share_image_action'] ?? 'keep');
+    $faviconAction = bms_site_identity_image_action('favicon_action', 'site_favicon_media_id');
+    $shareImageAction = bms_site_identity_image_action('share_image_action', 'site_share_image_media_id');
     if ($siteName === '') {
         $siteName = 'Bonumark Stream';
     }
@@ -131,6 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_log_admin_exception('site-identity', $e);
 
         bms_admin_flash_exception($e, 'Could not save site identity. Please try again.');
+        $typed = $_POST;
     }
 }
 
@@ -143,10 +160,19 @@ $currentShareImageMedia = is_array($currentShareImage['media'] ?? null) ? $curre
 $currentShareImageId = (int)($currentShareImage['id'] ?? 0);
 $shareImageReady = (string)($currentShareImage['url'] ?? '') !== '';
 
-$siteNameValue = (string)bms_setting_or_config('site_name');
-$siteTaglineValue = bms_site_identity_field_text((string)bms_setting_or_config('site_tagline'));
-$siteFooterValue = bms_site_identity_field_text(bms_site_footer_text());
-$poweredByEnabled = bms_show_powered_by();
+$siteNameValue = $typed !== null ? (string)($typed['site_name'] ?? '') : (string)bms_setting_or_config('site_name');
+$siteTaglineValue = $typed !== null ? (string)($typed['site_tagline'] ?? '') : bms_site_identity_field_text((string)bms_setting_or_config('site_tagline'));
+$siteFooterValue = $typed !== null ? (string)($typed['site_footer_text'] ?? '') : bms_site_identity_field_text(bms_site_footer_text());
+$poweredByEnabled = $typed !== null ? isset($typed['show_powered_by']) : bms_show_powered_by();
+// The pictures the form shows as picked: the current ones, where the list has
+// them, and after a refused save the ones picked in it.
+$optionIds = array_map(static fn(array $media): int => (int)($media['id'] ?? 0), $imageOptions);
+$listed = static fn(int $id): int => in_array($id, $optionIds, true) ? $id : 0;
+$pickedFaviconId = $listed((int)($typed['site_favicon_media_id'] ?? $currentFaviconId));
+$pickedShareImageId = $listed((int)($typed['site_share_image_media_id'] ?? $currentShareImageId));
+$faviconActionValue = (string)($typed['favicon_action'] ?? 'keep');
+$shareImageActionValue = (string)($typed['share_image_action'] ?? 'keep');
+$chosen = static fn(string $value, string $current): string => $value === $current ? ' selected' : '';
 $faviconReady = (string)($currentFavicon['url'] ?? '') !== '';
 $faviconTooLarge = bms_pwa_favicon_too_large_message();
 
@@ -159,6 +185,8 @@ bms_admin_header('Site Identity', [
 
 <form method="post" enctype="multipart/form-data" class="appearance-identity-form">
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+  <input type="hidden" name="site_favicon_media_id_shown" value="<?= $listed($currentFaviconId) ?>">
+  <input type="hidden" name="site_share_image_media_id_shown" value="<?= $listed($currentShareImageId) ?>">
   <div class="appearance-identity-layout">
     <section class="panel appearance-identity-copy-panel">
       <div class="appearance-section-heading">
@@ -218,16 +246,16 @@ bms_admin_header('Site Identity', [
       <div class="appearance-field-list appearance-favicon-controls">
         <div class="appearance-field-card">
           <label for="favicon_action">Favicon action</label>
-          <select id="favicon_action" name="favicon_action">
-            <option value="keep" selected>Keep current favicon</option>
-            <option value="select">Use a Media Library image</option>
-            <option value="upload">Upload a new image</option>
-            <option value="remove">Remove favicon</option>
+          <select id="favicon_action" name="favicon_action" autocomplete="off">
+            <option value="keep"<?= $chosen('keep', $faviconActionValue) ?>>Keep current favicon</option>
+            <option value="select"<?= $chosen('select', $faviconActionValue) ?>>Use a Media Library image</option>
+            <option value="upload"<?= $chosen('upload', $faviconActionValue) ?>>Upload a new image</option>
+            <option value="remove"<?= $chosen('remove', $faviconActionValue) ?>>Remove favicon</option>
           </select>
         </div>
         <div class="appearance-field-card">
           <label for="site_favicon_media_id">Media Library image</label>
-          <select id="site_favicon_media_id" name="site_favicon_media_id">
+          <select id="site_favicon_media_id" name="site_favicon_media_id" autocomplete="off">
             <option value="0">Choose an image</option>
             <?php foreach ($imageOptions as $media): ?>
               <?php
@@ -237,7 +265,7 @@ bms_admin_header('Site Identity', [
                 $height = (int)($media['height'] ?? 0);
                 if ($width > 0 && $height > 0) { $label .= ' (' . $width . ' × ' . $height . ')'; }
               ?>
-              <option value="<?= $mediaId ?>" <?= $mediaId === $currentFaviconId ? 'selected' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></option>
+              <option value="<?= $mediaId ?>" <?= $mediaId === $pickedFaviconId ? 'selected' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></option>
             <?php endforeach; ?>
           </select>
         </div>
@@ -269,15 +297,15 @@ bms_admin_header('Site Identity', [
       <div class="appearance-field-list appearance-favicon-controls">
         <div class="appearance-field-card">
           <label for="share_image_action">Share image action</label>
-          <select id="share_image_action" name="share_image_action">
-            <option value="keep" selected>Keep current share image</option>
-            <option value="select">Use a Media Library image</option>
-            <option value="remove">Remove share image</option>
+          <select id="share_image_action" name="share_image_action" autocomplete="off">
+            <option value="keep"<?= $chosen('keep', $shareImageActionValue) ?>>Keep current share image</option>
+            <option value="select"<?= $chosen('select', $shareImageActionValue) ?>>Use a Media Library image</option>
+            <option value="remove"<?= $chosen('remove', $shareImageActionValue) ?>>Remove share image</option>
           </select>
         </div>
         <div class="appearance-field-card">
           <label for="site_share_image_media_id">Media Library image</label>
-          <select id="site_share_image_media_id" name="site_share_image_media_id" aria-describedby="site_share_image_help">
+          <select id="site_share_image_media_id" name="site_share_image_media_id" autocomplete="off" aria-describedby="site_share_image_help">
             <option value="0">Choose an image</option>
             <?php foreach ($imageOptions as $media): ?>
               <?php
@@ -287,7 +315,7 @@ bms_admin_header('Site Identity', [
                 $height = (int)($media['height'] ?? 0);
                 if ($width > 0 && $height > 0) { $label .= ' (' . $width . ' × ' . $height . ')'; }
               ?>
-              <option value="<?= $mediaId ?>" <?= $mediaId === $currentShareImageId ? 'selected' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></option>
+              <option value="<?= $mediaId ?>" <?= $mediaId === $pickedShareImageId ? 'selected' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></option>
             <?php endforeach; ?>
           </select>
           <p class="field-help" id="site_share_image_help">Shown when a page without its own image is shared on social sites. 1200 × 630 works best.</p>
