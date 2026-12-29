@@ -127,12 +127,28 @@ function bms_media_upload_max_bytes(): int
     return min($limits);
 }
 
+/** The ending a file named by what is in it gets when that is a JPG, PNG, GIF or WebP image, otherwise ''. */
+function bms_media_image_extension_of_file(string $path): string
+{
+    $info = $path !== '' && is_file($path) ? @getimagesize($path) : false;
+    return match (is_array($info) ? $info[2] : 0) {
+        IMAGETYPE_JPEG => 'jpg',
+        IMAGETYPE_PNG => 'png',
+        IMAGETYPE_GIF => 'gif',
+        IMAGETYPE_WEBP => 'webp',
+        default => '',
+    };
+}
+
 /**
  * Check a file for the Media Library and return it as the library reads it.
  * Its type is its name's ending, and what is in it has to match. With
+ * $byContent, for a caller that names the stored file by the extension
+ * returned, an image whose name has another ending, or none, is taken as
+ * what it is: a WebP named photo.jpg, a PNG named IMG_4021. With
  * $imagesOnly, a file refused for its type is told the image types alone.
  */
-function bms_media_validate_upload(array $file, bool $imagesOnly = false): array
+function bms_media_validate_upload(array $file, bool $byContent = false, bool $imagesOnly = false): array
 {
     if (in_array($file['error'] ?? UPLOAD_ERR_NO_FILE, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
         throw new RuntimeException('Media file is too large. This server takes files of up to ' . bms_format_bytes(bms_media_upload_max_bytes(), 'tenths') . '.');
@@ -144,6 +160,12 @@ function bms_media_validate_upload(array $file, bool $imagesOnly = false): array
     $originalName = (string)($file['name'] ?? '');
     $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
     $allowed = bms_allowed_media_extensions();
+    if ($byContent) {
+        $image = bms_media_image_extension_of_file((string)($file['tmp_name'] ?? ''));
+        if ($image !== '' && ($allowed[$extension] ?? '') !== $allowed[$image]) {
+            $extension = $image;
+        }
+    }
     if (!isset($allowed[$extension])) {
         throw new RuntimeException($imagesOnly
             ? 'Unsupported image type. Allowed formats: JPG, PNG, GIF, and WebP.'

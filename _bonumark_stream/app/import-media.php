@@ -168,7 +168,12 @@ function bms_import_download_remote_image(string $url, ?callable $transport = nu
         }
     }
 
-    $extension = bms_import_image_extension_from_url_or_mime($finalUrl, $mime);
+    // What is in the file says what it is, before its address and the server's word.
+    $extension = bms_media_image_extension_of_file($tmp);
+    if ($extension !== '') {
+        $mime = bms_media_expected_mime_for_extension($extension);
+    }
+    $extension = $extension !== '' ? $extension : bms_import_image_extension_from_url_or_mime($finalUrl, $mime);
     if ($extension === '') {
         @unlink($tmp);
         throw new RuntimeException('Remote file is not a supported image type.');
@@ -385,7 +390,7 @@ function bms_import_staged_path_to_media(string $path, string $alt): string
 {
     $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
     $allowed = bms_allowed_media_extensions();
-    if (!isset($allowed[$extension])) {
+    if (!isset($allowed[$extension]) && bms_media_image_extension_of_file($path) === '') {
         throw new RuntimeException('Staged archive media was not a supported media type.');
     }
 

@@ -26,6 +26,10 @@
  *   slug of 190 letters that is taken gets the next free one.
  * - An image too large for PHP is said to be, with the sizes, and a file
  *   refused for its type names only the image types.
+ * - An image is taken as what is in it, whatever its name's ending: through
+ *   the API, an import, Media in Admin and the composer. The stored file has
+ *   the right ending. A file that is no image is still refused by its name,
+ *   and a file put back from an export keeps its name's rule.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -395,6 +399,67 @@ bts_section('An image too large for PHP, and the types the API takes', static fu
         }
     } finally {
         bts_site_stop($small);
+    }
+});
+
+bts_section('An image is taken as what is in it', static function () use ($site, $root, $full, $form, $send, $refused, $answer, $count, $png): void {
+    $canvas = imagecreatetruecolor(30, 20);
+    $as = static function (callable $write) use ($canvas): string {
+        ob_start();
+        $write($canvas);
+        return (string)ob_get_clean();
+    };
+    $images = ['png' => $png(), 'webp' => $as('imagewebp'), 'jpg' => $as('imagejpeg'), 'gif' => $as('imagegif')];
+    foreach ([['photo.jpg', 'webp'], ['photo.jpg', 'png'], ['IMG_4021', 'jpg'], ['photo.php', 'png'], ['photo.png', 'gif'], ['photo.jpeg', 'jpg'], ['clip.mp4', 'png'], ['a v1.2', 'webp']] as [$name, $type]) {
+        $response = $form($site, $full, [], ['media_file' => [$name, $images[$type]]]);
+        $media = $response['json']['media'] ?? [];
+        $stored = $root . '/' . ($media['public_path'] ?? 'none');
+        $ending = $name === 'photo.jpeg' ? 'jpeg' : $type;
+        bts_check($response['status'] === 201 && str_ends_with((string)$media['filename'], '.' . $ending) && $media['original_filename'] === $name && $media['mime_type'] === bms_media_expected_mime_for_extension($type)
+            && is_file($stored) && (@getimagesize($stored)['mime'] ?? '') === $media['mime_type'], 'A ' . strtoupper($type) . ' sent as ' . $name . ' is stored as .' . $ending . ' (' . $answer($response) . ', ' . bts_show($media['filename'] ?? null) . ')');
+    }
+    $refused('A script named photo.png', $form($site, $full, [], ['media_file' => ['photo.png', '<?php echo 1;']]), 422, 'media_upload_invalid', 'valid image');
+    $refused('A script named photo.php', $form($site, $full, [], ['media_file' => ['photo.php', '<?php echo 1;']]), 422, 'media_upload_invalid', 'Unsupported');
+
+    // An import: the image of another server, by its bytes, whatever its address and the server say.
+    $imports = [];
+    foreach ([['https://public.example/photo.jpg', 'image/jpeg', 'webp'], ['https://public.example/image.php?id=4', 'text/html', 'png'], ['https://public.example/pic.axd', 'image/gif', 'gif'], ['https://public.example/photo', 'image/png', 'jpg']] as [$url, $said, $type]) {
+        $file = bms_import_download_remote_image($url, static fn(): array => ['status' => 200, 'headers' => [], 'body' => $images[$type], 'content_type' => $said, 'primary_ip' => '93.184.216.34'], static fn(): array => ['93.184.216.34']);
+        $valid = bms_media_validate_upload(['name' => $file['filename'], 'tmp_name' => $file['path'], 'error' => UPLOAD_ERR_OK, 'size' => $file['size']], true);
+        $imports[] = $file['mime'] . ' .' . $valid['extension'];
+        unlink($file['path']);
+    }
+    bts_check_same($imports, ['image/webp .webp', 'image/png .png', 'image/gif .gif', 'image/jpeg .jpg'], 'What four imports are, and the ending they are stored with,');
+    foreach (['https://public.example/' . str_repeat('a', 300) . '.png' => 244, 'https://public.example/caf%E9.png' => 8] as $url => $length) {
+        $file = bms_import_download_remote_image($url, static fn(): array => ['status' => 200, 'headers' => [], 'body' => $images['png'], 'content_type' => 'image/png', 'primary_ip' => '93.184.216.34'], static fn(): array => ['93.184.216.34']);
+        unlink($file['path']);
+        bts_check(mb_check_encoding($file['filename'], 'UTF-8') && mb_strlen($file['filename']) === $length && str_ends_with($file['filename'], '.png'), 'A name in an address that the library could not keep is made one it can (' . mb_substr($file['filename'], -12) . ', ' . mb_strlen($file['filename']) . ' letters)');
+    }
+
+    // In Admin: Upload Media and the composer.
+    $owner = bts_login($site);
+    foreach (['/admin/media-upload.php' => ['/admin/media-upload.php', 'media_file', []], '/admin/quick-post.php' => ['/admin/stream-composer.php', 'stream_media', ['stream_body' => 'A WebP by another name', 'stream_submit_action' => 'publish']]] as $path => [$page, $field, $fields]) {
+        $body = bts_request($site, $page, $owner)['body'];
+        if (preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $body, $key) === 1) {
+            $fields['composer_request_key'] = html_entity_decode($key[1], ENT_QUOTES, 'UTF-8');
+        }
+        $before = $count('media');
+        $response = bts_request($site, $path, $owner, ['csrf_token' => bts_token($body)] + $fields, ['files' => [$field => ['holiday.jpg', 'image/jpeg', $images['webp']]]]);
+        $row = bts_row($site, 'media', '1 = 1', [], 'id DESC');
+        bts_check($count('media') === $before + 1 && str_ends_with((string)$row['filename'], '.webp') && $row['original_filename'] === 'holiday.jpg', $path . ' takes a WebP named holiday.jpg as a WebP (HTTP ' . $response['status'] . ', ' . bts_show($row['filename'] ?? null) . ')');
+    }
+
+    // A caller that keeps the file's name still goes by it, as the restore of an export does.
+    $path = bts_temp_file('by-name', '.bin');
+    file_put_contents($path, $images['png']);
+    foreach (['photo.php' => 'Unsupported media type.', 'photo.jpg' => 'Media type did not match the file extension.'] as $name => $expected) {
+        try {
+            bms_media_validate_upload(['name' => $name, 'tmp_name' => $path, 'error' => UPLOAD_ERR_OK, 'size' => filesize($path)]);
+            $message = 'taken';
+        } catch (RuntimeException $e) {
+            $message = $e->getMessage();
+        }
+        bts_check(str_starts_with($message, $expected), 'Checked by its name, a PNG named ' . $name . ' is refused (' . $message . ')');
     }
 });
 

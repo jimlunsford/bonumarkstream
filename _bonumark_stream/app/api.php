@@ -1234,7 +1234,7 @@ function bms_api_check_remote_media(array $payload, array $file): array
     $altText = bms_api_alt_text($payload, ['alt_text', 'alt', 'description']);
     $caption = bms_api_string_field($payload, ['caption'], 500);
     try {
-        $valid = bms_media_validate_upload($file, true);
+        $valid = bms_media_validate_upload($file, true, true);
         if (!str_starts_with((string)$valid['mime'], 'image/')) {
             throw new RuntimeException('This upload must be an image file.');
         }
