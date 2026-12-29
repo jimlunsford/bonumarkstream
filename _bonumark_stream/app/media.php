@@ -596,13 +596,19 @@ function bms_media_file_label(array $media): string
 }
 
 
+/**
+ * The Markdown that shows a library item: an image, or a link to a sound, a
+ * video or a document, which the page makes a player of or leaves a link. A
+ * code mark in the words is written as an apostrophe: a pair of them would be
+ * read as code, and the image would not show.
+ */
 function bms_media_markdown(array $media): string
 {
     $label = trim((string)($media['alt_text'] ?? ''));
     if ($label === '') {
         $label = bms_media_file_label($media);
     }
-    $label = str_replace(["\n", "\r", '[', ']'], [' ', ' ', '', ''], $label);
+    $label = str_replace(["\n", "\r", '[', ']', '`'], [' ', ' ', '', '', "'"], $label);
     $url = bms_media_public_url_for_item($media);
 
     $mime = bms_media_mime_type($media);
