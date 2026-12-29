@@ -291,7 +291,8 @@ function bms_stream_made_sources(array $page, string $body): array
  * So is one the helpers of v0.8.7 and earlier made without the text because
  * they found none where there is some, as in a post that begins with an HTML
  * tag: "Media post from Dec 5, 2026", with any of the dates the post is known
- * by (bms_stream_dates_through_v087()). It is marked v087.
+ * by (bms_stream_dates_through_v087()). It is marked v087. In a post no such
+ * version can have saved, it is the owner's.
  *
  * @return array<string,array{text:int,date:string,v087?:true}>
  */
@@ -300,7 +301,7 @@ function bms_stream_values_made(array $page): array
     $sources = bms_stream_made_sources($page, (string)($page['body'] ?? ''));
     // By the text's number, the dates those helpers can have put in.
     $dated = array_map(static fn(string $text): array => bms_stream_dates_through_v087($page, $text, $sources), $sources['texts']);
-    $made = $earlier = [];
+    $made = $earlier = $v087 = [];
     foreach (['title', 'seo_title', 'description'] as $field) {
         $value = trim((string)($page[$field] ?? ''));
         if ($value === '') {
@@ -321,7 +322,7 @@ function bms_stream_values_made(array $page): array
                 // have typed, as every value that has no date in it.
                 if ($dated[$number] !== [] && in_array($value, $old(), true)
                     && (preg_match('/^bms-[0-9a-f]{20,}\./', basename($sources['media'])) === 1 || !in_array($value, bms_stream_values_made_through_v087($field, $text, '1970-01-01', $sources['media']), true))) {
-                    $made[$field] = ['text' => $number, 'date' => $date, 'v087' => true];
+                    $v087[$field] = ['text' => $number, 'date' => $date, 'v087' => true];
                     continue 3;
                 }
                 if (bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], $old)) {
@@ -339,6 +340,14 @@ function bms_stream_values_made(array $page): array
     // values are all alike. Beside others, it is the owner's.
     if (count($earlier) === 3 || ($earlier !== [] && bms_stream_post_made_at($page) <= bms_left_v085_at())) {
         $made += $earlier;
+    }
+    // In the same way for v0.8.7. Beside a value made from the text since, a
+    // title with a date is one the owner typed; with a photo, only the
+    // description has one.
+    if (count($v087 + $earlier) === 3) {
+        $made += $v087 + $earlier;
+    } elseif ($v087 !== [] && ($made === [] || $sources['media'] !== '') && bms_stream_post_made_at($page) <= bms_left_v087_at()) {
+        $made += $v087;
     }
     return $made;
 }
@@ -422,19 +431,31 @@ function bms_stream_post_made_at(array $page): string
  */
 function bms_left_v085_at(): string
 {
-    static $at = null;
-    if ($at === null) {
+    return bms_migration_ran_at('0029_accounts_sessions_and_limits');
+}
+
+/** The same for v0.8.7, which migration 0030 is the first since. */
+function bms_left_v087_at(): string
+{
+    return bms_migration_ran_at('0030_imported_posts_federation_withheld');
+}
+
+/** When $migration ran on this site, or '' when that can't be read. */
+function bms_migration_ran_at(string $migration): string
+{
+    static $at = [];
+    if (!isset($at[$migration])) {
         require_once __DIR__ . '/database.php';
         try {
             $statement = bms_db()->prepare('SELECT ran_at FROM ' . bms_table('migrations') . ' WHERE migration = ?');
-            $statement->execute(['0029_accounts_sessions_and_limits']);
-            $at = (string)$statement->fetchColumn();
+            $statement->execute([$migration]);
+            $at[$migration] = (string)$statement->fetchColumn();
         } catch (Throwable $e) {
-            bms_log_lookup_failure('bms_left_v085_at', $e);
-            $at = '';
+            bms_log_lookup_failure('bms_migration_ran_at', $e);
+            $at[$migration] = '';
         }
     }
-    return $at;
+    return $at[$migration];
 }
 
 /**

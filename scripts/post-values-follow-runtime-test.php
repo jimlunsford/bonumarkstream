@@ -33,7 +33,8 @@
  * - So do those v0.8.7 and earlier made by the day of a post that begins with
  *   an HTML tag, where an old export or a revision brings one back: with one
  *   of the post's own days, or the name the site gave a photo's file. Another
- *   day, and any other words, are the owner's (Work 91).
+ *   day, any other words, and such a title typed since are the owner's
+ *   (Work 91).
  * - They follow the text that Recovery puts back too, and an imported draft
  *   follows as one written here: the number an import gives an address that
  *   is taken is the site's.
@@ -795,6 +796,36 @@ bts_section('What v0.8.7 made of a post that begins with a tag follows its text'
         $store($id, $made, $front);
         $check($what, $id, $follow);
     }
+
+    // The same words with the post's own day, typed in this version: beside a
+    // search title and a description made from the text, no such version can
+    // have made them.
+    $own = [false, true, true];
+    $today = static fn(int $id): string => (new DateTimeImmutable((string)bts_row($site, 'posts', 'id = ?', [$id])['created_at'], new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('America/Indiana/Indianapolis'))->format('Y-m-d');
+    foreach (['publish' => 'A post', 'draft' => 'A draft'] as $action => $which) {
+        $id = pv_compose($site, $owner, ['stream_body' => $tagged('barge')], $action);
+        pv_save($site, $owner, 'edit', $id, ['stream_title' => $dated($today($id))['title']]);
+        $check($which . ' made today, and named by its day by the owner', $id, $own, $action === 'publish');
+    }
+    $id = pv_compose($site, $owner, ['stream_body' => 'The barge moved.']);
+    pv_save($site, $owner, 'edit', $id, ['stream_title' => $dated($today($id))['title'], 'stream_slug' => $slug = 'named-by-its-day']);
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => $tagged('barge')]);
+    $check('One named so over plain text, which begins with a tag since', $id, $own);
+    bts_check_same(pv_post($site, $id)['slug'], $slug, 'Its Slug');
+    $id = pv_compose($site, $owner, ['stream_body' => $tagged('barge')], 'publish');
+    $store($id, ['title' => $dated('2026-12-05')['title']]);
+    $check('One from before, right since the upgrade, and named so by the owner', $id, $own);
+    $file = "---\ntitle: \"Media post from Dec 5, 2026\"\nslug: \"from-a-file\"\nstatus: \"draft\"\nstream_created_at: \"2026-12-05 20:30:00\"\n---\n\n" . $tagged('barge') . "\n";
+    $check('One from a Markdown file with that title alone', (int)(pv_import($site, $owner, 'from-a-file.md', $file)['from-a-file'] ?? 0), $own);
+
+    // From a site whose name has quotation marks, where v0.8.5 made it after
+    // this one was installed: all three are of those versions.
+    bts_run($site, "bms_set_setting('site_name', 'The \"Boat\" Blog'); bts_out(true);");
+    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    $day = $now->setTimezone(new DateTimeZone('America/Indiana/Indianapolis'));
+    $id = (int)(pv_import($site, $owner, 'full-export.zip', pv_export(1, ['posts/published/quoted.md' => [['title' => 'Media post from ' . $day->format('M j, Y'), 'seo_title' => 'Media post from ' . $day->format('M j, Y'), 'description' => 'Short-form stream post from The \\"Boat\\" Blog on ' . $day->format('F j, Y') . '.', 'slug' => 'quoted', 'status' => 'published', 'date' => $now->format('Y-m-d'), 'stream_created_at' => $now->format('Y-m-d H:i:s')], $tagged('barge')]], '0.8.5'), ['target_status' => 'original'])['quoted'] ?? 0);
+    bts_expect($id > 0 && str_contains(pv_post($site, $id)['description'], '\\"Boat\\"'), 'An export of v0.8.5 brings one with a backslash before each quotation mark (' . ($id > 0 ? pv_post($site, $id)['description'] : 'missing') . ')');
+    $check('That one', $id, $all);
     bts_site_stop($site);
 });
 
