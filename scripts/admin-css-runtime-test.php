@@ -118,7 +118,7 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         $settle = ['pause' => 600];
         $openMenu = static fn(string $record): array => [['click' => $record . ' .content-actions-menu > summary'], ['wait' => '.content-actions-menu[open] .content-actions-menu-panel']];
 
-        $tokens = ['--admin-bg', '--admin-text', '--admin-muted', '--admin-accent', '--admin-danger', '--admin-border', '--admin-surface-2', '--admin-control-outline', '--admin-sidebar-width'];
+        $tokens = ['--admin-bg', '--admin-text', '--admin-muted', '--admin-accent', '--admin-accent-text', '--admin-danger', '--admin-border', '--admin-surface-2', '--admin-control-outline', '--admin-sidebar-width'];
         $shell = [
             'body' => $p('body', array_merge($tokens, ['background-color', 'color', 'color-scheme', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'font-family', 'line-height'])),
             'shell' => $p('.admin-shell', ['display', 'grid-template-columns']),
@@ -265,6 +265,7 @@ bts_section('Admin layout', static function () use ($source, $report): void {
             'navFields' => $p('.appearance-navigation-item-fields', ['grid-template-columns']),
             'facts' => $p('.appearance-active-theme-facts', ['grid-template-columns']),
             'factItems' => $p('.appearance-active-theme-facts > div', ['grid-template-columns'], ['each' => true]),
+            'iconTile' => $p('.appearance-favicon-fallback', ['font-size', 'color', 'letter-spacing'], ['textBox' => true]),
         ];
         foreach (['theme' => '/admin/theme.php', 'identity' => '/admin/site-identity.php', 'navigation' => '/admin/navigation.php'] as $name => $url) {
             $add($name . '@1440', $url, $desktop, $appearance);
@@ -1017,6 +1018,15 @@ bts_section('Admin layout', static function () use ($source, $report): void {
             }
         }
         $check($problems, 'Two panels side by side start at one line, on Analytics, Theme Details, Install Theme and Delete Place');
+        $problems = [];
+        foreach (['identity@1440' => 84.0, 'identity@390' => 72.0] as $page => $size) {
+            $tile = $box($probe($page, 'iconTile'));
+            $same($problems, $page, 'iconTile', 'font-size', '32px');
+            $same($problems, $page, 'iconTile', 'letter-spacing', 'normal');
+            $same($problems, $page, 'iconTile', 'color', $token('--admin-accent-text'));
+            $want($problems, $near((float)$tile['width'], $size) && $near((float)$tile['height'], $size), $page . ' tile ' . $tile['width'] . 'x' . $tile['height']);
+        }
+        $check($problems, 'The letter that stands in for a favicon is 32px in its tile, in the --admin-accent-text token');
 
         // Local Places.
         $problems = [];
