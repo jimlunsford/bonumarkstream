@@ -21,7 +21,8 @@
  *   pinning do not count.
  * - The composer counts a line break as one character, and answers a request
  *   larger than PHP takes.
- * - bms_link_preview_first_url() reads an address whole.
+ * - bms_link_preview_first_url() reads an address whole, and without the
+ *   marks of bold or italics around it.
  *
  * In Chrome, scripts/editor-writing-browser-test.cjs does the rest with key
  * presses, clicks and the clipboard: bold with italics inside, bold that ends
@@ -286,7 +287,24 @@ bts_section('The composer', static function () use ($site, &$owner): void {
     bts_check($status === 413 && ($answer['ok'] ?? null) === false && str_contains((string)($answer['message'] ?? ''), 'too large together. This site takes 1 MB in one post. Nothing was posted.'), 'A request larger than PHP takes is told so (' . $status . ': ' . ($answer['message'] ?? '') . ')');
 });
 
-bts_section('The first address in a text', static function () use ($site): void {
+// The address in bold or italics that a link card is made of, as the server
+// and the composer find it.
+$marked = [
+    '**see https://127.0.0.1/1**' => 'https://127.0.0.1/1',
+    'Then *https://127.0.0.1/2*, and more' => 'https://127.0.0.1/2',
+    "First _this_.\n\n__see https://127.0.0.1/3.__" => 'https://127.0.0.1/3',
+    '***see https://127.0.0.1/4*** now' => 'https://127.0.0.1/4',
+    '_so **https://127.0.0.1/5**_' => 'https://127.0.0.1/5',
+    "**\u{6771}\u{4EAC}https://127.0.0.1/6**\u{3067}\u{3059}" => 'https://127.0.0.1/6',
+    '**(https://127.0.0.1/wiki/Bit_(horse)7)**' => 'https://127.0.0.1/wiki/Bit_(horse)7',
+    // Those that are the address's own stay.
+    '*so* https://127.0.0.1/web/8*' => 'https://127.0.0.1/web/8*',
+    '*see https://127.0.0.1/9/* now*' => 'https://127.0.0.1/9/*',
+    '2 * 3 and 5* https://127.0.0.1/10*' => 'https://127.0.0.1/10*',
+    "**bold\n\nhttps://127.0.0.1/11**" => 'https://127.0.0.1/11**',
+    '**see https://127.0.0.1/*/12/__init__ now**' => 'https://127.0.0.1/*/12/__init__',
+];
+bts_section('The first address in a text', static function () use ($site, $marked): void {
     $expected = [
         'Read https://en.wikipedia.org/wiki/Bit_(horse) today' => 'https://en.wikipedia.org/wiki/Bit_(horse)',
         "See 'https://example.com/it's-here', ok" => "https://example.com/it's-here",
@@ -296,12 +314,12 @@ bts_section('The first address in a text', static function () use ($site): void 
         'https://example.com/a(b' => 'https://example.com/a',
         'https://example.com/?q=[1]&r={2}!' => 'https://example.com/?q=[1]&r={2}',
         'none' => '',
-    ];
+    ] + $marked;
     $seen = bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/link-preview.php"; bts_out(array_map("bms_link_preview_first_url", $arguments[0]));', [array_keys($expected)]);
     bts_check_same($seen, array_values($expected), 'It is read whole, and nothing after it:');
 });
 
-bts_section('In Chrome', static function () use ($site, $ids): void {
+bts_section('In Chrome', static function () use ($site, $ids, $marked): void {
     $report = (string)getenv('BMS_EDITOR_WRITING_REPORT') ?: sys_get_temp_dir() . '/bms-editor-writing-' . bin2hex(random_bytes(4));
     @mkdir($report, 0700, true);
     $photos = [];
@@ -318,7 +336,7 @@ bts_section('In Chrome', static function () use ($site, $ids): void {
         imagejpeg($image, $photos[$number - 1], 96);
     }
     bts_run($site, '$pdo->exec("DELETE FROM `{$prefix}throttle_hits`");');
-    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'ids' => $ids, 'photos' => $photos]);
+    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'ids' => $ids, 'photos' => $photos, 'addresses' => $marked]);
     $status = bts_command(['node', __DIR__ . '/editor-writing-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log', 240)['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     foreach ((array)($result['checks'] ?? []) as [$passed, $label, $seen]) {

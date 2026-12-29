@@ -5,7 +5,8 @@
 //   node editor-writing-browser-test.cjs <base URL> <JSON arguments> <report directory>
 //
 // Arguments: password; ids, the posts and Pages by name; photos, two files
-// that together pass what the server takes. Writes results.json: checks, each
+// that together pass what the server takes; addresses, texts and the address
+// the composer asks for a link card of. Writes results.json: checks, each
 // [passed, label, what was seen], and errors.
 const {chromium} = require('playwright-core');
 const fs = require('fs');
@@ -15,7 +16,7 @@ const [base, rawArguments, out] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install is required.');
 }
-const {password, ids, photos} = JSON.parse(rawArguments);
+const {password, ids, photos, addresses} = JSON.parse(rawArguments);
 const result = {checks: [], errors: []};
 const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen) === JSON.stringify(expected), label, JSON.stringify(seen)]);
 
@@ -501,6 +502,13 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await compose("Read https://127.0.0.1/wiki/Bit_(horse)'s_day, today");
     await page.waitForRequest((request) => request.url().includes('link-preview.php'));
     same(asked, ["https://127.0.0.1/wiki/Bit_(horse)'s_day"], "A link's address keeps its brackets and apostrophe");
+    asked.length = 0;
+    for (const [text, address] of Object.entries(addresses)) {
+      const request = page.waitForRequest((request) => request.url().includes('link-preview.php') && new URLSearchParams(request.postData() || '').get('url') === address, {timeout: 3000}).catch(() => null);
+      await page.locator('[data-stream-body]').first().fill(text);
+      await request;
+    }
+    same(asked, Object.values(addresses), 'Of addresses in bold and italics, the composer asks for each without the marks around it');
     await compose('Two photos.');
     let sent = 0;
     page.on('request', (request) => { sent += request.url().includes('quick-post.php') ? 1 : 0; });
