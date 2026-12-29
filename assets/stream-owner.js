@@ -373,7 +373,12 @@
       var linkPreviewFields = form.querySelectorAll('[data-link-preview-field]');
       var linkPreviewEndpoint = linkPreview ? coreEndpoint(linkPreview.getAttribute('data-link-preview-endpoint'), ['admin/link-preview.php']) : '';
       var linkPreviewTimer = null;
+      // The address of the card that is there, as firstUrl() finds it, or of
+      // the one that was removed; the address whose card is on its way; and
+      // the cards this composer has had, by address.
       var linkPreviewLastUrl = '';
+      var linkPreviewAskedUrl = '';
+      var linkPreviewCards = {};
       var linkPreviewRemovedUrl = '';
       var linkPreviewRequestId = 0;
       var moreMenu = form.querySelector('[data-stream-more-menu]');
@@ -832,17 +837,34 @@
         return wrapper;
       }
 
-      function showLinkPreview(data) {
+      function showLinkPreview(data, url) {
         if (!linkPreview || !data || !data.url) {
           return;
         }
+        linkPreviewCards[url] = data;
         linkPreview.innerHTML = '';
         linkPreview.appendChild(buildLinkPreviewNode(data));
         linkPreview.hidden = false;
         linkPreview.classList.add('is-visible');
         linkPreview.classList.remove('is-loading', 'has-error');
-        linkPreviewLastUrl = data.url;
+        linkPreviewLastUrl = url;
         setLinkPreviewFields(data, true);
+      }
+
+      // A card is for the first address in the text, or it doesn't go out.
+      // Each change of the text sees to it (scheduleLinkPreview()), and this
+      // does once more as the text is sent.
+      function dropCardOfAnotherUrl() {
+        var url = textarea ? firstUrl(textarea.value) : '';
+        if (linkPreviewEnabled && linkPreviewEnabled.value === '1' && (!url || (url !== linkPreviewLastUrl && url !== linkPreviewFieldUrl()))) {
+          linkPreviewLastUrl = '';
+          clearLinkPreview(false);
+        }
+      }
+
+      function linkPreviewFieldUrl() {
+        var field = form.querySelector('[data-link-preview-field="url"]');
+        return field ? field.value : '';
       }
 
       function fetchLinkPreview(url) {
@@ -859,8 +881,7 @@
           body.set('csrf_token', token);
         }
         var requestId = ++linkPreviewRequestId;
-        // The card that was there gives way to this one.
-        linkPreviewLastUrl = '';
+        linkPreviewAskedUrl = url;
         linkPreview.hidden = false;
         linkPreview.innerHTML = '<div class="stream-compose-link-preview-loading">Loading link preview…</div>';
         linkPreview.classList.add('is-visible', 'is-loading');
@@ -886,11 +907,13 @@
           if (requestId !== linkPreviewRequestId) {
             return;
           }
-          showLinkPreview(previewData);
+          linkPreviewAskedUrl = '';
+          showLinkPreview(previewData, url);
         }).catch(function () {
           if (requestId !== linkPreviewRequestId) {
             return;
           }
+          linkPreviewAskedUrl = '';
           clearLinkPreview(false);
         });
       }
@@ -909,6 +932,7 @@
         if (!url) {
           // A card that is still being fetched is for a text that is gone.
           linkPreviewRequestId += 1;
+          linkPreviewAskedUrl = '';
           linkPreviewLastUrl = '';
           linkPreviewRemovedUrl = '';
           clearLinkPreview(false);
@@ -917,11 +941,24 @@
         if (url === linkPreviewRemovedUrl && url !== linkPreviewLastUrl) {
           // Back at the address whose card was removed, from another one.
           linkPreviewRequestId += 1;
+          linkPreviewAskedUrl = '';
           linkPreviewLastUrl = url;
           clearLinkPreview(false);
         }
         if (url === linkPreviewRemovedUrl || url === linkPreviewLastUrl) {
           return;
+        }
+        if (url !== linkPreviewAskedUrl) {
+          // The card that is there, or on its way, is for an address that is
+          // no longer the first one in the text.
+          linkPreviewRequestId += 1;
+          linkPreviewAskedUrl = '';
+          linkPreviewLastUrl = '';
+          clearLinkPreview(false);
+          if (Object.prototype.hasOwnProperty.call(linkPreviewCards, url)) {
+            showLinkPreview(linkPreviewCards[url], url);
+            return;
+          }
         }
         linkPreviewTimer = window.setTimeout(function () {
           fetchLinkPreview(url);
@@ -995,6 +1032,13 @@
         return shared.csrfToken(form);
       });
 
+      if (linkPreviewEnabled && linkPreviewEnabled.value === '1') {
+        // The card that came back with a text that wasn't posted.
+        var recoveredCard = {};
+        linkPreviewFields.forEach(function (field) { recoveredCard[field.getAttribute('data-link-preview-field') || ''] = field.value; });
+        linkPreviewCards[recoveredCard.url] = recoveredCard;
+      }
+
       if (textarea) {
         restoreComposerCopy(form, textarea);
         textarea.addEventListener('input', function () {
@@ -1011,6 +1055,7 @@
       if (submitButtons.length) {
         form.addEventListener('submit', function (event) {
           if (form.dataset.composerSubmitting === '1') { event.preventDefault(); return; }
+          dropCardOfAnotherUrl();
           var isScheduling = form.classList.contains('is-scheduling');
           var activeSubmit = event.submitter && event.submitter.getAttribute ? event.submitter : submit;
           if (!activeSubmit || !activeSubmit.getAttribute) {

@@ -667,6 +667,36 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([await posted.count(), (await posted.allTextContents()).join(' ').includes('Card of')], [1, false], 'and the text goes out without it');
     await late('See https://example.com/late here, still');
     same(await card(), ['Card of https://example.com/late'], 'The card of an address that stays comes, whatever else is typed meanwhile');
+    // A post goes out with the card of the address in it, or with none (Work
+    // 92). post() sends the composer at once and gives the text and the card
+    // it sent.
+    const post = async () => {
+      const request = page.waitForRequest((request) => request.url().includes('quick-post.php'));
+      await Promise.all([page.waitForNavigation(), composed.evaluate((box) => box.form.requestSubmit())]);
+      const sent = (await request).postData() || '';
+      const field = (name) => (sent.match(new RegExp('name="' + name + '"\\r\\n\\r\\n([^\\r]*)')) || ['', ''])[1];
+      return [field('stream_body'), field('link_preview_enabled') === '1' ? field('link_preview_url') : ''];
+    };
+    const type = async (address) => { await compose(''); await composed.pressSequentially(address); };
+    const erase = async (letters) => { for (let i = 0; i < letters; i += 1) { await composed.press('Backspace'); } };
+    const come = async () => { while (answers.length === 0) { await page.waitForTimeout(20); } const answered = page.waitForResponse((response) => response.url().includes('link-preview.php')); answers.shift()(); await answered; };
+    await type('https://example.com/one'); while (answers.length === 0) { await page.waitForTimeout(20); }
+    await erase(3); await composed.pressSequentially('two'); await come(); await page.waitForTimeout(120);
+    same([await card(), await post()], [[], ['https://example.com/two', '']], 'Changed to another address just as its card comes, and posted at once: no card shows, and none goes out');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-title').waitFor();
+    await erase(3); await composed.pressSequentially('three');
+    same([await card(), await post()], [[], ['https://example.com/three', '']], 'Changed after its card has loaded, and posted at once: the same');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-title').waitFor();
+    same(await post(), ['https://example.com/one', 'https://example.com/one'], 'Posted the moment it comes, the right card goes out');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-title').waitFor();
+    await erase(1); await composed.pressSequentially('e and more');
+    same([await card(), await post()], [['Card of https://example.com/one'], ['https://example.com/one and more', 'https://example.com/one']], 'So does one whose address was changed and typed back');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-dismiss').click();
+    await composed.pressSequentially(' and more'); await page.waitForTimeout(700);
+    same([await card(), await post()], [[], ['https://example.com/one and more', '']], 'One the owner removed stays removed');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-title').waitFor();
+    await composed.evaluate((box) => { box.value = 'https://example.com/four'; });
+    same(await post(), ['https://example.com/four', ''], 'Where the text changed without a key press, as when a browser puts it back, the card of another address stays behind');
     await page.unroute('**/link-preview.php');
     await compose('Two photos.');
     let sent = 0;
