@@ -611,6 +611,23 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     const small = await phone.newPage();
     small.setDefaultTimeout(15000);
     await signIn(small);
+    // The card of an address stays while its bold is closed, a mark at a time,
+    // and one that was removed doesn't come back.
+    await page.route('**/link-preview.php', (route) => { const url = new URLSearchParams(route.request().postData()).get('url'); return route.fulfill({json: {ok: true, preview: {url, title: 'Card of ' + url}}}); });
+    const card = () => page.locator('.stream-compose-link-preview-title').allTextContents();
+    for (const pause of [80, 900]) {
+      for (const removed of [false, true]) {
+        await compose('');
+        asked.length = 0;
+        await page.locator('[data-stream-body]').first().pressSequentially('**see https://example.com/a');
+        await page.locator('.stream-compose-link-preview-title').waitFor();
+        if (removed) { await page.locator('.stream-compose-link-preview-dismiss').click(); }
+        await page.locator('[data-stream-body]').first().press('*'); await page.waitForTimeout(pause);
+        await page.locator('[data-stream-body]').first().press('*'); await page.waitForTimeout(900);
+        same(await card(), removed ? [] : ['Card of https://example.com/a'], 'With ' + pause + ' ms between the two marks, the card ' + (removed ? 'that was removed stays away' : 'is of the address'));
+      }
+    }
+    await page.unroute('**/link-preview.php');
     // How far to the right anything on the page goes, and how wide it is.
     const edges = (selector) => small.evaluate((selector) => [document.documentElement.scrollWidth, Math.max(...Array.from(document.querySelectorAll(selector + ', ' + selector + ' *')).map((node) => Math.round(node.getBoundingClientRect().right))) <= 390], selector);
     await small.goto(base + '/admin/media-edit.php?id=' + ids.media);

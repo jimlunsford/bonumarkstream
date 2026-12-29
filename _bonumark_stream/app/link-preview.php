@@ -39,10 +39,11 @@ function bms_link_preview_first_url(string $text): string
 /**
  * $url, which starts at $start in $text, without the marks that close bold or
  * italics around it, as in **see https://example.com/a**: marks that open
- * before it in its paragraph, at its end or before a letter outside ASCII.
- * Where the next ones after it close, those at its end are its own, as in
- * *see https://example.com/* now*. withoutMarks() in assets/stream-owner.js
- * reads the same.
+ * before it in its paragraph, at its end or before a letter outside ASCII. Of
+ * several underscores the last close, as in Foo_-_Bar_, and of asterisks
+ * those that leave the ones after them in pairs. Where the next ones after it
+ * close, those in it are its own, as in *see https://example.com/* now*.
+ * withoutMarks() in assets/stream-owner.js reads the same.
  */
 function bms_link_preview_without_marks(string $text, int $start, string $url): string
 {
@@ -74,6 +75,7 @@ function bms_link_preview_without_marks(string $text, int $start, string $url): 
         return false;
     };
     $held = $plain($url);
+    $ends = ['*' => strlen($url), '_' => strlen($url)];
     preg_match_all('/\*+|_+/', $held, $runs, PREG_OFFSET_CAPTURE);
     foreach ($runs[0] as [$run, $at]) {
         $length = strlen($run);
@@ -82,14 +84,19 @@ function bms_link_preview_without_marks(string $text, int $start, string $url): 
         if ($closing === 0 || $length < $closing || $at < 9) {
             continue;
         }
-        if ($after === '' && !$closesLater($run[0], $closing > 1)) {
-            return substr($url, 0, $at + $length - $closing);
-        }
-        if (preg_match('~^(?:[\x80-\xFF]|https?://)~i', $after) === 1) {
+        if (preg_match('~^https?://~i', $after) === 1) {
             return substr($url, 0, $at);
         }
+        if (($after !== '' && ord($after) < 128) || $closesLater($run[0], $closing > 1)) {
+            continue;
+        }
+        preg_match_all('/\*+/', substr($held, $at + $length), $others);
+        $pairs = count(array_filter($others[0], static fn(string $other): bool => strlen($other) >= $closing)) % 2 === 0;
+        if ($run[0] === '_' || ($pairs && $ends['*'] === strlen($url))) {
+            $ends[$run[0]] = $at + ($after === '' ? $length - $closing : 0);
+        }
     }
-    return $url;
+    return substr($url, 0, min($ends));
 }
 
 function bms_link_preview_clean_url(string $url): string

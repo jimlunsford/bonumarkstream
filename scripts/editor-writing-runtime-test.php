@@ -303,6 +303,10 @@ $marked = [
     '2 * 3 and 5* https://127.0.0.1/10*' => 'https://127.0.0.1/10*',
     "**bold\n\nhttps://127.0.0.1/11**" => 'https://127.0.0.1/11**',
     '**see https://127.0.0.1/*/12/__init__ now**' => 'https://127.0.0.1/*/12/__init__',
+    "_Reading https://127.0.0.1/13/Foo_\u{2013}_Bar today_" => "https://127.0.0.1/13/Foo_\u{2013}_Bar",
+    "__see https://127.0.0.1/14/Foo_-_\u{65E5}\u{672C} now__" => "https://127.0.0.1/14/Foo_-_\u{65E5}\u{672C}",
+    "_see https://127.0.0.1/15/Foo_\u{2013}_Bar_" => "https://127.0.0.1/15/Foo_\u{2013}_Bar",
+    "**\u{8A73}\u{7D30}https://127.0.0.1/16**\u{3067}\u{3059}\u{3002}**\u{6B21}**" => 'https://127.0.0.1/16',
 ];
 bts_section('The first address in a text', static function () use ($site, $marked): void {
     $expected = [
