@@ -96,6 +96,8 @@ Example:
 
 Declare every file the theme ships. **Install Theme** copies only the stylesheets, images, and fonts listed under `assets`, the `screenshot`, the declared layouts, and the documentation files listed above, and leaves out any other file of the package that a theme may hold. A theme may hold only files ending in `.json`, `.md`, `.txt`, `.css`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.woff`, `.woff2`, or `.ico`, and files named `LICENSE`, `COPYING`, or `NOTICE`. A package that holds any other file is refused whole, and nothing is installed: a `.ttf` or `.otf` font, a `.map` or `.scss` file, an `.avif` image, an `.html` page, a name that starts with a dot, such as `.DS_Store`, or a file in a folder named `app`, `admin`, `template`, `templates`, `view`, `views`, `vendor`, or `node_modules`. Install Theme then says "Theme package contains a file type or path that is not allowed" and names the file. A page loads only the stylesheets listed under `assets.css`, in their order, so a theme that lists none adds no styles of its own, and Theme Health warns about it. A font or image that a stylesheet loads with `url()` must be listed under `fonts` or `images` too: otherwise it is not installed, and the browser cannot load it.
 
+The account page, with sign-in, password reset and Edit Profile, loads images only from the site itself. A stylesheet that names an image on another server shows nothing there, so ship the images a theme draws with. Other pages load images from anywhere, as posts and link cards need.
+
 Only declared private layout files are installed. Layout JSON is never copied into public theme assets.
 
 ## Declarative Layout Themes

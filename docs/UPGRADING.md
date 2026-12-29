@@ -212,6 +212,7 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **A full menu says so.** The menu holds 100 items. With 100 in it, **Add Page** and **Add Custom Link** said that another one was added, and it wasn't. Now they say that the menu is full, and nothing changes.
 - **Cards side by side in Admin line up.** On Analytics, Theme Details, Install Theme and Delete Place the second card stood 18 pixels lower than the first.
 - **The letter that stands in for a favicon fills its tile.** Without a favicon, Admin → Settings → Site identity showed a small "B" in a large tile.
+- **The account page loads images only from this site.** So a theme's stylesheet can no longer read a field on it, such as your email address, and tell another server. Everything the page itself shows is still there. A theme that draws on that page with an image from another server loses that image: put the image in the theme. Posts and link cards show images from other sites as before.
 
 ## v0.8.11 development build
 
