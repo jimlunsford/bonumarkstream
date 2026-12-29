@@ -27,6 +27,11 @@
  * with the themes as they are then. The active theme is read from the
  * settings each time (Work 92).
  *
+ * While the site can't use the chosen theme and Midnight Ledger stands in,
+ * Theme Settings says so as Themes does, and a save there stores Midnight
+ * Ledger's settings and leaves the choice: once the theme is corrected, it is
+ * back (Work 92).
+ *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
@@ -305,6 +310,25 @@ bts_section('A page looks through the installed themes once', static function ()
         'deleted' => ['default,profile-editorial', '', 'default', 'v=' . trim((string)file_get_contents(bts_site($site)['root'] . '/VERSION'))],
     ], 'The themes and the version one request sees');
     bts_site_stop($site);
+});
+
+bts_section('Theme Settings while the chosen theme can\'t be used', static function () use ($site, &$owner, $save, $setting, $shown): void {
+    $css = bts_site($site)['root'] . '/assets/themes/second-fixture/assets/css/theme.css';
+    $was = (string)file_get_contents($css);
+    file_put_contents($css, '@import url(https://fonts.example/a.css);');
+    $said = static function (string $path) use ($site, &$owner): string {
+        preg_match_all('#<div class="notice-copy">(.*?)</div>#s', bts_request($site, $path, $owner)['body'], $notices);
+        return trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(implode(' ', $notices[1])), ENT_QUOTES, 'UTF-8')));
+    };
+    $reason = 'Second Fixture is chosen, but the site can\'t use it.assets/css/theme.css names an address outside the theme';
+    bts_check(str_contains($said('/admin/theme.php'), $reason) && str_contains($said('/admin/theme-settings.php'), $reason), 'Themes and Theme Settings say that the chosen theme can\'t be used, and why (' . $said('/admin/theme-settings.php') . ')');
+    bts_check_same($shown()['slug'], 'default', 'The theme whose settings the page shows');
+    [$response, $after] = $save('default', ['accent' => 'indigo', 'density' => 'open', 'content_width' => 'standard', 'menu_label' => 'Contents']);
+    $saved = json_decode((string)$setting('public_theme_settings_default'), true);
+    bts_check_same([str_contains($after, 'Theme settings saved.'), $saved['menu_label'] ?? '', $setting('active_public_theme')], [true, 'Contents', 'second-fixture'], 'What the save says and stores, and the chosen theme after it');
+    file_put_contents($css, $was);
+    $jar = [];
+    bts_check(str_contains(bts_request($site, '/', $jar)['body'], '/assets/themes/second-fixture/') && !str_contains($said('/admin/theme-settings.php'), 'can\'t use it'), 'Once the theme is corrected, the site shows it again, and Theme Settings says nothing');
 });
 
 bts_finish('Theme settings test');
