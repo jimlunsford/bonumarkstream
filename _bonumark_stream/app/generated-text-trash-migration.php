@@ -23,10 +23,11 @@ require_once __DIR__ . '/generated-text-migration.php';
 
 /**
  * A trash row as bms_generated_text_changes() reads a posts row: a Page when
- * restoring it makes a Page, its text and front matter, its title, and its
- * meta description, which a copy keeps only in its front matter.
+ * restoring it makes a Page, its text and front matter, its title, its meta
+ * description, which a copy keeps only in its front matter, and $times, the
+ * times of the post it is a copy of, where its row still stands.
  */
-function bms_generated_text_trash_post(array $row): array
+function bms_generated_text_trash_post(array $row, array $times): array
 {
     $frontMatter = json_decode((string)($row['content_front_matter'] ?? ''), true);
     $frontMatter = is_array($frontMatter) ? $frontMatter : [];
@@ -36,18 +37,19 @@ function bms_generated_text_trash_post(array $row): array
         'description' => $frontMatter['description'] ?? null,
         'content_body' => $row['content_body'] ?? null,
         'content_front_matter' => $row['content_front_matter'] ?? null,
-    ];
+    ] + $times;
 }
 
 /**
  * What migration 0037's step stores for one row of the trash table: column
- * => value, and the names of the values that change, for its counts.
+ * => value, and the names of the values that change, for its counts. $times
+ * are those of the post it is a copy of (bms_generated_text_trash_post()).
  *
  * @return array{0:array<string,mixed>,1:list<string>}
  */
-function bms_generated_text_trash_changes(array $row): array
+function bms_generated_text_trash_changes(array $row, array $times): array
 {
-    $changes = bms_generated_text_changes(bms_generated_text_trash_post($row));
+    $changes = bms_generated_text_changes(bms_generated_text_trash_post($row, $times));
     if ($changes === []) {
         return [[], []];
     }
@@ -103,12 +105,19 @@ function bms_generated_text_migrate_trash(PDO $pdo, string $prefix, int $batch =
 
     $table = '`' . $prefix . 'trash`';
     $ids = $pdo->prepare('SELECT id FROM ' . $table . ' WHERE id > ? ORDER BY id LIMIT ' . max(1, $batch));
-    $one = $pdo->prepare('SELECT id, title, original_status, content_body, content_front_matter, content_hash FROM ' . $table . ' WHERE id = ?');
+    $one = $pdo->prepare('SELECT id, post_id, title, original_status, content_body, content_front_matter, content_hash FROM ' . $table . ' WHERE id = ?');
     $read = static function (int $id) use ($one): ?array {
         $one->execute([$id]);
         $row = $one->fetch(PDO::FETCH_ASSOC);
         $one->closeCursor();
         return is_array($row) ? $row : null;
+    };
+    $post = $pdo->prepare('SELECT date_published, created_at, published_at, scheduled_at FROM `' . $prefix . 'posts` WHERE id = ?');
+    $changes = static function (array $row) use ($post): array {
+        $post->execute([(int)$row['post_id']]);
+        $times = $post->fetch(PDO::FETCH_ASSOC);
+        $post->closeCursor();
+        return bms_generated_text_trash_changes($row, is_array($times) ? $times : []);
     };
     $counts = ['title' => 0, 'seo_title' => 0, 'description' => 0];
     $after = 0;
@@ -120,7 +129,7 @@ function bms_generated_text_migrate_trash(PDO $pdo, string $prefix, int $batch =
         }
         foreach ($page as $id) {
             $after = (int)$id;
-            bms_generated_text_store_changes($pdo, $table, $read($after), 'bms_generated_text_trash_changes', $read, $counts);
+            bms_generated_text_store_changes($pdo, $table, $read($after), $changes, $read, $counts);
         }
     }
 }

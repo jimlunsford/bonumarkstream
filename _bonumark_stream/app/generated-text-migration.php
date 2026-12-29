@@ -21,8 +21,8 @@
  *
  * A stored value is made again, with the current generator and as saving
  * the post now would make it, only when it equals exactly what the old
- * generator makes from the post's current text and the current generator
- * makes something different, also as it read links before Work 65D
+ * generator makes from the post's current text, on any of the dates the post
+ * is known by, and the current generator makes something different, also as it read links before Work 65D
  * (bms_stream_text_made_before_65d()). A value the owner wrote, one an
  * import brought, and one made from text edited since stay as they are. So
  * does one that differs only in the rest of a link's address with
@@ -286,11 +286,38 @@ function bms_generated_text_stream_inputs(array $frontMatter, string $body): arr
 }
 
 /**
+ * The times a Stream Post is known by, as its row $row, its front matter and
+ * $createdAt, what bms_generated_text_stream_inputs() gives, hold them. A
+ * post with no text of its own to the old generator got a title with a date,
+ * the site's own at the time. The full editor of v0.8.7 and earlier then
+ * stored a published post's time in UTC in its front matter, which in the
+ * evening, west of Greenwich, is the next day. So its other times count too:
+ * its date, and those of its row, which are in UTC, on the site's clock.
+ *
+ * @return list<string>
+ */
+function bms_generated_text_dates(array $row, array $frontMatter, string $createdAt): array
+{
+    $dates = [$createdAt, (string)($row['date_published'] ?? ''), (string)($row['published_at'] ?? '')];
+    if (is_scalar($frontMatter['date'] ?? null)) {
+        $dates[] = (string)$frontMatter['date'];
+    }
+    foreach (['created_at', 'published_at', 'scheduled_at'] as $column) {
+        $time = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string)($row[$column] ?? ''), bms_utc_timezone());
+        if ($time !== false) {
+            $dates[] = $time->setTimezone(bms_site_timezone())->format('Y-m-d H:i:s');
+        }
+    }
+    return array_values(array_unique(array_filter(array_map('trim', $dates), static fn(string $date): bool => $date !== ''))) ?: [''];
+}
+
+/**
  * For one row of the posts table, the values to store: field => new value,
  * where 'title', 'description', and 'seo_title' (in the front matter) can
- * appear. Each is one the old generator made from the post's current text
- * and the current generator makes differently, now and as it read links
- * before Work 65D.
+ * appear. Each is one the old generator made from the post's current text,
+ * with any of the dates the post is known by (bms_generated_text_dates())
+ * where the date is part of it, and the current generator makes differently,
+ * now and as it read links before Work 65D.
  */
 function bms_generated_text_changes(array $row): array
 {
@@ -302,37 +329,45 @@ function bms_generated_text_changes(array $row): array
     $stored = ['description' => $row['description'] ?? null];
     if ($postType === 'stream') {
         [$text, $createdAt, $featuredMedia, $media] = bms_generated_text_stream_inputs($frontMatter, $body);
-        $stored['title'] = $row['title'] ?? null;
-        $stored['seo_title'] = $frontMatter['seo_title'] ?? null;
-        $old = [
-            'title' => [bms_generated_text_old_post_title($text, $createdAt, $featuredMedia, $media, 70)],
+        $stored = ['title' => $row['title'] ?? null, 'seo_title' => $frontMatter['seo_title'] ?? null] + $stored;
+        // The date is part of a value only where there is no text.
+        $dates = bms_generated_text_old_clean($text) === '' ? bms_generated_text_dates($row, $frontMatter, $createdAt) : [$createdAt];
+        $old = static fn(string $field, string $date): array => match ($field) {
+            'title' => [bms_generated_text_old_post_title($text, $date, $featuredMedia, $media, 70)],
             'seo_title' => [
-                bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, false),
-                bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, true),
+                bms_generated_text_old_seo_title($text, $date, $featuredMedia, $media, false),
+                bms_generated_text_old_seo_title($text, $date, $featuredMedia, $media, true),
             ],
-            'description' => [bms_generated_text_old_description($text, $createdAt, $featuredMedia)],
-        ];
-        $new = [
-            'title' => static fn(): string => bms_stream_admin_title_from_body($text, $createdAt, $featuredMedia, $media),
-            'seo_title' => static fn(): string => bms_stream_generated_seo_title($text, $createdAt, $featuredMedia, $media),
-            'description' => static fn(): string => bms_stream_generated_description($text, $createdAt, $featuredMedia),
-        ];
+            'description' => [bms_generated_text_old_description($text, $date, $featuredMedia)],
+        };
+        $new = static fn(string $field, string $date): string => match ($field) {
+            'title' => bms_stream_admin_title_from_body($text, $date, $featuredMedia, $media),
+            'seo_title' => bms_stream_generated_seo_title($text, $date, $featuredMedia, $media),
+            'description' => bms_stream_generated_description($text, $date, $featuredMedia),
+        };
     } elseif ($postType === 'page') {
-        $old = ['description' => [bms_generated_text_old_excerpt($body, 160)]];
-        $new = ['description' => static fn(): string => bms_plain_excerpt($body, 160)];
+        $dates = [''];
+        $old = static fn(string $field, string $date): array => [bms_generated_text_old_excerpt($body, 160)];
+        $new = static fn(string $field, string $date): string => bms_plain_excerpt($body, 160);
     } else {
         return [];
     }
 
     $changes = [];
-    foreach ($old as $field => $values) {
-        $value = $stored[$field] ?? null;
-        if (!is_string($value) || !in_array($value, $values, true)) {
+    foreach ($stored as $field => $value) {
+        if (!is_string($value)) {
             continue;
         }
-        $current = $new[$field]();
-        if ($current !== $value && bms_stream_text_made_before_65d($new[$field]) !== $value) {
-            $changes[$field] = $current;
+        foreach ($dates as $date) {
+            if (!in_array($value, $old($field, $date), true)) {
+                continue;
+            }
+            $make = static fn(): string => $new($field, $date);
+            $current = $make();
+            if ($current !== $value && bms_stream_text_made_before_65d($make) !== $value) {
+                $changes[$field] = $current;
+            }
+            break;
         }
     }
     return $changes;
