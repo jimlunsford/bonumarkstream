@@ -14,6 +14,14 @@
  *   installed, with an empty or missing slug, or with a list in its place,
  *   saves no settings and leaves the active theme as it was, with a message.
  *
+ * And what a theme that can't be read does to the site (Work 92):
+ *
+ * - a folder of an installed theme that PHP can't read is an error of that
+ *   theme: every page answers, with Midnight Ledger where the theme is the
+ *   active one, and Themes, Theme Details and System Check name the folder;
+ * - where a layout file of the active theme is gone when the page is made,
+ *   that part of the page is core's own, and the error log says why.
+ *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
@@ -143,6 +151,105 @@ bts_section('After Themes activates the second theme', static function () use ($
     $saved = json_decode((string)$setting('public_theme_settings_second-fixture'), true);
     bts_check($response['status'] === 302 && $saved === ['tone' => 'bright', 'footer_note' => 'Kept'] && str_contains($after, 'Theme settings saved.'), 'The second theme\'s settings save');
     bts_check($setting('active_public_theme') === 'second-fixture' && ($shown()['slug'] ?? '') === 'second-fixture', 'The second theme stays active');
+});
+
+/** Copy the declarative fixture theme $slug into the site, as a manual deployment puts it there, and make it the active one. */
+function ts_deploy_layout_theme(string $site, string $slug = 'profile-editorial'): void
+{
+    $root = bts_site($site)['root'];
+    $fixture = __DIR__ . '/fixtures/declarative-themes/' . $slug;
+    foreach (['theme.json', 'layouts/profile.json', 'layouts/stream-card.json', 'layouts/site-header.json', 'layouts/home.json'] as $file) {
+        @mkdir(dirname($root . '/_bonumark_stream/themes/' . $slug . '/' . $file), 0755, true);
+        copy($fixture . '/' . $file, $root . '/_bonumark_stream/themes/' . $slug . '/' . $file);
+    }
+    foreach (['assets/css/theme.css', 'assets/images/screenshot.png'] as $file) {
+        @mkdir(dirname($root . '/assets/themes/' . $slug . '/' . $file), 0755, true);
+        copy($fixture . '/' . $file, $root . '/assets/themes/' . $slug . '/' . $file);
+    }
+    bts_run($site, "bms_set_setting('active_public_theme', \$arguments['slug']);", ['slug' => $slug]);
+}
+
+bts_section('A theme folder that can\'t be read', static function (): void {
+    // Root reads every folder, so the site's server gives root up where the test runs as root.
+    $asRoot = function_exists('posix_geteuid') && posix_geteuid() === 0;
+    $hook = bts_temp_file('hook', '.php');
+    file_put_contents($hook, "<?php\nif (function_exists('posix_geteuid') && posix_geteuid() === 0) {\n    posix_setegid(65534);\n    posix_seteuid(65534);\n}\n");
+    $site = bts_site_start(['request_hook' => $asRoot ? $hook : '']);
+    $root = bts_site($site)['root'];
+    ts_deploy_layout_theme($site);
+    ts_deploy_layout_theme($site, 'profile-split');
+    if ($asRoot) {
+        for ($folder = dirname($root); $folder !== dirname(sys_get_temp_dir()) && strlen($folder) > 4; $folder = dirname($folder)) {
+            chmod($folder, 0711);
+        }
+        chmod($hook, 0644);
+        bts_capture(['chown', '-R', '65534:65534', $root]);
+    }
+    $owner = bts_login($site);
+    $visit = static function () use ($site, &$owner): array {
+        $jar = [];
+        $answers = [];
+        foreach (['/', '/search?q=a', '/account.php', '/feed.xml'] as $path) {
+            $answers[$path] = bts_request($site, $path, $jar);
+        }
+        foreach (['/admin/theme.php', '/admin/theme-details.php?slug=profile-editorial', '/admin/theme-details.php?slug=profile-split', '/admin/theme-settings.php', '/admin/system-check.php'] as $path) {
+            $answers[$path] = bts_request($site, $path, $owner);
+        }
+        return $answers;
+    };
+    $wrong = static fn(array $answers): string => implode(', ', array_keys(array_filter($answers, static fn(array $answer): bool => $answer['status'] !== 200)));
+    $theme = static fn(array $answers): string => preg_match_all('#/assets/themes/([a-z-]+)/assets/css/#', $answers['/']['body'], $match) ? implode(',', array_unique($match[1])) : 'none';
+    $answers = $visit();
+    bts_expect($wrong($answers) === '' && $theme($answers) === 'profile-split', 'Every page answers, and Home has the active theme');
+    foreach ([
+        'assets/themes/profile-editorial/assets/css' => ['of a theme that isn\'t active', 'profile-split'],
+        '_bonumark_stream/themes/profile-editorial/layouts' => ['of a theme that isn\'t active', 'profile-split'],
+        'assets/themes/profile-split/assets/images' => ['of the active theme', 'default'],
+        '_bonumark_stream/themes/profile-split/layouts' => ['of the active theme', 'default'],
+    ] as $folder => [$whose, $shows]) {
+        chmod($root . '/' . $folder, 0);
+        clearstatcache();
+        $answers = $visit();
+        chmod($root . '/' . $folder, 0755);
+        $slug = explode('/', str_replace('_bonumark_stream/', 'x/', $folder))[2];
+        bts_check($wrong($answers) === '', $folder . ', ' . $whose . ', can\'t be read: every page answers' . ($wrong($answers) !== '' ? ', but ' . $wrong($answers) : ''));
+        bts_check_same($theme($answers), $shows, 'Home\'s theme then');
+        $names = array_map(static fn(string $path): bool => str_contains(html_entity_decode($answers[$path]['body'], ENT_QUOTES, 'UTF-8'), 'The folder ' . $folder . ' can\'t be read.'), ['Themes' => '/admin/theme.php', 'Theme Details' => '/admin/theme-details.php?slug=' . $slug, 'System Check' => '/admin/system-check.php']);
+        bts_check_same($names, ['Themes' => true, 'Theme Details' => true, 'System Check' => $shows === 'default'], 'Which screens name the folder');
+    }
+    $answers = $visit();
+    bts_check($wrong($answers) === '' && $theme($answers) === 'profile-split', 'Once it can be read again, the theme is back');
+    bts_site_stop($site);
+});
+
+bts_section('A layout file that is gone when the page is made', static function (): void {
+    $site = bts_site_start();
+    ts_deploy_layout_theme($site);
+    $errors = bts_temp_file('errors', '.log');
+    $made = bts_run($site, <<<'PHP'
+        ini_set('log_errors', '1');
+        ini_set('error_log', $arguments['errors']);
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        bms_upsert_database_content(['slug' => 'a-post', 'title' => 'A post', 'description' => '', 'body' => 'A post.', 'date' => date('Y-m-d'), 'stream_created_at' => date('Y-m-d H:i:s')], 'published', 'a-post.md', (int)$pdo->query('SELECT id FROM `' . $prefix . 'users` LIMIT 1')->fetchColumn());
+        // The page has read the theme: then the file goes, as while the theme is updated.
+        $theme = bms_active_public_theme();
+        $data = ['theme' => $theme, 'site_name' => 'Fixture', 'items_html' => '<p>The posts.</p>', 'composer_html' => '', 'pagination_html' => ''];
+        $before = bms_render_public_theme_layout_surface('home', $data, $theme);
+        unlink(bms_themes_path('profile-editorial/layouts/home.json'));
+        $card = bms_render_public_theme_layout_surface('stream-card', ['theme' => $theme], $theme);
+        try {
+            $after = bms_render_public_theme_layout_surface('home', $data, $theme) ?? 'core\'s own';
+            bms_render_public_theme_layout_surface('home', $data, $theme);
+            $page = (string)bms_render_public_theme_template('home', $data);
+        } catch (Throwable $e) {
+            $after = get_class($e) . ': ' . $e->getMessage();
+            $page = '';
+        }
+        bts_out([str_contains((string)$before, 'data-bms-layout="home"'), str_contains((string)$card, 'data-bms-layout="stream-card"'), $after, str_contains($page, '<p>The posts.</p>')]);
+        PHP, ['errors' => $errors]);
+    bts_check_same($made, [true, true, 'core\'s own', true], 'The theme\'s own Home before, its Stream Card after, what Home gets then, and whether Home holds the posts');
+    bts_check_same(substr_count((string)file_get_contents($errors), 'Active theme is missing declared layout file: layouts/home.json.'), 1, 'Times the error log says why');
+    bts_site_stop($site);
 });
 
 bts_finish('Theme settings test');

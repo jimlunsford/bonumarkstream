@@ -418,9 +418,12 @@ function bms_public_theme_declares_layout_surface(array $theme, string $surface)
 }
 
 /**
- * Load and revalidate one private declarative layout document for rendering.
- * Theme files remain data only. A declared but invalid document is treated as
- * a runtime integrity failure rather than silently becoming executable input.
+ * Load and revalidate one private declarative layout document for rendering:
+ * null for a surface the theme declares none for. Theme files remain data
+ * only. A theme is used only while Theme Health finds its layouts right, so
+ * one that isn't there now, or can't be used, went since: while the theme is
+ * being updated, say. Then it is null too, the surface gets core's own
+ * composition, and the error log says why, once for a page.
  */
 function bms_public_theme_layout_document(array $theme, string $surface): ?array
 {
@@ -428,7 +431,17 @@ function bms_public_theme_layout_document(array $theme, string $surface): ?array
     if (!bms_public_theme_declares_layout_surface($theme, $surface)) {
         return null;
     }
+    try {
+        return bms_public_theme_read_layout_document($theme, $surface);
+    } catch (RuntimeException $e) {
+        bms_log_lookup_failure('theme layout ' . $surface, $e, true);
+        return null;
+    }
+}
 
+/** The layout document of $surface, which $theme declares; throws when it can't be used. */
+function bms_public_theme_read_layout_document(array $theme, string $surface): array
+{
     $slug = bms_theme_slug_or_empty((string)($theme['slug'] ?? ''));
     $schema = (int)($theme['layout_schema'] ?? 0);
     $reference = bms_theme_layout_reference((string)(($theme['layouts'] ?? [])[$surface] ?? ''));
@@ -441,12 +454,12 @@ function bms_public_theme_layout_document(array $theme, string $surface): ?array
         throw new RuntimeException('Active theme is missing declared layout file: ' . $reference . '.');
     }
 
-    $size = filesize($path);
+    $size = @filesize($path);
     if ($size === false || $size > 131072) {
         throw new RuntimeException('Active theme layout exceeds the 128 KB safety limit: ' . $reference . '.');
     }
 
-    $document = json_decode((string)file_get_contents($path), true);
+    $document = json_decode((string)@file_get_contents($path), true);
     if (!is_array($document)) {
         throw new RuntimeException('Active theme layout is not valid JSON: ' . $reference . '.');
     }

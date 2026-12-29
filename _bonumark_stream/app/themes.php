@@ -223,6 +223,12 @@ function bms_public_theme_asset_file_path(string $slug, string $asset): string
     return bms_public_theme_asset_path(bms_theme_slug($slug) . '/' . $asset);
 }
 
+/**
+ * What the folder $path of a theme holds that no theme may: scripts, HTML and
+ * server configuration. A folder in it that can't be read, or that is gone by
+ * the time it is, as while the theme is being updated, is an error of the
+ * theme too, which names it: a page that looks through the themes goes on.
+ */
 function bms_theme_directory_disallowed_code_errors(string $path): array
 {
     $errors = [];
@@ -232,9 +238,24 @@ function bms_theme_directory_disallowed_code_errors(string $path): array
 
     $badExtensions = ['php', 'phtml', 'phar', 'js', 'mjs', 'cjs', 'html', 'htm'];
     $root = rtrim(str_replace('\\', '/', $path), '/');
-    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS));
-    foreach ($iterator as $file) {
-        if (!$file instanceof SplFileInfo || !$file->isFile()) {
+    $files = [];
+    $folders = [$root];
+    while (($folder = array_pop($folders)) !== null) {
+        $entries = @scandir($folder);
+        if ($entries === false) {
+            $errors[] = 'The folder ' . bms_site_path_label($folder) . ' can\'t be read. Give PHP the right to read it.';
+            continue;
+        }
+        foreach (array_diff($entries, ['.', '..']) as $entry) {
+            if (is_dir($folder . '/' . $entry) && !is_link($folder . '/' . $entry)) {
+                $folders[] = $folder . '/' . $entry;
+            } else {
+                $files[] = new SplFileInfo($folder . '/' . $entry);
+            }
+        }
+    }
+    foreach ($files as $file) {
+        if (!$file->isFile()) {
             continue;
         }
         $extension = strtolower($file->getExtension());
