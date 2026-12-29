@@ -2032,6 +2032,7 @@ function bms_api_content_hash(array $row, string $body): ?string
 
 function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false, ?array $terms = null): array
 {
+    require_once __DIR__ . '/renderer.php';
     $page = bms_database_row_to_content_page($row);
     $postId = (int)($page['post_id'] ?? $row['id'] ?? 0);
     $slug = (string)($page['slug'] ?? '');
@@ -2078,7 +2079,8 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
     $payload = [
         'id' => $postId,
         'type' => 'stream',
-        'title' => (string)($page['title'] ?? 'Untitled'),
+        // The title its page has: the Internal title is the owner's.
+        'title' => bms_stream_public_title($page),
         'slug' => $slug,
         'status' => $status,
         'permalink' => $status === 'published' && $slug !== '' ? bms_site_url('stream/' . $slug . '/') : '',
