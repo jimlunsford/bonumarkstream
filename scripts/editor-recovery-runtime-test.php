@@ -38,7 +38,11 @@
  * - Restore of one block, and of every block of a post, writes back exactly
  *   those blocks, keeps the version before as a revision, and changes no
  *   other byte or field; restoring every found block of each post gives back
- *   the text v0.8.7 was given, and nothing restored is listed again;
+ *   the text v0.8.7 was given, and nothing restored is listed again, also
+ *   where the blocks were rewritten in two saves, or the first goes in where
+ *   the next one begins; a numbered list with bullets under its items comes
+ *   back nested; a block edited after it was restored is not listed either,
+ *   and one whose restore was taken back is offered again;
  * - a Page's block is restored the same way, and the version before is kept
  *   as a revision of the Page;
  * - a request without a valid token, a form for a post that changed after
@@ -285,10 +289,13 @@ function editor_recovery_posts(array $v087): array
     $posts['steps-in-parts'] = $post('Steps restored in parts', "\nHow to move:\n\n1. Stop\n\n   - the web server\n   - the queue\n\n2. Copy\n3. Start\n", [$revision($steps), $since($parts)], $steps);
     // A list right under a line of text, with that line edited since: the list is still found.
     $posts['list-under-text'] = $post('List under text', "\nJobs for the boat:\n\n- Hull\n- paint\n- Sails\n", [$revision("\nBoat jobs:\n- Hull\n  - paint\n- Sails\n"), $revision("\nBoat jobs:\n\n- Hull\n- paint\n- Sails\n")], "\nJobs for the boat:\n\n- Hull\n  - paint\n- Sails\n");
+    // Restored since, and that taken back with Restore Over Current: offered again.
+    $posts['restore-taken-back'] = $post('Restore taken back', $parts, [$revision($steps), $since($parts), $since($steps)], $steps);
+    $posts['picture-taken-back'] = $post('Picture taken back', "\nThe dock at six.\n\nCoffee after.\n", [$revision("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n"), $since("\nThe dock at six.\n\nCoffee after.\n"), $since("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n")], "\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n");
     // Not listed.
-    // Restored since, and then edited, or taken out.
+    // Restored since, and then edited, or taken out with another edit.
     $posts['restored-then-edited'] = $post('Restored, then edited', editor_recovery_replace($steps, 'Copy', 'Copy it all'), [$revision($steps), $since($parts), $since($steps)], null);
-    $posts['restored-then-out'] = $post('Restored, then taken out', "\nThe dock at six.\n\nCoffee after.\n", [$revision("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n"), $since("\nThe dock at six.\n\nCoffee after.\n"), $since("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n")], null);
+    $posts['restored-then-out'] = $post('Restored, then taken out', "\nThe dock at six.\n\nCoffee after, and cake.\n", [$revision("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n"), $since("\nThe dock at six.\n\nCoffee after.\n"), $since("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n")], null);
     // What v0.8.7 would have made of the text, in a save made since: the owner's own edit.
     $posts['numbered-since'] = $post('Numbered again since', $v087['ordered-start']['visual'], [$since($v087['ordered-start']['original'])], null);
     $posts['title-out-since'] = $post('Title taken out since', $v087['link-title']['visual'], [$since($v087['link-title']['original'])], null);
