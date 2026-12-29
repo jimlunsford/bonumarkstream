@@ -1416,6 +1416,13 @@
       ]
     },
     {
+      "name": "Run migration 0045 upgrade test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 4, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
+      "run": [
+        "php scripts/generated-text-again-upgrade-test.php"
+      ]
+    },
+    {
       "name": "Run migration 0044 upgrade test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [

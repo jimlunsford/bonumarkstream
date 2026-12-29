@@ -21,15 +21,21 @@
  *
  * A stored value is made again, with the current generator and as saving
  * the post now would make it, only when it equals exactly what the old
- * generator makes from the post's current text, on any of the dates the post
- * is known by, and the current generator makes something different, also as it read links before Work 65D
- * (bms_stream_text_made_before_65d()). A value the owner wrote, one an
- * import brought, and one made from text edited since stay as they are. So
- * does one that differs only in the rest of a link's address with
- * parentheses, such as "Foo) is great.", which is shown as it is. Slugs,
- * dates, and every other value stay too, and nothing is sent to ActivityPub
- * followers. Whether the sitemap lists each post is then computed again,
- * since a post with media whose text read as nothing was marked noindex.
+ * generator makes from the post's current text, on any of the dates the
+ * post is known by, and the current generator makes something different,
+ * also as it read links before Work 65D (bms_stream_text_made_before_65d()).
+ * So is one that v0.8.5 and earlier spelled with a backslash before each
+ * quotation mark, such as He said \"no\", in a post made while the site ran
+ * such a version. A value the owner wrote, one an import brought, and one
+ * made from text edited since stay as they are. So does one that differs
+ * only in the rest of a link's address with parentheses, such as "Foo) is
+ * great.", which is shown as it is. Slugs, dates, and every other value stay
+ * too, and nothing is sent to ActivityPub followers. Whether the sitemap
+ * lists each post is then computed again, since a post with media whose text
+ * read as nothing was marked noindex.
+ *
+ * Sites ran this, and 0037 for Trash, before the rule knew the dates and
+ * that spelling. Migration 0045 runs both once more.
  *
  * Restoring a revision applies the same rule, bms_generated_text_changes(),
  * to the values it restores, read from the revision's own text
@@ -317,7 +323,12 @@ function bms_generated_text_dates(array $row, array $frontMatter, string $create
  * appear. Each is one the old generator made from the post's current text,
  * with any of the dates the post is known by (bms_generated_text_dates())
  * where the date is part of it, and the current generator makes differently,
- * now and as it read links before Work 65D.
+ * now and as it read links before Work 65D; or one that either generator
+ * makes as v0.8.5 and earlier spelled it, with a backslash before each
+ * quotation mark (bms_text_is_spelled_through_v085()). A post made while the
+ * site ran such a version can have one of those, and one that an export of
+ * such a site brought, whose three values are all alike. In any other post
+ * it is the owner's.
  */
 function bms_generated_text_changes(array $row): array
 {
@@ -354,23 +365,39 @@ function bms_generated_text_changes(array $row): array
     }
 
     $changes = [];
+    $spelled = [];
     foreach ($stored as $field => $value) {
         if (!is_string($value)) {
             continue;
         }
         foreach ($dates as $date) {
-            if (!in_array($value, $old($field, $date), true)) {
-                continue;
-            }
             $make = static fn(): string => $new($field, $date);
             $current = $make();
-            if ($current !== $value && bms_stream_text_made_before_65d($make) !== $value) {
-                $changes[$field] = $current;
+            $before = bms_stream_text_made_before_65d($make);
+            if ($value === $current || $value === $before) {
+                break;
             }
-            break;
+            if (in_array($value, $old($field, $date), true)) {
+                $changes[$field] = $current;
+                break;
+            }
+            if (bms_text_is_spelled_through_v085($value, [$current, $before], static fn(): array => $old($field, $date))) {
+                $spelled[$field] = $current;
+                break;
+            }
         }
     }
+    if ($spelled !== [] && (count($spelled) === 3 || bms_generated_text_made_through_v085($row, $frontMatter))) {
+        $changes += $spelled;
+    }
     return $changes;
+}
+
+/** Whether the post or Page of $row was made while this site ran v0.8.5 or earlier. */
+function bms_generated_text_made_through_v085(array $row, array $frontMatter): bool
+{
+    $made = bms_stream_post_made_at(['created_at' => $row['created_at'] ?? '', 'front_matter' => $frontMatter]);
+    return $made !== '' && $made <= bms_left_v085_at();
 }
 
 /**
