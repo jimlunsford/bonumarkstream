@@ -95,6 +95,13 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         // Colophon goes to the Pages Trash, whose actions are Restore and Delete permanently.
         $session = bts_login($site);
         $trashed = bts_request($site, '/admin/page-delete.php', $session, ['csrf_token' => bts_token(bts_request($site, '/admin/pages.php', $session)['body']), 'type' => 'published', 'file' => 'colophon.md']);
+        // A second theme, beside Midnight Ledger on Themes.
+        foreach (['_bonumark_stream/themes/', 'assets/themes/'] as $folder) {
+            mkdir(bts_site($site)['root'] . '/' . $folder . 'second');
+            bts_copy_tree(bts_site($site)['root'] . '/' . $folder . 'default', bts_site($site)['root'] . '/' . $folder . 'second');
+        }
+        $manifest = bts_site($site)['root'] . '/_bonumark_stream/themes/second/theme.json';
+        file_put_contents($manifest, json_encode(['slug' => 'second', 'name' => 'Second'] + json_decode((string)file_get_contents($manifest), true)));
         // An upgrade review and an import preview, each in a session of its own.
         $packages = bat_packages($out . '/packages');
         $review = bts_login($site);
@@ -278,6 +285,7 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         // Panels side by side: each screen's rows of two.
         $rows = ['analytics' => ['/admin/analytics.php', '.analytics-settings-grid:not(:last-of-type)', '.analytics-settings-grid:last-of-type'],
             'theme-details' => ['/admin/theme-details.php', '.appearance-theme-detail-layout', '.appearance-detail-record-grid'],
+            'theme' => ['/admin/theme.php', '.appearance-theme-grid'],
             'theme-install' => ['/admin/theme-install.php', '.appearance-install-layout'],
             'place-delete' => ['/admin/place-delete.php?id=' . (int)$seeded['place'], '.places-delete-layout']];
         foreach ($rows as $name => $row) {
@@ -1017,7 +1025,7 @@ bts_section('Admin layout', static function () use ($source, $report): void {
                     $name . ' row ' . ($index + 1) . ' at ' . implode(' and ', array_map(static fn(array $panel): string => round((float)$panel['left']) . ',' . round((float)$panel['top']), $panels)));
             }
         }
-        $check($problems, 'Two panels side by side start at one line, on Analytics, Theme Details, Install Theme and Delete Place');
+        $check($problems, 'Two panels side by side start at one line, on Analytics, Themes, Theme Details, Install Theme and Delete Place');
         $problems = [];
         foreach (['identity@1440' => 84.0, 'identity@390' => 72.0] as $page => $size) {
             $tile = $box($probe($page, 'iconTile'));

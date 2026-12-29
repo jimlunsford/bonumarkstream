@@ -585,7 +585,7 @@ body.bonumark-admin .panel:first-child {
 }
 
 /* Panels side by side in a grid start at one line. */
-body.bonumark-admin :is(.analytics-settings-grid, .appearance-detail-record-grid, .appearance-install-layout, .appearance-theme-detail-layout, .places-delete-layout) > .panel {
+body.bonumark-admin :is(.analytics-settings-grid, .appearance-detail-record-grid, .appearance-install-layout, .appearance-theme-detail-layout, .appearance-theme-grid, .places-delete-layout) > .panel {
   margin-top: 0;
 }
 
