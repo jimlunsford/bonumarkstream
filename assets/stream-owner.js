@@ -907,6 +907,8 @@
           linkPreviewTimer = null;
         }
         if (!url) {
+          // A card that is still being fetched is for a text that is gone.
+          linkPreviewRequestId += 1;
           linkPreviewLastUrl = '';
           linkPreviewRemovedUrl = '';
           clearLinkPreview(false);
