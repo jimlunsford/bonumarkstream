@@ -18,10 +18,10 @@ require_once __DIR__ . '/functions.php';
 /** The functions whose text, given as it is, is the address of a file. */
 const BMS_THEME_ADDRESS_FUNCTIONS = ['src', 'image', 'image-set', '-webkit-image-set'];
 
-/** $written, a name or the text of an address as it stands in a stylesheet, with its escapes read. */
+/** $written, a name or the text of an address as it stands in a stylesheet, with its escapes read, or, where PHP can't read it, a text no theme can have. */
 function bms_theme_stylesheet_text(string $written): string
 {
-    return !str_contains($written, '\\') ? $written : (string)preg_replace_callback('/\\\\(?:([0-9A-Fa-f]{1,6})[ \t\n]?|\n|(.)|\z)/s', static function (array $match): string {
+    return !str_contains($written, '\\') ? $written : preg_replace_callback('/\\\\(?:([0-9A-Fa-f]{1,6})[ \t\n]?|\n|(.)|\z)/s', static function (array $match): string {
         if (($match[1] ?? '') === '') {
             return $match[2] ?? '';
         }
@@ -29,7 +29,7 @@ function bms_theme_stylesheet_text(string $written): string
         // Letters outside ASCII are not told apart: none of them is a part
         // of a name or of an address that is looked for.
         return $code > 0 && $code < 128 ? chr((int)$code) : "\u{FFFD}";
-    }, $written);
+    }, $written) ?? '//' . $written;
 }
 
 /**
@@ -46,7 +46,7 @@ function bms_theme_stylesheet_addresses(string $css): ?array
     $length = strlen($css);
     $escape = '\\\\(?:[0-9A-Fa-f]{1,6}[ \t\n]?|[^0-9A-Fa-f\n])';
     $letter = '[A-Za-z0-9_\x80-\xFF-]';
-    $name = '(?:' . $letter . '|' . $escape . ')++';
+    $name = '(?:' . $letter . '++|' . $escape . ')++';
     $comment = '/\*(?:[^*]++|\*(?!/))*+(?:\*/)?+';
     // An escape by number takes the space or the new line after it with it.
     $inside = '(?:\\\\(?:[0-9A-Fa-f]{1,6}[ \t\n]?+|[^0-9A-Fa-f])';
@@ -89,12 +89,17 @@ function bms_theme_stylesheet_addresses(string $css): ?array
         $word = strtolower(bms_theme_stylesheet_text($match['name'][0]));
         $call = $match['call'][0] === '(';
         if ($match['sign'][0] === '@') {
-            if ($word === 'namespace' && $open === [] && preg_match('~\G' . $space . '(?:(?!url\()' . $letter . '++' . $space . ')?+(?:' . $string . '|url\([ \t\n]*+(?:' . $string . '|[^"\'()\\\\ \t\n]*+)[ \t\n]*+\))' . $space . ';~i', $css, $rest, 0, $at) === 1) {
+            if ($word === 'namespace' && $open === [] && ($named = preg_match('~\G' . $space . '(?:(?!url\()' . $letter . '++' . $space . ')?+(?:' . $string . '|url\([ \t\n]*+(?:' . $string . '|[^"\'()\\\\ \t\n]*+)[ \t\n]*+\))' . $space . ';~i', $css, $rest, 0, $at)) !== 0) {
+                if ($named === false) {
+                    return null;
+                }
                 // It names a language, and nothing is loaded.
                 $at += strlen($rest[0]);
             } elseif ($word === 'import' && !$call) {
-                preg_match('~\G' . $space . '(' . $string . ')?~s', $css, $rest, 0, $at);
-                $at += strlen($rest[0] ?? '');
+                if (preg_match('~\G' . $space . '(' . $string . ')?+~s', $css, $rest, 0, $at) !== 1) {
+                    return null;
+                }
+                $at += strlen($rest[0]);
                 $import = $at;
                 if (($rest[1] ?? '') !== '') {
                     $found[] = ['address' => bms_theme_stylesheet_text(trim($rest[1], $rest[1][0])), 'import' => true, 'unread' => ''];
@@ -110,17 +115,19 @@ function bms_theme_stylesheet_addresses(string $css): ?array
             continue;
         }
         if ($word === 'url') {
-            preg_match('~\G[ \t\n]*+(' . $string . ')?+~s', $css, $rest, 0, $at);
+            if (preg_match('~\G[ \t\n]*+(' . $string . ')?+~s', $css, $rest, 0, $at) !== 1) {
+                return null;
+            }
             if (($rest[1] ?? '') !== '') {
                 $found[] = ['address' => bms_theme_stylesheet_text(trim($rest[1], $rest[1][0])), 'import' => $import === $from, 'unread' => ''];
                 $at += strlen($rest[0]);
                 if ($open !== []) {
                     $open[] = $word;
                 }
-            } elseif (preg_match('~\G[ \t\n]*+((?:[^"\'()\\\\\x00-\x20\x7F]|' . $escape . ')*+)[ \t\n]*+(?:\)|\z)~', $css, $rest, 0, $at) === 1) {
+            } elseif (($plain = preg_match('~\G[ \t\n]*+((?:[^"\'()\\\\\x00-\x20\x7F]++|' . $escape . ')*+)[ \t\n]*+(?:\)|\z)~', $css, $rest, 0, $at)) === 1) {
                 $found[] = ['address' => bms_theme_stylesheet_text($rest[1]), 'import' => $import === $from, 'unread' => ''];
                 $at += strlen($rest[0]);
-            } elseif (preg_match('~\G(?:[^)\\\\]|\\\\.)*+\)?+~s', $css, $rest, 0, $at) === 1) {
+            } elseif ($plain === 0 && preg_match('~\G(?:[^)\\\\]++|\\\\.)*+\)?+~s', $css, $rest, 0, $at) === 1) {
                 // Written in a way no browser reads: it loads nothing.
                 $at += strlen($rest[0]);
             } else {
@@ -144,15 +151,15 @@ function bms_theme_stylesheet_addresses(string $css): ?array
 /**
  * Whether $address, as a stylesheet $depth folders inside its theme names it,
  * leads out of the theme's folder, read as a browser reads an address. A
- * data: address holds its file itself.
+ * data: address holds its file itself, and an about: one loads nothing.
  */
 function bms_theme_address_is_outside(string $address, int $depth): bool
 {
     $address = str_replace(["\t", "\n", "\r"], '', trim($address, "\x00..\x20"));
-    if (preg_match('/^([a-z][a-z0-9+.-]*):/i', $address, $scheme) === 1) {
-        return strtolower($scheme[1]) !== 'data';
+    if (preg_match('/^([a-z][a-z0-9+.-]*+):/i', $address, $scheme) === 1) {
+        return !in_array(strtolower($scheme[1]), ['data', 'about'], true);
     }
-    $path = str_replace('\\', '/', (string)preg_replace('/[?#].*$/s', '', $address));
+    $path = str_replace('\\', '/', substr($address, 0, strcspn($address, '?#')));
     if (str_starts_with($path, '/')) {
         return true;
     }
@@ -163,6 +170,13 @@ function bms_theme_address_is_outside(string $address, int $depth): bool
         }
     }
     return false;
+}
+
+/** $address as a sentence of Theme Health shows it: on one line, and cut where it is long. */
+function bms_theme_address_shown(string $address): string
+{
+    $shown = trim((string)preg_replace('/[\x00-\x20\x7F]+/', ' ', $address));
+    return strlen($shown) > 160 ? bms_text_substr($shown, 0, 150) . '…' : $shown;
 }
 
 /**
@@ -178,10 +192,20 @@ function bms_theme_stylesheets_errors(string $root, array $declared): array
 {
     $root = rtrim(str_replace('\\', '/', $root), '/');
     $files = $declared;
-    if (is_dir($root)) {
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $file) {
-            if ($file instanceof SplFileInfo && strtolower($file->getExtension()) === 'css') {
-                $files[] = substr(str_replace('\\', '/', $file->getPathname()), strlen($root) + 1);
+    // Into folders that are links too, each folder once.
+    $folders = [''];
+    $seen = [];
+    while (($folder = array_pop($folders)) !== null) {
+        $real = realpath($root . '/' . $folder);
+        if ($real === false || isset($seen[$real])) {
+            continue;
+        }
+        $seen[$real] = true;
+        foreach (array_diff(@scandir($real) ?: [], ['.', '..']) as $entry) {
+            if (is_dir($real . '/' . $entry)) {
+                $folders[] = $folder . $entry . '/';
+            } elseif (strtolower(pathinfo($entry, PATHINFO_EXTENSION)) === 'css') {
+                $files[] = $folder . $entry;
             }
         }
     }
@@ -227,9 +251,10 @@ function bms_theme_stylesheet_errors(string $file, string $name): array
             $errors[] = $name . ' takes an address from another value, ' . $unread . ', which can\'t be checked. Write the address itself there.';
         } elseif ($import && preg_match('/^data:/i', str_replace(["\t", "\n", "\r"], '', trim($address, "\x00..\x20"))) === 1) {
             $errors[] = $name . ' imports a stylesheet written in a data: address, which can\'t be checked. Put it in a file of the theme.';
+        } elseif ($import && !bms_theme_address_is_outside($address, substr_count($name, '/')) && preg_match('/\.css(?:[?#].*)?$/is', trim($address, "\x00..\x20")) !== 1) {
+            $errors[] = $name . ' imports a file that is not a .css file, which can\'t be checked: ' . bms_theme_address_shown($address) . '.';
         } elseif (bms_theme_address_is_outside($address, substr_count($name, '/'))) {
-            $shown = trim((string)preg_replace('/[\x00-\x20\x7F]+/', ' ', $address));
-            $errors[] = $name . ' names an address outside the theme: ' . (strlen($shown) > 160 ? bms_text_substr($shown, 0, 150) . '…' : $shown) . '. A theme\'s stylesheets can load only the theme\'s own files, by relative addresses, and data: addresses.';
+            $errors[] = $name . ' names an address outside the theme: ' . bms_theme_address_shown($address) . '. A theme\'s stylesheets can load only the theme\'s own files, by relative addresses, and data: addresses.';
         }
     }
     return $read[$key] = array_slice(array_values(array_unique($errors)), 0, 5);
