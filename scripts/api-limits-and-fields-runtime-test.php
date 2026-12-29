@@ -42,6 +42,8 @@
  *   large for PHP, are told apart.
  * - Admin refuses a token whose expiration date has passed, counts a token's
  *   name in letters, and says what publishing needs.
+ * - While an upgrade puts its files in place, every address of the API
+ *   answers with JSON.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -572,6 +574,27 @@ bts_section('Tokens made in Admin', static function () use ($site, $prefix, $pdo
     bts_check(str_contains($make(str_repeat('🚢', 121), ''), '120 characters'), 'and one of 121 is not');
     preg_match('~value="stream:publish".*?</label>~s', $page, $scope);
     bts_check(str_contains((string)($scope[0] ?? ''), 'It needs Create remote drafts too'), 'Publish remotely says that it needs Create remote drafts too');
+});
+
+bts_section('While an upgrade puts its files in place', static function () use ($site, $root, $full): void {
+    $marker = $root . '/_bonumark_stream/data/upgrade-recovery.json';
+    file_put_contents($marker, json_encode(['status' => 'copy_in_progress', 'step' => 'placing', 'token' => str_repeat('a', 16)], JSON_PRETTY_PRINT));
+    try {
+        $cookies = [];
+        foreach (['/api/v1/status', '/api/v1/status.php', '/api/v1/stream/posts?per_page=1', '/api/v1/media/', '/api/v1/media/import.php', '/index.php?__bonumark_route=api_status'] as $path) {
+            $response = bts_request($site, $path, $cookies, null, ['headers' => ['Authorization: Bearer ' . $full]]);
+            $json = json_decode($response['body'], true);
+            bts_check($response['status'] === 503 && ($json['ok'] ?? null) === false && ($json['error']['code'] ?? '') === 'site_updating' && str_starts_with(bts_header($response, 'Content-Type'), 'application/json') && bts_header($response, 'Retry-After') === '30',
+                $path . ' answers with JSON (HTTP ' . $response['status'] . ' ' . bts_header($response, 'Content-Type') . ')');
+        }
+        foreach (['/', '/stream/', '/search/?q=/api/v1/status'] as $path) {
+            $response = bts_request($site, $path, $cookies);
+            bts_check($response['status'] === 503 && str_contains($response['body'], '<h1>Back in a moment</h1>') && str_starts_with(bts_header($response, 'Content-Type'), 'text/html'), $path . ' answers with the page, as before');
+        }
+    } finally {
+        unlink($marker);
+    }
+    bts_check(bts_request($site, '/api/v1/status', $cookies)['status'] === 200, 'Then the API answers as before');
 });
 
 bts_finish('API limits and fields test');
