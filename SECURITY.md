@@ -55,7 +55,8 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - An image is refused before anything decodes it when processing it would take more memory than PHP has left: 8 bytes for each pixel.
 - With Strict privacy on, restoring an export cleans every image again, whatever privacy status the export gives it.
 - SVG uploads are blocked.
-- The account page, in every state, loads images only from the site itself: its Content-Security-Policy names no other source, so a theme's stylesheet can't ask another server for one there. Other pages load images from anywhere, as posts and link cards need.
+- The account page, in every state, loads images only from the site itself: its Content-Security-Policy names no other source, so a stylesheet can't ask another server for one there. Other pages load images from anywhere, as posts and link cards need.
+- A theme's stylesheets load only the theme's own files and `data:` addresses. Install Theme refuses a theme whose stylesheet names any other address, read as a browser reads it, and a theme installed before that names one is not loaded: the site shows Midnight Ledger, and Themes and System Check say why.
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.
 - Upgrade and theme packages are held to their size limits by the bytes written as they are unpacked, not only by the sizes the ZIP lists.
 - `_bonumark_stream/` and `scripts/` are protected by `.htaccess` on Apache and LiteSpeed; the package also ships a maintained Nginx configuration example.

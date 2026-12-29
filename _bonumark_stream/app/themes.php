@@ -2,6 +2,7 @@
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/pwa.php';
 require_once __DIR__ . '/theme-layouts.php';
+require_once __DIR__ . '/theme-stylesheets.php';
 
 function bms_theme_slug(string $slug): string
 {
@@ -269,8 +270,8 @@ function bms_public_theme_package_health_at_paths(array $theme, string $privateT
     $errors = array_merge($errors, bms_public_theme_core_view_errors($theme));
     $errors = array_merge($errors, bms_theme_layout_file_errors($theme, $privateThemeRoot));
 
-
     $assets = is_array($theme['assets'] ?? null) ? $theme['assets'] : [];
+    $errors = array_merge($errors, bms_theme_stylesheets_errors($publicAssetRoot, array_values(array_filter(array_map(static fn($asset): string => bms_theme_asset_reference((string)$asset), (array)($assets['css'] ?? []))))));
     // Install Theme copies only the files theme.json declares, and a page
     // loads only the stylesheets it declares, so a theme that declares none
     // installs and activates without any of its own styles.
@@ -632,6 +633,25 @@ function bms_active_public_theme(): array
     $themes = bms_public_theme_packages();
     $slug = bms_active_public_theme_slug();
     return $themes[$slug] ?? $themes['default'] ?? reset($themes);
+}
+
+/**
+ * The theme chosen in Admin while the site can't use it and shows Midnight
+ * Ledger in its place: its name, and what Theme Health finds wrong with it.
+ * Null while the chosen theme is the active one.
+ *
+ * @return array{name:string,errors:list<string>}|null
+ */
+function bms_public_theme_not_loaded(): ?array
+{
+    $chosen = bms_theme_slug((string)bms_setting_or_config('active_public_theme'));
+    if ($chosen === bms_active_public_theme_slug()) {
+        return null;
+    }
+    $theme = bms_public_theme_packages()[$chosen] ?? null;
+    return $theme === null
+        ? ['name' => $chosen, 'errors' => ['Its folder or its theme.json is missing or can\'t be read.']]
+        : ['name' => (string)$theme['name'], 'errors' => array_values((array)($theme['health']['errors'] ?? []))];
 }
 
 function bms_public_theme_asset_url(string $assetPath, ?string $slug = null): string
