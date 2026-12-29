@@ -40,6 +40,8 @@
  *   public title and not its Internal title, and gives the text as sent.
  * - Two requests with one key and different contents, each with a number too
  *   large for PHP, are told apart.
+ * - Admin refuses a token whose expiration date has passed, counts a token's
+ *   name in letters, and says what publishing needs.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -549,6 +551,27 @@ bts_section('One key and two contents JSON can\'t write back', static function (
     $refused('Another text under the key of the first', $send(ALF_POSTS, $body('Quite another'), '', ['Idempotency-Key: large']), 409, 'idempotency_key_conflict');
     $again = $send(ALF_POSTS, $body('The first text'), '', ['Idempotency-Key: large']);
     bts_check($first['status'] === 201 && $again['status'] === 201 && $again['body'] === $first['body'] && $count('posts') === $before + 1, 'The first text again gets its answer again, and there is one post (' . $answer($again) . ')');
+});
+
+bts_section('Tokens made in Admin', static function () use ($site, $prefix, $pdo, $send, $count): void {
+    $owner = bts_login($site);
+    $page = bts_request($site, '/admin/remote-posting.php', $owner)['body'];
+    $make = static function (string $name, string $expires) use ($site, &$owner, $page): string {
+        $body = bts_request($site, '/admin/remote-posting.php', $owner, ['csrf_token' => bts_token($page), 'action' => 'create_token', 'token_name' => $name, 'scopes[]' => 'stream:draft', 'expires_date' => $expires, 'current_password' => BTS_OWNER_PASSWORD])['body'];
+        return preg_match('/id="new_api_token"[^>]*>([^<]+)</', $body, $token) === 1 ? $token[1] : trim(html_entity_decode(strip_tags((string)(preg_match('~<div class="flash[^>]*>.*?</div>~s', $body, $flash) === 1 ? $flash[0] : 'nothing')), ENT_QUOTES));
+    };
+    $before = $count('api_tokens');
+    $said = $make('Yesterday', gmdate('Y-m-d', time() - 86400));
+    bts_check($count('api_tokens') === $before && str_contains($said, 'That expiration date has passed'), 'An expiration date before today is refused, and no token is made (' . $said . ')');
+    $said = $make('No such day', '2030-02-31');
+    bts_check($count('api_tokens') === $before && str_contains($said, 'YYYY-MM-DD'), 'So is a day the calendar does not have (' . $said . ')');
+    $token = $make('Today', gmdate('Y-m-d'));
+    bts_check($send(ALF_POSTS, ['content' => 'Until tonight'], $token)['status'] === 201, 'A token that expires today works');
+    $token = $make(str_repeat('🚢', 120), '');
+    bts_check(str_starts_with($token, 'bmsrt_') && $pdo->query("SELECT token_name FROM `{$prefix}api_tokens` ORDER BY id DESC LIMIT 1")->fetchColumn() === str_repeat('🚢', 120), 'A name of 120 signs is taken');
+    bts_check(str_contains($make(str_repeat('🚢', 121), ''), '120 characters'), 'and one of 121 is not');
+    preg_match('~value="stream:publish".*?</label>~s', $page, $scope);
+    bts_check(str_contains((string)($scope[0] ?? ''), 'It needs Create remote drafts too'), 'Publish remotely says that it needs Create remote drafts too');
 });
 
 bts_finish('API limits and fields test');

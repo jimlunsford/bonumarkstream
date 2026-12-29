@@ -112,7 +112,7 @@ function bms_api_token_scope_definitions(): array
         ],
         'stream:publish' => [
             'label' => 'Publish remotely',
-            'description' => 'Allows a trusted client to publish stream posts when direct publishing is enabled.',
+            'description' => 'Allows a trusted client to publish stream posts when direct publishing is enabled. It needs Create remote drafts too: without it, every post is refused.',
             'available' => true,
         ],
         'media:upload' => [
@@ -584,7 +584,7 @@ function bms_api_create_token(string $name, array $scopes, ?string $expiresAt, ?
     if ($name === '') {
         throw new RuntimeException('Token name is required.');
     }
-    if (strlen($name) > 120) {
+    if (bms_text_length($name) > 120) {
         throw new RuntimeException('Token name must be 120 characters or fewer.');
     }
     $scopes = bms_api_normalize_scopes($scopes);
