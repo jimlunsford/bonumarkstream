@@ -568,4 +568,50 @@ bts_section('What a video or audio file keeps', static function () use ($site, &
     }
 });
 
+// Two uploads at the same moment, the first of a month, both make its folder,
+// and one of them finds it there: it is refused no more (Work 92). The other
+// upload is played by an error handler: it runs as the folder can't be made,
+// and makes it, as the first to come would have by then.
+bts_section('The first two uploads of a month', static function () use ($site): void {
+    $made = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        require_once __DIR__ . '/_bonumark_stream/app/import-media.php';
+        $image = imagecreatetruecolor(40, 30);
+        imagepng($image, $arguments['file']);
+        $token = bms_import_staging_token();
+        @mkdir(bms_root_path('import-staging'), 0755, true);
+        $seen = [];
+        foreach (['upload' => __DIR__ . '/media/' . date('Y'), 'import' => bms_import_staging_root($token)] as $what => $blocked) {
+            if (is_dir($blocked)) {
+                rename($blocked, $blocked . '-away');
+            }
+            file_put_contents($blocked, 'In the way.');
+            $folder = $what === 'upload' ? $blocked . '/' . date('m') : $blocked;
+            set_error_handler(static function (int $level, string $message) use ($blocked, $folder, &$seen, $what): bool {
+                if (str_starts_with($message, 'mkdir()') && is_file($blocked)) {
+                    unlink($blocked);
+                    mkdir($folder, 0755, true);
+                    $seen[$what] = 'the folder came meanwhile';
+                }
+                return true;
+            });
+            try {
+                if ($what === 'upload') {
+                    $media = bms_media_upload(['name' => 'first.png', 'type' => 'image/png', 'tmp_name' => $arguments['file'], 'error' => UPLOAD_ERR_OK, 'size' => filesize($arguments['file'])], 'First', '', ['uploaded_by' => 1, 'generate_derivatives' => false]);
+                    $seen[$what] = ($seen[$what] ?? 'nothing in the way') . (is_file(__DIR__ . '/' . $media['public_path']) ? ', stored' : ', not stored');
+                } else {
+                    bms_import_stage_archive_entries($token, ['kind' => 'zip', 'name' => 'a.zip', 'size' => 1, 'modified' => 1], []);
+                    $seen[$what] = ($seen[$what] ?? 'nothing in the way') . (is_file($folder . '/archive.json') ? ', stored' : ', not stored');
+                }
+            } catch (Throwable $e) {
+                $seen[$what] = $e->getMessage();
+            } finally {
+                restore_error_handler();
+            }
+        }
+        bts_out($seen);
+        PHP, ['file' => bts_temp_file('first', '.png')]);
+    bts_check_same($made, ['upload' => 'the folder came meanwhile, stored', 'import' => 'the folder came meanwhile, stored'], 'What becomes of an upload, and of an import\'s list of files');
+});
+
 bts_finish('Admin Media runtime regression');
