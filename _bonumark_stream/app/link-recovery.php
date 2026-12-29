@@ -164,14 +164,15 @@ function bms_link_recovery_mask_range(string $text, int $from, int $to): string
  * What two links must share to be the same link: their kind and their text,
  * read past the changes earlier editors made when they wrote a link back.
  * Bold and italic marks, backslash escapes and spacing are ignored, and so
- * is letter case. An image without alternative text matches one whose
+ * are letter case and square brackets: a link inside square brackets begins
+ * at the first of them, which the editor of v0.8.7 left out. An image without alternative text matches one whose
  * alternative text is "Image", which v0.8.7 wrote for it.
  */
 function bms_link_recovery_label_key(string $kind, string $label): string
 {
     $text = preg_replace('/!\[([^\]]*)\]\([^)]*\)/', ' image $1 ', $label) ?? $label;
     $text = preg_replace('/\\\\(.)/s', '$1', $text) ?? $text;
-    $text = str_replace(["\xC2\xA0", '*', '_', '`', '~'], [' ', '', '', '', ''], $text);
+    $text = str_replace(["\xC2\xA0", '*', '_', '`', '~', '[', ']'], [' ', '', '', '', '', '', ''], $text);
     $text = trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
     $text = function_exists('mb_strtolower') ? mb_strtolower($text, 'UTF-8') : strtolower($text);
     if ($kind === 'image' && $text === '') {

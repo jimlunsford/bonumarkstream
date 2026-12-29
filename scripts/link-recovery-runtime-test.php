@@ -18,8 +18,9 @@
  *   post's revision recorded without a post id, a revision kept as a file,
  *   and a Page; it lists a link no revision explains as Original unknown,
  *   and a link that could be either of two earlier links as unsure, without
- *   Restore; a link after a bracket left open in a very long paragraph is
- *   listed too; # inside code, and Trash, are not listed;
+ *   Restore; a link inside square brackets has its address too, and a link
+ *   after a bracket left open in a very long paragraph is listed; # inside
+ *   code, and Trash, are not listed;
  * - Restore of one link, and of every link of a post, writes back exactly
  *   those addresses, keeps the version before as a revision, and changes no
  *   other byte of the post or any other field;
@@ -151,6 +152,13 @@ function link_recovery_fixture(): array
             'body' => "\nThings to do [never closed " . str_repeat("and some more words in one long line\n", 850) . "\nAsk [Anna](#).\n",
             'revisions' => [['body' => "\nThings to do [never closed " . str_repeat("and some more words in one long line\n", 850) . "\nAsk [Anna](mailto:anna@example.test).\n", 'status' => 'published']],
             'expect' => [['Anna', 'found', 'mailto:anna@example.test']],
+        ],
+        'inside-brackets' => [
+            'title' => 'Inside brackets', 'status' => 'published', 'type' => 'stream',
+            // The editor took the first "[" for the link's own and left it out.
+            'body' => "\nIt says [see the minutes](#) for more] there.\n",
+            'revisions' => [['body' => "\nIt says [see [the minutes](docs/minutes.html) for more] there.\n", 'status' => 'published']],
+            'expect' => [['see the minutes', 'found', 'docs/minutes.html']],
         ],
         'code-only' => [
             'title' => 'Code only', 'status' => 'published', 'type' => 'stream',
