@@ -28,7 +28,8 @@
  *   changing its Slug, says so when the menu has that Page, and only then.
  * - The Static Site Export's menu follows the same rule. It has no link to
  *   the owner's Profile, whose page the export doesn't hold, public or
- *   private, and nothing else in the export links to a private one.
+ *   private, and nothing else in the export links to a private one. Its
+ *   sitemap lists no Profile either, and the site's own goes on listing it.
  * - The menu holds 100 items. One more, a Page or a link, is refused with a
  *   message that says so, and the menu stays as it is.
  * - A menu label is cut at 80 letters, in any script and in emoji, whether
@@ -479,8 +480,8 @@ bts_section('One query for the whole menu', static function () use ($site): void
     bts_check($one === $none + 1 && $many === $one && $shown === 1, 'A menu of 60 Pages asks the database as often as a menu of one Page, once more than a menu of none (' . $none . ', ' . $one . ', ' . $many . ')');
 });
 
-/** The menu of each page in a Static Site Export: the labels, by the page's file. $linked gets the files that name the owner's Profile. */
-$exported = static function (string $site, array &$owner, array &$linked = []): array {
+/** The menu of each page in a Static Site Export: the labels, by the page's file. $linked gets the files that name the owner's Profile, and $sitemap its sitemap.xml. */
+$exported = static function (string $site, array &$owner, array &$linked = [], string &$sitemap = ''): array {
     $form = bts_request($site, '/admin/export.php', $owner);
     $answer = bts_request($site, '/admin/export.php', $owner, ['csrf_token' => bts_token($form['body']), 'export_kind' => 'static']);
     if (!str_starts_with($answer['body'], 'PK')) {
@@ -500,6 +501,7 @@ $exported = static function (string $site, array &$owner, array &$linked = []): 
             $menus[$name] = mp_labels((string)$archive->getFromIndex($index));
         }
     }
+    $sitemap = (string)$archive->getFromName('static/sitemap.xml');
     $archive->close();
     ksort($menus);
     return $menus;
@@ -515,6 +517,22 @@ bts_section('The Static Site Export', static function () use ($site, &$owner, $e
     $files = ['static/index.html', 'static/stream/index.html', 'static/stream/a-post/index.html', 'static/pages/mooring-rates/index.html'];
     bts_check(array_diff($files, array_keys($menus)) === [] && array_unique(array_map('json_encode', $menus)) === [array_key_first($menus) => '["Home","Rates"]'], 'Every page of the export has the menu with the published Page and no other, and no link to the owner\'s Profile, which the export has no page of (' . bts_show($menus) . ')');
     bts_check(in_array('Profile', mp_labels(mp_visit($site, '/')['body']), true), 'On the site itself visitors see that link');
+    // With Include public profile URLs on, the site's sitemap lists the
+    // Profile, and the export's, made beside it, doesn't.
+    bts_run($site, "foreach (['sitemap_enabled', 'sitemap_include_stream_posts', 'sitemap_include_pages', 'sitemap_include_profiles'] as \$key) { bms_set_setting(\$key, '1'); } bts_out(true);");
+    $listed = static function (string $xml): array {
+        preg_match_all('#<loc>[^<]*?//[^/<]+(/[^<]*)</loc>#', $xml, $match);
+        return $match[1];
+    };
+    $all = $listed(mp_visit($site, '/sitemap.xml')['body']);
+    bts_check(in_array('/profile/owner', $all, true) && in_array('/pages/mooring-rates/', $all, true) && count($all) > 4, 'With public profile URLs in it, the site\'s sitemap lists the Profile (' . bts_show($all) . ')');
+    $none = [];
+    $sitemap = '';
+    $exported($site, $owner, $none, $sitemap);
+    bts_check_same($listed($sitemap), array_values(array_diff($all, ['/profile/owner'])), 'The export\'s sitemap lists all the rest:');
+    bts_check_same($listed(mp_visit($site, '/sitemap.xml')['body']), $all, 'Right after the export the site\'s sitemap lists');
+    bts_run($site, "bms_sitemap_changed(); bts_out(true);");
+    bts_check_same($listed(mp_visit($site, '/sitemap.xml')['body']), $all, 'and the next one that is made');
     // Private, as the live site shows it to visitors.
     $visibility('private');
     $linked = [];

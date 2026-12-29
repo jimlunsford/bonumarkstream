@@ -462,6 +462,11 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     const atTop = async (text) => { await mode('markdown'); await page.fill('#body_markdown', text); await page.click('#body_markdown'); await key('Control+Home'); };
     await atTop('First.\n\nSecond.'); await add('alt');
     same(await shown(), '![alt](x)\n\nFirst.\n\nSecond.', 'In the Markdown field, at the very top too');
+    // Code marks in alt text would make it code: "!" and a link, and no picture.
+    await atTop('First.'); await add('The `ls` command');
+    same(await shown(), "![The 'ls' command](x)\n\nFirst.", 'Alt text with code marks keeps its picture, in the Markdown field');
+    await fill('First.'); await select('p', -1); await add('The `ls` command');
+    same(await shown(), "First.![The 'ls' command](x)", 'and in Visual mode');
     await atTop('First.\n\nSecond.'); await key('Shift+ArrowRight', 6); await page.click('[data-markdown-command="rule"]');
     same(await read(), '---\n\nSecond.', 'A rule replaces a selection from the top, and nothing is copied');
     await atTop('First.\nSecond.'); await key('ArrowDown'); await key('Home'); await page.click('[data-markdown-command="rule"]');
@@ -580,7 +585,10 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await page.goto(base + '/stream/writing-quick/');
     const card = page.locator('[data-stream-card]').first();
     const box = card.locator('[data-stream-quick-edit-textarea]').first();
-    await menu(card, '[data-stream-quick-edit-open]'); await box.fill('A long rewrite.'); await menu(card, '[data-stream-quick-edit-open]');
+    // The box takes the focus a moment after it opens, with the caret at its
+    // end: a text typed before that could be added to the one that is there.
+    await menu(card, '[data-stream-quick-edit-open]'); await card.locator('[data-stream-quick-edit-textarea]:focus').first().waitFor();
+    await box.fill('A long rewrite.'); await menu(card, '[data-stream-quick-edit-open]');
     same([await box.inputValue(), await box.evaluate((node) => document.activeElement === node)], ['A long rewrite.', true], 'Chosen again with the box open, Quick edit keeps what was typed and moves the focus to it');
     const other = await context.newPage();
     await open('/admin/edit.php?id=' + ids.quick, other); await mode('markdown', other); await other.fill('#body_markdown', 'From elsewhere.'); await save('.publish-main-button', other); await other.close();
@@ -635,6 +643,30 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         same(await card(), removed ? [] : ['Card of https://example.com/a'], 'With ' + pause + ' ms between the two marks, the card ' + (removed ? 'that was removed stays away' : 'is of the address'));
       }
     }
+    await page.unroute('**/link-preview.php');
+    // One whose address is taken out while it is being fetched stays away,
+    // and isn't posted with the text that is there by then.
+    const answers = [];
+    await page.route('**/link-preview.php', async (route) => { const url = new URLSearchParams(route.request().postData()).get('url'); await new Promise((resolve) => answers.push(resolve)); await route.fulfill({json: {ok: true, preview: {url, title: 'Card of ' + url}}}); });
+    const composed = page.locator('[data-stream-body]').first();
+    const late = async (text) => {
+      const request = page.waitForRequest((request) => request.url().includes('link-preview.php'));
+      await compose('See https://example.com/late here');
+      await request; await composed.fill(text);
+      const answered = page.waitForResponse((response) => response.url().includes('link-preview.php'));
+      while (answers.length === 0) { await page.waitForTimeout(20); }
+      answers.shift()(); await answered; await page.waitForTimeout(200);
+    };
+    const fields = () => page.locator('[data-link-preview-field], [data-link-preview-enabled]').evaluateAll((all) => all.map((field) => field.value).filter((value) => value !== '' && value !== '0'));
+    for (const [text, how] of [['', 'the box was emptied'], ['No address here.', 'another text took its place']]) {
+      await late(text);
+      same([await card(), await page.locator('[data-link-preview]').first().isHidden(), await fields()], [[], true, []], 'No card comes for an address that went while it was being fetched, as ' + how);
+    }
+    await Promise.all([page.waitForNavigation(), page.locator('[data-stream-primary-submit]').first().click()]);
+    const posted = page.locator('[data-stream-card]', {hasText: 'No address here.'});
+    same([await posted.count(), (await posted.allTextContents()).join(' ').includes('Card of')], [1, false], 'and the text goes out without it');
+    await late('See https://example.com/late here, still');
+    same(await card(), ['Card of https://example.com/late'], 'The card of an address that stays comes, whatever else is typed meanwhile');
     await page.unroute('**/link-preview.php');
     await compose('Two photos.');
     let sent = 0;

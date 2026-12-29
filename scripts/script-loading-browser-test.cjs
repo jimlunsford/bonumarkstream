@@ -834,6 +834,8 @@ const editorState = (element, selectors) => {
         const textarea = form.locator('[data-stream-quick-edit-textarea]');
         result.feed.escape = {opened: await form.waitFor({timeout: 3000}).then(() => true, () => false)};
         if (!result.feed.escape.opened) return;
+        // The box takes the focus a moment after it opens, with the caret at its end.
+        await form.locator('[data-stream-quick-edit-textarea]:focus').waitFor({timeout: 3000});
         const saved = await textarea.inputValue();
         await textarea.fill('Not saved.');
         await textarea.press('Escape');
@@ -851,6 +853,7 @@ const editorState = (element, selectors) => {
         const form = target.locator('[data-stream-quick-edit-form]');
         result.feed.cancel = {opened: await form.waitFor({timeout: 3000}).then(() => true, () => false)};
         if (!result.feed.cancel.opened) return;
+        await form.locator('[data-stream-quick-edit-textarea]:focus').waitFor({timeout: 3000});
         await form.locator('[data-stream-quick-edit-textarea]').fill('Not saved either.');
         await form.locator('[data-stream-quick-edit-cancel]').click();
         result.feed.cancel.closed = await form.isHidden();

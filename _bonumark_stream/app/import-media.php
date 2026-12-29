@@ -586,7 +586,8 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
             }
             $safeLabel = str_replace(["\r", "\n", '[', ']'], [' ', ' ', '', ''], $alt !== '' ? $alt : 'Imported media');
             if ($isImageMarkup) {
-                return '![' . $safeLabel . '](' . $cache[$url] . $reference['title'] . ')';
+                // Code marks in it would make it code, and no image.
+                return '![' . str_replace('`', "'", $safeLabel) . '](' . $cache[$url] . $reference['title'] . ')';
             }
             // A link's label keeps the images in it as they are.
             return '[' . ($reference['images'] !== [] ? $reference['label'] : $safeLabel) . '](' . $cache[$url] . $reference['title'] . ')';

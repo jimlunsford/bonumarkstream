@@ -20,8 +20,15 @@ function bms_sitemap_include_pages(): bool
     return (string)bms_setting_or_config('sitemap_include_pages') === '1';
 }
 
+/**
+ * Whether the sitemap lists Profiles. A Static Site Export's lists none, as
+ * its menu links to none: the export holds no Profile page.
+ */
 function bms_sitemap_include_profiles(): bool
 {
+    if (bms_static_site_export_rendering()) {
+        return false;
+    }
     return (string)bms_setting_or_config('sitemap_include_profiles') === '1';
 }
 
