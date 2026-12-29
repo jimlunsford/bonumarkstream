@@ -758,14 +758,42 @@ function bms_stream_unique_slug(string $baseSlug, string $currentSlug = ''): str
     return bms_first_free_slug($baseSlug, static fn(string $slug): bool => (bms_stream_slug_is_reserved($slug) && $slug !== $currentSlug) || $held($slug));
 }
 
-/** $base, or the first of $base-2, $base-3, ... that $taken answers false for. */
+/**
+ * $base, or the first of $base-2, $base-3, ... up to $base-20 that $taken
+ * answers false for. When all of them are taken, as after many posts with the
+ * same text, the rest are not tried one by one: each step doubles until a
+ * number is free, and the free one next to a taken one is found between the
+ * last two. Where every number up to the last is in use, that is the one
+ * after it. A few dozen questions find it among any number of posts.
+ */
 function bms_first_free_slug(string $base, Closure $taken): string
 {
-    $slug = $base;
-    for ($counter = 2; $taken($slug); $counter++) {
-        $slug = $base . '-' . $counter;
+    if (!$taken($base)) {
+        return $base;
     }
-    return $slug;
+    for ($last = 2; $last <= 20; $last++) {
+        if (!$taken($base . '-' . $last)) {
+            return $base . '-' . $last;
+        }
+    }
+    $last = 20;
+    for ($step = 1; $taken($base . '-' . ($last + $step)); $step *= 2) {
+        $last += $step;
+        if ($last > 1000000000) {
+            // No site has so many: someone took the numbers this tries. Any other does.
+            $last = random_int(1000000000, 2000000000);
+            $step = 1;
+        }
+    }
+    for ($free = $last + $step; $free - $last > 1;) {
+        $middle = intdiv($last + $free, 2);
+        if ($taken($base . '-' . $middle)) {
+            $last = $middle;
+        } else {
+            $free = $middle;
+        }
+    }
+    return $base . '-' . $free;
 }
 
 /**
