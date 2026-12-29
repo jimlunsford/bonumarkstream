@@ -30,6 +30,12 @@
  *   the API, an import, Media in Admin and the composer. The stored file has
  *   the right ending. A file that is no image is still refused by its name,
  *   and a file put back from an export keeps its name's rule.
+ * - Alt text with code marks shows its image, in the Markdown the API writes
+ *   and in the Markdown Media in Admin gives.
+ * - A video, a sound and a document named by their ids show as what Media in
+ *   Admin writes for them, with the words sent for them.
+ * - A gallery shows the library's words for a picture it names, and the
+ *   answer gives those. An image the request brings keeps its own.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -461,6 +467,47 @@ bts_section('An image is taken as what is in it', static function () use ($site,
         }
         bts_check(str_starts_with($message, $expected), 'Checked by its name, a PNG named ' . $name . ' is refused (' . $message . ')');
     }
+});
+
+bts_section('What a post shows for the media it names', static function () use ($site, $prefix, $pdo, $root, $send, $form, $full, $answer, $png): void {
+    $shows = static function (array $response) use ($site): string {
+        $cookies = [];
+        return html_entity_decode(bts_request($site, (string)parse_url((string)($response['json']['post']['public_url'] ?? '/none'), PHP_URL_PATH), $cookies)['body'], ENT_QUOTES | ENT_HTML5);
+    };
+    $publish = ['status' => 'published', 'confirm_publish' => true];
+    $own = $form($site, $full, ['alt_text' => 'The library\'s words', 'caption' => 'Its caption'], ['media_file' => ['own.png', $png(60, 40, 11)]])['json']['media'];
+
+    // Code marks.
+    $alt = 'The `config.php` file in an `editor';
+    $post = $send(ALF_POSTS, $publish + ['content' => 'Alt text with code marks', 'media_items' => [['media_id' => $own['media_id'], 'alt_text' => $alt]]]);
+    bts_check(preg_match('/<img[^>]*alt="The \'config\.php\' file in an \'editor"/', $shows($post)) === 1 && ($post['json']['post']['embedded_media'][0]['alt_text'] ?? '') === $alt, 'An image whose alt text has code marks shows, and the answer gives the alt text as sent (' . $answer($post) . ')');
+    $admin = bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/media.php"; require_once __DIR__ . "/_bonumark_stream/app/markdown.php"; bts_out(bms_markdown_to_html(bms_media_markdown(["alt_text" => $arguments[0]] + bms_media_find($arguments[1]))));', [$alt, $own['media_id']]);
+    bts_check(str_contains((string)$admin, 'alt="The &#039;config.php&#039; file in an &#039;editor"'), 'and so does the Markdown Media in Admin gives (' . bts_show(substr((string)$admin, 0, 160)) . ')');
+
+    // Files that are no image, put in the library as Admin stores them.
+    $insert = $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, file_size, alt_text, created_at, updated_at) VALUES (?, ?, ?, ?, 4, ?, NOW(), NOW())");
+    $ids = [];
+    foreach (['clip.mp4' => 'video/mp4', 'tune.mp3' => 'audio/mpeg', 'notes.pdf' => 'application/pdf'] as $name => $mime) {
+        $path = 'media/2026/03/bms-' . $name;
+        @mkdir(dirname($root . '/' . $path), 0755, true);
+        file_put_contents($root . '/' . $path, 'data');
+        $insert->execute([basename($path), $name, $path, $mime, 'About ' . $name]);
+        $ids[$name] = (int)$pdo->lastInsertId();
+    }
+    $post = $send(ALF_POSTS, $publish + ['content' => 'Three files', 'media_ids' => [$ids['clip.mp4'], $ids['notes.pdf']], 'media_items' => [['media_id' => $ids['tune.mp3'], 'alt_text' => 'My own words']]]);
+    $page = $shows($post);
+    bts_check($post['status'] === 201 && preg_match('/<video[^>]*src="[^"]*bms-clip\.mp4"/', $page) === 1 && preg_match('/<audio[^>]*src="[^"]*bms-tune\.mp3"/', $page) === 1 && preg_match('/<a [^>]*href="[^"]*bms-notes\.pdf"[^>]*>About notes\.pdf</', $page) === 1 && preg_match('/<img[^>]*bms-(?:clip|tune|notes)/', $page) !== 1,
+        'A video and a sound named by their ids play, a PDF is a link, and none is an image (' . $answer($post) . ')');
+    $markdown = array_column($post['json']['post']['embedded_media'] ?? [], 'markdown');
+    bts_check_same($markdown, ['[Audio: My own words](/media/2026/03/bms-tune.mp3)', '[Video: About clip.mp4](/media/2026/03/bms-clip.mp4)', '[About notes.pdf](/media/2026/03/bms-notes.pdf)'], 'Their Markdown, with the words sent for one,');
+
+    // A gallery.
+    $post = $send(ALF_POSTS, $publish + ['content' => 'A gallery', 'media_display' => 'gallery', 'media_items' => [['media_id' => $own['media_id'], 'alt_text' => 'Words sent', 'caption' => 'Caption sent']],
+        'media_uploads' => [['filename' => 'new.png', 'content_base64' => base64_encode($png(60, 40, 12)), 'alt_text' => 'Words of the new one', 'caption' => 'Its own caption']]]);
+    $words = array_map(static fn(array $item): array => [$item['alt_text'], $item['caption']], $post['json']['post']['embedded_media'] ?? []);
+    $page = $shows($post);
+    bts_check_same($words, [['The library\'s words', 'Its caption'], ['Words of the new one', 'Its own caption']], 'The words the answer gives for a gallery\'s two pictures');
+    bts_check(str_contains($page, 'alt="The library\'s words"') && str_contains($page, 'alt="Words of the new one"') && !str_contains($page, 'Words sent'), 'and the page shows the same');
 });
 
 bts_finish('API limits and fields test');

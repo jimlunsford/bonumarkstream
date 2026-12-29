@@ -1653,11 +1653,12 @@ function bms_api_embedded_media_plan(array $payload, array $token): array
     $seen = [];
     foreach ($referenceItems as $item) {
         $media = bms_api_media_reference_record($item, $token);
+        // A gallery shows the words the library has for a picture, so the answer gives those.
         $embed = bms_api_media_embed_item_from_record(
             $media,
             'library',
-            bms_api_alt_text($item, ['alt_text', 'alt']),
-            bms_api_string_field($item, ['caption'], 500)
+            $display === 'gallery' ? '' : bms_api_alt_text($item, ['alt_text', 'alt']),
+            $display === 'gallery' ? '' : bms_api_string_field($item, ['caption'], 500)
         );
         $key = 'id:' . (string)$embed['media_id'];
         if (isset($seen[$key])) {
