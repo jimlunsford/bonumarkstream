@@ -27,7 +27,8 @@
  *   of a text is the owner's own edit in a save made after the upgrade, and
  *   not listed, while a block it rewrote before is still found through one;
  * - a block the owner also edited, after v0.8.7 rewrote it or in the save
- *   that rewrote it, is unsure, with Compare Revision and no Restore; so is a
+ *   that rewrote it, is unsure, with Compare Revision and no Restore, also
+ *   when it is the only one in its post; so is a
  *   block that cannot be lined up with one earlier block: one that two
  *   different earlier blocks could be, and one the owner moved; and so is a
  *   block whose Restore could undo the owner's own change: a # link the
@@ -225,6 +226,11 @@ function editor_recovery_posts(array $v087): array
     $posts['edited-after'] = $post('Edited after', editor_recovery_replace($both['visual'], "- One C\n", "- One C, written later\n"), [$revision($both['original']), $revision($both['visual'])], null);
     // The owner added "One C" in the editor and saved: v0.8.7 rewrote the list with the edit.
     $posts['edited-in-save'] = $post('Edited in the save', $both['visual'], [$revision(editor_recovery_replace($both['original'], "  - One C\n", ''))], null);
+    // The only block v0.8.7 rewrote, which the owner edited in that save: a
+    // list, a link that lost its title, and an address that lost its underscore.
+    $posts['only-list-edited'] = $post('Only list, edited', editor_recovery_replace($v087['nested-list']['visual'], '- One B', '- One B, twice'), [$revision($v087['nested-list']['original'])], null);
+    $posts['only-link-edited'] = $post('Only link, edited', editor_recovery_replace($v087['link-title']['visual'], ' for more.', ' for more of it.'), [$revision($v087['link-title']['original'])], null);
+    $posts['only-address-edited'] = $post('Only address, edited', editor_recovery_replace($v087['emphasis-stray']['visual'], ' text.', ' text and more.'), [$revision($v087['emphasis-stray']['original'])], null);
     // Blocks that cannot be lined up with one earlier block. The owner later
     // deleted the text and one of two lists v0.8.7 made the same: the list
     // left lines up with either.
@@ -269,6 +275,8 @@ function editor_recovery_posts(array $v087): array
     $posts['title-out-since'] = $post('Title taken out since', $v087['link-title']['visual'], [$since($v087['link-title']['original'])], null);
     $posts['flat-since'] = $post('Made flat since', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'] . "\nMore.\n"), $since($v087['nested-list']['original'])], null);
     $posts['page-since'] = $post('Page numbered since', $v087['ordered-start']['visual'], [$since($v087['ordered-start']['original'])], null, 'published', 'page');
+    // A list numbered from 3 that the owner added another list to, by Quick edit: no sign of v0.8.7.
+    $posts['list-added'] = $post('List added', editor_recovery_replace($v087['ordered-start']['original'], "7. Seventh\n", "7. Seventh\n1. Another list\n"), [$revision($v087['ordered-start']['original'])], null);
     // As above, with the edit in the paragraph next to the figure: one edit of the owner's.
     $posts['figure-beside-edit'] = $post('Figure deleted beside an edit', editor_recovery_replace($figure['visual'], 'Before the figure.', 'Before the figure, edited.'), [$revision($figure['original'])], null);
     $posts['owner-edit'] = $post('Owner edit only', editor_recovery_replace($v087['hard-wrap']['original'], 'line breaks.', 'line breaks, edited.'), [$revision($v087['hard-wrap']['original'])], null);
@@ -615,6 +623,13 @@ bts_section('Editor recovery screen', static function () use ($source): void {
             && str_contains($blocks[0]['reason'], 'so it is not restored') && str_contains($blocks[0]['original'], '  - One A') && $blocks[1]['restore'] && str_contains($blocks[1]['changes'], 'Titles'),
             'A list ' . $how . ' is unsure, with Compare Revision and no Restore; the other rewritten block of the post is found (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $blocks)) . ')');
     }
+    // The only rewritten block of its post, edited in that save.
+    foreach (['Only list, edited' => ['nested-list', 'a list'], 'Only link, edited' => ['link-title', 'a link that lost its title'], 'Only address, edited' => ['emphasis-stray', 'an address that lost its underscore']] as $title => [$name, $what]) {
+        $blocks = $all['items'][$title]['blocks'] ?? [];
+        bts_check(array_column($blocks, 'state') === ['unsure'] && !$blocks[0]['restore'] && $blocks[0]['compare'] === $blocks[0]['revision'] && $blocks[0]['original'] !== ''
+            && str_contains($v087[$name]['original'], $blocks[0]['original']) && str_starts_with($blocks[0]['reason'], 'This block was also edited in the save that rewrote it,'),
+            ucfirst($what) . ' the owner edited in the save that rewrote it is unsure, also as the only one in its post (' . editor_recovery_show($blocks) . ')');
+    }
     $edited = (string)($all['items']['Edited after']['blocks'][0]['reason'] ?? '');
     bts_check(str_starts_with($edited, 'This block was also edited after the editor of v0.5.0 to v0.8.7 rewrote it,'), 'The reason an edited block is not restored names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($edited));
     // Blocks that cannot be lined up with one earlier block.
@@ -641,7 +656,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
 
     // Not listed.
     foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'In Trash' => 'A post in Trash',
-        'Numbered again since' => 'A list the owner numbered from 1 after the upgrade', 'Title taken out since' => 'A link whose title the owner took out after the upgrade',
+        'List added' => 'A list the owner added another one to, with no sign of v0.8.7,', 'Numbered again since' => 'A list the owner numbered from 1 after the upgrade', 'Title taken out since' => 'A link whose title the owner took out after the upgrade',
         'Made flat since' => 'A list the owner made flat after the upgrade', 'Page numbered since' => 'A Page\'s list the owner numbered from 1 after the upgrade'] as $title => $label) {
         bts_check(!isset($all['items'][$title]), $label . ' is not listed');
     }
@@ -773,7 +788,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         $left[$title] = array_column($item['blocks'], 'state');
     }
     ksort($left);
-    bts_check($left === ['Address typed later' => ['unsure'], 'Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Figure deleted' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
+    bts_check($left === ['Address typed later' => ['unsure'], 'Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Figure deleted' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure'], 'Only address, edited' => ['unsure'], 'Only link, edited' => ['unsure'], 'Only list, edited' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
     $edited = editor_recovery_state($site, $editedId)['row']['content_body'];
     bts_check(str_contains($edited, '- One C, written later') && str_contains($edited, '"Read the docs"'), 'Restoring the found block of a post with an unsure one leaves the unsure block as it is');
     $public = bts_request($site, '/stream/visual-link-title/', $owner);

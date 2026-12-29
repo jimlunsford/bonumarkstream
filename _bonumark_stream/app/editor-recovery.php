@@ -255,7 +255,10 @@ function bms_editor_recovery_address_pattern(string $line, array $spans): string
  * and the addresses Link Recovery put back; regions, what lies between two
  * matches (lines of the later text, groups of the earlier one, or both); and
  * evidence, whether this step was a v0.8.7 save: a block it rewrote, or the
- * whole text exactly as v0.8.7 saved it.
+ * whole text exactly as v0.8.7 saved it. A block the owner also edited in
+ * that save is neither, so a region has signs, true when parts of it are as
+ * v0.8.7 writes them (bms_editor_recovery_signs()), and saved says whether
+ * the step was a v0.8.7 save by its evidence or by those.
  *
  * With $rewrites false, the save was made after the site left v0.8.7, so
  * nothing in it is a rewrite: a block only stays as it is.
@@ -289,8 +292,10 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
         $drop = [];
         $variants = [];
         $changes = false;
+        $kept = false;
         foreach ($group['texts'] as $k => $text) {
             if ($text === $original || !$rewrites) {
+                $kept = true;
                 continue;
             }
             $changes = true;
@@ -300,7 +305,7 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
                 $variants[$text][] = $k;
             }
         }
-        $groups[$g] = ['first' => $first, 'last' => $last, 'original' => $original, 'changes' => $changes, 'drop' => $drop];
+        $groups[$g] = ['first' => $first, 'last' => $last, 'original' => $original, 'changes' => $changes, 'kept' => $kept, 'drop' => $drop];
         $shape = bms_editor_recovery_shape($lines, $dictionary);
         $tolerant = [];
         foreach ($shape['at'] as $position => $index) {
@@ -413,6 +418,7 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
                 'before' => $match === null ? null : $match['from'],
                 'certain' => ($previous === null || $previous['strict']) && ($match === null || $match['strict']),
                 'moved' => null,
+                'signs' => false,
             ];
         }
         $previous = $match;
@@ -437,13 +443,95 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
     }
     unset($region);
 
+    // A block that v0.8.7 always rewrites and that is as it was: not its save.
+    $another = false;
+    foreach ($result as $match) {
+        $another = $another || ($match['kind'] === 'same' && $groups[$match['group']]['changes'] && !$groups[$match['group']]['kept']);
+    }
+    $signs = false;
+    foreach ($regions as &$region) {
+        if (!$rewrites || $another || $region['from'] === null || $region['groups'] === null) {
+            continue;
+        }
+        [$groupFrom, $groupTo] = $region['groups'];
+        $texts = [];
+        for ($g = $groupFrom; $g <= $groupTo; $g++) {
+            foreach ($outputs['groups'][$g]['texts'] as $k => $text) {
+                $texts[$k] = isset($texts[$k]) ? $texts[$k] . "\n\n" . $text : $text;
+            }
+        }
+        $region['signs'] = bms_editor_recovery_signs(
+            array_slice($newer, $region['from'], $region['to'] - $region['from'] + 1),
+            array_slice($older, $groups[$groupFrom]['first'], $groups[$groupTo]['last'] - $groups[$groupFrom]['first'] + 1),
+            array_values(array_unique($texts))
+        );
+        $signs = $signs || $region['signs'];
+    }
+    unset($region);
+
     return [
         'groups' => $groups,
         'matches' => $result,
         'regions' => $regions,
         'evidence' => $evidence,
+        'saved' => $evidence || $signs,
         'evidence_variants' => array_values(array_unique($evidenceVariants)),
     ];
+}
+
+/**
+ * Whether the lines $later, which the owner edited, are $earlier as v0.8.7
+ * saved it and the owner changed it further: they hold more of what one of
+ * $texts, the texts v0.8.7 makes of $earlier, has and $earlier has not than
+ * of what $earlier has and that text has not. Compared are whole lines, each
+ * two words in a row on a line, with the white space the line begins with,
+ * and single words that hold a letter, such as an address without its title.
+ *
+ * @param list<string> $later
+ * @param list<string> $earlier
+ * @param list<string> $texts
+ */
+function bms_editor_recovery_signs(array $later, array $earlier, array $texts): bool
+{
+    $count = static function (array $lines): array {
+        $parts = [];
+        foreach ($lines as $line) {
+            $line = rtrim($line);
+            if ($line === '' || trim($line) === '') {
+                continue;
+            }
+            $parts['line ' . $line] = ($parts['line ' . $line] ?? 0) + 1;
+            $words = preg_split('/[ \t]+/', trim($line)) ?: [];
+            $before = substr($line, 0, strlen($line) - strlen(ltrim($line)));
+            foreach ($words as $index => $word) {
+                if ($index > 0) {
+                    $pair = 'pair ' . $before . $words[$index - 1] . ' ' . $word;
+                    $parts[$pair] = ($parts[$pair] ?? 0) + 1;
+                    $before = '';
+                }
+                if (preg_match('/[A-Za-z\x80-\xFF]/', $word) === 1) {
+                    $parts['word ' . $word] = ($parts['word ' . $word] ?? 0) + 1;
+                }
+            }
+        }
+        return $parts;
+    };
+    $now = $count($later);
+    $then = $count($earlier);
+    foreach ($texts as $text) {
+        $made = $count(explode("\n", $text));
+        $signs = 0;
+        foreach ($made as $part => $times) {
+            $signs += $times > ($then[$part] ?? 0) && ($now[$part] ?? 0) > ($then[$part] ?? 0) ? 1 : 0;
+        }
+        foreach ($signs > 0 ? $then : [] as $part => $times) {
+            $signs -= $times > ($made[$part] ?? 0) && ($now[$part] ?? 0) > ($made[$part] ?? 0) ? 1 : 0;
+        }
+        if ($signs > 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**
@@ -964,16 +1052,16 @@ function bms_editor_recovery_advance(array $items, array $step, array $revision,
         }
 
         if (isset($kinds['edited']) || isset($kinds['new'])) {
+            $changed = false;
+            for ($g = $groupFrom; $g <= $groupTo; $g++) {
+                $changed = $changed || $step['groups'][$g]['changes'];
+            }
             if ($item['findings'] !== []) {
                 // Rewritten in a later save; this edit came before that.
                 array_push($findings, ...$item['findings']);
                 continue;
             }
-            $changed = false;
-            for ($g = $groupFrom; $g <= $groupTo; $g++) {
-                $changed = $changed || $step['groups'][$g]['changes'];
-            }
-            if ($step['evidence'] && $changed) {
+            if ($step['saved'] && $changed) {
                 $findings[] = $finding('unsure', 'edited_in_save');
                 continue;
             }
