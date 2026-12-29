@@ -36,6 +36,8 @@
  *   Admin writes for them, with the words sent for them.
  * - A gallery shows the library's words for a picture it names, and the
  *   answer gives those. An image the request brings keeps its own.
+ * - The read API takes modified_after as it writes a time, gives a post's
+ *   public title and not its Internal title, and gives the text as sent.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -508,6 +510,34 @@ bts_section('What a post shows for the media it names', static function () use (
     $page = $shows($post);
     bts_check_same($words, [['The library\'s words', 'Its caption'], ['Words of the new one', 'Its own caption']], 'The words the answer gives for a gallery\'s two pictures');
     bts_check(str_contains($page, 'alt="The library\'s words"') && str_contains($page, 'alt="Words of the new one"') && !str_contains($page, 'Words sent'), 'and the page shows the same');
+});
+
+bts_section('What the read API gives', static function () use ($site, $prefix, $pdo, $send, $get, $refused, $answer): void {
+    $text = "First line.\n\n    kept as code\n\nLast line.";
+    $post = $send(ALF_POSTS, ['content' => $text, 'status' => 'published', 'confirm_publish' => true, 'title' => 'Zebulon biopsy call', 'slug' => 'a-quiet-day']);
+    $id = (int)($post['json']['post']['post_id'] ?? 0);
+    $hash = $pdo->query("SELECT content_hash FROM `{$prefix}posts` WHERE id = {$id}")->fetchColumn();
+    $one = $get(ALF_POSTS . '?id=' . $id . '&include_html=1');
+    $listed = array_values(array_filter($get(ALF_POSTS . '?per_page=100')['json']['posts'] ?? [], static fn(array $item): bool => $item['id'] === $id))[0] ?? [];
+    $read = $one['json']['post'] ?? [];
+    bts_check(!str_contains((string)$one['body'], 'Zebulon') && !str_contains((string)json_encode($listed), 'Zebulon') && ($read['title'] ?? '') === 'First line. kept as code Last line' && ($listed['title'] ?? '') === $read['title'], 'The Internal title is in neither the post nor the list, and title is the page\'s own (' . bts_show($read['title'] ?? null) . ')');
+    $cookies = [];
+    bts_check(str_contains(bts_request($site, '/stream/a-quiet-day/', $cookies)['body'], '<title>' . ($read['title'] ?? 'none')), 'as the page\'s title begins');
+    bts_check_same([$read['content']['markdown'] ?? null, $listed['content']['markdown'] ?? null], [$text, $text], 'The text read back, alone and in the list,');
+    $key = hash_hkdf('sha256', (string)bms_config()['security_salt'], 32, 'bonumark-stream-api-content-hash-v1');
+    bts_check(($read['content_hash'] ?? '') === hash_hmac('sha256', (string)$hash, $key), 'content_hash is made of the stored hash, as before');
+
+    $modified = (string)($read['modified_at'] ?? '');
+    $earlier = str_replace('+00:00', '', (new DateTimeImmutable($modified))->modify('-1 minute')->format(DATE_ATOM));
+    foreach (['as the API writes it' => $modified, 'with %2B' => str_replace('+', '%2B', $modified), 'with Z' => str_replace('+00:00', 'Z', $modified), 'in another offset' => (new DateTimeImmutable($modified))->setTimezone(new DateTimeZone('+05:30'))->format(DATE_ATOM)] as $how => $value) {
+        $answered = $get(ALF_POSTS . '?modified_after=' . $value);
+        bts_check($answered['status'] === 200 && ($answered['json']['filters']['modified_after'] ?? '') === $modified, 'modified_after ' . $how . ', ' . $value . ', is that time (' . $answer($answered) . ')');
+    }
+    foreach (['2026-12-29%2001:30' => '2026-12-29T01:30:00+00:00', '2026-12-29' => '2026-12-29T00:00:00+00:00'] as $value => $meant) {
+        bts_check_same($get(ALF_POSTS . '?modified_after=' . $value)['json']['filters']['modified_after'] ?? null, $meant, 'modified_after=' . $value);
+    }
+    $refused('modified_after with a word', $get(ALF_POSTS . '?modified_after=later'), 422, 'invalid_modified_after');
+    $refused('modified_after as a list', $get(ALF_POSTS . '?modified_after[]=2026-12-29'), 422, 'invalid_modified_after');
 });
 
 bts_finish('API limits and fields test');

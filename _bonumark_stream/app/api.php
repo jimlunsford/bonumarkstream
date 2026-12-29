@@ -2045,7 +2045,8 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
         'name' => (string)($page['category'] ?? 'Stream'),
         'slug' => (string)($page['category_slug'] ?? 'stream'),
     ];
-    $content = ['markdown' => $body];
+    // The stored document has a line break before and after the text.
+    $content = ['markdown' => trim($body, "\r\n")];
     if ($includeHtml) {
         $content['html'] = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html($body, false));
     }
