@@ -345,6 +345,7 @@ Optional fields:
 Notes:
 
 - `content` may also be sent as `body` or `body_markdown`.
+- `date` is a day of the calendar, written `YYYY-MM-DD`, up to today; tomorrow is taken too, for a client ahead of the site's clock. Any other is refused with `invalid_date`. The site keeps it with the post, and the read API gives it as `metadata.date_published`. It doesn't change when the post goes out, or the date its page, the Stream and the feeds show: that is when it was sent. A scheduled post gets the day it goes out.
 - Posts may be text-only, media-only, or text with embedded media.
 - Embedded media is appended after the content by default. Use `media_position: "before"` to place embedded media first.
 - `media_display` defaults to `inline`. Use `gallery` to store one to four image items as an ordered photo gallery without inserting them into the Markdown body.

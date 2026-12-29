@@ -18,6 +18,9 @@
  *   is refused by its name with 422 invalid_field and stores nothing: every
  *   field, sent as every other kind. A field that is null, or an empty text
  *   where none is taken, was not sent. An unknown field is ignored.
+ * - The PowerShell examples of docs/REMOTE-POSTING-CLIENTS.md send their
+ *   JSON as UTF-8 and say so, and the site takes such a body, with accents
+ *   and emoji, for a post and for an image.
  * - A value the site can't store, or no post can have, is refused by its
  *   name before anything is stored: a date that is no day or is to come, a
  *   time the calendar or the database doesn't have, a file name or caption
@@ -344,6 +347,20 @@ bts_section('A field of the wrong kind is refused with its name', static functio
     $taken = $send(ALF_POSTS, ['content' => null, 'body' => 'Fields left empty', 'title' => null, 'media_id' => '', 'media_ids' => (float)$id === 0.0 ? [] : [(float)$id], 'media_items' => null, 'media_import' => '', 'confirm_publish' => '', 'scheduled_at' => '',
         'tags' => ['a', 'b'], 'caption' => ['unknown here'], 'anything' => ['else' => 1]]);
     bts_check($taken['status'] === 201 && ($taken['json']['post']['embedded_media'][0]['media_id'] ?? null) === $id, 'Fields that are null or empty, 17.0 for 17, and fields the API doesn\'t know are taken (' . $answer($taken) . ')');
+});
+
+bts_section('The PowerShell examples', static function () use ($root, $site, $full, $get, $png): void {
+    $examples = preg_match_all('/```powershell\n(.*?)```/s', (string)file_get_contents($root . '/docs/REMOTE-POSTING-CLIENTS.md'), $blocks) > 0 ? $blocks[1] : [];
+    $json = array_filter($examples, static fn(string $example): bool => str_contains($example, 'ConvertTo-Json'));
+    $right = array_filter($json, static fn(string $example): bool => str_contains($example, '$Body = [System.Text.Encoding]::UTF8.GetBytes($Json)') && str_contains($example, '-ContentType "application/json; charset=utf-8"') && !str_contains($example, '"Content-Type" ='));
+    bts_check(count($examples) >= 5 && count($json) === 3 && count($right) === 3, 'Each of the ' . count($json) . ' that send JSON sends UTF-8 bytes and says so (' . count($right) . ')');
+    $text = 'Grüße aus Köln 🚢 東京';
+    $answers = [];
+    foreach ([ALF_POSTS => ['content' => $text, 'status' => 'published', 'confirm_publish' => true], ALF_MEDIA => ['filename' => 'example.png', 'content_base64' => base64_encode($png()), 'alt_text' => $text]] as $path => $payload) {
+        $cookies = [];
+        $answers[] = json_decode(bts_request($site, $path, $cookies, null, ['method' => 'POST', 'body' => (string)json_encode($payload, JSON_UNESCAPED_UNICODE), 'headers' => ['Content-Type: application/json; charset=utf-8', 'Authorization: Bearer ' . $full]])['body'], true);
+    }
+    bts_check_same([$get(ALF_POSTS . '?id=' . ($answers[0]['post']['post_id'] ?? 0))['json']['post']['content']['markdown'] ?? null, $answers[1]['media']['alt_text'] ?? null], [$text, $text], 'The words of a post and of an image sent so');
 });
 
 bts_section('A value the site can\'t store is refused with its name', static function () use ($site, $full, $send, $form, $get, $refused, $answer, $count, $png): void {

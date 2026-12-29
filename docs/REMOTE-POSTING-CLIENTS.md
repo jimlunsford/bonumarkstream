@@ -107,6 +107,8 @@ Import a public image URL and embed it in the same post:
 
 PowerShell is a good Windows test client because it can send JSON, bearer tokens, and multipart file uploads.
 
+The examples send the JSON as UTF-8 bytes and say so. Windows PowerShell, and PowerShell before 7.4, send plain text in another character set: the site refuses a post with accents as invalid JSON, or gets `?` in place of an emoji.
+
 ### Check status
 
 ```powershell
@@ -131,20 +133,21 @@ $Token = "YOUR_API_TOKEN_HERE"
 
 $Headers = @{
   Authorization = "Bearer $Token"
-  "Content-Type" = "application/json"
   "Idempotency-Key" = "powershell-draft-001"
 }
 
-$Body = @{
+$Json = @{
   content = "Posted from Windows PowerShell."
   status = "draft"
   client_request_id = "powershell-draft-001"
 } | ConvertTo-Json -Depth 10
+$Body = [System.Text.Encoding]::UTF8.GetBytes($Json)
 
 Invoke-RestMethod `
   -Method Post `
   -Uri "$Site/api/v1/stream/posts" `
   -Headers $Headers `
+  -ContentType "application/json; charset=utf-8" `
   -Body $Body
 ```
 
@@ -156,25 +159,28 @@ $Token = "YOUR_API_TOKEN_HERE"
 
 $Headers = @{
   Authorization = "Bearer $Token"
-  "Content-Type" = "application/json"
   "Idempotency-Key" = "powershell-publish-001"
 }
 
-$Body = @{
+$Json = @{
   content = "Published from Windows PowerShell."
   status = "published"
   confirm_publish = $true
   client_request_id = "powershell-publish-001"
 } | ConvertTo-Json -Depth 10
+$Body = [System.Text.Encoding]::UTF8.GetBytes($Json)
 
 Invoke-RestMethod `
   -Method Post `
   -Uri "$Site/api/v1/stream/posts" `
   -Headers $Headers `
+  -ContentType "application/json; charset=utf-8" `
   -Body $Body
 ```
 
 ### Upload a local image
+
+`-Form` needs PowerShell 7. Windows PowerShell 5.1 doesn't have it: see the example after this one.
 
 ```powershell
 $Site = "https://example.com"
@@ -197,6 +203,33 @@ Invoke-RestMethod `
   -Uri "$Site/api/v1/media" `
   -Headers $Headers `
   -Form $Form
+```
+
+In Windows PowerShell 5.1, send the image as JSON:
+
+```powershell
+$Site = "https://example.com"
+$Token = "YOUR_API_TOKEN_HERE"
+$ImagePath = "C:\Users\You\Pictures\example.jpg"
+
+$Headers = @{
+  Authorization = "Bearer $Token"
+}
+
+$Json = @{
+  filename = "example.jpg"
+  content_base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ImagePath))
+  alt_text = "Example image uploaded from PowerShell"
+  client_request_id = "powershell-media-002"
+} | ConvertTo-Json
+$Body = [System.Text.Encoding]::UTF8.GetBytes($Json)
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "$Site/api/v1/media" `
+  -Headers $Headers `
+  -ContentType "application/json; charset=utf-8" `
+  -Body $Body
 ```
 
 Use the returned `media.markdown` value in a later post, or use the returned `media.media_id` as `media_id` or `media_ids` in `POST /api/v1/stream/posts`.
