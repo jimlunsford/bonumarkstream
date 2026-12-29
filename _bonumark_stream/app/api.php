@@ -1551,12 +1551,13 @@ function bms_api_check_media_names(string $body): void
     }
     // The post's page, the feed and ActivityPub show the body without its
     // first heading, and a first line of just "#" goes with the line after
-    // it, which can be the line that opens a code block. So the body is
-    // checked both as those show it and as it is written, whole.
-    foreach ([false, true] as $stripFirstH1) {
-        $shown = (string)bms_media_with_name_rule('every', static fn(): string => bms_markdown_to_html($body, $stripFirstH1));
-        $stored = (string)bms_media_with_stored_names(static fn(): string => bms_markdown_to_html($body, $stripFirstH1));
-        if (!hash_equals($stored, $shown)) {
+    // it, which can be the line that opens a code block. So a body that can
+    // begin with one, which HTML or an entity before it doesn't rule out, is
+    // checked both as those show it and as it is written, whole. Any other
+    // reads the same both ways.
+    $first = preg_replace('/\A(?:\s|\xC2\xA0)++/', '', $body) ?? $body;
+    foreach (in_array($first[0] ?? '', ['#', '<', '&'], true) ? [false, true] : [false] as $stripFirstH1) {
+        if (bms_media_shows_other_names(static fn(): string => bms_markdown_to_html($body, $stripFirstH1))) {
             throw new BMS_Api_Exception('Images in the content must name media library files by their /media/ address or stored file name.', 422, 'media_name_not_allowed');
         }
     }
@@ -1938,7 +1939,8 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
     $content = bms_api_string_field($payload, ['content', 'body', 'body_markdown'], 0);
     $content = str_replace(["\r\n", "\r"], "\n", $content);
     $content = trim($content);
-    // Content alone first, so a post refused for its own images downloads no import.
+    // Content alone first, so a post refused for its own length or images downloads no import.
+    bms_api_check_remote_post_length($content);
     bms_api_check_media_names($content);
 
     // The whole post is checked before its embedded media is stored, with the embeds its uploads
@@ -1980,6 +1982,14 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
     }
 }
 
+/** Refuse the body $body of a remote post when it is longer than 5,000 characters (content_too_large). */
+function bms_api_check_remote_post_length(string $body): void
+{
+    if (bms_text_length($body) > 5000) {
+        throw new BMS_Api_Exception('Remote posts must be 5,000 characters or fewer, including any embedded media.', 413, 'content_too_large');
+    }
+}
+
 /**
  * The body of a remote post: $content with the Markdown of $embeds, each
  * with its caption, when they are shown inline. Refused when it is empty
@@ -1987,20 +1997,20 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
  * (content_too_large), or when an image in it, in the content or in a
  * caption, names a library file by another name than its stored name or
  * its /media/ address (media_name_not_allowed,
- * bms_api_check_media_names()).
+ * bms_api_check_media_names()). $content is checked for that already, and
+ * $namesChecked says that the whole body is.
  */
-function bms_api_check_remote_post_body(string $content, array $embeds, string $display, string $position): string
+function bms_api_check_remote_post_body(string $content, array $embeds, string $display, string $position, bool $namesChecked = false): string
 {
     $gallery = $display === 'gallery' ? $embeds : [];
     $body = $display === 'gallery' ? $content : bms_api_body_with_embedded_media($content, bms_api_embedded_media_markdown($embeds), $position);
     if ($body === '' && $gallery === []) {
         throw new BMS_Api_Exception('Content or embedded media is required.', 422, 'content_required');
     }
-    $bodyLength = function_exists('mb_strlen') ? mb_strlen($body) : strlen($body);
-    if ($bodyLength > 5000) {
-        throw new BMS_Api_Exception('Remote posts must be 5,000 characters or fewer, including any embedded media.', 413, 'content_too_large');
+    bms_api_check_remote_post_length($body);
+    if (!$namesChecked && $body !== trim($content)) {
+        bms_api_check_media_names($body);
     }
-    bms_api_check_media_names($body);
     return $body;
 }
 
@@ -2013,7 +2023,8 @@ function bms_api_check_remote_post_body(string $content, array $embeds, string $
 function bms_api_save_remote_stream_post(array $payload, array $token, string $targetStatus, string $content, array $embeddedMedia, string $scheduledAtUtc, bool &$postMayExist): array
 {
     $mediaGallery = bms_normalize_media_gallery($embeddedMedia['gallery'] ?? []);
-    $body = bms_api_check_remote_post_body($content, (array)($embeddedMedia['items'] ?? []), (string)($embeddedMedia['display'] ?? 'inline'), (string)($embeddedMedia['position'] ?? 'after'));
+    // Its pictures were checked with the embeds as they were planned, which differ only in the names of the stored files.
+    $body = bms_api_check_remote_post_body($content, (array)($embeddedMedia['items'] ?? []), (string)($embeddedMedia['display'] ?? 'inline'), (string)($embeddedMedia['position'] ?? 'after'), true);
     $now = date('Y-m-d H:i:s');
     $date = bms_api_string_field($payload, ['date'], 20);
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {

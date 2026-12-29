@@ -17,6 +17,10 @@
  * - A Commenter's profile: its About text finds a file only by the name the
  *   library keeps it under or by its /media/ address, never by the name it
  *   was uploaded with. The owner's profile keeps the upload name.
+ * - The names in one text are looked up together: a post of the owner's or
+ *   of the Remote API's with hundreds of pictures the library does not have
+ *   asks the database a few times, and so does the API's check of one. The
+ *   pictures it does have show, wherever they stand (Work 90A).
  * - The Remote API refuses, with HTTP 422 and saving nothing, content whose
  *   image names a library file by the name it was uploaded with, as a draft
  *   and as a published post. Content that names files by their stored names
@@ -213,6 +217,62 @@ bts_section('A Profile with many pictures', static function () use ($site, $prof
     // Before and after the fiftieth name.
     $shown = $sources($profile('commenter', $picture($stored) . "\n" . $names(1, 60) . "\n" . $picture($stored) . "\n" . $picture(basename($paths['notes'])) . "\n" . $picture('/' . $paths['cliff']))['body']);
     bts_check_same(array_slice($shown, -3), ['/' . $paths['holiday'], basename($paths['notes']), '/' . $paths['cliff']], 'After 60 other names, one looked up before, one not looked up, and a /media/ address: what the last three show');
+});
+
+bts_section('A post with many pictures', static function () use ($site, $paths, $sources): void {
+    // The names of a text are looked up together, whatever it holds: the
+    // questions to the database that showing it, and checking it for the
+    // Remote API, take.
+    $names = implode('', array_map(static fn(int $n): string => '![](none-' . $n . '.png)', range(1, 240)));
+    $stored = basename($paths['holiday']);
+    $spelled = implode('', array_map(static fn(int $n): string => '![](' . strrev(sprintf('%08b', $n)) . '-none.png)![](FIELD-' . ($n % 2 ? 'notes' : 'Notes') . '.png)', range(1, 40)));
+    $run = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $count = static fn(): int => (int)bms_db()->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+        $asked = static function (callable $work) use ($count): array {
+            $before = $count();
+            $result = $work();
+            return [$count() - $before, $result];
+        };
+        // What every request asks once.
+        bms_markdown_to_html('![](warm-up.png)');
+        $check = static function (string $body): string {
+            try {
+                bms_api_check_media_names($body);
+                return 'taken';
+            } catch (BMS_Api_Exception $e) {
+                return $e->apiCode;
+            }
+        };
+        $out = [];
+        foreach ($arguments['texts'] as $label => $text) {
+            $out[$label] = [
+                'owner' => $asked(static fn(): string => bms_markdown_to_html($text)),
+                'api' => $asked(static fn(): string => (string)bms_content_with_media_names(['remote_api' => '1'], static fn(): string => bms_markdown_to_html($text))),
+                'check' => $asked(static fn(): string => $check($text)),
+            ];
+        }
+        $first = bms_with_first_image_priority(static fn(): string => bms_markdown_to_html($arguments['texts']['with one stored']));
+        bts_out(['texts' => $out, 'eager' => substr_count($first, 'loading="eager"'), 'eager first' => strpos($first, 'loading="eager"') < strpos($first, 'loading="lazy"')]);
+        PHP, ['texts' => ['none' => $names, 'with one stored' => '![](' . $stored . ')' . $names, 'with upload names' => $names . $spelled]]);
+    $texts = (array)($run['texts'] ?? []);
+    foreach (['none' => [240, 6], 'with one stored' => [241, 12], 'with upload names' => [320, 50]] as $label => [$pictures, $most]) {
+        foreach (['owner' => 'the owner\'s', 'api' => 'the Remote API\'s'] as $whose => $what) {
+            [$asked, $html] = $texts[$label][$whose] ?? [0, ''];
+            bts_check($asked <= $most, 'A post of ' . $what . ' with ' . $pictures . ' pictures by name, ' . $label . ', asks the database ' . $asked . ' times, at most ' . $most);
+            bts_check(count($sources((string)$html)) === $pictures, 'and shows every picture as one (' . count($sources((string)$html)) . ')');
+        }
+        [$asked, $answer] = $texts[$label]['check'] ?? [0, ''];
+        bts_check($asked <= $most, 'The Remote API\'s check of it asks ' . $asked . ' times, at most ' . $most);
+        bts_check_same($answer, $label === 'with upload names' ? 'media_name_not_allowed' : 'taken', 'and its answer');
+    }
+    foreach (['owner', 'api'] as $whose) {
+        bts_check_same($sources((string)($texts['with one stored'][$whose][1] ?? ''))[0] ?? '', '/' . $paths['holiday'], 'The one picture the library has, among 240 it does not, in the post of the ' . $whose);
+    }
+    bts_check_same($sources((string)($texts['with upload names']['owner'][1] ?? ''))[319] ?? '', '/' . $paths['notes'], 'A picture by its upload name, after 319 others, in the owner\'s post');
+    bts_check_same($sources((string)($texts['with upload names']['api'][1] ?? ''))[319] ?? '', 'FIELD-Notes.png', 'and in the Remote API\'s');
+    bts_check(($run['eager'] ?? 0) === 1 && ($run['eager first'] ?? false) === true, 'The first picture, and only it, loads at once with high priority');
 });
 
 bts_section('The Remote API', static function () use ($site, $prefix, $paths, $sources): void {

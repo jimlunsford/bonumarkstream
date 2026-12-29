@@ -256,7 +256,9 @@ function bms_markdown_span_ranges(array $lines): array
 
 function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): string
 {
-    return bms_markdown_render($markdown, $stripFirstH1, false);
+    $render = static fn(): string => bms_markdown_render($markdown, $stripFirstH1, false);
+    // The library files its pictures name are looked up together.
+    return function_exists('bms_media_names_together') ? (string)bms_media_names_together($render) : $render();
 }
 
 /**
