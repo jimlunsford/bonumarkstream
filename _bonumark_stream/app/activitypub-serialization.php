@@ -206,15 +206,18 @@ function bms_activitypub_media_type(string $url): string
  * site URL. The site URL of a site in a folder ends with the folder, such as
  * https://example.com/blog, and the renderer writes a library image's address
  * with the folder, as a link within the site may be written
- * (/blog/pages/about/): such an address has the folder once. The feeds ask
- * for the addresses of a picture's smaller sizes as well ($sizes), which
- * remote servers don't read.
+ * (/blog/pages/about/): such an address has the folder once.
+ *
+ * With $feed, as the feeds ask for it, the addresses of a picture's smaller
+ * sizes are made absolute as well, which remote servers don't read. And on a
+ * site in a folder, a path that names nothing of the site's, such as
+ * /shop/, stays the domain's, as it is on the post's page.
  */
-function bms_activitypub_absolutize_html(string $html, ?string $baseUrl = null, bool $sizes = false): string
+function bms_activitypub_absolutize_html(string $html, ?string $baseUrl = null, bool $feed = false): string
 {
     // The site's folder, the path of its URL: /blog, or '' at the domain's root.
     $folder = rtrim((string)(parse_url(rtrim(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), '/'), PHP_URL_PATH) ?? ''), '/');
-    $full = static function (string $value) use ($baseUrl, $folder): string {
+    $full = static function (string $value) use ($baseUrl, $folder, $feed): string {
         if ($value === ''
             || str_starts_with($value, '#')
             || preg_match('#^(?:https?|mailto|tel|data):#i', $value) === 1
@@ -224,15 +227,17 @@ function bms_activitypub_absolutize_html(string $html, ?string $baseUrl = null, 
         $path = '/' . ltrim($value, '/');
         if ($folder !== '' && preg_match('#^' . preg_quote($folder, '#') . '(?=[/?\#]|$)#', $path) === 1) {
             $path = substr($path, strlen($folder));
+        } elseif ($feed && $folder !== '' && $value[0] === '/' && preg_match('#^/(?:pages|stream|media|profile|search|assets|account\.php|feed\.xml)(?:[/?\#]|$)#', $path) !== 1) {
+            return preg_replace('#^(https?://[^/]+).*$#is', '$1', trim($baseUrl ?? (string)bms_setting_or_config('base_url'))) . $path;
         }
         return bms_activitypub_absolute_url($path, $baseUrl);
     };
-    $attribute = static function (array $match) use ($full, $sizes): string {
+    $attribute = static function (array $match) use ($full, $feed): string {
         // An address attribute, written as before: href, src or poster, or
         // a name that ends in one after a dash or colon, as data-src does,
         // with its value in quotation marks.
         $quoted = (string)($match[4] ?? '');
-        $srcset = $sizes && strtolower((string)$match[2]) === 'srcset';
+        $srcset = $feed && strtolower((string)$match[2]) === 'srcset';
         if ((!$srcset && preg_match('/(?:^|\W)(?:href|src|poster)$/i', (string)$match[2]) !== 1) || strlen($quoted) < 2 || !in_array($quoted[0], ['"', "'"], true)) {
             return (string)$match[0];
         }

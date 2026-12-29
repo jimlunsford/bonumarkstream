@@ -231,7 +231,7 @@ bts_section('The feeds show a post\'s photos', static function (): void {
     $described = $send('More notes.', [['more.txt', 'text/plain', "More notes.\n"]]);
     $describe($described['media'][0], 'Notes from the second day');
     $library = '/blog/' . ltrim((string)preg_replace('#^/blog/#', '', $four['media'][0]), '/');
-    $inText = $send('![In the text](' . $library . ') and [About](/pages/about/), [the same](/blog/pages/about/) and [elsewhere](https://example.com/x), with `src="/x.png"` in code.', []);
+    $inText = $send('![In the text](' . $library . ') and [About](/pages/about/), [the same](/blog/pages/about/), [elsewhere](https://example.com/x) and [the shop](/shop/?a=1), with `src="/x.png"` in code.', []);
     $folder = bts_site($site)['root'] . '/media/2026/01';
     is_dir($folder) || mkdir($folder, 0755, true);
     file_put_contents($folder . '/bms-0123456789abcdef01234567.mp4', "A video.\n");
@@ -263,14 +263,14 @@ bts_section('The feeds show a post\'s photos', static function (): void {
     bts_check_same([$link($file['slug']), $link($described['slug']), $link('video'), $link('named-video')],
         ['File (TXT) at ' . basename($file['media'][0]), 'Notes from the second day at ' . basename($described['media'][0]), 'Video (MP4) at bms-0123456789abcdef01234567.mp4', 'harbor tour.mp4 at harbor%20tour.mp4'], 'Files are links, by a name people can read');
     $html = $items[$inText['slug']]['html'];
-    bts_check(str_contains($html, '<a href="' . $base . '/pages/about/">About</a>, <a href="' . $base . '/pages/about/">the same</a> and <a href="https://example.com/x">elsewhere</a>') && str_contains($html, 'src=&quot;/x.png&quot;'), 'The links of a post\'s own text are full, with the folder once, and code stays as it is');
+    bts_check(str_contains($html, '<a href="' . $base . '/pages/about/">About</a>, <a href="' . $base . '/pages/about/">the same</a>, <a href="https://example.com/x">elsewhere</a> and <a href="' . bts_site($site)['origin'] . '/shop/?a=1">the shop</a>') && str_contains($html, 'src=&quot;/x.png&quot;'), 'The links of a post\'s own text are full, with the folder once, one that names nothing of the site\'s goes where it goes on the page, and code stays as it is');
 
     $sizes = 0;
     $wrong = [];
     foreach ($items as $slug => $item) {
         $sizes += substr_count($item['html'], 'srcset=');
         foreach (fm_addresses($item['html']) as $one) {
-            if (!str_starts_with($one, $base . '/') && $one !== 'https://example.com/x') {
+            if (!str_starts_with($one, $base . '/') && !in_array($one, ['https://example.com/x', bts_site($site)['origin'] . '/shop/?a=1'], true)) {
                 $wrong[] = $slug . ': ' . $one;
             } elseif (str_starts_with($one, $base . '/media/') && ($answer = bts_request($site, substr($one, strlen(bts_site($site)['base'])), $jar)['status']) !== 200) {
                 $wrong[] = $slug . ': ' . $one . ' answers HTTP ' . $answer;
