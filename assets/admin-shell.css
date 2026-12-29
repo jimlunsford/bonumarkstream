@@ -584,6 +584,11 @@ body.bonumark-admin .panel:first-child {
   margin-top: 0;
 }
 
+/* Panels side by side in a grid start at one line. */
+body.bonumark-admin :is(.analytics-settings-grid, .appearance-detail-record-grid, .appearance-install-layout, .appearance-theme-detail-layout, .places-delete-layout) > .panel {
+  margin-top: 0;
+}
+
 body.bonumark-admin h2 {
   font-size: 1.1875rem;
   font-weight: 740;

@@ -210,6 +210,7 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **New files get the rights of the files beside them,** whatever the umask of the account that runs the upgrade, and an upgrade run as `root` leaves none of the software to `root`. A lock file another account made no longer stops an upgrade.
 - **A Static Site Export's menu has no Profile link.** The export holds no Profile page, so the link answered 404 there. The menu on the site itself keeps it.
 - **A full menu says so.** The menu holds 100 items. With 100 in it, **Add Page** and **Add Custom Link** said that another one was added, and it wasn't. Now they say that the menu is full, and nothing changes.
+- **Cards side by side in Admin line up.** On Analytics, Theme Details, Install Theme and Delete Place the second card stood 18 pixels lower than the first.
 
 ## v0.8.11 development build
 

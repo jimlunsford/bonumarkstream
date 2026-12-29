@@ -274,6 +274,16 @@ bts_section('Admin layout', static function () use ($source, $report): void {
             $add('theme-settings@' . $size, '/admin/theme-settings.php', $viewport, $appearance, ['actions' => [['click' => '.appearance-active-theme-panel > summary']]]);
         }
 
+        // Panels side by side: each screen's rows of two.
+        $rows = ['analytics' => ['/admin/analytics.php', '.analytics-settings-grid:not(:last-of-type)', '.analytics-settings-grid:last-of-type'],
+            'theme-details' => ['/admin/theme-details.php', '.appearance-theme-detail-layout', '.appearance-detail-record-grid'],
+            'theme-install' => ['/admin/theme-install.php', '.appearance-install-layout'],
+            'place-delete' => ['/admin/place-delete.php?id=' . (int)$seeded['place'], '.places-delete-layout']];
+        foreach ($rows as $name => $row) {
+            $url = array_shift($row);
+            $add('panels-' . $name . '@1440', $url, $desktop, array_map(static fn(string $grid): array => $p($grid . ' > .panel', [], ['all' => true]), $row));
+        }
+
         $settings = [
             'grid' => $p('.settings-workflow-grid', ['display']),
             'options' => $p('.settings-option-card', ['grid-template-columns'], ['each' => true]),
@@ -998,6 +1008,15 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         }
         $same($problems, 'analytics@1440', 'danger', 'background-color', $token('--admin-surface-2'));
         $check($problems, 'The Analytics danger zone is outlined in the --admin-danger token on the --admin-surface-2 background');
+        $problems = [];
+        foreach ($rows as $name => $row) {
+            foreach (array_keys(array_slice($row, 1)) as $index) {
+                $panels = array_map(static fn(array $part): array => $part + ['top' => -1.0, 'left' => 0.0], $boxes('panels-' . $name . '@1440', (string)$index));
+                $want($problems, count($panels) === 2 && (float)$panels[1]['left'] > (float)$panels[0]['left'] && $near((float)$panels[0]['top'], (float)$panels[1]['top'], 0.5),
+                    $name . ' row ' . ($index + 1) . ' at ' . implode(' and ', array_map(static fn(array $panel): string => round((float)$panel['left']) . ',' . round((float)$panel['top']), $panels)));
+            }
+        }
+        $check($problems, 'Two panels side by side start at one line, on Analytics, Theme Details, Install Theme and Delete Place');
 
         // Local Places.
         $problems = [];
