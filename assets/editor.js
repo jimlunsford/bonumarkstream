@@ -1839,6 +1839,56 @@
   // link's text is written by itself.
   function mdMarksChanged(nodes) {
     return nodes.some(function (node) {
+  // A copy of nodes with links put in another way of writing the same
+  // address: instead(link) gives the element for one, or null to leave it.
+  // nodes themselves where it leaves them all.
+  function mdRewrittenLinks(nodes, instead) {
+    if (!nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.tagName === 'A' || node.querySelector('a')); })) { return nodes; }
+    const holder = document.createElement('div');
+    nodes.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    let changed = false;
+    holder.querySelectorAll('a').forEach(function (link) {
+      const other = link.hasAttribute('title') || link.querySelector('img, audio, video, code') ? null : instead(link);
+      if (!other) { return; }
+      link.replaceWith(other);
+      changed = true;
+    });
+    return changed ? Array.from(holder.childNodes) : nodes;
+  }
+
+  // The link that written reads as, where it has the text and the address of
+  // link, or null.
+  function mdLinkWritten(link, written) {
+    const template = document.createElement('template');
+    template.innerHTML = mdRenderInline(written);
+    const read = template.content.firstChild;
+    return template.content.childNodes.length === 1 && read.nodeName === 'A' && read.textContent === link.textContent
+      && read.getAttribute('href') === link.getAttribute('href') ? read : null;
+  }
+
+  // A link that shows its own address, all of it made bold or italic in the
+  // pane, as the address in its marks, to be written **address**: in a
+  // link's label, the marks in the address itself would count.
+  function mdMarkedAddress(link) {
+    const marks = Array.from(new Set(mdShown([link]).match(MD_SHOWN_MARKS)));
+    if (marks.length !== 1 || marks[0].length < 3 || mdUnchangedSource(link) !== null) { return null; }
+    let marked = mdLinkWritten(link, link.textContent);
+    ['em', 'strong'].forEach(function (tag) {
+      if (!marked || marks[0].indexOf(tag === 'em' ? 'i' : 'b') === -1) { return; }
+      const around = document.createElement(tag);
+      around.appendChild(marked);
+      marked = around;
+    });
+    return marked;
+  }
+
+  // A bare address in bold or italic text as a link with the address as its
+  // label, which ends where it says and not at the next space.
+  function mdLabelledAddress(link) {
+    const address = mdUnchangedSource(link);
+    return address === null || address.charAt(0) === '[' || !link.closest('strong, b, em, i') ? null : mdLinkWritten(link, '[' + address + '](' + address + ')');
+  }
+
       if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'A') { return false; }
       if (/^(STRONG|B|EM|I)$/.test(node.tagName)) { return mdUnchangedSource(node) === null; }
       return mdMarksChanged(Array.from(node.childNodes));
@@ -1854,7 +1904,29 @@
       && (around.textContent || '').trim() !== (node.textContent || '').trim();
   }
 
-  // The Markdown of the nodes of one line, paragraph, or label. Bold and
+  // The Markdown of the nodes of one line, paragraph, or label. An address
+  // that is bold or italic as a whole is written in its marks, where that
+  // reads as it shows (mdMarkedAddress()). Where a bare address would take in
+  // the marks around it, as when something is typed right after them, so that
+  // they would show, it is written as a link (mdLabelledAddress()).
+  function mdInlineText(nodes, singleLine) {
+    const marked = mdRewrittenLinks(nodes, mdMarkedAddress);
+    if (marked !== nodes) {
+      const markdown = mdMarkedText(marked, singleLine);
+      if (mdShownOf(markdown) === mdShown(nodes)) { return markdown; }
+    }
+    const written = mdMarkedText(nodes, singleLine);
+    if (!/https?:\/\//i.test(written) || !/[*_]/.test(written)) { return written; }
+    // Letters typed on to an address become a part of it, as before.
+    const read = mdShownOf(written).replace(/<a>/g, '');
+    if (read === mdShown(nodes).replace(/<a>/g, '')) { return written; }
+    const labelled = mdRewrittenLinks(nodes, mdLabelledAddress);
+    if (labelled === nodes) { return written; }
+    const markdown = mdMarkedText(labelled, singleLine);
+    return mdShownOf(markdown) === mdShown(nodes) ? markdown : written;
+  }
+
+  // The Markdown of nodes, with marks that read as they show. Bold and
   // italic text keeps the underscores it is written with while it reads with
   // them as the pane shows it, and italic text in bold text is written with
   // them. Where one comes to stand inside a word, or beside an underscore of
@@ -1864,7 +1936,7 @@
   // asterisks in the text leave no way to write it, or the text typed is
   // Markdown of its own, a mark inside a word is left out, so it shows as no
   // underscore. Text whose marks nobody touched stays as it was written.
-  function mdInlineText(nodes, singleLine) {
+  function mdMarkedText(nodes, singleLine) {
     const held = mdInlineNodes(nodes, singleLine);
     if (held.search(MD_HELD_MARKS) === -1 && !mdMarksChanged(nodes)) { return held; }
     // Each mark, where it stands in the text written with underscores.

@@ -191,6 +191,69 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await linked(), [[at, true, false]], 'Bold text with a space before its last marks stays bold after an edit');
   });
 
+  // Work 90C: a link that shows its own address, made bold or italic as a
+  // whole, is stored as the address in its marks, so that those the address
+  // has itself are no marks. Next to other bold text it stays a link.
+  await step('A whole web address made bold or italic', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const star = 'https://web.archive.org/web/*/example.com';
+    const init = 'https://example.com/__init__';
+    const made = async (names) => {
+      await page.evaluate(() => {
+        const link = document.querySelector('#visual-editor a');
+        document.querySelector('#visual-editor').focus();
+        getSelection().selectAllChildren(link);
+      });
+      for (const name of names) { await key('Control+' + name); }
+    };
+    const seen = () => page.evaluate(() => [document.querySelector('#visual-editor').textContent.replace(/\s+/g, ' ').trim(),
+      ...Array.from(document.querySelectorAll('#visual-editor a')).map((link) => [link.getAttribute('href'), link.closest('strong, b') !== null || link.querySelector('strong, b') !== null, link.closest('em, i') !== null || link.querySelector('em, i') !== null])]);
+    for (const [markdown, names, expected] of [
+      ['See ' + star + ' now', 'b', 'See **' + star + '** now'],
+      ['See ' + init, 'i', 'See *' + init + '*'],
+      [init + ', then', 'bi', '***' + init + '***, then'],
+      ['- https://example.com/a', 'b', '- **https://example.com/a**'],
+      ['https://example.com/*', 'b', '**https://example.com/***'],
+      ['_so_ [https://example.com/a](https://example.com/a) it is', 'b', '_so_ **https://example.com/a** it is'],
+      // Another address, a title, or a letter right before it: as a link.
+      ['[https://example.com/a](https://example.com/b)', 'b', '[**https://example.com/a**](https://example.com/b)'],
+      ['[https://example.com/a](https://example.com/a "A title")', 'b', '[**https://example.com/a**](https://example.com/a "A title")'],
+      ['x[https://example.com/a](https://example.com/a)', 'i', 'x[*https://example.com/a*](https://example.com/a)'],
+    ]) {
+      await fill(markdown);
+      await made(names);
+      const shown = await seen();
+      same(await read(), expected, markdown + ' with its address made ' + Array.from(names).join(' and '));
+      await mode('visual');
+      same(await seen(), shown, 'Read again, it shows as it was made');
+      if (names === 'b') {
+        await made(names);
+        same((await read()).includes('**'), false, 'And bold goes off it again');
+      }
+    }
+    // An edit right after the marks, where the page would read them as the
+    // address's own: the address is written as a link then.
+    for (const [markdown, key, expected] of [
+      ['Go *see https://example.com/a*, ok', 'z', 'Go *see [https://example.com/a](https://example.com/a)*,z ok'],
+      ['Go **see https://example.com/a**, ok', 'z', 'Go **see https://example.com/a**,z ok'],
+      ['Go **see https://example.com/a** ok', 'z', 'Go **see https://example.com/a** zok'],
+      // Marks nobody touched keep the space before the last of them.
+      ['Go *see https://example.com/a * **more** x', 'z', 'Go *see https://example.com/a * **more** xz'],
+    ]) {
+      await fill(markdown);
+      await page.evaluate(() => {
+        const last = document.querySelector('#visual-editor p').lastChild;
+        document.querySelector('#visual-editor').focus();
+        getSelection().collapse(last, /^, /.test(last.data) || last.data === ' ok' ? 1 : last.length);
+      });
+      await page.keyboard.type(key);
+      const shown = await seen();
+      same(await read(), expected, 'With ' + key + ' typed after it, ' + markdown);
+      await mode('visual');
+      same(await seen(), shown, 'Read again, it shows as it was typed');
+    }
+  });
+
   // Work 89: Ctrl+B and Ctrl+I both on while typing. Chrome writes one of the
   // two as a style there, which the page does not let it use. Each letter is
   // read by the weight and the slant the pane shows it in, and is stored so.
