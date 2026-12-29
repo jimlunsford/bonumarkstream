@@ -61,8 +61,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $expiresDate = trim((string)($_POST['expires_date'] ?? ''));
             if ($expiresDate !== '') {
                 $date = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $expiresDate . ' 23:59:59');
-                if (!$date) {
+                if (!$date || $date->format('Y-m-d') !== $expiresDate) {
                     throw new RuntimeException('Enter the expiration date in YYYY-MM-DD format or leave it blank.');
+                }
+                if ($date->getTimestamp() < time()) {
+                    throw new RuntimeException('That expiration date has passed, so the token would never work. Choose today or a later date, or leave it blank. No token was created.');
                 }
                 $expiresAt = $date->format('Y-m-d H:i:s');
             }
@@ -180,7 +183,7 @@ bms_admin_header('Remote Posting', [
 <section class="panel settings-section-panel">
   <div class="settings-section-header"><div><h2>Create a scoped API token</h2><p class="meta">Name the client, grant only the scopes it needs, and set an expiration when practical.</p></div></div>
   <form method="post"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="action" value="create_token">
-    <div class="settings-field-grid"><div class="settings-field-card"><label for="token_name">Token name</label><input type="text" id="token_name" name="token_name" maxlength="120" placeholder="Example: ChatGPT Action" required></div><div class="settings-field-card"><label for="expires_date">Expiration date, optional</label><input type="date" id="expires_date" name="expires_date"><p class="field-help">The token expires at the end of this date.</p></div><div class="settings-field-card"><label for="token_current_password">Your current password</label><input type="password" id="token_current_password" name="current_password" autocomplete="current-password" required><p class="field-help">Needed to create a token.</p></div></div>
+    <div class="settings-field-grid"><div class="settings-field-card"><label for="token_name">Token name</label><input type="text" id="token_name" name="token_name" maxlength="120" placeholder="Example: ChatGPT Action" required></div><div class="settings-field-card"><label for="expires_date">Expiration date, optional</label><input type="date" id="expires_date" name="expires_date" min="<?= htmlspecialchars(date('Y-m-d'), ENT_QUOTES, 'UTF-8') ?>"><p class="field-help">The token expires at the end of this date.</p></div><div class="settings-field-card"><label for="token_current_password">Your current password</label><input type="password" id="token_current_password" name="current_password" autocomplete="current-password" required><p class="field-help">Needed to create a token.</p></div></div>
     <p class="field-label"><strong>Scopes</strong></p><div class="settings-scope-grid"><?php foreach ($scopeDefinitions as $scope => $definition): ?><?php $available = !empty($definition['available']); ?><label class="settings-scope-card <?= $available ? '' : 'is-reserved' ?>"><input type="checkbox" name="scopes[]" value="<?= htmlspecialchars($scope, ENT_QUOTES, 'UTF-8') ?>" <?= $scope === 'status:read' ? 'checked' : '' ?> <?= $available ? '' : 'disabled' ?>><span><strong><?= htmlspecialchars((string)($definition['label'] ?? $scope), ENT_QUOTES, 'UTF-8') ?></strong><small><?= htmlspecialchars((string)($definition['description'] ?? ''), ENT_QUOTES, 'UTF-8') ?></small></span></label><?php endforeach; ?></div>
     <div class="settings-form-actions"><button type="submit">Create API token</button></div>
   </form>

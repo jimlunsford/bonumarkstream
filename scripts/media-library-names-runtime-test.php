@@ -17,6 +17,10 @@
  * - A Commenter's profile: its About text finds a file only by the name the
  *   library keeps it under or by its /media/ address, never by the name it
  *   was uploaded with. The owner's profile keeps the upload name.
+ * - The names in one text are looked up together: a post of the owner's or
+ *   of the Remote API's with hundreds of pictures the library does not have
+ *   asks the database a few times, and so does the API's check of one. The
+ *   pictures it does have show, wherever they stand (Work 90A).
  * - The Remote API refuses, with HTTP 422 and saving nothing, content whose
  *   image names a library file by the name it was uploaded with, as a draft
  *   and as a published post. Content that names files by their stored names
@@ -213,6 +217,138 @@ bts_section('A Profile with many pictures', static function () use ($site, $prof
     // Before and after the fiftieth name.
     $shown = $sources($profile('commenter', $picture($stored) . "\n" . $names(1, 60) . "\n" . $picture($stored) . "\n" . $picture(basename($paths['notes'])) . "\n" . $picture('/' . $paths['cliff']))['body']);
     bts_check_same(array_slice($shown, -3), ['/' . $paths['holiday'], basename($paths['notes']), '/' . $paths['cliff']], 'After 60 other names, one looked up before, one not looked up, and a /media/ address: what the last three show');
+});
+
+bts_section('A post with many pictures', static function () use ($site, $paths, $sources): void {
+    // The names of a text are looked up together, whatever it holds: the
+    // questions to the database that showing it, and checking it for the
+    // Remote API, take.
+    $names = implode('', array_map(static fn(int $n): string => '![](none-' . $n . '.png)', range(1, 240)));
+    $stored = basename($paths['holiday']);
+    $spelled = implode('', array_map(static fn(int $n): string => '![](' . strrev(sprintf('%08b', $n)) . '-none.png)![](FIELD-' . ($n % 2 ? 'notes' : 'Notes') . '.png)', range(1, 40)));
+    $run = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $count = static fn(): int => (int)bms_db()->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+        $asked = static function (callable $work) use ($count): array {
+            $before = $count();
+            $result = $work();
+            return [$count() - $before, $result];
+        };
+        // What every request asks once.
+        bms_markdown_to_html('![](warm-up.png)');
+        $check = static function (string $body): string {
+            try {
+                bms_api_check_media_names($body);
+                return 'taken';
+            } catch (BMS_Api_Exception $e) {
+                return $e->apiCode;
+            }
+        };
+        $out = [];
+        foreach ($arguments['texts'] as $label => $text) {
+            $out[$label] = [
+                'owner' => $asked(static fn(): string => bms_markdown_to_html($text)),
+                'api' => $asked(static fn(): string => (string)bms_content_with_media_names(['remote_api' => '1'], static fn(): string => bms_markdown_to_html($text))),
+                'check' => $asked(static fn(): string => $check($text)),
+            ];
+        }
+        $first = bms_with_first_image_priority(static fn(): string => bms_markdown_to_html($arguments['texts']['with one stored']));
+        bts_out(['texts' => $out, 'eager' => substr_count($first, 'loading="eager"'), 'eager first' => strpos($first, 'loading="eager"') < strpos($first, 'loading="lazy"')]);
+        PHP, ['texts' => ['none' => $names, 'with one stored' => '![](' . $stored . ')' . $names, 'with upload names' => $names . $spelled]]);
+    $texts = (array)($run['texts'] ?? []);
+    // A name many files were uploaded with, as image.jpg, in a post with 240
+    // others: the newest of those files that exists shows.
+    $shared = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        $insert = $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, created_at, updated_at, api_token_id) VALUES (?, 'Image.JPG', ?, 'image/jpeg', NOW(), NOW(), ?)");
+        $pdo->beginTransaction();
+        for ($n = 1; $n <= 700; $n++) {
+            $name = 'bms-shared-' . $n . '.jpg';
+            // The newest are a token's, which the owner's posts don't find by this name.
+            $insert->execute([$name, 'media/2026/02/' . $name, $n > 690 ? 7 : null]);
+        }
+        $pdo->commit();
+        @mkdir(__DIR__ . '/media/2026/02', 0755, true);
+        foreach ([600, 660, 695] as $n) {
+            copy(__DIR__ . '/' . $arguments['photo'], __DIR__ . '/media/2026/02/bms-shared-' . $n . '.jpg');
+        }
+        bms_markdown_to_html('![](warm-up.png)');
+        $count = static fn(): int => (int)bms_db()->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+        $out = [];
+        foreach (['library', 'stored', 'every'] as $rule) {
+            $before = $count();
+            $html = bms_media_with_name_rule($rule, static fn(): string => bms_markdown_to_html($arguments['text']));
+            $out[$rule] = [$count() - $before, $html];
+        }
+        $before = $count();
+        try {
+            bms_api_check_media_names($arguments['text']);
+            $answer = 'taken';
+        } catch (BMS_Api_Exception $e) {
+            $answer = $e->apiCode;
+        }
+        $out['check'] = [$count() - $before, $answer];
+        $pdo->exec("DELETE FROM `{$prefix}media` WHERE filename LIKE 'bms-shared-%'");
+        bts_out($out);
+        PHP, ['text' => $names . '![](image.jpg)![](https://cdn.example.org/IMAGE.jpg)', 'photo' => $paths['holiday']]);
+    foreach (['library' => '/media/2026/02/bms-shared-660.jpg', 'every' => '/media/2026/02/bms-shared-695.jpg', 'stored' => 'image.jpg'] as $rule => $shows) {
+        [$asked, $html] = $shared[$rule] ?? [0, ''];
+        bts_check($asked <= 12 && ($sources((string)$html)[240] ?? '') === $shows, 'By the rule "' . $rule . '", a name 700 files were uploaded with, after 240 others, shows ' . $shows . ' (' . bts_show($sources((string)$html)[240] ?? null) . '), and the post asks ' . $asked . ' times');
+    }
+    bts_check(($shared['check'][0] ?? 99) <= 16 && ($shared['check'][1] ?? '') === 'media_name_not_allowed', 'The Remote API\'s check of it asks ' . ($shared['check'][0] ?? '') . ' times, and refuses the name (' . ($shared['check'][1] ?? '') . ')');
+    foreach (['none' => [240, 6], 'with one stored' => [241, 12], 'with upload names' => [320, 50]] as $label => [$pictures, $most]) {
+        foreach (['owner' => 'the owner\'s', 'api' => 'the Remote API\'s'] as $whose => $what) {
+            [$asked, $html] = $texts[$label][$whose] ?? [0, ''];
+            bts_check($asked <= $most, 'A post of ' . $what . ' with ' . $pictures . ' pictures by name, ' . $label . ', asks the database ' . $asked . ' times, at most ' . $most);
+            bts_check(count($sources((string)$html)) === $pictures, 'and shows every picture as one (' . count($sources((string)$html)) . ')');
+        }
+        [$asked, $answer] = $texts[$label]['check'] ?? [0, ''];
+        bts_check($asked <= $most, 'The Remote API\'s check of it asks ' . $asked . ' times, at most ' . $most);
+        bts_check_same($answer, $label === 'with upload names' ? 'media_name_not_allowed' : 'taken', 'and its answer');
+    }
+    foreach (['owner', 'api'] as $whose) {
+        bts_check_same($sources((string)($texts['with one stored'][$whose][1] ?? ''))[0] ?? '', '/' . $paths['holiday'], 'The one picture the library has, among 240 it does not, in the post of the ' . $whose);
+    }
+    bts_check_same($sources((string)($texts['with upload names']['owner'][1] ?? ''))[319] ?? '', '/' . $paths['notes'], 'A picture by its upload name, after 319 others, in the owner\'s post');
+    bts_check_same($sources((string)($texts['with upload names']['api'][1] ?? ''))[319] ?? '', 'FIELD-Notes.png', 'and in the Remote API\'s');
+    bts_check(($run['eager'] ?? 0) === 1 && ($run['eager first'] ?? false) === true, 'The first picture, and only it, loads at once with high priority');
+});
+
+bts_section('Names the database counts equal', static function () use ($site): void {
+    // A Mac writes an accent in a file's name as a character of its own. A
+    // name with a wide space at its end counts as the name without it, so the
+    // newest of the two, which is gone from the disk, doesn't hide the other.
+    // Alone and beside other names, each name of a text finds the file that
+    // it finds when it is looked up by itself.
+    $uploads = ["Mo\u{308}we.png", "Cafe\u{301} am See.png", "nin\u{303}o.png", "emoji\u{200d}joined.png", 'Straße.png', 'Übung_1%.png', '100!.png', "か\u{3099}っこう.png"];
+    $written = ['Möwe.png', 'Café am See.png', 'NIÑO.png', 'emojijoined.png', 'strasse.png', 'ubung_1%.png', '100!.png', 'がっこう.png'];
+    $found = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        $insert = $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, created_at, updated_at) VALUES (?, ?, ?, 'image/png', NOW(), NOW())");
+        foreach ($arguments['uploads'] as $n => $name) {
+            $path = 'media/2026/01/bms-equal-' . $n . '.png';
+            @mkdir(__DIR__ . '/media/2026/01', 0755, true);
+            file_put_contents(__DIR__ . '/' . $path, 'data');
+            $insert->execute([basename($path), $name, $path]);
+        }
+        foreach (["Mo\u{308}we.png\u{3000}", "100!.png\u{a0}", "Straße.png\u{3000}"] as $n => $name) {
+            $insert->execute(['bms-equal-wide-' . $n . '.png', $name, 'media/2026/01/bms-equal-wide-' . $n . '.png']);
+        }
+        $written = $arguments['written'];
+        $together = array_map('bms_media_first_path', bms_media_paths_by_name($written, 'library') ?? []);
+        $out = ['together' => array_values($together), 'alone' => [], 'pairs' => []];
+        foreach ($written as $n => $name) {
+            $out['alone'][] = bms_media_look_up_filename($name, 'library');
+            $out['pairs'][] = bms_media_first_path(bms_media_paths_by_name([$name, 'another-' . $n . '.png'], 'library')[0] ?? []);
+        }
+        $pdo->exec("DELETE FROM `{$prefix}media` WHERE filename LIKE 'bms-equal-%'");
+        bts_out($out);
+        PHP, ['uploads' => $uploads, 'written' => $written]);
+    $expected = array_map(static fn(int $n): string => 'media/2026/01/bms-equal-' . $n . '.png', array_keys($uploads));
+    foreach (['alone' => 'each looked up by itself', 'pairs' => 'each beside one other', 'together' => 'all together'] as $how => $label) {
+        bts_check_same($found[$how] ?? null, $expected, 'The files that ' . implode(', ', $written) . ' find, ' . $label . ',');
+    }
 });
 
 bts_section('The Remote API', static function () use ($site, $prefix, $paths, $sources): void {

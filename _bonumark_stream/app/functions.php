@@ -13,7 +13,8 @@
 // else is loaded: this answer needs no other file. The upgrader's marker says
 // so (upgrader.php). Admin → Upgrade never waits here (upgrade-under-way.php),
 // and nothing does for a marker older than ten minutes: a stopped upgrade must
-// not keep a working site shut.
+// not keep a working site shut. A client of the API gets JSON, as docs/API.md
+// says of each of its answers.
 if (PHP_SAPI !== 'cli' && !defined('BMS_UPGRADE_UNDER_WAY_LOADED')
     && is_file(dirname(__DIR__) . '/data/upgrade-recovery.json')
     && abs(time() - (int)@filemtime(dirname(__DIR__) . '/data/upgrade-recovery.json')) < 600
@@ -21,6 +22,12 @@ if (PHP_SAPI !== 'cli' && !defined('BMS_UPGRADE_UNDER_WAY_LOADED')
     http_response_code(503);
     header('Retry-After: 30');
     header('Cache-Control: no-store');
+    if (preg_match('~/api/v1(?:/|$)~i', rawurldecode((string)strtok((string)($_SERVER['REQUEST_URI'] ?? ''), '?'))) === 1
+        || (is_string($_GET['__bonumark_route'] ?? null) && strncmp($_GET['__bonumark_route'], 'api_', 4) === 0)) {
+        header('Content-Type: application/json; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        exit('{"ok":false,"error":{"code":"site_updating","message":"This site is being updated. Nothing was done: send the request again in a moment."}}' . "\n");
+    }
     header('Content-Type: text/html; charset=UTF-8');
     exit('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Back in a moment</title><h1>Back in a moment</h1><p>This site is being updated. Try again in a minute.</p></html>');
 }

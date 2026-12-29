@@ -114,8 +114,45 @@ function bms_current_media_upload_limit_bytes(): int
     return bms_current_media_upload_limit_mb() * 1024 * 1024;
 }
 
-function bms_media_validate_upload(array $file): array
+/** The largest file an upload form can send here, in bytes: the site's own limit, or PHP's for a file or a whole request, whichever is smallest. */
+function bms_media_upload_max_bytes(): int
 {
+    $limits = [bms_current_media_upload_limit_bytes()];
+    foreach (['upload_max_filesize', 'post_max_size'] as $setting) {
+        $bytes = bms_php_ini_bytes((string)ini_get($setting));
+        if ($bytes !== null && $bytes > 0) {
+            $limits[] = $bytes;
+        }
+    }
+    return min($limits);
+}
+
+/** The ending a file named by what is in it gets when that is a JPG, PNG, GIF or WebP image, otherwise ''. */
+function bms_media_image_extension_of_file(string $path): string
+{
+    $info = $path !== '' && is_file($path) ? @getimagesize($path) : false;
+    return match (is_array($info) ? $info[2] : 0) {
+        IMAGETYPE_JPEG => 'jpg',
+        IMAGETYPE_PNG => 'png',
+        IMAGETYPE_GIF => 'gif',
+        IMAGETYPE_WEBP => 'webp',
+        default => '',
+    };
+}
+
+/**
+ * Check a file for the Media Library and return it as the library reads it.
+ * Its type is its name's ending, and what is in it has to match. With
+ * $byContent, for a caller that names the stored file by the extension
+ * returned, an image whose name has another ending, or none, is taken as
+ * what it is: a WebP named photo.jpg, a PNG named IMG_4021. With
+ * $imagesOnly, a file refused for its type is told the image types alone.
+ */
+function bms_media_validate_upload(array $file, bool $byContent = false, bool $imagesOnly = false): array
+{
+    if (in_array($file['error'] ?? UPLOAD_ERR_NO_FILE, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+        throw new RuntimeException('Media file is too large. This server takes files of up to ' . bms_format_bytes(bms_media_upload_max_bytes(), 'tenths') . '.');
+    }
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         throw new RuntimeException('Upload failed. Choose a media file and try again.');
     }
@@ -123,8 +160,16 @@ function bms_media_validate_upload(array $file): array
     $originalName = (string)($file['name'] ?? '');
     $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
     $allowed = bms_allowed_media_extensions();
+    if ($byContent) {
+        $image = bms_media_image_extension_of_file((string)($file['tmp_name'] ?? ''));
+        if ($image !== '' && ($allowed[$extension] ?? '') !== $allowed[$image]) {
+            $extension = $image;
+        }
+    }
     if (!isset($allowed[$extension])) {
-        throw new RuntimeException('Unsupported media type. Allowed formats: ' . bms_allowed_media_extensions_label() . '.');
+        throw new RuntimeException($imagesOnly
+            ? 'Unsupported image type. Allowed formats: JPG, PNG, GIF, and WebP.'
+            : 'Unsupported media type. Allowed formats: ' . bms_allowed_media_extensions_label() . '.');
     }
 
     $size = (int)($file['size'] ?? 0);
@@ -551,13 +596,19 @@ function bms_media_file_label(array $media): string
 }
 
 
+/**
+ * The Markdown that shows a library item: an image, or a link to a sound, a
+ * video or a document, which the page makes a player of or leaves a link. A
+ * code mark in the words is written as an apostrophe: a pair of them would be
+ * read as code, and the image would not show.
+ */
 function bms_media_markdown(array $media): string
 {
     $label = trim((string)($media['alt_text'] ?? ''));
     if ($label === '') {
         $label = bms_media_file_label($media);
     }
-    $label = str_replace(["\n", "\r", '[', ']'], [' ', ' ', '', ''], $label);
+    $label = str_replace(["\n", "\r", '[', ']', '`'], [' ', ' ', '', '', "'"], $label);
     $url = bms_media_public_url_for_item($media);
 
     $mime = bms_media_mime_type($media);

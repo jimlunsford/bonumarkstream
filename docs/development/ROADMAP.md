@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-28.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-29.
 
 ## How To Use This File
 
@@ -22,20 +22,20 @@ Other records:
 
 ## Current State
 
-As of 2026-12-28:
+As of 2026-12-29:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.11 (`7e065e4`), a development build, delivered 2026-12-20. Not a public release. It packages Works 71 to 75.
 - **`main`:** `VERSION` reads 0.8.11.
 - **Next build number:** 0.8.12.
-- **Active Work:** none open. Works 88A (ActivityPub, upgrades and Admin) and 88B (the editor and imports) took the small things the second wave's last check brought, and Work 89 what those two left. Nine areas are done: Accounts and Sessions; Public Pages, Feeds and Search; with Works 85A, 85B and 85C, the four of the first wave: Comments, Likes and Profiles; Editor and Markdown; Media and Outbound Requests; and Posts and Publishing; and, with Works 86A to 86F and 87, the three of the second: Install and Upgrade; ActivityPub; and Import and Export. The third wave's three areas are left. When to build 0.8.12, and a public release, are the owner's call.
+- **Active Work:** the third wave's fixes, in Works 90A (the Remote API), 90B (Recovery and title repairs) and 90C (Appearance, the account page, theme stylesheets and the editor), side by side. Before them, Works 88A (ActivityPub, upgrades and Admin) and 88B (the editor and imports) took the small things the second wave's last check brought, and Work 89 what those two left. Nine areas are done: Accounts and Sessions; Public Pages, Feeds and Search; with Works 85A, 85B and 85C, the four of the first wave: Comments, Likes and Profiles; Editor and Markdown; Media and Outbound Requests; and Posts and Publishing; and, with Works 86A to 86F and 87, the three of the second: Install and Upgrade; ActivityPub; and Import and Export. The third wave's three areas are reviewed: Themes and Appearance; Content Repairs; and the Remote API. When to build 0.8.12, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
 **Version:** 0.8.12, not built yet. When to build it is the owner's call. v0.8.11 was delivered as a development build on 2026-12-20 (see [`BUILDS.json`](../../BUILDS.json)); whether a build becomes a public release is the owner's decision.
 
-**Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80, 81A, 81B, 82, 83, 84A and 84B, merged since v0.8.11 (see Done Since v0.8.11), Works 85A, 85B and 85C, Works 86A to 86F, Work 87, Works 88A and 88B, Work 89, and the Works that follow them.
+**Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80, 81A, 81B, 82, 83, 84A and 84B, merged since v0.8.11 (see Done Since v0.8.11), Works 85A, 85B and 85C, Works 86A to 86F, Work 87, Works 88A and 88B, Work 89, Works 90A, 90B and 90C, and the Works that follow them.
 
 ### Done Since v0.8.11
 
@@ -69,6 +69,9 @@ These ship in v0.8.12.
 | 88A | [#155](https://github.com/jimlunsford/bonumarkstream/pull/155) | ActivityPub, upgrades and Admin, the small things the second wave's last check brought: an import that isn't to be sent stays unsent after a pause; a change of the Profile that waits ends once the Profile is private; a private reply its author sends to everyone waits for approval again; "too many requests" no longer uses up the tries; an upgrade's backup leaves out what a link to a file leads to; the deployment check names a folder it can't read; Edit Media fits every width |
 | 88B | [#156](https://github.com/jimlunsford/bonumarkstream/pull/156) | The editor and imports, from the same check: bold text with a part of it in italics shows both; brackets around a link, and a web address right after a letter of any other script than A to Z, show on the page as in the editor; imports keep brackets around links, bold and italics side by side, and whole addresses; a photo that can't be restored is left out; a finished import keeps no archive; Markdown Folders says how many posts it queued for followers |
 | 89 | [#157](https://github.com/jimlunsford/bonumarkstream/pull/157) | What Works 88A and 88B left: a web address ends where the bold or italics around it do; typing with bold and italics both on keeps both; imports keep a link after a "!", side-by-side marks of a WordPress post, and hard spaces at the ends of bold and italics; Import says how many posts it queued for followers; ActivityPub can be resumed while the Profile is private |
+| 90A | [#159](https://github.com/jimlunsford/bonumarkstream/pull/159) | The Remote API: a field of the wrong kind, or a value the site can't store, is refused with its name before anything is stored; one token's requests have a limit on the images they store in a day and on the imports that run at once; the pictures a post names are looked up together, for every post, and the address after thousands like it is found at once; an image is taken as what is in it, in Media, the composer and imports too; the read API gives a post's public title and its text as sent; a video named by its id plays; while an upgrade puts its files in place, the API answers in JSON; the docs' PowerShell examples send UTF-8 |
+| 90B | [#160](https://github.com/jimlunsford/bonumarkstream/pull/160) | Recovery and title repairs: Links tells links that share a text apart, finds the address of a link inside square brackets, and shows the sentence each link stands in; nested lists come back nested; a block the owner also edited is listed as unsure, the original offered is the real one, and a restored post leaves the list; a title or description saved while the upgrade runs is kept; titles with quotation marks from v0.8.5 and earlier, and the titles of evening posts that begin with a tag, are made right by a migration |
+| 90C | [#158](https://github.com/jimlunsford/bonumarkstream/pull/158) | Appearance, the account page, theme stylesheets and the editor: the account page loads images only from this site, and a theme's stylesheets load nothing from another server; a full menu says that it is full; cards side by side line up in Admin; the site adds no Profile link to a Static Site Export's menu; an address made bold in the Visual editor is stored as the page reads it, and one at the end of bold text gets its link card; bold with nothing in it stores no asterisks; a long text of many addresses is read in time that grows with its length |
 
 ### Done Since v0.8.10
 
@@ -167,7 +170,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 6. **The build, 0.8.9.** Done: delivered on 2026-12-17 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 7. **The backlog decided for 0.8.10.** Done, in Works 69 and 70.
 8. **The build, 0.8.10.** Done: delivered on 2026-12-18 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
-9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time is reviewed, the owner chooses what's fixed, and a check confirms the fixes. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, and done. Public Pages, Feeds and Search second: reviewed, fixed in Works 76, 77A, 77B, 77C and 78 (with Work 79 taking out the labels above headings, and Work 80 the sitemap's styled page), checked again with Works 81A, 81B, 82, 83, 84A and 84B for what that asked, and done. The ten left are reviewed in three waves, side by side. The first wave's fixes are Works 85A, 85B and 85C, and it is done. The second wave's are Works 86A to 86F, in two rounds, and Work 87 for what they left; it is done, and Works 88A and 88B took the small things its last check brought, with Work 89 for what those two left.
+9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time is reviewed, the owner chooses what's fixed, and a check confirms the fixes. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, and done. Public Pages, Feeds and Search second: reviewed, fixed in Works 76, 77A, 77B, 77C and 78 (with Work 79 taking out the labels above headings, and Work 80 the sitemap's styled page), checked again with Works 81A, 81B, 82, 83, 84A and 84B for what that asked, and done. The ten left are reviewed in three waves, side by side. The first wave's fixes are Works 85A, 85B and 85C, and it is done. The second wave's are Works 86A to 86F, in two rounds, and Work 87 for what they left; it is done, and Works 88A and 88B took the small things its last check brought, with Work 89 for what those two left. The third wave's are Works 90A, 90B and 90C.
 10. **The build, 0.8.11.** Done: delivered on 2026-12-20 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
