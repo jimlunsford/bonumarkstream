@@ -690,14 +690,24 @@ function bms_api_normalize_for_hash(mixed $value): mixed
     return $value;
 }
 
-function bms_api_request_hash(array $payload, string $method = '', string $route = ''): string
+/**
+ * What tells one request's content from another's under the same idempotency
+ * key: a hash of its method, its address and its fields, whatever their
+ * order. A request that can't be written back as JSON, such as one with a
+ * number too large for PHP, is told by its own bytes, $sent.
+ */
+function bms_api_request_hash(array $payload, string $method = '', string $route = '', ?string $sent = null): string
 {
     $hashPayload = [
         'method' => $method !== '' ? strtoupper($method) : bms_api_request_method(),
         'route' => $route !== '' ? $route : bms_api_request_route(),
         'payload' => bms_api_normalize_for_hash($payload),
     ];
-    return hash('sha256', json_encode($hashPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    $json = json_encode($hashPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if ($json === false) {
+        $json = $hashPayload['method'] . "\0" . $hashPayload['route'] . "\0" . ($sent ?? (string)file_get_contents('php://input'));
+    }
+    return hash('sha256', $json);
 }
 
 /**

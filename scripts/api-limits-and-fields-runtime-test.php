@@ -38,6 +38,8 @@
  *   answer gives those. An image the request brings keeps its own.
  * - The read API takes modified_after as it writes a time, gives a post's
  *   public title and not its Internal title, and gives the text as sent.
+ * - Two requests with one key and different contents, each with a number too
+ *   large for PHP, are told apart.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -538,6 +540,15 @@ bts_section('What the read API gives', static function () use ($site, $prefix, $
     }
     $refused('modified_after with a word', $get(ALF_POSTS . '?modified_after=later'), 422, 'invalid_modified_after');
     $refused('modified_after as a list', $get(ALF_POSTS . '?modified_after[]=2026-12-29'), 422, 'invalid_modified_after');
+});
+
+bts_section('One key and two contents JSON can\'t write back', static function () use ($send, $refused, $answer, $count): void {
+    $body = static fn(string $text): string => '{"content":"' . $text . '","status":"draft","lat":1e999}';
+    $before = $count('posts');
+    $first = $send(ALF_POSTS, $body('The first text'), '', ['Idempotency-Key: large']);
+    $refused('Another text under the key of the first', $send(ALF_POSTS, $body('Quite another'), '', ['Idempotency-Key: large']), 409, 'idempotency_key_conflict');
+    $again = $send(ALF_POSTS, $body('The first text'), '', ['Idempotency-Key: large']);
+    bts_check($first['status'] === 201 && $again['status'] === 201 && $again['body'] === $first['body'] && $count('posts') === $before + 1, 'The first text again gets its answer again, and there is one post (' . $answer($again) . ')');
 });
 
 bts_finish('API limits and fields test');
