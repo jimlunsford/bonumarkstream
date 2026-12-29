@@ -1748,7 +1748,7 @@
     const href = mdCleanUrl(target);
     visual.querySelectorAll('a[href="' + marker + '"]').forEach(function (link) {
       link.setAttribute('href', href);
-      link.setAttribute('data-md', '[' + mdTrim(mdInlineText(Array.from(link.childNodes), true)) + '](' + target + ')');
+      link.setAttribute('data-md', '[' + mdTrim(mdMarkedText(Array.from(link.childNodes), true)) + '](' + target + ')');
     });
   }
 
@@ -1800,20 +1800,20 @@
   // The Markdown of nodes read in a row, with a space between the text of
   // an element of MD_SPACED_TAGS and the text beside it where nothing else
   // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text". A blank
-  // line right before or after bold text stays, by the mark that stands on it:
-  // where two line breaks meet there, one of them is in the bold text.
+  // line right before or after bold or italic text stays, by the marks that
+  // stand on it: where two line breaks meet there, one of them is in the text.
   function mdInlineNodes(nodes, singleLine) {
     let markdown = '';
     let apart = false;
-    let bold = false;
+    let marked = false;
     nodes.forEach(function (node) {
       let value = mdInline(node, singleLine);
       if (value === '') { return; }
       const spaced = node.nodeType === Node.ELEMENT_NODE && MD_SPACED_TAGS.indexOf(node.tagName.toLowerCase()) !== -1;
       if ((apart || spaced) && /[^\s\u0000]$/.test(markdown) && /^[^\s\u0000]/.test(value)) { markdown += ' '; }
-      if (bold && /^\u0000\n/.test(value)) { markdown = markdown.replace(/([^\s\u0000])(\*\*|\uFDD3)\u0000\n$/, '$1\u0000\n$2'); }
-      bold = /^(STRONG|B)$/.test(node.nodeName);
-      if (bold && /\u0000\n$/.test(markdown)) { value = value.replace(/^\u0000\n(\*\*|\uFDD2)(?=[^\s\u0000*])/, '$1\u0000\n'); }
+      if (marked && /^\u0000\n/.test(value)) { markdown = markdown.replace(/([^\s\u0000*])(\*{1,3}|[\uFDD1\uFDD3]{1,2})\u0000\n$/, '$1\u0000\n$2'); }
+      marked = /^(STRONG|B|EM|I)$/.test(node.nodeName);
+      if (marked && /\u0000\n$/.test(markdown)) { value = value.replace(/^\u0000\n(\*{1,3}|[\uFDD0\uFDD2]{1,2})(?=[^\s\u0000*])/, '$1\u0000\n'); }
       markdown += value;
       apart = spaced;
     });
@@ -1943,11 +1943,11 @@
       && (around.textContent || '').trim() !== (node.textContent || '').trim();
   }
 
-  // The Markdown of the nodes of one line, paragraph, or label. An address
-  // that is bold or italic as a whole is written in its marks, where that
-  // reads as it shows (mdMarkedAddress()). Where a bare address would take in
-  // the marks around it, as when something is typed right after them, so that
-  // they would show, it is written as a link (mdLabelledAddresses()).
+  // The Markdown of the nodes of one line or paragraph. An address that is
+  // bold or italic as a whole is written in its marks, where that reads as it
+  // shows (mdMarkedAddress()). Where a bare address would take in the marks
+  // around it, as when something is typed right after them, so that they would
+  // show, it is written as a link (mdLabelledAddresses()).
   function mdInlineText(nodes, singleLine) {
     const marked = mdRewrittenLinks(nodes, mdMarkedAddress);
     if (marked !== nodes) {
@@ -2177,7 +2177,8 @@
       return code === '' ? '' : '`' + code + '`';
     }
     if (tag === 'a') {
-      const label = mdTrim(mdInlineText(Array.from(node.childNodes), true));
+      // An address in a link's text is no link of its own.
+      const label = mdTrim(mdMarkedText(Array.from(node.childNodes), true));
       const target = mdTarget(node, 'href', written);
       if (label === '') { return ''; }
       if (written !== '' && written.charAt(0) !== '[' && label === written) { return label; }

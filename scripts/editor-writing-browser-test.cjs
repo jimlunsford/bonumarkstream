@@ -252,6 +252,14 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       await mode('visual');
       same(await seen(), shown, 'Read again, it shows as it was typed');
     }
+    // A part of a link's text made italic stays a part of that link.
+    for (const [markdown, end, expected] of [
+      ['See https://example.com/a now', 20, 'See [*https://example.com/*a](https://example.com/a) now'],
+      ['See [read https://example.com/a,here](https://example.com/z) now', 26, 'See [*read https://example.com/a*,here](https://example.com/z) now'],
+    ]) {
+      await fill(markdown); await select('a', 0, 'a', end); await key('Control+i');
+      same(await read(), expected, 'The first ' + end + ' letters of the link in ' + markdown + ' made italic');
+    }
     // So is an address typed just now, which the pane shows as text.
     await fill(''); await page.click('#visual-editor');
     await page.keyboard.type('Hi '); await key('Control+i'); await page.keyboard.type('see https://example.com/a?b=1&c=2'); await key('Control+i'); await page.keyboard.type(',then');
@@ -282,9 +290,9 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       same(await read(), expected, keys.join(' ') + ' after ' + start);
     }
     // A blank line before or after bold text stays.
-    for (const [selector, at, expected] of [['strong', 0, 'One  \n**  \ntwo** three'], ['strong', -1, 'One **two  \n**  \nthree']]) {
-      await fill('One **two** three'); await select(selector, at); await key('Shift+Enter', 2);
-      same((await read()).replace(/\n +/g, '\n'), expected, 'Two line breaks ' + (at ? 'after' : 'before') + ' a word in bold');
+    for (const [selector, at, expected] of [['strong', 0, 'One  \n**  \ntwo** three'], ['strong', -1, 'One **two  \n**  \nthree'], ['em', 0, 'One  \n*  \ntwo* three']]) {
+      await fill(selector === 'em' ? 'One *two* three' : 'One **two** three'); await select(selector, at); await key('Shift+Enter', 2);
+      same((await read()).replace(/\n +/g, '\n'), expected, 'Two line breaks ' + (at ? 'after' : 'before') + ' a word in ' + selector);
       await mode('visual');
       same(await page.evaluate(() => [document.querySelectorAll('#visual-editor br').length, document.querySelector('#visual-editor').textContent.includes('*')]), [2, false], 'Read again, both are there, and no mark shows');
     }
