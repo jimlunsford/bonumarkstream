@@ -409,19 +409,30 @@ function bms_api_record_audit(?int $tokenId, string $event, bool $success, int $
             'token_id' => $tokenId,
             'event' => substr($event, 0, 80),
             'method' => substr(bms_api_request_method(), 0, 12),
-            'route' => substr(bms_api_request_route(), 0, 255),
+            'route' => bms_api_audit_text(bms_api_request_route(), 255),
             'ip_hash' => bms_api_hash_ip(),
             'user_agent_hash' => bms_api_hash_user_agent(),
             'status_code' => max(0, min(599, $statusCode)),
             'success' => $success ? 1 : 0,
-            'message' => substr($message, 0, 255),
+            'message' => bms_api_audit_text($message, 255),
             'request_id' => substr($requestId, 0, 80),
         ]);
     } catch (Throwable $e) {
-        // API audit failure should not leak details to clients.
+        bms_log_lookup_failure('bms_api_record_audit', $e);
+        // The request goes on, and its client is not told.
         return;
     }
     bms_api_prune_audit_log();
+}
+
+/**
+ * $text as the audit log can keep it, at most $limit characters: an address
+ * arrives as it was sent, and bytes in it that are no text, which the
+ * database would refuse the whole line for, are written as "?".
+ */
+function bms_api_audit_text(string $text, int $limit): string
+{
+    return bms_text_substr(mb_scrub($text, 'UTF-8'), 0, $limit);
 }
 
 /**

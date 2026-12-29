@@ -12,6 +12,8 @@
  * - A token stores at most 1 GB of media in 24 hours, smaller sizes counted.
  *   Past it an upload, an import and a post that brings an image get 429
  *   media_daily_limit with Retry-After, and nothing is stored.
+ * - A request whose address holds bytes that are no text, or is very long, is
+ *   in the audit log as any other is.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -201,6 +203,29 @@ bts_section('What one token stores in a day', static function () use ($pdo, $pre
     $refused('A post whose second image would go past it is refused whole', $two, 429, 'media_daily_limit');
     bts_check($count('media') === $before[0] + 1, 'and stores neither');
     $pdo->exec("DELETE FROM `{$prefix}media` WHERE public_path LIKE 'media/2026/01/day-%'");
+});
+
+bts_section('Every request with a token is in the audit log', static function () use ($site, $ownerId): void {
+    // Web servers hand on the bytes of an address as they came; the
+    // disposable site's own server takes no such address, so the line is
+    // written as the endpoint writes it.
+    foreach ([
+        'an ordinary address' => ['/api/v1/stream/posts', '/api/v1/stream/posts'],
+        'an address with bytes that are no text' => ['%FF%FE/../api/v1/stream/posts', '/??/../api/v1/stream/posts'],
+        'an address of 300 letters with accents' => ['blog/' . rawurlencode(str_repeat('é', 300)) . '/api', '/blog/' . str_repeat('é', 249)],
+    ] as $what => [$address, $route]) {
+        $line = bts_run($site, <<<'PHP'
+            require_once __DIR__ . '/_bonumark_stream/app/api.php';
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_SERVER['REQUEST_URI'] = '/' . ltrim(rawurldecode($arguments['address']), '/') . '?a=1';
+            $id = (int)$pdo->query("SELECT MAX(id) FROM `{$prefix}api_tokens`")->fetchColumn();
+            $before = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_audit_log`")->fetchColumn();
+            bms_api_record_audit($id, 'remote_draft_created', true, 201, 'Remote draft created: logged');
+            $row = $pdo->query("SELECT route FROM `{$prefix}api_audit_log` ORDER BY id DESC LIMIT 1")->fetchColumn();
+            bts_out([(int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_audit_log`")->fetchColumn() - $before, (string)$row]);
+            PHP, ['address' => $address]);
+        bts_check_same($line, [1, $route], 'A request sent to ' . $what . ': its lines in the log, and their route,');
+    }
 });
 
 bts_finish('API limits and fields test');
