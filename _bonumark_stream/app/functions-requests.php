@@ -952,7 +952,7 @@ function bms_take_back_session_cache_headers(string $limiter): void
 /**
  * Have the page being made load images from this site alone, whatever else
  * sends its headers (bms_send_security_headers()). For the account page,
- * which shows no image of another site.
+ * whose own images are all the site's.
  */
 function bms_load_images_from_this_site_only(): void
 {
