@@ -60,8 +60,12 @@ function bms_link_recovery_tokens(string $markdown): array
 
     $tokens = [];
     // A link's text never runs across a blank line, which ends a paragraph.
+    // It is read once: it ends at the first "]" or not at all, so where no
+    // address follows, no "[" inside it begins a link either, and the search
+    // goes on from there. A bracket left open in a very long paragraph used
+    // to run PHP's pattern engine out of stack, which read as no links.
     $label = '(?:(?!\n[ \t\r]*\n)[^\]])';
-    if (preg_match_all('/!\[(' . $label . '*)\]\(([^\r\n)]+?)(?:\s+"([^"]*)")?\)/', $masked, $images, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+    if (preg_match_all('/!\[(' . $label . '*+)(*SKIP)\]\(([^\r\n)]+?)(?:\s+"([^"]*)")?\)/', $masked, $images, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
         foreach ($images as $match) {
             [$whole, $start] = $match[0];
             if (str_contains($whole, "\x01")) {
@@ -75,7 +79,7 @@ function bms_link_recovery_tokens(string $markdown): array
             $masked = substr_replace($masked, str_repeat("\x01", strlen($whole)), $start, strlen($whole));
         }
     }
-    if (preg_match_all('/\[(' . $label . '+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/', $masked, $links, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+    if (preg_match_all('/\[(' . $label . '++)(*SKIP)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/', $masked, $links, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
         foreach ($links as $match) {
             // A link's text may hold a placeholder, its address and title never.
             if (str_contains($match[2][0], "\x01") || (isset($match[3]) && $match[3][1] >= 0 && str_contains($match[3][0], "\x01"))) {

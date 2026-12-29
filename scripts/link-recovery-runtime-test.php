@@ -18,7 +18,8 @@
  *   post's revision recorded without a post id, a revision kept as a file,
  *   and a Page; it lists a link no revision explains as Original unknown,
  *   and a link that could be either of two earlier links as unsure, without
- *   Restore; # inside code, and Trash, are not listed;
+ *   Restore; a link after a bracket left open in a very long paragraph is
+ *   listed too; # inside code, and Trash, are not listed;
  * - Restore of one link, and of every link of a post, writes back exactly
  *   those addresses, keeps the version before as a revision, and changes no
  *   other byte of the post or any other field;
@@ -143,6 +144,13 @@ function link_recovery_fixture(): array
             'body' => "\nBack [Home](#).\n",
             'revisions' => [],
             'expect' => [['Home', 'unknown', '']],
+        ],
+        'open-bracket' => [
+            'title' => 'Open bracket', 'status' => 'published', 'type' => 'stream',
+            // A "[" that is never closed, in a paragraph of about 30 KB.
+            'body' => "\nThings to do [never closed " . str_repeat("and some more words in one long line\n", 850) . "\nAsk [Anna](#).\n",
+            'revisions' => [['body' => "\nThings to do [never closed " . str_repeat("and some more words in one long line\n", 850) . "\nAsk [Anna](mailto:anna@example.test).\n", 'status' => 'published']],
+            'expect' => [['Anna', 'found', 'mailto:anna@example.test']],
         ],
         'code-only' => [
             'title' => 'Code only', 'status' => 'published', 'type' => 'stream',
@@ -319,7 +327,10 @@ bts_section('Link recovery screen', static function () use ($source): void {
     bts_check(!str_contains($response['body'], 'Code only') && !str_contains($response['body'], 'In Trash'), '# inside code, and a post in Trash, are not listed');
     preg_match('/Posts and Pages with # links<\/dt><dd>(\d+)<\/dd>/', $response['body'], $itemTotal);
     preg_match('/Links pointing at #<\/dt><dd>(\d+)<\/dd>/', $response['body'], $linkTotal);
-    bts_check((int)($itemTotal[1] ?? 0) === 11 && (int)($linkTotal[1] ?? 0) === 16, 'The summary counts 11 posts and Pages and the 16 links in them that point at # (' . ($itemTotal[1] ?? '?') . ', ' . ($linkTotal[1] ?? '?') . ')');
+    $expected = array_column($items, 'expect');
+    $listed = count(array_filter($expected));
+    $links = array_merge(...array_values($expected));
+    bts_check((int)($itemTotal[1] ?? 0) === $listed && (int)($linkTotal[1] ?? 0) === count($links), 'The summary counts ' . $listed . ' posts and Pages and the ' . count($links) . ' links in them that point at # (' . ($itemTotal[1] ?? '?') . ', ' . ($linkTotal[1] ?? '?') . ')');
     $restoreRows = [];
     foreach ($screen['found'] as $title => $rows) {
         foreach ($rows as $row) {
@@ -328,7 +339,7 @@ bts_section('Link recovery screen', static function () use ($source): void {
             }
         }
     }
-    bts_check(count($restoreRows) === 12 && in_array('Contact page: Email', $restoreRows, true) && !array_filter($restoreRows, static fn(string $row): bool => str_starts_with($row, 'Ambiguous')),
+    bts_check(count($restoreRows) === count(array_filter($links, static fn(array $link): bool => $link[1] === 'found')) && in_array('Contact page: Email', $restoreRows, true) && !array_filter($restoreRows, static fn(string $row): bool => str_starts_with($row, 'Ambiguous')),
         'Restore is offered for each found link, the Page\'s too, and not for the unsure link (' . count($restoreRows) . ')');
     bts_check(!str_contains($response['body'], 'Restore is not offered here') && str_contains($response['body'], 'a Page has revisions only of the saves made since Pages began keeping them'),
         'The screen no longer says Pages keep no revisions, and says a Page has revisions only of saves made since');
