@@ -730,7 +730,7 @@ bts_section('What v0.8.7 made of a post that begins with a tag follows its text'
     // makes those stored on the site right; an old export, or a revision,
     // brings one back afterwards. The posts went out on December 5 at 8:30
     // p.m. on the site's clock, which in UTC is the day after.
-    $site = bts_site_start(['source' => $source, 'timezone' => 'America/Indianapolis']);
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/Indiana/Indianapolis']);
     $owner = bts_login($site);
     $posts = '`' . bts_site($site)['prefix'] . 'posts`';
     $dated = static fn(string $day): array => ['title' => 'Media post from ' . date('M j, Y', strtotime($day)), 'seo_title' => 'Media post from ' . date('M j, Y', strtotime($day)), 'description' => 'Short-form stream post from Disposable Test Site on ' . date('F j, Y', strtotime($day)) . '.'];
