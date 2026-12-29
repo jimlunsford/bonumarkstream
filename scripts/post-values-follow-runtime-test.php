@@ -30,6 +30,10 @@
  *   photo that went out on another day than it was saved. Only the exact
  *   value does: one the owner made of it is the owner's. A draft made from a
  *   revision of such a post has them as a save makes them now.
+ * - So do those v0.8.7 and earlier made by the day of a post that begins with
+ *   an HTML tag, where an old export or a revision brings one back: with one
+ *   of the post's own days, or the name the site gave a photo's file. Another
+ *   day, and any other words, are the owner's (Work 91).
  * - They follow the text that Recovery puts back too, and an imported draft
  *   follows as one written here: the number an import gives an address that
  *   is taken is the site's.
@@ -719,6 +723,79 @@ bts_section('An imported draft follows its text and its title too', static funct
         bts_request($site, '/admin/' . $screen . '.php?id=' . $id, $owner, array_merge($form, ['body_markdown' => 'New words for ' . $screen . '.', $field => 'New words for ' . $screen]));
         bts_check_same(pv_post($site, $id)['slug'], 'new-words-for-' . $screen, 'The address of /' . $slug . '/, once its title and text have changed,');
     }
+});
+
+bts_section('What v0.8.7 made of a post that begins with a tag follows its text', static function () use ($source): void {
+    // It found no text there and named the post by its day. Migration 0045
+    // makes those stored on the site right; an old export, or a revision,
+    // brings one back afterwards. The posts went out on December 5 at 8:30
+    // p.m. on the site's clock, which in UTC is the day after.
+    $site = bts_site_start(['source' => $source, 'timezone' => 'America/Indianapolis']);
+    $owner = bts_login($site);
+    $posts = '`' . bts_site($site)['prefix'] . 'posts`';
+    $dated = static fn(string $day): array => ['title' => 'Media post from ' . date('M j, Y', strtotime($day)), 'seo_title' => 'Media post from ' . date('M j, Y', strtotime($day)), 'description' => 'Short-form stream post from Disposable Test Site on ' . date('F j, Y', strtotime($day)) . '.'];
+    $values = static fn(int $id): array => array_values(array_intersect_key(pv_post($site, $id), ['title' => 1, 'seo_title' => 1, 'description' => 1]));
+    // As it is stored: $made over what the save made, $front over its document.
+    $store = static function (int $id, array $made, array $front = []) use ($site, $posts): void {
+        $post = pv_post($site, $id);
+        $front += $made + ['stream_created_at' => '2026-12-06 01:30:00', 'date' => '2026-12-05'] + $post['front'];
+        bts_pdo()->prepare('UPDATE ' . $posts . " SET title = ?, description = ?, date_published = ?, created_at = '2026-12-06 01:30:00', published_at = '2026-12-06 01:30:00', content_front_matter = ? WHERE id = ?")
+            ->execute([$made['title'] ?? $post['title'], $made['description'] ?? $post['description'], $front['date'], json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+    };
+    /** Save the post as it is, and then with another text, in the full editor or the Stream's Quick edit. $follow: which of the three have to follow. */
+    $check = static function (string $what, int $id, array $follow, bool $quick = false) use ($site, &$owner, $values): void {
+        $before = pv_post($site, $id);
+        $stored = $values($id);
+        pv_save($site, $owner, 'edit', $id);
+        bts_check_same([$values($id), pv_post($site, $id)['slug']], [$stored, $before['slug']], $what . ', saved as it is:');
+        if ($quick) {
+            pv_quick($site, $owner, $id, '<p>The ferry is late.</p>');
+        } else {
+            pv_save($site, $owner, 'edit', $id, ['body_markdown' => '<p>The ferry is late.</p>']);
+        }
+        $made = ['The ferry is late', 'The ferry is late', 'The ferry is late.'];
+        bts_check_same($values($id), array_map(static fn(int $field): string => $follow[$field] ? $made[$field] : $stored[$field], [0, 1, 2]), 'With another text, its title, search title and description');
+        if ($before['status'] === 'published') {
+            bts_check_same(pv_post($site, $id)['slug'], $before['slug'], 'Its address');
+        }
+    };
+    $all = [true, true, true];
+    $none = [false, false, false];
+    $tagged = static fn(string $word): string => '<p>The ' . $word . ' moved from the old blog.</p>' . "\n\nMore of it.";
+    $photo = static fn(string $file): array => ['featured_media' => 'media/2026/12/' . $file, 'media_gallery' => ['media/2026/12/' . $file]];
+
+    // What an export of v0.8.7 brings, with the day it went out only in its publication time.
+    $export = static fn(string $slug, array $made): array => [$made + ['slug' => $slug, 'status' => 'published', 'date' => '2026-12-06', 'stream_created_at' => '2026-12-06 01:30:00', 'published_at' => '2026-12-06T01:30:00Z'], $tagged($slug)];
+    $ids = pv_import($site, $owner, 'full-export.zip', pv_export(2, [
+        'posts/published/harbor.md' => $export('harbor', $dated('2026-12-05')),
+        'posts/published/pier.md' => $export('pier', ['title' => 'My own words'] + $dated('2026-12-05')),
+        'posts/published/buoy.md' => $export('buoy', $dated('2026-12-02')),
+    ], '0.8.7'), ['target_status' => 'original']);
+    bts_expect(count($ids) === 3 && $values((int)$ids['harbor']) === array_values($dated('2026-12-05')) && pv_post($site, (int)$ids['harbor'])['status'] === 'published', 'An export of v0.8.7 brings three posts, each value as it is there');
+    $check('One from an export of v0.8.7', (int)$ids['harbor'], $all, true);
+    $check('One with a title of the owner\'s', (int)$ids['pier'], [false, true, true]);
+    $check('One with another day in all three, which are the owner\'s', (int)$ids['buoy'], $none);
+    // Its first revision holds them still.
+    $revision = (int)(bts_row($site, 'revisions', 'post_id = ?', [(int)$ids['harbor']], 'id ASC')['id'] ?? 0);
+    bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => pv_form($site, $owner, 'edit', (int)$ids['harbor'])['csrf_token'], 'revision_id' => (string)$revision, 'restore_mode' => 'draft']);
+    $draft = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+    bts_expect(!in_array($draft, array_map('intval', $ids), true) && str_contains(pv_post($site, $draft)['body'], 'The harbor moved'), 'Restore as Draft makes a draft of its first revision');
+    $check('That draft', $draft, $all);
+
+    foreach ([
+        'One that went out in the evening' => [$tagged('crane'), $dated('2026-12-05'), [], $all],
+        'One with the day it has in UTC' => [$tagged('crane'), $dated('2026-12-06'), [], $all],
+        'One with a photo, named by the file the site made of it' => [$tagged('crane'), ['title' => 'bms 0123456789abcdef01234567', 'seo_title' => 'bms 0123456789abcdef01234567', 'description' => 'Media post from Disposable Test Site on December 5, 2026.'], $photo('bms-0123456789abcdef01234567.png'), $all],
+        'One with a title the photo\'s own name also has' => [$tagged('crane'), ['title' => 'sunset', 'seo_title' => 'sunset', 'description' => 'Media post from Disposable Test Site on December 5, 2026.'], $photo('sunset.png'), [false, false, true]],
+        'One with words of the owner\'s that begin the same' => [$tagged('crane'), ['title' => 'Media post from Dec 5', 'seo_title' => 'Media post from Dec 5, 2026!', 'description' => 'Short-form stream post from here on December 5, 2026.'], [], $none],
+        'One with such a day over plain text, typed by the owner' => ["The crane moved.\n\n<p>More of it.</p>", $dated('2026-12-05'), [], $none],
+        'One whose document holds no date that can be read' => [$tagged('crane'), $dated(date('Y-m-d')), ['stream_created_at' => 'soon', 'date' => '2026-12-05'], $none],
+    ] as $what => [$text, $made, $front, $follow]) {
+        $id = pv_compose($site, $owner, ['stream_body' => $text], 'publish');
+        $store($id, $made, $front);
+        $check($what, $id, $follow);
+    }
+    bts_site_stop($site);
 });
 
 bts_section('Under the Internal title, the help says what a blank Slug does', static function () use ($site, &$owner): void {

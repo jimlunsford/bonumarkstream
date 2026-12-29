@@ -288,11 +288,18 @@ function bms_stream_made_sources(array $page, string $body): array
  * bms_stream_text_is_generated() compares it. Each is given with what it was
  * made from: the text's number in texts, and the date.
  *
- * @return array<string,array{text:int,date:string}>
+ * So is one the helpers of v0.8.7 and earlier made without the text because
+ * they found none where there is some, as in a post that begins with an HTML
+ * tag: "Media post from Dec 5, 2026", with any of the dates the post is known
+ * by (bms_stream_dates_through_v087()). It is marked v087.
+ *
+ * @return array<string,array{text:int,date:string,v087?:true}>
  */
 function bms_stream_values_made(array $page): array
 {
     $sources = bms_stream_made_sources($page, (string)($page['body'] ?? ''));
+    // By the text's number, the dates those helpers can have put in.
+    $dated = array_map(static fn(string $text): array => bms_stream_dates_through_v087($page, $text, $sources), $sources['texts']);
     $made = $earlier = [];
     foreach (['title', 'seo_title', 'description'] as $field) {
         $value = trim((string)($page[$field] ?? ''));
@@ -300,14 +307,23 @@ function bms_stream_values_made(array $page): array
             continue;
         }
         foreach ($sources['texts'] as $number => $text) {
-            // The date is part of the value only when there is no text.
-            foreach (bms_stream_clean_text_for_seo($text) !== '' ? [$sources['dates'][0]] : $sources['dates'] as $date) {
+            // The date is part of the value only when there is no text, or the
+            // helpers of v0.8.7 and earlier found none.
+            foreach ($dated[$number] ?: (bms_stream_clean_text_for_seo($text) !== '' ? [$sources['dates'][0]] : $sources['dates']) as $date) {
                 $make = static fn(): string => bms_stream_made_value($field, $text, $date, $sources['media']);
                 if (bms_stream_text_is_generated($value, $make)) {
                     $made[$field] = ['text' => $number, 'date' => $date];
                     continue 3;
                 }
                 $old = static fn(): array => bms_stream_values_made_through_v087($field, $text, $date, $sources['media']);
+                // With a photo, the title is the name of its file. One the
+                // site gave it is the site's own; any other, the owner can
+                // have typed, as every value that has no date in it.
+                if ($dated[$number] !== [] && in_array($value, $old(), true)
+                    && (preg_match('/^bms-[0-9a-f]{20,}\./', basename($sources['media'])) === 1 || !in_array($value, bms_stream_values_made_through_v087($field, $text, '1970-01-01', $sources['media']), true))) {
+                    $made[$field] = ['text' => $number, 'date' => $date, 'v087' => true];
+                    continue 3;
+                }
                 if (bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], $old)) {
                     $earlier[$field] = ['text' => $number, 'date' => $date];
                     continue 3;
@@ -328,11 +344,33 @@ function bms_stream_values_made(array $page): array
 }
 
 /**
+ * The dates the helpers of v0.8.7 and earlier can have made the Stream Post
+ * $page's values with, where they found no text in $text and today's do; none
+ * where they found some, as they then made them from the text.
+ * $sources is what bms_stream_made_sources() gives. The post's other dates
+ * count too (bms_generated_text_dates()): one that an old export brought can
+ * have the day it went out only in its publication time.
+ *
+ * @return list<string>
+ */
+function bms_stream_dates_through_v087(array $page, string $text, array $sources): array
+{
+    require_once __DIR__ . '/generated-text-migration.php';
+    if (bms_stream_clean_text_for_seo($text) === '' || bms_generated_text_old_clean($text) !== '') {
+        return [];
+    }
+    $dates = array_merge($sources['dates'], bms_generated_text_dates($page, (array)($page['front_matter'] ?? []), $sources['dates'][0]));
+    // Those helpers read what is no date as today.
+    return array_values(array_unique(array_filter($dates, static fn(string $date): bool => strtotime($date) !== false)));
+}
+
+/**
  * The Stream Post document $page with each value the site made
  * (bms_stream_values_made()) that v0.8.5 or earlier spelled otherwise as a
  * save stores it now. $madeAt is when the post it comes from was made, in UTC.
  * Restore as Draft and an import store it so, as they know when that was: the
- * post they write is dated now, and its own document may not say.
+ * post they write is dated now, and its own document may not say. One made
+ * without the text (marked v087) stays until the owner changes the text.
  */
 function bms_stream_page_with_made_values(array $page, string $madeAt): array
 {
@@ -340,7 +378,7 @@ function bms_stream_page_with_made_values(array $page, string $madeAt): array
     $sources = bms_stream_made_sources($dated, (string)($page['body'] ?? ''));
     foreach (bms_stream_values_made($dated) as $field => $from) {
         // A title of versions before v0.5.0 is known by its beginning, in any post.
-        if ($from['text'] < 0) {
+        if ($from['text'] < 0 || isset($from['v087'])) {
             continue;
         }
         $make = static fn(): string => bms_stream_made_value($field, $sources['texts'][$from['text']], $from['date'], $sources['media']);
