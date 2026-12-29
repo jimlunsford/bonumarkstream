@@ -114,8 +114,29 @@ function bms_current_media_upload_limit_bytes(): int
     return bms_current_media_upload_limit_mb() * 1024 * 1024;
 }
 
-function bms_media_validate_upload(array $file): array
+/** The largest file an upload form can send here, in bytes: the site's own limit, or PHP's for a file or a whole request, whichever is smallest. */
+function bms_media_upload_max_bytes(): int
 {
+    $limits = [bms_current_media_upload_limit_bytes()];
+    foreach (['upload_max_filesize', 'post_max_size'] as $setting) {
+        $bytes = bms_php_ini_bytes((string)ini_get($setting));
+        if ($bytes !== null && $bytes > 0) {
+            $limits[] = $bytes;
+        }
+    }
+    return min($limits);
+}
+
+/**
+ * Check a file for the Media Library and return it as the library reads it.
+ * Its type is its name's ending, and what is in it has to match. With
+ * $imagesOnly, a file refused for its type is told the image types alone.
+ */
+function bms_media_validate_upload(array $file, bool $imagesOnly = false): array
+{
+    if (in_array($file['error'] ?? UPLOAD_ERR_NO_FILE, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+        throw new RuntimeException('Media file is too large. This server takes files of up to ' . bms_format_bytes(bms_media_upload_max_bytes(), 'tenths') . '.');
+    }
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         throw new RuntimeException('Upload failed. Choose a media file and try again.');
     }
@@ -124,7 +145,9 @@ function bms_media_validate_upload(array $file): array
     $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
     $allowed = bms_allowed_media_extensions();
     if (!isset($allowed[$extension])) {
-        throw new RuntimeException('Unsupported media type. Allowed formats: ' . bms_allowed_media_extensions_label() . '.');
+        throw new RuntimeException($imagesOnly
+            ? 'Unsupported image type. Allowed formats: JPG, PNG, GIF, and WebP.'
+            : 'Unsupported media type. Allowed formats: ' . bms_allowed_media_extensions_label() . '.');
     }
 
     $size = (int)($file['size'] ?? 0);

@@ -24,6 +24,8 @@
  *   that is not UTF-8, a file name over 255 characters, a scheduled_at for a
  *   post that isn't scheduled. The corrected request can use the same key. A
  *   slug of 190 letters that is taken gets the next free one.
+ * - An image too large for PHP is said to be, with the sizes, and a file
+ *   refused for its type names only the image types.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -376,6 +378,23 @@ bts_section('The schedule at the end of the calendar', static function () use ($
         $refused('A schedule for the last minute of 9999 in New York', $response + ['json' => json_decode($response['body'], true)], 422, 'invalid_scheduled_at', 'year 10000');
     } finally {
         bts_site_stop($west);
+    }
+});
+
+bts_section('An image too large for PHP, and the types the API takes', static function () use ($form, $refused, $png): void {
+    $small = bts_site_start(['config' => ['remote_posting_enabled' => '1', 'remote_media_upload_enabled' => '1'], 'php_ini' => ['upload_max_filesize=1M', 'post_max_size=2M']]);
+    try {
+        $token = (string)bts_run($small, 'require_once __DIR__ . "/_bonumark_stream/app/api.php"; bts_out(bms_api_create_token("Small", ["media:upload"], null, 1)["plain_token"]);');
+        $refused('A file of 1.5 MB where PHP takes 1 MB', $form($small, $token, [], ['media_file' => ['IMG_4021.jpg', $png() . str_repeat('x', 1572864)]]), 422, 'media_upload_invalid', 'too large', '1 MB');
+        $refused('A request of 2.5 MB where PHP takes 2 MB', $form($small, $token, ['alt_text' => 'A photo'], ['media_file' => ['IMG_4022.jpg', $png() . str_repeat('x', 2621440)]]), 413, 'payload_too_large', '2.5 MB', '2 MB');
+        $refused('A form without a file', $form($small, $token, ['alt_text' => 'A photo'], []), 422, 'media_file_required');
+        foreach (['IMG_4023.HEIC' => "\0\0\0\x18ftypheic\0\0\0\0mif1heic", 'notes.pdf' => "%PDF-1.4\n%%EOF"] as $name => $bytes) {
+            $response = $form($small, $token, [], ['media_file' => [$name, $bytes]]);
+            $refused('A file named ' . $name, $response, 422, 'media_upload_invalid');
+            bts_check(!str_contains((string)$response['body'], 'DOCX') && ($name === 'notes.pdf' || str_contains((string)$response['body'], 'JPG, PNG, GIF, and WebP')), 'and is told of no type the API refuses');
+        }
+    } finally {
+        bts_site_stop($small);
     }
 });
 

@@ -259,7 +259,7 @@ function bms_media_upload(array $file, string $altText = '', string $caption = '
     }
 
     $altText = bms_media_validate_alt_text($altText);
-    $valid = bms_media_validate_upload($file);
+    $valid = bms_media_validate_upload($file, !empty($options['image_only']));
     if (!empty($options['image_only']) && !str_starts_with((string)$valid['mime'], 'image/')) {
         throw new RuntimeException('This upload must be an image file.');
     }

@@ -1142,7 +1142,8 @@ function bms_api_uploaded_file_from_json_payload(array $payload): array
  * The file of a media upload: a multipart upload's file, or with $payload,
  * a JSON upload's (bms_api_uploaded_file_from_json_payload()). A request
  * without either, such as a multipart upload with no file or with its file
- * field left empty, is refused with media_file_required.
+ * field left empty, is refused with media_file_required, and one that PHP
+ * dropped whole for its size with payload_too_large.
  */
 function bms_api_uploaded_file_from_request(?array $payload = null): array
 {
@@ -1156,6 +1157,11 @@ function bms_api_uploaded_file_from_request(?array $payload = null): array
     }
     if (is_array($payload)) {
         return bms_api_uploaded_file_from_json_payload($payload);
+    }
+    $limit = (int)bms_php_ini_bytes((string)ini_get('post_max_size'));
+    $length = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+    if ($_POST === [] && $_FILES === [] && $limit > 0 && $length > $limit) {
+        throw new BMS_Api_Exception('The request is too large: it has ' . bms_format_bytes($length, 'tenths') . ' with its image, and this server takes ' . bms_format_bytes($limit, 'tenths') . '.', 413, 'payload_too_large');
     }
     throw new BMS_Api_Exception('Image upload file is required.', 422, 'media_file_required');
 }
@@ -1228,7 +1234,7 @@ function bms_api_check_remote_media(array $payload, array $file): array
     $altText = bms_api_alt_text($payload, ['alt_text', 'alt', 'description']);
     $caption = bms_api_string_field($payload, ['caption'], 500);
     try {
-        $valid = bms_media_validate_upload($file);
+        $valid = bms_media_validate_upload($file, true);
         if (!str_starts_with((string)$valid['mime'], 'image/')) {
             throw new RuntimeException('This upload must be an image file.');
         }
