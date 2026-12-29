@@ -28,8 +28,8 @@
  * there more than once in either version, as "here" often is, and otherwise
  * more than half of them (bms_link_recovery_same_words(),
  * bms_link_recovery_shares_words()). Where several lines have the same words,
- * as under two headings, the words around the lines must fit it best too
- * (bms_link_recovery_nearest()). One that could pair with links of different
+ * as under two headings, the words around the lines must fit it best too, and
+ * it them (bms_link_recovery_fit()). One that could pair with links of different
  * addresses, has no partner in some best alignment, or stands among other
  * words is unsure: it is listed with what the revision had, and
  * it is not restored.
@@ -351,38 +351,70 @@ function bms_link_recovery_words_shared(array $now, array $a, array $then, array
 }
 
 /**
- * Of the links $alike of $then, which all stand among the words that link $i
- * of $now does, those that no other fits better than: the words around the
- * line, such as the heading over it, agree with those around link $i as far
- * back, or as far on, as any other's do. Reaching both texts' first word, or
- * last, counts as one more. $most is how many words are compared each way.
+ * How well the surroundings of link $i of $now and link $j of $then agree:
+ * how many words are the same before them, and how many after them, as far as
+ * the texts go. Reaching both texts' first word, or last, counts as one more.
  *
- * @param list<int> $alike
- * @return list<int>
+ * $runs keeps, by how far apart they stand in the two texts, the stretches of
+ * over 100 words of $now already found to be the same in $then, so that a post
+ * with some hundred links in the same words is compared once along each and
+ * not for each pair.
+ *
+ * @param array<int, list<array{0:int,1:int}>> $runs
+ * @return array{0:int,1:int}
  */
-function bms_link_recovery_nearest(array $now, int $i, array $then, array $alike, int $most): array
+function bms_link_recovery_fit(array $now, int $i, array $then, int $j, array &$runs): array
 {
     $a = $now['places'][$i];
-    $fits = [];
-    foreach ($alike as $j) {
-        $b = $then['places'][$j];
-        [$back, $on] = bms_link_recovery_words_shared($now, $a, $then, $b, $most, $most);
-        $back += $a['at'] === $back && $b['at'] === $back ? 1 : 0;
-        $on += count($now['words']) - $a['to'] === $on && count($then['words']) - $b['to'] === $on ? 1 : 0;
-        $fits[] = [$back, $on, $j];
+    $b = $then['places'][$j];
+    $apart = $a['at'] - $b['at'];
+    $back = null;
+    if ($apart === $a['to'] - $b['to']) {
+        foreach ($runs[$apart] ?? [] as [$from, $until]) {
+            if ($from <= $a['at'] && $a['to'] <= $until) {
+                [$back, $on] = [$a['at'] - $from, $until - $a['to']];
+                break;
+            }
+        }
     }
-    usort($fits, static fn(array $x, array $y): int => [$y[0], $y[1]] <=> [$x[0], $x[1]]);
-    $nearest = [];
+    if ($back === null) {
+        [$back, $on] = bms_link_recovery_words_shared($now, $a, $then, $b, count($now['words']), count($now['words']));
+        if ($back + $on > 100 && $apart === $a['to'] - $b['to'] && array_slice($now['words'], $a['at'], $a['to'] - $a['at']) === array_slice($then['words'], $b['at'], $b['to'] - $b['at'])) {
+            $runs[$apart][] = [$a['at'] - $back, $a['to'] + $on];
+        }
+    }
+    return [
+        $back + ($a['at'] === $back && $b['at'] === $back ? 1 : 0),
+        $on + (count($now['words']) - $a['to'] === $on && count($then['words']) - $b['to'] === $on ? 1 : 0),
+    ];
+}
+
+/**
+ * The keys of $fits (bms_link_recovery_fit()) that no other one beats: none
+ * agrees as far on both sides and further on one.
+ *
+ * @param array<int, array{0:int,1:int}> $fits
+ * @return list<int>
+ */
+function bms_link_recovery_best(array $fits): array
+{
+    $back = max(array_column($fits, 0));
+    $on = max(array_column($fits, 1));
+    $best = array_keys($fits, [$back, $on], true);
+    if ($best !== []) {
+        return $best;
+    }
+    uasort($fits, static fn(array $x, array $y): int => [$y[0], $y[1]] <=> [$x[0], $x[1]]);
     $furthest = -1;
     $last = -1;
-    foreach ($fits as [$back, $on, $j]) {
+    foreach ($fits as $key => [$back, $on]) {
         if ($on > $furthest || ($on === $furthest && $back === $last)) {
-            $nearest[] = $j;
+            $best[] = $key;
             [$furthest, $last] = [$on, $back];
         }
     }
-    sort($nearest);
-    return $nearest;
+    sort($best);
+    return $best;
 }
 
 /**
@@ -760,7 +792,8 @@ function bms_link_recovery_revision_body(int $revisionId): ?string
  * at most BMS_LINK_RECOVERY_MAX_CANDIDATES), more (whether it had more that
  * fit as well), revision and reason
  * ('moved' when it is in another place there, 'ambiguous' when more than
- * one link could be the one, 'words' when it stands among other words), or
+ * one link could be the one, 'uneven' when one fits and the links with its
+ * text don't line up one to one, 'words' when it stands among other words), or
  * 'unknown'. A found or unsure one also has places, by address: the sentence
  * each of those addresses stood in, and the line before it. Revisions are read newest first, one
  * at a time; a link is settled by the newest revision that has a real
@@ -825,6 +858,8 @@ function bms_link_recovery_analyze(array $row): array
         $then = null;
         $unchanged = null;
         $after = [];
+        $others = [];
+        $runs = [];
         $pairs = bms_link_recovery_align($keys, $earlierKeys, array_keys($open));
         foreach ($pairs as $index => $pair) {
             $same = $withKey[$keys[$index]] ?? [];
@@ -837,6 +872,7 @@ function bms_link_recovery_analyze(array $row): array
             // The links with this text that stand among the same words: of
             // those after the same word, or first on their line.
             $alike = [];
+            $taken = false;
             if ($often && (!$pair['moved'] || count($same) <= 500)) {
                 $after[$keys[$index]] ??= bms_link_recovery_by_word_before($then, $same);
                 $at = $now['places'][$index]['at'] ?? 0;
@@ -844,12 +880,31 @@ function bms_link_recovery_analyze(array $row): array
                 $alike = array_values(array_filter($near, static fn(int $j): bool => bms_link_recovery_same_words($now, $index, $then, $j)));
                 sort($alike);
                 $unchanged ??= $now['words'] === $then['words'];
-                if (count($alike) > 1 && !$unchanged && count($real($alike)) > 1) {
-                    // As under two headings: the words around the lines tell.
-                    $alike = bms_link_recovery_nearest($now, $index, $then, $alike, $pair['moved'] ? 40 : count($now['words']));
-                } elseif (count($alike) > 1 && $unchanged && !$pair['moved'] && array_intersect($pair['indexes'], $alike) !== []) {
+                if ($unchanged && !$pair['moved'] && array_intersect($pair['indexes'], $alike) !== []) {
                     // Every word is as it was, so each link is in its place.
                     $alike = array_values(array_intersect($pair['indexes'], $alike));
+                } elseif (count($alike) > 1 && count($real($alike)) > 1) {
+                    // As under two headings: the words around the lines tell.
+                    $fits = [];
+                    foreach ($alike as $j) {
+                        $fits[$j] = bms_link_recovery_fit($now, $index, $then, $j, $runs);
+                    }
+                    $alike = bms_link_recovery_best($fits);
+                }
+                if (!$unchanged && count($alike) === 1 && in_array($alike[0], $pair['indexes'], true)) {
+                    // And the other way round: a new line with the same words
+                    // may stand where another link's line stood.
+                    $j = $alike[0];
+                    $others[$keys[$index]] ??= bms_link_recovery_by_word_before($now, array_keys($keys, $keys[$index], true));
+                    $at = $then['places'][$j]['at'] ?? 0;
+                    $near = array_merge($others[$keys[$index]][''] ?? [], $at > 0 ? $others[$keys[$index]]['w' . $then['words'][$at - 1]] ?? [] : []);
+                    $fits = [];
+                    foreach ($near as $other) {
+                        if ($other === $index || bms_link_recovery_same_words($now, $other, $then, $j)) {
+                            $fits[$other] = bms_link_recovery_fit($now, $other, $then, $j, $runs);
+                        }
+                    }
+                    $taken = count($fits) > 1 && bms_link_recovery_best($fits) !== [$index];
                 }
             }
             $agrees = !$pair['moved'] && ($often ? array_intersect($pair['indexes'], $alike) !== [] : bms_link_recovery_same_words($now, $index, $then, $pair['indexes'][0]) || bms_link_recovery_shares_words($now, $index, $then, $pair['indexes'][0]));
@@ -858,7 +913,7 @@ function bms_link_recovery_analyze(array $row): array
                 continue;
             }
             $targets = static fn(array $indexes): int => count(array_unique(array_map(static fn(int $j): string => $earlier[$j]['target'], $indexes)));
-            $severalFit = $agrees && $targets($pair['indexes']) > 1;
+            $severalFit = $agrees && ($taken || $targets($pair['indexes']) > 1);
             $more = false;
             if ($pair['certain'] && $agrees && !$severalFit && $targets($alike) <= 1) {
                 $from = $pair['indexes'];
@@ -883,7 +938,7 @@ function bms_link_recovery_analyze(array $row): array
                 $links[$index]['state'] = 'unsure';
                 $links[$index]['candidates'] = $candidates;
                 $links[$index]['more'] = $more;
-                $links[$index]['reason'] = count($candidates) > 1 || $severalFit ? 'ambiguous' : ($agrees || $alike !== [] || (!$often && $pair['moved']) ? 'moved' : 'words');
+                $links[$index]['reason'] = count($candidates) > 1 ? 'ambiguous' : ($severalFit ? 'uneven' : ($agrees || $alike !== [] || (!$often && $pair['moved']) ? 'moved' : 'words'));
             }
             if ($often && $links[$index]['after'] === '') {
                 $links[$index]['after'] = bms_link_recovery_line_before($body, $now['places'][$index] ?? null);

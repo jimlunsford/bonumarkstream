@@ -73,6 +73,7 @@ $earlierAddresses = static function (array $link) use ($escape, $standsIn): stri
 $unsureReasons = [
     'moved' => 'This link is in another place in that revision, so it is not restored.',
     'words' => 'Other words are around this link in that revision, so it is not restored.',
+    'uneven' => 'The links with this text do not line up one to one with that revision, so it is not restored.',
     'ambiguous' => 'More than one link with this text could be the one, so it is not restored.',
 ];
 $restoreForm = static function (array $item, array $plan, string $label, string $description, string $class) use ($escape, $screen): string {

@@ -227,6 +227,14 @@ function link_recovery_shared_texts(): array
             'revisions' => [['body' => "\n## Monday\n\nThe slides are [here](mon/).\n\n## Tuesday\n\nThe slides are [here](tue/).\n\nBring a coat.\n", 'status' => 'published']],
             'expect' => [['here', 'unsure', 'tue/'], ['here', 'unsure', 'mon/ tue/']],
         ],
+        // Monday taken out and Wednesday written, its link stored as # too:
+        // Tuesday's address fits Wednesday's line as well, which stands last now.
+        'next-week' => [
+            'title' => 'Next week', 'status' => 'published', 'type' => 'stream',
+            'body' => "\n## Tuesday\n\nThe slides are [here](#).\n\n## Wednesday\n\nThe slides are [here](#).\n",
+            'revisions' => [['body' => "\n## Monday\n\nThe slides are [here](mon/).\n\n## Tuesday\n\nThe slides are [here](tue/).\n", 'status' => 'published']],
+            'expect' => [['here', 'unsure', 'tue/'], ['here', 'unsure', 'tue/']],
+        ],
         // The same lines in the same places, with an edit before and after them.
         'headings-kept' => [
             'title' => 'Headings kept', 'status' => 'published', 'type' => 'stream',
@@ -584,7 +592,7 @@ bts_section('Links that share a text', static function () use ($source): void {
     bts_check(str_contains($headings, 'In “The slides are here.”, after “Tuesday”') && str_contains($headings, 'In “The slides are here.”, after “Monday”'),
         'Where the sentences are the same, the line before each is shown with it');
     $three = explode('<article class="import-preview-item"', substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['one-of-three'] . '"')))[0];
-    bts_check(substr_count($three, 'More than one link with this text could be the one') === 2 && !str_contains($three, 'in another place in that revision'), 'A link that did not move is not said to be in another place');
+    bts_check(substr_count($three, 'The links with this text do not line up one to one with that revision') === 2 && !str_contains($three, 'in another place in that revision'), 'A link that did not move is not said to be in another place');
     $other = explode('<article class="import-preview-item"', substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['another-link'] . '"')))[0];
     bts_check(str_contains($other, 'In “The map is here.”') && str_contains($other, 'In “For tickets, write to us here.”') && str_contains($other, 'Other words are around this link in that revision, so it is not restored.'),
         'A link among other words than the earlier one with its text is shown with both sentences');
