@@ -22,6 +22,11 @@
  * - where a layout file of the active theme is gone when the page is made,
  *   that part of the page is core's own, and the error log says why.
  *
+ * A page looks through the installed themes once, however often it asks for
+ * them, and the request that installs, updates or deletes a theme goes on
+ * with the themes as they are then. The active theme is read from the
+ * settings each time (Work 92).
+ *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
@@ -249,6 +254,56 @@ bts_section('A layout file that is gone when the page is made', static function 
         PHP, ['errors' => $errors]);
     bts_check_same($made, [true, true, 'core\'s own', true], 'The theme\'s own Home before, its Stream Card after, what Home gets then, and whether Home holds the posts');
     bts_check_same(substr_count((string)file_get_contents($errors), 'Active theme is missing declared layout file: layouts/home.json.'), 1, 'Times the error log says why');
+    bts_site_stop($site);
+});
+
+bts_section('A page looks through the installed themes once', static function (): void {
+    $site = bts_site_start();
+    ts_deploy_layout_theme($site);
+    $seen = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        require_once __DIR__ . '/_bonumark_stream/app/theme-installer.php';
+        $slugs = static fn(): string => implode(',', array_keys(bms_public_theme_packages()));
+        $o = ['at first' => $slugs()];
+        // What another request changes meanwhile, this one doesn't look for.
+        rename(bms_themes_path('profile-editorial'), bms_themes_path('moved-away'));
+        $o['kept for the page'] = $slugs();
+        $o['the active theme'] = bms_active_public_theme_slug();
+        bms_set_setting('active_public_theme', 'default');
+        $o['after the setting changed'] = bms_active_public_theme_slug();
+        rename(bms_themes_path('moved-away'), bms_themes_path('profile-editorial'));
+        bms_set_setting('active_public_theme', 'profile-editorial');
+        // What this request changes, it sees.
+        $made = static function (string $slug, string $version, string $css): array {
+            $folder = bms_root_path('tmp/ts-' . bin2hex(random_bytes(4)));
+            mkdir($folder . '/assets/css', 0755, true);
+            file_put_contents($folder . '/theme.json', json_encode(['name' => 'Made', 'slug' => $slug, 'version' => $version, 'author' => 'Someone', 'description' => 'A theme.', 'assets' => ['css' => ['assets/css/theme.css'], 'images' => [], 'fonts' => []]]));
+            file_put_contents($folder . '/assets/css/theme.css', $css);
+            return ['manifest' => $folder . '/theme.json', 'private_root' => $folder, 'public_root' => $folder, 'package_root' => $folder];
+        };
+        $state = static fn(): array => [$slugs(), (string)(bms_public_theme_packages()['made']['version'] ?? ''), bms_active_public_theme_slug(), preg_replace('/^.*[?&]/s', '', bms_public_theme_asset_url('assets/css/theme.css', 'made'))];
+        bms_theme_installer_install_candidate($made('made', '1.0.0', 'body{}'), false, true);
+        $o['installed'] = $state();
+        bms_theme_installer_install_candidate($made('made', '2.0.0', 'main{}'), true, true);
+        $o['updated'] = $state();
+        try {
+            bms_theme_installer_install_candidate($made('made', '3.0.0', '@import url(https://fonts.example/a.css);'), true, true);
+        } catch (RuntimeException $e) {
+        }
+        $o['refused update'] = $state();
+        bms_set_setting('active_public_theme', 'default');
+        bms_delete_public_theme('made');
+        $o['deleted'] = $state();
+        bts_out($o);
+        PHP);
+    $print = static fn(string $css): string => 'h=' . substr(hash('sha256', $css), 0, 16);
+    bts_check_same($seen, [
+        'at first' => 'default,profile-editorial', 'kept for the page' => 'default,profile-editorial', 'the active theme' => 'profile-editorial', 'after the setting changed' => 'default',
+        'installed' => ['default,made,profile-editorial', '1.0.0', 'made', $print('body{}')],
+        'updated' => ['default,made,profile-editorial', '2.0.0', 'made', $print('main{}')],
+        'refused update' => ['default,made,profile-editorial', '2.0.0', 'made', $print('main{}')],
+        'deleted' => ['default,profile-editorial', '', 'default', 'v=' . trim((string)file_get_contents(bts_site($site)['root'] . '/VERSION'))],
+    ], 'The themes and the version one request sees');
     bts_site_stop($site);
 });
 

@@ -536,6 +536,7 @@ function bms_public_theme_cleanup_retired_bundled_leftovers(): array
         }
 
         bms_delete_setting_record(bms_public_theme_settings_storage_key($slug));
+        bms_public_theme_files_changed();
     }
 
     return $removed;
@@ -597,9 +598,32 @@ function bms_public_theme_discovery_issues(): array
     return $issues;
 }
 
+/**
+ * The installed themes, by slug, each with what Theme Health finds. A page
+ * asks for them many times and looks through their files once: the answer
+ * stands for the request, until the request itself changes a theme's files
+ * (bms_public_theme_files_changed()). Which theme is the active one is a
+ * setting, read each time (bms_active_public_theme_slug()).
+ */
 function bms_public_theme_packages(): array
 {
     bms_public_theme_cleanup_retired_bundled_leftovers();
+    return $GLOBALS['bms_public_theme_files_read']['packages'] ??= bms_public_theme_read_packages();
+}
+
+/**
+ * Forget what this request has read of the themes' files. Whatever changes
+ * them says so: an install or an update, a delete, and the clean-up of
+ * retired themes.
+ */
+function bms_public_theme_files_changed(): void
+{
+    unset($GLOBALS['bms_public_theme_files_read']);
+    clearstatcache();
+}
+
+function bms_public_theme_read_packages(): array
+{
     $themes = [];
     $root = bms_themes_path();
     if (is_dir($root)) {
@@ -704,12 +728,8 @@ function bms_public_theme_asset_url(string $assetPath, ?string $slug = null): st
 /** The first 16 hex digits of the SHA-256 of a theme's public asset file, or '' when there is no such file. */
 function bms_public_theme_asset_fingerprint(string $themeSlug, string $assetPath): string
 {
-    static $fingerprints = [];
     $file = bms_public_theme_asset_path($themeSlug . '/' . $assetPath);
-    if (!array_key_exists($file, $fingerprints)) {
-        $fingerprints[$file] = is_file($file) && is_readable($file) ? substr((string)hash_file('sha256', $file), 0, 16) : '';
-    }
-    return $fingerprints[$file];
+    return $GLOBALS['bms_public_theme_files_read']['fingerprints'][$file] ??= is_file($file) && is_readable($file) ? substr((string)hash_file('sha256', $file), 0, 16) : '';
 }
 
 function bms_public_theme_screenshot_url(array|string|null $theme = null): string
@@ -961,14 +981,18 @@ function bms_delete_public_theme(string $slug): array
     $publicAssetPath = (string)$status['public_asset_path'];
     $deleted = [];
 
-    if (is_dir($privatePath)) {
-        bms_public_theme_delete_directory_tree($privatePath, bms_themes_path(), 'theme');
-        $deleted[] = '_bonumark_stream/themes/' . $slug;
-    }
+    try {
+        if (is_dir($privatePath)) {
+            bms_public_theme_delete_directory_tree($privatePath, bms_themes_path(), 'theme');
+            $deleted[] = '_bonumark_stream/themes/' . $slug;
+        }
 
-    if (is_dir($publicAssetPath)) {
-        bms_public_theme_delete_directory_tree($publicAssetPath, bms_public_theme_asset_path(), 'theme assets');
-        $deleted[] = 'assets/themes/' . $slug;
+        if (is_dir($publicAssetPath)) {
+            bms_public_theme_delete_directory_tree($publicAssetPath, bms_public_theme_asset_path(), 'theme assets');
+            $deleted[] = 'assets/themes/' . $slug;
+        }
+    } finally {
+        bms_public_theme_files_changed();
     }
 
     bms_delete_setting_record(bms_public_theme_settings_storage_key($slug));

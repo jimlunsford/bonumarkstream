@@ -369,6 +369,8 @@ function bms_theme_installer_install_candidate(array $candidate, bool $replaceEx
             @rename($backupAssets, $targetAssets);
         }
         throw $e;
+    } finally {
+        bms_public_theme_files_changed();
     }
 }
 
