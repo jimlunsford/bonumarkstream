@@ -20,8 +20,10 @@
  *   and a link that could be either of two earlier links as unsure, without
  *   Restore; links that share a text are told apart by the words around
  *   them, so one whose paragraph moved, or went and gave way to another, is
- *   unsure and not found with another link's address, and the sentence each
- *   stands in, and stood in, is shown; a link inside square brackets has its address too, and a link
+ *   unsure and not found with another link's address, also where the lines
+ *   are the same and only the headings over them tell, and the sentence each
+ *   stands in, and stood in, is shown, with the line before it where that is
+ *   what tells; a link inside square brackets has its address too, and a link
  *   after a bracket left open in a very long paragraph is listed; # inside
  *   code, and Trash, are not listed;
  * - Restore of one link, and of every link of a post, writes back exactly
@@ -163,7 +165,28 @@ function link_recovery_fixture(): array
             'revisions' => [['body' => "\nIt says [see [the minutes](docs/minutes.html) for more] there.\n", 'status' => 'published']],
             'expect' => [['see the minutes', 'found', 'docs/minutes.html']],
         ],
-        // Links that share a text are told apart by the words around them.
+        'code-only' => [
+            'title' => 'Code only', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nWrite `[c](#)` like this:\n\n```\n[d](#)\n```\n",
+            'revisions' => [],
+            'expect' => [],
+        ],
+        'in-trash' => [
+            'title' => 'In Trash', 'status' => 'trash', 'type' => 'stream',
+            'body' => "\nTrashed [t](#).\n",
+            'revisions' => [],
+            'expect' => [],
+        ],
+    ];
+}
+
+/**
+ * Posts with links that share a text, or that stand among other words than
+ * in the revision: as link_recovery_fixture() gives its items.
+ */
+function link_recovery_shared_texts(): array
+{
+    return [
         // The owner moved the map's paragraph up: in order, the first
         // [here] would get the mail address and the second the map's.
         'moved-up' => [
@@ -196,6 +219,49 @@ function link_recovery_fixture(): array
             ],
             'expect' => [['here', 'found', 'map/']],
         ],
+        // The same line under two headings, the two parts swapped. Restored
+        // by order, each would get the other's address.
+        'two-headings' => [
+            'title' => 'Two headings', 'status' => 'published', 'type' => 'stream',
+            'body' => "\n## Tuesday\n\nThe slides are [here](#).\n\n## Monday\n\nThe slides are [here](#).\n\nBring a coat.\n",
+            'revisions' => [['body' => "\n## Monday\n\nThe slides are [here](mon/).\n\n## Tuesday\n\nThe slides are [here](tue/).\n\nBring a coat.\n", 'status' => 'published']],
+            'expect' => [['here', 'unsure', 'tue/'], ['here', 'unsure', 'mon/ tue/']],
+        ],
+        // The same lines in the same places, with an edit before and after them.
+        'headings-kept' => [
+            'title' => 'Headings kept', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nThis week, edited.\n\n## Monday\n\nThe slides are [here](#).\n\n## Tuesday\n\nThe slides are [here](#).\n\nBring a coat and a hat.\n",
+            'revisions' => [['body' => "\nThis week.\n\n## Monday\n\nThe slides are [here](mon/).\n\n## Tuesday\n\nThe slides are [here](tue/).\n\nBring a coat.\n", 'status' => 'published']],
+            'expect' => [['here', 'found', 'mon/'], ['here', 'found', 'tue/']],
+        ],
+        // A link's text over two lines, after a line that begins with ``` and
+        // is no fence; and a table whose lines the editor joined.
+        'backticks-first' => [
+            'title' => 'Backticks first', 'status' => 'published', 'type' => 'stream',
+            'body' => "```npm install``` is all there is, then you [set\nit up](#) once.\n",
+            'revisions' => [['body' => "```npm install``` is all there is, then you [set\nit up](docs/setup.html) once.\n", 'status' => 'published']],
+            'expect' => [['set it up', 'found', 'docs/setup.html']],
+        ],
+        'aligned-table' => [
+            'title' => 'Aligned table', 'status' => 'published', 'type' => 'stream',
+            'body' => "\n| File | Get it | |:--|:-:| | One, `a &amp;amp;lt; b` | [Download](#) | | Two | [Download](#) |\n",
+            'revisions' => [['body' => "\n| File | Get it |\n|:--|:-:|\n| One, `a < b` | [Download](a.zip) |\n| Two | [Download](b.zip) |\n", 'status' => 'published']],
+            'expect' => [['Download', 'found', 'a.zip'], ['Download', 'found', 'b.zip']],
+        ],
+        // One of three taken out: the words say which address it had, and the links say more than one could be.
+        'one-of-three' => [
+            'title' => 'One of three', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nMon [pdf](#)\n\nWed [pdf](#)\n",
+            'revisions' => [['body' => "\nMon [pdf](mon.pdf)\n\nTue [pdf](tue.pdf)\n\nWed [pdf](wed.pdf)\n", 'status' => 'published']],
+            'expect' => [['pdf', 'unsure', 'mon.pdf'], ['pdf', 'unsure', 'wed.pdf']],
+        ],
+        // Twelve links alone on their lines, one taken out.
+        'one-of-twelve' => [
+            'title' => 'One of twelve', 'status' => 'published', 'type' => 'stream',
+            'body' => "\n" . str_repeat("[Read more](#)\n\n", 11),
+            'revisions' => [['body' => "\n" . implode("\n\n", array_map(static fn(int $n): string => '[Read more](' . $n . '/)', range(1, 12))) . "\n", 'status' => 'published']],
+            'expect' => array_map(static fn(int $n): array => ['Read more', 'unsure', $n . '/ ' . ($n + 1) . '/'], range(1, 11)),
+        ],
         // Two paragraphs swapped: either link could be the one that stayed.
         'swapped' => [
             'title' => 'Swapped', 'status' => 'published', 'type' => 'stream',
@@ -212,23 +278,11 @@ function link_recovery_fixture(): array
             'revisions' => [['body' => "\nThe big\nmap is [here](map/)\nfor all.\n\n- Tickets are [here](tickets/) from noon\n\n4. News is [here](news/)\n\n> Said Anna:\n> it is [here](anna/) too.\n", 'status' => 'published']],
             'expect' => [['here', 'found', 'map/'], ['here', 'found', 'tickets/'], ['here', 'found', 'news/'], ['here', 'found', 'anna/']],
         ],
-        'code-only' => [
-            'title' => 'Code only', 'status' => 'published', 'type' => 'stream',
-            'body' => "\nWrite `[c](#)` like this:\n\n```\n[d](#)\n```\n",
-            'revisions' => [],
-            'expect' => [],
-        ],
-        'in-trash' => [
-            'title' => 'In Trash', 'status' => 'trash', 'type' => 'stream',
-            'body' => "\nTrashed [t](#).\n",
-            'revisions' => [],
-            'expect' => [],
-        ],
     ];
 }
 
-/** Seed the fixture's posts, Pages and revisions; returns slug => post id. */
-function link_recovery_seed(string $site): array
+/** Seed the posts, Pages and revisions of $items, by default the fixture's; returns slug => post id. */
+function link_recovery_seed(string $site, ?array $items = null): array
 {
     return (array)bts_run($site, <<<'PHP'
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
@@ -271,7 +325,7 @@ function link_recovery_seed(string $site): array
             bms_stream_sort_keys_fill($pdo, '`' . $prefix . 'posts`');
         }
         bts_out($ids);
-        PHP, ['items' => link_recovery_fixture()]);
+        PHP, ['items' => $items ?? link_recovery_fixture()]);
 }
 
 /** A posts row, and the revisions of the post, as the database holds them. */
@@ -401,14 +455,6 @@ bts_section('Link recovery screen', static function () use ($source): void {
     }
     bts_check(count($restoreRows) === count(array_filter($links, static fn(array $link): bool => $link[1] === 'found')) && in_array('Contact page: Email', $restoreRows, true) && !array_filter($restoreRows, static fn(string $row): bool => str_starts_with($row, 'Ambiguous')),
         'Restore is offered for each found link, the Page\'s too, and not for the unsure link (' . count($restoreRows) . ')');
-    // The words that tell them apart, and why they are not restored.
-    $moved = substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['moved-up'] . '"'));
-    $moved = substr($moved, 0, (int)strpos($moved, '</article>\n          </article>') ?: (int)strpos($moved, '<article class="import-preview-item"'));
-    bts_check(substr_count($moved, 'In “The map is here.”') === 1 && substr_count($moved, 'In “For tickets, write to us here.”') === 1 && substr_count($moved, 'This link is in another place in that revision, so it is not restored.') === 2,
-        'Each of two links with the same text is shown with its sentence, and why it is not restored');
-    $other = substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['another-link'] . '"'), 4000);
-    bts_check(str_contains($other, 'In “The map is here.”') && str_contains($other, 'In “For tickets, write to us here.”') && str_contains($other, 'Other words are around this link in that revision, so it is not restored.'),
-        'A link among other words than the earlier one with its text is shown with both sentences');
     bts_check(!str_contains($response['body'], 'Restore is not offered here') && str_contains($response['body'], 'a Page has revisions only of the saves made since Pages began keeping them'),
         'The screen no longer says Pages keep no revisions, and says a Page has revisions only of saves made since');
     bts_check(str_contains($response['body'], '/admin/revisions.php?post_id=' . (int)$ids['contact-page'] . '&amp;view='), 'A Page\'s earlier revision opens among the Page\'s revisions');
@@ -516,6 +562,40 @@ bts_section('Link recovery screen', static function () use ($source): void {
     $owner = bts_login($empty);
     $response = bts_request($empty, '/admin/link-recovery.php', $owner);
     bts_check($response['status'] === 200 && str_contains($response['body'], 'No links point at #.'), 'A site without # links says so');
+});
+
+bts_section('Links that share a text', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $items = link_recovery_shared_texts();
+    $ids = link_recovery_seed($site, $items);
+    $owner = bts_login($site);
+    $response = bts_request($site, '/admin/link-recovery.php', $owner);
+    $screen = link_recovery_read_screen($response['body']);
+    foreach ($items as $item) {
+        $rows = $screen['found'][$item['title']] ?? [];
+        bts_check(array_map(static fn(array $row): array => array_slice($row, 0, 3), $rows) === $item['expect'] && array_column($rows, 3) === array_map(static fn(array $link): bool => $link[1] === 'found', $item['expect']),
+            $item['title'] . ': links with an original are ' . json_encode($item['expect'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', and only those found have Restore (' . json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
+    }
+    // The words that tell them apart, and why they are not restored.
+    $moved = explode('<article class="import-preview-item"', substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['moved-up'] . '"')))[0];
+    bts_check(substr_count($moved, 'In “The map is here.”') >= 1 && substr_count($moved, 'In “For tickets, write to us here.”') >= 1 && substr_count($moved, 'This link is in another place in that revision, so it is not restored.') === 2,
+        'Each of two links with the same text is shown with its sentence, and why it is not restored');
+    $headings = explode('<article class="import-preview-item"', substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['two-headings'] . '"')))[0];
+    bts_check(str_contains($headings, 'In “The slides are here.”, after “Tuesday”') && str_contains($headings, 'In “The slides are here.”, after “Monday”'),
+        'Where the sentences are the same, the line before each is shown with it');
+    $three = explode('<article class="import-preview-item"', substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['one-of-three'] . '"')))[0];
+    bts_check(substr_count($three, 'More than one link with this text could be the one') === 2 && !str_contains($three, 'in another place in that revision'), 'A link that did not move is not said to be in another place');
+    $other = explode('<article class="import-preview-item"', substr($response['body'], (int)strpos($response['body'], 'id="link-recovery-item-' . (int)$ids['another-link'] . '"')))[0];
+    bts_check(str_contains($other, 'In “The map is here.”') && str_contains($other, 'In “For tickets, write to us here.”') && str_contains($other, 'Other words are around this link in that revision, so it is not restored.'),
+        'A link among other words than the earlier one with its text is shown with both sentences');
+    // Restoring what is found puts each address in its own place.
+    foreach (['headings-kept' => 2, 'same-words' => 4, 'aligned-table' => 2] as $slug => $count) {
+        $page = bts_request($site, '/admin/link-recovery.php', $owner);
+        bts_request($site, '/admin/link-recovery.php', $owner, link_recovery_form($page['body'], 'Restore all ' . $count . ' links in “' . $items[$slug]['title'] . '”'));
+        $addresses = array_column($items[$slug]['expect'], 2);
+        $body = preg_replace_callback('/\]\(#\)/', static function () use (&$addresses): string { return '](' . array_shift($addresses) . ')'; }, $items[$slug]['body']);
+        bts_check(link_recovery_state($site, (int)$ids[$slug])['row']['content_body'] === $body, $items[$slug]['title'] . ': Restore puts each address in its own place and changes nothing else');
+    }
 });
 
 bts_section('An edit saved between Restore\'s checks and its write', static function () use ($source): void {

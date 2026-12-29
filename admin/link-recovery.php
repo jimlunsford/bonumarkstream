@@ -55,13 +55,20 @@ $linkText = static function (array $link): string {
     return bms_text_length($text) > 120 ? bms_text_substr($text, 0, 120) . '…' : $text;
 };
 $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
-// Each earlier address, with the sentence it stood in where that is not the one the link stands in now.
-$earlierAddresses = static function (array $link) use ($escape): string {
+// The sentence a link stands in, and the line before it where the sentence does not tell it from another.
+$standsIn = static fn(string $sentence, string $after): string => match (true) {
+    $sentence !== '' && $after !== '' => 'In “' . $sentence . '”, after “' . $after . '”',
+    $sentence !== '' => 'In “' . $sentence . '”',
+    $after !== '' => 'After “' . $after . '”',
+    default => '',
+};
+// Each earlier address, with where it stood when that is not where the link stands now.
+$earlierAddresses = static function (array $link) use ($escape, $standsIn): string {
     $addresses = $link['state'] === 'found' ? [(string)$link['original']] : (array)$link['candidates'];
-    return implode(' or ', array_map(static function (string $address) use ($link, $escape): string {
-        $then = (string)($link['sentences'][$address] ?? '');
-        return '<code>' . $escape($address) . '</code>' . ($then !== '' && $then !== (string)$link['sentence'] ? '<p class="meta">In “' . $escape($then) . '”</p>' : '');
-    }, $addresses));
+    return implode(' or ', array_map(static function (string $address) use ($link, $escape, $standsIn): string {
+        $then = $standsIn(...$link['places'][$address]);
+        return '<code>' . $escape($address) . '</code>' . ($then !== '' && $then !== $standsIn($link['sentence'], $link['after']) ? '<p class="meta">' . $escape($then) . '</p>' : '');
+    }, $addresses)) . (!empty($link['more']) ? ' or another address in that revision' : '');
 };
 $unsureReasons = [
     'moved' => 'This link is in another place in that revision, so it is not restored.',
@@ -149,7 +156,7 @@ echo bms_admin_recovery_views('link-recovery.php');
               <?php foreach ($links as $link): ?>
                 <?php $revision = (array)($link['revision'] ?? []); ?>
                 <article class="settings-history-record">
-                  <div class="settings-record-cell is-primary"><span class="settings-mobile-label">Link text</span><strong><?= $escape($linkText($link)) ?></strong><?php if ($link['kind'] === 'image'): ?><small>Image</small><?php endif; ?><?php if ((string)$link['sentence'] !== ''): ?><p class="meta">In “<?= $escape((string)$link['sentence']) ?>”</p><?php endif; ?></div>
+                  <div class="settings-record-cell is-primary"><span class="settings-mobile-label">Link text</span><strong><?= $escape($linkText($link)) ?></strong><?php if ($link['kind'] === 'image'): ?><small>Image</small><?php endif; ?><?php $where = $standsIn($link['sentence'], $link['after']); ?><?php if ($where !== ''): ?><p class="meta"><?= $escape($where) ?></p><?php endif; ?></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Earlier address</span><?= $earlierAddresses($link) ?></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Now</span><code>#</code></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Result</span><span class="static-pill <?= $link['state'] === 'found' ? 'generated' : 'warning' ?>"><?= $link['state'] === 'found' ? 'FOUND' : 'UNSURE' ?></span></div>
@@ -182,7 +189,7 @@ echo bms_admin_recovery_views('link-recovery.php');
             <h3><?= $escape($item['title'] !== '' ? $item['title'] : 'Untitled') ?></h3>
             <ul class="import-problem-list">
               <?php foreach ($links as $link): ?>
-                <li><span class="import-problem-name"><?= $escape($linkText($link)) ?></span><?= $link['kind'] === 'image' ? ' (image)' : '' ?><?= (string)$link['sentence'] !== '' ? ' in “' . $escape((string)$link['sentence']) . '”' : '' ?> points at <code>#</code>.</li>
+                <li><span class="import-problem-name"><?= $escape($linkText($link)) ?></span><?= $link['kind'] === 'image' ? ' (image)' : '' ?><?php $where = $standsIn($link['sentence'], $link['after']); ?><?= $where !== '' ? ', ' . $escape(lcfirst($where)) . ',' : '' ?> points at <code>#</code>.</li>
               <?php endforeach; ?>
             </ul>
             <?php if (!empty($item['revisions_capped'])): ?><p class="system-note">Only the newest <?= BMS_LINK_RECOVERY_MAX_REVISIONS ?> revisions of this post were read.</p><?php endif; ?>
