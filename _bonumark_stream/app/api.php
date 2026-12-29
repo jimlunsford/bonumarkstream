@@ -945,7 +945,8 @@ function bms_api_checked_fields(array $payload, string $of, string $within = '')
 /** $value, once it has the kind $kind (bms_api_field_kinds()) that the field $name takes. */
 function bms_api_checked_field(mixed $value, string $kind, string $name): mixed
 {
-    if ($kind === 'import or address') {
+    $takesAddress = $kind === 'import or address';
+    if ($takesAddress) {
         $kind = is_string($value) ? 'text' : 'import';
     }
     // JSON has one kind of number: 17.0 is 17.
@@ -959,7 +960,7 @@ function bms_api_checked_field(mixed $value, string $kind, string $name): mixed
         default => !is_array($value) || ($value !== [] && array_is_list($value)) ? 'an object' : '',
     };
     if ($problem !== '') {
-        throw new BMS_Api_Exception($name . ' must be ' . $problem . '.', 422, 'invalid_field');
+        throw new BMS_Api_Exception($name . ' must be ' . $problem . ($takesAddress ? ', or an address as text' : '') . '.', 422, 'invalid_field');
     }
     return is_array($value) ? bms_api_checked_fields($value, $kind, $name . '.') : $value;
 }

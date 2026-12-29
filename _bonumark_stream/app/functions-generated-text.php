@@ -780,7 +780,7 @@ function bms_first_free_slug(string $base, Closure $taken): string
     for ($step = 1; $taken($base . '-' . ($last + $step)); $step *= 2) {
         $last += $step;
         if ($last > 1000000000) {
-            // No site has so many: someone took the numbers this tries. Any other does.
+            // No site has so many posts alike: the numbers tried here just happen to be taken. Any other does.
             $last = random_int(1000000000, 2000000000);
             $step = 1;
         }

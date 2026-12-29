@@ -332,6 +332,7 @@ bts_section('A field of the wrong kind is refused with its name', static functio
         'the id 0' => [['media_id' => 0], 'media_id must be a whole number from 1 up.'],
         'a list for one upload' => [['media_upload' => [['filename' => 'a.png']]], 'media_upload must be an object.'],
         'an object for a list of addresses' => [['media_urls' => ['a' => '/media/a.png']], 'media_urls must be a list.'],
+        'an import that is nothing' => [['media_imports' => [null]], 'media_imports[0] must be an object, or an address as text.'],
         'the words of an image at an address' => [['image_url' => 'http://127.0.0.1/a.png', 'alt_text' => ['A', 'B']], 'alt_text must be text.'],
     ] as $what => [$fields, $message]) {
         $refused('A post with ' . $what, $send(ALF_POSTS, ['content' => 'Hello'] + $fields), 422, 'invalid_field', $message);
