@@ -286,6 +286,9 @@ function editor_recovery_posts(array $v087): array
     // A list right under a line of text, with that line edited since: the list is still found.
     $posts['list-under-text'] = $post('List under text', "\nJobs for the boat:\n\n- Hull\n- paint\n- Sails\n", [$revision("\nBoat jobs:\n- Hull\n  - paint\n- Sails\n"), $revision("\nBoat jobs:\n\n- Hull\n- paint\n- Sails\n")], "\nJobs for the boat:\n\n- Hull\n  - paint\n- Sails\n");
     // Not listed.
+    // Restored since, and then edited, or taken out.
+    $posts['restored-then-edited'] = $post('Restored, then edited', editor_recovery_replace($steps, 'Copy', 'Copy it all'), [$revision($steps), $since($parts), $since($steps)], null);
+    $posts['restored-then-out'] = $post('Restored, then taken out', "\nThe dock at six.\n\nCoffee after.\n", [$revision("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n"), $since("\nThe dock at six.\n\nCoffee after.\n"), $since("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n")], null);
     // What v0.8.7 would have made of the text, in a save made since: the owner's own edit.
     $posts['numbered-since'] = $post('Numbered again since', $v087['ordered-start']['visual'], [$since($v087['ordered-start']['original'])], null);
     $posts['title-out-since'] = $post('Title taken out since', $v087['link-title']['visual'], [$since($v087['link-title']['original'])], null);
@@ -683,6 +686,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
 
     // Not listed.
     foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'In Trash' => 'A post in Trash',
+        'Restored, then edited' => 'A list the owner edited after it was restored', 'Restored, then taken out' => 'A picture the owner took out after it was restored',
         'List added' => 'A list the owner added another one to, with no sign of v0.8.7,', 'Numbered again since' => 'A list the owner numbered from 1 after the upgrade', 'Title taken out since' => 'A link whose title the owner took out after the upgrade',
         'Made flat since' => 'A list the owner made flat after the upgrade', 'Page numbered since' => 'A Page\'s list the owner numbered from 1 after the upgrade'] as $title => $label) {
         bts_check(!isset($all['items'][$title]), $label . ' is not listed');

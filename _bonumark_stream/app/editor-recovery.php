@@ -899,6 +899,8 @@ function bms_editor_recovery_analyze(array $row): array
     // learned about it. They start at the first revision that differs.
     $items = null;
     $findings = [];
+    // The texts between the saves made since the site left v0.8.7.
+    $since = '';
     $newer = $currentLines;
     $newerText = trim(implode("\n", $currentLines));
     // One more than is read, to know whether older revisions are left.
@@ -938,6 +940,7 @@ function bms_editor_recovery_analyze(array $row): array
         unset($outputs);
         if (!$rewrites) {
             $step['regions'] = bms_editor_recovery_restored_regions($step, $newer, $olderLines);
+            $since .= "\n" . implode("\n", $olderLines) . "\n\0";
         }
         if ($items === null) {
             $items = [];
@@ -970,6 +973,10 @@ function bms_editor_recovery_analyze(array $row): array
             if ($now === $finding['original']) {
                 continue;
             }
+            if ($finding['reason'] === 'edited' && str_contains($since, "\n" . $finding['original'] . "\n")) {
+                // It was put back since, and edited after that.
+                continue;
+            }
             if ($finding['reason'] === 'edited' && !empty($finding['lined_up']) && $filled($now) === $filled($finding['original'])) {
                 // The parts of a list of two kinds, put back one by one, as
                 // Restore did through v0.8.11: only the blank lines are left.
@@ -978,7 +985,7 @@ function bms_editor_recovery_analyze(array $row): array
             }
         } else {
             $now = '';
-            if (str_contains($currentText, $finding['original'])) {
+            if (str_contains($currentText, $finding['original']) || str_contains($since, "\n" . $finding['original'] . "\n")) {
                 continue;
             }
         }
