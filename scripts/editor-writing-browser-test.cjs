@@ -585,7 +585,10 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await page.goto(base + '/stream/writing-quick/');
     const card = page.locator('[data-stream-card]').first();
     const box = card.locator('[data-stream-quick-edit-textarea]').first();
-    await menu(card, '[data-stream-quick-edit-open]'); await box.fill('A long rewrite.'); await menu(card, '[data-stream-quick-edit-open]');
+    // The box takes the focus a moment after it opens, with the caret at its
+    // end: a text typed before that could be added to the one that is there.
+    await menu(card, '[data-stream-quick-edit-open]'); await card.locator('[data-stream-quick-edit-textarea]:focus').first().waitFor();
+    await box.fill('A long rewrite.'); await menu(card, '[data-stream-quick-edit-open]');
     same([await box.inputValue(), await box.evaluate((node) => document.activeElement === node)], ['A long rewrite.', true], 'Chosen again with the box open, Quick edit keeps what was typed and moves the focus to it');
     const other = await context.newPage();
     await open('/admin/edit.php?id=' + ids.quick, other); await mode('markdown', other); await other.fill('#body_markdown', 'From elsewhere.'); await save('.publish-main-button', other); await other.close();

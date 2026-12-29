@@ -85,7 +85,8 @@ const within = async (what, promise) => {
         await menu.locator('summary').click();
       }
       await page.locator('[data-stream-quick-edit-open]').first().click();
-      await quickEditBox().waitFor({state: 'visible'});
+      // It takes the focus a moment after it opens, with the caret at its end.
+      await quickEditForm().locator('[data-stream-quick-edit-textarea]:focus').waitFor();
     };
     const quickEditStatus = () => page.waitForFunction(() => {
       const form = document.querySelector('[data-stream-quick-edit-form]');

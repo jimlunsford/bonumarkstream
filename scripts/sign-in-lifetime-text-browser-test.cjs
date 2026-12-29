@@ -392,7 +392,8 @@ const setLimit = (seconds) => fs.writeFileSync(limitFile, String(seconds));
         await menu.locator('summary').click();
       }
       await page.locator('[data-stream-quick-edit-open]').first().click();
-      await quickEditBox(page).waitFor({state: 'visible'});
+      // It takes the focus a moment after it opens, with the caret at its end.
+      await quickEditForm(page).locator('[data-stream-quick-edit-textarea]:focus').waitFor();
     };
     const typeInQuickEdit = async (page, text) => {
       await quickEditBox(page).evaluate((box) => { box.focus(); box.setSelectionRange(box.value.length, box.value.length); });
