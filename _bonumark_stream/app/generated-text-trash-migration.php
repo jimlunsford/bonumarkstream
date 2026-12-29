@@ -40,6 +40,48 @@ function bms_generated_text_trash_post(array $row): array
 }
 
 /**
+ * What migration 0037's step stores for one row of the trash table: column
+ * => value, and the names of the values that change, for its counts.
+ *
+ * @return array{0:array<string,mixed>,1:list<string>}
+ */
+function bms_generated_text_trash_changes(array $row): array
+{
+    $changes = bms_generated_text_changes(bms_generated_text_trash_post($row));
+    if ($changes === []) {
+        return [[], []];
+    }
+    $before = (string)$row['content_front_matter'];
+    $frontMatter = json_decode($before, true);
+    $frontMatter = is_array($frontMatter) ? $frontMatter : [];
+    $edited = $frontMatter;
+    foreach ($changes as $field => $value) {
+        // The front matter's title changes with the column when the
+        // two are the same; the search title and the description are
+        // in the front matter alone.
+        $stored = $field === 'title' ? $row['title'] : $frontMatter[$field];
+        if (array_key_exists($field, $edited) && $edited[$field] === $stored) {
+            $edited[$field] = $value;
+        }
+    }
+    $encoded = $edited !== $frontMatter ? json_encode($edited, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $before;
+    if (!is_string($encoded)) {
+        // Front matter that cannot be written again keeps every
+        // value, so the title's column keeps its value too.
+        return [[], []];
+    }
+    $set = isset($changes['title']) ? ['title' => $changes['title']] : [];
+    if ($encoded !== $before) {
+        $set['content_front_matter'] = $encoded;
+        $body = (string)$row['content_body'];
+        if (hash_equals((string)($row['content_hash'] ?? ''), hash('sha256', $body . "\n" . $before))) {
+            $set['content_hash'] = hash('sha256', $body . "\n" . $encoded);
+        }
+    }
+    return [$set, array_keys($changes)];
+}
+
+/**
  * Migration 0037's PHP step. Reads the ids of the trash table in batches of
  * $batch, and each copy on its own, so a Trash of any size, holding posts of
  * any length, takes constant memory. It stores in each copy the values
@@ -47,8 +89,9 @@ function bms_generated_text_trash_post(array $row): array
  * title, search title, and meta description in the front matter, where the
  * copy has them and they equal what the old generator made. The content
  * hash follows the front matter, as moving to Trash computes it, if it
- * matched before. Repeating it changes nothing more. Returns how many values
- * it changed: ['title' => n, 'seo_title' => n, 'description' => n].
+ * matched before. A copy is written only while it is as it was read, as
+ * 0036's step writes a post. Repeating it changes nothing more. Returns how
+ * many values it changed: ['title' => n, 'seo_title' => n, 'description' => n].
  */
 function bms_generated_text_migrate_trash(PDO $pdo, string $prefix, int $batch = 500): array
 {
@@ -60,7 +103,13 @@ function bms_generated_text_migrate_trash(PDO $pdo, string $prefix, int $batch =
 
     $table = '`' . $prefix . 'trash`';
     $ids = $pdo->prepare('SELECT id FROM ' . $table . ' WHERE id > ? ORDER BY id LIMIT ' . max(1, $batch));
-    $read = $pdo->prepare('SELECT id, title, original_status, content_body, content_front_matter, content_hash FROM ' . $table . ' WHERE id = ?');
+    $one = $pdo->prepare('SELECT id, title, original_status, content_body, content_front_matter, content_hash FROM ' . $table . ' WHERE id = ?');
+    $read = static function (int $id) use ($one): ?array {
+        $one->execute([$id]);
+        $row = $one->fetch(PDO::FETCH_ASSOC);
+        $one->closeCursor();
+        return is_array($row) ? $row : null;
+    };
     $counts = ['title' => 0, 'seo_title' => 0, 'description' => 0];
     $after = 0;
     while (true) {
@@ -71,58 +120,7 @@ function bms_generated_text_migrate_trash(PDO $pdo, string $prefix, int $batch =
         }
         foreach ($page as $id) {
             $after = (int)$id;
-            $read->execute([$after]);
-            $row = $read->fetch(PDO::FETCH_ASSOC);
-            $read->closeCursor();
-            if (!is_array($row)) {
-                continue;
-            }
-            $changes = bms_generated_text_changes(bms_generated_text_trash_post($row));
-            if ($changes === []) {
-                continue;
-            }
-            $before = (string)$row['content_front_matter'];
-            $frontMatter = json_decode($before, true);
-            $frontMatter = is_array($frontMatter) ? $frontMatter : [];
-            $edited = $frontMatter;
-            foreach ($changes as $field => $value) {
-                // The front matter's title changes with the column when the
-                // two are the same; the search title and the description are
-                // in the front matter alone.
-                $stored = $field === 'title' ? $row['title'] : $frontMatter[$field];
-                if (array_key_exists($field, $edited) && $edited[$field] === $stored) {
-                    $edited[$field] = $value;
-                }
-            }
-            $encoded = $edited !== $frontMatter ? json_encode($edited, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $before;
-            if (!is_string($encoded)) {
-                // Front matter that cannot be written again keeps every
-                // value, so the title's column keeps its value too.
-                continue;
-            }
-            $set = [];
-            $params = [];
-            if (isset($changes['title'])) {
-                $set[] = 'title = ?';
-                $params[] = $changes['title'];
-            }
-            if ($encoded !== $before) {
-                $set[] = 'content_front_matter = ?';
-                $params[] = $encoded;
-                $body = (string)$row['content_body'];
-                if (hash_equals((string)($row['content_hash'] ?? ''), hash('sha256', $body . "\n" . $before))) {
-                    $set[] = 'content_hash = ?';
-                    $params[] = hash('sha256', $body . "\n" . $encoded);
-                }
-            }
-            if ($set === []) {
-                continue;
-            }
-            foreach (array_keys($changes) as $field) {
-                $counts[$field]++;
-            }
-            $params[] = $after;
-            $pdo->prepare('UPDATE ' . $table . ' SET ' . implode(', ', $set) . ' WHERE id = ?')->execute($params);
+            bms_generated_text_store_changes($pdo, $table, $read($after), 'bms_generated_text_trash_changes', $read, $counts);
         }
     }
 }

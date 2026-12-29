@@ -339,6 +339,117 @@ function bms_generated_text_changes(array $row): array
 }
 
 /**
+ * Store $set, column => value, in the row of $table whose id is $row['id'],
+ * while the row is still the one read: each column in $row holds, byte for
+ * byte, what it held then. Returns false, with nothing written, when the row
+ * was saved in between, or is gone.
+ */
+function bms_generated_text_store(PDO $pdo, string $table, array $row, array $set): bool
+{
+    $where = ['id = ?'];
+    $params = [...array_values($set), (int)$row['id']];
+    foreach ($row as $column => $value) {
+        if ($column !== 'id') {
+            $where[] = 'CAST(' . $column . ' AS BINARY) <=> CAST(? AS BINARY)';
+            $params[] = $value === null ? null : (string)$value;
+        }
+    }
+    $assignments = implode(', ', array_map(static fn(string $column): string => $column . ' = ?', array_keys($set)));
+    $statement = $pdo->prepare('UPDATE ' . $table . ' SET ' . $assignments . ' WHERE ' . implode(' AND ', $where));
+    $statement->execute($params);
+    // Every value in $set is another one than the row's, so a row that
+    // matched was changed.
+    return $statement->rowCount() === 1;
+}
+
+/**
+ * Work out what to store for $row with $changes, column => value and counts,
+ * and store it with bms_generated_text_store(). A row saved since it was
+ * read is read again with $read, and worked out again from what it holds
+ * now; one that is gone is left. Adds what was stored to $counts.
+ *
+ * @param callable(array<string,mixed>):array{0:array<string,mixed>,1:list<string>} $changes
+ * @param callable(int):?array<string,mixed> $read
+ * @param array<string,int> $counts
+ */
+function bms_generated_text_store_changes(PDO $pdo, string $table, ?array $row, callable $changes, callable $read, array &$counts): void
+{
+    // A row saved again each time it is read is right by its last save.
+    for ($attempt = 0; $row !== null && $attempt < 20; $attempt++) {
+        [$set, $fields] = $changes($row);
+        if ($set === []) {
+            return;
+        }
+        if (bms_generated_text_store($pdo, $table, $row, $set)) {
+            foreach ($fields as $field) {
+                $counts[$field]++;
+            }
+            return;
+        }
+        $row = $read((int)$row['id']);
+    }
+}
+
+/**
+ * What migration 0036's step stores for one row of the posts table: column
+ * => value, and the names of the values that change, for its counts.
+ *
+ * @return array{0:array<string,mixed>,1:list<string>}
+ */
+function bms_generated_text_post_changes(array $row): array
+{
+    require_once __DIR__ . '/sitemap.php';
+    $set = [];
+    $fields = [];
+    $changes = bms_generated_text_changes($row);
+    if ($changes !== []) {
+        $before = (string)$row['content_front_matter'];
+        $frontMatter = json_decode($before, true);
+        $frontMatter = is_array($frontMatter) ? $frontMatter : [];
+        $edited = $frontMatter;
+        foreach ($changes as $field => $value) {
+            $stored = $field === 'seo_title' ? $frontMatter['seo_title'] : $row[$field];
+            if (array_key_exists($field, $edited) && $edited[$field] === $stored) {
+                $edited[$field] = $value;
+            }
+        }
+        $encoded = $edited !== $frontMatter ? json_encode($edited, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $before;
+        if (!is_string($encoded)) {
+            // Front matter that cannot be written again keeps every
+            // value, so the columns keep theirs too.
+            $changes = [];
+            $encoded = $before;
+        }
+        foreach ($changes as $field => $value) {
+            if ($field !== 'seo_title') {
+                $row[$field] = $value;
+                $set[$field] = $value;
+            }
+            $fields[] = $field;
+        }
+        if ($encoded !== $before) {
+            $row['content_front_matter'] = $encoded;
+            $set['content_front_matter'] = $encoded;
+            $body = (string)$row['content_body'];
+            if (hash_equals((string)($row['content_hash'] ?? ''), hash('sha256', $body . "\n" . $before))) {
+                $set['content_hash'] = hash('sha256', $body . "\n" . $encoded);
+            }
+        }
+    }
+    // The sitemap's choice reads the post as it now stands. A post
+    // with no stored place yet gets one, this with it, when a list
+    // is next read.
+    if ($row['in_sitemap'] !== null) {
+        $listed = bms_stream_sitemap_lists(bms_database_row_to_content_page($row)) ? 1 : 0;
+        if ($listed !== (int)$row['in_sitemap']) {
+            $fields[] = 'in_sitemap';
+            $set['in_sitemap'] = $listed;
+        }
+    }
+    return [$set, $fields];
+}
+
+/**
  * Migration 0036's PHP step. Reads the posts table in batches of $batch
  * rows by id, so an archive of any size takes constant memory. For each
  * post and Page it stores the values bms_generated_text_changes() gives:
@@ -346,7 +457,9 @@ function bms_generated_text_changes(array $row): array
  * where a save stores them too, along with the search title. The content
  * hash follows the front matter, as a save computes it, if it matched
  * before. Then it stores whether the sitemap lists the post, where that
- * changed. Repeating it changes nothing more. Returns how many values it
+ * changed. A post saved while the step runs keeps what that save stored: it
+ * is written only while it is as it was read, and otherwise read again.
+ * Repeating it changes nothing more. Returns how many values it
  * changed: ['title' => n, 'seo_title' => n, 'description' => n,
  * 'in_sitemap' => n].
  */
@@ -357,8 +470,15 @@ function bms_generated_text_migrate(PDO $pdo, string $prefix, int $batch = 500):
     bms_apply_site_timezone();
 
     $table = '`' . $prefix . 'posts`';
-    $select = $pdo->prepare('SELECT id, author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_hash, markdown_path, date_published, created_at, updated_at, published_at, scheduled_at, in_sitemap'
-        . ' FROM ' . $table . ' WHERE id > ? ORDER BY id LIMIT ' . max(1, $batch));
+    $columns = 'SELECT id, author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_hash, markdown_path, date_published, created_at, updated_at, published_at, scheduled_at, in_sitemap FROM ' . $table;
+    $select = $pdo->prepare($columns . ' WHERE id > ? ORDER BY id LIMIT ' . max(1, $batch));
+    $one = $pdo->prepare($columns . ' WHERE id = ?');
+    $read = static function (int $id) use ($one): ?array {
+        $one->execute([$id]);
+        $row = $one->fetch(PDO::FETCH_ASSOC);
+        $one->closeCursor();
+        return is_array($row) ? $row : null;
+    };
     $counts = ['title' => 0, 'seo_title' => 0, 'description' => 0, 'in_sitemap' => 0];
     $after = 0;
     while (true) {
@@ -369,61 +489,7 @@ function bms_generated_text_migrate(PDO $pdo, string $prefix, int $batch = 500):
         }
         foreach ($rows as $row) {
             $after = (int)$row['id'];
-            $set = [];
-            $params = [];
-            $changes = bms_generated_text_changes($row);
-            if ($changes !== []) {
-                $before = (string)$row['content_front_matter'];
-                $frontMatter = json_decode($before, true);
-                $frontMatter = is_array($frontMatter) ? $frontMatter : [];
-                $edited = $frontMatter;
-                foreach ($changes as $field => $value) {
-                    $stored = $field === 'seo_title' ? $frontMatter['seo_title'] : $row[$field];
-                    if (array_key_exists($field, $edited) && $edited[$field] === $stored) {
-                        $edited[$field] = $value;
-                    }
-                }
-                $encoded = $edited !== $frontMatter ? json_encode($edited, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $before;
-                if (!is_string($encoded)) {
-                    // Front matter that cannot be written again keeps every
-                    // value, so the columns keep theirs too.
-                    $changes = [];
-                    $encoded = $before;
-                }
-                foreach ($changes as $field => $value) {
-                    if ($field !== 'seo_title') {
-                        $row[$field] = $value;
-                        $set[] = $field . ' = ?';
-                        $params[] = $value;
-                    }
-                    $counts[$field]++;
-                }
-                if ($encoded !== $before) {
-                    $row['content_front_matter'] = $encoded;
-                    $set[] = 'content_front_matter = ?';
-                    $params[] = $encoded;
-                    $body = (string)$row['content_body'];
-                    if (hash_equals((string)($row['content_hash'] ?? ''), hash('sha256', $body . "\n" . $before))) {
-                        $set[] = 'content_hash = ?';
-                        $params[] = hash('sha256', $body . "\n" . $encoded);
-                    }
-                }
-            }
-            // The sitemap's choice reads the post as it now stands. A post
-            // with no stored place yet gets one, this with it, when a list
-            // is next read.
-            if ($row['in_sitemap'] !== null) {
-                $listed = bms_stream_sitemap_lists(bms_database_row_to_content_page($row)) ? 1 : 0;
-                if ($listed !== (int)$row['in_sitemap']) {
-                    $counts['in_sitemap']++;
-                    $set[] = 'in_sitemap = ?';
-                    $params[] = $listed;
-                }
-            }
-            if ($set !== []) {
-                $params[] = (int)$row['id'];
-                $pdo->prepare('UPDATE ' . $table . ' SET ' . implode(', ', $set) . ' WHERE id = ?')->execute($params);
-            }
+            bms_generated_text_store_changes($pdo, $table, $row, 'bms_generated_text_post_changes', $read, $counts);
         }
     }
 }
