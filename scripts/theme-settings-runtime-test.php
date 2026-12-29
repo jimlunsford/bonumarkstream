@@ -32,6 +32,10 @@
  * Ledger's settings and leaves the choice: once the theme is corrected, it is
  * back (Work 92).
  *
+ * A theme's settings with long words in Russian show their labels,
+ * descriptions, options and defaults, each cut between letters, and save. A
+ * save that can't be written says so and leaves what was stored (Work 92).
+ *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
@@ -329,6 +333,47 @@ bts_section('Theme Settings while the chosen theme can\'t be used', static funct
     file_put_contents($css, $was);
     $jar = [];
     bts_check(str_contains(bts_request($site, '/', $jar)['body'], '/assets/themes/second-fixture/') && !str_contains($said('/admin/theme-settings.php'), 'can\'t use it'), 'Once the theme is corrected, the site shows it again, and Theme Settings says nothing');
+});
+
+/** Install a theme from a ZIP through Install Theme, as an owner does, and make it active. Returns the notice. */
+$installMade = static function (array $manifest, bool $activate = true) use ($site, &$owner): string {
+    $path = bts_temp_file('theme', '.zip');
+    $zip = new ZipArchive();
+    $zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('theme.json', (string)json_encode($manifest + ['assets' => ['css' => ['assets/css/theme.css'], 'images' => [], 'fonts' => []]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    $zip->addFromString('assets/css/theme.css', "body { color: #000; }\n");
+    $zip->close();
+    $form = bts_form_fields(bts_request($site, '/admin/theme-install.php', $owner)['body'], 'name="theme_zip"') + ($activate ? ['activate_theme' => '1'] : []);
+    bts_request($site, '/admin/theme-install.php', $owner, $form, ['files' => ['theme_zip' => ['made.zip', 'application/zip', (string)file_get_contents($path)]]]);
+    preg_match('#<div class="notice-copy">(.*?)</div>#s', bts_request($site, '/admin/theme.php', $owner)['body'], $notice);
+    return trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($notice[1] ?? ''), ENT_QUOTES, 'UTF-8')));
+};
+
+bts_section('A theme\'s settings in Russian', static function () use ($site, &$owner, $installMade, $setting): void {
+    $long = 'Ширина колонки на главной странице и на странице записи, если меню открыто, а боковая панель закрыта и прокручена вниз до конца';
+    $installMade(['name' => 'Русская', 'slug' => 'russian', 'version' => '1.0.0', 'author' => 'Кто-то', 'description' => 'Тема.', 'settings' => [
+        'width' => ['type' => 'select', 'label' => $long, 'description' => str_repeat('Описание ', 40), 'default' => $long, 'options' => [$long => $long, 'b' => 'Узкая']],
+        'note' => ['type' => 'text', 'label' => 'Текст', 'default' => str_repeat('ж', 300)],
+        'ok' => ['type' => 'text', 'label' => 'Plain', 'default' => 'plain'],
+    ]]);
+    $page = bts_request($site, '/admin/theme-settings.php', $owner)['body'];
+    $cut = mb_substr($long, 0, 120, 'UTF-8');
+    preg_match_all('#<div class="appearance-setting-copy">\s*<label for="[^"]*">([^<]*)</label>#', $page, $labels);
+    bts_check_same($labels[1], [$cut, 'Текст', 'Plain'], 'The labels');
+    bts_check(str_contains($page, '<p class="field-help">' . mb_substr(trim(str_repeat('Описание ', 40)), 0, 255, 'UTF-8') . '</p>'), 'The description shows, cut between letters');
+    $form = bts_form_fields($page, 'name="theme_settings');
+    bts_check_same([$form['theme_settings[width]'] ?? null, $form['theme_settings[note]'] ?? null], [$cut, str_repeat('ж', 255)], 'The values the form shows at first');
+    $save = static function (array $changes) use ($site, &$owner): string {
+        $form = bts_form_fields(bts_request($site, '/admin/theme-settings.php', $owner)['body'], 'name="theme_settings');
+        $answer = bts_request($site, '/admin/theme-settings.php', $owner, array_merge($form, $changes));
+        $body = $answer['status'] === 302 ? bts_request($site, '/admin/theme-settings.php', $owner)['body'] : $answer['body'];
+        return preg_match('#<div class="notice-copy">(.*?)</div>#s', $body, $notice) === 1 ? strip_tags($notice[1]) : 'no notice';
+    };
+    $said = $save(['theme_settings[ok]' => 'changed']);
+    $stored = json_decode((string)$setting('public_theme_settings_russian'), true);
+    bts_check_same([str_contains($said, 'Theme settings saved.'), $stored], [true, ['width' => $cut, 'note' => str_repeat('ж', 255), 'ok' => 'changed']], 'What a save says and stores');
+    $said = $save(['theme_settings[ok]' => "caf\xE9"]);
+    bts_check_same([str_contains($said, 'Theme settings were not saved because one of them holds text that is not UTF-8.'), json_decode((string)$setting('public_theme_settings_russian'), true)], [true, $stored], 'What a save that can\'t be written says, and what is stored then');
 });
 
 bts_finish('Theme settings test');

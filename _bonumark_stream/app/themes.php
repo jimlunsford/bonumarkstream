@@ -368,8 +368,10 @@ function bms_public_theme_activation_error(array $theme): string
     return 'The selected theme is not safe to activate: ' . implode(' ', $errors);
 }
 
+/** The settings a theme.json declares, each with its texts at a length the page and the database hold, cut between letters. */
 function bms_normalize_theme_settings_schema(array $rawSettings): array
 {
+    $cut = static fn(mixed $text, int $length): string => bms_text_substr(trim((string)$text), 0, $length);
     $schema = [];
     foreach ($rawSettings as $rawKey => $definition) {
         if (!is_array($definition)) {
@@ -391,8 +393,8 @@ function bms_normalize_theme_settings_schema(array $rawSettings): array
         if ($type === 'select' && is_array($definition['options'] ?? null)) {
             foreach ($definition['options'] as $optionKey => $optionLabel) {
                 $value = is_string($optionKey) ? $optionKey : (string)$optionLabel;
-                $value = substr(trim($value), 0, 120);
-                $label = substr(trim((string)$optionLabel), 0, 120);
+                $value = $cut($value, 120);
+                $label = $cut($optionLabel, 120);
                 if ($value !== '' && $label !== '') {
                     $options[$value] = $label;
                 }
@@ -406,19 +408,20 @@ function bms_normalize_theme_settings_schema(array $rawSettings): array
         if ($type === 'checkbox') {
             $default = !empty($default) && (string)$default !== '0' ? '1' : '0';
         } elseif ($type === 'select') {
-            $default = (string)$default;
+            // An option's value is cut above, so its default is too.
+            $default = array_key_exists((string)$default, $options) ? (string)$default : $cut($default, 120);
             if (!array_key_exists($default, $options)) {
                 $default = (string)array_key_first($options);
             }
         } else {
-            $default = substr(trim((string)$default), 0, $type === 'textarea' ? 1000 : 255);
+            $default = $cut($default, $type === 'textarea' ? 1000 : 255);
         }
 
         $schema[$key] = [
             'key' => $key,
             'type' => $type,
-            'label' => substr(trim((string)($definition['label'] ?? ucwords(str_replace('_', ' ', $key)))), 0, 120),
-            'description' => substr(trim((string)($definition['description'] ?? '')), 0, 255),
+            'label' => $cut($definition['label'] ?? ucwords(str_replace('_', ' ', $key)), 120),
+            'description' => $cut($definition['description'] ?? '', 255),
             'default' => $default,
             'options' => $options,
         ];
@@ -776,12 +779,7 @@ function bms_sanitize_public_theme_setting_value(array $definition, mixed $value
         return array_key_exists($value, $options) ? $value : (string)($definition['default'] ?? '');
     }
 
-    $value = trim((string)$value);
-    $limit = $type === 'textarea' ? 1000 : 255;
-    if (function_exists('mb_substr')) {
-        return bms_text_substr($value, 0, $limit);
-    }
-    return substr($value, 0, $limit);
+    return bms_text_substr(trim((string)$value), 0, $type === 'textarea' ? 1000 : 255);
 }
 
 function bms_default_public_theme_settings(?string $slug = null): array
@@ -821,18 +819,25 @@ function bms_save_public_theme_settings(string $slug, array $rawSettings): void
     $slug = bms_theme_slug($slug);
     $schema = bms_public_theme_settings_schema($slug);
     $values = [];
+    $readable = true;
     foreach ($schema as $key => $definition) {
         if (array_key_exists($key, $rawSettings)) {
-            $rawValue = $rawSettings[$key];
+            $rawValue = is_scalar($rawSettings[$key]) ? $rawSettings[$key] : '';
         } elseif (($definition['type'] ?? '') === 'checkbox') {
             $rawValue = '0';
         } else {
             $rawValue = $definition['default'] ?? '';
         }
+        // Some versions of PHP cut such text with a "?" in it, others leave it as it is.
+        $readable = $readable && preg_match('//u', (string)$rawValue) === 1;
         $values[$key] = bms_sanitize_public_theme_setting_value($definition, $rawValue);
     }
 
-    bms_set_setting(bms_public_theme_settings_storage_key($slug), json_encode($values, JSON_UNESCAPED_SLASHES));
+    $encoded = json_encode($values, JSON_UNESCAPED_SLASHES);
+    if (!$readable || !is_string($encoded)) {
+        throw new RuntimeException('Theme settings were not saved because one of them holds text that is not UTF-8. The settings are as they were.');
+    }
+    bms_set_setting(bms_public_theme_settings_storage_key($slug), $encoded);
 }
 
 function bms_public_theme_supports_list(array $theme): array
