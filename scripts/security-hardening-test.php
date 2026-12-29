@@ -518,6 +518,8 @@ $stylesheets = [
     "\xFF\xFEa\x00 \x00{\x00}\x00" => 'is not in UTF-8',
     '@charset "shift_jis"; a { color: red }' => 'is not in UTF-8',
     '@import "../fonts/paper.txt";' => 'imports a file that is not a .css file, which can\'t be checked: ../fonts/paper.txt.',
+    '@import "../fonts/paper.css.woff2?as=a.css";' => 'imports a file that is not a .css file, which can\'t be checked: ../fonts/paper.css.woff2?as=a.css.',
+    '@import "Paper.CSS?v=2#x"; @import url( paper.css );' => null,
     'a { background: url(about:blank) }' => null,
     // Longer than PHP reads in one piece: refused, or read whole, and never let through.
     'a { background: url("' . str_repeat('\\20 ', 400000) . 'https://a.example/x") }' => 'can\'t be checked',

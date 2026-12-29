@@ -251,7 +251,7 @@ function bms_theme_stylesheet_errors(string $file, string $name): array
             $errors[] = $name . ' takes an address from another value, ' . $unread . ', which can\'t be checked. Write the address itself there.';
         } elseif ($import && preg_match('/^data:/i', str_replace(["\t", "\n", "\r"], '', trim($address, "\x00..\x20"))) === 1) {
             $errors[] = $name . ' imports a stylesheet written in a data: address, which can\'t be checked. Put it in a file of the theme.';
-        } elseif ($import && !bms_theme_address_is_outside($address, substr_count($name, '/')) && preg_match('/\.css(?:[?#].*)?$/is', trim($address, "\x00..\x20")) !== 1) {
+        } elseif ($import && !bms_theme_address_is_outside($address, substr_count($name, '/')) && !str_ends_with(strtolower(rtrim(substr($address, 0, strcspn($address, '?#')), "\x00..\x20")), '.css')) {
             $errors[] = $name . ' imports a file that is not a .css file, which can\'t be checked: ' . bms_theme_address_shown($address) . '.';
         } elseif (bms_theme_address_is_outside($address, substr_count($name, '/'))) {
             $errors[] = $name . ' names an address outside the theme: ' . bms_theme_address_shown($address) . '. A theme\'s stylesheets can load only the theme\'s own files, by relative addresses, and data: addresses.';
