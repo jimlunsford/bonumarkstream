@@ -23,9 +23,8 @@
  *   while the row keeps its layout: each item keeps its place and size in
  *   the row, and the row and the card keep their size.
  *
- * On a second site, whose theme's stylesheet asks another site for a
- * background image on every page, and for one on a form whose field begins
- * with a certain letter:
+ * On a second site, whose stylesheet names an image of another site for every
+ * page, and one for the account page's forms:
  *
  * - The account page loads images only from its own site, in every state:
  *   signed out, Forgot password, a reset link, a form it answers, signed in
@@ -178,10 +177,7 @@ bts_section('Images of other sites', static function () use ($source): void {
     $site = bts_site_start(['source' => $source, 'accounts' => ['reader' => 'commenter']]);
     $theme = bts_site($site)['root'] . '/assets/themes/default/assets/css/theme.css';
     $rules = "\nbody { background-image: url(https://pictures.example/page.png) !important; cursor: help; }\n";
-    foreach (['o' => 'owner', 'r' => 'reader'] as $letter => $who) {
-        $rules .= '.account-form:has(input[name="email"][value^="' . $letter . '"]) { background-image: url(https://pictures.example/' . $who . ".png); }\n";
-    }
-    $rules .= ".account-form:has(input[name=\"token\"][value]) { background-image: url(https://pictures.example/link.png); }\n";
+    $rules .= ".account-form { background-image: url(https://pictures.example/form.png) !important; }\n";
     file_put_contents($theme, $rules, FILE_APPEND);
     $token = bts_run($site, <<<'PHP'
         require_once __DIR__ . '/_bonumark_stream/app/password-recovery.php';

@@ -951,10 +951,8 @@ function bms_take_back_session_cache_headers(string $limiter): void
 
 /**
  * Have the page being made load images from this site alone, whatever else
- * sends its headers (bms_send_security_headers()). For the account page: its
- * fields hold an email address and a reset link's token, a theme's
- * stylesheet can ask for an image by what a field holds, and the page shows
- * no image of another site.
+ * sends its headers (bms_send_security_headers()). For the account page,
+ * which shows no image of another site.
  */
 function bms_load_images_from_this_site_only(): void
 {
