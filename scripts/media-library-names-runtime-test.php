@@ -316,7 +316,9 @@ bts_section('A post with many pictures', static function () use ($site, $paths, 
 });
 
 bts_section('Names the database counts equal', static function () use ($site): void {
-    // A Mac writes an accent in a file's name as a character of its own.
+    // A Mac writes an accent in a file's name as a character of its own. A
+    // name with a wide space at its end counts as the name without it, so the
+    // newest of the two, which is gone from the disk, doesn't hide the other.
     // Alone and beside other names, each name of a text finds the file that
     // it finds when it is looked up by itself.
     $uploads = ["Mo\u{308}we.png", "Cafe\u{301} am See.png", "nin\u{303}o.png", "emoji\u{200d}joined.png", 'Straße.png', 'Übung_1%.png', '100!.png', "か\u{3099}っこう.png"];
@@ -329,6 +331,9 @@ bts_section('Names the database counts equal', static function () use ($site): v
             @mkdir(__DIR__ . '/media/2026/01', 0755, true);
             file_put_contents(__DIR__ . '/' . $path, 'data');
             $insert->execute([basename($path), $name, $path]);
+        }
+        foreach (["Mo\u{308}we.png\u{3000}", "100!.png\u{a0}", "Straße.png\u{3000}"] as $n => $name) {
+            $insert->execute(['bms-equal-wide-' . $n . '.png', $name, 'media/2026/01/bms-equal-wide-' . $n . '.png']);
         }
         $written = $arguments['written'];
         $together = array_map('bms_media_first_path', bms_media_paths_by_name($written, 'library') ?? []);

@@ -198,16 +198,18 @@ function bms_media_paths_by_name(array $filenames, string $rule): ?array
         }
         $uploaded = [];
         if ($rule !== 'stored') {
-            $stmt = $pdo->prepare('SELECT shared, id, public_path FROM (SELECT id, public_path, DENSE_RANK() OVER (ORDER BY original_filename) AS shared, ROW_NUMBER() OVER (PARTITION BY original_filename ORDER BY id DESC) AS place'
+            $stmt = $pdo->prepare('SELECT shared, id FROM (SELECT id, DENSE_RANK() OVER (ORDER BY original_filename) AS shared, ROW_NUMBER() OVER (PARTITION BY original_filename ORDER BY id DESC) AS place'
                 . ' FROM ' . $media . ' WHERE original_filename IN (' . $marks . ')' . $owner . ') named WHERE place <= 50 ORDER BY shared, id DESC');
             $stmt->execute($names);
+            $named = $stmt->fetchAll(PDO::FETCH_NUM);
+            $pathOf = $named !== [] ? $pdo->query('SELECT id, public_path FROM ' . $media . ' WHERE id IN (' . implode(',', array_map('intval', array_column($named, 1))) . ')')->fetchAll(PDO::FETCH_KEY_PAIR) : [];
             $first = [];
-            foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$shared, $id, $path]) {
+            foreach ($named as [$shared, $id]) {
                 $first[$shared] ??= (int)$id;
-                $uploaded[$first[$shared]][(int)$id] = (string)$path;
+                $uploaded[$first[$shared]][(int)$id] = (string)($pathOf[$id] ?? '');
             }
         }
-        foreach ([["m.filename = CONCAT(n.name) OR m.public_path LIKE n.ending ESCAPE '!'", $stored], ['m.original_filename = CONCAT(n.name)', $uploaded]] as [$match, $groups]) {
+        foreach ([["(m.filename = n.name OR m.public_path LIKE n.ending ESCAPE '!') IS TRUE", $stored], ['(m.original_filename = n.name) IS TRUE', $uploaded]] as [$match, $groups]) {
             foreach (bms_media_name_places($names, $match, array_keys($groups)) as [$place, $id]) {
                 foreach ($keys[$names[$place]] as $key) {
                     $items[$key] = ($items[$key] ?? []) + $groups[$id];
@@ -229,9 +231,10 @@ function bms_media_paths_by_name(array $filenames, string $rule): ?array
  * Which of $names each of the library items $ids has by $match, as the
  * database compares names: pairs of a name's place in $names and an id. In
  * $match, n.name is a name and n.ending what LIKE matches a path that ends in
- * it by. n.name stands inside CONCAT(): compared as it is, MariaDB looks it
- * up by a key it makes, which misses a name equal but for a character the
- * collation passes over, as the separate accent in a file name from a Mac.
+ * it by. $match ends in IS TRUE, so that every pair is compared: a bare
+ * equality MariaDB looks up by a key it makes, and MySQL by a hash, and each
+ * misses some names that are equal by the collation, as those with a separate
+ * accent, in a file name from a Mac, or with a wide space at the end.
  *
  * @param list<string> $names
  * @param list<int> $ids
