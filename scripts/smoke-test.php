@@ -544,6 +544,7 @@ if ($isRepositoryTree) {
         'Run palette consistency browser regression' => ['browser', 'palette consistency'],
         'Run service worker browser regression' => ['browser', 'the service worker'],
         'Run dead Admin CSS browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'dead Admin CSS'],
+        'Run Theme Settings test' => ['browser', "what Midnight Ledger's settings change on each kind of page"],
         'Run dead theme CSS browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'dead theme CSS'],
         'Run theme focus browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'theme focus regressions in the PHP 8.3/MySQL 8.4 setup'],
         'Run ActivityPub foundation test' => ['activitypub', 'foundation'],

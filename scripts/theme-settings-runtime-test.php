@@ -41,6 +41,11 @@
  * for each. It installs, activates and stays in use. Midnight Ledger keeps its
  * name where its own files are gone (Work 92).
  *
+ * In Chrome, Midnight Ledger's Content width and Density change the pages
+ * their descriptions name, and leave the ones they say they leave (Work 92).
+ * That part needs Node.js with playwright-core, and Chrome at
+ * BMS_BROWSER_EXECUTABLE or /usr/bin/google-chrome, and is skipped without.
+ *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
@@ -399,6 +404,42 @@ bts_section('A theme that names nothing', static function () use ($site, &$owner
     preg_match_all('#<h2 class="heading-flush">([^<]*)</h2>#', bts_request($site, '/admin/theme.php', $owner)['body'], $names);
     rename($manifest . '.away', $manifest);
     bts_check(in_array('Midnight Ledger', $names[1], true), 'Midnight Ledger keeps its name while its own theme.json is gone');
+});
+
+bts_section('Midnight Ledger\'s settings do what they say, in Chrome', static function (): void {
+    if (!bts_node_module('playwright-core')) {
+        bts_skip('What Content width and Density change', 'Node.js can\'t load playwright-core');
+        return;
+    }
+    // ActivityPub on, for Following. It answers only for an HTTPS site address.
+    $site = bts_site_start(['accounts' => ['reader' => 'commenter'], 'config' => ['base_url' => 'https://stream.example', 'activitypub_enabled' => '1', 'activitypub_paused' => '0', 'activitypub_delivery_suspended' => '0']]);
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $reader = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'reader'")->fetchColumn();
+        bms_upsert_database_content(['slug' => 'a-post', 'title' => 'A post', 'description' => '', 'body' => str_repeat('A post with many words. ', 12), 'date' => date('Y-m-d'), 'stream_created_at' => date('Y-m-d H:i:s')], 'published', 'a-post.md', $owner);
+        bms_upsert_database_content(['slug' => 'a-page', 'title' => 'A Page', 'content_type' => 'page', 'description' => '', 'body' => str_repeat('A Page with many words. ', 40), 'date' => date('Y-m-d')], 'pages/published', 'a-page.md', $owner);
+        $post = (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'a-post'")->fetchColumn();
+        $pdo->prepare('INSERT INTO `' . $prefix . "comments` (post_id, post_slug, user_id, body, status, created_at, updated_at) VALUES (?, 'a-post', ?, 'A comment.', 'approved', NOW(), NOW())")->execute([$post, $reader]);
+        PHP);
+    $pages = ['Home' => '/', 'a post and its comments' => '/stream/a-post/', 'a Page' => '/pages/a-page/', 'a Profile' => '/profile/owner', 'search' => '/search/?q=post', 'the account page' => '/account.php', 'Page not found' => '/stream/no-such-post/', 'Following' => '/following/'];
+    $measured = [];
+    foreach (['standard' => ['standard', 'comfortable'], 'wide' => ['wide', 'comfortable'], 'compact' => ['standard', 'compact'], 'open' => ['standard', 'open']] as $name => [$width, $density]) {
+        bts_run($site, "bms_set_setting('public_theme_settings_default', json_encode(\$arguments));", ['content_width' => $width, 'density' => $density]);
+        $result = bts_capture(['node', __DIR__ . '/theme-settings-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, json_encode($pages)], null, 120);
+        $measured[$name] = json_decode(trim($result['stdout']), true);
+        bts_expect(is_array($measured[$name]), 'Chrome opened the pages' . (is_array($measured[$name]) ? '' : ' (' . substr($result['stdout'] . $result['stderr'], 0, 800) . ')'));
+    }
+    $changed = static fn(string $setting, string $part): array => array_values(array_filter(array_keys($pages), static fn(string $page): bool => $measured[$setting][$page][$part] !== $measured['standard'][$page][$part]));
+    bts_check_same($changed('wide', 'content'), ['a Page', 'the account page', 'Page not found'], 'The pages Content width widens');
+    bts_check_same($changed('wide', 'header'), ['a Page', 'the account page', 'Page not found'], 'The pages whose header it widens');
+    bts_check_same($changed('wide', 'footer'), array_keys($pages), 'The pages whose footer it widens');
+    bts_check_same([$changed('compact', 'spacing'), $changed('open', 'spacing')], array_fill(0, 2, ['search', 'the account page', 'Page not found']), 'The pages whose panels Density spaces');
+    $settings = json_decode((string)file_get_contents(bts_site($site)['root'] . '/_bonumark_stream/themes/default/theme.json'), true)['settings'];
+    bts_check_same([$settings['content_width']['description'], $settings['density']['description']], [
+        'On wide screens, sets the width of Pages, the account page and Page not found, with their header, and of every page\'s footer. The stream, posts, comments, Profiles, search and Following keep their own width.',
+        'Sets the space inside the panels of search, the account page, and notices such as Page not found or an empty stream. Posts, Pages, Profiles, comments and Following keep their own spacing.',
+    ], 'What the two settings say');
+    bts_site_stop($site);
 });
 
 bts_finish('Theme settings test');
