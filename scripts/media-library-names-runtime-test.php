@@ -257,6 +257,46 @@ bts_section('A post with many pictures', static function () use ($site, $paths, 
         bts_out(['texts' => $out, 'eager' => substr_count($first, 'loading="eager"'), 'eager first' => strpos($first, 'loading="eager"') < strpos($first, 'loading="lazy"')]);
         PHP, ['texts' => ['none' => $names, 'with one stored' => '![](' . $stored . ')' . $names, 'with upload names' => $names . $spelled]]);
     $texts = (array)($run['texts'] ?? []);
+    // A name many files were uploaded with, as image.jpg, in a post with 240
+    // others: the newest of those files that exists shows.
+    $shared = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        $insert = $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, created_at, updated_at, api_token_id) VALUES (?, 'Image.JPG', ?, 'image/jpeg', NOW(), NOW(), ?)");
+        $pdo->beginTransaction();
+        for ($n = 1; $n <= 700; $n++) {
+            $name = 'bms-shared-' . $n . '.jpg';
+            // The newest are a token's, which the owner's posts don't find by this name.
+            $insert->execute([$name, 'media/2026/02/' . $name, $n > 690 ? 7 : null]);
+        }
+        $pdo->commit();
+        @mkdir(__DIR__ . '/media/2026/02', 0755, true);
+        foreach ([600, 660, 695] as $n) {
+            copy(__DIR__ . '/' . $arguments['photo'], __DIR__ . '/media/2026/02/bms-shared-' . $n . '.jpg');
+        }
+        bms_markdown_to_html('![](warm-up.png)');
+        $count = static fn(): int => (int)bms_db()->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+        $out = [];
+        foreach (['library', 'stored', 'every'] as $rule) {
+            $before = $count();
+            $html = bms_media_with_name_rule($rule, static fn(): string => bms_markdown_to_html($arguments['text']));
+            $out[$rule] = [$count() - $before, $html];
+        }
+        $before = $count();
+        try {
+            bms_api_check_media_names($arguments['text']);
+            $answer = 'taken';
+        } catch (BMS_Api_Exception $e) {
+            $answer = $e->apiCode;
+        }
+        $out['check'] = [$count() - $before, $answer];
+        $pdo->exec("DELETE FROM `{$prefix}media` WHERE filename LIKE 'bms-shared-%'");
+        bts_out($out);
+        PHP, ['text' => $names . '![](image.jpg)![](https://cdn.example.org/IMAGE.jpg)', 'photo' => $paths['holiday']]);
+    foreach (['library' => '/media/2026/02/bms-shared-660.jpg', 'every' => '/media/2026/02/bms-shared-695.jpg', 'stored' => 'image.jpg'] as $rule => $shows) {
+        [$asked, $html] = $shared[$rule] ?? [0, ''];
+        bts_check($asked <= 12 && ($sources((string)$html)[240] ?? '') === $shows, 'By the rule "' . $rule . '", a name 700 files were uploaded with, after 240 others, shows ' . $shows . ' (' . bts_show($sources((string)$html)[240] ?? null) . '), and the post asks ' . $asked . ' times');
+    }
+    bts_check(($shared['check'][0] ?? 99) <= 16 && ($shared['check'][1] ?? '') === 'media_name_not_allowed', 'The Remote API\'s check of it asks ' . ($shared['check'][0] ?? '') . ' times, and refuses the name (' . ($shared['check'][1] ?? '') . ')');
     foreach (['none' => [240, 6], 'with one stored' => [241, 12], 'with upload names' => [320, 50]] as $label => [$pictures, $most]) {
         foreach (['owner' => 'the owner\'s', 'api' => 'the Remote API\'s'] as $whose => $what) {
             [$asked, $html] = $texts[$label][$whose] ?? [0, ''];

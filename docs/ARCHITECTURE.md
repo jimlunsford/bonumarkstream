@@ -192,7 +192,7 @@ Upload validation, privacy handling, gallery ordering, responsive derivative gen
 
 Themes style stable media contracts but do not implement media behavior.
 
-A picture in a text finds a library file by its `/media/` address, or by its file name, which reads the whole media table (`_bonumark_stream/app/media-lookup.php`). So `bms_markdown_to_html()` gathers the names while it renders a text, and `bms_media_names_together()` looks them all up in one reading: a text whose pictures are on other sites is rendered once, and one that names library files a second time, with the files found. The Remote API's check of a post's names (`bms_media_shows_other_names()`) works the same way.
+A picture in a text finds a library file by its `/media/` address, or by its file name, which reads the whole media table (`_bonumark_stream/app/media-lookup.php`). So `bms_markdown_to_html()` gathers the names while it renders a text, and `bms_media_names_together()` looks them all up with one or two readings: a text whose pictures are on other sites is rendered once, and one that names library files a second time, with the files found. The Remote API's check of a post's names (`bms_media_shows_other_names()`) works the same way.
 
 The Media Library names a stored file itself, so `bms_media_upload()` takes a JPG, PNG, GIF or WebP as what is in it, whatever its name ends in, and gives the stored file that ending. A caller that keeps a file's name, as the restore of an export does, has it checked by its name (`bms_media_validate_upload()`).
 

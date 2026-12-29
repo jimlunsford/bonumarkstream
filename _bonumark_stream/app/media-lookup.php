@@ -76,9 +76,8 @@ function bms_media_with_lookup_limit(?int $limit, callable $callback): mixed
     }
     // left: how many names may still be looked up, or null for any number.
     // found: what each name found, by its key, its rule and the name.
-    // gather: the names a first pass asks for, or null outside one. among:
-    // for a name looked up with others, the only items that can have it.
-    $GLOBALS['bms_media_lookups'] = ['left' => $limit !== null ? max(0, $limit) : null, 'found' => [], 'gather' => null, 'among' => []];
+    // gather: the names a first pass asks for, or null outside one.
+    $GLOBALS['bms_media_lookups'] = ['left' => $limit !== null ? max(0, $limit) : null, 'found' => [], 'gather' => null];
     try {
         return $callback();
     } finally {
@@ -88,8 +87,8 @@ function bms_media_with_lookup_limit(?int $limit, callable $callback): mixed
 
 /**
  * What $render returns, the HTML of one text, with all the file names in it
- * looked up in the Media Library together, in one reading of the table,
- * however many pictures the text has. $render runs once with the names
+ * looked up in the Media Library together, with one or two readings of the
+ * table however many pictures the text has. $render runs once with the names
  * gathered and none of them found. That is the HTML when the library has no
  * file by any of the names, as with pictures on other sites. When it has,
  * $render runs again and finds them. $render changes nothing but what it
@@ -97,7 +96,7 @@ function bms_media_with_lookup_limit(?int $limit, callable $callback): mixed
  */
 function bms_media_names_together(callable $render): mixed
 {
-    if (bms_media_names_are_gathered()) {
+    if (isset($GLOBALS['bms_media_lookups']['gather'])) {
         return $render();
     }
     return bms_media_with_lookup_limit(null, static function () use ($render): mixed {
@@ -119,25 +118,15 @@ function bms_media_names_together(callable $render): mixed
         if ($addresses !== null) {
             $GLOBALS['bms_media_addresses'] = $addresses;
         }
-        try {
-            return $render();
-        } finally {
-            $GLOBALS['bms_media_lookups']['among'] = [];
-        }
+        return $render();
     });
-}
-
-/** Whether the names of a text are being gathered now: none is found (bms_media_names_together()). */
-function bms_media_names_are_gathered(): bool
-{
-    return isset($GLOBALS['bms_media_lookups']['gather']);
 }
 
 /**
  * Look the file names $names up together, each by the rule it was asked by,
- * as many as may still be looked up. A name no library item has is settled
- * here: it finds nothing. Returns whether any is left, to be looked up as it
- * is asked for, among the few items that can have it.
+ * as many as may still be looked up, and keep what each finds. Returns
+ * whether any found a file. Where the library can't be read, a name is
+ * looked up by itself as it is asked for, and the error log says why.
  *
  * @param array<string,array{0:string,1:string}> $names a name and its rule, by key
  */
@@ -147,96 +136,113 @@ function bms_media_look_up_together(array $names): bool
     if ($lookups['left'] !== null) {
         $names = array_slice($names, 0, $lookups['left'], true);
     }
-    $parts = [];
-    foreach ($names as $key => $name) {
-        $parts[$name[1]][$key] = $name[0];
+    $byRule = [];
+    foreach ($names as $key => [$filename, $rule]) {
+        $byRule[$rule][$key] = $filename;
     }
-    $chunks = [];
-    foreach ($parts as $rule => $part) {
+    $any = false;
+    foreach ($byRule as $rule => $part) {
         foreach (array_chunk($part, 500, true) as $chunk) {
-            $chunks[] = [$rule, $chunk];
-        }
-    }
-    $left = false;
-    foreach ($chunks as [$rule, $chunk]) {
-        $spellings = [];
-        foreach ($chunk as $key => $filename) {
-            foreach (bms_media_names_of_file($filename, $rule) as $name) {
-                $spellings[$name][] = $key;
+            $paths = bms_media_paths_by_name($chunk, $rule);
+            foreach ($paths ?? [] as $key => $candidates) {
+                $lookups['found'][$key] = bms_media_first_path($candidates);
+                $any = $any || $lookups['found'][$key] !== '';
+            }
+            if ($paths === null) {
+                $any = true;
+            } elseif ($lookups['left'] !== null) {
+                $lookups['left'] -= count($chunk);
             }
         }
-        $written = array_map('strval', array_keys($spellings));
-        $ids = bms_media_items_with_names($written, $rule !== 'stored');
-        $held = $ids === null || count($ids) > 500 ? null : bms_media_names_held($written, $ids, $rule !== 'stored');
-        if ($held === null) {
-            // Every name of these is looked up by itself, as it is asked for.
-            $left = true;
-            continue;
-        }
-        $held = array_merge([], ...array_map(static fn(int $index): array => $spellings[$written[$index]], $held));
-        $lookups['among'] += array_fill_keys($held, $ids);
-        foreach (array_diff_key($chunk, array_flip($held)) as $key => $name) {
-            $lookups['found'][$key] = '';
-            if ($lookups['left'] !== null) {
-                $lookups['left']--;
-            }
-        }
-        $left = $left || $held !== [];
     }
-    return $left;
+    return $any;
 }
 
 /**
- * The library items any of whose names, the name the file is stored under,
- * the end of its path and, with $uploadNames, the name it was uploaded with,
- * is one of $names, as the database compares them, or null when they can't
- * be read.
+ * The paths each of the file names $filenames can stand for by $rule, the
+ * newest item's first and 50 at most, as bms_media_look_up_filename() reads
+ * them for one, or null when they can't be read. The library is read once
+ * for the names files are stored under and once for those they were uploaded
+ * with. Any number of items can share one of the latter, as with image.jpg,
+ * so the newest 50 of each are taken. Then each name finds its own among
+ * these few.
  *
- * @param list<string> $names
- * @return list<int>|null
+ * @param array<string,string> $filenames a name by key
+ * @return array<string,list<string>>|null
  */
-function bms_media_items_with_names(array $names, bool $uploadNames): ?array
+function bms_media_paths_by_name(array $filenames, string $rule): ?array
 {
+    $keys = [];
+    foreach ($filenames as $key => $filename) {
+        foreach (bms_media_names_of_file($filename, $rule) as $name) {
+            $keys[$name][] = $key;
+        }
+    }
+    $names = array_map('strval', array_keys($keys));
+    $paths = array_fill_keys(array_keys($filenames), []);
     if ($names === []) {
-        return [];
+        return $paths;
     }
+    $media = bms_table('media');
     $marks = implode(',', array_fill(0, count($names), '?'));
+    $owner = $rule === 'every' || !bms_media_api_token_ready() ? '' : ' AND api_token_id IS NULL';
     try {
-        $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('media') . ' WHERE filename IN (' . $marks . ") OR SUBSTRING_INDEX(public_path, '/', -1) IN (" . $marks . ')' . ($uploadNames ? ' OR original_filename IN (' . $marks . ')' : ''));
-        $stmt->execute([...$names, ...$names, ...($uploadNames ? $names : [])]);
-        return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
+        $pdo = bms_db();
+        $stmt = $pdo->prepare('SELECT id FROM ' . $media . ' WHERE filename IN (' . $marks . ") OR SUBSTRING_INDEX(public_path, '/', -1) IN (" . $marks . ')');
+        $stmt->execute([...$names, ...$names]);
+        $parts = [[$stmt->fetchAll(PDO::FETCH_COLUMN) ?: [], "m.filename = n.name OR m.public_path LIKE n.ending ESCAPE '!'"]];
+        if ($rule !== 'stored') {
+            $stmt = $pdo->prepare('SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY original_filename ORDER BY id DESC) AS place FROM ' . $media . ' WHERE original_filename IN (' . $marks . ')' . $owner . ') named WHERE place <= 50');
+            $stmt->execute($names);
+            $parts[] = [$stmt->fetchAll(PDO::FETCH_COLUMN) ?: [], 'm.original_filename = n.name'];
+        }
+        // Which name each of them has, as the database compares names.
+        $rows = [];
+        $values = [];
+        foreach ($names as $place => $name) {
+            $rows[] = 'SELECT ' . $place . ' AS place, CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS name, CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS ending';
+            array_push($values, $name, bms_media_path_ending($name));
+        }
+        $items = [];
+        foreach ($parts as [$ids, $match]) {
+            if ($ids === []) {
+                continue;
+            }
+            $stmt = $pdo->prepare('SELECT n.place, m.id, m.public_path FROM ' . $media . ' m JOIN (' . implode(' UNION ALL ', $rows) . ') n ON ' . $match . ' WHERE m.id IN (' . implode(',', array_map('intval', $ids)) . ')');
+            $stmt->execute($values);
+            foreach ($stmt->fetchAll(PDO::FETCH_NUM) ?: [] as [$place, $id, $path]) {
+                foreach ($keys[$names[(int)$place]] as $key) {
+                    $items[$key][(int)$id] = (string)$path;
+                }
+            }
+        }
     } catch (Throwable $e) {
         // Each name is looked up by itself then, and the error log says why that found nothing.
         return null;
     }
+    foreach ($items as $key => $found) {
+        krsort($found);
+        $paths[$key] = array_values(array_slice($found, 0, 50));
+    }
+    return $paths;
 }
 
-/**
- * Which of $names, by their places in it, one of the library items $ids has
- * among the names bms_media_items_with_names() reads, or null when they
- * can't be read.
- *
- * @param list<string> $names
- * @param list<int> $ids
- * @return list<int>|null
- */
-function bms_media_names_held(array $names, array $ids, bool $uploadNames): ?array
+/** The first of the library's paths $paths whose file exists, or ''. */
+function bms_media_first_path(array $paths): string
 {
-    if ($ids === []) {
-        return [];
+    foreach ($paths as $path) {
+        $path = trim((string)$path);
+        if ($path !== '' && str_starts_with($path, 'media/') && bms_media_file_exists($path)) {
+            return $path;
+        }
     }
-    $rows = [];
-    foreach (array_keys($names) as $index) {
-        $rows[] = 'SELECT ' . $index . ' AS place, CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS name';
-    }
-    try {
-        $stmt = bms_db()->prepare('SELECT n.place FROM (' . implode(' UNION ALL ', $rows) . ') n WHERE EXISTS (SELECT 1 FROM ' . bms_table('media') . ' m WHERE m.id IN (' . implode(',', array_map('intval', $ids)) . ") AND (m.filename = n.name OR SUBSTRING_INDEX(m.public_path, '/', -1) = n.name" . ($uploadNames ? ' OR m.original_filename = n.name' : '') . '))');
-        $stmt->execute($names);
-        return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
-    } catch (Throwable $e) {
-        // Each name is looked up by itself then, and the error log says why that found nothing.
-        return null;
-    }
+    return '';
+}
+
+/** What LIKE matches the path of a file named $name by, with "!" to escape: % and _ in a name are those characters. */
+function bms_media_path_ending(string $name): string
+{
+    return '%/' . strtr($name, ['!' => '!!', '%' => '!%', '_' => '!_']);
 }
 
 /**
@@ -394,16 +400,11 @@ function bms_media_find_existing_public_path_by_filename(string $filename): stri
     if ($lookups['left'] !== null && --$lookups['left'] < 0) {
         return '';
     }
-    return $lookups['found'][$key] = bms_media_look_up_filename($filename, $rule, $lookups['among'][$key] ?? null);
+    return $lookups['found'][$key] = bms_media_look_up_filename($filename, $rule);
 }
 
-/**
- * The lookup of bms_media_find_existing_public_path_by_filename(), by $rule,
- * among the library items $ids when they are given.
- *
- * @param list<int>|null $ids
- */
-function bms_media_look_up_filename(string $filename, string $rule, ?array $ids = null): string
+/** The lookup of bms_media_find_existing_public_path_by_filename(), by $rule. */
+function bms_media_look_up_filename(string $filename, string $rule): string
 {
     $uploadNames = $rule !== 'stored';
     // By the 'library' rule, the name a file was uploaded with finds it only
@@ -420,22 +421,16 @@ function bms_media_look_up_filename(string $filename, string $rule, ?array $ids 
             $conditions[] = 'filename = :name' . $index;
             $conditions[] = 'public_path LIKE :path' . $index . " ESCAPE '!'";
             $params['name' . $index] = $name;
-            $params['path' . $index] = '%/' . strtr($name, ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $params['path' . $index] = bms_media_path_ending($name);
             if ($uploadNames) {
                 $conditions[] = '(original_filename = :original' . $index . ($tokenFiles ? '' : ' AND api_token_id IS NULL') . ')';
                 $params['original' . $index] = $name;
             }
         }
 
-        $among = $ids !== null ? 'id IN (' . implode(',', array_map('intval', $ids ?: [0])) . ') AND ' : '';
-        $stmt = bms_db()->prepare('SELECT public_path FROM ' . bms_table('media') . ' WHERE ' . $among . '(' . implode(' OR ', $conditions) . ') ORDER BY id DESC LIMIT 50');
+        $stmt = bms_db()->prepare('SELECT public_path FROM ' . bms_table('media') . ' WHERE ' . implode(' OR ', $conditions) . ' ORDER BY id DESC LIMIT 50');
         $stmt->execute($params);
-        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: [] as $publicPath) {
-            $publicPath = trim((string)$publicPath);
-            if ($publicPath !== '' && str_starts_with($publicPath, 'media/') && bms_media_file_exists($publicPath)) {
-                return $publicPath;
-            }
-        }
+        return bms_media_first_path($stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_media_find_existing_public_path_by_filename', $e, true);
     }
@@ -476,9 +471,6 @@ function bms_media_shows_other_names(callable $render): bool
         $other = false;
         foreach ($addresses as $url => $stored) {
             $other = bms_media_resolve_existing_public_relative_from_url((string)$url) !== $stored || $other;
-            if ($other && !bms_media_names_are_gathered()) {
-                break;
-            }
         }
         return $other;
     }));
