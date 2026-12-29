@@ -23,6 +23,19 @@
  * - a PDF on another site is the same link as before;
  * - the Content Security Policy is unchanged.
  *
+ * And the feeds show a post's photos (Work 92). On a site in a folder, whose
+ * posts were sent with the composer, content:encoded of an item holds:
+ *
+ * - the post's text, or the line a post without words has, then its photos,
+ *   one to four, in their order, each with its description;
+ * - a file, a sound or a video as a link, by its description, by the name a
+ *   person gave it, or by what it is, never by the name the site stores;
+ * - only full addresses, also for the pictures and links in the text and for
+ *   a picture's smaller sizes, and each of the site's own answers.
+ *
+ * Its title, link, guid, date and place in the feed are as they were, and the
+ * Static Site Export's feeds hold the same.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
  * removed. Application files and the loopback HTTP server are temporary.
@@ -165,4 +178,110 @@ bts_section('The Content Security Policy', static function () use ($site): void 
 });
 
 bts_site_stop($site);
+
+/** The items of the feed $xml, by the last part of their link: the title, the guid, and content:encoded. */
+function fm_feed(string $xml): array
+{
+    $items = [];
+    foreach (simplexml_load_string($xml)->channel->item as $item) {
+        $items[basename(rtrim((string)$item->link, '/'))] = ['title' => (string)$item->title, 'guid' => (string)$item->guid,
+            'html' => (string)$item->children('http://purl.org/rss/1.0/modules/content/')->encoded];
+    }
+    return $items;
+}
+
+/** Each address in $html: of its links, pictures and players, and of a picture's smaller sizes. */
+function fm_addresses(string $html): array
+{
+    preg_match_all('/<[^>]*?\s(?:src|href)="([^"]*)"/', $html, $plain);
+    preg_match_all('/\ssrcset="([^"]*)"/', $html, $sets);
+    $sizes = array_map(static fn(string $one): string => (string)strtok(trim($one), ' '), $sets[1] === [] ? [] : explode(',', implode(',', $sets[1])));
+    return array_merge($plain[1], $sizes);
+}
+
+bts_section('The feeds show a post\'s photos', static function (): void {
+    $site = bts_site_start(['path' => '/blog']);
+    $base = bts_site($site)['base'];
+    $owner = bts_login($site);
+    $photo = static function (int $red): array {
+        $image = imagecreatetruecolor(1000, 600);
+        imagefill($image, 0, 0, (int)imagecolorallocate($image, $red, 90, 160));
+        ob_start();
+        imagejpeg($image);
+        return ['pier-' . $red . '.jpg', 'image/jpeg', (string)ob_get_clean()];
+    };
+    $send = static function (string $text, array $files) use ($site, &$owner): array {
+        $form = bts_form_fields(bts_request($site, '/', $owner)['body'], 'name="stream_body"');
+        $sent = [];
+        foreach ($files as $number => $file) {
+            $sent["stream_media[{$number}]"] = $file;
+        }
+        bts_request($site, '/admin/quick-post.php', $owner, array_merge($form, ['stream_body' => $text, 'stream_submit_action' => 'publish']), ['files' => $sent]);
+        $post = bts_row($site, 'posts', '1 = 1', [], 'id DESC');
+        return ['slug' => (string)$post['slug'], 'media' => (array)(json_decode((string)$post['content_front_matter'], true)['media_gallery'] ?? [])];
+    };
+    $describe = static function (string $path, string $words) use ($site): void {
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'media` SET alt_text = ? WHERE public_path = ?')->execute([$words, ltrim((string)preg_replace('#^/blog/#', '', $path), '/')]);
+    };
+    $four = $send('Four at the pier.', [$photo(10), $photo(20), $photo(30), $photo(40)]);
+    $describe($four['media'][1], 'Fog & "gulls" <over> the pier');
+    $alone = $send('', [$photo(50)]);
+    $describe($alone['media'][0], 'The pier alone');
+    $file = $send('My notes.', [['notes.txt', 'text/plain', "Notes from the pier.\n"]]);
+    $described = $send('More notes.', [['more.txt', 'text/plain', "More notes.\n"]]);
+    $describe($described['media'][0], 'Notes from the second day');
+    $library = '/blog/' . ltrim((string)preg_replace('#^/blog/#', '', $four['media'][0]), '/');
+    $inText = $send('![In the text](' . $library . ') and [About](/pages/about/), [the same](/blog/pages/about/) and [elsewhere](https://example.com/x), with `src="/x.png"` in code.', []);
+    $folder = bts_site($site)['root'] . '/media/2026/01';
+    is_dir($folder) || mkdir($folder, 0755, true);
+    file_put_contents($folder . '/bms-0123456789abcdef01234567.mp4', "A video.\n");
+    file_put_contents($folder . '/harbor tour.mp4', "A video.\n");
+    foreach (['video' => 'bms-0123456789abcdef01234567.mp4', 'named-video' => 'harbor tour.mp4'] as $slug => $name) {
+        bts_run($site, "bms_upsert_database_content(['slug' => \$arguments['slug'], 'title' => 'A tour', 'description' => '', 'body' => 'A tour of the harbor.', 'featured_media' => 'media/2026/01/' . \$arguments['name'], 'date' => date('Y-m-d'), 'stream_created_at' => date('Y-m-d H:i:s')], 'published', \$arguments['slug'] . '.md', (int)\$pdo->query('SELECT id FROM `' . \$prefix . 'users` LIMIT 1')->fetchColumn()); bts_out(true);", ['slug' => $slug, 'name' => $name]);
+    }
+
+    $jar = [];
+    $feed = bts_request($site, '/feed.xml', $jar)['body'];
+    $items = fm_feed($feed);
+    bts_check_same(count($items), 7, 'Posts in the feed');
+    $shown = static function (string $html): array {
+        preg_match_all('/<img ([^>]*)>/', $html, $images);
+        return array_map(static function (string $attributes): array {
+            preg_match('/(?<![^ ])src="([^"]*)"/', $attributes, $source);
+            preg_match('/(?<![^ ])alt="([^"]*)"/', $attributes, $words);
+            return [$source[1] ?? '', html_entity_decode($words[1] ?? 'none', ENT_QUOTES | ENT_HTML5, 'UTF-8')];
+        }, $images[1]);
+    };
+    $address = static fn(string $path): string => $base . '/' . ltrim((string)preg_replace('#^/blog/#', '', $path), '/');
+    $html = $items[$four['slug']]['html'];
+    bts_check(str_starts_with($html, '<p>Four at the pier.</p>'), 'The text comes first');
+    bts_check_same($shown($html), [[$address($four['media'][0]), ''], [$address($four['media'][1]), 'Fog & "gulls" <over> the pier'], [$address($four['media'][2]), ''], [$address($four['media'][3]), '']], 'Its four photos, in their order, with their descriptions');
+    $html = $items[$alone['slug']]['html'];
+    bts_check(preg_match('#^<p>Media post from [^<]+\.</p>\s*<p><img #', $html) === 1, 'A photo without words keeps its line of text, with the photo under it');
+    bts_check_same($shown($html), [[$address($alone['media'][0]), 'The pier alone']], 'That photo');
+    $link = static fn(string $slug): string => preg_match('#<a href="([^"]*)">([^<]*)</a>#', $items[$slug]['html'], $match) === 1 ? $match[2] . ' at ' . basename($match[1]) : 'no link';
+    bts_check_same([$link($file['slug']), $link($described['slug']), $link('video'), $link('named-video')],
+        ['File (TXT) at ' . basename($file['media'][0]), 'Notes from the second day at ' . basename($described['media'][0]), 'Video (MP4) at bms-0123456789abcdef01234567.mp4', 'harbor tour.mp4 at harbor%20tour.mp4'], 'Files are links, by a name people can read');
+    $html = $items[$inText['slug']]['html'];
+    bts_check(str_contains($html, '<a href="' . $base . '/pages/about/">About</a>, <a href="' . $base . '/pages/about/">the same</a> and <a href="https://example.com/x">elsewhere</a>') && str_contains($html, 'src=&quot;/x.png&quot;'), 'The links of a post\'s own text are full, with the folder once, and code stays as it is');
+
+    $sizes = 0;
+    $wrong = [];
+    foreach ($items as $slug => $item) {
+        $sizes += substr_count($item['html'], 'srcset=');
+        foreach (fm_addresses($item['html']) as $one) {
+            if (!str_starts_with($one, $base . '/') && $one !== 'https://example.com/x') {
+                $wrong[] = $slug . ': ' . $one;
+            } elseif (str_starts_with($one, $base . '/media/') && ($answer = bts_request($site, substr($one, strlen(bts_site($site)['base'])), $jar)['status']) !== 200) {
+                $wrong[] = $slug . ': ' . $one . ' answers HTTP ' . $answer;
+            }
+        }
+    }
+    bts_check($wrong === [] && $sizes >= 5, 'Every address in the feed is a full one, and each file answers (' . (implode(', ', $wrong) ?: $sizes . ' pictures with smaller sizes') . ')');
+    bts_check_same([$items[$four['slug']]['title'], $items[$four['slug']]['guid']], ['Four at the pier', $base . '/stream/' . $four['slug'] . '/'], 'The title and the guid');
+    $exported = bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/renderer.php'; bms_set_static_site_export_rendering(true); bts_out(bms_render_rss_feed_from_database('root'));");
+    bts_check(fm_feed((string)$exported) === $items, 'The Static Site Export\'s feed holds the same');
+    bts_site_stop($site);
+});
+
 bts_finish('Featured media test');
