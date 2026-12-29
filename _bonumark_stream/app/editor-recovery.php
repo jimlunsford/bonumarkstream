@@ -238,6 +238,70 @@ function bms_editor_recovery_address_pattern(string $line, array $spans): string
 }
 
 /**
+ * The groups of $outputs with the parts of a list of two kinds as one. To
+ * v0.8.7 a numbered list with bullets under its items was a list for each
+ * run of one kind, and it wrote a blank line between them. A blank line ends
+ * a list, so put back one by one the parts no longer hang together. Lists
+ * with no blank line between them in $older are one group where the page
+ * reads them otherwise than with one; what v0.8.7 made of it is what it made
+ * of each, with a blank line between. Any other blocks read the same either
+ * way, and stay apart, so an edit in one leaves the other to be found.
+ *
+ * @return list<array{from:int, to:int, texts:array<int, string>}>
+ */
+function bms_editor_recovery_whole_lists(array $outputs, array $older): array
+{
+    require_once __DIR__ . '/markdown.php';
+    $groups = [];
+    // The list so far, as bms_markdown_parse_list() reads it: the columns the
+    // items a later one can nest under have their text at, outermost first,
+    // and the kind of the outermost list; null after anything but a list.
+    $open = [];
+    $ordered = null;
+    $end = -2;
+    foreach ($outputs['groups'] as $group) {
+        [$first, $last] = [(int)$outputs['blocks'][$group['from']][0], (int)$outputs['blocks'][$group['to']][1]];
+        $list = [];
+        for ($line = $first; $line <= $last && $list !== null; $line++) {
+            $item = bms_markdown_list_item(rtrim((string)$older[$line]));
+            if ($item === null) {
+                $list = null;
+            } else {
+                $list[] = $item;
+            }
+        }
+        if ($list === null) {
+            $ordered = null;
+            $groups[] = $group;
+            continue;
+        }
+        $under = array_filter($open, static fn(int $column): bool => $column <= $list[0]['indent']);
+        if ($ordered !== null && $first === $end + 1 && ($under !== [] || $ordered === $list[0]['ordered'])) {
+            // It nests under the list before it, or goes on with it.
+            $whole = array_pop($groups);
+            foreach ($group['texts'] as $k => $text) {
+                $whole['texts'][$k] = trim($whole['texts'][$k] . "\n\n" . $text, "\n");
+            }
+            $whole['to'] = $group['to'];
+            $group = $whole;
+        } else {
+            $open = [];
+            $ordered = null;
+        }
+        foreach ($list as $item) {
+            while ($open !== [] && $open[count($open) - 1] > $item['indent']) {
+                array_pop($open);
+            }
+            $ordered = $open === [] ? $item['ordered'] : $ordered;
+            $open[] = $item['text_column'];
+        }
+        $groups[] = $group;
+        $end = $last;
+    }
+    return $groups;
+}
+
+/**
  * Line up a later text with the blocks of an earlier one.
  *
  * $newer holds the later text's lines; $older the earlier text's lines, and
@@ -274,6 +338,7 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
     $n = count($ids);
 
     $placeholders = bms_editor_recovery_placeholder_lines($older);
+    $outputs['groups'] = bms_editor_recovery_whole_lists($outputs, $older);
     $groups = [];
     $options = [];
     foreach ($outputs['groups'] as $g => $group) {
@@ -897,12 +962,19 @@ function bms_editor_recovery_analyze(array $row): array
 
     // Keep what still differs from its original, and check any address put back since.
     $currentText = implode("\n", $currentLines);
+    $filled = static fn(string $text): array => array_values(array_filter(explode("\n", $text), static fn(string $line): bool => !bms_editor_recovery_blank($line)));
     $blocks = [];
     foreach ($findings as $finding) {
         if ($finding['insert'] === null) {
             $now = implode("\n", array_slice($currentLines, $finding['from'], $finding['to'] - $finding['from'] + 1));
             if ($now === $finding['original']) {
                 continue;
+            }
+            if ($finding['reason'] === 'edited' && !empty($finding['lined_up']) && $filled($now) === $filled($finding['original'])) {
+                // The parts of a list of two kinds, put back one by one, as
+                // Restore did through v0.8.11: only the blank lines are left.
+                $finding['state'] = 'found';
+                $finding['reason'] = '';
             }
         } else {
             $now = '';
@@ -1091,7 +1163,7 @@ function bms_editor_recovery_advance(array $items, array $step, array $revision,
             // is the block before the oldest rewrite: a block the owner
             // edited, or restored, after a rewrite is compared with that.
             $reason = $item['tainted'] ? 'edited' : ($item['moved'] ? 'moved' : (($item['ambiguous'] || !$forced) ? 'ambiguous' : ''));
-            $item['findings'] = [$finding($reason === '' ? 'found' : 'unsure', $reason)];
+            $item['findings'] = [$finding($reason === '' ? 'found' : 'unsure', $reason) + ['lined_up' => $forced && !$item['moved'] && !$item['ambiguous']]];
             if (!$strict || $item['moved']) {
                 array_push($findings, ...$item['findings']);
                 continue;
