@@ -37,7 +37,7 @@ function bms_dashboard_pending_review(string $source): array
 function bms_dashboard_scheduled_content(): array
 {
     try {
-        $statement = bms_db()->query("SELECT id, title, content_body AS body, scheduled_at FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' ORDER BY scheduled_at ASC, id ASC");
+        $statement = bms_db()->query("SELECT id, title, status, content_body AS body, content_front_matter, scheduled_at FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' ORDER BY scheduled_at ASC, id ASC");
         if ($statement === false) {
             throw new RuntimeException('Dashboard schedule unavailable.');
         }

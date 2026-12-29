@@ -120,7 +120,7 @@ bms_admin_header('Compare Revision', [
     ['label' => 'Revisions', 'href' => bms_admin_url($revisionsPostId > 0 ? 'revisions.php?post_id=' . $revisionsPostId : 'revisions.php?' . ($postType === 'page' ? 'type=page&' : '') . 'slug=' . urlencode((string)$revision['slug'])), 'style' => 'secondary'],
 ], $postType === 'page' ? 'page-edit.php' : '');
 ?>
-<section class="panel page-intro-panel"><h2><?= htmlspecialchars((string)($revision['title'] ?: $revision['slug']), ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Revision from <?= htmlspecialchars(bms_format_stored_datetime((string)$revision['created_at']), ENT_QUOTES, 'UTF-8') ?> compared to <?= htmlspecialchars($currentLabel !== '' ? $currentLabel : 'current content not found', ENT_QUOTES, 'UTF-8') ?>.</p></section>
+<section class="panel page-intro-panel"><h2><?= htmlspecialchars((bms_stream_listed_title($revision) ?: (string)$revision['slug']), ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Revision from <?= htmlspecialchars(bms_format_stored_datetime((string)$revision['created_at']), ENT_QUOTES, 'UTF-8') ?> compared to <?= htmlspecialchars($currentLabel !== '' ? $currentLabel : 'current content not found', ENT_QUOTES, 'UTF-8') ?>.</p></section>
 <?= bms_revision_has_content($revision) ? bms_revision_other_changes_markup($revision, $currentPost) : '' ?>
 <section class="panel revision-diff-panel">
   <?php if ($revisionSource === '' || $currentSource === ''): ?><div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p>One side of the comparison is missing. The available content is shown below.</p></div></div></div><?php endif; ?>

@@ -104,7 +104,7 @@ bms_admin_header($title, $isPage ? [
       <?php foreach ($revisions as $revision): ?>
         <?php
           $exists = bms_revision_has_content($revision);
-          $displayTitle = trim((string)($revision['title'] ?? '')) ?: (string)$revision['slug'];
+          $displayTitle = ($isPage ? trim((string)($revision['title'] ?? '')) : bms_stream_listed_title($revision)) ?: (string)$revision['slug'];
         ?>
         <tr>
           <td class="title-column">

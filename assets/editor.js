@@ -123,18 +123,18 @@
     return 'file';
   }
 
+  // The words for a library item, as Markdown and as text: on one line, and
+  // without brackets, which would end them. A backslash stays one: the page
+  // shows each one it finds there.
   function cleanMediaLabel(label, fallback) {
     const base = typeof fallback === 'undefined' ? 'Media' : fallback;
     const value = String(label || base || '').replace(/[\r\n\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
     return value || base || '';
   }
 
-  function markdownSafeLabel(label, fallback) {
-    return cleanMediaLabel(label, fallback).replace(/\\/g, '\\\\').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
-  }
-
-  // Code marks in a picture's alt text would make it code, and no picture.
-  function imageAlt(label) {
+  // Code marks in a picture's alt text would make it code, and no picture,
+  // and so would they in its title or in a link's.
+  function withoutCodeMarks(label) {
     return label.replace(/`/g, "'");
   }
 
@@ -146,10 +146,10 @@
   function mediaMarkdown(data, overrideLabel, overrideCaption) {
     const url = cleanUrl(data.url || '#');
     const type = mediaTypeFromMimeOrUrl(data.mime, url);
-    const label = markdownSafeLabel(overrideLabel || data.alt || data.label, 'Media');
+    const label = cleanMediaLabel(overrideLabel || data.alt || data.label, 'Media');
     const caption = markdownSafeInlineText(overrideCaption || data.caption || '');
     let output = '';
-    if (type === 'image') { output = '![' + imageAlt(label) + '](' + url + ')'; }
+    if (type === 'image') { output = '![' + withoutCodeMarks(label) + '](' + url + ')'; }
     else if (type === 'audio') { output = '[Audio: ' + label + '](' + url + ')'; }
     else if (type === 'video') { output = '[Video: ' + label + '](' + url + ')'; }
     else { output = '[' + label + '](' + url + ')'; }
@@ -162,7 +162,7 @@
     const label = cleanMediaLabel(overrideLabel || data.alt || data.label, 'Media');
     const caption = markdownSafeInlineText(overrideCaption || data.caption || '');
     let html = '';
-    if (type === 'image') { html = '<img src="' + escapeHtml(url) + '" alt="' + escapeHtml(imageAlt(label)) + '">'; }
+    if (type === 'image') { html = '<img src="' + escapeHtml(url) + '" alt="' + escapeHtml(withoutCodeMarks(label)) + '">'; }
     else if (type === 'audio') { html = '<audio controls preload="metadata" src="' + escapeHtml(url) + '" data-media-label="' + escapeHtml('Audio: ' + label) + '"></audio>'; }
     else if (type === 'video') { html = '<video controls preload="metadata" src="' + escapeHtml(url) + '" data-media-label="' + escapeHtml('Video: ' + label) + '"></video>'; }
     else { html = '<a href="' + escapeHtml(url) + '">' + escapeHtml(label) + '</a>'; }
@@ -1759,7 +1759,7 @@
 
   function mdTitle(node, written) {
     if (!node.hasAttribute('title')) { return ''; }
-    const title = node.getAttribute('title').replace(/"/g, '');
+    const title = withoutCodeMarks(node.getAttribute('title').replace(/"/g, ''));
     const parts = mdLinkParts(written);
     if (title === '' && !(parts && parts.title === '')) { return ''; }
     return ' "' + title + '"';
@@ -2190,7 +2190,7 @@
       return '[' + label + '](' + target + mdTitle(node, written) + ')';
     }
     if (tag === 'img') {
-      const alt = (node.getAttribute('alt') || '').replace(/[\]\r\n]/g, ' ');
+      const alt = withoutCodeMarks((node.getAttribute('alt') || '').replace(/[\]\r\n]/g, ' '));
       return '![' + alt + '](' + mdTarget(node, 'src', written) + mdTitle(node, written) + ')';
     }
     if (tag === 'audio' || tag === 'video') {

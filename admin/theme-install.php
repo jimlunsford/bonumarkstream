@@ -19,7 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $replaceExisting = !empty($_POST['replace_existing']);
         $activate = !empty($_POST['activate_theme']);
         $result = bms_install_public_theme_zip($_FILES['theme_zip'] ?? [], $replaceExisting, $activate);
-        $message = 'Theme installed: ' . (string)($result['name'] ?? $result['slug'] ?? 'theme') . ', v' . (string)($result['version'] ?? '1.0.0') . '.';
+        $message = 'Theme installed: ' . (string)$result['name'] . ($result['version'] !== '' ? ', v' . $result['version'] : ', with no version given') . '.';
         if (!empty($result['activated'])) {
             $message .= ' It is now active.';
         }

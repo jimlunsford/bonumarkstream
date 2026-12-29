@@ -179,7 +179,7 @@ curl -H "Authorization: Bearer YOUR_API_TOKEN_HERE" \
   "https://example.com/api/v1/stream/posts?status=published&per_page=100&page=1&orderby=id&order=asc&include_html=1"
 ```
 
-`title` is the title of the post's own page, without the site's name: its search title, or the one the site makes from its text, up to 65 characters. The Internal title, which a request that creates a post sends as `title`, is the owner's: no page, feed or search shows it, and the read API doesn't give it. `content.markdown` is the post's text as it was sent.
+`title` is the title of the post's own page, without the site's name: its search title, or the one the site makes from its text, or, for a photo without words, from its day, up to 65 characters. The Internal title, which a request that creates a post sends as `title`, is the owner's: no page, feed or search shows it, and the read API doesn't give it. `content.markdown` is the post's text as it was sent.
 
 The catalog response includes `posts`, `pagination`, and normalized filters. Each published post includes its stable ID, title, slug, status, permalink, description, category, tags, Markdown content, optional rendered HTML, content hash where the site has a usable `security_salt` (see below), pin state, timestamps, and public metadata. The response also sends `X-Bonumark-Total` and `X-Bonumark-Total-Pages` headers.
 A category and each tag have an `id`, a `name` and a `slug`. The `name` tells two tags apart. The `slug` keeps the name's Latin letters and digits, with a number after it when another name has the same one: `C++` is `c`, and `C#` then `c-2`. For a name without a Latin letter or digit, it is made from the name.

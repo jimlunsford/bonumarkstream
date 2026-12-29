@@ -255,8 +255,12 @@ function export_steps_leftovers(string $site): array
     return array_map(static fn(string $path): string => substr($path, strlen($private) + 1), array_merge(glob($private . '/tmp/exports/*') ?: [], glob($private . '/tmp/static-site-exports/*') ?: []));
 }
 
-/** Send a request and stop its process part way through, as a host's time limit or a crash would; then restart the server. */
-function export_steps_kill_during(string $site, array $owner, array $form, float $after): void
+/**
+ * Send a request and stop its process part way through, as a host's time
+ * limit or a crash would; then restart the server. True when the request was
+ * still at work: it sent no answer.
+ */
+function export_steps_kill_during(string $site, array $owner, array $form, float $after): bool
 {
     $address = bts_site($site)['address'];
     $socket = stream_socket_client('tcp://' . $address, $error, $message, 5);
@@ -279,9 +283,10 @@ function export_steps_kill_during(string $site, array $owner, array $form, float
         posix_kill($pid, 9);
     }
     stream_set_timeout($socket, 30);
-    stream_get_contents($socket);
+    $answer = (string)stream_get_contents($socket);
     fclose($socket);
     bts_site_restart($site);
+    return $answer === '';
 }
 
 $hook = sys_get_temp_dir() . '/bms-export-steps-hook-' . bin2hex(random_bytes(4)) . '.php';
@@ -297,7 +302,11 @@ file_put_contents($builder, $instrumented);
 $work = sys_get_temp_dir() . '/bms-export-steps-' . bin2hex(random_bytes(4));
 mkdir($work, 0700);
 
-bts_section('A Full export of a ' . number_format($postCount) . '-post site in steps', static function () use ($site, $postCount, $work): void {
+// What was left of the export after its first step, in seconds: the next
+// section stops steps within it, however fast this machine is.
+$secondsLeft = 0.0;
+
+bts_section('A Full export of a ' . number_format($postCount) . '-post site in steps', static function () use ($site, $postCount, $work, &$secondsLeft): void {
     $seeded = export_steps_seed($site, $postCount);
     $owner = bts_login($site);
     export_steps_measurements($site);
@@ -307,6 +316,7 @@ bts_section('A Full export of a ' . number_format($postCount) . '-post site in s
     bts_check($response['status'] === 200 && str_contains(bts_header($response, 'Content-Type'), 'application/zip'), 'The Full export of ' . number_format((int)$seeded['posts']) . ' posts downloads after ' . $run['steps'] . ' step(s) in ' . $run['seconds'] . ' s');
     $cpu = array_column($requests, 'cpu');
     $wall = array_column($requests, 'wall');
+    $secondsLeft = (float)array_sum(array_slice($wall, 1));
     $peaks = array_column($requests, 'peak');
     $fatal = array_values(array_filter(array_column($requests, 'fatal')));
     fwrite(STDOUT, '  per step: CPU ' . implode(', ', $cpu) . ' s; wall ' . implode(', ', $wall) . ' s; peak ' . implode(', ', array_map(static fn(int $peak): string => round($peak / 1048576, 1) . ' MB', $peaks)) . "\n");
@@ -355,18 +365,22 @@ bts_section('A Full export of a ' . number_format($postCount) . '-post site in s
     bts_check(export_steps_leftovers($site) === [], 'Nothing is left in the export folders after the download');
 });
 
-bts_section('A step stopped part way is continued', static function () use ($site, $work): void {
+bts_section('A step stopped part way is continued', static function () use ($site, $work, &$secondsLeft): void {
     $owner = bts_login($site);
     $kills = 0;
-    $run = export_steps_run($site, $owner, 'full', static function (int $step, string $page) use ($site, &$owner, &$kills): void {
-        // Stop the next two steps part way, at different points.
-        if ($step <= 2 && preg_match('/name="export_token" value="([a-f0-9]+)"/', $page, $match) === 1) {
-            export_steps_kill_during($site, $owner, ['csrf_token' => bts_token($page), 'export_action' => 'continue', 'export_token' => $match[1]], $step === 1 ? 1.5 : 4.0);
-            $kills++;
+    $run = export_steps_run($site, $owner, 'full', static function (int $step, string $page) use ($site, &$owner, &$kills, &$secondsLeft): void {
+        // Stop the next step part way twice, at different points: after 1.5
+        // and 4 seconds, or sooner when the whole export has less left.
+        foreach ($step === 1 ? [min(1.5, $secondsLeft * 0.15), min(4.0, $secondsLeft * 0.4)] : [] as $after) {
+            $page = bts_request($site, '/admin/export.php', $owner)['body'];
+            if (preg_match('/name="export_token" value="([a-f0-9]+)"/', $page, $match) === 1
+                && export_steps_kill_during($site, $owner, ['csrf_token' => bts_token($page), 'export_action' => 'continue', 'export_token' => $match[1]], $after)) {
+                $kills++;
+            }
         }
     });
     $response = $run['response'];
-    bts_check($kills >= 1 && $response['status'] === 200 && str_contains(bts_header($response, 'Content-Type'), 'application/zip'), 'After ' . $kills . ' step(s) were stopped part way, Continue Export finishes the export (' . $run['steps'] . ' more steps)');
+    bts_check($kills === 2 && $response['status'] === 200 && str_contains(bts_header($response, 'Content-Type'), 'application/zip'), 'After ' . $kills . ' step(s) were stopped part way, Continue Export finishes the export (' . $run['steps'] . ' more steps)');
     $zipPath = $work . '/resumed.zip';
     file_put_contents($zipPath, $response['body']);
     $entries = export_steps_entries($zipPath);

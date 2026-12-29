@@ -661,8 +661,10 @@
     },
     {
       "name": "Run Theme Settings test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 22, "php81-mariadb": 18, "php83-mysql": 22, "php83-mariadb": 18, "php84-mariadb": 18, "php85-mysql": 22},
+      "needs": ["chrome"],
       "run": [
+        "node --check scripts/theme-settings-browser-test.cjs",
         "php scripts/theme-settings-runtime-test.php"
       ]
     },

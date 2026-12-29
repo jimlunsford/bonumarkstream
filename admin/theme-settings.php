@@ -30,7 +30,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $rawThemeSettings = is_array($_POST['theme_settings'] ?? null) ? $_POST['theme_settings'] : [];
 
     try {
-        bms_set_setting('active_public_theme', $postedPackage);
+        // Settings only: while Midnight Ledger stands in for a theme that
+        // can't be used, that one stays the chosen theme.
         bms_save_public_theme_settings($postedPackage, $rawThemeSettings);
         bms_flash('Theme settings saved. Dynamic public routes use the updated theme values immediately.', 'success');
         bms_redirect(bms_admin_url('theme-settings.php'));
@@ -46,6 +47,7 @@ $activeSettings = bms_public_theme_settings($activePackage);
 $settingsSchema = bms_public_theme_settings_schema($activePackage);
 $screenshotUrl = bms_public_theme_screenshot_url($activeTheme);
 $activeHealth = is_array($activeTheme['health'] ?? null) ? $activeTheme['health'] : bms_public_theme_package_health($activeTheme);
+$notLoaded = bms_public_theme_not_loaded();
 
 bms_admin_header('Theme Settings', [
     ['label' => 'Themes', 'href' => bms_admin_url('theme.php'), 'style' => 'secondary'],
@@ -54,6 +56,9 @@ bms_admin_header('Theme Settings', [
 <div class="appearance-detail">
 <p class="meta settings-detail-intro">Settings for <strong><?= htmlspecialchars((string)($activeTheme['name'] ?? 'the active theme'), ENT_QUOTES, 'UTF-8') ?></strong>. These values change the public site only.</p>
 <p class="meta"><?= htmlspecialchars((string)($activeHealth['label'] ?? 'Theme health'), ENT_QUOTES, 'UTF-8') ?></p>
+<?php if ($notLoaded !== null): ?>
+<div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong><?= htmlspecialchars($notLoaded['name'], ENT_QUOTES, 'UTF-8') ?> is chosen, but the site can't use it.</strong><p><?= htmlspecialchars(implode(' ', $notLoaded['errors']) . ' The site shows ' . (string)($activeTheme['name'] ?? 'Midnight Ledger') . ' in its place, and these are its settings. Saving them doesn\'t change the theme you chose.', ENT_QUOTES, 'UTF-8') ?></p></div></div></div>
+<?php endif; ?>
 
 <form method="post" class="appearance-theme-settings-form">
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
@@ -131,12 +136,12 @@ bms_admin_header('Theme Settings', [
       </div>
       <div class="appearance-active-theme-copy">
         <h2 class="heading-flush">Active theme: <?= htmlspecialchars((string)($activeTheme['name'] ?? 'Midnight Ledger'), ENT_QUOTES, 'UTF-8') ?></h2>
-        <p class="meta"><?= htmlspecialchars((string)($activeTheme['description'] ?? 'A Bonumark Stream public theme.'), ENT_QUOTES, 'UTF-8') ?></p>
+        <p class="meta"><?= htmlspecialchars((string)$activeTheme['description'] ?: 'No description is given.', ENT_QUOTES, 'UTF-8') ?></p>
       </div>
       <dl class="appearance-theme-facts appearance-active-theme-facts">
         <div><dt>Slug</dt><dd><code><?= htmlspecialchars((string)($activeTheme['slug'] ?? $activePackage), ENT_QUOTES, 'UTF-8') ?></code></dd></div>
-        <div><dt>Version</dt><dd><?= htmlspecialchars((string)($activeTheme['version'] ?? '1.0.0'), ENT_QUOTES, 'UTF-8') ?></dd></div>
-        <div><dt>Author</dt><dd><?= htmlspecialchars((string)($activeTheme['author'] ?? 'Bonumark'), ENT_QUOTES, 'UTF-8') ?></dd></div>
+        <div><dt>Version</dt><dd><?= htmlspecialchars((string)$activeTheme['version'] ?: 'Not given', ENT_QUOTES, 'UTF-8') ?></dd></div>
+        <div><dt>Author</dt><dd><?= htmlspecialchars((string)$activeTheme['author'] ?: 'Not given', ENT_QUOTES, 'UTF-8') ?></dd></div>
         <div><dt>Fields</dt><dd><?= count($settingsSchema) ?></dd></div>
       </dl>
       <a class="button-link secondary appearance-full-action" href="<?= htmlspecialchars(bms_admin_url('theme.php'), ENT_QUOTES, 'UTF-8') ?>">Choose Another Theme</a>

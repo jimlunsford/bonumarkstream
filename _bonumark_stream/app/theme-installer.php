@@ -350,7 +350,7 @@ function bms_theme_installer_install_candidate(array $candidate, bool $replaceEx
         return [
             'slug' => $slug,
             'name' => (string)($installed['name'] ?? $slug),
-            'version' => (string)($installed['version'] ?? '1.0.0'),
+            'version' => (string)$installed['version'],
             'activated' => $activate,
         ];
     } catch (Throwable $e) {
@@ -369,6 +369,8 @@ function bms_theme_installer_install_candidate(array $candidate, bool $replaceEx
             @rename($backupAssets, $targetAssets);
         }
         throw $e;
+    } finally {
+        bms_public_theme_files_changed();
     }
 }
 

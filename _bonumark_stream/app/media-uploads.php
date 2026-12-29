@@ -268,7 +268,8 @@ function bms_media_upload(array $file, string $altText = '', string $caption = '
     // Inside a hold, the file waits in the hold's folder until its record is saved.
     $destination = bms_media_write_target('media/' . $relative);
     $dir = dirname($destination);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
+    // Another upload can make the month's folder at the same moment.
+    if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
         throw new RuntimeException('Could not create the media upload folder.');
     }
 

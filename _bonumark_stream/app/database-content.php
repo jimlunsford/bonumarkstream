@@ -418,7 +418,7 @@ function bms_post_holding_slug(string $slug, array $statuses, string $postType =
         $params['status' . $index] = $status;
     }
     try {
-        $stmt = bms_db()->prepare('SELECT id, title, slug, status, post_type, content_body FROM ' . bms_table('posts') . ' WHERE slug = :slug AND post_type = :post_type AND id <> :except_id AND status IN (' . implode(', ', $placeholders) . ') ORDER BY id ASC LIMIT 1');
+        $stmt = bms_db()->prepare('SELECT id, title, slug, status, post_type, content_body, content_front_matter, created_at, published_at, scheduled_at FROM ' . bms_table('posts') . ' WHERE slug = :slug AND post_type = :post_type AND id <> :except_id AND status IN (' . implode(', ', $placeholders) . ') ORDER BY id ASC LIMIT 1');
         $stmt->execute($params);
         $row = $stmt->fetch();
         if (!is_array($row) && $params['post_type'] === 'stream' && in_array('trash', $statuses, true)) {
@@ -451,10 +451,50 @@ function bms_stream_slug_blocker_message(array $holder): string
     return 'The ' . ((string)($holder['status'] ?? '') === 'scheduled' ? 'scheduled' : 'published') . ' post “' . bms_post_name_for_message($holder) . '” already uses this slug. Change its slug or this post\'s slug first.';
 }
 
+/**
+ * The title Admin lists a Stream Post with, and names it by: its Internal
+ * title, or, while that is only the name the site gave the post's own first
+ * file (bms_stream_stored_name_words()), the one a save makes now. $post is a
+ * post as it is read, or a row with its text and its content_front_matter.
+ */
+function bms_stream_listed_title(array $post): string
+{
+    $title = trim((string)($post['title'] ?? ''));
+    if (!str_starts_with($title, 'bms ') || (string)($post['post_type'] ?? 'stream') === 'page') {
+        return $title;
+    }
+    require_once __DIR__ . '/renderer.php';
+    if (!is_array($post['front_matter'] ?? null)) {
+        $post = bms_database_row_to_content_page(['content_body' => $post['content_body'] ?? $post['body'] ?? ''] + $post);
+    }
+    $media = bms_stream_first_media($post);
+    return $title !== bms_stream_stored_name_words($media) ? $title
+        : bms_stream_generated_post_title((string)($post['body'] ?? ''), bms_stream_public_datetime_on_site_clock($post), $media);
+}
+
+/**
+ * The columns of the posts table $alias that bms_with_listed_post_title()
+ * reads, for a list of comments or replies. The post's text is read only
+ * where its title can need it.
+ */
+function bms_listed_post_columns(string $alias): string
+{
+    $needed = static fn(string $column, string $as): string => "CASE WHEN {$alias}.title LIKE 'bms %' THEN {$alias}.{$column} END AS {$as}";
+    return "{$alias}.title AS post_title, {$alias}.status AS post_status, {$alias}.published_at AS post_published_at, {$alias}.scheduled_at AS post_scheduled_at, "
+        . $needed('content_body', 'post_body') . ', ' . $needed('content_front_matter', 'post_front_matter');
+}
+
+/** A comment's or a reply's $row, whose post is in the columns of bms_listed_post_columns(), with bms_stream_listed_title() as its post_title. */
+function bms_with_listed_post_title(array $row): array
+{
+    $row['post_title'] = bms_stream_listed_title(['title' => $row['post_title'] ?? '', 'status' => $row['post_status'] ?? '', 'content_body' => $row['post_body'] ?? '', 'content_front_matter' => $row['post_front_matter'] ?? '', 'published_at' => $row['post_published_at'] ?? '', 'scheduled_at' => $row['post_scheduled_at'] ?? '']);
+    return array_diff_key($row, ['post_status' => true, 'post_body' => true, 'post_front_matter' => true, 'post_published_at' => true, 'post_scheduled_at' => true]);
+}
+
 /** A post's title for a message, or the start of its text when it has none. */
 function bms_post_name_for_message(array $row): string
 {
-    $title = trim((string)($row['title'] ?? ''));
+    $title = bms_stream_listed_title($row);
     if ($title === '') {
         $title = bms_stream_limit_text(bms_stream_clean_text_for_seo((string)($row['content_body'] ?? $row['body'] ?? '')), 72, '…');
     }

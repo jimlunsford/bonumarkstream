@@ -994,7 +994,7 @@ function bms_link_recovery_page(int $page, int $perPage = BMS_LINK_RECOVERY_PER_
             'post_id' => (int)$row['id'],
             'post_type' => (string)$row['post_type'] === 'page' ? 'page' : 'stream',
             'status' => (string)$content['status'],
-            'title' => (string)$content['title'],
+            'title' => bms_stream_listed_title($content),
             'slug' => (string)$content['slug'],
             'filename' => (string)$content['filename'],
             'updated_at' => (string)($row['updated_at'] ?? ''),

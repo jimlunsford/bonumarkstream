@@ -354,7 +354,7 @@ bms_admin_header('Content');
           $file = (string)($item['filename'] ?? '');
           $postId = (int)($item['post_id'] ?? 0);
           $canPublishItem = $itemStatus !== 'trash' ? bms_current_user_can('publish_content', bms_content_subject_for_file($itemStatus === 'published' ? 'published' : ($itemStatus === 'scheduled' ? 'scheduled' : 'drafts'), $file, $item)) : false;
-          $itemTitle = trim((string)($item['title'] ?? ''));
+          $itemTitle = bms_stream_listed_title($item);
           // A title an old version made from the text is listed as the text's start.
           if ($itemTitle === '' || bms_stream_title_made_before_v050($itemTitle, (string)($item['body'] ?? ''))) {
               $itemTitle = bms_stream_admin_title_from_body((string)($item['body'] ?? ''), (string)($item['stream_created_at'] ?? $item['date'] ?? ''));

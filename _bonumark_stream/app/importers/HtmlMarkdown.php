@@ -667,11 +667,16 @@ final class BMS_HtmlMarkdown
         return '[' . $text . '](' . $address . self::markdownTitle($title) . ')';
     }
 
-    /** An image as Markdown the renderer reads back, ![alt](address "title"), or '' for one the public page cannot show or whose alt text has a "]". */
+    /**
+     * An image as Markdown the renderer reads back, ![alt](address "title"),
+     * or '' for one the public page cannot show or whose alt text has a "]".
+     * A code mark in the alt text is an apostrophe: the page reads code
+     * before images, and a pair of them would leave no image.
+     */
     private static function markdownImage(string $src, string $alt, string $title): string
     {
         $address = self::address($src);
-        $alt = self::oneLine($alt);
+        $alt = str_replace('`', "'", self::oneLine($alt));
         if ($address === '' || str_contains($alt, ']')) {
             return '';
         }
@@ -693,10 +698,10 @@ final class BMS_HtmlMarkdown
         return $clean === '#' ? '' : $clean;
     }
 
-    /** A title as Markdown, ' "title"', or '' for none or one with a double quote, which would end it. */
+    /** The title of an image or a link as Markdown, ' "title"', or '' for none or one with a double quote, which would end it. A code mark is an apostrophe, as in alt text. */
     private static function markdownTitle(string $title): string
     {
-        $title = self::oneLine($title);
+        $title = str_replace('`', "'", self::oneLine($title));
         return $title === '' || str_contains($title, '"') ? '' : ' "' . $title . '"';
     }
 

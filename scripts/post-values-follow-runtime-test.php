@@ -38,6 +38,12 @@
  * - They follow the text that Recovery puts back too, and an imported draft
  *   follows as one written here: the number an import gives an address that
  *   is taken is the site's.
+ * - A photo posted without words is called "Media post from" its day, never by
+ *   the name the site gave its file, wherever a visitor or Admin's lists show
+ *   a title, and its address is stream-post with a number. A post that has
+ *   that name from v0.8.11 or earlier reads the same, keeps it stored and
+ *   keeps a public address until words are added, which it then follows. The
+ *   name of another file, or any other words, are the owner's (Work 92).
  * - The composer, the full editor and Quick Edit say under the Internal title
  *   that the address is made from it while Slug is blank, and it is.
  * - No post gets /stream/page/ or /stream/stream/, the archive's addresses:
@@ -63,13 +69,22 @@ $source = (string)getenv('BMS_POST_VALUES_TEST_SOURCE') ?: dirname(__DIR__);
 const PV_FIRST = 'Thinking of leaving Kowalskifirm in March.';
 const PV_MADE = ['title', 'seo_title', 'description', 'slug'];
 
-/** Send the composer's form; returns the new post's id. */
-function pv_compose(string $site, array &$owner, array $fields, string $action = 'draft'): int
+/** Send the composer's form, with $photos new photos; returns the new post's id. */
+function pv_compose(string $site, array &$owner, array $fields, string $action = 'draft', int $photos = 0): int
 {
+    static $shade = 0;
+    $files = [];
+    for ($number = 0; $number < $photos; $number++) {
+        $image = imagecreatetruecolor(60, 40);
+        imagefill($image, 0, 0, (int)imagecolorallocate($image, ++$shade % 256, 90, 160));
+        ob_start();
+        imagepng($image);
+        $files["stream_media[{$number}]"] = ['pier-' . $shade . '.png', 'image/png', (string)ob_get_clean()];
+    }
     $composer = bts_request($site, '/admin/stream-composer.php', $owner);
     $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
     $last = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
-    bts_request($site, '/admin/quick-post.php', $owner, $fields + ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key, 'stream_submit_action' => $action, 'location_control_present' => '1']);
+    bts_request($site, '/admin/quick-post.php', $owner, $fields + ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key, 'stream_submit_action' => $action, 'location_control_present' => '1'], ['files' => $files]);
     $id = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
     if ($id <= $last) {
         throw new RuntimeException('The composer saved no post.');
@@ -833,6 +848,161 @@ bts_section('What v0.8.7 made of a post that begins with a tag follows its text'
     $store($id, ['title' => 'My own words', 'seo_title' => $dated('2026-12-05')['seo_title'], 'description' => 'Short-form stream post from The \\"Boat\\" Blog on December 5, 2026.']);
     $check('One such with a title of the owner\'s', $id, $own);
     bts_site_stop($site);
+});
+
+/** What names the published post to a visitor: its page's title, its share card, the feed and the read API's title. */
+function pv_names(string $site, int $id): array
+{
+    $jar = [];
+    $post = pv_post($site, $id);
+    $page = bts_request($site, '/stream/' . $post['slug'] . '/', $jar)['body'];
+    preg_match('#<title>(.*?) \|#s', $page, $tab);
+    preg_match('#og:title" content="([^"]*)#', $page, $card);
+    preg_match('#<title>([^<]*)</title>\s*<link>[^<]*/stream/' . preg_quote($post['slug'], '#') . '/</link>#', bts_request($site, '/feed.xml', $jar)['body'], $feed);
+    $api = bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/api.php'; \$s = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = ?'); \$s->execute([\$arguments['id']]); bts_out(bms_api_stream_post_read_payload(\$s->fetch())['title']);", ['id' => $id]);
+    return array_values(array_unique([$tab[1] ?? 'no title', $card[1] ?? 'no card', $feed[1] ?? 'not in the feed', $api]));
+}
+
+/** The post as v0.8.11 stored a photo without words: called, and with $slug addressed, by its first file's name. Returns that name. */
+function pv_named_by_file(string $site, int $id, bool $slug = true, array $values = []): string
+{
+    $row = bts_row($site, 'posts', 'id = ?', [$id]);
+    $front = json_decode((string)$row['content_front_matter'], true);
+    $file = pathinfo((string)$front['featured_media'], PATHINFO_FILENAME);
+    $name = str_replace('-', ' ', $file);
+    $front = array_replace($front, ['title' => $name, 'seo_title' => $name], $values, ['slug' => $slug ? $file : $row['slug']]);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'posts` SET title = ?, slug = ?, markdown_path = REPLACE(markdown_path, ?, ?), content_front_matter = ? WHERE id = ?')
+        ->execute([$front['title'], $front['slug'], $row['slug'] . '.md', $front['slug'] . '.md', json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+    return $name;
+}
+
+bts_section('A photo without words is called by its day, not by its file\'s name', static function () use ($site, &$owner): void {
+    $day = static fn(int $id): string => 'Media post from ' . date('M j, Y', (int)strtotime(pv_post($site, $id)['front']['stream_created_at']));
+    $first = pv_compose($site, $owner, ['stream_body' => ''], 'publish', 1);
+    $second = pv_compose($site, $owner, ['stream_body' => ''], 'publish', 2);
+    foreach ([$first => 'stream-post', $second => 'stream-post-2'] as $id => $slug) {
+        $post = pv_post($site, $id);
+        bts_check_same([$post['title'], $post['seo_title'], $post['slug'], pv_names($site, $id)], [$day($id), $day($id), $slug, [$day($id)]], 'A new one: its title, search title and address, and what a visitor reads');
+    }
+
+    // As v0.8.11 left them: one published, one draft.
+    $out = pv_compose($site, $owner, ['stream_body' => ''], 'publish', 2);
+    $name = pv_named_by_file($site, $out);
+    $address = pv_post($site, $out)['slug'];
+    bts_expect(preg_match('/^bms-[0-9a-f]{24}$/D', $address) === 1 && str_replace('-', ' ', $address) === $name, 'The post is called and addressed as v0.8.11 stored it');
+    bts_check_same(pv_names($site, $out), [$day($out)], 'What a visitor reads of a post with such a title');
+    bts_run($site, "\$pdo->prepare('INSERT INTO `' . \$prefix . 'comments` (post_id, post_slug, user_id, body, status, created_at, updated_at) SELECT id, slug, author_id, \\'Nice.\\', \\'approved\\', NOW(), NOW() FROM `' . \$prefix . 'posts` WHERE id = ?')->execute([\$arguments['id']]);", ['id' => $out]);
+    foreach (['/admin/content.php?status=published' => 'Content', '/admin/comments.php' => 'Comments', '/account.php' => 'My stream posts', '/admin/quick-edit.php?id=' . $out => 'Quick Edit\'s heading'] as $path => $list) {
+        $html = bts_request($site, $path, $owner)['body'];
+        bts_check(!preg_match('#>\s*' . $name . '\s*<#', $html) && preg_match('#>\s*' . preg_quote($day($out), '#') . '\s*<#', $html) === 1, $list . ' names it so too');
+    }
+    $before = bts_row($site, 'posts', 'id = ?', [$out]);
+    pv_save($site, $owner, 'edit', $out);
+    pv_save($site, $owner, 'quick-edit', $out);
+    $post = pv_post($site, $out);
+    bts_check_same([$post['title'], $post['seo_title'], $post['slug'], $post['description']], [$name, $name, $address, (string)$before['description']], 'Saved untouched in the full editor and in Quick Edit, its stored title, search title, address and description');
+    pv_quick($site, $owner, $out, 'The pier at dawn.');
+    $post = pv_post($site, $out);
+    bts_check_same([$post['title'], $post['seo_title'], $post['slug'], pv_names($site, $out)], ['The pier at dawn', 'The pier at dawn', $address, ['The pier at dawn']], 'With words added, its title, search title and address, and what a visitor reads');
+
+    $draft = pv_compose($site, $owner, ['stream_body' => ''], 'draft', 1);
+    $name = pv_named_by_file($site, $draft);
+    pv_save($site, $owner, 'edit', $draft);
+    bts_check_same(array_intersect_key(pv_post($site, $draft), ['title' => 1, 'slug' => 1]), ['title' => $name, 'slug' => str_replace(' ', '-', $name)], 'A draft with such a title, saved untouched');
+    pv_save($site, $owner, 'edit', $draft, ['body_markdown' => 'The pier at noon.']);
+    $post = pv_post($site, $draft);
+    bts_check_same([$post['title'], $post['seo_title'], $post['slug']], ['The pier at noon', 'The pier at noon', 'the-pier-at-noon'], 'With words added, the draft\'s title, search title and address');
+
+    // Such a draft whose photos change places first: its address names the
+    // photo that was first, so it gives way with it. A public one stays.
+    foreach (['draft' => 'the-pier-at-dusk', 'publish' => ''] as $action => $follows) {
+        $id = pv_compose($site, $owner, ['stream_body' => ''], $action, 2);
+        pv_named_by_file($site, $id);
+        $address = pv_post($site, $id)['slug'];
+        $form = pv_form($site, $owner, 'edit', $id);
+        pv_save($site, $owner, 'edit', $id, ['featured_media' => $form['media_gallery[]'], 'media_gallery[]' => $form['featured_media']]);
+        $post = pv_post($site, $id);
+        bts_check_same([basename((string)$post['front']['featured_media']) === basename($form['media_gallery[]']), $post['title'], $action === 'draft' ? (bool)preg_match('/^stream-post(-\d+)?$/D', $post['slug']) : $post['slug'] === $address], [true, $day($id), true], 'With its photos in another order, the ' . ($action === 'draft' ? 'draft' : 'public post') . '\'s first photo, its title and whether its address is right');
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'The pier at dusk.']);
+        $post = pv_post($site, $id);
+        bts_check_same([$post['title'], $post['slug']], ['The pier at dusk', $follows ?: $address], 'And with words added after that, its title and address');
+    }
+
+    // A post that got words from an old version, which left the titles.
+    $old = pv_compose($site, $owner, ['stream_body' => 'Fog on the pier.'], 'publish', 1);
+    pv_named_by_file($site, $old, false);
+    bts_check_same(pv_names($site, $old), ['Fog on the pier'], 'What a visitor reads of one that has words');
+
+    // What the migrations and a restored revision do with it.
+    $changes = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/generated-text-migration.php';
+        $name = 'bms 0123456789abcdef01234567';
+        $front = json_encode(['title' => $name, 'seo_title' => $name, 'featured_media' => '/media/2026/01/bms-0123456789abcdef01234567.jpg', 'stream_created_at' => '2025-11-05 12:00:00']);
+        $o = [];
+        foreach (['', '<p>Fog on the pier.</p>'] as $body) {
+            foreach ([false, true] as $passedOver) {
+                $o[] = bms_generated_text_changes(['post_type' => 'stream', 'title' => $name, 'description' => 'The owner\'s own.', 'content_body' => $body, 'content_front_matter' => $front, 'created_at' => '2025-11-05 12:00:00'], $passedOver);
+            }
+        }
+        bts_out($o);
+        PHP);
+    bts_check_same($changes, [[], [], ['title' => 'Fog on the pier', 'seo_title' => 'Fog on the pier'], []], 'An upgrade leaves the stored name of a photo without words, and names one that has them as before');
+
+    // The Title field cleared: the search title goes with it.
+    $cleared = pv_compose($site, $owner, ['stream_body' => ''], 'publish', 1);
+    pv_named_by_file($site, $cleared);
+    pv_save($site, $owner, 'edit', $cleared, ['stream_title' => '']);
+    $post = pv_post($site, $cleared);
+    bts_check_same([$post['title'], $post['seo_title']], [$day($cleared), $day($cleared)], 'With the Title field cleared, the title and the search title');
+    pv_quick($site, $owner, $cleared, 'Rain on the pier.');
+    $post = pv_post($site, $cleared);
+    bts_check_same([$post['title'], $post['seo_title']], ['Rain on the pier', 'Rain on the pier'], 'And with words added after that');
+});
+
+bts_section('Any other title of a photo is the owner\'s', static function () use ($site, &$owner): void {
+    $other = 'bms 0123456789abcdef01234567';
+    foreach (['My pier', $other, 'bms'] as $typed) {
+        $id = pv_compose($site, $owner, ['stream_body' => ''], 'publish', 1);
+        pv_named_by_file($site, $id, false, ['title' => $typed, 'seo_title' => $typed]);
+        bts_check_same(pv_names($site, $id), [$typed], 'What a visitor reads of a photo with the title ' . $typed);
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Words that came later.']);
+        $post = pv_post($site, $id);
+        bts_check_same([$post['title'], $post['seo_title']], [$typed, $typed], 'With words added, its title and search title');
+    }
+    // v0.8.11 gave both titles the file's name, so a date beside it was typed.
+    foreach (['title', 'seo_title'] as $field) {
+        $id = pv_compose($site, $owner, ['stream_body' => ''], 'publish', 1);
+        $typed = pv_post($site, $id)['title'];
+        pv_named_by_file($site, $id, false, [$field => $typed]);
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Words that came later.']);
+        $post = pv_post($site, $id);
+        bts_check_same([$post[$field], $post[$field === 'title' ? 'seo_title' : 'title']], [$typed, 'Words that came later'], 'A typed ' . $field . ' with a date, and the other one, with words added');
+    }
+    $made = bts_run($site, <<<'PHP'
+        $o = [];
+        foreach (['2026/01/IMG_1234.jpg', '2026/01/bms-internationalization.png', '2026/01/bms-pier.png', '2026/01/bms-0123456789abcdef01234567.png', '2026/01/bms-0123456789abcdef01234567-1767000000.webp'] as $file) {
+            $media = bms_stream_media_context_from_path('/media/' . $file);
+            $o[] = [bms_stream_generated_post_title('', '2026-01-05 12:00:00', '/media/' . $file, $media), bms_stream_slug_base('', '', $media)];
+        }
+        bts_out($o);
+        PHP);
+    bts_check_same($made, [['IMG 1234', 'img-1234'], ['bms internationalization', 'bms-internationalization'], ['bms pier', 'bms-pier'], ['Media post from Jan 5, 2026', 'stream-post'], ['Media post from Jan 5, 2026', 'stream-post']], 'The title and address of files a person named, and of two the site named');
+});
+
+bts_section('A photo\'s title has the day its page shows, on the site\'s clock', static function () use ($site, &$owner): void {
+    // A zone in which it is another day now than in UTC, which the publish time is stored in.
+    $zone = (string)bts_run($site, "bts_out(bms_setting('timezone', '')); bms_set_setting('timezone', \$arguments['zone']);", ['zone' => (int)gmdate('G') < 10 ? 'Pacific/Honolulu' : 'Pacific/Kiritimati']);
+    $id = pv_compose($site, $owner, ['stream_body' => ''], 'publish', 1);
+    $jar = [];
+    foreach (['a new one', 'one as v0.8.11 stored it'] as $which) {
+        if ($which !== 'a new one') {
+            pv_named_by_file($site, $id);
+        }
+        preg_match('#<time datetime="[^"]*"[^>]*>\s*(\w{3} \d+, \d{4})#', bts_request($site, '/stream/' . pv_post($site, $id)['slug'] . '/', $jar)['body'], $shown);
+        bts_check_same(pv_names($site, $id), ['Media post from ' . ($shown[1] ?? 'no time')], 'What a visitor reads of ' . $which);
+    }
+    bts_check(!str_contains(pv_names($site, $id)[0], gmdate('M j, Y')), 'That day is not UTC\'s');
+    bts_run($site, "bms_set_setting('timezone', \$arguments['zone']);", ['zone' => $zone]);
 });
 
 bts_section('Under the Internal title, the help says what a blank Slug does', static function () use ($site, &$owner): void {

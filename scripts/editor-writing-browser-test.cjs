@@ -435,6 +435,11 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await fill('Intro.'); await select('p', -1);
     await paste('x', '<p>One <img src="' + held + '" alt="a"> two <img src="file:///C:/a.png" alt="b"></p><p><img src="' + base + '/a.png" alt="c"></p>');
     same([await note(), await read()], ['2 pictures in it were not pasted. Use Add Media to upload them and put them here.', 'Intro.\n\nOne two\n\n![c](' + base + '/a.png)'], 'So is one on the computer it was copied from, and a picture with an address stays');
+    // Code marks in a picture's words would make it code, and so would they
+    // in a link's title. A picture that was there keeps what is written.
+    await fill('![A ` mark](' + base + '/b.png "One ` more")\n\nIntro.'); await select('p[data-md-block="1"]', -1);
+    await paste('x', '<p>One <img src="' + base + '/a.png" alt="The `ls` command" title="Its `-l` option"> and <a href="' + base + '/x" title="The `ls` page">a <code>link</code></a></p>');
+    same(await read(), '![A ` mark](' + base + '/b.png "One ` more")\n\nIntro.One ![The \'ls\' command](' + base + '/a.png "Its \'-l\' option") and [a `link`](' + base + '/x "The \'ls\' page")', 'A pasted picture and a pasted link with code marks in their words keep them as apostrophes');
   });
 
   await step('Bullets and Numbers', async () => {
@@ -467,6 +472,12 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await shown(), "![The 'ls' command](x)\n\nFirst.", 'Alt text with code marks keeps its picture, in the Markdown field');
     await fill('First.'); await select('p', -1); await add('The `ls` command');
     same(await shown(), "First.![The 'ls' command](x)", 'and in Visual mode');
+    // The page shows each backslash it finds in alt text, so one is written once.
+    const words = 'C:\\dir [x] and a\\';
+    await atTop('First.'); await add(words);
+    same(await shown(), '![C:\\dir x and a\\](x)\n\nFirst.', 'A backslash in alt text is written once, in the Markdown field');
+    await fill('First.'); await select('p', -1); await add(words);
+    same([await shown(), await page.evaluate(() => { const picture = document.querySelector('#visual-editor img'); return picture ? picture.getAttribute('alt') : 'no picture'; })], ['First.![C:\\dir x and a\\](x)', 'C:\\dir x and a\\'], 'and in Visual mode, which shows the picture with it');
     await atTop('First.\n\nSecond.'); await key('Shift+ArrowRight', 6); await page.click('[data-markdown-command="rule"]');
     same(await read(), '---\n\nSecond.', 'A rule replaces a selection from the top, and nothing is copied');
     await atTop('First.\nSecond.'); await key('ArrowDown'); await key('Home'); await page.click('[data-markdown-command="rule"]');
@@ -667,6 +678,36 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([await posted.count(), (await posted.allTextContents()).join(' ').includes('Card of')], [1, false], 'and the text goes out without it');
     await late('See https://example.com/late here, still');
     same(await card(), ['Card of https://example.com/late'], 'The card of an address that stays comes, whatever else is typed meanwhile');
+    // A post goes out with the card of the address in it, or with none (Work
+    // 92). post() sends the composer at once and gives the text and the card
+    // it sent.
+    const post = async () => {
+      const request = page.waitForRequest((request) => request.url().includes('quick-post.php'));
+      await Promise.all([page.waitForNavigation(), composed.evaluate((box) => box.form.requestSubmit())]);
+      const sent = (await request).postData() || '';
+      const field = (name) => (sent.match(new RegExp('name="' + name + '"\\r\\n\\r\\n([^\\r]*)')) || ['', ''])[1];
+      return [field('stream_body'), field('link_preview_enabled') === '1' ? field('link_preview_url') : ''];
+    };
+    const type = async (address) => { await compose(''); await composed.pressSequentially(address); };
+    const erase = async (letters) => { for (let i = 0; i < letters; i += 1) { await composed.press('Backspace'); } };
+    const come = async () => { while (answers.length === 0) { await page.waitForTimeout(20); } const answered = page.waitForResponse((response) => response.url().includes('link-preview.php')); answers.shift()(); await answered; };
+    await type('https://example.com/one'); while (answers.length === 0) { await page.waitForTimeout(20); }
+    await erase(3); await composed.pressSequentially('two'); await come(); await page.waitForTimeout(120);
+    same([await card(), await post()], [[], ['https://example.com/two', '']], 'Changed to another address just as its card comes, and posted at once: no card shows, and none goes out');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-title').waitFor();
+    await erase(3); await composed.pressSequentially('three');
+    same([await card(), await post()], [[], ['https://example.com/three', '']], 'Changed after its card has loaded, and posted at once: the same');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-title').waitFor();
+    same(await post(), ['https://example.com/one', 'https://example.com/one'], 'Posted the moment it comes, the right card goes out');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-title').waitFor();
+    await erase(1); await composed.pressSequentially('e and more');
+    same([await card(), await post()], [['Card of https://example.com/one'], ['https://example.com/one and more', 'https://example.com/one']], 'So does one whose address was changed and typed back');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-dismiss').click();
+    await composed.pressSequentially(' and more'); await page.waitForTimeout(700);
+    same([await card(), await post()], [[], ['https://example.com/one and more', '']], 'One the owner removed stays removed');
+    await type('https://example.com/one'); await come(); await page.locator('.stream-compose-link-preview-title').waitFor();
+    await composed.evaluate((box) => { box.value = 'https://example.com/four'; });
+    same(await post(), ['https://example.com/four', ''], 'Where the text changed without a key press, as when a browser puts it back, the card of another address stays behind');
     await page.unroute('**/link-preview.php');
     await compose('Two photos.');
     let sent = 0;

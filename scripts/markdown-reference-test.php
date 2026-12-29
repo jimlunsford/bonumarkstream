@@ -142,7 +142,7 @@ $claims = [
     'This page lists the rules Bonumark Stream applies when it turns that Markdown into HTML: on public pages, in RSS feeds, in ActivityPub posts, and in the API\'s `html` field.' => [
         ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = $body !== \'\' ? bms_markdown_to_html($body) : \'\';'),
         ref_see('_bonumark_stream/app/pages.php', '$bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true));'),
-        ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page[\'body\'] ?? \'\')));'),
+        ref_see('_bonumark_stream/app/renderer.php', '$text = bms_markdown_to_html((string)($page[\'body\'] ?? \'\')) ?:'),
         ref_see('_bonumark_stream/app/activitypub-serialization.php', '$content = (string)bms_content_with_media_names($page, static fn(): string => bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true), $baseUrl));'),
         ref_see('_bonumark_stream/app/api.php', '$content[\'html\'] = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html($body, false));'),
     ],
@@ -322,7 +322,7 @@ $claims = [
         ref_public("#tag\n\nBody", "<p>#tag</p>\n<p>Body</p>"),
         ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = $body !== \'\' ? bms_markdown_to_html($body) : \'\';'),
         ref_see('_bonumark_stream/app/pages.php', '$bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true));'),
-        ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page[\'body\'] ?? \'\')));'),
+        ref_see('_bonumark_stream/app/renderer.php', '$text = bms_markdown_to_html((string)($page[\'body\'] ?? \'\')) ?:'),
         ref_see('_bonumark_stream/app/activitypub-serialization.php', '$content = (string)bms_content_with_media_names($page, static fn(): string => bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true), $baseUrl));'),
     ],
     'Blank lines before it do not change that.' => [

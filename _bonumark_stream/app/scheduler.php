@@ -613,7 +613,7 @@ function bms_scheduled_posts_skipped(): ?array
     }
     try {
         // The ids are integers.
-        $stmt = bms_db()->query("SELECT id, title, content_body, scheduled_at FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP() AND id IN (" . implode(', ', array_keys($reasons)) . ') ORDER BY scheduled_at ASC, id ASC');
+        $stmt = bms_db()->query("SELECT id, title, status, content_body, content_front_matter, scheduled_at FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP() AND id IN (" . implode(', ', array_keys($reasons)) . ') ORDER BY scheduled_at ASC, id ASC');
         $rows = $stmt === false ? [] : ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []);
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_scheduled_posts_skipped', $e);

@@ -39,7 +39,7 @@ try {
         $restoredStatus = (string)($page['restored_status'] ?? 'draft');
         $type = in_array($restoredStatus, ['published', 'scheduled'], true) ? $restoredStatus : 'draft';
         $what = $isPage ? ($type === 'published' ? 'published page' : 'draft page') : ($type === 'published' ? 'published stream post' : ($type === 'scheduled' ? 'scheduled stream post' : 'draft'));
-        bms_flash('Revision restored over the current ' . $what . ': “' . $page['title'] . '”.', 'success');
+        bms_flash('Revision restored over the current ' . $what . ': “' . bms_stream_listed_title($page) . '”.', 'success');
         // A Page that was never public can have another address now, as after a save.
         $slugBefore = (string)($page['slug_before'] ?? $page['slug']);
         $menuNote = $isPage && $slugBefore !== (string)$page['slug'] ? bms_navigation_page_change_note($slugBefore, $type, (string)$page['slug']) : '';
@@ -50,7 +50,7 @@ try {
     }
 
     $page = bms_restore_revision_as_draft($id);
-    bms_flash('Revision restored as a new ' . ($isPage ? 'draft page' : 'draft') . ': “' . $page['title'] . '”. Review it before publishing.', 'success');
+    bms_flash('Revision restored as a new ' . ($isPage ? 'draft page' : 'draft') . ': “' . bms_stream_listed_title($page) . '”. Review it before publishing.', 'success');
     bms_redirect(bms_restored_revision_editor_url($page, 'draft', $isPage));
 } catch (Throwable $e) {
     bms_log_admin_exception('restore-revision', $e);

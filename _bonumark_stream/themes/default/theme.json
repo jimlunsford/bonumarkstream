@@ -47,7 +47,7 @@
     "density": {
       "type": "select",
       "label": "Density",
-      "description": "Controls the breathing room around Midnight Ledger stream items and public panels.",
+      "description": "Sets the space inside the panels of search, the account page, and notices such as Page not found or an empty stream. Posts, Pages, Profiles, comments and Following keep their own spacing.",
       "default": "comfortable",
       "options": {
         "compact": "Compact",
@@ -58,7 +58,7 @@
     "content_width": {
       "type": "select",
       "label": "Content width",
-      "description": "Sets the public shell width for the header, stream, pages, profiles, comments, and account screens.",
+      "description": "On wide screens, sets the width of Pages, the account page and Page not found, with their header, and of every page's footer. The stream, posts, comments, Profiles, search and Following keep their own width.",
       "default": "standard",
       "options": {
         "standard": "Standard",

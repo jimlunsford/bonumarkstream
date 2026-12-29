@@ -34,7 +34,7 @@ try {
     $page = bms_publish_file($file, is_array($page) ? $page : null);
     bms_clear_submitted_autosave($file, (int)($page['post_id'] ?? 0));
     bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, (int)($page['post_id'] ?? 0));
-    bms_flash('Published “' . $page['title'] . '”. The stream post is live.', 'success');
+    bms_flash('Published “' . bms_stream_listed_title($page) . '”. The stream post is live.', 'success');
     bms_settle_markdown_folder_files([$original]);
 
     if ($return === 'content') {

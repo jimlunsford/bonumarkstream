@@ -146,6 +146,29 @@ function bms_stream_first_sentence(string $body): string
     return bms_stream_limit_text($text, 90, '');
 }
 
+/**
+ * The words in the name the site gives a file it stores
+ * (bms_media_random_basename()), such as "bms 381004f54010c3f484320781", or
+ * '' when $media, a path or an address, has any other name. Versions through
+ * v0.8.11 made the title, the search title and the address of a post without
+ * text from it. It says nothing to a reader, so it counts as no name now. A
+ * file an import brings can have a name a person gave.
+ */
+function bms_stream_stored_name_words(string $media): string
+{
+    $name = basename(str_replace('\\', '/', trim($media)));
+    return preg_match('/^(bms-[0-9a-f]{20,}(?:-[0-9]+)?)(?:\.[A-Za-z0-9]{1,8})?$/D', $name, $match) === 1 ? str_replace('-', ' ', $match[1]) : '';
+}
+
+/** The first photo or file the Stream Post $page holds, a path or an address, or ''. */
+function bms_stream_first_media(array $page): string
+{
+    $stored = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
+    $media = trim((string)($page['featured_media'] ?? $stored['featured_media'] ?? ''));
+    $gallery = bms_normalize_media_gallery($page['media_gallery'] ?? $stored['media_gallery'] ?? [], $media);
+    return $gallery !== [] ? (string)$gallery[0] : $media;
+}
+
 function bms_stream_generated_post_title(string $body, string $createdAt = '', string $featuredMedia = '', array $media = [], int $limit = 70): string
 {
     $candidate = bms_stream_first_sentence($body);
@@ -158,7 +181,7 @@ function bms_stream_generated_post_title(string $body, string $createdAt = '', s
     if ($mediaName === '' && $featuredMedia !== '') {
         $mediaName = basename($featuredMedia);
     }
-    if ($mediaName !== '') {
+    if ($mediaName !== '' && bms_stream_stored_name_words($mediaName) === '') {
         $mediaName = preg_replace('/\.[A-Za-z0-9]{1,8}$/', '', $mediaName) ?? $mediaName;
         $mediaName = str_replace(['-', '_'], ' ', $mediaName);
         $mediaName = trim(preg_replace('/\s+/', ' ', $mediaName) ?? $mediaName);
@@ -257,9 +280,7 @@ function bms_stream_made_value(string $field, string $text, string $createdAt, s
 function bms_stream_made_sources(array $page, string $body): array
 {
     $stored = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
-    $media = trim((string)($page['featured_media'] ?? $stored['featured_media'] ?? ''));
-    $gallery = bms_normalize_media_gallery($page['media_gallery'] ?? $stored['media_gallery'] ?? [], $media);
-    $media = $gallery !== [] ? (string)$gallery[0] : $media;
+    $media = bms_stream_first_media($page);
     $place = [];
     foreach (['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'] as $key) {
         $place[$key] = $page[$key] ?? $stored[$key] ?? '';
@@ -294,11 +315,17 @@ function bms_stream_made_sources(array $page, string $body): array
  * by (bms_stream_dates_through_v087()). It is marked v087. In a post no such
  * version can have saved, it is the owner's.
  *
- * @return array<string,array{text:int,date:string,v087?:true}>
+ * So is a title or a search title that is only the name the site gave the
+ * post's own first file (bms_stream_stored_name_words()), as versions through
+ * v0.8.11 made both for a post without text. It is marked name, with the date
+ * a new one gets. The name of another file is the owner's.
+ *
+ * @return array<string,array{text:int,date:string,v087?:true,name?:true}>
  */
 function bms_stream_values_made(array $page): array
 {
     $sources = bms_stream_made_sources($page, (string)($page['body'] ?? ''));
+    $name = bms_stream_stored_name_words($sources['media']);
     // By the text's number, the dates those helpers can have put in.
     $dated = array_map(static fn(string $text): array => bms_stream_dates_through_v087($page, $text, $sources), $sources['texts']);
     $made = $earlier = $v087 = [];
@@ -321,7 +348,7 @@ function bms_stream_values_made(array $page): array
                 // site gave it is the site's own; any other, the owner can
                 // have typed, as every value that has no date in it.
                 if ($dated[$number] !== [] && in_array($value, $old(), true)
-                    && (preg_match('/^bms-[0-9a-f]{20,}\./', basename($sources['media'])) === 1 || !in_array($value, bms_stream_values_made_through_v087($field, $text, '1970-01-01', $sources['media']), true))) {
+                    && ($name !== '' || !in_array($value, bms_stream_values_made_through_v087($field, $text, '1970-01-01', $sources['media']), true))) {
                     $v087[$field] = ['text' => $number, 'date' => $date, 'v087' => true];
                     continue 3;
                 }
@@ -351,6 +378,16 @@ function bms_stream_values_made(array $page): array
         $made += $before;
     } elseif ($v087 !== [] && ($since === [] || $sources['media'] !== '' || (count($before) === 2 && isset($before['description']))) && bms_stream_post_made_at($page) <= bms_left_v087_at()) {
         $made += $v087;
+    }
+    $named = $name === '' ? [] : array_filter(['title', 'seo_title'], static fn(string $field): bool => trim((string)($page[$field] ?? '')) === $name);
+    if (count($named) === 1 && bms_stream_clean_text_for_seo($sources['texts'][0]) === '') {
+        // The site gave both the name, or, since, gives both the date
+        // (bms_stream_values_made_again()): one with a date beside the name
+        // is one the owner typed.
+        unset($made[in_array('title', $named, true) ? 'seo_title' : 'title']);
+    }
+    foreach ($named as $field) {
+        $made += [$field => ['text' => 0, 'date' => $made['description']['date'] ?? $sources['dates'][0], 'name' => true]];
     }
     return $made;
 }
@@ -382,7 +419,8 @@ function bms_stream_dates_through_v087(array $page, string $text, array $sources
  * save stores it now. $madeAt is when the post it comes from was made, in UTC.
  * Restore as Draft and an import store it so, as they know when that was: the
  * post they write is dated now, and its own document may not say. One made
- * without the text (marked v087) stays until the owner changes the text.
+ * without the text (marked v087), or that is a file's name (marked name),
+ * stays until the owner changes the text.
  */
 function bms_stream_page_with_made_values(array $page, string $madeAt): array
 {
@@ -390,7 +428,7 @@ function bms_stream_page_with_made_values(array $page, string $madeAt): array
     $sources = bms_stream_made_sources($dated, (string)($page['body'] ?? ''));
     foreach (bms_stream_values_made($dated) as $field => $from) {
         // A title of versions before v0.5.0 is known by its beginning, in any post.
-        if ($from['text'] < 0 || isset($from['v087'])) {
+        if ($from['text'] < 0 || isset($from['v087']) || isset($from['name'])) {
             continue;
         }
         $make = static fn(): string => bms_stream_made_value($field, $sources['texts'][$from['text']], $from['date'], $sources['media']);
@@ -549,7 +587,9 @@ function bms_stream_title_made_before_v050(string $title, string $body): bool
  * made again from $fields and $body, what is being saved: field => value,
  * for each that is no longer what the site makes. One whose text, media and
  * place stay as they were is not made again, and keeps the date it was made
- * with.
+ * with. The stored name of a file (bms_stream_values_made()) stays as well,
+ * but where $fields clears the title beside it to have that made: then both
+ * are, as a save gives both.
  *
  * @return array<string,string>
  */
@@ -563,10 +603,11 @@ function bms_stream_values_made_again(array $stored, array $fields, string $body
     $now = bms_stream_made_sources($fields, $body);
     $unchanged = $now['media'] === $before['media']
         && trim(str_replace(["\r\n", "\r"], "\n", $now['texts'][0])) === trim(str_replace(["\r\n", "\r"], "\n", $before['texts'][0]));
+    $cleared = array_filter(['title', 'seo_title'], static fn(string $field): bool => trim((string)($stored[$field] ?? '')) !== '' && trim((string)($fields[$field] ?? '')) === '');
     $again = [];
     foreach ($made as $field => $from) {
         $value = trim((string)($stored[$field] ?? ''));
-        if (trim((string)($fields[$field] ?? '')) !== $value || ($unchanged && $from['text'] === 0)) {
+        if (trim((string)($fields[$field] ?? '')) !== $value || ($unchanged && $from['text'] === 0 && !(isset($from['name']) && $cleared !== []))) {
             continue;
         }
         $new = bms_stream_made_value($field, $now['texts'][0], $from['date'], $now['media']);
@@ -581,7 +622,8 @@ function bms_stream_values_made_again(array $stored, array $fields, string $body
  * The addresses the site makes from the Stream Post $page as it is stored,
  * each without the number it gets when others have it, with what it is made
  * from: 'text' for the post's text, its media or its place, 'place' for its
- * place shown another way, 'title' for its title.
+ * place shown another way, 'name' for the stored name of its first file, as
+ * versions through v0.8.11 made one, 'title' for its title.
  *
  * @return list<array{base:string,from:string}>
  */
@@ -595,6 +637,10 @@ function bms_stream_slugs_from_post(array $page): array
         foreach (array_unique([$make(), bms_stream_text_made_before_65d($make)]) as $base) {
             $slugs[] = ['base' => $base, 'from' => $number === 0 ? 'text' : 'place'];
         }
+    }
+    $name = bms_stream_stored_name_words($sources['media']);
+    if ($name !== '') {
+        $slugs[] = ['base' => bms_slugify($name), 'from' => 'name'];
     }
     $title = trim((string)($page['title'] ?? ''));
     if (!bms_stream_title_needs_generation($title)) {
@@ -708,7 +754,9 @@ function bms_stream_slug_is_made_of(string $slug, string $base, ?int $titledPost
  * what is being saved, or '' when it stays: when it is not one the site
  * made, when what it was made from has not changed, and when the post was
  * ever public (bms_post_was_public()). An address made from the text
- * follows the text, and one made from the title follows the title.
+ * follows the text, and one made from the title follows the title. One that
+ * is the stored name of the first file gives way with that file, too: it
+ * would name one the post no longer has, or no longer has first.
  */
 function bms_stream_slug_made_again(array $stored, array $fields, string $body): string
 {
@@ -726,7 +774,7 @@ function bms_stream_slug_made_again(array $stored, array $fields, string $body):
     $title = trim((string)($fields['title'] ?? ''));
     $same = $from === 'title'
         ? $base($now, $title) === $base($before, trim((string)($stored['title'] ?? '')))
-        : $from === 'text' && $base($now, '') === $base($before, '');
+        : ($from === 'text' || ($from === 'name' && $now['media'] === $before['media'])) && $base($now, '') === $base($before, '');
     if ($same || bms_post_was_public($stored)) {
         return '';
     }
@@ -743,12 +791,17 @@ function bms_stream_slug_base(string $body, string $createdAt = '', array $media
 /**
  * The slug a Stream Post's title, first heading, first sentence, or media
  * file name gives, in that order, or '' when none of them has a Latin letter
- * or digit to make one.
+ * or digit to make one. The name the site gave the file counts as none
+ * (bms_stream_stored_name_words()).
  */
 function bms_stream_slug_text_candidate(string $body, array $media = [], string $title = ''): string
 {
+    $mediaName = trim((string)($media['original_filename'] ?? $media['filename'] ?? ''));
+    $storedName = bms_stream_stored_name_words($mediaName);
+
+    // A title that is only the stored name of the post's file is none either.
     $titleCandidate = trim($title);
-    if ($titleCandidate !== '' && !bms_stream_title_needs_generation($titleCandidate)) {
+    if ($titleCandidate !== '' && $titleCandidate !== $storedName && !bms_stream_title_needs_generation($titleCandidate)) {
         $candidate = bms_stream_slug_candidate_from_text($titleCandidate, 10, 72);
         if ($candidate !== '') {
             return $candidate;
@@ -771,8 +824,7 @@ function bms_stream_slug_text_candidate(string $body, array $media = [], string 
         }
     }
 
-    $mediaName = trim((string)($media['original_filename'] ?? $media['filename'] ?? ''));
-    if ($mediaName !== '') {
+    if ($mediaName !== '' && $storedName === '') {
         $mediaName = preg_replace('/\.[A-Za-z0-9]{1,8}$/', '', $mediaName) ?? $mediaName;
         $mediaName = str_replace(['-', '_'], ' ', $mediaName);
         $candidate = bms_stream_slug_candidate_from_text($mediaName, 10, 72);

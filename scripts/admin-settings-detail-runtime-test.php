@@ -389,7 +389,7 @@ $post('site-identity',['site_name'=>'New identity','site_tagline'=>'<a href="htt
 $s=bms_settings_test_screen($get('site-identity')['body']);
 $form=bms_settings_test_nodes($s,'./div['.bms_settings_test_class('appearance-detail').']/form['.bms_settings_test_class('appearance-identity-form').']')[0]??null;
 $parts=[];foreach(bms_settings_test_nodes($s,'./*',$form??$s['body']) as $node){$parts[]=$node->nodeName.' '.$node->getAttribute('class');}
-bts_check_same($parts,['input ','div appearance-identity-layout','div panel appearance-save-bar'],'Site Identity form holds its panels, then the save bar');
+bts_check_same($parts,['input ','input ','input ','div appearance-identity-layout','div panel appearance-save-bar'],'Site Identity form holds its three hidden fields and its panels, then the save bar');
 $panels=[];foreach(bms_settings_test_nodes($s,'./div['.bms_settings_test_class('appearance-identity-layout').']/*',$form??$s['body']) as $panel){$panels[]=[$panel->nodeName,bms_settings_test_text(bms_settings_test_nodes($s,'.//h2',$panel)[0]??null),bms_settings_test_names($s,$panel)];}
 bts_check_same($panels,[['section','Name and describe the site.',['site_name','site_tagline','site_footer_text','show_powered_by']],['aside','Browser and app identity.',['favicon_action','site_favicon_media_id','site_favicon_file']],['aside','Link preview image.',['share_image_action','site_share_image_media_id']]],'Site Identity separates public framing, the favicon and the share image');
 bts_check_same(bms_settings_test_texts($s,'.//div['.bms_settings_test_class('appearance-favicon-current').']/div/*'),['Current favicon: Default Bonumark mark','Current share image: None'],'Site Identity shows the current favicon and share image');
@@ -469,6 +469,60 @@ $get('site-identity');$r=$post('site-identity',['site_name'=>'Changed by a refus
 bts_expect($setting('site_name')==='New identity','A refused favicon leaves the site name unsaved');
 $get('site-identity');$r=$post('site-identity',['site_name'=>'Changed by a refused save','favicon_action'=>'select','site_favicon_media_id'=>999999]);bts_expect(str_contains($r['body'],'The selected favicon image could not be found.')&&$setting('site_name')==='New identity','A missing favicon image is named and nothing is saved');
 $get('site-identity');$r=$post('site-identity',['site_name'=>'Changed by a refused save','favicon_action'=>'upload']);bts_expect(str_contains($r['body'],'Choose a favicon image to upload, or select Keep current favicon.')&&$setting('site_name')==='New identity','Upload without a file says why and nothing is saved');
+// Work 92: a picture picked while its action stays at Keep is used, and a
+// refused save gives back what was typed. What counts as a pick is another
+// picture than the form showed as it opened, so a tab that was open while the
+// picture was changed elsewhere doesn't bring the old one back, and neither
+// does a form of a version whose form doesn't say what it showed.
+$pictures=bts_run($site,<<<'PHP'
+require_once __DIR__ . '/_bonumark_stream/app/media.php';
+$ids = [];
+@mkdir('media/2026/01', 0755, true);
+foreach (['first', 'second', 'third'] as $number => $name) {
+    $image = imagecreatetruecolor(64, 64);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40 * $number, 90, 160));
+    imagepng($image, "media/2026/01/{$name}.png");
+    $pdo->prepare('INSERT INTO `' . $prefix . "media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, file_hash, created_at, updated_at) VALUES (?, ?, ?, 'image/png', ?, 64, 64, '', '', 1, ?, NOW(), NOW())")
+        ->execute([$name . '.png', $name . '.png', "media/2026/01/{$name}.png", filesize("media/2026/01/{$name}.png"), hash('sha256', $name)]);
+    $ids[$name] = (string)$pdo->lastInsertId();
+}
+bts_out($ids);
+PHP);
+$opened=static fn():array=>bts_form_fields($get('site-identity')['body'],'name="site_name"');
+$identity=static function(array $form,array $files=[]) use($site,&$owner,$get):string{
+    $r=bts_request($site,'/admin/site-identity.php',$owner,$form,['files'=>$files]);
+    return $r['status']===302?$get('site-identity')['body']:$r['body'];
+};
+$stored=static fn():array=>[array_search($setting('site_favicon_media_id'),$pictures,true)?:'none',array_search($setting('site_share_image_media_id'),$pictures,true)?:'none'];
+$html=$identity(array_merge($opened(),['site_favicon_media_id'=>$pictures['first'],'site_share_image_media_id'=>$pictures['second']]));
+bts_check_same([$stored(),str_contains($html,'Favicon selected. Share image selected.')],[['first','second'],true],'Pictures picked with both actions at Keep are used, and the page says so');
+$old=$opened();
+$html=$identity($opened());
+bts_check_same([$stored(),str_contains($html,'Site identity saved.')&&!str_contains($html,'selected.')],[['first','second'],true],'A save that picks nothing keeps both pictures');
+$identity(array_merge($opened(),['site_favicon_media_id'=>$pictures['third'],'site_share_image_media_id'=>$pictures['third']]));
+$identity(array_merge($old,['site_name'=>'Named in an older tab']));
+bts_check_same([$stored(),$setting('site_name')],[['third','third'],'Named in an older tab'],'A tab opened before they were changed saves the name and leaves the new pictures');
+$identity(array_diff_key(array_merge($old,['site_name'=>'Named before the upgrade']),['site_favicon_media_id_shown'=>1,'site_share_image_media_id_shown'=>1]));
+bts_check_same([$stored(),$setting('site_name')],[['third','third'],'Named before the upgrade'],'So does a form opened before the upgrade');
+// The same tab, once a save of it was refused and corrected.
+foreach(['as it opened'=>[],'opened before the upgrade'=>['site_favicon_media_id_shown'=>1,'site_share_image_media_id_shown'=>1]] as $which=>$without){
+    $back=bts_form_fields($identity(array_diff_key(array_merge($old,['site_name'=>'Corrected in an older tab','share_image_action'=>'select','site_share_image_media_id'=>'0']),$without)),'name="site_name"');
+    $identity(array_merge($back,['share_image_action'=>'keep']));
+    bts_check_same([$back['site_name'],$stored(),$setting('site_name')],['Corrected in an older tab',['third','third'],'Corrected in an older tab'],'Refused, corrected and saved, an older tab '.$which.' leaves the new pictures too');
+    $identity(array_merge($opened(),['site_name'=>'Named before the upgrade']));
+}
+$identity(array_merge($opened(),['site_favicon_media_id'=>'0','share_image_action'=>'remove','site_share_image_media_id'=>$pictures['first']]));
+bts_check_same($stored(),['third','none'],'Choose an image with the action at Keep keeps the picture, and Remove removes it whatever is picked');
+$typed=['site_name'=>'A "new" name & more','site_tagline'=>'A tagline with <a href="https://example.test/">a link</a>','site_footer_text'=>'A new footer','site_share_image_media_id'=>$pictures['second'],'favicon_action'=>'upload'];
+$form=array_diff_key(array_merge($opened(),$typed),['show_powered_by'=>1]);
+$html=$identity($form,['site_favicon_file'=>['icon.ico','image/x-icon','x']]);
+$back=bts_form_fields($html,'name="site_name"');
+bts_check(str_contains($html,'Favicons must be JPG, PNG, GIF, or WebP images.')&&$setting('site_name')==='Named before the upgrade'&&$stored()===['third','none'],'A picture that can\'t be a favicon is refused with the reason, and nothing is saved');
+bts_check_same(array_replace($typed,array_intersect_key($back,$typed))+['credit'=>isset($back['show_powered_by'])],$typed+['credit'=>false],'The form comes back with the name, tagline, footer, credit and picks as they were sent');
+$html=$identity(array_merge($back,['favicon_action'=>'keep']));
+bts_check_same([$stored(),$setting('site_name'),$setting('site_footer_text'),$setting('show_powered_by')],[['third','second'],'A "new" name & more','A new footer','0'],'Sent again without that picture, all of it is saved');
+$identity(array_merge($opened(),['site_name'=>'New identity','favicon_action'=>'remove','share_image_action'=>'remove']));
+bts_expect($stored()===['none','none'],'The pictures are taken off again');
 $post('theme-settings',['active_public_theme'=>'default','theme_settings'=>['accent'=>'forest','density'=>'compact','content_width'=>'wide','show_page_updated_date'=>1,'menu_label'=>'Explore']]);
 $html=$get('theme-settings')['body'];bts_expect(str_contains($html,'value="forest" selected')&&str_contains($html,'value="compact" selected')&&str_contains($html,'value="Explore"'),'Theme settings save their public presentation values');
 $post('theme',['theme_action'=>'activate','slug'=>'default']);bts_expect($setting('active_public_theme')==='default','Bundled public theme activation remains available');

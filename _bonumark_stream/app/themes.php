@@ -223,6 +223,12 @@ function bms_public_theme_asset_file_path(string $slug, string $asset): string
     return bms_public_theme_asset_path(bms_theme_slug($slug) . '/' . $asset);
 }
 
+/**
+ * What the folder $path of a theme holds that no theme may: scripts, HTML and
+ * server configuration. A folder in it that can't be read, or that is gone by
+ * the time it is, as while the theme is being updated, is an error of the
+ * theme too, which names it: a page that looks through the themes goes on.
+ */
 function bms_theme_directory_disallowed_code_errors(string $path): array
 {
     $errors = [];
@@ -232,9 +238,24 @@ function bms_theme_directory_disallowed_code_errors(string $path): array
 
     $badExtensions = ['php', 'phtml', 'phar', 'js', 'mjs', 'cjs', 'html', 'htm'];
     $root = rtrim(str_replace('\\', '/', $path), '/');
-    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS));
-    foreach ($iterator as $file) {
-        if (!$file instanceof SplFileInfo || !$file->isFile()) {
+    $files = [];
+    $folders = [$root];
+    while (($folder = array_pop($folders)) !== null) {
+        $entries = @scandir($folder);
+        if ($entries === false) {
+            $errors[] = 'The folder ' . bms_site_path_label($folder) . ' can\'t be read. Give PHP the right to read it.';
+            continue;
+        }
+        foreach (array_diff($entries, ['.', '..']) as $entry) {
+            if (is_dir($folder . '/' . $entry) && !is_link($folder . '/' . $entry)) {
+                $folders[] = $folder . '/' . $entry;
+            } else {
+                $files[] = new SplFileInfo($folder . '/' . $entry);
+            }
+        }
+    }
+    foreach ($files as $file) {
+        if (!$file->isFile()) {
             continue;
         }
         $extension = strtolower($file->getExtension());
@@ -259,10 +280,8 @@ function bms_public_theme_package_health_at_paths(array $theme, string $privateT
 {
     $errors = is_array($theme['manifest_errors'] ?? null) ? array_values((array)$theme['manifest_errors']) : [];
     $warnings = [];
-    foreach (['name', 'version', 'author', 'description'] as $field) {
-        if (trim((string)($theme[$field] ?? '')) === '') {
-            $errors[] = 'Missing required manifest field: ' . $field;
-        }
+    foreach ((array)($theme['not_given'] ?? []) as $field) {
+        $warnings[] = 'theme.json gives no ' . $field . ($field === 'name' ? ', so the theme goes by its slug.' : '.');
     }
 
     $errors = array_merge($errors, bms_theme_directory_disallowed_code_errors($privateThemeRoot));
@@ -347,8 +366,10 @@ function bms_public_theme_activation_error(array $theme): string
     return 'The selected theme is not safe to activate: ' . implode(' ', $errors);
 }
 
+/** The settings a theme.json declares, each with its texts at a length the page and the database hold, cut between letters. */
 function bms_normalize_theme_settings_schema(array $rawSettings): array
 {
+    $cut = static fn(mixed $text, int $length): string => bms_text_substr(trim((string)$text), 0, $length);
     $schema = [];
     foreach ($rawSettings as $rawKey => $definition) {
         if (!is_array($definition)) {
@@ -370,8 +391,8 @@ function bms_normalize_theme_settings_schema(array $rawSettings): array
         if ($type === 'select' && is_array($definition['options'] ?? null)) {
             foreach ($definition['options'] as $optionKey => $optionLabel) {
                 $value = is_string($optionKey) ? $optionKey : (string)$optionLabel;
-                $value = substr(trim($value), 0, 120);
-                $label = substr(trim((string)$optionLabel), 0, 120);
+                $value = $cut($value, 120);
+                $label = $cut($optionLabel, 120);
                 if ($value !== '' && $label !== '') {
                     $options[$value] = $label;
                 }
@@ -385,19 +406,20 @@ function bms_normalize_theme_settings_schema(array $rawSettings): array
         if ($type === 'checkbox') {
             $default = !empty($default) && (string)$default !== '0' ? '1' : '0';
         } elseif ($type === 'select') {
-            $default = (string)$default;
+            // An option's value is cut above, so its default is too.
+            $default = array_key_exists((string)$default, $options) ? (string)$default : $cut($default, 120);
             if (!array_key_exists($default, $options)) {
                 $default = (string)array_key_first($options);
             }
         } else {
-            $default = substr(trim((string)$default), 0, $type === 'textarea' ? 1000 : 255);
+            $default = $cut($default, $type === 'textarea' ? 1000 : 255);
         }
 
         $schema[$key] = [
             'key' => $key,
             'type' => $type,
-            'label' => substr(trim((string)($definition['label'] ?? ucwords(str_replace('_', ' ', $key)))), 0, 120),
-            'description' => substr(trim((string)($definition['description'] ?? '')), 0, 255),
+            'label' => $cut($definition['label'] ?? ucwords(str_replace('_', ' ', $key)), 120),
+            'description' => $cut($definition['description'] ?? '', 255),
             'default' => $default,
             'options' => $options,
         ];
@@ -428,10 +450,15 @@ function bms_read_theme_manifest_file(string $manifestPath, ?string $expectedSlu
     }
 
     $decoded['slug'] = $manifestSlug;
-    $decoded['name'] = trim((string)($decoded['name'] ?? 'Midnight Ledger')) ?: 'Midnight Ledger';
-    $decoded['version'] = trim((string)($decoded['version'] ?? '1.0.0')) ?: '1.0.0';
-    $decoded['author'] = trim((string)($decoded['author'] ?? 'Bonumark')) ?: 'Bonumark';
-    $decoded['description'] = trim((string)($decoded['description'] ?? 'A Bonumark Stream public theme.')) ?: 'A Bonumark Stream public theme.';
+    // What it leaves out stays blank, and Theme Health says so. A theme without a name goes by its slug.
+    $decoded['not_given'] = [];
+    foreach (['name', 'version', 'author', 'description'] as $field) {
+        $decoded[$field] = is_scalar($decoded[$field] ?? null) ? trim((string)$decoded[$field]) : '';
+        if ($decoded[$field] === '') {
+            $decoded['not_given'][] = $field;
+        }
+    }
+    $decoded['name'] = $decoded['name'] !== '' ? $decoded['name'] : $manifestSlug;
     $decoded['manifest_errors'] = array_values(array_unique(array_merge(
         bms_theme_manifest_asset_errors($decoded),
         bms_theme_layout_manifest_errors($decoded)
@@ -515,6 +542,7 @@ function bms_public_theme_cleanup_retired_bundled_leftovers(): array
         }
 
         bms_delete_setting_record(bms_public_theme_settings_storage_key($slug));
+        bms_public_theme_files_changed();
     }
 
     return $removed;
@@ -543,9 +571,12 @@ function bms_public_theme_discovery_issues(): array
         }
         $manifestPath = $path . '/theme.json';
         if (!is_file($manifestPath)) {
+            // One that is listed, or whose folder gives no list, is there and can't be read.
             $issues[] = [
                 'slug' => $entry,
-                'message' => 'Missing theme.json manifest.',
+                'message' => in_array('theme.json', @scandir($path) ?: ['theme.json'], true)
+                    ? 'The folder ' . bms_site_path_label($path) . ' can\'t be read. Give PHP the right to read it.'
+                    : 'Missing theme.json manifest.',
             ];
             continue;
         }
@@ -576,9 +607,32 @@ function bms_public_theme_discovery_issues(): array
     return $issues;
 }
 
+/**
+ * The installed themes, by slug, each with what Theme Health finds. A page
+ * asks for them many times and looks through their files once: the answer
+ * stands for the request, until the request itself changes a theme's files
+ * (bms_public_theme_files_changed()). Which theme is the active one is a
+ * setting, read each time (bms_active_public_theme_slug()).
+ */
 function bms_public_theme_packages(): array
 {
     bms_public_theme_cleanup_retired_bundled_leftovers();
+    return $GLOBALS['bms_public_theme_files_read']['packages'] ??= bms_public_theme_read_packages();
+}
+
+/**
+ * Forget what this request has read of the themes' files. Whatever changes
+ * them says so: an install or an update, a delete, and the clean-up of
+ * retired themes.
+ */
+function bms_public_theme_files_changed(): void
+{
+    unset($GLOBALS['bms_public_theme_files_read']);
+    clearstatcache();
+}
+
+function bms_public_theme_read_packages(): array
+{
     $themes = [];
     $root = bms_themes_path();
     if (is_dir($root)) {
@@ -650,7 +704,7 @@ function bms_public_theme_not_loaded(): ?array
     }
     $theme = bms_public_theme_packages()[$chosen] ?? null;
     return $theme === null
-        ? ['name' => $chosen, 'errors' => ['Its folder or its theme.json is missing or can\'t be read.']]
+        ? ['name' => $chosen, 'errors' => ['Its folder, ' . bms_site_path_label(bms_themes_path($chosen)) . ', or its theme.json is missing or can\'t be read.']]
         : ['name' => (string)$theme['name'], 'errors' => array_values((array)($theme['health']['errors'] ?? []))];
 }
 
@@ -683,12 +737,8 @@ function bms_public_theme_asset_url(string $assetPath, ?string $slug = null): st
 /** The first 16 hex digits of the SHA-256 of a theme's public asset file, or '' when there is no such file. */
 function bms_public_theme_asset_fingerprint(string $themeSlug, string $assetPath): string
 {
-    static $fingerprints = [];
     $file = bms_public_theme_asset_path($themeSlug . '/' . $assetPath);
-    if (!array_key_exists($file, $fingerprints)) {
-        $fingerprints[$file] = is_file($file) && is_readable($file) ? substr((string)hash_file('sha256', $file), 0, 16) : '';
-    }
-    return $fingerprints[$file];
+    return $GLOBALS['bms_public_theme_files_read']['fingerprints'][$file] ??= is_file($file) && is_readable($file) ? substr((string)hash_file('sha256', $file), 0, 16) : '';
 }
 
 function bms_public_theme_screenshot_url(array|string|null $theme = null): string
@@ -732,15 +782,19 @@ function bms_sanitize_public_theme_setting_value(array $definition, mixed $value
     if ($type === 'select') {
         $value = (string)$value;
         $options = is_array($definition['options'] ?? null) ? $definition['options'] : [];
-        return array_key_exists($value, $options) ? $value : (string)($definition['default'] ?? '');
+        if (!array_key_exists($value, $options)) {
+            // Versions through v0.8.11 cut an option at 120 bytes, and stored it so.
+            foreach (strlen($value) === 120 ? array_keys($options) : [] as $option) {
+                if (str_starts_with((string)$option, $value)) {
+                    return (string)$option;
+                }
+            }
+            return (string)($definition['default'] ?? '');
+        }
+        return $value;
     }
 
-    $value = trim((string)$value);
-    $limit = $type === 'textarea' ? 1000 : 255;
-    if (function_exists('mb_substr')) {
-        return bms_text_substr($value, 0, $limit);
-    }
-    return substr($value, 0, $limit);
+    return bms_text_substr(trim((string)$value), 0, $type === 'textarea' ? 1000 : 255);
 }
 
 function bms_default_public_theme_settings(?string $slug = null): array
@@ -780,18 +834,25 @@ function bms_save_public_theme_settings(string $slug, array $rawSettings): void
     $slug = bms_theme_slug($slug);
     $schema = bms_public_theme_settings_schema($slug);
     $values = [];
+    $readable = true;
     foreach ($schema as $key => $definition) {
         if (array_key_exists($key, $rawSettings)) {
-            $rawValue = $rawSettings[$key];
+            $rawValue = is_scalar($rawSettings[$key]) ? $rawSettings[$key] : '';
         } elseif (($definition['type'] ?? '') === 'checkbox') {
             $rawValue = '0';
         } else {
             $rawValue = $definition['default'] ?? '';
         }
+        // Some versions of PHP cut such text with a "?" in it, others leave it as it is.
+        $readable = $readable && preg_match('//u', (string)$rawValue) === 1;
         $values[$key] = bms_sanitize_public_theme_setting_value($definition, $rawValue);
     }
 
-    bms_set_setting(bms_public_theme_settings_storage_key($slug), json_encode($values, JSON_UNESCAPED_SLASHES));
+    $encoded = json_encode($values, JSON_UNESCAPED_SLASHES);
+    if (!$readable || !is_string($encoded)) {
+        throw new RuntimeException('Theme settings were not saved because one of them holds text that is not UTF-8. The settings are as they were.');
+    }
+    bms_set_setting(bms_public_theme_settings_storage_key($slug), $encoded);
 }
 
 function bms_public_theme_supports_list(array $theme): array
@@ -940,14 +1001,18 @@ function bms_delete_public_theme(string $slug): array
     $publicAssetPath = (string)$status['public_asset_path'];
     $deleted = [];
 
-    if (is_dir($privatePath)) {
-        bms_public_theme_delete_directory_tree($privatePath, bms_themes_path(), 'theme');
-        $deleted[] = '_bonumark_stream/themes/' . $slug;
-    }
+    try {
+        if (is_dir($privatePath)) {
+            bms_public_theme_delete_directory_tree($privatePath, bms_themes_path(), 'theme');
+            $deleted[] = '_bonumark_stream/themes/' . $slug;
+        }
 
-    if (is_dir($publicAssetPath)) {
-        bms_public_theme_delete_directory_tree($publicAssetPath, bms_public_theme_asset_path(), 'theme assets');
-        $deleted[] = 'assets/themes/' . $slug;
+        if (is_dir($publicAssetPath)) {
+            bms_public_theme_delete_directory_tree($publicAssetPath, bms_public_theme_asset_path(), 'theme assets');
+            $deleted[] = 'assets/themes/' . $slug;
+        }
+    } finally {
+        bms_public_theme_files_changed();
     }
 
     bms_delete_setting_record(bms_public_theme_settings_storage_key($slug));

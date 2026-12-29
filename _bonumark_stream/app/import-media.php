@@ -323,7 +323,7 @@ function bms_import_cleanup_staging_token(string $token): void
 function bms_import_stage_archive_entries(string $token, array $archive, array $entries): void
 {
     $directory = bms_import_staging_root($token);
-    if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+    if (!is_dir($directory) && !@mkdir($directory, 0755, true) && !is_dir($directory)) {
         throw new RuntimeException('Could not create the private import staging folder.');
     }
     $json = (string)json_encode(['archive' => $archive, 'entries' => $entries], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
