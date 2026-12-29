@@ -788,6 +788,8 @@ bts_section('What v0.8.7 made of a post that begins with a tag follows its text'
         'One with the day it has in UTC' => [$tagged('crane'), $dated('2026-12-06'), [], $all],
         'One with a photo, named by the file the site made of it' => [$tagged('crane'), ['title' => 'bms 0123456789abcdef01234567', 'seo_title' => 'bms 0123456789abcdef01234567', 'description' => 'Media post from Disposable Test Site on December 5, 2026.'], $photo('bms-0123456789abcdef01234567.png'), $all],
         'One with a title the photo\'s own name also has' => [$tagged('crane'), ['title' => 'sunset', 'seo_title' => 'sunset', 'description' => 'Media post from Disposable Test Site on December 5, 2026.'], $photo('sunset.png'), [false, false, true]],
+        'One whose search title was cleared, and made from the text, since' => [$tagged('crane'), array_diff_key($dated('2026-12-05'), ['seo_title' => 1]), [], $all],
+        'One with a title of the owner\'s, beside a search title made from the text' => [$tagged('crane'), ['title' => 'My own words', 'description' => $dated('2026-12-05')['description']], [], [false, true, false]],
         'One with words of the owner\'s that begin the same' => [$tagged('crane'), ['title' => 'Media post from Dec 5', 'seo_title' => 'Media post from Dec 5, 2026!', 'description' => 'Short-form stream post from here on December 5, 2026.'], [], $none],
         'One with such a day over plain text, typed by the owner' => ["The crane moved.\n\n<p>More of it.</p>", $dated('2026-12-05'), [], $none],
         'One whose document holds no date that can be read' => [$tagged('crane'), $dated(date('Y-m-d')), ['stream_created_at' => 'soon', 'date' => '2026-12-05'], $none],
@@ -826,6 +828,10 @@ bts_section('What v0.8.7 made of a post that begins with a tag follows its text'
     $id = (int)(pv_import($site, $owner, 'full-export.zip', pv_export(1, ['posts/published/quoted.md' => [['title' => 'Media post from ' . $day->format('M j, Y'), 'seo_title' => 'Media post from ' . $day->format('M j, Y'), 'description' => 'Short-form stream post from The \\"Boat\\" Blog on ' . $day->format('F j, Y') . '.', 'slug' => 'quoted', 'status' => 'published', 'date' => $now->format('Y-m-d'), 'stream_created_at' => $now->format('Y-m-d H:i:s')], $tagged('barge')]], '0.8.5'), ['target_status' => 'original'])['quoted'] ?? 0);
     bts_expect($id > 0 && str_contains(pv_post($site, $id)['description'], '\\"Boat\\"'), 'An export of v0.8.5 brings one with a backslash before each quotation mark (' . ($id > 0 ? pv_post($site, $id)['description'] : 'missing') . ')');
     $check('That one', $id, $all);
+    // One from before, with a title of the owner's.
+    $id = pv_compose($site, $owner, ['stream_body' => $tagged('barge')], 'publish');
+    $store($id, ['title' => 'My own words', 'seo_title' => $dated('2026-12-05')['seo_title'], 'description' => 'Short-form stream post from The \\"Boat\\" Blog on December 5, 2026.']);
+    $check('One such with a title of the owner\'s', $id, $own);
     bts_site_stop($site);
 });
 

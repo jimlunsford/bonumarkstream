@@ -335,6 +335,7 @@ function bms_stream_values_made(array $page): array
             $made[$field] = ['text' => -1, 'date' => $sources['dates'][0]];
         }
     }
+    $since = array_filter($made, static fn(array $from): bool => $from['text'] >= 0);
     // Only a post made while the site ran v0.8.5 or earlier has such a value
     // of the site's, or one an export of such a site brought, whose three
     // values are all alike. Beside others, it is the owner's.
@@ -342,11 +343,13 @@ function bms_stream_values_made(array $page): array
         $made += $earlier;
     }
     // In the same way for v0.8.7. Beside a value made from the text since, a
-    // title with a date is one the owner typed; with a photo, only the
-    // description has one.
-    if (count($v087 + $earlier) === 3) {
-        $made += $v087 + $earlier;
-    } elseif ($v087 !== [] && ($made === [] || $sources['media'] !== '') && bms_stream_post_made_at($page) <= bms_left_v087_at()) {
+    // title with a date is one the owner typed, but for one beside such a
+    // description, which nobody types. With a photo, only the description
+    // has a date.
+    $before = $v087 + $earlier;
+    if (count($before) === 3) {
+        $made += $before;
+    } elseif ($v087 !== [] && ($since === [] || $sources['media'] !== '' || (count($before) === 2 && isset($before['description']))) && bms_stream_post_made_at($page) <= bms_left_v087_at()) {
         $made += $v087;
     }
     return $made;
