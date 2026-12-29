@@ -141,7 +141,7 @@ The Home layout never receives raw post records and never recreates post composi
 
 ## Legacy fallback
 
-Declarative layouts are additive and opt-in. A CSS-only theme with no `layout_schema` or `layouts` fields remains valid. A declarative theme may also omit any supported surface and use the fixed legacy composition for that surface.
+Declarative layouts are additive and opt-in. A CSS-only theme with no `layout_schema` or `layouts` fields remains valid. A declarative theme may also omit any supported surface and use the fixed legacy composition for that surface. Where a declared layout file is gone as the page is made, such as in the moment a theme is updated, its surface uses the fixed composition for that page too, and the error log says why.
 
 Midnight Ledger is the single bundled/default reference theme and uses Declarative Layouts for Profile, Stream Card, Site Header, and Home. Declarative Layout support is also a general third-party theme API. Bonumark keeps materially different Editorial and Split compositions only as internal regression fixtures under `scripts/fixtures/declarative-themes/`; they are not bundled site-owner theme choices.
 

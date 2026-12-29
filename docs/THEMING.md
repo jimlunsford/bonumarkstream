@@ -96,6 +96,8 @@ Example:
 
 Declare every file the theme ships. **Install Theme** copies only the stylesheets, images, and fonts listed under `assets`, the `screenshot`, the declared layouts, and the documentation files listed above, and leaves out any other file of the package that a theme may hold. A theme may hold only files ending in `.json`, `.md`, `.txt`, `.css`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.woff`, `.woff2`, or `.ico`, and files named `LICENSE`, `COPYING`, or `NOTICE`. A package that holds any other file is refused whole, and nothing is installed: a `.ttf` or `.otf` font, a `.map` or `.scss` file, an `.avif` image, an `.html` page, a name that starts with a dot, such as `.DS_Store`, or a file in a folder named `app`, `admin`, `template`, `templates`, `view`, `views`, `vendor`, or `node_modules`. Install Theme then says "Theme package contains a file type or path that is not allowed" and names the file. A page loads only the stylesheets listed under `assets.css`, in their order, so a theme that lists none adds no styles of its own, and Theme Health warns about it. A font or image that a stylesheet loads with `url()` must be listed under `fonts` or `images` too: otherwise it is not installed, and the browser cannot load it.
 
+`slug` is the one thing every `theme.json` must give: lowercase letters, numbers, hyphens and underscores, and the same as the theme's folder. Give `name`, `version`, `author` and `description` too. A theme without a name goes by its slug, Themes says "Not given" for the version and the author, and Theme Health warns about each. A setting's label and an option hold up to 120 letters, a description 255, and a text field's default 255, or 1,000 in a `textarea`; longer ones are cut between letters.
+
 Only declared private layout files are installed. Layout JSON is never copied into public theme assets.
 
 ## Declarative Layout Themes
@@ -132,7 +134,7 @@ Themes should allow grid/flex children to shrink with `min-width: 0`, constrain 
 
 ## Theme Health
 
-Theme Health validates installed theme metadata and every declared layout before activation. It lists errors, which keep a theme from being activated, and from being used while it is active, and warnings, which do not: a theme that declares no stylesheet or no screenshot, and an SVG image or screenshot its `theme.json` declares. While the chosen theme has an error, the site shows Midnight Ledger, and **Admin → Settings → Themes** and System Check's **Public theme** row say why.
+Theme Health validates installed theme metadata and every declared layout before activation. It lists errors, which keep a theme from being activated, and from being used while it is active, and warnings, which do not: a theme that declares no stylesheet or no screenshot, one whose `theme.json` gives no `name`, `version`, `author` or `description`, and an SVG image or screenshot its `theme.json` declares. A folder of the theme that PHP can't read is an error, which names the folder. While the chosen theme has an error, the site shows Midnight Ledger, and **Admin → Settings → Themes** and System Check's **Public theme** row say why.
 
 A declared but missing, malformed, unsupported, or structurally invalid layout must fail validation. Bonumark Stream does not execute or interpret unvalidated theme input.
 
