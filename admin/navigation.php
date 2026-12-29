@@ -19,7 +19,7 @@ function bms_admin_navigation_posted_items(): array
     }
 
     $items = [];
-    $max = min(100, max(count($labels), count($urls), count($targets)));
+    $max = min(BMS_NAVIGATION_MAX_ITEMS, max(count($labels), count($urls), count($targets)));
     for ($index = 0; $index < $max; $index++) {
         $label = trim((string)($labels[$index] ?? ''));
         $url = trim((string)($urls[$index] ?? ''));

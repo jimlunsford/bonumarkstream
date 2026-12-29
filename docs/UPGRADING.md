@@ -209,6 +209,7 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **A backup follows no links.** Where a folder in `assets/`, `docs/` or another of the software's folders is a symbolic link of your own, each upgrade copied what it led to into its backup. Now it leaves that out, as it does your other files. Where a folder the release ships is a link itself, the backup holds the files the release ships. The same goes for a link to a file: `own-files.json` in the backup names it.
 - **New files get the rights of the files beside them,** whatever the umask of the account that runs the upgrade, and an upgrade run as `root` leaves none of the software to `root`. A lock file another account made no longer stops an upgrade.
 - **A Static Site Export's menu has no Profile link.** The export holds no Profile page, so the link answered 404 there. The menu on the site itself keeps it.
+- **A full menu says so.** The menu holds 100 items. With 100 in it, **Add Page** and **Add Custom Link** said that another one was added, and it wasn't. Now they say that the menu is full, and nothing changes.
 
 ## v0.8.11 development build
 

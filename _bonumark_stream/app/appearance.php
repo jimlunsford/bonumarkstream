@@ -905,15 +905,19 @@ function bms_navigation_item_is_active(array $item, ?string $currentPath = null)
     return $current === $itemPath;
 }
 
+/** How many items the menu holds. */
+const BMS_NAVIGATION_MAX_ITEMS = 100;
+
 /**
- * Store $items as the menu. Throws, and the stored menu stays, when they
- * can't be written, as when a label or a URL isn't valid UTF-8.
+ * Store $items as the menu. Throws, and the stored menu stays, when there
+ * are more than it holds, and when they can't be written, as when a label or
+ * a URL isn't valid UTF-8.
  */
 function bms_save_navigation_items(array $items): void
 {
     $normalizedItems = [];
     $position = 0;
-    foreach (array_slice($items, 0, 100) as $item) {
+    foreach ($items as $item) {
         if (!is_array($item)) {
             continue;
         }
@@ -923,6 +927,9 @@ function bms_save_navigation_items(array $items): void
         }
         $normalizedItems[] = $normalized;
         $position++;
+    }
+    if (count($normalizedItems) > BMS_NAVIGATION_MAX_ITEMS) {
+        throw new RuntimeException('The menu holds ' . BMS_NAVIGATION_MAX_ITEMS . ' items, and it is full, so nothing was added. Remove an item first.');
     }
 
     $menu = json_encode(bms_sort_navigation_items($normalizedItems), JSON_UNESCAPED_SLASHES);

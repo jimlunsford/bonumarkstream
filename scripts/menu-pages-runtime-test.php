@@ -636,6 +636,27 @@ bts_section('A Page and a custom link added at the same moment, the Page first',
 bts_section('A Page and a custom link added at the same moment, the link first', static fn() => $meet('custom', true));
 bts_section('The same on a site that never saved a menu', static fn() => $meet('page', false));
 
+bts_section('A menu with all the items it holds', static function () use ($site, &$owner): void {
+    $items = [['Home', '/']];
+    for ($number = 2; $number < 100; $number++) {
+        $items[] = ['Link ' . $number, '/link-' . $number . '/'];
+    }
+    mp_menu($site, $items);
+    $add = static function (string $kind) use ($site, &$owner): array {
+        $form = ['csrf_token' => bts_token(bts_request($site, '/admin/navigation.php', $owner)['body']), 'primary_navigation_enabled' => '1'];
+        $answer = bts_request($site, '/admin/navigation.php', $owner, $form + ($kind === 'page' ? ['nav_action' => 'add_page', 'page_slug' => 'now'] : ['nav_action' => 'add_custom', 'custom_label' => $kind, 'custom_url' => '/' . $kind . '/']));
+        return mp_notices($answer['status'] === 302 ? bts_request($site, '/admin/navigation.php', $owner)['body'] : $answer['body']);
+    };
+    $full = ['The menu holds 100 items, and it is full, so nothing was added. Remove an item first.'];
+    bts_check_same($add('last'), ['Custom link added to navigation.'], 'The 100th item');
+    $labels = array_column(mp_listed($site, $owner), 0);
+    bts_check(count($labels) === 100 && end($labels) === 'last', 'The menu has it, and 100 in all (' . count($labels) . ')');
+    bts_check_same([$add('one-more'), $add('page')], [$full, $full], 'A 101st, a link and a Page');
+    bts_check_same(array_column(mp_listed($site, $owner), 0), $labels, 'The menu then');
+    mp_menu($site, array_slice($items, 0, 98));
+    bts_check_same($add('page'), ['Page added to navigation.'], 'Once an item is removed');
+});
+
 bts_section('What an addition refuses, and what Save writes', static function () use ($site, &$owner): void {
     $now = ['nav_action' => 'add_page', 'page_slug' => 'now', 'primary_navigation_enabled' => '1'];
     bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . "settings` WHERE setting_key = 'primary_navigation'");
