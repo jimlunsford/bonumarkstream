@@ -280,10 +280,8 @@ function bms_public_theme_package_health_at_paths(array $theme, string $privateT
 {
     $errors = is_array($theme['manifest_errors'] ?? null) ? array_values((array)$theme['manifest_errors']) : [];
     $warnings = [];
-    foreach (['name', 'version', 'author', 'description'] as $field) {
-        if (trim((string)($theme[$field] ?? '')) === '') {
-            $errors[] = 'Missing required manifest field: ' . $field;
-        }
+    foreach ((array)($theme['not_given'] ?? []) as $field) {
+        $warnings[] = 'theme.json gives no ' . $field . ($field === 'name' ? ', so the theme goes by its slug.' : '.');
     }
 
     $errors = array_merge($errors, bms_theme_directory_disallowed_code_errors($privateThemeRoot));
@@ -452,10 +450,15 @@ function bms_read_theme_manifest_file(string $manifestPath, ?string $expectedSlu
     }
 
     $decoded['slug'] = $manifestSlug;
-    $decoded['name'] = trim((string)($decoded['name'] ?? 'Midnight Ledger')) ?: 'Midnight Ledger';
-    $decoded['version'] = trim((string)($decoded['version'] ?? '1.0.0')) ?: '1.0.0';
-    $decoded['author'] = trim((string)($decoded['author'] ?? 'Bonumark')) ?: 'Bonumark';
-    $decoded['description'] = trim((string)($decoded['description'] ?? 'A Bonumark Stream public theme.')) ?: 'A Bonumark Stream public theme.';
+    // What it leaves out stays blank, and Theme Health says so. A theme without a name goes by its slug.
+    $decoded['not_given'] = [];
+    foreach (['name', 'version', 'author', 'description'] as $field) {
+        $decoded[$field] = is_scalar($decoded[$field] ?? null) ? trim((string)$decoded[$field]) : '';
+        if ($decoded[$field] === '') {
+            $decoded['not_given'][] = $field;
+        }
+    }
+    $decoded['name'] = $decoded['name'] !== '' ? $decoded['name'] : $manifestSlug;
     $decoded['manifest_errors'] = array_values(array_unique(array_merge(
         bms_theme_manifest_asset_errors($decoded),
         bms_theme_layout_manifest_errors($decoded)

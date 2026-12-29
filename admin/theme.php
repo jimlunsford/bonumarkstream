@@ -102,10 +102,10 @@ bms_admin_header('Themes', [
           </div>
           <code><?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?></code>
         </div>
-        <p class="meta appearance-theme-description"><?= htmlspecialchars((string)($theme['description'] ?? 'A Bonumark Stream public theme.'), ENT_QUOTES, 'UTF-8') ?></p>
+        <p class="meta appearance-theme-description"><?= htmlspecialchars((string)$theme['description'] ?: 'No description is given.', ENT_QUOTES, 'UTF-8') ?></p>
         <dl class="appearance-theme-facts">
-          <div><dt>Version</dt><dd><?= htmlspecialchars((string)($theme['version'] ?? '1.0.0'), ENT_QUOTES, 'UTF-8') ?></dd></div>
-          <div><dt>Author</dt><dd><?= htmlspecialchars((string)($theme['author'] ?? 'Bonumark'), ENT_QUOTES, 'UTF-8') ?></dd></div>
+          <div><dt>Version</dt><dd><?= htmlspecialchars((string)$theme['version'] ?: 'Not given', ENT_QUOTES, 'UTF-8') ?></dd></div>
+          <div><dt>Author</dt><dd><?= htmlspecialchars((string)$theme['author'] ?: 'Not given', ENT_QUOTES, 'UTF-8') ?></dd></div>
           <div><dt>Renderer</dt><dd><?= htmlspecialchars((string)($summary['renderer'] ?? 'Legacy Core Renderer'), ENT_QUOTES, 'UTF-8') ?></dd></div>
           <div><dt>Assets</dt><dd><?= (int)($summary['asset_total'] ?? 0) ?></dd></div>
           <div><dt>Settings</dt><dd><?= (int)($summary['setting_total'] ?? 0) ?></dd></div>

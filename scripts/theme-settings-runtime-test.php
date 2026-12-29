@@ -36,6 +36,11 @@
  * descriptions, options and defaults, each cut between letters, and save. A
  * save that can't be written says so and leaves what was stored (Work 92).
  *
+ * A theme whose theme.json gives no name, version, author or description goes
+ * by its slug, with "Not given" for the rest and a warning of Theme Health
+ * for each. It installs, activates and stays in use. Midnight Ledger keeps its
+ * name where its own files are gone (Work 92).
+ *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
@@ -374,6 +379,26 @@ bts_section('A theme\'s settings in Russian', static function () use ($site, &$o
     bts_check_same([str_contains($said, 'Theme settings saved.'), $stored], [true, ['width' => $cut, 'note' => str_repeat('ж', 255), 'ok' => 'changed']], 'What a save says and stores');
     $said = $save(['theme_settings[ok]' => "caf\xE9"]);
     bts_check_same([str_contains($said, 'Theme settings were not saved because one of them holds text that is not UTF-8.'), json_decode((string)$setting('public_theme_settings_russian'), true)], [true, $stored], 'What a save that can\'t be written says, and what is stored then');
+});
+
+bts_section('A theme that names nothing', static function () use ($site, &$owner, $installMade, $setting): void {
+    bts_check(str_starts_with($installMade(['slug' => 'noname']), 'DoneTheme installed: noname, with no version given. It is now active.'), 'It installs, by its slug');
+    $text = static fn(string $path): string => trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(str_replace('<', ' <', bts_request($site, $path, $owner)['body'])), ENT_QUOTES, 'UTF-8')));
+    preg_match_all('#<h2 class="heading-flush">([^<]*)</h2>#', bts_request($site, '/admin/theme.php', $owner)['body'], $names);
+    bts_check_same(array_count_values($names[1])['Midnight Ledger'] ?? 0, 1, 'Themes listed as Midnight Ledger');
+    bts_check(in_array('noname', $names[1], true), 'The theme is listed by its slug');
+    $details = $text('/admin/theme-details.php?slug=noname');
+    bts_check(str_contains($details, 'No description is given.') && str_contains($details, 'Version Not given') && str_contains($details, 'Author Not given'), 'Theme Details says that no version, author or description is given');
+    foreach (['name, so the theme goes by its slug', 'version', 'author', 'description'] as $field) {
+        bts_check(str_contains($details, 'Warning theme.json gives no ' . $field . '.'), 'Theme Health warns: theme.json gives no ' . $field . '.');
+    }
+    $jar = [];
+    bts_check($setting('active_public_theme') === 'noname' && str_contains(bts_request($site, '/', $jar)['body'], '/assets/themes/noname/'), 'It is in use');
+    $manifest = bts_site($site)['root'] . '/_bonumark_stream/themes/default/theme.json';
+    rename($manifest, $manifest . '.away');
+    preg_match_all('#<h2 class="heading-flush">([^<]*)</h2>#', bts_request($site, '/admin/theme.php', $owner)['body'], $names);
+    rename($manifest . '.away', $manifest);
+    bts_check(in_array('Midnight Ledger', $names[1], true), 'Midnight Ledger keeps its name while its own theme.json is gone');
 });
 
 bts_finish('Theme settings test');

@@ -57,7 +57,7 @@ bms_admin_header('Theme Details', [
 <section class="panel appearance-hero-panel appearance-theme-detail-hero">
   <div class="appearance-hero-copy">
     <h2 class="heading-flush"><?= htmlspecialchars((string)($theme['name'] ?? $slug), ENT_QUOTES, 'UTF-8') ?></h2>
-    <p class="meta"><?= htmlspecialchars((string)($theme['description'] ?? 'A Bonumark Stream public theme.'), ENT_QUOTES, 'UTF-8') ?></p>
+    <p class="meta"><?= htmlspecialchars((string)$theme['description'] ?: 'No description is given.', ENT_QUOTES, 'UTF-8') ?></p>
   </div>
   <div class="appearance-theme-status">
     <?php if ($isActive): ?><span class="status-pill published">Active</span><?php endif; ?>
@@ -96,8 +96,8 @@ bms_admin_header('Theme Details', [
     <h2 class="heading-flush">Theme information</h2>
     <dl class="appearance-detail-facts">
       <div><dt>Slug</dt><dd><code><?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?></code></dd></div>
-      <div><dt>Version</dt><dd><?= htmlspecialchars((string)($theme['version'] ?? '1.0.0'), ENT_QUOTES, 'UTF-8') ?></dd></div>
-      <div><dt>Author</dt><dd><?= htmlspecialchars((string)($theme['author'] ?? 'Bonumark'), ENT_QUOTES, 'UTF-8') ?></dd></div>
+      <div><dt>Version</dt><dd><?= htmlspecialchars((string)$theme['version'] ?: 'Not given', ENT_QUOTES, 'UTF-8') ?></dd></div>
+      <div><dt>Author</dt><dd><?= htmlspecialchars((string)$theme['author'] ?: 'Not given', ENT_QUOTES, 'UTF-8') ?></dd></div>
       <div><dt>Renderer</dt><dd><?= htmlspecialchars((string)($summary['renderer'] ?? 'Legacy Core Renderer'), ENT_QUOTES, 'UTF-8') ?></dd></div>
       <div><dt>Layout schema</dt><dd><?= !empty($summary['layout_aware']) ? htmlspecialchars((string)($summary['layout_schema'] ?? ''), ENT_QUOTES, 'UTF-8') : 'Not declared' ?></dd></div>
       <div><dt>Layouts</dt><dd><?= (int)($summary['layout_total'] ?? count($layoutRows)) ?></dd></div>

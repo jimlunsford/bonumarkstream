@@ -136,12 +136,12 @@ bms_admin_header('Theme Settings', [
       </div>
       <div class="appearance-active-theme-copy">
         <h2 class="heading-flush">Active theme: <?= htmlspecialchars((string)($activeTheme['name'] ?? 'Midnight Ledger'), ENT_QUOTES, 'UTF-8') ?></h2>
-        <p class="meta"><?= htmlspecialchars((string)($activeTheme['description'] ?? 'A Bonumark Stream public theme.'), ENT_QUOTES, 'UTF-8') ?></p>
+        <p class="meta"><?= htmlspecialchars((string)$activeTheme['description'] ?: 'No description is given.', ENT_QUOTES, 'UTF-8') ?></p>
       </div>
       <dl class="appearance-theme-facts appearance-active-theme-facts">
         <div><dt>Slug</dt><dd><code><?= htmlspecialchars((string)($activeTheme['slug'] ?? $activePackage), ENT_QUOTES, 'UTF-8') ?></code></dd></div>
-        <div><dt>Version</dt><dd><?= htmlspecialchars((string)($activeTheme['version'] ?? '1.0.0'), ENT_QUOTES, 'UTF-8') ?></dd></div>
-        <div><dt>Author</dt><dd><?= htmlspecialchars((string)($activeTheme['author'] ?? 'Bonumark'), ENT_QUOTES, 'UTF-8') ?></dd></div>
+        <div><dt>Version</dt><dd><?= htmlspecialchars((string)$activeTheme['version'] ?: 'Not given', ENT_QUOTES, 'UTF-8') ?></dd></div>
+        <div><dt>Author</dt><dd><?= htmlspecialchars((string)$activeTheme['author'] ?: 'Not given', ENT_QUOTES, 'UTF-8') ?></dd></div>
         <div><dt>Fields</dt><dd><?= count($settingsSchema) ?></dd></div>
       </dl>
       <a class="button-link secondary appearance-full-action" href="<?= htmlspecialchars(bms_admin_url('theme.php'), ENT_QUOTES, 'UTF-8') ?>">Choose Another Theme</a>
