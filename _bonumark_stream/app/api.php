@@ -1933,15 +1933,23 @@ function bms_api_published_at(array $page): string
 
 function bms_api_modified_after_utc(): string
 {
-    $value = trim((string)($_GET['modified_after'] ?? ''));
+    $value = $_GET['modified_after'] ?? '';
+    $refusal = new BMS_Api_Exception('modified_after must be a valid date or ISO-8601 timestamp.', 422, 'invalid_modified_after');
+    if (!is_string($value)) {
+        throw $refusal;
+    }
+    $value = trim($value);
     if ($value === '') {
         return '';
     }
+    // In an address a "+" is a space: the offset of a time as this API writes
+    // it, 2026-12-29T01:01:21+00:00, arrives with one before it.
+    $value = preg_replace('/(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?) (\d{2}:?\d{2})$/D', '$1+$2', $value) ?? $value;
     try {
         $date = new DateTimeImmutable($value, new DateTimeZone('UTC'));
         return $date->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
     } catch (Throwable $e) {
-        throw new BMS_Api_Exception('modified_after must be a valid date or ISO-8601 timestamp.', 422, 'invalid_modified_after');
+        throw $refusal;
     }
 }
 
