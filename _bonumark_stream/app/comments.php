@@ -348,7 +348,7 @@ function bms_list_admin_comments(string $status = 'approved', int $limit = 100, 
         $params['query_post_title'] = $pattern;
         $params['query_post_slug'] = $pattern;
     }
-    $sql = 'SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path, p.title AS post_title '
+    $sql = 'SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path, ' . bms_listed_post_columns('p') . ' '
         . 'FROM ' . bms_table('comments') . ' c '
         . 'INNER JOIN ' . bms_table('users') . ' u ON u.id = c.user_id '
         . 'LEFT JOIN ' . bms_table('posts') . ' p ON p.id = c.post_id '
@@ -356,7 +356,7 @@ function bms_list_admin_comments(string $status = 'approved', int $limit = 100, 
         . 'ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $limit;
     $stmt = bms_db()->prepare($sql);
     $stmt->execute($params);
-    return $stmt->fetchAll() ?: [];
+    return array_map('bms_with_listed_post_title', $stmt->fetchAll() ?: []);
 }
 
 /** UTC storage, site-local display, and an unambiguous machine datetime. */

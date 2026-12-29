@@ -14,7 +14,7 @@ try {
     } else {
         bms_require_trash_item_access($id);
         $item = bms_delete_trash_item_permanently($id);
-        bms_flash('Permanently deleted “' . ($item['title'] ?? 'content') . '”.', 'success');
+        bms_flash('Permanently deleted “' . (bms_stream_listed_title($item) ?: 'content') . '”.', 'success');
     }
 } catch (Throwable $e) {
     bms_log_admin_exception('delete-permanent', $e);

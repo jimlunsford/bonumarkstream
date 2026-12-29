@@ -727,9 +727,9 @@ function bms_activitypub_remote_reply_rows(string $state = '', int $limit = 200,
     $limit = max(1, min(500, $limit));
     $offset = max(0, $offset);
     $where = $state !== '' ? ' WHERE r.moderation_state = :state' : '';
-    $stmt = bms_db()->prepare('SELECT r.*, a.preferred_username, a.display_name, p.slug AS post_slug, p.title AS post_title, receipt.activity_json AS receipt_json FROM ' . bms_table('activitypub_remote_replies') . ' r INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = r.remote_actor_id LEFT JOIN ' . bms_table('activitypub_inbox_receipts') . ' receipt ON receipt.id = r.last_receipt_id LEFT JOIN ' . bms_table('posts') . ' p ON p.id = r.target_post_id' . $where . " ORDER BY (r.moderation_state = 'pending' AND r.lifecycle_state = 'active') DESC, r.updated_at DESC, r.id DESC LIMIT " . $limit . ' OFFSET ' . $offset);
+    $stmt = bms_db()->prepare('SELECT r.*, a.preferred_username, a.display_name, p.slug AS post_slug, ' . bms_listed_post_columns('p') . ', receipt.activity_json AS receipt_json FROM ' . bms_table('activitypub_remote_replies') . ' r INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = r.remote_actor_id LEFT JOIN ' . bms_table('activitypub_inbox_receipts') . ' receipt ON receipt.id = r.last_receipt_id LEFT JOIN ' . bms_table('posts') . ' p ON p.id = r.target_post_id' . $where . " ORDER BY (r.moderation_state = 'pending' AND r.lifecycle_state = 'active') DESC, r.updated_at DESC, r.id DESC LIMIT " . $limit . ' OFFSET ' . $offset);
     $stmt->execute($state !== '' ? ['state' => $state] : []);
-    return $stmt->fetchAll() ?: [];
+    return array_map('bms_with_listed_post_title', $stmt->fetchAll() ?: []);
 }
 
 /**

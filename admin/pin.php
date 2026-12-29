@@ -29,7 +29,7 @@ try {
     }
 
     $updated = bms_set_stream_post_pinned_state($file, $action === 'pin', $page);
-    bms_flash(($action === 'pin' ? 'Pinned' : 'Unpinned') . ' “' . (string)($updated['title'] ?? 'Stream post') . '”.', 'success');
+    bms_flash(($action === 'pin' ? 'Pinned' : 'Unpinned') . ' “' . (bms_stream_listed_title($updated) ?: 'Stream post') . '”.', 'success');
 } catch (Throwable $e) {
     bms_log_admin_exception('pin', $e);
 

@@ -454,8 +454,8 @@ function bms_analytics_content_label(array $row): string
     try {
         if ($type === 'stream') {
             $post = bms_find_database_content_by_slug_status($slug, 'published', 'stream');
-            if (is_array($post) && trim((string)($post['title'] ?? '')) !== '') {
-                return trim((string)$post['title']);
+            if (is_array($post) && bms_stream_listed_title($post) !== '') {
+                return bms_stream_listed_title($post);
             }
         }
         if ($type === 'page') {

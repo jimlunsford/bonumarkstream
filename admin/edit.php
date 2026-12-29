@@ -133,7 +133,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_editor_note_saved($postId);
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
             bms_clear_submitted_autosave($file, $postId);
-            bms_flash('Updated “' . $updatedPage['title'] . '”. The live stream post is current through dynamic rendering.', 'success');
+            bms_flash('Updated “' . bms_stream_listed_title($updatedPage) . '”. The live stream post is current through dynamic rendering.', 'success');
             if ($folderFile !== null) {
                 bms_flash($folderFile['message'], $folderFile['type']);
             }
@@ -144,7 +144,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_editor_note_saved($postId);
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
             bms_clear_submitted_autosave($file, $postId);
-            bms_flash('Scheduled “' . $updatedPage['title'] . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
+            bms_flash('Scheduled “' . bms_stream_listed_title($updatedPage) . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
             bms_settle_markdown_folder_files([$page]);
             bms_redirect($editUrl);
         }
@@ -153,7 +153,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_editor_note_saved($postId);
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''), $file, $postId);
         bms_clear_submitted_autosave($file, $postId);
-        bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft saved.' : 'Draft saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');
+        bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft saved.' : 'Draft saved. “' . bms_stream_listed_title($updatedPage) . '” is ready to preview or publish.', 'success');
         if ($folderFile !== null) {
             bms_flash($folderFile['message'], $folderFile['type']);
         }
@@ -176,7 +176,7 @@ $saveLabel = $section === 'published' ? 'Update Post' : ($section === 'scheduled
 $headerActions = [bms_editor_screen_controls_action()];
 // The editor goes out whole or not at all: half of it, saved, would drop what the other half held.
 ob_start();
-bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
+bms_admin_header('Edit Stream Post: ' . bms_stream_listed_title($page), $headerActions);
 bms_editor_changed_notice($page, $saveLabel);
 ?>
 <section class="editor-panel editor-composer-panel">

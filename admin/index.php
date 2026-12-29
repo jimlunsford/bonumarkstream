@@ -12,7 +12,7 @@ function bms_dashboard_escape(string $value): string
 
 function bms_dashboard_scheduled_details(array $item): void
 {
-    $title = trim((string)$item['title']);
+    $title = bms_stream_listed_title($item);
     if ($title === '') {
         // bms_plain_excerpt() takes the tags out: a "<" that begins no tag,
         // as in "I <3 this", stays, and code spans keep their text.

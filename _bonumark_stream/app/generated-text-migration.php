@@ -29,10 +29,11 @@
  * such a version. A value the owner wrote, one an import brought, and one
  * made from text edited since stay as they are. So does one that differs
  * only in the rest of a link's address with parentheses, such as "Foo) is
- * great.", which is shown as it is. Slugs, dates, and every other value stay
- * too, and nothing is sent to ActivityPub followers. Whether the sitemap
- * lists each post is then computed again, since a post with media whose text
- * read as nothing was marked noindex.
+ * great.", which is shown as it is, and a title that is only the name the
+ * site gave the post's photo. Slugs, dates, and every other value stay too,
+ * and nothing is sent to ActivityPub followers. Whether the sitemap lists
+ * each post is then computed again, since a post with media whose text read
+ * as nothing was marked noindex.
  *
  * Sites ran this, and 0037 for Trash, before the rule knew the dates and
  * that spelling. Migration 0045 runs both once more for those two alone.
@@ -370,10 +371,14 @@ function bms_generated_text_changes(array $row, bool $passedOver = false): array
         return [];
     }
 
+    // The stored name of a photo without text stays as it is: it counts as no
+    // title wherever one is shown, by the day the post is shown with
+    // (bms_stream_seo_title()), and the next text makes one.
+    $name = $postType === 'stream' && bms_stream_clean_text_for_seo($text) === '' ? bms_stream_stored_name_words($featuredMedia) : '';
     $changes = [];
     $spelled = [];
     foreach ($stored as $field => $value) {
-        if (!is_string($value)) {
+        if (!is_string($value) || ($name !== '' && $value === $name)) {
             continue;
         }
         foreach ($dates as $date) {

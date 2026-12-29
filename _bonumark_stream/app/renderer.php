@@ -405,6 +405,13 @@ function bms_stream_public_datetime_timestamp(array $page): ?int
     }
 }
 
+/** The same time on the site's clock, as a post made from it is dated: Y-m-d H:i:s. */
+function bms_stream_public_datetime_on_site_clock(array $page): string
+{
+    $timestamp = bms_stream_public_datetime_timestamp($page);
+    return $timestamp === null ? '' : (new DateTimeImmutable('@' . $timestamp))->setTimezone(bms_site_timezone())->format('Y-m-d H:i:s');
+}
+
 function bms_stream_public_datetime_iso(array $page): string
 {
     $timestamp = bms_stream_public_datetime_timestamp($page);
@@ -857,19 +864,28 @@ function bms_render_stream_card(array $page, bool $single = false, int $index = 
     return $single ? bms_with_first_image_priority($render) : $render();
 }
 
-function bms_stream_seo_title(array $page): string
+/**
+ * The search title the Stream Post $page is stored with, or '' when it has
+ * none. The name the site gave the post's own first file, which versions
+ * through v0.8.11 stored for a post without text, counts as none
+ * (bms_stream_stored_name_words()). The name of another file is the owner's.
+ */
+function bms_stream_stored_seo_title(array $page): string
 {
     $seoTitle = trim((string)($page['seo_title'] ?? $page['front_matter']['seo_title'] ?? ''));
-    if ($seoTitle !== '') {
-        return bms_stream_limit_text($seoTitle, 65, '…');
-    }
+    return $seoTitle !== '' && $seoTitle === bms_stream_stored_name_words(bms_stream_first_media($page)) ? '' : $seoTitle;
+}
 
-    return bms_stream_generated_seo_title(
-        (string)($page['body'] ?? ''),
-        bms_stream_public_datetime_value($page),
-        (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''),
-        []
-    );
+/** The search title a save makes from the Stream Post $page, by the day the post is shown with. */
+function bms_stream_made_seo_title(array $page): string
+{
+    return bms_stream_generated_seo_title((string)($page['body'] ?? ''), bms_stream_public_datetime_on_site_clock($page), bms_stream_first_media($page));
+}
+
+function bms_stream_seo_title(array $page): string
+{
+    $seoTitle = bms_stream_stored_seo_title($page);
+    return $seoTitle !== '' ? bms_stream_limit_text($seoTitle, 65, '…') : bms_stream_made_seo_title($page);
 }
 
 /**
@@ -879,13 +895,8 @@ function bms_stream_seo_title(array $page): string
  */
 function bms_stream_seo_title_is_plain(array $page): bool
 {
-    $seoTitle = trim((string)($page['seo_title'] ?? $page['front_matter']['seo_title'] ?? ''));
-    return $seoTitle === '' || bms_stream_text_is_generated($seoTitle, static fn(): string => bms_stream_generated_seo_title(
-        (string)($page['body'] ?? ''),
-        bms_stream_public_datetime_value($page),
-        (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''),
-        []
-    ));
+    $seoTitle = bms_stream_stored_seo_title($page);
+    return $seoTitle === '' || bms_stream_text_is_generated($seoTitle, static fn(): string => bms_stream_made_seo_title($page));
 }
 
 /**

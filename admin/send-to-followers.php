@@ -32,13 +32,13 @@ if (!bms_activitypub_records_publications()) {
     bms_redirect($returnTo);
 }
 if (bms_activitypub_post_federation_status($page) !== 'withheld') {
-    bms_flash('Your fediverse followers already received “' . (string)($page['title'] ?? 'this post') . '”. Nothing was sent again.', 'warning');
+    bms_flash('Your fediverse followers already received “' . (bms_stream_listed_title($page) ?: 'this post') . '”. Nothing was sent again.', 'warning');
     bms_redirect($returnTo);
 }
 
 try {
     bms_activitypub_send_post_as_new((int)($page['post_id'] ?? 0));
-    bms_flash('“' . (string)($page['title'] ?? 'Stream post') . '” is queued for your fediverse followers as a new post.', 'success');
+    bms_flash('“' . (bms_stream_listed_title($page) ?: 'Stream post') . '” is queued for your fediverse followers as a new post.', 'success');
 } catch (Throwable $e) {
     bms_log_admin_exception('send-to-followers', $e);
 

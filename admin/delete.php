@@ -23,7 +23,7 @@ try {
         throw new RuntimeException('Content record not found.');
     }
     $page = bms_delete_content_file($type, $file, $page);
-    bms_flash('Moved “' . $page['title'] . '” to Trash. You can restore it or delete it permanently later.' . ($type === 'published' ? bms_activitypub_withdrawal_notice([(int)($page['post_id'] ?? 0)]) : ''), 'success');
+    bms_flash('Moved “' . bms_stream_listed_title($page) . '” to Trash. You can restore it or delete it permanently later.' . ($type === 'published' ? bms_activitypub_withdrawal_notice([(int)($page['post_id'] ?? 0)]) : ''), 'success');
 } catch (Throwable $e) {
     bms_log_admin_exception('delete', $e);
 
