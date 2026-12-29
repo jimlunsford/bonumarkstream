@@ -248,6 +248,8 @@ bts_section('Stopped while it puts the new files in place', static function () u
     $home = bts_request($site, '/', $guest);
     bts_check($home['status'] === 503 && (int)bts_header($home, 'Retry-After') > 0 && str_contains($home['body'], 'This site is being updated.') && str_contains(bts_header($home, 'Cache-Control'), 'no-store'), 'A page answers 503 with Retry-After, and says that the site is being updated');
     bts_check(array_unique(bui_pages($site)) === [503] && bts_request($site, '/admin/', $owner)['status'] === 503, 'So do the feed, the API, the manifest, the sign-in page and Admin');
+    $api = bts_request($site, '/api/v1/status', $guest);
+    bts_check($api['status'] === 503 && (json_decode($api['body'], true)['error']['code'] ?? '') === 'site_updating', 'The API says so in JSON, as each of its answers is');
     touch($root . '/_bonumark_stream/data/upgrade-recovery.json', time() - 601);
     bts_check(array_unique(bui_pages($site)) === [200], 'Ten minutes later the pages open, whatever the marker says');
     touch($root . '/_bonumark_stream/data/upgrade-recovery.json');

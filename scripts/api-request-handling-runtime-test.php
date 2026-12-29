@@ -583,7 +583,8 @@ bts_section('A post\'s location gives only what the post shows', static function
     // hash; neither answer's content_hash matches any guess.
     $guesses = ['The Oak Street House', 'The Elm Street House', 'The Pine Street House', 'Maple Heights Library'];
     $matches = static function (string $hash) use ($guesses, $frontMatter, $frontMatterJson, $one): array {
-        $markdown = (string)($one['json']['post']['content']['markdown'] ?? '');
+        // The stored document has a line break before and after the text.
+        $markdown = "\n" . (string)($one['json']['post']['content']['markdown'] ?? '') . "\n";
         return array_values(array_filter($guesses, static fn(string $guess): bool => hash_equals(hash('sha256', $markdown . "\n" . $frontMatterJson(array_replace($frontMatter, ['location_name' => $guess]))), $hash)));
     };
     $stored = (string)$pdo->query("SELECT content_hash FROM `{$prefix}posts` WHERE id = " . $postId)->fetchColumn();

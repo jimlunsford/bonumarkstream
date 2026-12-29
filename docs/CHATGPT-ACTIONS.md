@@ -330,13 +330,13 @@ Expected result:
   "ok": true,
   "media": {
     "media_id": 42,
-    "url": "https://your-site.example/media/2026/06/image.jpg",
+    "url": "https://your-site.example/media/2026/06/bms-5f0c3a9e81d24b7c6e19a0f3.jpg",
     "source_url": "https://example.com/image.jpg"
   }
 }
 ```
 
-After import, create the post with the returned `media_id`.
+The site stores each file under a new random name. After import, create the post with the returned `media_id`.
 
 ## Media guardrail instruction
 
