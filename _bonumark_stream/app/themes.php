@@ -571,9 +571,12 @@ function bms_public_theme_discovery_issues(): array
         }
         $manifestPath = $path . '/theme.json';
         if (!is_file($manifestPath)) {
+            // One that is listed, or whose folder gives no list, is there and can't be read.
             $issues[] = [
                 'slug' => $entry,
-                'message' => 'Missing theme.json manifest.',
+                'message' => in_array('theme.json', @scandir($path) ?: ['theme.json'], true)
+                    ? 'The folder ' . bms_site_path_label($path) . ' can\'t be read. Give PHP the right to read it.'
+                    : 'Missing theme.json manifest.',
             ];
             continue;
         }
@@ -701,7 +704,7 @@ function bms_public_theme_not_loaded(): ?array
     }
     $theme = bms_public_theme_packages()[$chosen] ?? null;
     return $theme === null
-        ? ['name' => $chosen, 'errors' => ['Its folder or its theme.json is missing or can\'t be read.']]
+        ? ['name' => $chosen, 'errors' => ['Its folder, ' . bms_site_path_label(bms_themes_path($chosen)) . ', or its theme.json is missing or can\'t be read.']]
         : ['name' => (string)$theme['name'], 'errors' => array_values((array)($theme['health']['errors'] ?? []))];
 }
 
@@ -779,7 +782,16 @@ function bms_sanitize_public_theme_setting_value(array $definition, mixed $value
     if ($type === 'select') {
         $value = (string)$value;
         $options = is_array($definition['options'] ?? null) ? $definition['options'] : [];
-        return array_key_exists($value, $options) ? $value : (string)($definition['default'] ?? '');
+        if (!array_key_exists($value, $options)) {
+            // Versions through v0.8.11 cut an option at 120 bytes, and stored it so.
+            foreach (strlen($value) === 120 ? array_keys($options) : [] as $option) {
+                if (str_starts_with((string)$option, $value)) {
+                    return (string)$option;
+                }
+            }
+            return (string)($definition['default'] ?? '');
+        }
+        return $value;
     }
 
     return bms_text_substr(trim((string)$value), 0, $type === 'textarea' ? 1000 : 255);

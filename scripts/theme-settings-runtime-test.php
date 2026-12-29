@@ -230,12 +230,19 @@ bts_section('A theme folder that can\'t be read', static function (): void {
         '_bonumark_stream/themes/profile-editorial/layouts' => ['of a theme that isn\'t active', 'profile-split'],
         'assets/themes/profile-split/assets/images' => ['of the active theme', 'default'],
         '_bonumark_stream/themes/profile-split/layouts' => ['of the active theme', 'default'],
+        '_bonumark_stream/themes/profile-split' => ['the active theme\'s own', 'default'],
     ] as $folder => [$whose, $shows]) {
         chmod($root . '/' . $folder, 0);
         clearstatcache();
         $answers = $visit();
         chmod($root . '/' . $folder, 0755);
         $slug = explode('/', str_replace('_bonumark_stream/', 'x/', $folder))[2];
+        if (str_ends_with($folder, '/' . $slug)) {
+            // Nothing says what the theme is, so there are no details of it.
+            bts_check($answers['/admin/theme-details.php?slug=' . $slug]['status'] === 404 && count(array_filter($answers, static fn(array $answer): bool => $answer['status'] !== 200)) === 1 && $theme($answers) === $shows, $folder . ', ' . $whose . ', can\'t be read: every page but its Theme Details answers, with Midnight Ledger');
+            bts_check(str_contains(html_entity_decode($answers['/admin/theme.php']['body'], ENT_QUOTES, 'UTF-8'), 'The folder ' . $folder . ' can\'t be read.') && str_contains(html_entity_decode($answers['/admin/system-check.php']['body'], ENT_QUOTES, 'UTF-8'), 'Its folder, ' . $folder . ', or its theme.json is missing or can\'t be read.'), 'Themes and System Check name the folder');
+            continue;
+        }
         bts_check($wrong($answers) === '', $folder . ', ' . $whose . ', can\'t be read: every page answers' . ($wrong($answers) !== '' ? ', but ' . $wrong($answers) : ''));
         bts_check_same($theme($answers), $shows, 'Home\'s theme then');
         $names = array_map(static fn(string $path): bool => str_contains(html_entity_decode($answers[$path]['body'], ENT_QUOTES, 'UTF-8'), 'The folder ' . $folder . ' can\'t be read.'), ['Themes' => '/admin/theme.php', 'Theme Details' => '/admin/theme-details.php?slug=' . $slug, 'System Check' => '/admin/system-check.php']);
@@ -382,6 +389,11 @@ bts_section('A theme\'s settings in Russian', static function () use ($site, &$o
     $said = $save(['theme_settings[ok]' => 'changed']);
     $stored = json_decode((string)$setting('public_theme_settings_russian'), true);
     bts_check_same([str_contains($said, 'Theme settings saved.'), $stored], [true, ['width' => $cut, 'note' => str_repeat('ж', 255), 'ok' => 'changed']], 'What a save says and stores');
+    // An option of 60 letters or more, as v0.8.11 stored it: cut at 120 bytes.
+    bts_run($site, "bms_set_setting('public_theme_settings_russian', json_encode(\$arguments));", ['width' => substr($cut, 0, 120), 'note' => 'n', 'ok' => 'o']);
+    $kept = bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/themes.php'; bts_out([bms_public_theme_settings('russian')['width'], bms_sanitize_public_theme_setting_value(['type' => 'select', 'default' => 'b', 'options' => [\$arguments['long'] => 'x', 'b' => 'y']], substr(\$arguments['long'], 0, 120))]);", ['long' => $long]);
+    bts_check_same($kept, [$cut, $long], 'A long option chosen before the upgrade is still the chosen one');
+    bts_run($site, "bms_set_setting('public_theme_settings_russian', json_encode(\$arguments));", $stored);
     $said = $save(['theme_settings[ok]' => "caf\xE9"]);
     bts_check_same([str_contains($said, 'Theme settings were not saved because one of them holds text that is not UTF-8.'), json_decode((string)$setting('public_theme_settings_russian'), true)], [true, $stored], 'What a save that can\'t be written says, and what is stored then');
 });
