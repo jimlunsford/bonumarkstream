@@ -447,6 +447,74 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
 }
 
 /**
+ * The regions of a step whose save was made after the site left v0.8.7, with
+ * each block that save put back as one of its own. Blocks restored in one
+ * save lie next to each other, and read as one they would be compared with
+ * one earlier text, though each may come from another save. A block was put
+ * back where the earlier text has what v0.8.7 makes of it: the same step,
+ * read the other way round. $newer and $older are the lines of the two texts.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bms_editor_recovery_restored_regions(array $step, array $newer, array $older): array
+{
+    $starts = [];
+    $ends = [];
+    foreach ($step['groups'] as $g => $group) {
+        $starts[$group['first']] = $g;
+        $ends[$group['last']] = $g;
+    }
+    $regions = [];
+    foreach ($step['regions'] as $region) {
+        $regions[] = $region;
+        if ($region['from'] === null || $region['groups'] === null || $region['moved'] !== null) {
+            continue;
+        }
+        $first = $step['groups'][$region['groups'][0]]['first'];
+        $last = $step['groups'][$region['groups'][1]]['last'];
+        $lines = array_slice($newer, $region['from'], $region['to'] - $region['from'] + 1);
+        $outputs = bms_v087_editor_outputs(implode("\n", $lines), 3, BMS_V087_RENDERERS);
+        if ($outputs === null) {
+            continue;
+        }
+        $back = bms_editor_recovery_step(array_slice($older, $first, $last - $first + 1), $lines, $outputs);
+        $pieces = [];
+        $restored = false;
+        foreach ($back['matches'] as $match) {
+            $restored = $restored || $match['kind'] === 'damage';
+            $pieces[] = [$match['group'], $match['group'], $match['from'], $match['to']];
+        }
+        foreach ($back['regions'] as $between) {
+            if ($between['groups'] !== null) {
+                $pieces[] = [$between['groups'][0], $between['groups'][1], $between['from'], $between['to']];
+            }
+        }
+        if (!$restored) {
+            continue;
+        }
+        $split = [];
+        foreach ($pieces as [$from, $to, $earlierFrom, $earlierTo]) {
+            $groups = null;
+            if ($earlierFrom !== null) {
+                $groups = [$starts[$first + $earlierFrom] ?? null, $ends[$first + $earlierTo] ?? null];
+                if ($groups[0] === null || $groups[1] === null) {
+                    // Not whole blocks of the earlier text: read it as one.
+                    continue 2;
+                }
+            }
+            $split[] = array_replace($region, [
+                'from' => $region['from'] + $back['groups'][$from]['first'],
+                'to' => $region['from'] + $back['groups'][$to]['last'],
+                'groups' => $groups,
+            ]);
+        }
+        array_pop($regions);
+        array_push($regions, ...$split);
+    }
+    return $regions;
+}
+
+/**
  * The best alignment of $n later lines with $m earlier blocks, given every
  * place a block matches, as match indexes in order, each with forced (every
  * best alignment matches the same lines to the same earlier text) and
@@ -710,8 +778,12 @@ function bms_editor_recovery_analyze(array $row): array
             $result['unreadable'] = true;
             break;
         }
-        $step = bms_editor_recovery_step($newer, $olderLines, $outputs, $left === '' || $revision['created_at'] <= $left);
+        $rewrites = $left === '' || $revision['created_at'] <= $left;
+        $step = bms_editor_recovery_step($newer, $olderLines, $outputs, $rewrites);
         unset($outputs);
+        if (!$rewrites) {
+            $step['regions'] = bms_editor_recovery_restored_regions($step, $newer, $olderLines);
+        }
         if ($items === null) {
             $items = [];
             foreach (array_merge($step['matches'], $step['regions']) as $piece) {

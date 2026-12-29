@@ -254,6 +254,12 @@ function editor_recovery_posts(array $v087): array
     $posts['about-page'] = $post('About page', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'])], $v087['nested-list']['original'], 'published', 'page');
     // The owner added a paragraph after the upgrade: the list v0.8.7 made flat is still found.
     $posts['added-since'] = $post('Added to since', $v087['nested-list']['visual'] . "\nA new paragraph.\n", [$revision($v087['nested-list']['original']), $since($v087['nested-list']['visual'])], $v087['nested-list']['original'] . "\nA new paragraph.\n");
+    // Saved twice, with a numbered list added in between: the three blocks
+    // that come back were rewritten in two saves.
+    $list = "- Hull\n  - scrape\n  - paint\n- Sails";
+    $link = 'Read [the guide](https://example.com/ "By Anna").';
+    $posts['two-saves'] = $post('Rewritten in two saves', "\n- Hull\n- scrape\n- paint\n- Sails\n\n1. Rope\n2. Tar\n\nRead [the guide](https://example.com/).\n", [$revision("\n" . $list . "\n\n" . $link . "\n"),
+        $revision("\n- Hull\n- scrape\n- paint\n- Sails\n\n7. Rope\n8. Tar\n\nRead [the guide](https://example.com/).\n")], "\n" . $list . "\n\n7. Rope\n8. Tar\n\n" . $link . "\n");
     // Not listed.
     // What v0.8.7 would have made of the text, in a save made since: the owner's own edit.
     $posts['numbered-since'] = $post('Numbered again since', $v087['ordered-start']['visual'], [$since($v087['ordered-start']['original'])], null);
@@ -584,8 +590,8 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         }
         $blocks = $all['items'][$post['title']]['blocks'] ?? [];
         $revisionIds = array_unique(array_column($blocks, 'revision'));
-        bts_check($blocks !== [] && array_unique(array_column($blocks, 'state')) === ['found'] && count($revisionIds) === 1,
-            $post['title'] . ': found, from one revision (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ': ' . $block['changes'], $blocks)) . ')');
+        bts_check($blocks !== [] && array_unique(array_column($blocks, 'state')) === ['found'] && count($revisionIds) === ($slug === 'two-saves' ? 2 : 1),
+            $post['title'] . ': found, from ' . ($slug === 'two-saves' ? 'the two revisions' : 'one revision') . ' (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ': ' . $block['changes'], $blocks)) . ')');
     }
     $twice = editor_recovery_state($site, (int)$ids['twice-linked-image']);
     $saved = editor_recovery_state($site, (int)$ids['saved-again']);
