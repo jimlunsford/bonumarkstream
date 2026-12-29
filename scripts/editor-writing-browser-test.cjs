@@ -472,6 +472,12 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await shown(), "![The 'ls' command](x)\n\nFirst.", 'Alt text with code marks keeps its picture, in the Markdown field');
     await fill('First.'); await select('p', -1); await add('The `ls` command');
     same(await shown(), "First.![The 'ls' command](x)", 'and in Visual mode');
+    // The page shows each backslash it finds in alt text, so one is written once.
+    const words = 'C:\\dir [x] and a\\';
+    await atTop('First.'); await add(words);
+    same(await shown(), '![C:\\dir x and a\\](x)\n\nFirst.', 'A backslash in alt text is written once, in the Markdown field');
+    await fill('First.'); await select('p', -1); await add(words);
+    same([await shown(), await page.evaluate(() => { const picture = document.querySelector('#visual-editor img'); return picture ? picture.getAttribute('alt') : 'no picture'; })], ['First.![C:\\dir x and a\\](x)', 'C:\\dir x and a\\'], 'and in Visual mode, which shows the picture with it');
     await atTop('First.\n\nSecond.'); await key('Shift+ArrowRight', 6); await page.click('[data-markdown-command="rule"]');
     same(await read(), '---\n\nSecond.', 'A rule replaces a selection from the top, and nothing is copied');
     await atTop('First.\nSecond.'); await key('ArrowDown'); await key('Home'); await page.click('[data-markdown-command="rule"]');
