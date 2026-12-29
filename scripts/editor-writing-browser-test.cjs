@@ -252,6 +252,13 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       await mode('visual');
       same(await seen(), shown, 'Read again, it shows as it was typed');
     }
+    // So is an address typed just now, which the pane shows as text.
+    await fill(''); await page.click('#visual-editor');
+    await page.keyboard.type('Hi '); await key('Control+i'); await page.keyboard.type('see https://example.com/a?b=1&c=2'); await key('Control+i'); await page.keyboard.type(',then');
+    same(await read(), 'Hi *see [https://example.com/a?b=1&c=2](https://example.com/a?b=1&c=2)*,then', 'An address typed in italics, with a word typed right after them');
+    await fill(''); await page.click('#visual-editor');
+    await page.keyboard.type('Hi '); await key('Control+b'); await page.keyboard.type('see https://example.com/a'); await key('Control+b'); await page.keyboard.type(', then');
+    same(await read(), 'Hi **see https://example.com/a**, then', 'With a space there it stays an address');
   });
 
   // Work 90C: bold or italics that hold only line breaks and spaces are not
@@ -273,6 +280,13 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         if (/^\^/.test(one)) { await key('Control+' + one[1]); } else if (one === 'Shift+Enter') { await key(one); } else { await page.keyboard.type(one); }
       }
       same(await read(), expected, keys.join(' ') + ' after ' + start);
+    }
+    // A blank line before or after bold text stays.
+    for (const [selector, at, expected] of [['strong', 0, 'One  \n**  \ntwo** three'], ['strong', -1, 'One **two  \n**  \nthree']]) {
+      await fill('One **two** three'); await select(selector, at); await key('Shift+Enter', 2);
+      same((await read()).replace(/\n +/g, '\n'), expected, 'Two line breaks ' + (at ? 'after' : 'before') + ' a word in bold');
+      await mode('visual');
+      same(await page.evaluate(() => [document.querySelectorAll('#visual-editor br').length, document.querySelector('#visual-editor').textContent.includes('*')]), [2, false], 'Read again, both are there, and no mark shows');
     }
     // In the middle of a text.
     await fill('One two'); await select('p', 3); await key('Control+b'); await key('Shift+Enter'); await page.keyboard.type('new');
@@ -597,20 +611,6 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       await request;
     }
     same(asked, Object.values(addresses), 'Of addresses in bold and italics, the composer asks for each without the marks around it');
-    await compose('Two photos.');
-    let sent = 0;
-    page.on('request', (request) => { sent += request.url().includes('quick-post.php') ? 1 : 0; });
-    await page.locator('[data-stream-file]').first().setInputFiles(photos);
-    await page.locator('[data-stream-primary-submit]').first().click();
-    const large = await page.locator('[data-composer-error]').first().textContent();
-    same([/^These files are too large together: \S+ \([\d.]+ MB\), \S+ \([\d.]+ MB\)\. This site takes 1 MB in one post\./.test(large), sent, await page.locator('[data-stream-body]').first().inputValue()], [true, 0, 'Two photos.'], 'Photos too large together are named before they are sent: ' + large);
-  });
-
-  await step('On a phone', async () => {
-    const phone = await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
-    const small = await phone.newPage();
-    small.setDefaultTimeout(15000);
-    await signIn(small);
     // The card of an address stays while its bold is closed, a mark at a time,
     // and one that was removed doesn't come back.
     await page.route('**/link-preview.php', (route) => { const url = new URLSearchParams(route.request().postData()).get('url'); return route.fulfill({json: {ok: true, preview: {url, title: 'Card of ' + url}}}); });
@@ -628,6 +628,20 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       }
     }
     await page.unroute('**/link-preview.php');
+    await compose('Two photos.');
+    let sent = 0;
+    page.on('request', (request) => { sent += request.url().includes('quick-post.php') ? 1 : 0; });
+    await page.locator('[data-stream-file]').first().setInputFiles(photos);
+    await page.locator('[data-stream-primary-submit]').first().click();
+    const large = await page.locator('[data-composer-error]').first().textContent();
+    same([/^These files are too large together: \S+ \([\d.]+ MB\), \S+ \([\d.]+ MB\)\. This site takes 1 MB in one post\./.test(large), sent, await page.locator('[data-stream-body]').first().inputValue()], [true, 0, 'Two photos.'], 'Photos too large together are named before they are sent: ' + large);
+  });
+
+  await step('On a phone', async () => {
+    const phone = await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
+    const small = await phone.newPage();
+    small.setDefaultTimeout(15000);
+    await signIn(small);
     // How far to the right anything on the page goes, and how wide it is.
     const edges = (selector) => small.evaluate((selector) => [document.documentElement.scrollWidth, Math.max(...Array.from(document.querySelectorAll(selector + ', ' + selector + ' *')).map((node) => Math.round(node.getBoundingClientRect().right))) <= 390], selector);
     await small.goto(base + '/admin/media-edit.php?id=' + ids.media);

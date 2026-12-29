@@ -1799,15 +1799,21 @@
 
   // The Markdown of nodes read in a row, with a space between the text of
   // an element of MD_SPACED_TAGS and the text beside it where nothing else
-  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text".
+  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text". A blank
+  // line right before or after bold text stays, by the mark that stands on it:
+  // where two line breaks meet there, one of them is in the bold text.
   function mdInlineNodes(nodes, singleLine) {
     let markdown = '';
     let apart = false;
+    let bold = false;
     nodes.forEach(function (node) {
-      const value = mdInline(node, singleLine);
+      let value = mdInline(node, singleLine);
       if (value === '') { return; }
       const spaced = node.nodeType === Node.ELEMENT_NODE && MD_SPACED_TAGS.indexOf(node.tagName.toLowerCase()) !== -1;
       if ((apart || spaced) && /[^\s\u0000]$/.test(markdown) && /^[^\s\u0000]/.test(value)) { markdown += ' '; }
+      if (bold && /^\u0000\n/.test(value)) { markdown = markdown.replace(/([^\s\u0000])(\*\*|\uFDD3)\u0000\n$/, '$1\u0000\n$2'); }
+      bold = /^(STRONG|B)$/.test(node.nodeName);
+      if (bold && /\u0000\n$/.test(markdown)) { value = value.replace(/^\u0000\n(\*\*|\uFDD2)(?=[^\s\u0000*])/, '$1\u0000\n'); }
       markdown += value;
       apart = spaced;
     });
@@ -1882,11 +1888,40 @@
     return marked;
   }
 
-  // A bare address in bold or italic text as a link with the address as its
-  // label, which ends where it says and not at the next space.
-  function mdLabelledAddress(link) {
-    const address = mdUnchangedSource(link);
-    return address === null || address.charAt(0) === '[' || !link.closest('strong, b, em, i') ? null : mdLinkWritten(link, '[' + address + '](' + address + ')');
+  // nodes with each bare address in their bold and italic text as a link with
+  // the address as its label, which ends where it says and not at the next
+  // space: those that are links in the pane, and those typed since.
+  function mdLabelledAddresses(nodes) {
+    function labelled(link) { return mdLinkWritten(link, '[' + link.textContent + '](' + link.textContent + ')'); }
+    const marks = 'strong, b, em, i';
+    if (!nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.matches(marks) || node.querySelector(marks)); })) { return nodes; }
+    const linked = mdRewrittenLinks(nodes, function (link) {
+      const written = mdUnchangedSource(link);
+      return written === null || written.charAt(0) === '[' || !link.closest(marks) ? null : labelled(link);
+    });
+    const holder = document.createElement('div');
+    linked.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    let changed = linked !== nodes;
+    holder.querySelectorAll(marks).forEach(function (mark) {
+      Array.from(mark.childNodes).forEach(function (node) {
+        if (node.nodeType !== Node.TEXT_NODE || mark.closest('a, code')) { return; }
+        const text = document.createElement('div');
+        let html = '';
+        let last = 0;
+        node.data.replace(MD_BARE_ADDRESSES, function (address, offset) {
+          html += escapeHtml(node.data.slice(last, offset)) + mdRenderInline(address);
+          last = offset + address.length;
+          return address;
+        });
+        text.innerHTML = html + escapeHtml(node.data.slice(last));
+        const links = Array.from(text.querySelectorAll('a')).map(function (link) { return [link, labelled(link)]; });
+        if (!links.length || !links.every(function (pair) { return pair[1]; }) || text.textContent !== node.data) { return; }
+        links.forEach(function (pair) { pair[0].replaceWith(pair[1]); });
+        node.replaceWith.apply(node, Array.from(text.childNodes));
+        changed = true;
+      });
+    });
+    return changed ? Array.from(holder.childNodes) : nodes;
   }
 
   // Whether bold or italic text in nodes was made or changed in the pane. A
@@ -1912,7 +1947,7 @@
   // that is bold or italic as a whole is written in its marks, where that
   // reads as it shows (mdMarkedAddress()). Where a bare address would take in
   // the marks around it, as when something is typed right after them, so that
-  // they would show, it is written as a link (mdLabelledAddress()).
+  // they would show, it is written as a link (mdLabelledAddresses()).
   function mdInlineText(nodes, singleLine) {
     const marked = mdRewrittenLinks(nodes, mdMarkedAddress);
     if (marked !== nodes) {
@@ -1924,10 +1959,10 @@
     // Letters typed on to an address become a part of it, as before.
     const read = mdShownOf(written).replace(/<a>/g, '');
     if (read === mdShown(nodes).replace(/<a>/g, '')) { return written; }
-    const labelled = mdRewrittenLinks(nodes, mdLabelledAddress);
+    const labelled = mdLabelledAddresses(nodes);
     if (labelled === nodes) { return written; }
     const markdown = mdMarkedText(labelled, singleLine);
-    return mdShownOf(markdown) === mdShown(nodes) ? markdown : written;
+    return mdShownOf(markdown).replace(/<a>/g, '') === mdShown(nodes).replace(/<a>/g, '') ? markdown : written;
   }
 
   // The Markdown of nodes, with marks that read as they show. Bold and
