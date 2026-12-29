@@ -1124,21 +1124,58 @@ function bms_api_remote_media_import_url(array $payload): string
     return $url;
 }
 
+/** How long the images one request imports may take to arrive, all together, in seconds. */
+const BMS_API_IMPORT_SECONDS = 20;
+/** How many requests may wait for images from other servers at the same moment. */
+const BMS_API_IMPORT_PLACES = 2;
+
 /**
- * Download the image an import names into a temporary file. Returns the
- * file, as an upload's, and the URL; bms_api_remove_temp_file() removes the
- * file, as does the end of the request.
+ * What $work returns, given the moment by which the images it downloads
+ * have to be here, a microtime(true). A request that imports waits for other
+ * servers, and a slow one holds it up as long as it may, so
+ * BMS_API_IMPORT_PLACES requests at most import at the same moment and the
+ * site goes on answering the others: the next one is refused at once with
+ * media_import_busy, before it has done anything. The places are database
+ * locks, which end with the request.
+ */
+function bms_api_with_import_place(callable $work): mixed
+{
+    $pdo = bms_db();
+    $lock = '';
+    for ($place = 1; $lock === '' && $place <= BMS_API_IMPORT_PLACES; $place++) {
+        $name = $pdo->quote('bms_api_import_' . substr(hash('sha256', (string)(bms_db_config()['name'] ?? '') . '|' . bms_table_prefix() . '|' . $place), 0, 32));
+        $lock = (int)$pdo->query('SELECT GET_LOCK(' . $name . ', 0)')->fetchColumn() === 1 ? $name : '';
+    }
+    if ($lock === '') {
+        throw new BMS_Api_Exception('Other images are being imported. Try again in a moment.', 429, 'media_import_busy', null, BMS_API_IMPORT_SECONDS);
+    }
+    try {
+        return $work(microtime(true) + BMS_API_IMPORT_SECONDS);
+    } finally {
+        try {
+            $pdo->query('SELECT RELEASE_LOCK(' . $lock . ')')->fetchAll();
+        } catch (Throwable $e) {
+            // The connection is gone, and the lock with it.
+        }
+    }
+}
+
+/**
+ * Download the image an import names into a temporary file, by $deadline
+ * (bms_api_with_import_place()). Returns the file, as an upload's, and the
+ * URL; bms_api_remove_temp_file() removes the file, as does the end of the
+ * request.
  *
  * @return array{file:array<string,mixed>,url:string}
  */
-function bms_api_download_remote_media(array $payload): array
+function bms_api_download_remote_media(array $payload, float $deadline): array
 {
     if (!bms_api_remote_media_upload_enabled()) {
         throw new BMS_Api_Exception('Remote media imports are disabled.', 403, 'remote_media_upload_disabled');
     }
     $url = bms_api_remote_media_import_url($payload);
     try {
-        $download = bms_import_download_remote_image($url);
+        $download = bms_import_download_remote_image($url, null, null, $deadline);
     } catch (RuntimeException|InvalidArgumentException $e) {
         throw bms_api_refused($e, 'media_import_failed');
     }
@@ -1161,7 +1198,7 @@ function bms_api_download_remote_media(array $payload): array
 
 function bms_api_import_remote_media(array $payload, array $token): array
 {
-    $download = bms_api_download_remote_media($payload);
+    $download = bms_api_with_import_place(static fn(float $deadline): array => bms_api_download_remote_media($payload, $deadline));
     try {
         $media = bms_api_create_remote_media($payload, $token, $download['file']);
         $media['source_url'] = $download['url'];
@@ -1393,10 +1430,14 @@ function bms_api_embedded_media_plan(array $payload, array $token): array
             $items[] = ['payload' => $uploadPayload, 'file' => $file, 'source' => 'uploaded', 'url' => ''];
             $items[array_key_last($items)]['embed'] = bms_api_planned_embed($uploadPayload, $file, 'uploaded');
         }
-        foreach ($importItems as $importPayload) {
-            $download = bms_api_download_remote_media($importPayload);
-            $items[] = ['payload' => $importPayload, 'file' => $download['file'], 'source' => 'imported', 'url' => $download['url']];
-            $items[array_key_last($items)]['embed'] = bms_api_planned_embed($importPayload, $download['file'], 'imported');
+        if ($importItems !== []) {
+            bms_api_with_import_place(static function (float $deadline) use ($importItems, &$items): void {
+                foreach ($importItems as $importPayload) {
+                    $download = bms_api_download_remote_media($importPayload, $deadline);
+                    $items[] = ['payload' => $importPayload, 'file' => $download['file'], 'source' => 'imported', 'url' => $download['url']];
+                    $items[array_key_last($items)]['embed'] = bms_api_planned_embed($importPayload, $download['file'], 'imported');
+                }
+            });
         }
         $planned = true;
     } finally {

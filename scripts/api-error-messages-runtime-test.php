@@ -61,11 +61,11 @@ $png = (string)ob_get_clean();
 // The one fault double, in the temporary application only.
 $apiPath = $root . '/_bonumark_stream/app/api.php';
 $apiSource = (string)file_get_contents($apiPath);
-$download = "        \$download = bms_import_download_remote_image(\$url);\n";
+$download = "        \$download = bms_import_download_remote_image(\$url, null, null, \$deadline);\n";
 if (substr_count($apiSource, $download) !== 1) {
     throw new RuntimeException('Cannot instrument the media import download.');
 }
-file_put_contents($apiPath, str_replace($download, "        \$download = is_file(dirname(__DIR__) . '/api-download-double.png') ? (static function (): array { \$copy = (string)tempnam(sys_get_temp_dir(), 'bms-api-double-'); copy(dirname(__DIR__) . '/api-download-double.png', \$copy); return ['path' => \$copy, 'mime' => 'image/png', 'size' => (int)filesize(\$copy), 'filename' => 'imported.png']; })() : bms_import_download_remote_image(\$url);\n", $apiSource));
+file_put_contents($apiPath, str_replace($download, "        \$download = is_file(dirname(__DIR__) . '/api-download-double.png') ? (static function (): array { \$copy = (string)tempnam(sys_get_temp_dir(), 'bms-api-double-'); copy(dirname(__DIR__) . '/api-download-double.png', \$copy); return ['path' => \$copy, 'mime' => 'image/png', 'size' => (int)filesize(\$copy), 'filename' => 'imported.png']; })() : bms_import_download_remote_image(\$url, null, null, \$deadline);\n", $apiSource));
 
 require $root . '/_bonumark_stream/app/api.php';
 $pdo = bms_db();

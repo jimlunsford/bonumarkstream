@@ -59,9 +59,13 @@ function bms_import_is_remote_http_url(string $url): bool
     return in_array($scheme, ['http', 'https'], true) && $host !== '';
 }
 
+/** How long a remote image may take to arrive, its redirects included, in seconds. */
+const BMS_IMPORT_REMOTE_IMAGE_SECONDS = 20;
+
 /**
  * What bms_outbound_request() accepts for a remote image: http or https on
- * the standard ports, within 5 seconds to connect and 20 in all, at most
+ * the standard ports, within 5 seconds to connect and
+ * BMS_IMPORT_REMOTE_IMAGE_SECONDS for a request, at most
  * bms_import_remote_image_max_bytes(), and up to 3 redirects.
  */
 function bms_import_remote_image_request_options(): array
@@ -72,7 +76,7 @@ function bms_import_remote_image_request_options(): array
         'fragment' => true,
         'user_agent' => 'Bonumark Stream Importer',
         'connect_timeout' => 5,
-        'timeout' => 20,
+        'timeout' => BMS_IMPORT_REMOTE_IMAGE_SECONDS,
         'max_bytes' => bms_import_remote_image_max_bytes(),
         'oversize' => 'fail',
         'max_redirects' => 3,
@@ -100,18 +104,20 @@ function bms_import_remote_image_url_is_safe(string $url): bool
 }
 
 /**
- * Download the image at $url into a temporary file. $transport and $resolver
- * stand in for cURL and DNS, as bms_outbound_request() describes.
+ * Download the image at $url into a temporary file. The request and its
+ * redirects end together by $deadline, a microtime(true), or after
+ * BMS_IMPORT_REMOTE_IMAGE_SECONDS. $transport and $resolver stand in for
+ * cURL and DNS, as bms_outbound_request() describes.
  *
  * @return array{path:string,mime:string,size:int,filename:string}
  */
-function bms_import_download_remote_image(string $url, ?callable $transport = null, ?callable $resolver = null): array
+function bms_import_download_remote_image(string $url, ?callable $transport = null, ?callable $resolver = null, ?float $deadline = null): array
 {
     if (!bms_import_is_remote_http_url($url)) {
         throw new RuntimeException('Remote image URL was rejected for safety.');
     }
     try {
-        $response = bms_outbound_request($url, ['transport' => $transport, 'resolver' => $resolver] + bms_import_remote_image_request_options());
+        $response = bms_outbound_request($url, ['transport' => $transport, 'resolver' => $resolver, 'deadline' => $deadline ?? microtime(true) + BMS_IMPORT_REMOTE_IMAGE_SECONDS] + bms_import_remote_image_request_options());
     } catch (BmsOutboundRequestException $e) {
         $reason = $e->curlReason();
         throw new RuntimeException(match ($e->reason()) {
