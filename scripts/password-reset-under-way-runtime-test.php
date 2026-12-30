@@ -86,6 +86,10 @@ file_put_contents($prepend, str_replace(['PRU_HOLD', 'PRU_HELD'], [var_export($h
                 return parent::execute($params);
             }
         }
+        // One connection for the whole request, the change in it too.
+        if (function_exists('bms_db_wait_for_long_work')) {
+            bms_db_wait_for_long_work();
+        }
         bms_db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PruHoldBeforeWrite::class, []]);
     }
     PHP));

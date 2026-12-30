@@ -252,13 +252,22 @@ function bms_db_wait_for_long_work(): void
  * (bms_db_wait_for_long_work()). A change that a request gives up on while
  * the database confirms it can be stored all the same, and what comes after
  * it, such as telling followers, would not happen. The database has answered
- * this request before, so one that never answers doesn't hold it here.
+ * this request before, so one that never answers doesn't hold it here. Where
+ * it takes no other connection, the one that is open goes on, with its limit.
  */
 function bms_db_wait_for_change(): void
 {
-    $pdo = bms_db_connection()['pdo'];
-    if ($pdo instanceof PDO && !$pdo->inTransaction()) {
-        bms_db_wait_for_long_work();
+    $connection = &bms_db_connection();
+    $open = $connection;
+    if ($open['patient'] || !$open['pdo'] instanceof PDO || $open['pdo']->inTransaction()) {
+        return;
+    }
+    bms_db_wait_for_long_work();
+    try {
+        bms_db();
+    } catch (PDOException $e) {
+        bms_log_lookup_failure('bms_db_wait_for_change', $e, true);
+        $connection = $open;
     }
 }
 

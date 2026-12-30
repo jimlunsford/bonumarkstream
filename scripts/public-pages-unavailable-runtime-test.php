@@ -837,6 +837,12 @@ bts_section('A database that takes the connection and says nothing', static func
         bts_request($site, '/admin/quick-post.php', $owner, array_replace($form, ['stream_body' => $text, 'stream_submit_action' => $action], $more));
         return bts_row($site, 'posts', "post_type = 'stream'", [], 'id DESC');
     };
+    // A change goes on a second connection, or on the first where the database has no room for another.
+    $relay['connections']();
+    $relay['say']('one');
+    $post = $compose('Made on the connection that is there.', 'publish');
+    $relay['say']('');
+    bts_check_same([trim((string)($post['content_body'] ?? '')), $post['status'] ?? '', $relay['connections']()], ['Made on the connection that is there.', 'published', 3], 'Where the database takes no other connection, a change is made on the one that is there: the post, and how often the composer and Post tried to connect');
     $told = static fn(array $post): array => array_map('strval', array_column(bts_pdo()->query("SELECT event_type FROM `{$prefix}activitypub_publication_events` WHERE post_id = " . (int)$post['id'] . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'event_type'));
     $public = $compose('Goes to Trash.', 'publish');
     $due = $compose('Goes out by itself.', 'schedule', ['stream_schedule_enabled' => '1', 'stream_scheduled_at' => gmdate('Y-m-d', time() + 172800) . 'T09:30']);
