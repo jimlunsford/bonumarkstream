@@ -19,10 +19,11 @@
  * wrote past the state is cut off, and a part that has used such a file
  * removes it only once the saved state has moved past that part.
  *
- * Posts are read a batch at a time: Markdown in the order the export has
- * always listed them, and the static site through the stored Stream order
- * (see stream-order.php), so no request holds the archive. The contents are
- * those of the single-request export this replaces.
+ * Posts are read one at a time, and a step looks at which there are when it
+ * starts and when it has written all it knew of (bms_export_each_post()). So
+ * a post that goes out, or is moved, while the export is built is in it, and
+ * no post is in it twice. The contents are those of the single-request
+ * export this replaces.
  *
  * A job belongs to the session that started it. Cancelling it, starting
  * another, a failed step, and signing out remove it at once; one nobody
@@ -358,15 +359,19 @@ function bms_export_kinds(): array
     return ['markdown', 'static', 'media', 'database', 'full'];
 }
 
-/** The work of each kind of export, in the order its entries are written. */
+/**
+ * The work of each kind of export, in the order its entries are written. The
+ * pages of the Stream Posts come after all that link them, so that a post
+ * which goes out while those are written has its page.
+ */
 function bms_export_job_phases(string $kind): array
 {
     return match ($kind) {
         'markdown' => ['markdown', 'markdown_files', 'versions', 'export_txt', 'finish'],
-        'static' => ['static_posts', 'static_archive', 'static_index', 'static_pages', 'static_assets', 'static_media', 'export_txt', 'finish'],
+        'static' => ['static_archive', 'static_index', 'static_pages', 'static_posts', 'static_assets', 'static_media', 'export_txt', 'finish'],
         'media' => ['media', 'export_txt', 'finish'],
         'database' => ['database', 'database_file', 'export_txt', 'finish'],
-        'full' => ['markdown', 'markdown_files', 'versions', 'revisions', 'revision_files', 'static_posts', 'static_archive', 'static_index', 'static_pages', 'static_assets', 'media', 'database', 'database_file', 'export_txt', 'finish'],
+        'full' => ['markdown', 'markdown_files', 'versions', 'revisions', 'revision_files', 'static_archive', 'static_index', 'static_pages', 'static_posts', 'static_assets', 'media', 'database', 'database_file', 'export_txt', 'finish'],
         default => throw new RuntimeException('Unknown export type.'),
     };
 }
@@ -386,7 +391,7 @@ function bms_export_step_seconds(): float
  */
 function bms_export_job_version(): int
 {
-    return 3;
+    return 4;
 }
 
 /** Seconds without a step after which an export the owner started is abandoned. */
@@ -588,7 +593,8 @@ function bms_export_job_step(array $job, float $deadline): array
 function bms_export_phase_spent_files(string $phase): array
 {
     return match ($phase) {
-        'markdown_files' => ['manifest-items.json'],
+        // A Full export's revisions name their post's entry by it.
+        'revisions' => ['manifest-items.json'],
         'versions', 'revision_files', 'static_assets', 'static_media', 'media' => [bms_export_directory_list_name($phase)],
         'database_file' => ['database.sql'],
         default => [],
@@ -662,7 +668,7 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
             // owner data. Nothing writes there now.
             return bms_export_directory_phase($job, $cursor, $zip, $directory, $phase, bms_content_path('versions'), 'content/versions', false, $timeUp);
         case 'revisions':
-            return bms_export_revisions_phase($cursor, $zip, $timeUp);
+            return bms_export_revisions_phase($cursor, $zip, $directory, $timeUp);
         case 'revision_files':
             // Revision texts earlier versions kept as files, under
             // content/revisions/. Each revision that names one also carries
@@ -707,8 +713,8 @@ function bms_export_job_progress_text(array $job): string
         'revisions' => 'Writing the revisions of Stream Posts and Pages',
         'revision_files' => 'Adding stored revision files',
         'static_posts' => 'Writing the static copy of each published Stream Post',
-        'static_archive' => 'Writing the static Stream archive',
-        'static_index' => 'Writing the static home page, feeds, and sitemap',
+        'static_archive' => 'Writing the static Stream archive and home page',
+        'static_index' => 'Writing the static feeds and sitemap',
         'static_pages' => 'Writing the static copy of each Page',
         'static_assets' => 'Adding the static site\'s assets',
         'static_media' => 'Adding media files to the static copy',
@@ -732,66 +738,76 @@ function bms_export_job_progress_text(array $job): string
 }
 
 /**
+ * Hand $write the row of each post the condition $where names, once, in the
+ * order $order: false when $timeUp() stops it before it is through. Each row
+ * is read when its turn comes. The list is made again when every post in it
+ * is written, so one that went out, was restored or was made meanwhile comes
+ * too. $cursor['ids'] holds the numbers of the posts written, so one that
+ * changed its place since, and one a later step finds, isn't written again.
+ *
+ * @param callable(array<string,mixed>): void $write
+ */
+function bms_export_each_post(array &$cursor, string $where, string $order, callable $write, callable $timeUp): bool
+{
+    $cursor += ['ids' => [], 'done' => 0, 'total' => 0];
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return true;
+    }
+    $posts = bms_table('posts');
+    $written = array_fill_keys((array)$cursor['ids'], true);
+    $read = bms_db()->prepare('SELECT * FROM ' . $posts . ' WHERE id = ? AND (' . $where . ')');
+    while (true) {
+        $ids = array_map('intval', bms_db()->query('SELECT id FROM ' . $posts . ' WHERE ' . $where . ' ORDER BY ' . $order)->fetchAll(PDO::FETCH_COLUMN));
+        $ids = array_filter($ids, static fn(int $id): bool => !isset($written[$id]));
+        if ($ids === []) {
+            return true;
+        }
+        $cursor['total'] = count($written) + count($ids);
+        foreach ($ids as $id) {
+            if ($timeUp()) {
+                return false;
+            }
+            $read->execute([$id]);
+            $row = $read->fetch(PDO::FETCH_ASSOC);
+            $read->closeCursor();
+            if (is_array($row)) {
+                $write($row);
+                $written[$id] = true;
+                $cursor['ids'][] = $id;
+                $cursor['done'] = count($written);
+            }
+        }
+    }
+}
+
+/**
  * The Markdown export: each Stream Post and Page in the database, with its
  * front matter, by status, in the order the export has always listed them.
  * Its manifest entry is kept in a file and joined into manifest.json later.
  */
 function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $directory, callable $timeUp): bool
 {
-    $sections = [
-        'published' => 'posts/published',
-        'drafts' => 'posts/drafts',
-        'scheduled' => 'posts/scheduled',
-        'pages/published' => 'pages/published',
-        'pages/drafts' => 'pages/drafts',
-    ];
-    $keys = array_keys($sections);
-    if (!isset($cursor['section'])) {
+    if (!isset($cursor['bytes'])) {
         // bytes: how much of manifest-items.json the items written so far fill.
-        $cursor = ['section' => 0, 'after' => null, 'count' => 0, 'done' => 0, 'total' => 0, 'bytes' => 0];
-        if (bms_database_content_enabled() && bms_database_content_columns_ready()) {
-            $cursor['total'] = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts') . " WHERE (post_type = 'stream' AND status IN ('published', 'draft', 'scheduled')) OR (post_type = 'page' AND status IN ('published', 'draft'))")->fetchColumn();
-        }
+        $cursor = ['bytes' => 0];
         @unlink($directory . '/manifest-items.json');
     }
-    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
-        return true;
-    }
-    $items = bms_export_job_file_open($directory . '/manifest-items.json', (int)($cursor['bytes'] ?? 0), 'Could not write the export manifest.');
-    $order = "CASE WHEN status = 'scheduled' THEN COALESCE(scheduled_at, created_at) ELSE COALESCE(published_at, created_at) END";
+    $items = bms_export_job_file_open($directory . '/manifest-items.json', (int)$cursor['bytes'], 'Could not write the export manifest.');
     try {
-        while ((int)$cursor['section'] < count($keys)) {
-            $section = $keys[(int)$cursor['section']];
-            $status = bms_content_status_for_section($section);
-            $postType = bms_content_type_for_section($section);
-            $where = 'status = ? AND post_type = ?';
-            $parameters = [$status, $postType];
-            if (is_array($cursor['after'])) {
-                // The rows after the last one written, in the list's order.
-                $where .= ' AND (' . $order . ' < ? OR (' . $order . ' = ? AND id < ?))';
-                array_push($parameters, $cursor['after'][0], $cursor['after'][0], (int)$cursor['after'][1]);
-            }
-            $statement = bms_db()->prepare('SELECT *, ' . $order . ' AS bms_list_order FROM ' . bms_table('posts') . ' WHERE ' . $where . ' ORDER BY ' . $order . ' DESC, id DESC LIMIT 100');
-            $statement->execute($parameters);
-            $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
-            if ($rows === []) {
-                $cursor['section'] = (int)$cursor['section'] + 1;
-                $cursor['after'] = null;
-                continue;
-            }
-            foreach ($rows as $row) {
-                if ($timeUp()) {
-                    return false;
-                }
-                $listOrder = (string)$row['bms_list_order'];
-                unset($row['bms_list_order']);
+        return bms_export_each_post(
+            $cursor,
+            "((post_type = 'stream' AND status IN ('published', 'draft', 'scheduled')) OR (post_type = 'page' AND status IN ('published', 'draft')))",
+            "post_type = 'page', FIELD(status, 'published', 'draft', 'scheduled'), CASE WHEN status = 'scheduled' THEN COALESCE(scheduled_at, created_at) ELSE COALESCE(published_at, created_at) END DESC, id DESC",
+            static function (array $row) use (&$cursor, $zip, $items): void {
                 $page = bms_database_row_to_content_page($row);
                 $slug = bms_slugify((string)($page['slug'] ?? ''));
-                $zipPath = 'markdown/' . $sections[$section] . '/' . $slug . '.md';
+                $zipPath = bms_portability_post_entry((string)$row['post_type'], (string)$row['status'], $slug);
                 // The stored document plus the publication fields kept in
                 // database columns: the publication instant and the pin state.
                 $zip->addString($zipPath, bms_portability_export_document($page));
                 $item = [
+                    // For the revisions; manifest.json doesn't have it.
+                    'id' => (int)$row['id'],
                     'path' => $zipPath,
                     'title' => (string)($page['title'] ?? ''),
                     'slug' => $slug,
@@ -799,16 +815,31 @@ function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $d
                     'content_type' => (string)($page['content_type'] ?? $page['post_type'] ?? 'stream'),
                     'date' => (string)($page['date'] ?? ''),
                 ];
-                $bytes = bms_export_job_file_write($items, (string)json_encode($item, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", 'Could not write the export manifest.');
-                $cursor['count'] = (int)$cursor['count'] + 1;
-                $cursor['done'] = (int)$cursor['done'] + 1;
-                $cursor['after'] = [$listOrder, (int)$row['id']];
-                $cursor['bytes'] = $bytes;
-            }
-        }
-        return true;
+                $cursor['bytes'] = bms_export_job_file_write($items, (string)json_encode($item, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", 'Could not write the export manifest.');
+            },
+            $timeUp
+        );
     } finally {
         fclose($items);
+    }
+}
+
+/** What the Markdown phase wrote down of each document, in order. @return Generator<array<string,mixed>> */
+function bms_export_manifest_items(string $directory): Generator
+{
+    $input = @fopen($directory . '/manifest-items.json', 'rb');
+    if ($input === false) {
+        return;
+    }
+    try {
+        while (($line = fgets($input)) !== false) {
+            $item = json_decode($line, true);
+            if (is_array($item)) {
+                yield $item;
+            }
+        }
+    } finally {
+        fclose($input);
     }
 }
 
@@ -819,13 +850,16 @@ function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $d
  * order they were kept, one at a time, so a revision of any size takes
  * little memory, and the job's cursor names the last one written.
  */
-function bms_export_revisions_phase(array &$cursor, BMS_ZipWriter $zip, callable $timeUp): bool
+function bms_export_revisions_phase(array &$cursor, BMS_ZipWriter $zip, string $directory, callable $timeUp): bool
 {
     if (!isset($cursor['after'])) {
         $cursor = ['after' => 0, 'done' => 0, 'total' => (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('revisions'))->fetchColumn()];
     }
-    // The posts the Markdown phase wrote, which revisions name.
-    $postsExported = bms_database_content_enabled() && bms_database_content_columns_ready();
+    // Where the Markdown phase wrote each post, which its revisions name.
+    $entries = [];
+    foreach (bms_export_manifest_items($directory) as $item) {
+        $entries[(int)($item['id'] ?? 0)] = (string)($item['path'] ?? '');
+    }
     $pdo = bms_db();
     $next = $pdo->prepare('SELECT id FROM ' . bms_table('revisions') . ' WHERE id > ? ORDER BY id LIMIT 100');
     $read = $pdo->prepare('SELECT r.*, p.post_type AS post_post_type, p.slug AS post_slug, p.status AS post_status FROM ' . bms_table('revisions') . ' r LEFT JOIN ' . bms_table('posts') . ' p ON p.id = r.post_id WHERE r.id = ?');
@@ -843,7 +877,7 @@ function bms_export_revisions_phase(array &$cursor, BMS_ZipWriter $zip, callable
             $row = $read->fetch(PDO::FETCH_ASSOC);
             $read->closeCursor();
             if (is_array($row)) {
-                $zip->addString(bms_portability_revision_entry($id), bms_portability_revision_document($row, $postsExported));
+                $zip->addString(bms_portability_revision_entry($id), bms_portability_revision_document($row, $entries[(int)($row['post_id'] ?? 0)] ?? ''));
             }
             $cursor['after'] = $id;
             $cursor['done'] = (int)$cursor['done'] + 1;
@@ -889,20 +923,10 @@ function bms_export_markdown_files_phase(array &$cursor, BMS_ZipWriter $zip, str
         throw new RuntimeException('Could not write the export manifest.');
     }
     try {
-        $lines = static function () use ($directory): Generator {
-            $input = @fopen($directory . '/manifest-items.json', 'rb');
-            if ($input === false) {
-                return;
-            }
-            try {
-                while (($line = fgets($input)) !== false) {
-                    $item = json_decode($line, true);
-                    if (is_array($item)) {
-                        yield $item;
-                    }
-                }
-            } finally {
-                fclose($input);
+        $listed = static function () use ($directory): Generator {
+            foreach (bms_export_manifest_items($directory) as $item) {
+                unset($item['id']);
+                yield $item;
             }
         };
         bms_export_write_pretty_json($output, [
@@ -910,7 +934,7 @@ function bms_export_markdown_files_phase(array &$cursor, BMS_ZipWriter $zip, str
             'source' => 'database-first-content-records',
             'version' => bms_version(),
             'format_version' => bms_portability_format_version(),
-        ], 'items', $lines());
+        ], 'items', $listed());
     } finally {
         fclose($output);
     }
@@ -1023,9 +1047,8 @@ function bms_export_directory_list_name(string $phase): string
 
 /**
  * The static site, rendered by the public renderer as Static Site Export
- * always did: the page of each published Stream Post, the Stream archive a
- * page at a time, the home page, the feeds and sitemap, and each Page. Posts
- * are read through the stored Stream order a batch at a time.
+ * always did: the Stream archive a page at a time and the home page, the
+ * feeds and sitemap, each Page, and the page of each published Stream Post.
  */
 function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $zip, string $directory, callable $timeUp): bool
 {
@@ -1035,75 +1058,11 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
     $previous = bms_static_site_export_rendering();
     bms_set_static_site_export_rendering(true);
     try {
-        if ($phase === 'static_posts') {
-            if (!isset($cursor['done'])) {
-                $cursor = ['done' => 0, 'total' => bms_stream_query_count(['statuses' => ['published']])];
-            }
-            $stopped = false;
-            bms_stream_query_each(['statuses' => ['published']], ['*'], static function (array $row) use (&$cursor, &$stopped, $zip, $timeUp): bool {
-                if ($timeUp()) {
-                    $stopped = true;
-                    return false;
-                }
-                $page = bms_database_row_to_content_page($row);
-                $zip->addString('static/' . bms_stream_relative_directory_for_post($page) . '/index.html', bms_render_public_content_page($page));
-                $cursor['done'] = (int)$cursor['done'] + 1;
-                return true;
-            }, (int)$cursor['done'], 50);
-            return !$stopped;
-        }
-
         if ($phase === 'static_archive') {
-            $perPage = max(1, bms_stream_posts_per_page());
-            $options = ['statuses' => ['published'], 'main_stream' => true];
-            if (!isset($cursor['page'])) {
-                $count = bms_stream_query_count($options);
-                $cursor = ['page' => 1, 'posts' => $count, 'done' => 0, 'total' => max(1, (int)ceil($count / $perPage))];
-            }
-            $totalPages = (int)$cursor['total'];
-            if ((int)$cursor['posts'] === 0) {
-                $zip->addString('static/stream/index.html', bms_render_stream_index_view([], 0, false, 1, 1, 'archive'));
-                return true;
-            }
-            $stopped = false;
-            $batch = [];
-            $write = static function (array $posts) use (&$cursor, $zip, $totalPages): void {
-                $number = (int)$cursor['page'];
-                $html = bms_render_stream_index_view($posts, (int)$cursor['posts'], false, $number, $totalPages, 'archive');
-                $zip->addString($number === 1 ? 'static/stream/index.html' : 'static/stream/page/' . $number . '/index.html', $html);
-                $cursor['page'] = $number + 1;
-                $cursor['done'] = $number;
-            };
-            // One read through the order, from the first post of the next
-            // page; each page is written when its posts are in.
-            bms_stream_query_each($options, ['*'], static function (array $row) use (&$batch, &$stopped, &$cursor, $perPage, $totalPages, $write, $timeUp): bool {
-                if ($batch === [] && $timeUp()) {
-                    $stopped = true;
-                    return false;
-                }
-                $batch[] = bms_database_row_to_content_page($row);
-                if (count($batch) >= $perPage) {
-                    $write($batch);
-                    $batch = [];
-                    if ((int)$cursor['page'] > $totalPages) {
-                        return false;
-                    }
-                }
-                return true;
-            }, ((int)$cursor['page'] - 1) * $perPage, $perPage);
-            if ($batch !== [] && !$stopped && (int)$cursor['page'] <= $totalPages) {
-                $write($batch);
-            }
-            return !$stopped;
+            return bms_export_static_archive($cursor, $zip, $timeUp);
         }
 
         if ($phase === 'static_index') {
-            $home = bms_render_stream_index_from_database(false, 1, 'home');
-            // Zero posts is valid, but even an empty site must have a homepage.
-            if (trim($home) === '') {
-                throw new RuntimeException('Static generation did not produce a homepage.');
-            }
-            $zip->addString('static/index.html', $home);
             $zip->addString('static/stream/feed.xml', bms_render_rss_feed_from_database('stream'));
             $zip->addString('static/feed.xml', bms_render_rss_feed_from_database('root'));
             if (bms_sitemap_enabled()) {
@@ -1116,21 +1075,89 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
             return true;
         }
 
-        // static_pages
-        if (!isset($cursor['done'])) {
-            $cursor = ['done' => 0, 'total' => count(bms_list_page_records('published'))];
+        if ($phase === 'static_pages') {
+            return bms_export_each_post($cursor, "post_type = 'page' AND status = 'published'", 'id', static function (array $row) use ($zip): void {
+                $page = bms_database_row_to_content_page($row);
+                $zip->addString('static/' . bms_page_relative_directory_for_page($page) . '/index.html', bms_render_page($page));
+            }, $timeUp);
         }
-        foreach (array_slice(bms_list_page_records('published'), (int)$cursor['done']) as $page) {
-            if ($timeUp()) {
-                return false;
-            }
-            $zip->addString('static/' . bms_page_relative_directory_for_page($page) . '/index.html', bms_render_page($page));
-            $cursor['done'] = (int)$cursor['done'] + 1;
-        }
-        return true;
+
+        // static_posts
+        return bms_export_each_post($cursor, "post_type = 'stream' AND status = 'published'", 'id', static function (array $row) use ($zip): void {
+            $page = bms_database_row_to_content_page($row);
+            $zip->addString('static/' . bms_stream_relative_directory_for_post($page) . '/index.html', bms_render_public_content_page($page));
+        }, $timeUp);
     } finally {
         bms_set_static_site_export_rendering($previous);
     }
+}
+
+/**
+ * The static copy's Stream archive, from its last page to its first, and the
+ * home page. Which posts the older pages have is settled when the first of
+ * them is written ($cursor['ids'], in the Stream's order). The first page
+ * and the home page come last and have all the others, with those that went
+ * out meanwhile. So each post is listed once.
+ */
+function bms_export_static_archive(array &$cursor, BMS_ZipWriter $zip, callable $timeUp): bool
+{
+    $listed = static function (): array {
+        $ids = [];
+        bms_stream_query_each(['statuses' => ['published'], 'main_stream' => true], ['id'], static function (array $row) use (&$ids): bool {
+            $ids[] = (int)$row['id'];
+            return true;
+        }, 0, 5000);
+        return $ids;
+    };
+    if (!isset($cursor['ids'])) {
+        $ids = $listed();
+        $perPage = max(1, bms_stream_posts_per_page());
+        $pages = max(1, (int)ceil(count($ids) / $perPage));
+        $cursor = ['ids' => $ids, 'per_page' => $perPage, 'page' => $pages, 'done' => 0, 'total' => $pages];
+    }
+    $perPage = (int)$cursor['per_page'];
+    $pages = (int)$cursor['total'];
+    while ((int)$cursor['page'] > 1) {
+        if ($timeUp()) {
+            return false;
+        }
+        $number = (int)$cursor['page'];
+        $posts = bms_export_published_posts(array_slice((array)$cursor['ids'], ($number - 1) * $perPage, $perPage));
+        $zip->addString('static/stream/page/' . $number . '/index.html', bms_render_stream_index_view($posts, count((array)$cursor['ids']), false, $number, $pages, 'archive'));
+        $cursor['page'] = $number - 1;
+        $cursor['done'] = $pages - $number + 1;
+    }
+    if ($timeUp()) {
+        return false;
+    }
+    $ids = $listed();
+    $posts = bms_export_published_posts(array_values(array_diff($ids, array_slice((array)$cursor['ids'], $perPage))));
+    $zip->addString('static/stream/index.html', bms_render_stream_index_view($posts, count($ids), false, 1, $pages, 'archive'));
+    $home = bms_render_stream_index_view($posts, count($ids), false, 1, $pages, 'home');
+    // Zero posts is valid, but even an empty site must have a homepage.
+    if (trim($home) === '') {
+        throw new RuntimeException('Static generation did not produce a homepage.');
+    }
+    $zip->addString('static/index.html', $home);
+    return true;
+}
+
+/**
+ * The published Stream Posts with the numbers $ids, in that order.
+ *
+ * @param list<int> $ids
+ * @return list<array<string,mixed>>
+ */
+function bms_export_published_posts(array $ids): array
+{
+    $found = [];
+    foreach (array_chunk($ids, 500) as $some) {
+        $rows = bms_db()->query('SELECT * FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'published' AND id IN (" . implode(', ', array_map('intval', $some)) . ')')->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $found[(int)$row['id']] = bms_database_row_to_content_page($row);
+        }
+    }
+    return array_values(array_filter(array_map(static fn(int $id): ?array => $found[$id] ?? null, $ids)));
 }
 
 /**

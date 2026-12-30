@@ -278,9 +278,9 @@ if (!$archiveOnly) {
     };
     $faults = [
         // The renderer throws after part of the static site is written.
-        'generation throws after partial output' => ["                \$cursor['done'] = (int)\$cursor['done'] + 1;\n                return true;\n            }, (int)\$cursor['done'], 50);", "                \$cursor['done'] = (int)\$cursor['done'] + 1;\n                throw new RuntimeException('Injected renderer failure after partial output.');\n            }, (int)\$cursor['done'], 50);"],
+        'generation throws after partial output' => ["bms_render_public_content_page(\$page));\n        }, \$timeUp);", "bms_render_public_content_page(\$page));\n            throw new RuntimeException('Injected renderer failure after partial output.');\n        }, \$timeUp);"],
         // The renderer returns without a homepage.
-        'generation returns without homepage' => ["\$home = bms_render_stream_index_from_database(false, 1, 'home');", "\$home = '';"],
+        'generation returns without homepage' => ["\$home = bms_render_stream_index_view(\$posts, count(\$ids), false, 1, \$pages, 'home');", "\$home = '';"],
         // The archive cannot be opened, a listed file is gone when it is
         // added, and the archive cannot be finished.
         'ZIP open' => ["\$archive = fopen(\$archivePath, 'c+b');", "\$archive = false;"],
