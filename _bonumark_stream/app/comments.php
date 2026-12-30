@@ -374,6 +374,8 @@ function bms_delete_trashed_comments_permanently(array $ids): int
 /**
  * One page of the comments that Admin lists with $status, newest first: only
  * those that $query finds, unless it is ''. A page past the last is the last.
+ * A comment stays when its post is deleted for good, and post_gone says so:
+ * a newer post can have the address it had.
  *
  * @return array{items:list<array>,total:int,page:int,total_pages:int}
  */
@@ -401,7 +403,7 @@ function bms_admin_comments_page(string $status, string $query = '', int $page =
     $perPage = max(1, $perPage);
     $totalPages = max(1, (int)ceil($total / $perPage));
     $page = max(1, min($page, $totalPages));
-    $stmt = bms_db()->prepare('SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path, ' . bms_listed_post_columns('p')
+    $stmt = bms_db()->prepare('SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path, c.post_id > 0 AND p.id IS NULL AS post_gone, ' . bms_listed_post_columns('p')
         . $from . ' ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage));
     $stmt->execute($params);
     return ['items' => array_map('bms_with_listed_post_title', $stmt->fetchAll() ?: []), 'total' => $total, 'page' => $page, 'total_pages' => $totalPages];

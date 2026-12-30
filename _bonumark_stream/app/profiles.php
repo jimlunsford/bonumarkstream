@@ -155,10 +155,11 @@ function bms_profile_post_count(int $userId): int
     }
 }
 
+/** The approved comments that $userId's Profile counts. One stays when its post is deleted for good, and no longer counts. */
 function bms_profile_comment_count(int $userId): int
 {
     try {
-        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('comments') . ' WHERE user_id = :user_id AND status = :status');
+        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('comments') . ' c INNER JOIN ' . bms_table('posts') . ' p ON p.id = c.post_id WHERE c.user_id = :user_id AND c.status = :status');
         $stmt->execute(['user_id' => $userId, 'status' => 'approved']);
         return (int)$stmt->fetchColumn();
     } catch (Throwable $e) {

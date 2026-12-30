@@ -173,7 +173,9 @@ bms_admin_header('Comments');
           $username = trim((string)($comment['username'] ?? ''));
           $postSlug = trim((string)($comment['post_slug'] ?? ''));
           $postTitle = trim((string)($comment['post_title'] ?? '')) ?: ($postSlug !== '' ? $postSlug : 'Stream Post unavailable');
-          $postUrl = $postSlug !== '' ? bms_stream_url($postSlug) : '';
+          // A post that is gone has no page: its address can be a newer one's.
+          $postGone = !empty($comment['post_gone']);
+          $postUrl = !$postGone && $postSlug !== '' ? bms_stream_url($postSlug) : '';
           $profileUrl = bms_public_profile_url_for_user($comment);
           $authorUrl = $canManageUsers && (int)($comment['user_id'] ?? 0) > 0
               ? bms_admin_url('user-edit.php?id=' . (int)$comment['user_id'])
@@ -213,7 +215,7 @@ bms_admin_header('Comments');
               <?php if ($postUrl !== ''): ?>
                 <a href="<?= htmlspecialchars($postUrl, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener"><?= htmlspecialchars($postTitle, ENT_QUOTES, 'UTF-8') ?><span class="sr-only"> (opens in a new tab)</span></a>
               <?php else: ?>
-                <span><?= htmlspecialchars($postTitle, ENT_QUOTES, 'UTF-8') ?></span>
+                <span><?= htmlspecialchars($postTitle, ENT_QUOTES, 'UTF-8') ?><?= $postGone ? '. This post was deleted for good.' : '' ?></span>
               <?php endif; ?>
             </p>
             <div class="comment-record-actions">

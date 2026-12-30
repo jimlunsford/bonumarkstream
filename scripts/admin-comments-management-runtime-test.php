@@ -9,7 +9,8 @@
  * a browser submits them; deleting asks first, and confirming, for one
  * comment or two, deletes what it names without a PHP warning; a bulk action
  * with nothing selected says so. The status filters hold each count as its
- * own element, and each list has pages of fifty, with the count of all.
+ * own element, and each list has pages of fifty, with the count of all. A
+ * comment on a post that was deleted for good says so, without a link.
  * Accounts has a hidden column header row, one list of records with Manage
  * Account and one Actions menu each (Approve Account, Activate Account),
  * separate pending verification and approval counts, account pictures, no
@@ -559,6 +560,50 @@ $response = bts_request($site, '/admin/comments.php?status=trash&page=2', $owner
 $restored = bms_comments_test_ids($response['body'])[0];
 $response = bms_comments_test_press($site, $owner, $response['body'], 'Trash comments', (string)$restored, 'Restore as approved: comment ' . $restored . ' by ' . bms_comments_test_row($pdo, $prefix, 'users', $commenterId)['display_name']);
 bts_check_same([$response['location'], bms_comments_test_row($pdo, $prefix, 'comments', $restored)['status']], ['/admin/comments.php?status=trash&page=2', 'approved'], 'An action on the second page: where it leads, and what became of the comment');
+
+// A post that is deleted for good leaves its comments and likes. Admin says
+// so, also when a newer post has its address, and its writer's Profile no
+// longer counts them.
+bts_section('A comment on a post that is deleted for good', static function () use ($site, &$owner, $pdo, $prefix, $seed, $userIds, $ownerId): void {
+    $make = static function (string $title) use ($pdo, $prefix, $ownerId): int {
+        bms_upsert_database_content(['slug' => 'passing-post', 'title' => $title, 'description' => '', 'body' => 'A post that goes.', 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 12:00:00'], 'published', 'passing-post.md', $ownerId);
+        return (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug='passing-post'")->fetchColumn();
+    };
+    $pdo->prepare("INSERT INTO `{$prefix}user_profiles` (user_id, about_markdown, now_text, links_json, interests_json, show_comment_count, created_at, updated_at) VALUES (?, '', '', '[]', '[]', 1, NOW(), NOW()) ON DUPLICATE KEY UPDATE show_comment_count = 1")->execute([$userIds['cedarhandle']]);
+    $profileCount = static function () use ($site): int {
+        $visitor = [];
+        return preg_match('#<strong>(\d+)</strong><span>Comment#', bts_request($site, '/profile/cedarhandle', $visitor)['body'], $match) === 1 ? (int)$match[1] : -1;
+    };
+    $about = static function (int $id) use ($site, &$owner): array {
+        $xpath = bms_comments_test_xpath(bts_request($site, '/admin/comments.php?status=approved&q=passing', $owner)['body']);
+        $record = $xpath->query('//article[@data-comment-id="' . $id . '"]')->item(0);
+        return $record === null ? [] : [bms_comments_test_text($xpath->query('.//p[contains(@class, "comment-record-post")]', $record)->item(0)), array_map(static fn(DOMElement $link): string => $link->getAttribute('href'), iterator_to_array($xpath->query('.//a[contains(@href, "/stream/")]', $record)))];
+    };
+    $before = $profileCount();
+    $goneId = $make('The post that goes');
+    $seed->execute(['passing-post', $goneId, $userIds['cedarhandle'], 'Words on the passing post.', 'approved', '2026-05-01 12:00:00', '2026-05-01 12:00:00', '2026-05-01 12:00:00']);
+    $commentId = (int)$pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO `{$prefix}stream_likes` (post_id, post_slug, visitor_hash, created_at) VALUES (?, 'passing-post', ?, NOW())")->execute([$goneId, hash('sha256', 'a visitor')]);
+    bts_check_same([$about($commentId), $profileCount()], [['On: The post that goes (opens in a new tab)', ['/stream/passing-post/', '/stream/passing-post/']], $before + 1], 'While the post is there: what Admin says of it, its links, and that the Profile counts the comment');
+
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'type' => 'published', 'post_id' => $goneId]);
+    $trashId = (int)$pdo->query("SELECT id FROM `{$prefix}trash` WHERE post_id=" . $goneId)->fetchColumn();
+    bts_check_same([$about($commentId)[0] ?? '', $profileCount()], ['On: The post that goes (opens in a new tab)', $before + 1], 'In Trash it is still the same post');
+    bts_request($site, '/admin/delete-permanent.php', $owner, ['csrf_token' => $token, 'trash_id' => $trashId]);
+    bts_check(bms_comments_test_row($pdo, $prefix, 'posts', $goneId) === [], 'The post is deleted for good');
+    $gone = ['On: passing-post. This post was deleted for good.', []];
+    bts_check_same([$about($commentId), $profileCount()], [$gone, $before], 'Deleted for good: what Admin says of it, with no link, and the Profile no longer counts the comment');
+
+    $newerId = $make('The newer post');
+    $seed->execute(['passing-post', $newerId, $userIds['cedarhandle'], 'Words on the newer post.', 'approved', '2026-05-02 12:00:00', '2026-05-02 12:00:00', '2026-05-02 12:00:00']);
+    $newerComment = (int)$pdo->lastInsertId();
+    bts_check_same([$about($commentId), $about($newerComment)[1] ?? [], $profileCount()], [$gone, ['/stream/passing-post/', '/stream/passing-post/'], $before + 1], 'A newer post has the address: the earlier comment still has no link, and the newer one has');
+    $visitor = [];
+    $panel = bts_request($site, '/comments.php?slug=passing-post', $visitor)['body'];
+    bts_check(str_contains($panel, 'Words on the newer post.') && !str_contains($panel, 'Words on the passing post.'), 'The newer post shows only its own comment');
+    bts_check_same([bms_comments_test_row($pdo, $prefix, 'comments', $commentId)['status'] ?? 'deleted', (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}stream_likes` WHERE post_id=" . $goneId)->fetchColumn()], ['approved', 1], 'The comment and the like are kept');
+});
 
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Comments and account management introduce no migrations');
 
