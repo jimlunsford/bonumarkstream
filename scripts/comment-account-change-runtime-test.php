@@ -17,6 +17,12 @@
  *
  * The comment form carries the account it posts as.
  *
+ * A comment that is stored without an answer that says so (Work 93): the
+ * answer never arrives, or a server in between answers with its own error.
+ * The form says that it can't tell, and keeps the text. Posted again, also
+ * more than once, the comment is there once. And when the comments can't be
+ * shown after it, the page says that the comment was posted.
+ *
  * BMS_COMMENT_ACCOUNT_TEST_SOURCE optionally selects the application tree
  * to test, BMS_COMMENT_ACCOUNT_REPORT a directory to keep the browser log
  * and results in, and BMS_COMMENT_ACCOUNT_SHOTS one for screenshots.
@@ -60,12 +66,16 @@ bts_section('A refused comment, after the browser signs in to another account', 
     $alice = (string)($ids['alice'] ?? '');
     $bob = (string)($ids['bob'] ?? '');
 
+    // The comments can't be shown once this one is among them.
+    $view = bts_site($site)['root'] . '/_bonumark_stream/app/views/default/templates/comments.php';
+    file_put_contents($view, '<?php if (str_contains((string)json_encode(array_column($bms_theme_data["comments"] ?? [], "body")), "unreadable-list")) { throw new PDOException("The comments can\'t be read."); } ?>' . (string)file_get_contents($view));
+
     @mkdir($report, 0700, true);
     $log = $report . '/browser.log';
     $run = bts_command(['node', __DIR__ . '/comment-account-change-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], $log, 120);
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $seen = is_array($result['scenarios'] ?? null) ? $result['scenarios'] : [];
-    if (!bts_check($run['status'] === 0 && array_keys($seen) === ['other-account', 'same-account'], 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 120 seconds' : '') . ' (' . implode(', ', array_keys($seen)) . ')')) {
+    if (!bts_check($run['status'] === 0 && array_keys($seen) === ['other-account', 'same-account', 'lost-answer', 'gateway-error', 'unreadable-list'], 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 120 seconds' : '') . ' (' . implode(', ', array_keys($seen)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
 
@@ -91,6 +101,16 @@ bts_section('A refused comment, after the browser signs in to another account', 
     $text = (string)($same['text'] ?? 'missing');
     bts_check(($same['postsAfterClick'] ?? []) === [403, 200] && ($same['listed'] ?? false) === true, 'Signed in again to the same account: the comment, refused for its form token, is sent again on its own and shows (' . $posts($same) . ')');
     bts_check($postedBy($text) === ['alice'], 'Signed in again to the same account: the comment is posted once, as that account (' . implode(', ', $postedBy($text)) . ')');
+
+    foreach (['lost-answer' => 'The answer never arrives', 'gateway-error' => 'Another server answers with an error'] as $scenario => $label) {
+        $lost = $seen[$scenario] ?? [];
+        $text = (string)($lost['text'] ?? 'missing');
+        $unsure = ['The site did not say whether your comment was posted. It is still here. Post it again to be sure: it won\'t be there twice.'];
+        bts_check_same([$lost['notices'] ?? [], $lost['body'] ?? ''], [[$unsure, $unsure], $text], $label . ', twice: what the form says each time, and the text in it');
+        bts_check_same([$lost['notice'] ?? [], $lost['shown'] ?? 0, $lost['bodyAfter'] ?? '-', $postedBy($text)], [['Comment posted.'], 1, '', ['alice']], $label . ': posted once more, what the page says, how often the comment shows, the empty form, and who posted it, once');
+    }
+    $unread = $seen['unreadable-list'] ?? [];
+    bts_check_same([$unread['mount'] ?? '', $postedBy((string)($unread['text'] ?? 'missing'))], ['Comment posted. The comments can\'t be shown right now. Open this page again in a few minutes.', ['alice']], 'The comments can\'t be shown after it: what the page says, and who posted the comment, once');
 
     if (!$keepReport) {
         bts_remove_tree($report);

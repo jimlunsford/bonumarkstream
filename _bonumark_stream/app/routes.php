@@ -554,11 +554,15 @@ function bms_handle_comments_route(): void
     bms_run_public_scheduled_posts_check('comments');
     $slug = bms_slugify(bms_request_text($_POST, 'slug', bms_request_text($_GET, 'slug')));
     $notice = '';
+    $stored = false;
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
             bms_verify_csrf();
-            $comment = bms_create_comment($slug, bms_request_text($_POST, 'body'));
-            $notice = ((string)($comment['status'] ?? 'approved') === 'approved') ? 'Comment posted.' : 'Comment saved for review.';
+            $status = bms_create_comment($slug, bms_request_text($_POST, 'body'), bms_request_text($_POST, 'comment_request_key'));
+            $stored = true;
+            $notice = $status === 'approved' ? 'Comment posted.' : 'Comment saved for review.';
+            // A page that fails says it itself (bms_public_route_answers()).
+            bms_public_route_answers($notice);
         } catch (BmsCommentRateLimitException $e) {
             http_response_code(429);
             header('Retry-After: ' . $e->retryAfterSeconds());
@@ -570,7 +574,20 @@ function bms_handle_comments_route(): void
     }
     header('Content-Type: text/html; charset=UTF-8');
     header('Cache-Control: no-store');
-    echo bms_render_comments_panel($slug, $notice);
+    $level = ob_get_level();
+    try {
+        echo bms_render_comments_panel($slug, $notice);
+    } catch (Throwable $e) {
+        if (!$stored) {
+            throw $e;
+        }
+        // The comment is stored, whatever can't be read after it.
+        while (ob_get_level() > $level && @ob_end_clean()) {
+            // Until one that can't be ended.
+        }
+        bms_log_sanitized_exception('comments-after-a-comment', $e, 'public page failed', bms_database_error_in($e) === null);
+        echo '<p class="comment-notice" role="status">' . htmlspecialchars($notice, ENT_QUOTES, 'UTF-8') . ' The comments can\'t be shown right now. Open this page again in a few minutes.</p>';
+    }
 }
 
 

@@ -2,8 +2,11 @@
 // browser: Alice types a comment, and in another tab of the same browser she
 // signs out, and Bob, or Alice again, signs in. Then Alice's tab posts the
 // comment. Started by scripts/comment-account-change-runtime-test.php,
-// which seeds the post and checks the results and the database. Every wait
-// has a time limit, and a wait that runs out says what it was waiting for.
+// which seeds the post and checks the results and the database. Then Alice
+// posts a comment whose answer never arrives, or arrives as another server's
+// error page, and posts it again, and one after which the comments can't be
+// shown. Every wait has a time limit, and a wait that runs out says what it
+// was waiting for.
 const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
@@ -112,6 +115,60 @@ const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mil
         await within('the comment to show', page.waitForFunction((text) => (document.querySelector('[data-public-comment-list]') || {textContent: ''}).textContent.indexOf(text) !== -1, text));
         seen.listedAfter = true;
       }
+      await context.close();
+    }
+
+    // The comment is stored, and what comes back doesn't say so.
+    for (const scenario of ['lost-answer', 'gateway-error']) {
+      const text = 'Comment typed by Alice, ' + scenario + '.';
+      const seen = result.scenarios[scenario] = {text};
+      const {context, page} = await open();
+      await signIn(page, 'alice');
+      await within('the post with its comments', page.goto(base + '/stream/comment-post/'));
+      const body = page.locator('[data-comment-form] textarea');
+      await body.waitFor({state: 'visible'});
+      await body.fill(text);
+      let answers = 0;
+      await page.route('**/comments.php', async (route) => {
+        if (route.request().method() !== 'POST' || answers++ > 1) { return route.fallback(); }
+        await route.fetch();
+        return scenario === 'lost-answer' ? route.abort() : route.fulfill({status: 504, contentType: 'text/html', body: '<h1>Gateway Timeout</h1>'});
+      });
+      seen.notices = [];
+      for (let time = 0; time < 2; time++) {
+        const done = page.waitForFunction((before) => {
+          const kept = document.querySelector('[data-comment-kept]');
+          const button = document.querySelector('[data-comment-form] button[type=submit]');
+          return kept && kept !== before && button && !button.disabled;
+        }, await page.locator('[data-comment-kept]').elementHandle({timeout: 100}).catch(() => null));
+        await page.locator('[data-comment-form] button[type=submit]').click();
+        await within('what the form says of a comment with no answer', done);
+        seen.notices.push(await page.locator('.comment-notice').allInnerTexts());
+      }
+      seen.body = await body.inputValue();
+      await shoot(page, 'comment-' + scenario);
+      await page.locator('[data-comment-form] button[type=submit]').click();
+      await within('the comment to show', page.waitForFunction((text) => (document.querySelector('[data-public-comment-list]') || {textContent: ''}).textContent.indexOf(text) !== -1, text));
+      seen.notice = await page.locator('.comment-notice').allInnerTexts();
+      seen.shown = await page.locator('.comment-item', {hasText: text}).count();
+      seen.bodyAfter = await body.inputValue();
+      await context.close();
+    }
+
+    {
+      // The site's own view of the comments fails once this one is among them.
+      const text = 'Comment typed by Alice, unreadable-list.';
+      const seen = result.scenarios['unreadable-list'] = {text};
+      const {context, page} = await open();
+      await signIn(page, 'alice');
+      await within('the post with its comments', page.goto(base + '/stream/comment-post/'));
+      const body = page.locator('[data-comment-form] textarea');
+      await body.waitFor({state: 'visible'});
+      await body.fill(text);
+      await page.locator('[data-comment-form] button[type=submit]').click();
+      await within('the answer', page.waitForFunction(() => !document.querySelector('[data-comment-form]') || document.querySelector('.comment-notice')));
+      seen.mount = (await page.locator('[data-comments-mount]').innerText()).trim();
+      if (shots) { await page.screenshot({path: path.join(shots, 'comment-unreadable-list-desktop.png')}); }
       await context.close();
     }
   } catch (error) {

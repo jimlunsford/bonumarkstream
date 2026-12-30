@@ -190,8 +190,43 @@ function bms_list_comments_for_slug(string $slug, bool $includeModeration = fals
     return $stmt->fetchAll() ?: [];
 }
 
-function bms_create_comment(string $slug, string $body): array
+/** The key of one comment form: what it posts is stored once, however often the form is sent (bms_comment_sent_before()). */
+function bms_comment_request_key(): string
 {
+    return bin2hex(random_bytes(16));
+}
+
+/** What a comment form posted, to tell the same comment sent again from another one under the same key. */
+function bms_comment_sent(string $slug, string $body): string
+{
+    return hash('sha256', bms_slugify($slug) . "\n" . str_replace(["\r\n", "\r"], "\n", trim($body)));
+}
+
+/**
+ * The status that this very comment, sent before from the form with $key, was
+ * stored with, or null when the session knows of none. A form is sent again
+ * after an answer that never arrived, or from the browser's Back. Other words
+ * under the same key are another comment.
+ */
+function bms_comment_sent_before(string $key, string $slug, string $body): ?string
+{
+    $entry = $_SESSION['bms_comments_sent'][$key] ?? null;
+    return is_array($entry) && ($entry['user_id'] ?? null) === bms_current_user_id() && ($entry['sent'] ?? '') === bms_comment_sent($slug, $body)
+        ? (string)($entry['status'] ?? '') : null;
+}
+
+/**
+ * Store a comment by the account that is signed in, and return its status.
+ * $requestKey is the form's own (bms_comment_request_key()), or '' for a form
+ * without one, as one opened before an upgrade.
+ */
+function bms_create_comment(string $slug, string $body, string $requestKey = ''): string
+{
+    $requestKey = preg_match('/^[a-f0-9]{32}$/D', $requestKey) === 1 ? $requestKey : '';
+    $sentBefore = $requestKey !== '' ? bms_comment_sent_before($requestKey, $slug, $body) : null;
+    if ($sentBefore !== null) {
+        return $sentBefore;
+    }
     if (!bms_comments_enabled()) {
         throw new RuntimeException('Comments are closed.');
     }
@@ -233,7 +268,11 @@ function bms_create_comment(string $slug, string $body): array
         bms_comment_throttle_release($throttle);
         throw $e;
     }
-    return bms_find_comment_by_id((int)bms_db()->lastInsertId()) ?? [];
+    if ($requestKey !== '') {
+        $_SESSION['bms_comments_sent'][$requestKey] = ['user_id' => bms_current_user_id(), 'sent' => bms_comment_sent($slug, $body), 'status' => $status];
+        $_SESSION['bms_comments_sent'] = array_slice($_SESSION['bms_comments_sent'], -100, null, true);
+    }
+    return $status;
 }
 
 function bms_find_comment_by_id(int $id): ?array
@@ -458,6 +497,7 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
         // The form carries the account it posts as, so a comment refused
         // for its form token is sent again on its own only by that account.
         'account_id' => bms_is_logged_in() ? (int)(bms_current_user()['id'] ?? 0) : 0,
+        'request_key' => bms_comment_request_key(),
         'can_create_comment_account' => $canCreateCommentAccount,
         'login_url' => bms_url_path('account.php?return_to=' . rawurlencode($commentReturnTo)),
         'register_url' => bms_url_path('account.php?action=register&return_to=' . rawurlencode($commentReturnTo) . '#create-account'),

@@ -682,6 +682,10 @@
           }).finally(function () { refreshing = false; if (!background) { mount.setAttribute('aria-busy', 'false'); } });
       }
 
+      // What the form says when no answer tells whether its comment was
+      // posted. It can be, and the site knows the form it came from.
+      var unsureNotice = 'The site did not say whether your comment was posted. It is still here. Post it again to be sure: it won\'t be there twice.';
+
       // Says, above the form, why the comment in it was not posted.
       function commentNotice(form, message) {
         mount.querySelectorAll('[data-comment-kept]').forEach(function (earlier) { earlier.remove(); });
@@ -701,8 +705,10 @@
       // holds the text. Signed in to the account the form posted as, the
       // promise resolves to that form, to send once more. Signed in to
       // another account, the form says so, and the comment is sent only when
-      // it is posted again. Signed out, the commenter is told so.
-      function keepRefusedComment(form, savedBody) {
+      // it is posted again. Signed out, the commenter is told so. After an
+      // answer that the site or its server failed (status), the comment can
+      // be posted all the same.
+      function keepRefusedComment(form, savedBody, status) {
         var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'slug=' + encodeURIComponent(slug);
         return fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then(function (response) {
           return response.ok ? response.text() : '';
@@ -727,7 +733,7 @@
             return null;
           }
           var signedOut = !!(panel && !openedForm && panel.querySelector('[data-public-comment-count] .comment-note a'));
-          commentNotice(form, signedOut
+          commentNotice(form, status >= 500 ? unsureNotice : signedOut
             ? 'You are signed out, so your comment was not posted. It is still here. Sign in again in another tab, then post it.'
             : 'Comment could not be posted right now. It is still here.');
           announce('');
@@ -755,11 +761,11 @@
           fetch(coreEndpoint(form.getAttribute('action'), ['comments.php']) || endpoint, {
             method: 'POST', body: new FormData(form), credentials: 'same-origin'
           }).then(function (response) {
-            return response.text().then(function (html) { return { html: html, ok: response.ok }; });
+            return response.text().then(function (html) { return { html: html, ok: response.ok, status: response.status }; });
           }).then(function (result) {
             // The comments panel always carries data-public-comment-count.
             if (!result.ok && result.html.indexOf('data-public-comment-count') === -1) {
-              return keepRefusedComment(form, savedBody).then(function (nextForm) { sendAgain = nextForm; });
+              return keepRefusedComment(form, savedBody, result.status).then(function (nextForm) { sendAgain = nextForm; });
             }
             publicInteractionEpoch++;
             var restoreFocus = form.contains(document.activeElement);
@@ -774,11 +780,7 @@
             hydrateLikes(document);
           }).catch(function () {
             announce('');
-            var note = document.createElement('p');
-            note.className = 'comment-notice';
-            note.setAttribute('role', 'alert');
-            note.textContent = 'Comment could not be posted right now.';
-            form.insertAdjacentElement('beforebegin', note);
+            commentNotice(form, unsureNotice);
           }).finally(function () {
             submitting = false;
             mount.setAttribute('aria-busy', 'false');
