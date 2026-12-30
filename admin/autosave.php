@@ -24,6 +24,12 @@ function bms_autosave_post(string $key): ?array
     return preg_match('/:post:([1-9][0-9]*)$/D', $key, $match) === 1 ? bms_find_database_content_by_id((int)$match[1], ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published']) : null;
 }
 
+/** The time now, by the clock that also times a post's saves: the database's. The browser times the copies it keeps by it. */
+function bms_autosave_now(): string
+{
+    return bms_db()->query("SELECT LEFT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.%f'), 23)")->fetchColumn() . 'Z';
+}
+
 try {
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $key = (string)($_GET['key'] ?? '');
@@ -94,7 +100,7 @@ try {
         $older = $post !== null && (bms_request_text($_POST, 'editor_behind') === '1' || !bms_editor_form_is_current($post));
         $kept = $older ? bms_get_autosave($key) : null;
         if ($kept !== null && (string)($kept['fields']['autosave_editor'] ?? '') !== $editor && str_replace(' ', 'T', (string)$kept['updated_at']) . 'Z' >= bms_editor_autosave_saved_at($post)) {
-            echo json_encode(['ok' => false, 'changed' => true]);
+            echo json_encode(['ok' => false, 'changed' => true, 'now' => bms_autosave_now()]);
             exit;
         }
     }
@@ -114,7 +120,7 @@ try {
     ];
     bms_autosave_require_existing_file_access((string)$fields['section'], (string)$fields['filename']);
     bms_save_autosave($key, $fields, $markdown);
-    echo json_encode(['ok' => true, 'saved_at' => date('c'), 'older' => $older]);
+    echo json_encode(['ok' => true, 'saved_at' => date('c'), 'older' => $older, 'now' => bms_autosave_now()]);
 } catch (Throwable $e) {
     bms_log_admin_exception('autosave', $e);
     http_response_code(400);
