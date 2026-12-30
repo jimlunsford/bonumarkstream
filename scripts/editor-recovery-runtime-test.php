@@ -31,7 +31,9 @@
  *   when it is the only one in its post, and, when another save rewrote it
  *   again, with the text before the first save as its original; so is a
  *   block that cannot be lined up with one earlier block: one that two
- *   different earlier blocks could be, and one the owner moved; and so is a
+ *   different earlier blocks could be, and one the owner moved, also where a
+ *   longer block moved past several of them, with new or edited text among
+ *   them (Work 93), which leaves the others found; and so is a
  *   block whose Restore could undo the owner's own change: a # link the
  *   owner later gave another address, and an imported figure deleted in a
  *   save that shows no other sign of v0.8.7;
@@ -249,6 +251,17 @@ function editor_recovery_posts(array $v087): array
     // The owner later moved the flat list below the paragraphs.
     $above = $v087['list-above-paragraphs'];
     $posts['moved-later'] = $post('Moved later', editor_recovery_replace($above['visual'], "- One\n- One A\n\n", '') . "\n- One\n- One A\n", [$revision($above['original']), $revision($above['visual'])], null);
+    // The owner later moved a longer block below two that v0.8.7 rewrote:
+    // the list, which stays in line, below two paragraphs. Then with a new
+    // paragraph between those, and with the paragraph above edited as well.
+    $long = "- Hull\n  - scrape\n  - paint\n- Sails";
+    $flat = "- Hull\n- scrape\n- paint\n- Sails";
+    $written = "\nJobs for\nthe boat:\n\n{$long}\n\nThe dock at six,\nstill empty.\n\nCoffee\nafter.\n\nThe end.\n";
+    $saved = "\nJobs for the boat:\n\n{$flat}\n\nThe dock at six, still empty.\n\nCoffee after.\n\nThe end.\n";
+    $past = "\nJobs for the boat:\n\nThe dock at six, still empty.\n\nCoffee after.\n\n{$flat}\n\nThe end.\n";
+    $posts['moved-past-two'] = $post('Moved past two', $past, [$revision($written), $revision($saved)], null);
+    $posts['moved-past-new'] = $post('Moved past two and a new one', editor_recovery_replace($past, "empty.\n\nCoffee", "empty.\n\nRain at seven.\n\nCoffee"), [$revision($written), $revision($saved)], null);
+    $posts['moved-past-edited'] = $post('Moved past two, beside an edit', editor_recovery_replace($past, 'the boat:', 'the old boat:'), [$revision($written), $revision($saved)], null);
     // Blocks whose Restore could undo a change of the owner's. The owner
     // later typed another address into the link v0.8.7 saved as #.
     $typed = $v087['hash-and-title'];
@@ -300,6 +313,10 @@ function editor_recovery_posts(array $v087): array
     // Not listed.
     // Restored since, and numbered again from 1 by the owner, with a line added.
     $posts['restored-then-renumbered'] = $post('Restored, then numbered again', $v087['ordered-start']['visual'] . "\nA new line.\n", [$revision($v087['ordered-start']['original']), $since($v087['ordered-start']['visual']), $since($v087['ordered-start']['original'])], null);
+    // Blocks that moved, put back by hand where they stand now, and then edited.
+    $back = "\nJobs for\nthe boat:\n\nThe dock at six,\nstill empty.\n\nCoffee\nafter.\n\n{$long}\n\nThe end.\n";
+    $posts['moved-put-back'] = $post('Moved, then put back by hand', $back, [$revision($written), $revision($saved), $since($past)], null);
+    $posts['moved-put-back-edited'] = $post('Moved, put back and edited', editor_recovery_replace($back, 'after.', 'after, and cake.'), [$revision($written), $revision($saved), $since($past), $since($back)], null);
     // Restored since, and then edited, or taken out with another edit.
     $posts['restored-then-edited'] = $post('Restored, then edited', editor_recovery_replace($steps, 'Copy', 'Copy it all'), [$revision($steps), $since($parts), $since($steps)], null);
     $posts['restored-then-out'] = $post('Restored, then taken out', "\nThe dock at six.\n\nCoffee after, and cake.\n", [$revision("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n"), $since("\nThe dock at six.\n\nCoffee after.\n"), $since("\nThe dock at six.\n\n![Dock](../images/dock.jpg)\n\nCoffee after.\n")], null);
@@ -683,6 +700,16 @@ bts_section('Editor recovery screen', static function () use ($source): void {
             && str_contains($blocks[0]['reason'], $reason) && in_array($blocks[0]['original'], ["- One\n  - One A", "* One\n  * One A"], true) && $blocks[0]['now'] === "- One\n- One A",
             'A block that cannot be lined up, ' . $how . ', is unsure, with Compare Revision and no Restore (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $blocks)) . ')');
     }
+    foreach (['Moved past two' => ['The dock at six, still empty.', 'Coffee after.'], 'Moved past two and a new one' => ['The dock at six, still empty.', 'Coffee after.'], 'Moved past two, beside an edit' => ['Jobs for the old boat:', 'The dock at six, still empty.', 'Coffee after.']] as $title => $unsure) {
+        $blocks = $all['items'][$title]['blocks'] ?? [];
+        $shown = array_map(static fn(array $block): array => [$block['state'], $block['now'], $block['original'], $block['restore'], str_contains($block['reason'], 'is in another place than in the revision')], $blocks);
+        $expected = array_map(static fn(string $now): array => ['unsure', $now, ['The dock at six, still empty.' => "The dock at six,\nstill empty.", 'Coffee after.' => "Coffee\nafter.", 'Jobs for the old boat:' => "Jobs for\nthe boat:"][$now], false, $now !== 'Jobs for the old boat:'], $unsure);
+        $expected[] = ['found', "- Hull\n- scrape\n- paint\n- Sails", "- Hull\n  - scrape\n  - paint\n- Sails", true, false];
+        if ($title !== 'Moved past two, beside an edit') {
+            array_unshift($expected, ['found', 'Jobs for the boat:', "Jobs for\nthe boat:", true, false]);
+        }
+        bts_check_same($shown, $expected, $title . ': each of the two paragraphs is unsure, with its own original, and the rest is as it was:');
+    }
     // Blocks whose Restore could undo a change of the owner's.
     $typed = $all['items']['Address typed later']['blocks'] ?? [];
     bts_check(array_column($typed, 'state') === ['unsure'] && !$typed[0]['restore'] && $typed[0]['compare'] > 0 && $typed[0]['compare'] === $typed[0]['revision']
@@ -701,6 +728,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     // Not listed.
     foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'In Trash' => 'A post in Trash',
         'Restored, then numbered again' => 'A list the owner numbered from 1 after it was restored',
+        'Moved, then put back by hand' => 'A post whose moved blocks were put back by hand where they stand', 'Moved, put back and edited' => 'One of them, edited after that,',
         'Restored, then edited' => 'A list the owner edited after it was restored', 'Restored, then taken out' => 'A picture the owner took out after it was restored',
         'List added' => 'A list the owner added another one to, with no sign of v0.8.7,', 'Numbered again since' => 'A list the owner numbered from 1 after the upgrade', 'Title taken out since' => 'A link whose title the owner took out after the upgrade',
         'Made flat since' => 'A list the owner made flat after the upgrade', 'Page numbered since' => 'A Page\'s list the owner numbered from 1 after the upgrade'] as $title => $label) {
@@ -834,7 +862,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         $left[$title] = array_column($item['blocks'], 'state');
     }
     ksort($left);
-    bts_check($left === ['Address typed later' => ['unsure'], 'Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Edited, then saved again' => ['unsure'], 'Figure deleted' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure'], 'Only address, edited' => ['unsure'], 'Only link, edited' => ['unsure'], 'Only list, edited' => ['unsure'], 'Steps with notes, edited' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
+    bts_check($left === ['Address typed later' => ['unsure'], 'Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Edited, then saved again' => ['unsure'], 'Figure deleted' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure'], 'Moved past two' => ['unsure', 'unsure'], 'Moved past two and a new one' => ['unsure', 'unsure'], 'Moved past two, beside an edit' => ['unsure', 'unsure', 'unsure'], 'Only address, edited' => ['unsure'], 'Only link, edited' => ['unsure'], 'Only list, edited' => ['unsure'], 'Steps with notes, edited' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
     $edited = editor_recovery_state($site, $editedId)['row']['content_body'];
     bts_check(str_contains($edited, '- One C, written later') && str_contains($edited, '"Read the docs"'), 'Restoring the found block of a post with an unsure one leaves the unsure block as it is');
     $public = bts_request($site, '/stream/steps-in-parts/', $owner);

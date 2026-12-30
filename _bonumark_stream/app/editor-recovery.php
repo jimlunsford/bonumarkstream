@@ -349,8 +349,9 @@ function bms_editor_recovery_whole_lists(array $outputs, array $older): array
  * variants that wrote it, whether every best alignment matches the same
  * lines to the same earlier text (forced) and to the same block (strict),
  * and the addresses Link Recovery put back; regions, what lies between two
- * matches (lines of the later text, groups of the earlier one, or both); and
- * evidence, whether this step was a v0.8.7 save: a block it rewrote, or the
+ * matches (lines of the later text, groups of the earlier one, or both), with
+ * each earlier block in one that moved there a region of its own unless
+ * $split is false (bms_editor_recovery_split_region()); and evidence, whether this step was a v0.8.7 save: a block it rewrote, or the
  * whole text exactly as v0.8.7 saved it. A block the owner also edited in
  * that save is neither, so a region has signs, true when parts of it are as
  * v0.8.7 writes them (bms_editor_recovery_signs()), and saved says whether
@@ -359,7 +360,7 @@ function bms_editor_recovery_whole_lists(array $outputs, array $older): array
  * With $rewrites false, the save was made after the site left v0.8.7, so
  * nothing in it is a rewrite: a block only stays as it is.
  */
-function bms_editor_recovery_step(array $newer, array $older, array $outputs, bool $rewrites = true): array
+function bms_editor_recovery_step(array $newer, array $older, array $outputs, bool $rewrites = true, bool $split = true): array
 {
     $dictionary = [];
     $later = bms_editor_recovery_shape($newer, $dictionary);
@@ -527,19 +528,30 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
     foreach ($result as $match) {
         $taken[$match['group']] = true;
     }
-    foreach ($regions as &$region) {
-        if ($region['from'] === null) {
-            continue;
-        }
-        $length = $region['end'] - $region['start'] + 1;
-        foreach ($matches as [$start, $matchLength, $g, $o]) {
-            if ($start === $region['start'] && $matchLength === $length && !isset($taken[$g])) {
-                $region['moved'] = ['group' => $g, 'kind' => $options[$g][$o]['kind']];
-                break;
-            }
+    $free = [];
+    foreach ($matches as [$start, $length, $g, $o]) {
+        if (!isset($taken[$g])) {
+            $free[$start][] = ['length' => $length, 'moved' => ['group' => $g, 'kind' => $options[$g][$o]['kind']]];
         }
     }
-    unset($region);
+    $between = $regions;
+    $regions = [];
+    foreach ($between as $region) {
+        if ($region['from'] !== null) {
+            $length = $region['end'] - $region['start'] + 1;
+            foreach ($free[$region['start']] ?? [] as $place) {
+                if ($place['length'] === $length) {
+                    $region['moved'] = $place['moved'];
+                    break;
+                }
+            }
+        }
+        if ($split && $region['from'] !== null && $region['moved'] === null) {
+            array_push($regions, ...bms_editor_recovery_split_region($region, $free, $lineAt, $gapsBefore));
+        } else {
+            $regions[] = $region;
+        }
+    }
 
     // A block that v0.8.7 always rewrites and that is as it was: not its save.
     $another = false;
@@ -576,6 +588,88 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs, bo
         'saved' => $evidence || $signs,
         'evidence_variants' => array_values(array_unique($evidenceVariants)),
     ];
+}
+
+/**
+ * $region, lines of the later text between two matches, with each block it
+ * holds whole that is exactly one of the earlier text's from another place as
+ * a region of its own, marked as moved. A block that moved past several
+ * shorter ones leaves them in one region like this.
+ *
+ * $free has, by its first line, each place where an earlier block no match
+ * took is found, $lineAt the line of each non-blank line, and $gapsBefore the
+ * blank lines before it (bms_editor_recovery_shape()). A block is whole
+ * between blank lines and the ends of the region. The longest are taken
+ * first, and each earlier block once.
+ *
+ * What is left is new text, as before. Where the region also has earlier
+ * blocks, it is still compared with these, as one text, so only blocks at its
+ * two ends leave it.
+ *
+ * @return list<array<string, mixed>>
+ */
+function bms_editor_recovery_split_region(array $region, array $free, array $lineAt, array $gapsBefore): array
+{
+    $first = $region['start'];
+    $last = $region['end'];
+    $own = $region['groups'];
+    $places = [];
+    for ($start = $first; $start <= $last; $start++) {
+        foreach ($start === $first || $gapsBefore[$start] !== "0\n" ? $free[$start] ?? [] : [] as $place) {
+            $end = $start + $place['length'] - 1;
+            $group = $place['moved']['group'];
+            if ($end <= $last && ($end === $last || $gapsBefore[$end + 1] !== "0\n") && ($own === null || $group < $own[0] || $group > $own[1])) {
+                $places[] = ['start' => $start, 'end' => $end, 'moved' => $place['moved']];
+            }
+        }
+    }
+    usort($places, static fn(array $a, array $b): int => $b['end'] - $b['start'] <=> $a['end'] - $a['start']);
+    $moved = [];
+    $groups = [];
+    $held = [];
+    foreach ($places as $place) {
+        $lines = range($place['start'], $place['end']);
+        if (!isset($groups[$place['moved']['group']]) && array_intersect_key($held, array_flip($lines)) === []) {
+            $groups[$place['moved']['group']] = true;
+            $held += array_fill_keys($lines, true);
+            $moved[$place['start']] = $place;
+        }
+    }
+    ksort($moved);
+    if ($own !== null) {
+        while (isset($moved[$first])) {
+            $first = $moved[$first]['end'] + 1;
+        }
+        foreach (array_reverse($moved) as $place) {
+            if ($place['start'] >= $first && $place['end'] === $last) {
+                $last = $place['start'] - 1;
+            }
+        }
+        $moved = array_filter($moved, static fn(array $place): bool => $place['end'] < $first || $place['start'] > $last);
+    }
+    if ($moved === []) {
+        return [$region];
+    }
+
+    $piece = static fn(int $start, int $end, ?array $from, ?array $groups): array => array_replace($region, [
+        'from' => $lineAt[$start], 'to' => $lineAt[$end], 'start' => $start, 'end' => $end, 'groups' => $groups, 'moved' => $from,
+    ]);
+    $regions = [];
+    $next = $region['start'];
+    foreach ($moved as $place) {
+        if ($place['start'] > $next) {
+            $regions[] = $piece($next, $place['start'] - 1, null, $own);
+        }
+        $regions[] = $piece($place['start'], $place['end'], $place['moved'], null);
+        $next = $place['end'] + 1;
+    }
+    if ($next <= $region['end']) {
+        $regions[] = $piece($next, $region['end'], null, $own);
+    } elseif ($own !== null && $first > $last) {
+        // Its own earlier blocks are gone from the later text.
+        $regions[] = array_replace($region, ['from' => null, 'to' => null, 'certain' => false]);
+    }
+    return $regions;
 }
 
 /**
@@ -664,7 +758,7 @@ function bms_editor_recovery_restored_regions(array $step, array $newer, array $
         if ($outputs === null) {
             continue;
         }
-        $back = bms_editor_recovery_step(array_slice($older, $first, $last - $first + 1), $lines, $outputs);
+        $back = bms_editor_recovery_step(array_slice($older, $first, $last - $first + 1), $lines, $outputs, split: false);
         $pieces = [];
         $restored = false;
         foreach ($back['matches'] as $match) {
@@ -1083,10 +1177,15 @@ function bms_editor_recovery_advance(array $items, array $step, array $revision,
         }
     }
 
-    // Join items and pieces that share lines.
+    // Join items and pieces that share lines. An edited item can hold the
+    // lines of several earlier blocks, and one of those can have moved and be
+    // an item of its own: then its lines are that one's.
+    $order = array_keys($items);
+    $edited = static fn(array $item): array => [$item['tainted'] ? 1 : 0, $item['n'][1] - $item['n'][0]];
+    usort($order, static fn(int $a, int $b): int => $edited($items[$b]) <=> $edited($items[$a]));
     $owner = [];
-    foreach ($items as $index => $item) {
-        for ($line = $item['n'][0]; $line <= $item['n'][1]; $line++) {
+    foreach ($order as $index) {
+        for ($line = $items[$index]['n'][0]; $line <= $items[$index]['n'][1]; $line++) {
             $owner[$line] = $index;
         }
     }
