@@ -1134,6 +1134,67 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await own.context.close(); await other.context.close();
   });
 
+  // Work 94: what is typed after a refused save, and kept, is offered when the
+  // form is opened again, and nothing writes over it until the owner has chosen.
+  await step('Typed on after a refused save', async () => {
+    const own = await newContext(); const other = await newContext();
+    await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
+    const state = (text) => own.page.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+    const again = async () => { const url = own.page.url().slice(base.length); await own.page.goto('about:blank'); await open(url, own.page); await mode('markdown', own.page); };
+    const offered = async (inBrowser) => { await own.page.locator('[data-autosave-restore]').waitFor(); return (await banner(own.page)).startsWith((inBrowser ? 'Autosave found a local browser backup. This backup only exists in this browser.' : 'Autosave found a newer server copy. This server copy follows your account.') + ' It has what you typed after the save that was refused.'); };
+    // Each is refused in its way: over a version saved elsewhere, and a Page
+    // and New Page without a title.
+    // Over a version saved elsewhere, this browser keeps the text as well.
+    for (const [name, url, inBrowser, refuse] of [
+      ['A post that changed elsewhere', '/admin/edit.php?id=' + ids.typedon, true, async () => { await open('/admin/edit.php?id=' + ids.typedon, other.page); await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved elsewhere.'); await save('.publish-main-button', other.page); }],
+      ['A Page whose title is gone', '/admin/page-edit.php?id=' + ids.typedonPage, false, () => own.page.fill('#page_title', '')],
+      ['New Page without a title', '/admin/page-new.php', false, () => null],
+    ]) {
+      await open(url, own.page); await refuse(); await mode('markdown', own.page);
+      await own.page.fill('#body_markdown', 'What was sent.'); await save('.publish-main-button', own.page);
+      same([/[?&]typed=[0-9a-f]{16}$/.test(own.page.url()), await field('#body_markdown', own.page)], [true, 'What was sent.'], name + ': the save is refused, and its form comes back');
+      const longer = 'What was sent.\n\nAnd a paragraph after it.';
+      await own.page.fill('#body_markdown', longer); await state('Autosaved to server');
+      await again();
+      same([await offered(), await field('#body_markdown', own.page)], [true, 'What was sent.'], name + ': opened again it has what was sent, and what was typed after that is offered');
+      await own.page.waitForTimeout(2500);
+      same([(await left(own.page))[0], await own.page.textContent('[data-editor-save-state]')], [longer, 'Not saved. Your changes are here.'], name + ': until the owner chooses, nothing is written over it');
+      await own.page.click('[data-autosave-restore]');
+      same(await field('#body_markdown', own.page), longer, name + ': Restore brings it back');
+      await own.page.fill('#body_markdown', longer + ' More.'); await state('Autosaved to server'); await own.page.waitForTimeout(1200);
+      // The server can't be asked what it keeps.
+      const none = (route) => route.request().method() === 'GET' ? route.abort() : route.fallback();
+      await own.context.route('**/admin/autosave.php*', none);
+      await again(); await own.page.waitForTimeout(2500);
+      const seen = await own.page.locator('[data-autosave-banner]').isVisible();
+      await own.context.unroute('**/admin/autosave.php*', none);
+      same([seen, await offered(inBrowser), (await left(own.page))[0]], [inBrowser, true, longer + ' More.'], name + ': while the server can\'t say what it keeps, nothing is written there, and it is asked again');
+      // Discarded, the text that was sent is kept as before.
+      await own.page.click('[data-autosave-discard]'); await state('Not saved. Your changes are here.'); await state('Autosaved to server');
+      same([(await left(own.page))[0], await field('#body_markdown', own.page)], ['What was sent.', 'What was sent.'], name + ': discarded, the text that was sent stays, and is autosaved');
+      // Kept in this browser alone, by a clock that is an hour slow.
+      const failed = (route) => route.abort();
+      await own.context.route('**/admin/autosave.php*', failed);
+      await again(); await own.page.evaluate(() => { const now = Date.now; Date.now = () => now() - 3600000; });
+      await own.page.fill('#body_markdown', 'What was sent, and typed on offline.'); await state('Local backup kept');
+      await own.context.unroute('**/admin/autosave.php*', failed);
+      await again(); await own.page.locator('[data-autosave-restore]').waitFor(); await own.page.waitForTimeout(1500);
+      same([(await banner(own.page)).startsWith('Autosave found a local browser backup.'), (await left(own.page))[1].includes('What was sent, and typed on offline.')], [true, true], name + ': what this browser alone kept is offered too, by a slow clock as well');
+      // The text that was sent is sent again as it is, and refused again.
+      if (!inBrowser) {
+        await save('.publish-main-button', own.page); await own.page.locator('[data-autosave-restore]').waitFor(); await own.page.waitForTimeout(1500);
+        same((await left(own.page))[1].includes('What was sent, and typed on offline.'), true, name + ': and it is still when the text that was sent is sent once more');
+      }
+      await own.page.click('[data-autosave-restore]');
+      same(await read(own.page), 'What was sent, and typed on offline.', name + ': Restore brings it back too');
+      // Typed on, the hold ends as in any editor.
+      await own.page.fill('#body_markdown', 'The last word.'); await state('Autosaved to server');
+      same((await left(own.page))[0], 'The last word.', name + ': and what is typed is autosaved');
+      await own.page.goto('about:blank');
+    }
+    await own.context.close(); await other.context.close();
+  });
+
   await step('A refused save', async () => {
     await open('/admin/page-new.php'); await mode('markdown'); await page.fill('#body_markdown', 'A long new Page.');
     await page.evaluate(() => { document.querySelector('#page_description').value = 'Typed.'; });

@@ -39,6 +39,12 @@ function bms_editor_autosave_saved_at(array $page): string
     return $saved !== '' ? str_replace(' ', 'T', $saved) . 'Z' : '';
 }
 
+/** The time now, by the clock that also times a post's saves and its autosaves: the database's. The browser times the copies it keeps by it. */
+function bms_autosave_now(): string
+{
+    return bms_db()->query("SELECT LEFT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.%f'), 23)")->fetchColumn() . 'Z';
+}
+
 /** The hash of $page, as it is stored, that its editor's form sends back: its content and its status, as Quick edit's. */
 function bms_editor_content_hash(array $page): string
 {
@@ -124,8 +130,10 @@ function bms_editor_new_page_sent(): string
  * Answer a save the editor's form asked for and that was refused: with the
  * editor again, holding everything that was typed. The form is kept in the
  * session, up to 8 MB of the newest ones, and the editor's address names it:
- * a reload shows it again and sends nothing. The save that goes through
- * forgets it (bms_editor_note_saved()).
+ * a reload shows it again and sends nothing. It says when it was refused, so
+ * that what the owner typed after that, and the editor kept, is offered
+ * (assets/editor.js); the same text refused once more keeps its name and its
+ * time. The save that goes through forgets it (bms_editor_note_saved()).
  *
  * The hidden time a Stream Post was made (stream_created_at) is left to the
  * stored post: a post moved to Drafts since holds it on the site's clock.
@@ -150,10 +158,23 @@ function bms_editor_refuse(string $url, ?array $stored, string $message, string 
     if ($changed) {
         $sent['content_hash'] = bms_editor_content_hash($stored);
     }
+    $form = ['user_id' => bms_current_user_id(), 'post_id' => (int)($stored['post_id'] ?? 0), 'changed' => $changed, 'sent' => $sent];
+    $key = bms_request_text($_GET, 'typed');
+    $before = $_SESSION['bms_refused_editors'][$key] ?? null;
+    if (is_array($before) && ($before['user_id'] ?? null) === $form['user_id'] && ($before['post_id'] ?? null) === $form['post_id'] && ($before['sent']['body_markdown'] ?? null) === ($sent['body_markdown'] ?? '')) {
+        $form['at'] = $before['at'] ?? '';
+    } else {
+        $key = bin2hex(random_bytes(8));
+        try {
+            $form['at'] = bms_autosave_now();
+        } catch (Throwable $e) {
+            bms_log_admin_exception('editor', $e);
+            $form['at'] = '';
+        }
+    }
     bms_editor_forget_refused();
     $kept = is_array($_SESSION['bms_refused_editors'] ?? null) ? $_SESSION['bms_refused_editors'] : [];
-    $key = bin2hex(random_bytes(8));
-    $kept[$key] = ['user_id' => bms_current_user_id(), 'post_id' => (int)($stored['post_id'] ?? 0), 'changed' => $changed, 'sent' => $sent];
+    $kept[$key] = $form;
     while (count($kept) > 1 && strlen(serialize($kept)) > 8 * 1024 * 1024) {
         array_shift($kept);
     }
@@ -239,7 +260,14 @@ function bms_editor_with_refused(array $page): array
     }
     $page['typed'] = (array)($kept['sent'] ?? []);
     $page['typed_over_change'] = !empty($kept['changed']);
+    $page['typed_at'] = is_string($kept['at'] ?? null) ? $kept['at'] : '';
     return $page;
+}
+
+/** What the editor's form says of itself when it holds a refused save: when that was, or nothing where it isn't known. */
+function bms_editor_unsaved_attribute(array $page): string
+{
+    return isset($page['typed']) ? ' data-editor-unsaved="' . htmlspecialchars((string)($page['typed_at'] ?? ''), ENT_QUOTES, 'UTF-8') . '"' : '';
 }
 
 /** What the refused form held in the field $name, or $stored where there is none. */

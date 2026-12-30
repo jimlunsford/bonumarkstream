@@ -5494,10 +5494,11 @@
       const autosaveSessionStorageKey = 'bonumark-editor-session:' + location.pathname;
       const autosaveKeyField = form.querySelector('input[name="autosave_key"]');
       const autosaveSavedAtField = form.querySelector('input[name="autosave_saved_at"]');
-      let autosaveDismissed = false;
-      // The copy in the banner, and those it can offer after it.
+      // The copy in the banner, those it can offer after it, and the texts the
+      // owner discarded, which this page offers no more.
       let offeredCopy = null;
       let copiesBehind = [];
+      const discardedTexts = [];
       const autosaveSessionKey = (function () {
         const explicitKey = autosaveKeyField && autosaveKeyField.value ? String(autosaveKeyField.value) : '';
         if (explicitKey.indexOf('bonumark-autosave:') === 0) {
@@ -5556,12 +5557,27 @@
         return Number.isNaN(parsed) ? 0 : parsed;
       }
       const savedBaselineTime = parseAutosaveTimestamp(autosaveSavedAtField ? autosaveSavedAtField.value : '');
+      // The form of a save that was refused holds what was sent then, and says
+      // when that was. What was typed after it, and kept, is newer, and a
+      // reload offers it. Until the owner has chosen, or typed (heldBack), this
+      // form writes over no kept copy by itself. Its address names the form.
+      const refused = form.hasAttribute('data-editor-unsaved');
+      const refusedAt = parseAutosaveTimestamp(form.getAttribute('data-editor-unsaved'));
+      const refusedForm = refused ? new URLSearchParams(window.location.search).get('typed') || '' : '';
+      let heldBack = refused;
       // The copy of an editor whose post had changed elsewhere holds a text
       // the post never had, also in the second the post was saved.
       function autosaveIsNewerThanSaved(saved) {
         if (!saved || !saved.savedAt) { return true; }
         if (!savedBaselineTime) { return true; }
         return parseAutosaveTimestamp(saved.savedAt) > savedBaselineTime + (saved.older ? -1 : 1000);
+      }
+      // Whether a copy is newer than the text the editor opened with. One this
+      // browser kept says which refused form it was typed in, whatever its
+      // clock says.
+      function isNewerCopy(saved) {
+        if (!refused) { return autosaveIsNewerThanSaved(saved); }
+        return !refusedAt || (refusedForm !== '' && saved.refusedForm === refusedForm) || parseAutosaveTimestamp(saved.savedAt) > refusedAt;
       }
       function currentMarkdown() {
         syncVisualToMarkdown(root);
@@ -5585,6 +5601,7 @@
           markdown: currentMarkdown(),
           postCreated: postCreated,
           editor: fieldValue('input[name="autosave_editor"]'),
+          refusedForm: refusedForm,
           savedAt: new Date(Date.now() + clockBehind).toISOString()
         };
       }
@@ -5605,7 +5622,7 @@
         }
       }
       function applySnapshot(saved, label) {
-        if (autosaveDismissed || !saved || !saved.markdown) { return; }
+        if (!saved || !saved.markdown) { return; }
         if (titleField && saved.title) { titleField.value = saved.title; titleField.dispatchEvent(new Event('input', { bubbles: true })); }
         if (slugField && saved.slug) { slugField.value = saved.slug; slugField.dispatchEvent(new Event('input', { bubbles: true })); }
         textarea.value = saved.markdown;
@@ -5613,6 +5630,7 @@
         scheduleComposerViewportFill(root);
         hideRestoreBanner(false);
         dirty = true;
+        heldBack = false;
         showSaveState(label || 'Restored autosave.', 'dirty');
       }
       // Deletes this post's browser copy. Copies of other posts stay.
@@ -5665,21 +5683,31 @@
         if (!offeredCopy) { return; }
         const offered = offeredCopy;
         const next = copiesBehind.filter(function (saved) { return !sameEditor(offered, saved); });
-        copiesBehind.concat(offered).forEach(function (saved) { if (next.indexOf(saved) === -1) { forgetCopy(saved); } });
+        copiesBehind.concat(offered).forEach(function (saved) {
+          if (next.indexOf(saved) !== -1) { return; }
+          discardedTexts.push(saved.markdown);
+          forgetCopy(saved);
+        });
         offeredCopy = null;
         hideRestoreBanner(true);
-        dirty = false;
-        showSaveState(autosaveEnabled ? 'Autosave discarded. No unsaved changes.' : 'Autosave discarded.', 'ready');
-        autosaveDismissed = !offerCopies(next);
+        // What came back from a refused save is still not saved.
+        dirty = refused;
+        if (refused) {
+          showSaveState('Autosave discarded. Not saved. Your changes are here.', 'dirty');
+        } else {
+          showSaveState(autosaveEnabled ? 'Autosave discarded. No unsaved changes.' : 'Autosave discarded.', 'ready');
+        }
+        offerCopies(next);
       }
       // The copies of editors whose post had changed elsewhere. One older
-      // than the last save of the text is of no use any more.
+      // than the last save of the text is of no use any more, but for the form
+      // of a refused save, whose text is older still.
       function olderCopies() {
         let keys = [];
         try { keys = Object.keys(localStorage); } catch (error) {}
         return keys.filter(function (key) { return key.indexOf(autosaveOlderKeys) === 0; }).map(function (key) {
           const saved = browserCopyUnder(key, key);
-          if (!saved || autosaveIsNewerThanSaved(saved)) { return saved; }
+          if (!saved || refused || autosaveIsNewerThanSaved(saved)) { return saved; }
           try { localStorage.removeItem(key); } catch (error) {}
           return null;
         }).filter(Boolean);
@@ -5697,8 +5725,8 @@
         }
         if (bannerText) {
           bannerText.textContent = (source === 'browser' ? 'This backup only exists in this browser. ' : 'This server copy follows your account. ')
-            + (saved.older ? 'It was written over an older version than the one saved now. ' : '')
-            + (other ? 'You can restore it, or discard it to see another text of this ' + contentKind() + ', kept at ' + keptAt(other) + '.' : (source === 'browser' ? 'You can restore it or discard it.' : 'You can restore it or keep the saved version.'));
+            + (refused ? 'It has what you typed after the save that was refused. ' : saved.older ? 'It was written over an older version than the one saved now. ' : '')
+            + (other ? 'You can restore it, or discard it to see another text of this ' + contentKind() + ', kept at ' + keptAt(other) + '.' : refused ? 'You can restore it, or discard it and keep the text shown here.' : (source === 'browser' ? 'You can restore it or discard it.' : 'You can restore it or keep the saved version.'));
         }
         banner.setAttribute('data-autosave-source', source);
         banner.classList.remove('is-dismissed');
@@ -5732,6 +5760,7 @@
       });
       function markDirty() {
         dirty = true;
+        heldBack = false;
         updateEditorMetrics(root);
         scheduleComposerViewportFill(root);
         showSaveState('Unsaved changes.', 'dirty');
@@ -5875,6 +5904,8 @@
       function browserCopy() {
         return browserCopyUnder(autosaveKeyValue()) || browserCopyUnder(autosaveEarlierKey);
       }
+      // What the server keeps of the post: null for nothing, and undefined
+      // when it could not be asked.
       function serverCopy() {
         if (!autosaveUrl || !window.fetch) { return Promise.resolve(null); }
         return fetch(autosaveUrl + '?key=' + encodeURIComponent(autosaveKeyValue()), { credentials: 'same-origin' })
@@ -5897,16 +5928,18 @@
                 place: 'server'
               };
             }
-            return null;
+            return data && data.ok ? null : undefined;
           })
-          .catch(function () { return null; });
+          .catch(function () { return undefined; });
       }
-      // Offers the first of copies, and says whether it did. A copy no newer
-      // than the post, or with the text the editor holds, is not offered.
+      // Whether a copy is one to offer: newer than the text the editor opened
+      // with, another than it holds, and not discarded.
+      function isWorthOffering(saved) {
+        return !!saved.markdown && saved.markdown !== currentMarkdown() && discardedTexts.indexOf(saved.markdown) === -1 && isNewerCopy(saved);
+      }
+      // Offers the first of copies that is, and says whether it did.
       function offerCopies(copies) {
-        const offered = banner && !autosaveDismissed ? copies.filter(function (saved) {
-          return saved.markdown && saved.markdown !== currentMarkdown() && autosaveIsNewerThanSaved(saved);
-        }) : [];
+        const offered = banner ? copies.filter(isWorthOffering) : [];
         if (!offered.length) { return false; }
         // A text that is on the server too is not in this browser only.
         const saved = offered.filter(function (copy) { return copy.place === 'server' && copy.markdown === offered[0].markdown; })[0] || offered[0];
@@ -5916,16 +5949,26 @@
         return true;
       }
       // Offers the newest of the server autosave, this browser's copy and those
-      // of editors whose post had changed elsewhere.
+      // of editors whose post had changed elsewhere. The form of a refused save
+      // offers what was typed in it alone, and goes on autosaving by itself
+      // only when the server has said that it keeps nothing newer.
       function offerNewestCopy() {
         return serverCopy().then(function (server) {
-          offerCopies([server, browserCopy()].concat(olderCopies()).filter(Boolean).sort(function (first, second) {
+          const own = fieldValue('input[name="autosave_editor"]');
+          const offered = offerCopies([server, browserCopy()].concat(olderCopies()).filter(function (saved) {
+            return !!saved && (!refused || saved.editor === own);
+          }).sort(function (first, second) {
             return parseAutosaveTimestamp(second.savedAt) - parseAutosaveTimestamp(first.savedAt);
           }));
+          if (!offered && server !== undefined && !(server && isWorthOffering(server))) { heldBack = false; }
         });
       }
       function runAutosave() {
         if (!autosaveEnabled || !dirty) { return; }
+        if (heldBack) {
+          if (!offeredCopy) { offerNewestCopy(); }
+          return;
+        }
         showSaveState('Autosaving to server...', 'saving');
         saveServerAutosave(false).then(function (result) {
           if (result === 'signed-out') {
@@ -5945,17 +5988,14 @@
         field.addEventListener('input', markDirty);
         field.addEventListener('change', markDirty);
       });
-      // A save that was refused comes back with what was typed, which is
-      // newer than any copy kept of it.
-      if (form.hasAttribute('data-editor-unsaved')) {
+      // A save that was refused comes back with what was typed.
+      if (refused) {
         dirty = true;
         showSaveState('Not saved. Your changes are here.', 'dirty');
-        // For the site's time alone.
-        if (autosaveEnabled) { serverCopy(); }
       } else {
         showSaveState(autosaveEnabled ? 'Autosave ready. No unsaved changes.' : 'No unsaved changes.', 'ready');
-        if (autosaveEnabled) { offerNewestCopy(); }
       }
+      if (autosaveEnabled) { offerNewestCopy(); }
       if (autosaveEnabled) { setInterval(runAutosave, 30000); }
       // The button a save was started with. A browser that does not name it
       // in the submit event gets it from the press itself.
@@ -6016,7 +6056,7 @@
           event.preventDefault();
           if (checkingSignIn) { return; }
           checkingSignIn = true;
-          const keptCopy = autosaveEnabled && keepBrowserCopy();
+          const keptCopy = autosaveEnabled && !heldBack && keepBrowserCopy();
           showSaveState('Saving changes...', 'saving');
           checkSignIn().then(function (state) {
             checkingSignIn = false;
