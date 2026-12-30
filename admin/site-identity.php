@@ -117,10 +117,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('Choose an active image from the Media Library.');
         }
 
-        bms_set_setting('site_name', $siteName);
-        bms_set_setting('site_tagline', $tagline);
-        bms_set_setting('site_footer_text', $footer);
-        bms_set_setting('show_powered_by', $powered);
+        // Only what was changed in this form is stored: a tab left open keeps
+        // what another one saved since.
+        bms_set_changed_settings(['site_name' => $siteName, 'site_tagline' => $tagline, 'site_footer_text' => $footer, 'show_powered_by' => $powered]);
         if ($faviconMedia !== null) {
             bms_site_identity_store_image_media('favicon', $faviconMedia);
             $faviconView = bms_site_favicon_view_data();
@@ -169,7 +168,12 @@ $poweredByEnabled = $typed !== null ? isset($typed['show_powered_by']) : bms_sho
 $optionIds = array_map(static fn(array $media): int => (int)($media['id'] ?? 0), $imageOptions);
 $listed = static fn(int $id): int => in_array($id, $optionIds, true) ? $id : 0;
 // What it showed as it opened: a form that comes back goes on from there, so
-// an older tab picks nothing by it. One without the field had picked what it holds.
+// an older tab changes and picks nothing by it. One without the field had
+// picked what it holds, and one that doesn't say what its texts were, as one
+// opened before an upgrade, changes them all.
+$shownTexts = $typed === null
+    ? ['site_name' => $siteNameValue, 'site_tagline' => $siteTaglineValue, 'site_footer_text' => $siteFooterValue, 'show_powered_by' => $poweredByEnabled]
+    : array_filter((array)($typed['shown'] ?? []), 'is_string');
 $shown = static fn(string $field, int $current): int => $typed === null ? $listed($current) : (int)($typed[$field . '_shown'] ?? $typed[$field] ?? 0);
 $pickedFaviconId = $listed((int)($typed['site_favicon_media_id'] ?? $currentFaviconId));
 $pickedShareImageId = $listed((int)($typed['site_share_image_media_id'] ?? $currentShareImageId));
@@ -188,6 +192,7 @@ bms_admin_header('Site Identity', [
 
 <form method="post" enctype="multipart/form-data" class="appearance-identity-form">
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+  <?= bms_settings_shown_inputs($shownTexts) ?>
   <input type="hidden" name="site_favicon_media_id_shown" value="<?= $shown('site_favicon_media_id', $currentFaviconId) ?>">
   <input type="hidden" name="site_share_image_media_id_shown" value="<?= $shown('site_share_image_media_id', $currentShareImageId) ?>">
   <div class="appearance-identity-layout">
