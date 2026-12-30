@@ -858,6 +858,8 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved there, ' + name + ', ' + refused + '.'); await save('.publish-main-button', other.page);
         await other.page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
         await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Going on there.'); await state(other.page, 'Autosaved to server');
+        // It goes on autosaving while it is open, and would be the newest.
+        await other.page.goto('about:blank');
         await own.context.route('**/admin/autosave.php', none);
         await mode('markdown', own.page);
         if (refused) {
@@ -868,7 +870,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         await own.page.fill('#body_markdown', 'First words here. More.'); await state(own.page, 'Local backup kept');
         await own.context.unroute('**/admin/autosave.php', none);
         await own.page.fill('#body_markdown', 'First words here. More. The last.'); await state(own.page, 'Your text is kept in this browser only.');
-        for (const on of [own.page, other.page]) { await on.goto('about:blank'); }
+        await own.page.goto('about:blank');
         await open(url, own.page); await own.page.locator('[data-autosave-restore]').waitFor(); await own.page.click('[data-autosave-restore]');
         same(await read(own.page), 'First words here. More. The last.', name + ': the last words come first' + (refused ? ', also after a refused save' : ''));
         await save('.publish-main-button', own.page); await own.page.waitForTimeout(1000); await own.page.goto('about:blank');

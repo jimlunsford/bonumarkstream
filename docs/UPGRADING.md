@@ -289,7 +289,7 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **An ActivityPub ID that isn't valid text is refused with that reason,** where Admin said only that the change could not be completed.
 - **Accounts on other servers are told apart by their exact ID.** One whose ID differs from another's only in letter case, accents or width is another account. The database can keep only one of the two, so the second is refused, and Follow says so. The accounts you follow and your followers stay.
 - **A post that went only to its author's followers can be liked later too.** After 15 minutes the site asked for the post again, its server didn't give it out, and the like failed. Now the like goes by the copy the site has. Such a post still can't be boosted.
-- **A server gets your post before its edit.** While a post waits for its next try at a server that was down, its edits wait there too.
+- **A server gets your post before its edit.** While a post waits for its next try at a server that was down, its edits wait there too, listed in Admin → ActivityPub as `RETRY` with the reason.
 - **A followed account's post that answers an `http:` address shows on Following,** without that link. It was refused.
 - **On a site in a folder, followers get the right link to another part of the domain.** `/shop/` in a post on a site in `/blog` went out as `/blog/shop/`. Posts that followers have keep the wrong link until you edit them.
 - **A Database export holds this site's tables and no others:** the ones Bonumark Stream makes, by their names. A table of your own whose name begins with the site's prefix isn't in it.

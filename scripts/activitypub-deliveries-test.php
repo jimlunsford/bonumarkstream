@@ -13,7 +13,9 @@
  *   its own;
  * - a shared inbox on another host than the follower's own inbox isn't used;
  * - a post goes to a server before its edit, which waits while the post waits
- *   for its next try (Work 93); one that is taken down meanwhile sends neither;
+ *   for its next try (Work 93), also when the server's inbox is another one by
+ *   then; one that is taken down meanwhile sends neither. Many edits that wait
+ *   cost a run nothing, and don't come before a new post;
  * - a delivery is tried for nearly three days, also when HTTP 429 names a
  *   short time, HTTP 401 five more times, and a server that doesn't answer is
  *   asked once in a run;
@@ -317,6 +319,62 @@ bts_section('A post that is tried again goes before its edit', static function (
     $wait(0);
     $down[] = $run();
     bts_check_same([$down, apd_deliveries()], [[['Delete https://masto.example/inbox'], []], ['Create https://masto.example/inbox superseded', 'Update https://masto.example/inbox superseded', 'Delete https://masto.example/inbox delivered']], 'Taken down while both wait, the post\'s Delete goes at once, and neither is sent:');
+
+    // The inbox is another one by the time of the edit: the profile that names it was fetched after a 404, or for another reason.
+    foreach (['answered 404' => 404, 'didn\'t answer' => 503] as $how => $answer) {
+        apd_clear();
+        $ann = apd_follower('masto.example', 'ann');
+        apd_follower('masto.example', 'amy');
+        $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => $answer];
+        $GLOBALS['apd_profiles']['https://masto.example/users/ann']['endpoints']['sharedInbox'] = 'https://masto.example/new';
+        $post = apd_publish('Moves.');
+        $run();
+        if ($answer === 503) {
+            apd_sql("UPDATE {p}activitypub_remote_actors SET shared_inbox_url = 'https://masto.example/new' WHERE id = ?", [$ann]);
+        }
+        $wait(600);
+        $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503];
+        $edit($post, 'Moved.');
+        $meanwhile = [$run(), $run()];
+        $GLOBALS['apd_answers'] = [];
+        $wait(0);
+        bts_check_same([$meanwhile, $run()], [[['Create https://masto.example/new', 'Update https://masto.example/new'], []], ['Create https://masto.example/inbox', 'Update https://masto.example/inbox']], 'Where the old inbox ' . $how . ' and one of two followers has a new one, that one gets the post, then the edit, and the other waits for both:');
+    }
+
+    // Ten posts wait for 20 servers that are away, and each is edited three times. A new post goes out first, also once those are due again.
+    apd_clear();
+    for ($server = 0; $server < 20; $server++) {
+        apd_follower('away' . $server . '.example', 'ann');
+        $GLOBALS['apd_answers']['https://away' . $server . '.example/inbox'] = 503;
+    }
+    $posts = [];
+    for ($number = 0; $number < 10; $number++) {
+        $posts[] = apd_publish('Waits ' . $number . '.');
+    }
+    apd_sql("UPDATE {p}activitypub_deliveries SET status = 'retry', attempt_count = 5, last_attempt_at = UTC_TIMESTAMP(), available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 40 MINUTE)");
+    foreach ([...$posts, ...$posts, ...$posts] as $number => $post) {
+        $edit($post, 'Edited, the ' . $number . '. time.');
+    }
+    $waiting = apd_sql("SELECT status, last_error, COUNT(*) AS number, MIN(available_at > DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 MINUTE)) AS later FROM {p}activitypub_deliveries WHERE payload_json LIKE '%\"type\":\"Update\"%' GROUP BY status, last_error");
+    bts_check_same(array_map('strval', $waiting[0] ?? []), ['status' => 'retry', 'last_error' => 'Waiting: the post itself has not reached this server yet.', 'number' => '600', 'later' => '1'], 'Each of 600 edits has the time of its post\'s next try, and says what it waits for:');
+    $began = microtime(true);
+    $nothing = $run();
+    $seconds = microtime(true) - $began;
+    bts_check($nothing === [] && $seconds < 1, 'A run passes them over in ' . round($seconds, 2) . ' s');
+    // As an earlier version left them: due, though their posts aren't.
+    apd_sql("UPDATE {p}activitypub_deliveries SET status = 'pending', last_error = NULL, available_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 9 MINUTE) WHERE payload_json LIKE '%\"type\":\"Update\"%'");
+    $runs = 0;
+    do {
+        $sent = $run();
+        $left = (int)apd_sql("SELECT COUNT(*) AS number FROM {p}activitypub_deliveries WHERE status = 'pending'")[0]['number'];
+    } while ($sent === [] && $left > 0 && ++$runs < 5);
+    bts_check($sent === [] && $left === 0, 'Edits an earlier version queued wait as well (' . bts_show([$sent, $left]) . ')');
+    apd_follower('masto.example', 'ann');
+    $wait(0);
+    apd_publish('New.');
+    $new = $run();
+    bts_check(count($new) === 20 && array_filter($new, static fn(string $line): bool => !str_starts_with($line, 'Create ')) === []
+        && (int)apd_sql("SELECT COUNT(*) AS number FROM {p}activitypub_deliveries WHERE attempt_count = 6")[0]['number'] === 0, 'When those posts are due again, a new post goes out before them (' . bts_show(array_slice($new, 0, 3)) . ')');
 
     // Deliveries waiting for 3,000 servers, among 100,000 that were sent.
     $digits = '(SELECT 0 AS n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9)';

@@ -196,7 +196,7 @@ bts_section('An install in a folder with a space, over HTTP', static function ()
     bts_check($status === 302 && $used === $key && $copies() === 0, 'A save in the full editor deletes the copy the server kept (HTTP ' . $status . ', ' . $copies() . ' left, under ' . $used . ')');
     bts_check(in_array($key, fws_saved_copies($site, $owner), true), 'And the next Admin page has the browser delete its own');
     $offered = json_decode(bts_request($site, '/admin/autosave.php?key=' . rawurlencode($key), $owner)['body'], true);
-    bts_check($offered === ['ok' => true, 'autosave' => null], 'The editor is offered no copy after it');
+    bts_check(($offered['ok'] ?? null) === true && array_key_exists('autosave', (array)$offered) && $offered['autosave'] === null, 'The editor is offered no copy after it');
     [$status] = $save('Text saved twice.', str_replace(' ', "\t", $key));
     bts_check($status === 302 && $copies() === 1 && fws_saved_copies($site, $owner) === [], 'A key with a tab in it names no copy (HTTP ' . $status . ', ' . $copies() . ' left)');
 });

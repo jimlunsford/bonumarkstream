@@ -206,8 +206,10 @@ function bms_update_current_user_account(string $username, string $email = '', s
         }
     }
 
-    $sql = 'UPDATE ' . bms_table('users') . ' SET username = :username';
-    $params = ['username' => $username, 'id' => $currentId];
+    // A name that isn't changed stays as it is stored by then: another
+    // request can have changed it.
+    $sql = 'UPDATE ' . bms_table('users') . ' SET username = ' . ($renamed ? ':username' : 'username');
+    $params = ($renamed ? ['username' => $username] : []) + ['id' => $currentId];
     $where = ' WHERE id = :id';
     if ($emailChange === 'removed') {
         $sql .= ", email = '', email_verified_at = NULL"

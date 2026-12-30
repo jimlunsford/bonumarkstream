@@ -1028,6 +1028,8 @@ bts_section('Load More skips nothing (Work 93)', static function () use ($source
     $home = bts_request($site, '/', $visitor)['body'];
     preg_match('#<a href="([^"]*)" data-load-more-url="([^"]*)"#', $home, $link);
     bts_check_same(html_entity_decode($link[1] ?? ''), '/index.php?__bonumark_route=stream&stream_page=2', 'Without JavaScript the link opens the page by its number');
+    $longest = str_replace('stream_page=2', 'stream_page=' . PHP_INT_MAX, html_entity_decode($link[2] ?? ''));
+    bts_check(str_contains($longest, '&after=') && bts_request($site, $longest, $visitor)['status'] === 200, 'A page number of any length opens a page');
     bts_remove_tree($report);
     bts_site_stop($site);
 });

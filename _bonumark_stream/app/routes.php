@@ -115,9 +115,11 @@ function bms_handle_account_route(): void
     $returnTo = bms_stream_safe_return_url(bms_request_text($_GET, 'return_to', bms_request_text($_POST, 'return_to', bms_url_path())));
     $notice = '';
     $noticeType = 'info';
-    $carried = $_SESSION['bms_account_notice'] ?? null;
+    // It waits for the account it was made for, also where this browser was
+    // signed out meanwhile (bms_bind_login_session()).
+    $carried = bms_is_logged_in() ? $_SESSION['bms_account_notice'] ?? null : null;
     // A page that fails says it itself (bms_public_route_answers()).
-    if (!bms_page_is_shown_to_no_one()) {
+    if ($carried !== null && !bms_page_is_shown_to_no_one()) {
         unset($_SESSION['bms_account_notice']);
     }
     if (is_array($carried) && (string)($carried['message'] ?? '') !== '') {
