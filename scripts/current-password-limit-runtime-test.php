@@ -305,26 +305,33 @@ bts_section('A new username needs the current password', static function () use 
     cp_clear($site);
     $here = '198.51.100.35';
     $commenter = cp_commenter($site, 'nora');
-    foreach (['the account page' => ['/account.php', $commenter, 'nora', CP_PASSWORD], 'Admin → Account' => ['/admin/user.php', $ownerId, 'owner', BTS_OWNER_PASSWORD]] as $place => [$path, $id, $username, $password]) {
+    $editor = '/admin/user-edit.php?id=';
+    foreach (['the account page' => ['/account.php', $commenter, 'nora', CP_PASSWORD], 'Admin → Account' => ['/admin/user.php', $ownerId, 'owner', BTS_OWNER_PASSWORD], 'the account editor' => [$editor . $ownerId, $ownerId, 'owner', BTS_OWNER_PASSWORD]] as $place => [$path, $id, $username, $password]) {
+        [$action, $own] = $place === 'the account editor' ? ['update_account', 'your own username'] : ['account_details', 'your username'];
         $jar = bts_login($site, $username, $password, ['request' => cp_from($here)] + ($path === '/account.php' ? ['path' => $path] : []));
-        $send = static function (array $fields) use ($site, &$jar, $here, $path): string {
-            $form = bts_form_fields(bts_request($site, $path, $jar, null, cp_from($here))['body'], 'value="account_details"');
+        $send = static function (array $fields) use ($site, &$jar, $here, $path, $action): string {
+            $form = bts_form_fields(bts_request($site, $path, $jar, null, cp_from($here))['body'], 'value="' . $action . '"');
             $response = bts_request($site, $path, $jar, $fields + $form, cp_from($here));
             return cp_text($response['status'] === 302 ? bts_request($site, $path, $jar, null, cp_from($here))['body'] : $response['body']);
         };
         $is = static fn(): array => array_intersect_key(cp_account($site, $id), ['username' => 1, 'email' => 1]);
         $was = $is();
-        bts_check(preg_match('/Needed only to change (?:your|the) username or (?:your|the) email address\./', cp_text(bts_request($site, $path, $jar, null, cp_from($here))['body'])) === 1, 'On ' . $place . ', the form says what the password is needed for');
-        bts_check(str_contains($send([]), 'Account details') && $is() === $was, 'On ' . $place . ', the form sent as it came needs no password');
+        bts_check(preg_match('/Needed only to change (?:your|the|your own) username or (?:(?:your|the) )?email address\./', cp_text(bts_request($site, $path, $jar, null, cp_from($here))['body'])) === 1, 'On ' . $place . ', the form says what the password is needed for');
+        bts_check(preg_match('/Account (?:details|updated)/', $send([])) === 1 && $is() === $was, 'On ' . $place . ', the form sent as it came needs no password');
         $answer = $send(['username' => $username . '-two']);
-        bts_check(str_contains($answer, 'Enter your current password to change your username.') && $is() === $was, 'On ' . $place . ', a new username without the password is refused, and nothing changes');
+        bts_check(str_contains($answer, 'Enter your current password to change ' . $own . '.') && $is() === $was, 'On ' . $place . ', a new username without the password is refused, and nothing changes');
         $answer = $send(['username' => $username . '-two', 'email' => '']);
-        bts_check(str_contains($answer, 'Enter your current password to change your username and your email address.') && $is() === $was, 'On ' . $place . ', a refusal of both names both');
+        bts_check(str_contains($answer, 'Enter your current password to change ' . $own . ($action === 'update_account' ? ' and email address.' : ' and your email address.')) && $is() === $was, 'On ' . $place . ', a refusal of both names both');
         $send(['username' => ucfirst($username) . '-Two', 'current_password' => $password]);
         bts_check_same($is(), ['email' => $was['email'], 'username' => $username . '-two'], 'On ' . $place . ', with the password it is the new one, and the address');
         $send(['username' => $username, 'current_password' => $password]);
         bts_check_same($is(), $was, 'On ' . $place . ', it can be changed back, and the address');
     }
+    // Another account's name, in the account editor.
+    $owner = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['request' => cp_from($here)]);
+    $page = bts_request($site, $editor . $commenter, $owner, null, cp_from($here))['body'];
+    bts_request($site, $editor . $commenter, $owner, ['username' => 'nora-three'] + bts_form_fields($page, 'value="update_account"'), cp_from($here));
+    bts_check(!str_contains($page, 'name="current_password"') && cp_account($site, $commenter)['username'] === 'nora-three', 'The owner changes a commenter\'s in the account editor without one, as before');
 });
 
 bts_section('Before the rate limit store exists, the current password is still checked', static function () use ($site): void {
