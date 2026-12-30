@@ -83,7 +83,15 @@ function bms_composer_begin_request(string $key, string $sent = ''): ?string
         if (!session_write_close()) {
             throw new RuntimeException('The save guard could not be stored. Your post has not been submitted.');
         }
-        bms_start_secure_session();
+        // The session goes on, or the save stops: without it the post would
+        // have no author, and its save could not be noted.
+        for ($try = 0; $try < 3 && session_status() !== PHP_SESSION_ACTIVE; $try++) {
+            usleep($try * 100000);
+            bms_start_secure_session();
+        }
+        if (session_status() !== PHP_SESSION_ACTIVE || ($_SESSION['bms_composer_requests'][$key]['state'] ?? '') !== 'working' || bms_current_user_id() !== $entry['user_id']) {
+            throw new RuntimeException('Your sign-in could not be read again. Your post has not been submitted.');
+        }
     }
     return null;
 }
@@ -274,6 +282,10 @@ function bms_composer_response(bool $ok, string $returnTo, string $message = '',
         bms_json_headers('no-store', false, 'UTF-8');
         echo json_encode(['ok' => $ok, 'redirect' => $ok ? $returnTo : null, 'message' => $message], JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
+    }
+    if (!$ok && session_status() !== PHP_SESSION_ACTIVE) {
+        // Nothing can be kept for the next page, so this one has the text.
+        bms_abort_request(trim($message . "\n\nYour text, to copy:\n\n" . bms_request_text($_POST, 'stream_body')), 503);
     }
     if ($message !== '') {
         bms_flash($message, $ok ? 'success' : 'error');

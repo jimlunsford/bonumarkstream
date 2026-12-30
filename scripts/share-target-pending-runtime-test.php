@@ -777,6 +777,28 @@ bts_section('Texts that were not posted are kept until they are', static functio
     });
     bts_check($saved > 120 && $left === 100, 'The newest 100 that saved are known, and no more (' . $left . ')');
 
+    // The save guard is stored, and then the session can't be started again:
+    // PHP leaves it empty, as when it can't read it.
+    $file = bts_site($site)['root'] . '/_bonumark_stream/app/functions-requests.php';
+    $code = (string)file_get_contents($file);
+    $broken = static fn(string $which): string => str_replace("\n    session_start();\n", "\n    if (!in_array(\$GLOBALS['bts_starts'] = (\$GLOBALS['bts_starts'] ?? 0) + 1, " . $which . ", true)) { session_start(); } else { \$_SESSION = []; }\n", $code);
+    bts_check($broken('[2]') !== $code, 'The fixture stands in for a session store that fails');
+    $page = $home();
+    try {
+        file_put_contents($file, $broken('range(2, 99)'));
+        $answer = $send($page, 'Kowalski without a session');
+        $plain = bts_request($site, '/admin/quick-post.php', $owner, ['stream_submit_action' => 'publish', 'stream_body' => 'Kowalski without a session or a script'] + bts_form_fields($home(), 'name="stream_body"'));
+        file_put_contents($file, $broken('[2]'));
+        $other = $send($home(), 'Kowalski with a session after all');
+    } finally {
+        file_put_contents($file, $code);
+    }
+    bts_check(($answer['ok'] ?? null) === false && str_contains((string)($answer['message'] ?? ''), 'Your post has not been submitted.') && $posted('Kowalski without a session') === 0, 'A post whose session can\'t be read again is not stored without its author, and the answer says so (' . bts_show($answer['message'] ?? '') . ')');
+    bts_check($plain['status'] === 503 && str_ends_with($plain['body'], "Your text, to copy:\n\nKowalski without a session or a script") && $posted('Kowalski without a session or a script') === 0, 'Nor is one sent without JavaScript, whose text the answer gives back (HTTP ' . $plain['status'] . ')');
+    bts_check(($other['ok'] ?? null) === true && (int)(bts_row($site, 'posts', 'content_body LIKE ?', ['%with a session after all%'])['author_id'] ?? 0) > 0, 'Where the session is read the second time, the post is stored with its author');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+    $owner = bts_login($site);
+
     // A save that was never confirmed, and a text refused before or after it.
     /** Refuse two texts from two composers, the save of $unconfirmed one (0 or 1, or none) left unconfirmed, then share. */
     $pair = static function (string $name, ?int $unconfirmed) use ($site, &$owner, $pdo, $prefix, $home, $send, $bad, $context): void {
