@@ -31,7 +31,7 @@ copy(__DIR__ . '/fixtures/page-creation-test-support.php', $root . '/_bonumark_s
 $databasePath = $root . '/_bonumark_stream/app/database.php';
 $database = (string)file_get_contents($databasePath);
 $database = str_replace('<?php', "<?php\nrequire_once __DIR__ . '/page-creation-test-support.php';", $database);
-$database = str_replace('$pdo = new PDO($dsn, $user, $pass, [', '$pdo = new BmsPageCreationTestPDO($dsn, $user, $pass, [', $database);
+$database = str_replace(['$pdo = new PDO($dsn, ', 'return new PDO(bms_db_dsn($db), '], ['$pdo = new BmsPageCreationTestPDO($dsn, ', 'return new BmsPageCreationTestPDO(bms_db_dsn($db), '], $database);
 file_put_contents($databasePath, $database);
 require $root . '/_bonumark_stream/app/database.php';
 $pdo = bms_db();
