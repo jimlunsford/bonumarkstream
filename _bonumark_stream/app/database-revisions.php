@@ -309,25 +309,27 @@ function bms_revision_post_condition(int $postId, string $slug, string $alias = 
 }
 
 /**
- * The newest $limit revisions of $postType ('stream' or 'page'), newest
- * first: those of the post with $postId when it is given
- * (bms_revision_post_condition(), with $slug, the post's slug), or those
- * with $slug when only it is given, or all.
+ * One page of the revisions of $postType ('stream' or 'page'), newest first:
+ * those of the post with $postId when it is given
+ * (bms_revision_post_condition(), with $slug, the post's slug), or those with
+ * $slug when only it is given, or all. A page past the last is the last.
+ *
+ * No revision's text is read, only what the list shows of each: has_content
+ * says whether there is something to restore (bms_revision_has_content()).
+ *
+ * @return array{items:list<array>,total:int,page:int,total_pages:int}
  */
-function bms_list_revisions(?string $slug = null, int $limit = 100, string $postType = 'stream', int $postId = 0): array
+function bms_revisions_page(?string $slug = null, string $postType = 'stream', int $postId = 0, int $perPage = 50, int $page = 1): array
 {
-    if (!bms_is_installed()) {
-        return [];
-    }
+    $none = ['items' => [], 'total' => 0, 'page' => 1, 'total_pages' => 1];
     $postType = $postType === 'page' ? 'page' : 'stream';
-    if ($postType === 'page' && !bms_revisions_post_type_ready()) {
-        return [];
+    $typed = bms_is_installed() && bms_revisions_post_type_ready();
+    if (!bms_is_installed() || ($postType === 'page' && !$typed)) {
+        return $none;
     }
-    $limit = max(1, min(250, $limit));
-    $sql = 'SELECT r.*, u.display_name AS author_name FROM ' . bms_table('revisions') . ' r LEFT JOIN ' . bms_table('users') . ' u ON u.id = r.author_id';
-    $conditions = [];
+    $conditions = ['1 = 1'];
     $params = [];
-    if (bms_revisions_post_type_ready()) {
+    if ($typed) {
         $conditions[] = 'r.post_type = :post_type';
         $params['post_type'] = $postType;
     }
@@ -339,13 +341,36 @@ function bms_list_revisions(?string $slug = null, int $limit = 100, string $post
         $conditions[] = 'r.slug = :slug';
         $params['slug'] = bms_slugify($slug);
     }
-    if ($conditions !== []) {
-        $sql .= ' WHERE ' . implode(' AND ', $conditions);
+    $pdo = bms_db();
+    $from = ' FROM ' . bms_table('revisions') . ' r WHERE ' . implode(' AND ', $conditions);
+    $count = $pdo->prepare('SELECT COUNT(*)' . $from);
+    $count->execute($params);
+    $total = (int)$count->fetchColumn();
+    if ($total < 1) {
+        return $none;
     }
-    $sql .= ' ORDER BY r.created_at DESC, r.id DESC LIMIT ' . $limit;
-    $stmt = bms_db()->prepare($sql);
-    $stmt->execute($params);
-    return $stmt->fetchAll() ?: [];
+    $perPage = max(1, $perPage);
+    $totalPages = (int)ceil($total / $perPage);
+    $page = max(1, min($page, $totalPages));
+    $ids = $pdo->prepare('SELECT r.id' . $from . ' ORDER BY r.created_at DESC, r.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage));
+    $ids->execute($params);
+    $ids = array_map('intval', $ids->fetchAll(PDO::FETCH_COLUMN));
+    $items = [];
+    if ($ids !== []) {
+        // A photo post without words can be listed by what a save makes of it now (bms_stream_listed_title()).
+        $rows = $pdo->query("SELECT r.id, r.post_id, r.slug, r.title, r.status, r.original_filename, r.markdown_path, r.content_front_matter, r.author_id, r.created_at, r.content_body REGEXP '[^[:space:]]' AS has_text, CASE WHEN r.title LIKE 'bms %' THEN LEFT(r.content_body, 4000) END AS content_body, u.display_name AS author_name"
+            . ' FROM ' . bms_table('revisions') . ' r LEFT JOIN ' . bms_table('users') . ' u ON u.id = r.author_id WHERE r.id IN (' . implode(', ', $ids) . ')')->fetchAll() ?: [];
+        $rows = array_column($rows, null, 'id');
+        foreach ($ids as $id) {
+            if (!isset($rows[$id])) {
+                continue;
+            }
+            $row = $rows[$id] + ['post_type' => $postType];
+            $row['has_content'] = (int)$row['has_text'] === 1 || bms_revision_has_content(['content_body' => ''] + $row);
+            $items[] = $row;
+        }
+    }
+    return ['items' => $items, 'total' => $total, 'page' => $page, 'total_pages' => $totalPages];
 }
 
 /**
@@ -396,7 +421,7 @@ function bms_revision_list_post_id(string $slug, string $postType): int
 
 /**
  * How many revisions the Stream Post or Page ($postType) with $postId has,
- * as bms_list_revisions() lists them: $slug, its slug, finds those kept
+ * as bms_revisions_page() lists them: $slug, its slug, finds those kept
  * without its id.
  */
 function bms_revision_count_for_post(int $postId, string $slug, string $postType = 'stream'): int

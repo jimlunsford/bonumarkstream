@@ -19,7 +19,9 @@
  *   over the post with its slug, whatever its status is now;
  * - Restore Over Current never makes a post: a revision whose Stream Post or
  *   Page is in Trash is refused, and so is one whose post is gone, and
- *   nothing changes.
+ *   nothing changes;
+ * - the Revisions screen lists every revision, in pages, with their number,
+ *   however long their texts are (Work 93).
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -103,7 +105,7 @@ function rf_restore_over_current(string $site, array &$owner, int $revisionId): 
     return $location !== '' ? rf_notice(bts_request($site, $location, $owner)['body']) : '(HTTP ' . $response['status'] . ')';
 }
 
-$site = bts_site_start(['config' => ['site_name' => 'Revisions Fixture', 'site_tagline' => 'Revisions follow their post']]);
+$site = bts_site_start(['source' => (string)getenv('BMS_REVISIONS_FOLLOW_TEST_SOURCE') ?: dirname(__DIR__), 'config' => ['site_name' => 'Revisions Fixture', 'site_tagline' => 'Revisions follow their post', 'timezone' => 'America/Indianapolis'], 'php_ini' => ['memory_limit=128M']]);
 bts_expect(bts_site_answers($site), 'Isolated loopback server starts');
 $owner = bts_login($site);
 
@@ -282,5 +284,39 @@ bts_section('Restore Over Current never makes a post', static function () use ($
     }
 });
 
+/** The Revisions screen at $address: its status, the ids it lists, its line above them, and the links to other pages. */
+function rf_screen(string $site, array &$owner, string $address): array
+{
+    $answer = bts_request($site, $address, $owner);
+    preg_match_all('#<a class="button-link secondary" rel="(prev|next)" href="([^"]*)"#', $answer['body'], $links);
+    return ['status' => $answer['status'], 'ids' => rf_listed($answer['body']), 'says' => preg_match('#<p class="content-results-summary">(.*?)</p>#', $answer['body'], $m) === 1 ? $m[1] : '',
+        'links' => array_map('html_entity_decode', array_combine($links[1], $links[2])), 'html' => $answer['body']];
+}
+
+bts_section('Every revision is listed, in pages', static function () use ($site, &$owner): void {
+    $prefix = bts_site($site)['prefix'];
+    $id = rf_seed($site, 'long-story', 'published', 'The end.');
+    $insert = bts_pdo()->prepare('INSERT INTO `' . $prefix . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'stream', 'long-story', ?, 'draft', 'long-story.md', 'content/revisions/long-story/x.md', REPEAT(?, 22000), '{}', 'database', '', 1, '2026-01-01 00:00:00' + INTERVAL ? MINUTE)");
+    for ($number = 1; $number <= 160; $number++) {
+        $insert->execute([$id, 'Version ' . $number, 'Twenty characters.. ', $number]);
+    }
+    bts_pdo()->exec('INSERT INTO `' . $prefix . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES ({$id}, 'stream', 'long-story', 'Blank', 'draft', 'long-story.md', 'content/revisions/long-story/x.md', '\n \n', '{}', 'database', '', 1, '2025-01-01 00:00:00')");
+    $expected = array_reverse(rf_revisions($site, $id));
+    usort($expected, static fn(int $a, int $b): int => [$b === max($expected) ? 0 : $b] <=> [$a === max($expected) ? 0 : $a]);
+    $first = rf_screen($site, $owner, '/admin/revisions.php?post_id=' . $id);
+    bts_check($first['status'] === 200 && $first['says'] === 'Revisions 1 to 50 of 161, newest first.', 'The screen opens with 160 long revisions, and says how many there are (HTTP ' . $first['status'] . ', ' . $first['says'] . ')');
+    $all = $first['ids'];
+    for ($page = $first, $pages = 1; isset($page['links']['next']) && $pages < 9; $pages++) {
+        $page = rf_screen($site, $owner, $page['links']['next']);
+        $all = array_merge($all, $page['ids']);
+    }
+    bts_check($all === $expected && $pages === 4 && count(array_unique($all)) === 161 && ($page['links']['prev'] ?? '') !== '', 'Its pages have each of them once, newest first (' . count($all) . ' on ' . $pages . ')');
+    bts_check(substr_count($page['html'], '>Unavailable<') === 1 && substr_count($page['html'], '>Available<') === count($page['ids']) - 1, 'One with no text is said to have none, and the others can be restored');
+    $view = bts_request($site, '/admin/revisions.php?post_id=' . $id . '&view=' . $expected[120], $owner);
+    bts_check($view['status'] === 200 && substr_count($view['body'], 'Twenty characters..') === 22000, 'An old one opens, with its whole text (HTTP ' . $view['status'] . ')');
+    bts_pdo()->exec('DELETE FROM `' . $prefix . 'revisions` WHERE post_id = ' . $id);
+});
+
 bts_site_stop($site);
+
 bts_finish('Revisions follow their post test');

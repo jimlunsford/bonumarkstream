@@ -29,15 +29,21 @@ if (!$byPostId && $slug !== '') {
 }
 // An id that names no post lists nothing. A post's revisions are those that
 // name it by its id, and those kept without its id under its slug.
-$revisions = $byPostId && $listPost === null ? [] : bms_list_revisions($slug !== '' ? $slug : null, 150, $postType, $listPost !== null ? $postId : 0);
+$requestedPage = max(1, (int)(filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT) ?: 1));
+$list = $byPostId && $listPost === null
+    ? ['items' => [], 'total' => 0, 'page' => 1, 'total_pages' => 1]
+    : bms_revisions_page($slug !== '' ? $slug : null, $postType, $listPost !== null ? $postId : 0, 50, $requestedPage);
+$revisions = $list['items'];
+$firstShown = ($list['page'] - 1) * 50 + 1;
 $listUrl = static function (array $query) use ($isPage, $listPost, $postId): string {
     $query = $listPost !== null
-        ? ['post_id' => (string)$postId, 'view' => (string)($query['view'] ?? '')]
+        ? ['post_id' => (string)$postId, 'view' => (string)($query['view'] ?? ''), 'page' => (string)($query['page'] ?? '')]
         : ['type' => $isPage ? 'page' : ''] + $query;
     $query = array_filter($query, static fn(string $value): bool => $value !== '');
     return bms_admin_url('revisions.php' . ($query !== [] ? '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986) : ''));
 };
 
+$onPage = $list['page'] > 1 ? (string)$list['page'] : '';
 $title = ($isPage ? 'Page revisions' : 'Revisions') . ($slug !== '' ? ': ' . $slug : '');
 bms_admin_header($title, $isPage ? [
     ['label' => 'Pages', 'href' => bms_admin_url('pages.php'), 'style' => 'secondary'],
@@ -98,19 +104,20 @@ bms_admin_header($title, $isPage ? [
       <p><?= $isPage ? 'Revisions appear after a Page is saved. A Page keeps one each time it is saved; saves made before Pages kept revisions have none.' : 'Revisions appear after drafts or published Stream Posts are edited.' ?></p>
     </div>
   <?php else: ?>
+    <p class="content-results-summary"><?= $list['total_pages'] > 1 ? 'Revisions ' . $firstShown . ' to ' . ($firstShown + count($revisions) - 1) . ' of ' . $list['total'] : ($list['total'] === 1 ? '1 revision' : $list['total'] . ' revisions') ?>, newest first.</p>
     <table class="admin-table content-table">
       <thead><tr><th><?= $isPage ? 'Page' : 'Stream Post' ?></th><th>Status</th><th>Author</th><th>Created</th><th>Content</th></tr></thead>
       <tbody>
       <?php foreach ($revisions as $revision): ?>
         <?php
-          $exists = bms_revision_has_content($revision);
+          $exists = !empty($revision['has_content']);
           $displayTitle = ($isPage ? trim((string)($revision['title'] ?? '')) : bms_stream_listed_title($revision)) ?: (string)$revision['slug'];
         ?>
         <tr>
           <td class="title-column">
             <strong><?= htmlspecialchars($displayTitle, ENT_QUOTES, 'UTF-8') ?></strong>
             <div class="row-actions">
-              <a href="<?= htmlspecialchars($listUrl(['view' => (string)(int)$revision['id'], 'slug' => $slug]), ENT_QUOTES, 'UTF-8') ?>">View Content</a>
+              <a href="<?= htmlspecialchars($listUrl(['view' => (string)(int)$revision['id'], 'slug' => $slug, 'page' => $onPage]), ENT_QUOTES, 'UTF-8') ?>">View Content</a>
               <span>|</span>
               <a href="<?= htmlspecialchars(bms_admin_url('compare-revision.php?id=' . (int)$revision['id']), ENT_QUOTES, 'UTF-8') ?>">Compare</a>
               <?php if ($exists): ?>
@@ -138,6 +145,7 @@ bms_admin_header($title, $isPage ? [
       <?php endforeach; ?>
       </tbody>
     </table>
+    <?= bms_admin_page_links($list['page'], $list['total_pages'], static fn(int $page): string => $listUrl(['slug' => $slug, 'page' => $page > 1 ? (string)$page : '']), 'Revision pages') ?>
   <?php endif; ?>
 </section>
 <?php bms_admin_footer(); ?>
