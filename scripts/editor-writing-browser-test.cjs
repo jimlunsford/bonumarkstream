@@ -618,6 +618,18 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         seen.push([shown[0], ...shown[1]].filter((text) => ![after[0], ...after[1]].includes(text)).join(' + '));
       }
       same([seen.slice().sort(), await left(own.page)], [['Going on there.', 'The first tab.\n\nLonger.', 'The second tab.'], ['', []]], name + ': each of three texts is offered, one after another');
+      // The last words of a text are in this browser alone.
+      await own.page.goto('about:blank'); await open(url, own.page); await open(url, other.page);
+      await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved there again, for the ' + name + '.'); await save('.publish-main-button', other.page); await other.page.goto('about:blank');
+      await mode('markdown', own.page); await own.page.fill('#body_markdown', 'First words.'); await state(own.page, 'Autosaved to server');
+      const none = (route) => route.request().method() === 'POST' ? route.abort() : route.fallback();
+      await own.context.route('**/admin/autosave.php', none);
+      await own.page.fill('#body_markdown', 'First words.\n\nLast words.'); await state(own.page, 'Local backup kept');
+      await own.page.goto('about:blank'); await own.context.unroute('**/admin/autosave.php', none);
+      await open(url, own.page); await own.page.locator('[data-autosave-restore]').waitFor(); await own.page.click('[data-autosave-restore]');
+      same(await read(own.page), 'First words.\n\nLast words.', name + ': the last words are offered, though the server has none of them');
+      await save('.publish-main-button', own.page); await own.page.waitForTimeout(1000);
+      same(await left(own.page), ['', []], name + ': saved, none of its copies is left');
       await own.page.goto('about:blank');
     }
     // New Page: a save of it is refused, and the text goes on.

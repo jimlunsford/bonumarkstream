@@ -4722,8 +4722,10 @@
       // post has changed elsewhere since they were opened, one for each
       // editor. Another tab neither writes over them nor deletes them.
       const autosaveOlderKeys = autosaveKeyValue() + ':older:';
-      // The server's time at its last answer to an autosave.
-      let serverTime = '';
+      // How far this browser's clock is behind the site's, in milliseconds,
+      // from the answers to its autosaves. The copies it keeps are compared
+      // with times of the site's.
+      let clockBehind = 0;
       // When the post was made. A browser copy says it too: once a site was
       // set up anew at the same address, an id can be another post's.
       const postCreated = form.getAttribute('data-editor-post-created') || '';
@@ -4769,7 +4771,7 @@
           markdown: currentMarkdown(),
           postCreated: postCreated,
           editor: fieldValue('input[name="autosave_editor"]'),
-          savedAt: new Date().toISOString()
+          savedAt: new Date(Date.now() + clockBehind).toISOString()
         };
       }
       function showSaveState(text, state) {
@@ -4954,17 +4956,12 @@
       // Keeps a copy of the post in this browser, under the key its save
       // sends: the next Admin page deletes it once the server has saved the
       // post (bms_note_saved_editor_copy()). older keeps it as the copy of an
-      // editor whose post has changed elsewhere, at the time the server said
-      // so: it is compared with the post's, and this browser's clock can be
-      // wrong. Says whether it could.
+      // editor whose post has changed elsewhere. Says whether it could.
       function keepBrowserCopy(older) {
         try {
           const localSnapshot = snapshot();
           localSnapshot.source = 'browser';
-          if (older) {
-            localSnapshot.older = true;
-            localSnapshot.savedAt = serverTime || localSnapshot.savedAt;
-          }
+          if (older) { localSnapshot.older = true; }
           localStorage.setItem(older ? autosaveOlderKeys + localSnapshot.editor : autosaveKeyValue(), JSON.stringify(localSnapshot));
           return true;
         } catch (error) {
@@ -5024,7 +5021,8 @@
           .then(function (response) { return response.ok ? response.json() : null; })
           .catch(function () { return null; })
           .then(function (data) {
-            serverTime = data && data.now ? data.now : '';
+            const now = data ? parseAutosaveTimestamp(data.now) : 0;
+            if (now) { clockBehind = now - Date.now(); }
             if (data && data.ok) {
               clearBrowserAutosave();
               // The newer editor can write over it there.
