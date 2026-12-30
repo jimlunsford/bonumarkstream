@@ -15,7 +15,8 @@
  *   reads; every other activity, one the inbox ignores included, keeps its
  *   id, its type and the hash of its body;
  * - a new follower's Follow is stored without holding up another new
- *   follower's at the same moment;
+ *   follower's at the same moment, and so is a new reply (Work 93), of which
+ *   one that arrives twice at the same moment is stored once;
  * - an object id longer than 500 bytes, a reply's or the object of a Like,
  *   Undo, Delete or Update, is refused with HTTP 400, as an invalid one is,
  *   and nothing of the activity is kept;
@@ -335,6 +336,50 @@ bts_section('A new follower\'s Follow is stored without holding up another new f
             bms_db()->rollBack();
         }
     }
+});
+
+bts_section('A new reply is stored without holding up another', static function () use ($postObject, $actor, $reply): void {
+    $db = bms_db_config();
+    $other = new PDO(bms_db_dsn($db), (string)($db['user'] ?? ''), (string)($db['password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+    $from = $actor('https://together.example/users/writer');
+    // The columns of a reply that the second connection stores.
+    $values = static function (string $suffix) use ($from, $postObject): array {
+        return [$from, $from . '/notes/' . $suffix, $from . '/creates/' . $suffix, $from . '/creates/' . $suffix, $postObject, $postObject];
+    };
+    $insert = 'INSERT INTO ' . bms_table('activitypub_remote_replies') . " (remote_actor_id, actor_uri, remote_object_uri, create_activity_uri, last_activity_uri, created_receipt_id, last_receipt_id, target_post_id, target_publication_generation, target_object_uri, in_reply_to_uri, content_html, content_text, content_hash, moderation_state, lifecycle_state, created_at, updated_at) VALUES (0, ?, ?, ?, ?, 0, 0, 1, 1, ?, ?, '', '', '', 'pending', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())";
+    $create = static fn(string $suffix): string => bms_activitypub_process_reply_create(rct_wrap('Create', rct_note($from, $suffix, $postObject, ['to' => [RCT_PUBLIC]]), $suffix), ['id' => 0], 0);
+    bms_db()->beginTransaction();
+    try {
+        $result = $create('first');
+        $started = microtime(true);
+        $outcome = 'stored';
+        try {
+            $other->prepare($insert)->execute($values('second'));
+        } catch (PDOException $e) {
+            $outcome = 'not stored: ' . $e->getMessage();
+        }
+        $waited = microtime(true) - $started;
+        bts_check($result === 'reply_pending' && $outcome === 'stored' && $waited < 0.5, 'While one is being stored, a second one is stored at once (' . $outcome . ', after ' . number_format($waited, 2) . ' s)');
+    } finally {
+        bms_db()->rollBack();
+    }
+    // The same reply, stored by another request after this one began.
+    foreach (['active' => 'reply_duplicate_object', 'deleted' => 'reply_create_after_delete'] as $state => $expected) {
+        bms_db()->beginTransaction();
+        try {
+            bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_remote_replies'))->fetchColumn();
+            $other->prepare($insert)->execute($values('same-' . $state));
+            $other->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET lifecycle_state = ? WHERE remote_object_uri = ?')->execute([$state, $from . '/notes/same-' . $state]);
+            $result = $create('same-' . $state);
+            bms_db()->commit();
+        } catch (Throwable $e) {
+            bms_db()->rollBack();
+            $result = $e->getMessage();
+        }
+        bts_check($result === $expected && ($reply($from . '/notes/same-' . $state)['lifecycle_state'] ?? '') === $state, 'One that another request stored meanwhile, now ' . $state . ', is answered as one that is there, and stored once (' . $result . ')');
+    }
+    bms_db()->prepare('DELETE FROM ' . bms_table('activitypub_remote_replies') . ' WHERE actor_uri = ?')->execute([$from]);
 });
 
 bts_section('A reply is shown or not as its whole activity says', static function () use ($actor, $send, $receipt, $reply, $postObject, $postId, $owner): void {
