@@ -39,6 +39,21 @@ function bms_admin_navigation_posted_items(): array
     return $items;
 }
 
+/**
+ * Refuse the menu $items while one has an address that can't be used
+ * (bms_navigation_url_problem()). An address the menu has already stays.
+ */
+function bms_admin_navigation_check_urls(array $items): void
+{
+    $stored = array_column(bms_navigation_items(), 'url');
+    foreach ($items as $item) {
+        $problem = in_array($item['url'], $stored, true) ? '' : bms_navigation_url_problem((string)$item['url']);
+        if ($problem !== '') {
+            throw new RuntimeException('The menu was not saved: the address of “' . $item['label'] . '” can’t be used. ' . $problem);
+        }
+    }
+}
+
 function bms_admin_navigation_save_state(bool $enabled, bool $accountLinksEnabled, array $items): void
 {
     // First, so a menu that can't be written changes nothing on this screen.
@@ -74,6 +89,9 @@ usort($publishedPages, function (array $a, array $b): int {
     return strcmp(strtolower((string)($a['title'] ?? '')), strtolower((string)($b['title'] ?? '')));
 });
 
+// What a refused form held: the menu's items, or the custom link, and the choices.
+$typed = null;
+$posted = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
     $action = (string)($_POST['nav_action'] ?? 'save');
@@ -106,6 +124,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($label === '' || $url === '') {
                 throw new RuntimeException('Custom links need both a label and a URL.');
             }
+            $problem = bms_navigation_url_problem($url);
+            if ($problem !== '') {
+                throw new RuntimeException('The link was not added: this address can’t be used. ' . $problem);
+            }
             bms_add_navigation_item(static fn(): array => [
                 'label' => $label,
                 'url' => $url,
@@ -116,7 +138,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('navigation.php'));
         }
 
-        $items = bms_admin_navigation_posted_items();
+        $items = $posted = bms_admin_navigation_posted_items();
+        bms_admin_navigation_check_urls($items);
         if (preg_match('/^move-up:(\d+)$/', $action, $match)) {
             $index = (int)$match[1];
             if ($index > 0 && isset($items[$index], $items[$index - 1])) {
@@ -142,15 +165,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_log_admin_exception('navigation', $e);
 
         bms_admin_flash_exception($e, 'Could not update navigation. Please try again.');
+        $typed = [
+            'custom' => $action === 'add_custom' ? ['label' => bms_request_text($_POST, 'custom_label'), 'url' => bms_request_text($_POST, 'custom_url'), 'target' => bms_request_text($_POST, 'custom_target')] : [],
+            'items' => $posted,
+            'choices' => [$enabled, $accountLinksEnabled],
+        ];
     }
 }
 
 $items = bms_navigation_items();
-$hiddenNotes = bms_navigation_hidden_notes($items);
+$menuItems = $items;
 $navigationEnabled = bms_public_navigation_enabled();
 $accountLinksEnabled = bms_public_navigation_account_links_enabled();
+if (($typed['items'] ?? []) !== []) {
+    // The menu's form comes back as it was sent. Nothing of it is stored.
+    $items = $typed['items'];
+    [$navigationEnabled, $accountLinksEnabled] = $typed['choices'];
+}
+$hiddenNotes = bms_navigation_hidden_notes($items);
 $menuUrls = [];
-foreach ($items as $item) {
+foreach ($menuItems as $item) {
     $menuUrls[] = bms_sanitize_navigation_url((string)($item['url'] ?? ''));
 }
 
@@ -277,10 +311,11 @@ bms_admin_header('Navigation', [
       <input type="hidden" name="nav_action" value="add_custom">
       <?php if ($navigationEnabled): ?><input type="hidden" name="primary_navigation_enabled" value="1"><?php endif; ?>
       <?php if ($accountLinksEnabled): ?><input type="hidden" name="public_navigation_account_links_enabled" value="1"><?php endif; ?>
-      <div><h3 class="heading-flush">Add a custom link</h3><p class="meta">Link to feeds, external sites, downloads, or any valid URL.</p></div>
-      <label for="custom_label">Label</label><input type="text" id="custom_label" name="custom_label" maxlength="80" placeholder="Example: RSS">
-      <label for="custom_url">URL</label><input type="text" id="custom_url" name="custom_url" maxlength="255" placeholder="/feed.xml">
-      <label for="custom_target">Open</label><select id="custom_target" name="custom_target"><option value="_self">Same tab</option><option value="_blank">New tab</option></select>
+      <div><h3 class="heading-flush">Add a custom link</h3><p class="meta">Link to feeds, external sites, downloads, an email address or a phone number.</p></div>
+      <label for="custom_label">Label</label><input type="text" id="custom_label" name="custom_label" maxlength="80" placeholder="Example: RSS" value="<?= htmlspecialchars($typed['custom']['label'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+      <label for="custom_url">URL</label><input type="text" id="custom_url" name="custom_url" maxlength="255" placeholder="/feed.xml" value="<?= htmlspecialchars($typed['custom']['url'] ?? '', ENT_QUOTES, 'UTF-8') ?>" aria-describedby="custom-url-help">
+      <p class="field-help" id="custom-url-help">A path on this site, such as /feed.xml, a web address in full, such as https://example.com, or mailto:, tel: or sms: and what follows it.</p>
+      <label for="custom_target">Open</label><select id="custom_target" name="custom_target"><option value="_self">Same tab</option><option value="_blank"<?= ($typed['custom']['target'] ?? '') === '_blank' ? ' selected' : '' ?>>New tab</option></select>
       <button type="submit" class="secondary-button">Add Custom Link</button>
     </form>
   </div>

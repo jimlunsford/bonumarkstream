@@ -798,6 +798,59 @@ function bms_public_navigation_items(bool $includeAccountItems = true): array
     return bms_sort_navigation_items($items);
 }
 
+/** What a menu item's address can start with, when it isn't a path of this site. */
+const BMS_NAVIGATION_SCHEMES = ['http', 'https', 'mailto', 'tel', 'sms'];
+
+/**
+ * Why Navigation can't use $url, an address as it was typed, or '' when it
+ * can: what bms_sanitize_navigation_url() would make another address of is
+ * refused, with what to type in its place. So is one that looks like another
+ * site's, an email address or a phone number without what it starts with,
+ * since it would lead to a page of this site that isn't there.
+ */
+function bms_navigation_url_problem(string $url): string
+{
+    $url = trim(str_replace('\\', '/', $url));
+    if ($url === '') {
+        return 'An item needs an address.';
+    }
+    if (preg_match('/[\x00-\x1F\x7F]/', $url) === 1) {
+        return 'An address is one line, without tabs.';
+    }
+    if (str_starts_with($url, '#')) {
+        return bms_sanitize_navigation_url($url) === $url ? '' : 'After #, an address has only letters, digits, dashes, underscores, dots and colons, and no spaces.';
+    }
+    if (str_starts_with($url, '//')) {
+        return 'Write the address in full, such as https://' . (ltrim($url, '/') ?: 'example.com') . '.';
+    }
+    $firstPart = preg_split('~[/?#]~', $url, 2)[0];
+    if (preg_match('/^[^\s@:]+@[^\s@:]+\.[^\s@:]+$/D', $url) === 1) {
+        return 'For an email address, write mailto:' . $url . '.';
+    }
+    if (preg_match('/^\+[\d\s().-]{5,}$/D', $url) === 1) {
+        return 'For a phone number, write tel:' . $url . '.';
+    }
+    // A name with a dot is another site's, unless it ends as a file does.
+    if (preg_match('/^(?:(?:[\p{L}\p{N}_-]+\.)+(?!(?:' . BMS_NAVIGATION_FILE_ENDINGS . ')$)\p{L}[\p{L}\p{N}-]+|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/iuD', $firstPart) === 1) {
+        return 'For another site, write https://' . $url . '. For a page or a file of this site, start with a slash: /' . $url . '.';
+    }
+    if (preg_match('/^([a-z][a-z0-9+.-]*):/i', $url, $match) === 1) {
+        $scheme = strtolower($match[1]);
+        if (!in_array($scheme, BMS_NAVIGATION_SCHEMES, true)) {
+            return 'A menu item can’t use an address that starts with ' . $match[1] . ':. It can be a web address, a path on this site, or start with mailto:, tel: or sms:.';
+        }
+        $rest = substr($url, strlen($match[0]));
+        if (in_array($scheme, ['http', 'https'], true) && preg_match('~^//[^\s/?#]+(?:[/?#]|$)~', $rest) !== 1) {
+            return 'This is no whole web address. One reads https://example.com/page.';
+        }
+        return trim($rest) === '' ? 'Nothing comes after ' . $match[0] : '';
+    }
+    return bms_sanitize_navigation_url($url) === '/' && $url !== '/' ? 'A path on this site starts at its top, such as /about/. It can’t have ./ or ../ in it.' : '';
+}
+
+/** How the name of a file ends, where a menu item's address without a slash in front could also be another site's. */
+const BMS_NAVIGATION_FILE_ENDINGS = 'xml|txt|php|html?|json|pdf|jpe?g|png|gif|webp|avif|svg|ico|css|js|webmanifest|csv|mp3|m4a|mp4|webm|ogg|epub|docx?|xlsx?|odt|ics|vcf|rss|atom|opml';
+
 function bms_sanitize_navigation_url(string $url): string
 {
     $url = trim(str_replace('\\', '/', $url));
@@ -817,10 +870,15 @@ function bms_sanitize_navigation_url(string $url): string
         return '/';
     }
 
+    // PHP reads a short number, as in tel:911, as the port of a host.
+    if (preg_match('/^(?:tel|sms):/i', $url) === 1) {
+        return $url;
+    }
+
     $scheme = parse_url($url, PHP_URL_SCHEME);
     if (is_string($scheme) && $scheme !== '') {
         $scheme = strtolower($scheme);
-        if (!in_array($scheme, ['http', 'https', 'mailto'], true)) {
+        if (!in_array($scheme, BMS_NAVIGATION_SCHEMES, true)) {
             return '/';
         }
         return $url;
@@ -843,7 +901,7 @@ function bms_resolve_navigation_url(string $url): string
     if ($url === '/') {
         return bms_url_path();
     }
-    if (str_starts_with($url, '#') || preg_match('#^(https?://|mailto:)#i', $url) === 1) {
+    if (str_starts_with($url, '#') || preg_match('#^(https?://|mailto:|tel:|sms:)#i', $url) === 1) {
         return $url;
     }
     return bms_url_path(ltrim($url, '/'));
@@ -891,7 +949,7 @@ function bms_current_navigation_path(?string $currentPath = null): string
 function bms_navigation_item_is_active(array $item, ?string $currentPath = null): bool
 {
     $url = (string)($item['url'] ?? '');
-    if ($url === '' || str_starts_with($url, '#') || preg_match('#^(https?://|mailto:)#i', $url) === 1) {
+    if ($url === '' || str_starts_with($url, '#') || preg_match('#^(https?://|mailto:|tel:|sms:)#i', $url) === 1) {
         return false;
     }
 
