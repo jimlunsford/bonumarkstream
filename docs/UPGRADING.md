@@ -303,7 +303,7 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **An upgrade that stops leaves nothing behind a linked folder.** Where a folder of the release is a symbolic link, files whose names begin with `.bms-upgrade-` stayed in it. You can delete any you find there.
 - **A disk that fills during an upgrade doesn't close the site.** Its pages could say for ten minutes that the site is being updated. Now they answer, and Upgrade says that the disk is full.
 - **A theme with a folder that PHP can't read can be updated.** Its update failed each time. Now the new one is in place, and PHP's error log says what is left of the old one in `_bonumark_stream/tmp/`.
-- **A page doesn't wait forever for a database that never answers.** After 30 seconds it says what it says when the database is gone. So does the installer, as when you give it another program's port. Upgrades, exports, imports and the command line wait as long as they need.
+- **A page doesn't wait forever for a database that never answers.** After 30 seconds it says what it says when the database is gone. So does the installer, as when you give it another program's port. Upgrades, exports, imports and the command line wait as long as they need, and so does a change you make, once the database has answered.
 - **The install guide says which names a site's folder can have:** letters, digits, dashes and underscores. [A folder's name](INSTALL.md#a-folders-name) says what a space, a comma and a semicolon do, and what helps a site that has a space in it already.
 
 ## v0.8.11 development build
