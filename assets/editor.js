@@ -3568,11 +3568,38 @@
   // as it was meant, it would still redo (stale).
   function replacePane(visual, nodes, change) {
     const changes = paneChanges.get(visual);
-    changes.replaced = { was: [], now: nodes, change: change, before: changes.replaced || null };
+    changes.replaced = { was: [], now: nodes, change: change, before: changes.replaced || null, since: [] };
     changes.takenBack = [];
     changes.stale = true;
     changes.replaced.was = swapPane(visual, nodes);
     changes.replaced.html = visual.innerHTML;
+    changes.replaced.state = paneState(visual);
+  }
+
+  // What the pane holds, short: the same for the same.
+  function paneState(visual) {
+    const html = visual.innerHTML;
+    let sum = 0;
+    for (let at = 0; at < html.length; at += 1) { sum = (Math.imul(sum, 31) + html.charCodeAt(at)) | 0; }
+    return html.length + ':' + sum;
+  }
+
+  // Keeps what each of the browser's own steps since the last replacePane()
+  // left in the pane (since): while there is one, an undo is the browser's,
+  // also where the pane looks as it did right after the replacement, as when a
+  // press was taken off again. In the same way the redo of a replacement that
+  // was taken back waits for the steps before it that were taken back after it
+  // (past).
+  function keepPaneState(visual, changes, inputType) {
+    const back = changes.takenBack[changes.takenBack.length - 1];
+    if (back && inputType === 'historyUndo') { back.past += 1; }
+    if (back && inputType === 'historyRedo' && back.past > 0) { back.past -= 1; }
+    if (!changes.replaced) { return; }
+    const since = changes.replaced.since;
+    const state = paneState(visual);
+    if (inputType !== 'historyUndo') { since.push(state); return; }
+    since.pop();
+    while (since.length && since[since.length - 1] !== state && (since.includes(state) || changes.replaced.state === state)) { since.pop(); }
   }
 
   // Puts nodes in the pane, and gives what was there. What goes is gone for
@@ -3587,38 +3614,48 @@
   }
 
   // Takes back a change replacePane() put in, while the pane is as it left
-  // it. Says whether it did.
+  // it and the browser has no newer step to undo. Says whether it did.
   function undoReplacedPane(visual) {
     const changes = paneChanges.get(visual);
     const last = changes ? changes.replaced : null;
-    if (!last || visual.innerHTML !== last.html) { return false; }
+    if (!last || last.since.length || visual.innerHTML !== last.html) { return false; }
     last.now = swapPane(visual, last.was);
     last.back = visual.innerHTML;
+    last.past = 0;
     changes.replaced = last.before;
     changes.takenBack.push(last);
     selectInPane(visual, last.change.from, last.change.to);
-    visual.dispatchEvent(new Event('input', { bubbles: true }));
+    tellReplacedPane(visual, changes);
     return true;
   }
 
-  // Puts in again what undoReplacedPane() took back, while the pane is as that
+  // Puts in again what undoReplacedPane() took back, once the pane is as that
   // left it: the browser would redo what came after it. Says whether the
   // browser has nothing to do.
   function redoReplacedPane(visual) {
     const changes = paneChanges.get(visual);
     if (!changes) { return false; }
     const last = changes.takenBack[changes.takenBack.length - 1];
-    if (last && visual.innerHTML === last.back) {
+    if (last && !last.past && visual.innerHTML === last.back) {
       changes.takenBack.pop();
       last.was = swapPane(visual, last.now);
       last.html = visual.innerHTML;
+      last.state = paneState(visual);
       last.before = changes.replaced;
       changes.replaced = last;
       selectInPane(visual, last.change.caret, last.change.until);
-      visual.dispatchEvent(new Event('input', { bubbles: true }));
+      tellReplacedPane(visual, changes);
       return true;
     }
     return changes.stale && !last && changes.replaced !== null && visual.innerHTML === changes.replaced.html;
+  }
+
+  // Says that the pane changed. What the browser can redo stays as it was, and
+  // so do the paragraphs its redo needs (undone).
+  function tellReplacedPane(visual, changes) {
+    const undone = changes.undone;
+    visual.dispatchEvent(new Event('input', { bubbles: true }));
+    changes.undone = undone;
   }
 
   // The last offset a range can have in node.
@@ -3676,6 +3713,7 @@
         changes.stale = false;
       }
     }
+    if (event instanceof InputEvent) { keepPaneState(visual, changes, event.inputType); }
     seePaneNodes(visual);
   }
 
