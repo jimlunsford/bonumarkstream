@@ -26,23 +26,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         bms_set_setting('homepage_mode', 'stream');
-        bms_set_setting('stream_posts_per_page', (string)$streamCount);
-        bms_set_setting('stream_show_dates', $streamDates);
-        bms_set_setting('stream_index_policy', $streamIndexPolicy);
-        bms_set_setting('sitemap_enabled', $sitemapEnabled);
-        bms_set_setting('sitemap_include_stream_posts', $sitemapStreamPosts);
-        bms_set_setting('sitemap_include_pages', $sitemapPages);
         // A kept sitemap can list a Profile made private while Profiles were
         // left out. The new one starts before the setting is stored, so no
         // request finds an earlier sitemap under the new setting.
-        if ($sitemapProfiles !== ((string)bms_setting_or_config('sitemap_include_profiles') === '1' ? '1' : '0')) {
+        if (bms_settings_field_changed('sitemap_include_profiles') && $sitemapProfiles !== ((string)bms_setting_or_config('sitemap_include_profiles') === '1' ? '1' : '0')) {
             bms_sitemap_changed();
         }
-        bms_set_setting('sitemap_include_profiles', $sitemapProfiles);
-        bms_set_setting('pwa_enabled', $pwaEnabled);
-        bms_set_setting('pwa_share_target_enabled', $pwaShareTarget);
-        bms_set_setting('remember_login_enabled', $rememberLoginEnabled);
-        bms_set_setting('remember_login_days', (string)$rememberLoginDays);
+        // Only what was changed in this form is stored: a tab left open keeps
+        // what another one saved since.
+        bms_set_changed_settings([
+            'stream_posts_per_page' => (string)$streamCount,
+            'stream_show_dates' => $streamDates,
+            'stream_index_policy' => $streamIndexPolicy,
+            'sitemap_enabled' => $sitemapEnabled,
+            'sitemap_include_stream_posts' => $sitemapStreamPosts,
+            'sitemap_include_pages' => $sitemapPages,
+            'sitemap_include_profiles' => $sitemapProfiles,
+            'pwa_enabled' => $pwaEnabled,
+            'pwa_share_target_enabled' => $pwaShareTarget,
+            'remember_login_enabled' => $rememberLoginEnabled,
+            'remember_login_days' => (string)$rememberLoginDays,
+        ]);
+        $rememberLoginEnabled = bms_remember_login_enabled() ? '1' : '0';
         // Off, no device signs in, and none is kept to sign in once it is
         // on again: every remembered device is forgotten.
         $forgotten = $rememberLoginEnabled === '0' ? bms_forget_all_remembered_devices() : 0;
@@ -95,6 +100,19 @@ bms_admin_header('Reading Settings', [
 
 <form method="post" class="settings-section-list">
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+  <?= bms_settings_shown_inputs([
+      'stream_posts_per_page' => (string)$streamCount,
+      'stream_show_dates' => $streamDates,
+      'stream_index_policy' => $streamIndexPolicy,
+      'sitemap_enabled' => $sitemapEnabled,
+      'sitemap_include_stream_posts' => $sitemapStreamPosts,
+      'sitemap_include_pages' => $sitemapPages,
+      'sitemap_include_profiles' => $sitemapProfiles,
+      'pwa_enabled' => $pwaEnabled,
+      'pwa_share_target_enabled' => $pwaShareTarget,
+      'remember_login_enabled' => $rememberLoginEnabled,
+      'remember_login_days' => (string)$rememberLoginDays,
+  ]) ?>
 
   <section class="panel settings-section-panel">
     <div class="settings-section-header"><div><h2>Timeline reading</h2><p class="meta">Keep the public stream fast to scan without changing the database-first publishing model.</p></div></div>

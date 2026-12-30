@@ -18,10 +18,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     try {
-        bms_set_setting('default_editor_mode', $defaultEditor);
-        bms_set_setting('media_upload_limit_mb', (string)$mediaLimit);
-        bms_set_setting('media_privacy_mode', $mediaPrivacyMode);
-        bms_set_setting('autosave_enabled', $autosaveEnabled);
+        // Only what was changed in this form is stored: a tab left open keeps
+        // what another one saved since.
+        bms_set_changed_settings(['default_editor_mode' => $defaultEditor, 'media_upload_limit_mb' => (string)$mediaLimit, 'media_privacy_mode' => $mediaPrivacyMode, 'autosave_enabled' => $autosaveEnabled]);
         bms_flash('Full-editor writing settings saved.', 'success');
         bms_redirect(bms_admin_url('settings-writing.php'));
     } catch (Throwable $e) {
@@ -49,6 +48,7 @@ bms_admin_header('Writing Settings', [
 <section class="panel settings-section-panel">
   <form method="post">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+    <?= bms_settings_shown_inputs(['default_editor_mode' => $defaultEditor === 'markdown' ? 'markdown' : 'visual', 'media_upload_limit_mb' => (string)$mediaLimit, 'media_privacy_mode' => $mediaPrivacyMode, 'autosave_enabled' => $autosaveEnabled]) ?>
     <div class="settings-field-grid">
       <div class="settings-field-card">
         <label for="default_editor_mode">Default editor mode</label>

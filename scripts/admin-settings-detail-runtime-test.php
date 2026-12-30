@@ -248,7 +248,7 @@ bts_check(!str_contains($html,'Stream Settings'),'Reading screen never shows the
 $form=bms_settings_test_nodes($s,'./div['.bms_settings_test_class('settings-detail').']/form['.bms_settings_test_class('settings-section-list').']')[0]??null;
 bts_check($form!==null,'Reading settings form is the settings-detail section list');
 bts_check_same(bms_settings_test_texts($s,'./section/div/div/h2',$form??$s['body']),['Timeline reading','XML sitemap and robots','App metadata and mobile sharing','Remembered devices'],'Reading form sections');
-bts_check_same(bms_settings_test_names($s,$form),['csrf_token','stream_posts_per_page','stream_index_policy','stream_show_dates','sitemap_enabled','sitemap_include_stream_posts','sitemap_include_pages','sitemap_include_profiles','pwa_enabled','pwa_share_target_enabled','remember_login_enabled','remember_login_days'],'Reading form fields');
+bts_check_same(bms_settings_test_names($s,$form),array_merge(['csrf_token'],array_map(static fn(string $name): string=>'shown['.$name.']',['stream_posts_per_page','stream_show_dates','stream_index_policy','sitemap_enabled','sitemap_include_stream_posts','sitemap_include_pages','sitemap_include_profiles','pwa_enabled','pwa_share_target_enabled','remember_login_enabled','remember_login_days']),['stream_posts_per_page','stream_index_policy','stream_show_dates','sitemap_enabled','sitemap_include_stream_posts','sitemap_include_pages','sitemap_include_profiles','pwa_enabled','pwa_share_target_enabled','remember_login_enabled','remember_login_days']),'Reading form fields');
 bts_check(!str_contains($html,'stream_composer_enabled'),'Reading has no switch to turn off the Stream composer');
 bts_check_same(bms_settings_test_texts($s,'.//button | .//input[@type="submit"]'),['Save reading settings'],'Reading screen buttons');
 bts_check_same(bms_settings_test_texts($s,'.//button[@type="submit"]',$form??$s['body']),['Save reading settings'],'Reading save action submits the settings form');
@@ -256,7 +256,7 @@ $r=bts_request($site,'/admin/settings-reading.php',$owner,bms_settings_test_form
 bts_check($r['status']===302&&str_contains($get('settings-reading')['body'],'Reading settings saved.')&&$setting('stream_posts_per_page')==='1','Reading form as rendered saves with Save reading settings');
 $html=$get('settings-writing')['body'];$s=bms_settings_test_screen($html);
 $form=bms_settings_test_nodes($s,'./div['.bms_settings_test_class('settings-detail').']//form')[0]??null;
-bts_check_same(bms_settings_test_names($s,$form),['csrf_token','default_editor_mode','media_upload_limit_mb','media_privacy_mode','autosave_enabled'],'Writing form fields');
+bts_check_same(bms_settings_test_names($s,$form),['csrf_token','shown[default_editor_mode]','shown[media_upload_limit_mb]','shown[media_privacy_mode]','shown[autosave_enabled]','default_editor_mode','media_upload_limit_mb','media_privacy_mode','autosave_enabled'],'Writing form fields');
 bts_check(!str_contains($html,'default_content_status'),'Writing has no retired default status for new posts');
 bts_check_same(bms_settings_test_texts($s,'.//label['.bms_settings_test_class('settings-option-card').'][input[@type="checkbox"][@name="autosave_enabled"]]/span/strong',$form??$s['body']),['Enable server autosave and recovery prompts'],'Writing autosave is an option card');
 bts_check_same(bms_settings_test_texts($s,'.//button | .//input[@type="submit"]'),['Save writing settings'],'Writing screen buttons');

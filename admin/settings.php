@@ -60,7 +60,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!in_array($timezone, $timezones, true)) {
         $timezone = 'UTC';
     }
-    if ($adminEmail !== '' && !filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+    // Only what was changed in this form is stored: a tab left open keeps
+    // what another one saved since (bms_settings_field_changed()).
+    $emailChanged = bms_settings_field_changed('site_admin_email');
+    if ($emailChanged && $adminEmail !== '' && !filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
         bms_flash('Enter a valid admin email address or leave it blank.', 'error');
         bms_redirect(bms_admin_url('settings.php'));
     }
@@ -68,7 +71,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // (bms_mail_settings()), so a new one needs the account's current
     // password, as a new From Email does. The saved one is the one this
     // page shows.
-    if ($adminEmail !== trim((string)bms_setting_or_config('site_admin_email', (string)(bms_current_user()['email'] ?? '')))) {
+    if ($emailChanged && $adminEmail !== trim((string)bms_setting_or_config('site_admin_email', (string)(bms_current_user()['email'] ?? '')))) {
         try {
             bms_check_current_password(bms_current_user(), (string)($_POST['current_password'] ?? ''), 'Enter your current password to save a new Admin email. Nothing was changed.');
         } catch (Throwable $e) {
@@ -80,11 +83,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
     try {
-        bms_set_setting('site_name', $siteName);
-        bms_set_setting('site_tagline', $tagline);
-        bms_set_setting('timezone', $timezone);
-        bms_apply_site_timezone($timezone);
-        bms_set_setting('site_admin_email', $adminEmail);
+        bms_set_changed_settings(['site_name' => $siteName, 'site_tagline' => $tagline, 'timezone' => $timezone, 'site_admin_email' => $adminEmail]);
+        if (bms_settings_field_changed('timezone')) {
+            bms_apply_site_timezone($timezone);
+        }
         bms_flash('General settings saved. Site identity and timezone updates are active.', 'success');
         bms_redirect(bms_admin_url('settings.php'));
     } catch (Throwable $e) {
@@ -169,6 +171,7 @@ bms_admin_header('General settings');
   <?php endif; ?>
   <form method="post" class="settings-general-form">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+    <?= bms_settings_shown_inputs(['site_name' => $siteName, 'site_tagline' => $tagline, 'site_admin_email' => $adminEmail, 'timezone' => $timezone]) ?>
     <div class="settings-general-field">
       <label for="site_name">Site name</label>
       <input type="text" id="site_name" name="site_name" value="<?= htmlspecialchars($siteName, ENT_QUOTES, 'UTF-8') ?>" maxlength="160" required>

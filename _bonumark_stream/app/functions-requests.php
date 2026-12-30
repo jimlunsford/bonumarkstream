@@ -1264,6 +1264,40 @@ function bms_redirect_to_installer(): never
 }
 
 /**
+ * The hidden fields that say what a settings form shows in each of its fields
+ * as it opens, $shown: a text or a choice, or, for a box, whether it is
+ * ticked. A save changes only what differs from this
+ * (bms_settings_field_changed()), so a tab left open doesn't put back what
+ * another one saved since.
+ */
+function bms_settings_shown_inputs(array $shown): string
+{
+    $inputs = '';
+    foreach ($shown as $name => $value) {
+        $value = is_bool($value) ? ($value ? '1' : '') : (string)$value;
+        $inputs .= '<input type="hidden" name="shown[' . htmlspecialchars((string)$name, ENT_QUOTES, 'UTF-8') . ']" value="' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '">' . "\n";
+    }
+    return $inputs;
+}
+
+/** Whether the settings form being sent changed its field $name from what it showed. One that doesn't say, as one opened before an upgrade, changes them all. */
+function bms_settings_field_changed(string $name): bool
+{
+    $shown = $_POST['shown'][$name] ?? null;
+    return !is_string($shown) || bms_request_text($_POST, $name) !== $shown;
+}
+
+/** Store those of $settings, each named as its field, that the form being sent changed. */
+function bms_set_changed_settings(array $settings): void
+{
+    foreach ($settings as $name => $value) {
+        if (bms_settings_field_changed((string)$name)) {
+            bms_set_setting((string)$name, (string)$value);
+        }
+    }
+}
+
+/**
  * The number a settings form sent for $key, brought into $min to $max. One
  * that was emptied, or isn't a number, is the setting's default.
  */
