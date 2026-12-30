@@ -414,8 +414,9 @@ bts_section('The share image follows the favicon', static function () use ($site
         require_once __DIR__ . '/_bonumark_stream/app/export-builder.php';
         $directory = sys_get_temp_dir() . '/bms-share-database-' . bin2hex(random_bytes(4));
         mkdir($directory, 0700, true);
+        $job = [];
         $cursor = [];
-        while (!bms_export_database_phase($cursor, $directory, static fn(): bool => false)) {
+        while (!bms_export_database_phase($job, $cursor, $directory, static fn(): bool => false)) {
         }
         $sql = (string)file_get_contents($directory . '/database.sql');
         unlink($directory . '/database.sql');
