@@ -34,7 +34,7 @@ if ($discard !== '') {
         }
     } catch (Throwable $e) {
         bms_log_admin_exception('quick-post', $e);
-        bms_flash('The text could not be discarded. It is still kept. Try again in a moment.', 'error');
+        bms_admin_flash_exception($e, 'The text could not be discarded. It is still kept. Try again in a moment.');
     }
     bms_composer_response(true, $returnTo);
 }

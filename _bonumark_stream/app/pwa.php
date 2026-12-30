@@ -725,6 +725,7 @@ function bms_share_target_store_pending(array $payload, bool $sentSignedOut = fa
  */
 function bms_share_target_place_again(array &$kept, array $share, bool $sentSignedOut): bool
 {
+    require_once __DIR__ . '/composer.php';
     $body = bms_share_target_body_from_payload(bms_share_target_payload_from_array($share));
     foreach ($kept['texts'] as $place => $text) {
         if (isset($text['share']) && ($text['stream_body'] ?? '') === $body && !bms_composer_unconfirmed($text)) {
