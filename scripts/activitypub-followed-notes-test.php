@@ -25,8 +25,9 @@
  *   request caches while it is under way adds no note, and takes no place;
  * - new notes that arrive at the same moment are all kept: storing one doesn't
  *   hold up another, and one that arrives twice is stored once (Work 94);
- * - a followed account's note that answers an http: address is kept, without
- *   that link (Work 93);
+ * - a followed account's note that answers something without an https:
+ *   address, such as an http: (Work 93), tag: or urn: one (Work 94), is kept,
+ *   without that link;
  * - a note that wasn't sent to the public, and that its server doesn't give
  *   out again, can be liked by the copy the site has, and not boosted
  *   (Work 93), and answered, for the same people as within the 15 minutes
@@ -430,10 +431,11 @@ bts_section('A new note is stored without holding up another', static function (
         'another account\'s' => 'A remote object cannot change owning actors.: Theirs.'], 'One that another request stored meanwhile');
 });
 
-bts_section('A note that answers an http: address is kept, without that link', static function () use ($follow, $send, $note, $wrap, $cached, $accountPlaces, $networkPlaces): void {
+bts_section('A note that answers something without an https: address is kept, without that link', static function () use ($follow, $send, $note, $wrap, $cached, $accountPlaces, $networkPlaces): void {
     $account = $follow('https://answers.example/users/ana', '198.51.100.90');
     $metadata = static fn(string $id): array => (array)json_decode((string)($cached($id)['metadata_json'] ?? ''), true);
-    $asks = ['http' => 'http://old.example/notes/1', 'HTTP, as an object' => ['type' => 'Note', 'id' => 'HTTP://old.example/notes/2'], 'https' => 'https://other.example/notes/3', 'letters past ASCII' => 'https://other.example/notes/Überfahrt', 'nothing' => null];
+    $asks = ['http' => 'http://old.example/notes/1', 'HTTP, as an object' => ['type' => 'Note', 'id' => 'HTTP://old.example/notes/2'], 'https' => 'https://other.example/notes/3', 'letters past ASCII' => 'https://other.example/notes/Überfahrt', 'nothing' => null,
+        'tag' => 'tag:old.example,2020-01-02:notes/5', 'urn' => 'urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8', 'at, as an object' => ['id' => 'at://did:plc:abc/app.bsky.feed.post/7'], 'no address at all' => 'notes/8'];
     $got = [];
     foreach ($asks as $what => $inReplyTo) {
         $suffix = 'answer-' . count($got);
@@ -447,9 +449,8 @@ bts_section('A note that answers an http: address is kept, without that link', s
         'HTTP, as an object' => [202, 'remote_note_cached', '', '', ''],
         'https' => [202, 'remote_note_cached', 'https://other.example/notes/3', 'https://other.example/notes/3', 'a post on other.example'],
         'letters past ASCII' => [202, 'remote_note_cached', 'https://other.example/notes/Überfahrt', 'https://other.example/notes/%C3%9Cberfahrt', 'a post on other.example'],
-        'nothing' => [202, 'remote_note_cached', '', '', ''],
-    ], 'Each is taken, and says what it answers where that can be linked');
-    bts_check($accountPlaces($account) === 5, 'Each takes one of the account\'s places (' . $accountPlaces($account) . ')');
+    ] + array_fill_keys(['nothing', 'tag', 'urn', 'at, as an object', 'no address at all'], [202, 'remote_note_cached', '', '', '']), 'Each is taken, and says what it answers where that can be linked');
+    bts_check($accountPlaces($account) === 9, 'Each takes one of the account\'s places (' . $accountPlaces($account) . ')');
     // An Update of one, and one from an account nobody here follows.
     $update = $send($wrap('Update', $note($account, 'answer-0', ['inReplyTo' => 'http://old.example/notes/1', 'content' => '<p>Changed.</p>']), 'answer-0'), '198.51.100.90');
     bts_check($update['result'] === 'remote_note_updated' && $cached($account . '/notes/answer-0')['content_text'] === 'Changed.', 'An Update of such a note changes it (' . bts_show($update) . ')');

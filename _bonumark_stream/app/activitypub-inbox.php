@@ -946,14 +946,14 @@ function bms_activitypub_target_object_id(mixed $object): string
 }
 
 /**
- * The ID of what $note answers, or '' when it answers nothing. An http:
- * address, which no post this site has or keeps is at, is left out: the note
- * is taken without it.
+ * The ID of what $note answers, or '' when it answers nothing. One that
+ * isn't an https: address, such as an http:, tag: or urn: one, is left out:
+ * no post this site has or keeps is at it, and the note is taken without it.
  */
 function bms_activitypub_note_in_reply_to(array $note): string
 {
     $inReplyTo = bms_activitypub_target_object_id($note['inReplyTo'] ?? null);
-    return stripos($inReplyTo, 'http://') === 0 ? '' : $inReplyTo;
+    return stripos($inReplyTo, 'https:') === 0 ? $inReplyTo : '';
 }
 
 function bms_activitypub_insert_replay_fingerprint(array $verification): bool
