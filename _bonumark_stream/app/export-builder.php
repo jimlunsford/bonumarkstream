@@ -1171,25 +1171,46 @@ function bms_export_secret_setting_keys(): array
     return ['mail_smtp_password'];
 }
 
+/**
+ * Every table the migrations make, by its name without the prefix, with those
+ * a later one drops again. A migration that makes a table adds it here: one
+ * that isn't in the list is in no export.
+ */
+const BMS_DATABASE_TABLES = [
+    'activitypub_blocks', 'activitypub_deliveries', 'activitypub_follow_log', 'activitypub_followers',
+    'activitypub_following', 'activitypub_inbox_receipts', 'activitypub_interaction_log', 'activitypub_keys',
+    'activitypub_local_actor_lifecycle', 'activitypub_local_objects', 'activitypub_owner_action_log',
+    'activitypub_owner_interactions', 'activitypub_permalink_aliases', 'activitypub_publication_events',
+    'activitypub_remote_actors', 'activitypub_remote_interactions', 'activitypub_remote_objects',
+    'activitypub_remote_replies', 'activitypub_reply_targets', 'activitypub_signature_replays', 'analytics_daily',
+    'api_audit_log', 'api_idempotency_keys', 'api_rate_limit_attempts', 'api_tokens', 'autosaves', 'comments',
+    'email_verification_attempts', 'import_preview_items', 'import_preview_media', 'import_previews',
+    'login_attempts', 'mail_test_deliveries', 'media', 'migrations', 'password_reset_attempts',
+    'password_reset_tokens', 'pending_shares', 'places', 'post_terms', 'posts', 'registration_invites',
+    'remember_tokens', 'revisions', 'scheduled_task_runs', 'settings', 'stream_like_attempts', 'stream_likes',
+    'terms', 'throttle_hits', 'trash', 'upgrade_history', 'user_profiles', 'users',
+];
+
+/**
+ * This site's tables, by name (BMS_DATABASE_TABLES). Another Bonumark Stream
+ * can share the database under a prefix that begins with this one's, such as
+ * bms_ and bms_blog_, so how a table's name begins doesn't tell whose it is.
+ *
+ * @return list<string>
+ */
 function bms_export_database_tables(): array
 {
-    $prefix = bms_table_prefix();
-    $like = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $prefix) . '%';
+    $tables = array_map('bms_table', BMS_DATABASE_TABLES);
+    sort($tables, SORT_NATURAL);
     try {
-        $stmt = bms_db()->query('SHOW TABLES LIKE ' . bms_db()->quote($like));
-        $tables = array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
-        sort($tables, SORT_NATURAL);
-        return $tables;
+        // A server can keep the names in small letters, whatever the prefix has.
+        $there = array_map(static fn($name): string => strtolower((string)$name), bms_db()->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN));
     } catch (Throwable $e) {
-        $fallback = [
-            'settings', 'users', 'posts', 'terms', 'post_terms', 'revisions',
-            'upgrade_history', 'migrations', 'media', 'trash', 'autosaves', 'stream_likes',
-            'comments', 'mail_test_deliveries', 'registration_invites',
-            'password_reset_tokens', 'api_tokens', 'api_audit_log', 'api_idempotency_keys',
-            'analytics_daily', 'throttle_hits', 'pending_shares',
-        ];
-        return array_map('bms_table', $fallback);
+        // Each is asked for then, and one that isn't there is left out.
+        bms_log_lookup_failure('bms_export_database_tables', $e);
+        return $tables;
     }
+    return array_values(array_filter($tables, static fn(string $table): bool => in_array(strtolower($table), $there, true)));
 }
 
 /** The columns of $table's primary key, in key order. @return list<string> */
@@ -1219,7 +1240,7 @@ function bms_export_database_phase(array &$cursor, string $directory, callable $
     $failure = 'Could not write the private database copy.';
     $fresh = !isset($cursor['tables']);
     if ($fresh) {
-        $tables = array_values(array_filter(bms_export_database_tables(), static fn(string $table): bool => ($safe = preg_replace('/[^A-Za-z0-9_]/', '', $table) ?: '') !== '' && str_starts_with($safe, bms_table_prefix())));
+        $tables = bms_export_database_tables();
         // bytes: how much of database.sql the rows written so far fill.
         $cursor = ['tables' => $tables, 'table' => 0, 'rows' => 0, 'after' => null, 'started' => false, 'done' => 0, 'total' => count($tables), 'bytes' => 0];
     }

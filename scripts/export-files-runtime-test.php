@@ -15,6 +15,10 @@
  * A damaged Bonumark export names the posts that can't be read, one with a
  * wrong checksum too, in the preview, before anything is imported.
  *
+ * The database copy holds every table of this site and none of another's in
+ * the same database, also when the other's prefix begins with this one's. It
+ * takes them by name, and the list names each table a migration makes.
+ *
  *   BMS_EXPORT_FILES_TEST_SOURCE  the tree to check; this checkout by default
  *
  * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
@@ -154,6 +158,51 @@ bts_section('The static copy', static function () use ($source): void {
     bts_check_same($seen['shown'], [20, 40, 45], 'The posts shown as Load More is pressed');
     bts_check_same($seen['missing'], [], 'What the copy asked for and didn\'t have');
     bts_check($seen['actions'] === 0 && str_contains($seen['words'], 'Words of post 1.') && !str_contains($seen['words'], 'could not be loaded'), 'A post\'s page shows its text, and nothing that fails');
+    bts_site_stop($site);
+});
+
+bts_section('Two sites in one database', static function () use ($source): void {
+    $made = [];
+    $statements = 0;
+    foreach (array_merge(glob($source . '/_bonumark_stream/migrations/*.php') ?: [], glob($source . '/_bonumark_stream/migrations/php/*.php') ?: []) as $file) {
+        $code = (string)file_get_contents($file);
+        $statements += substr_count($code, 'CREATE TABLE');
+        preg_match_all('/CREATE TABLE(?: IF NOT EXISTS)? `\{\{prefix\}\}(\w+)`/', $code, $match);
+        $made = array_merge($made, $match[1]);
+    }
+    sort($made);
+    bts_expect(count($made) === $statements && count($made) > 50, 'Each table a migration makes has its name in its statement (' . $statements . ')');
+
+    $site = bts_site_start(['source' => $source]);
+    $prefix = bts_site($site)['prefix'];
+    $listed = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        require_once __DIR__ . '/_bonumark_stream/app/export-builder.php';
+        $names = defined('BMS_DATABASE_TABLES') ? BMS_DATABASE_TABLES : [];
+        sort($names);
+        bts_out($names);
+        PHP);
+    bts_check_same($listed, $made, 'The tables an export looks for are the ones the migrations make');
+
+    $pdo = bts_pdo();
+    $tables = static fn(): array => $pdo->query('SHOW TABLES LIKE ' . $pdo->quote(str_replace('_', '\\_', $prefix) . '%'))->fetchAll(PDO::FETCH_COLUMN);
+    $own = $tables();
+    // The other site's tables: bms_blog_ beside bms_.
+    foreach (['users', 'settings', 'posts', 'activitypub_keys'] as $name) {
+        $pdo->exec("CREATE TABLE `{$prefix}blog_{$name}` LIKE `{$prefix}{$name}`");
+    }
+    $pdo->exec("INSERT INTO `{$prefix}blog_users` SELECT * FROM `{$prefix}users`");
+    bts_expect(count($tables()) === count($own) + 4, 'The other site\'s tables are in the database');
+    $owner = bts_login($site);
+    foreach (['database', 'full'] as $kind) {
+        $copy = export_files_entries(export_files_run($site, $owner, $kind)['body'])['database/bonumark.sql'] ?? '';
+        preg_match_all('/^-- Table: (\S+)$/m', $copy, $match);
+        $held = $match[1];
+        sort($held);
+        sort($own);
+        bts_check_same($held, $own, 'The ' . $kind . ' export holds every table of this site (' . count($own) . ') and no other');
+        bts_check(str_contains($copy, "INSERT INTO `{$prefix}users`") && !str_contains($copy, $prefix . 'blog_'), 'It has this site\'s accounts and nothing of the other site\'s');
+    }
     bts_site_stop($site);
 });
 
