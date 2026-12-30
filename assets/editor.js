@@ -3210,7 +3210,7 @@
       if (element.closest('.editor-protected-block')) { return; }
       if (element.tagName === 'SPAN') { element.replaceWith.apply(element, Array.from(element.childNodes)); return; }
       Array.from(element.childNodes).forEach(function (node) { if (isPaneGap(node) && !holds(node)) { node.remove(); } });
-      if (!/^(P|H[1-6])$/.test(element.tagName) || !Array.from(element.childNodes).some(mdIsBlockNode)) { return; }
+      if (element.tagName !== 'P' || !Array.from(element.childNodes).some(mdIsBlockNode)) { return; }
       // A block of its own for what stands before, between and after them.
       let part = null;
       Array.from(element.childNodes).forEach(function (node) {
@@ -3532,13 +3532,14 @@
     const wanted = paneText(changed);
     const got = paneText(shown.slice(first, Math.max(first, shown.length - same)));
     const places = !done || paneChangeIsBack(made) || shown.length < first + same || got.text !== wanted.text ? [null] : ends.map(function (end) {
-      const block = now.findIndex(function (node) { return node.contains(end[0]); });
+      const block = now.findIndex(function (node) { return node.contains(end[2] || end[0]); });
       if (block === -1) { return end[0] === copy ? [visual, 0] : null; }
       if (block >= first && block < now.length - same) {
         const where = placeInText(wanted, end);
         return where && placeFromText(got, where);
       }
-      return [nodeAtPath(shown[block < first ? block : shown.length - now.length + block], nodePath(now[block], end[0])), end[1]];
+      const twin = shown[block < first ? block : shown.length - now.length + block];
+      return end[0] === copy ? placeBeside(twin, end[3]) : [nodeAtPath(twin, nodePath(now[block], end[0])), end[1]];
     });
     if (places.every(Boolean) && paneMarkdown(root, visual) === expected) {
       const changes = paneChanges.get(visual);
@@ -3551,7 +3552,7 @@
       if (done) { document.execCommand('undo'); }
       made.edges.forEach(function (edge) { edge.element.remove(); });
       replacePane(visual, Array.from(copy.childNodes), made);
-      [made.caret, made.until] = ends.map(function (end) { return end[0] === copy ? [visual, 0] : end; });
+      [made.caret, made.until] = ends.map(function (end) { return end[0] !== copy ? end : end[2] ? placeBeside(end[2], end[3]) : [visual, 0]; });
     }
     selectInPane(visual, made.caret, made.until);
     visual.scrollTop = scrolled[0];
@@ -3861,9 +3862,23 @@
     const off = allMarked(covered, mark, true);
     if (!covered.some(function (part) { return part.shows && (!off || hasPaneMark(part.node, mark)); })) { return; }
     editPane(root, visual, function (pane, place) {
-      const from = [place.startContainer, place.startOffset];
-      const to = [place.endContainer, place.endOffset];
-      const leaves = coveredLeaves(pane, place).map(cutLeaf);
+      const parts = coveredLeaves(pane, place);
+      // What else is selected, before and after what gets the mark: a line, a
+      // block that stays as it is, or a part of code. It stays selected.
+      const ends = [innerPlace([place.startContainer, place.startOffset]), innerPlace([place.endContainer, place.endOffset])];
+      const more = [parts[0], parts[parts.length - 1]].map(function (part, index) {
+        const beside = place.cloneRange();
+        if (index === 0) {
+          if (part.node.nodeType === Node.TEXT_NODE) { beside.setEnd(part.node, part.from); } else { beside.setEndBefore(part.node); }
+        } else if (part.node.nodeType === Node.TEXT_NODE) {
+          beside.setStart(part.node, part.to);
+        } else {
+          beside.setStartAfter(part.node);
+        }
+        const rest = beside.cloneContents();
+        return /\S/.test(rest.textContent) || rest.querySelector('hr, img, audio, video, .editor-protected-block') !== null;
+      });
+      const leaves = parts.map(cutLeaf);
       if (off) {
         unmarkLeaves(pane, leaves, mark);
       } else {
@@ -3873,9 +3888,9 @@
       place.setEndAfter(leaves[leaves.length - 1]);
       if (leaves[0].nodeType === Node.TEXT_NODE) { place.setStart(leaves[0], 0); }
       if (leaves[leaves.length - 1].nodeType === Node.TEXT_NODE) { place.setEnd(leaves[leaves.length - 1], leaves[leaves.length - 1].length); }
-      // Code selected in part is left as it is, and stays selected.
-      if (codeAround(from[0], pane)) { place.setStart(from[0], from[1]); }
-      if (codeAround(to[0], pane)) { place.setEnd(to[0], to[1]); }
+      const [first, last] = ends.map(placeAgain);
+      if (more[0] && pane.contains(first[0])) { place.setStart(first[0], first[1]); }
+      if (more[1] && pane.contains(last[0])) { place.setEnd(last[0], last[1]); }
       return true;
     });
   }

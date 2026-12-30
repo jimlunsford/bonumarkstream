@@ -570,6 +570,21 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       same([after, await read()], [before, expected], presses.join(' | ') + ' on the line "' + line + '", after ' + change.join(' | ') + ' in ' + start.replace(/\n+/g, ' / '));
       await mode('visual');
     }
+    // A line across the page, and HTML that stays as it is, before and after the
+    // text that gets the mark: they stay selected too, and go with it.
+    for (const [start, expected] of [
+      ['---\n\nsoup and bread\n\n---', '---\n\n**soup and bread**\n\n---'],
+      ['<figure class="x"><figcaption>kept</figcaption></figure>\n\nsoup\n\n- bread\n\n---', '<figure class="x"><figcaption>kept</figcaption></figure>\n\n**soup**\n\n- **bread**\n\n---'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await page.evaluate(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('#visual-editor')); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); });
+      const holds = () => page.evaluate(() => { const range = window.getSelection().getRangeAt(0); return [range.toString().replace(/\s+/g, ''), range.cloneContents().querySelectorAll('hr, .editor-protected-block').length]; });
+      const before = await holds(); await key('Control+b'); const after = await holds(); const stored = await read();
+      await mode('visual'); same([after, stored], [before, expected], 'Bold on all of ' + start.replace(/\n+/g, ' / ') + ' keeps all of it selected');
+    }
+    // A list made in a heading looks as it did.
+    await fill('## soup and bread'); await page.click('#visual-editor'); await page.click('[data-command="insertUnorderedList"]'); await pick(0, 4); await key('Control+i');
+    same([await page.evaluate(() => getComputedStyle(document.querySelector('#visual-editor li')).fontWeight >= 600), await read()], [await page.evaluate(() => document.querySelector('#visual-editor h2') !== null), '- *soup* and bread'], 'Italics in a list that was made in a heading leave its look alone');
+    await mode('visual');
     // Code in a line that is selected in part stays selected so.
     await fill('one `code` two'); await pick(1, 6); await key('Control+b');
     same([await selected(), await read()], ['ne co', 'o**ne** `code` two'], 'Code selected in part stays as it is, and selected');
