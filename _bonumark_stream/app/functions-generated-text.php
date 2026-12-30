@@ -1096,7 +1096,7 @@ function bms_page_made_description(string $body): string
 
 /**
  * Whether the Page $page's Meta Description is still what the site made from
- * its text: what a save makes of it now or made before Work 65D
+ * its text: what a save makes of it now or made before
  * (bms_stream_text_is_generated()), or what a version through v0.8.5 stored
  * of it (bms_stream_value_through_v085()), whenever the Page is dated: one
  * that Trash or Restore as Draft brought back is dated then.
@@ -1111,7 +1111,7 @@ function bms_page_description_is_made(array $page): bool
     if (bms_stream_text_is_generated($value, $make)) {
         return true;
     }
-    return bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], static function () use ($page): array {
+    return bms_text_is_spelled_through_v085($value, bms_stream_text_made_since_v088($make), static function () use ($page): array {
         require_once __DIR__ . '/generated-text-migration.php';
         return [bms_generated_text_old_excerpt((string)($page['body'] ?? ''), 160)];
     });

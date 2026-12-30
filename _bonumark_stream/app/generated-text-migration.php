@@ -324,7 +324,7 @@ function bms_generated_text_dates(array $row, array $frontMatter, string $create
  * appear. Each is one the old generator made from the post's current text,
  * with any of the dates the post is known by (bms_generated_text_dates())
  * where the date is part of it, and the current generator makes differently,
- * now and as it read links before Work 65D; or one that either generator
+ * now and as it was before (bms_stream_text_made_since_v088()); or one that either generator
  * makes as v0.8.5 and earlier spelled it, with a backslash before each
  * quotation mark (bms_text_is_spelled_through_v085()). A post made while the
  * site ran such a version can have one of those, and one that an export of
