@@ -350,7 +350,8 @@ function bms_export_left_out_text(array $job): string
 {
     $names = array_map('strval', (array)($job['left_out'] ?? []));
     $count = max(count($names), (int)($job['left_out_count'] ?? 0));
-    return $count === 0 ? '' : ' ' . $count . ' file(s) could not be read and are not in it: ' . implode(', ', array_slice($names, 0, 10)) . ($count > 10 ? ', and others. EXPORT.txt in the ZIP names more' : '') . '.';
+    $what = array_filter($names, static fn(string $name): bool => str_starts_with($name, 'the table ')) === [] ? 'file(s)' : 'file(s) or table(s)';
+    return $count === 0 ? '' : ' ' . $count . ' ' . $what . ' could not be read and are not in it: ' . implode(', ', array_slice($names, 0, 10)) . ($count > 10 ? ', and others. EXPORT.txt in the ZIP names more' : '') . '.';
 }
 
 /** The kinds of export Admin → Export builds. */
@@ -686,7 +687,7 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
         case 'media':
             return bms_export_directory_phase($job, $cursor, $zip, $directory, $phase, bms_public_path('media'), 'media', true, $timeUp);
         case 'database':
-            return bms_export_database_phase($cursor, $directory, $timeUp);
+            return bms_export_database_phase($job, $cursor, $directory, $timeUp);
         case 'database_file':
             $zip->addFile('database/bonumark.sql', $directory . '/database.sql', true);
             return true;
@@ -801,7 +802,10 @@ function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $d
             static function (array $row) use (&$cursor, $zip, $items): void {
                 $page = bms_database_row_to_content_page($row);
                 $slug = bms_slugify((string)($page['slug'] ?? ''));
-                $zipPath = bms_portability_post_entry((string)$row['post_type'], (string)$row['status'], $slug);
+                // The database took its status for one of these three: one
+                // that is spelled like none of them goes with the drafts.
+                $zipPath = bms_portability_post_entry((string)$row['post_type'], (string)$row['status'], $slug)
+                    ?: bms_portability_post_entry((string)$row['post_type'] === 'page' ? 'page' : 'stream', 'draft', $slug);
                 // The stored document plus the publication fields kept in
                 // database columns: the publication instant and the pin state.
                 $zip->addString($zipPath, bms_portability_export_document($page));
@@ -1260,9 +1264,11 @@ function bms_export_primary_key(string $table): array
  * The private database copy: every table's rows as SQL INSERT records,
  * written to the job's folder a table and a batch of rows at a time. A
  * table with a one-column key resumes after its last row; another resumes
- * by count. The SMTP password is never written.
+ * by count. The SMTP password is never written. A table that can't be read is
+ * named in $job (bms_export_leave_out()). When the connection is lost, the
+ * export fails with that reason: nothing after it could be read.
  */
-function bms_export_database_phase(array &$cursor, string $directory, callable $timeUp): bool
+function bms_export_database_phase(array &$job, array &$cursor, string $directory, callable $timeUp): bool
 {
     $path = $directory . '/database.sql';
     $failure = 'Could not write the private database copy.';
@@ -1297,7 +1303,14 @@ function bms_export_database_phase(array &$cursor, string $directory, callable $
                 $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: [];
             } catch (Throwable $e) {
                 bms_log_lookup_failure('bms_export_database_phase ' . $table, $e);
-                // A table that cannot be read is left out, as it always was.
+                try {
+                    $pdo->query('SELECT 1')->fetchColumn();
+                } catch (Throwable $lost) {
+                    throw new RuntimeException('The connection to the database was lost while the export read it. Start the export again.', 0, $e);
+                }
+                if ((string)(bms_database_error_in($e)?->errorInfo[0] ?? '') !== '42S02') {
+                    bms_export_leave_out($job, 'the table ' . $table);
+                }
                 $cursor['table'] = (int)$cursor['table'] + 1;
                 $cursor['rows'] = 0;
                 $cursor['after'] = null;

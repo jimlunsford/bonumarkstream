@@ -295,11 +295,12 @@ function bms_portability_post_tags(int $postId): array
 /**
  * The Markdown entry an export writes for the Stream Post or Page with
  * $postType, $status and $slug, as bms_export_markdown_phase() names it, or
- * '' for a post no export carries, such as one in Trash.
+ * '' for a post no export carries, such as one in Trash. Capitals and spaces
+ * in $status don't matter, as they don't to the database.
  */
 function bms_portability_post_entry(string $postType, string $status, string $slug): string
 {
-    $folder = match ($postType . '/' . $status) {
+    $folder = match (strtolower(trim($postType) . '/' . trim($status))) {
         'stream/published' => 'posts/published',
         'stream/draft' => 'posts/drafts',
         'stream/scheduled' => 'posts/scheduled',
