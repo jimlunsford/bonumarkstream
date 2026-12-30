@@ -50,7 +50,7 @@ function bms_put_back_notices(): void
     }
     $GLOBALS['bms_taken_notices'] = [];
     // A share that goes back to wait isn't kept as well (bms_composer_keep_share()).
-    if (isset($GLOBALS['bms_texts_before_share']) && session_status() === PHP_SESSION_ACTIVE) {
+    if (isset($GLOBALS['bms_texts_before_share']) && session_status() === PHP_SESSION_ACTIVE && function_exists('bms_composer_store_recoveries')) {
         bms_composer_store_recoveries($GLOBALS['bms_texts_before_share']);
         unset($GLOBALS['bms_texts_before_share']);
     }
@@ -1285,16 +1285,6 @@ function bms_settings_field_changed(string $name): bool
 {
     $shown = $_POST['shown'][$name] ?? null;
     return !is_string($shown) || bms_request_text($_POST, $name) !== $shown;
-}
-
-/** Store those of $settings, each named as its field, that the form being sent changed. */
-function bms_set_changed_settings(array $settings): void
-{
-    foreach ($settings as $name => $value) {
-        if (bms_settings_field_changed((string)$name)) {
-            bms_set_setting((string)$name, (string)$value);
-        }
-    }
 }
 
 /**

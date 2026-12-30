@@ -22,8 +22,7 @@ $section = $type === 'published' ? 'published' : ($type === 'scheduled' ? 'sched
 $anyStatus = $requestedType === null || bms_request_text($_POST, 'content_hash') !== '';
 $page = bms_admin_request_content($postId, $anyStatus ? ['drafts', 'published', 'scheduled'] : [$section], $section, $file);
 if (!$page) {
-    bms_editor_answer_trashed($postId, false);
-    bms_admin_error_page('Stream post not found', 'The requested Stream Post could not be found.', 404);
+    bms_admin_error_page(...(bms_editor_trashed_page($postId, false) ?: ['Stream post not found', 'The requested Stream Post could not be found.', 404]));
 }
 $postId = (int)$page['post_id'];
 $section = (string)$page['section'];

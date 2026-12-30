@@ -379,6 +379,16 @@ function bms_set_setting(string $key, string $value): void
     }
 }
 
+/** Store those of $settings, each named as its field, that the form being sent changed (bms_settings_field_changed()). */
+function bms_set_changed_settings(array $settings): void
+{
+    foreach ($settings as $name => $value) {
+        if (bms_settings_field_changed((string)$name)) {
+            bms_set_setting((string)$name, (string)$value);
+        }
+    }
+}
+
 function bms_migration_error_is_idempotent(Throwable $e, string $statement): bool
 {
     $message = strtolower($e->getMessage());

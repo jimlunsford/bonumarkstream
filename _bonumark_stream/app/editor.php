@@ -164,22 +164,23 @@ function bms_editor_refuse(string $url, ?array $stored, string $message, string 
 }
 
 /**
- * Answer the editor's address for the Stream Post, or the Page, with the id
- * $postId when it is in Trash, and return when it isn't. A save of a form that
- * was opened before that is refused as any other: what was typed is kept, and
- * the page the browser goes to says where the post is. Once it is restored,
- * its editor opens with what was typed (bms_editor_resume_from_trash()).
+ * What the editor's address answers for the Stream Post, or the Page, with the
+ * id $postId when it is in Trash, for bms_admin_error_page(), or [] when it
+ * isn't. A save of a form that was opened before that is refused as any other:
+ * what was typed is kept, and the page the browser goes to says where the post
+ * is. Once it is restored, its editor opens with what was typed
+ * (bms_editor_resume_from_trash()).
  */
-function bms_editor_answer_trashed(int $postId, bool $isPage): void
+function bms_editor_trashed_page(int $postId, bool $isPage): array
 {
     if ($postId < 1) {
-        return;
+        return [];
     }
     $record = bms_db()->prepare('SELECT * FROM ' . bms_table('trash') . ' WHERE post_id = ? AND original_status ' . ($isPage ? 'IN' : 'NOT IN') . " ('page_draft', 'page_published') ORDER BY id DESC LIMIT 1");
     $record->execute([$postId]);
     $record = $record->fetch();
     if (!is_array($record)) {
-        return;
+        return [];
     }
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
         bms_verify_csrf();
@@ -192,17 +193,17 @@ function bms_editor_answer_trashed(int $postId, bool $isPage): void
     if ($typed) {
         $_SESSION['bms_refused_editors'][$key]['in_trash'] = true;
     }
-    bms_admin_error_page('This ' . $noun . ' is in Trash', $typed
+    return ['This ' . $noun . ' is in Trash', $typed
         ? 'It was moved to Trash after you opened the editor, so nothing was saved. What you typed is kept until you sign out: restore the ' . $noun . ' and open it, and it is there.'
         : 'Restore it from Trash to edit it.', 404, [
         ['label' => 'Open Trash', 'href' => bms_admin_url(($isPage ? 'pages.php' : 'content.php') . '?status=trash'), 'style' => 'primary'],
         ['label' => $isPage ? 'All Pages' : 'Stream Posts', 'href' => bms_admin_url($isPage ? 'pages.php' : 'content.php'), 'style' => 'secondary'],
-    ]);
+    ]];
 }
 
 /**
  * Open the editor at $url with what was typed for the post $postId before it
- * went to Trash (bms_editor_answer_trashed()), the first time it opens after
+ * went to Trash (bms_editor_trashed_page()), the first time it opens after
  * that. Another visit has the stored version.
  */
 function bms_editor_resume_from_trash(string $url, int $postId): void
