@@ -1689,14 +1689,20 @@
 
   // content between two marks, which stand inside the spaces and the line
   // breaks at its ends, typed ones (MD_HARD_BREAK) included: marks around
-  // those would show. Text with nothing else gets none.
-  function mdWrapMarker(content, marker) {
+  // those would show. Text with nothing else gets none. A mark that was
+  // written with a space inside it, in written, keeps it: it can be a sign of
+  // the text, as in "5 * 3 and 4 * 2".
+  function mdWrapMarker(content, marker, written) {
     const blank = /[\s\u0000]/;
+    const before = /^(\*{1,2}|_{1,2})[ \t][^]*\S/.test(written || '') && /^[ \t]/.test(content);
+    const after = /\S[^]*[ \t](\*{1,2}|_{1,2})$/.test(written || '') && /[ \t]$/.test(content);
     let start = 0;
     let end = content.length;
     while (start < end && blank.test(content.charAt(start))) { start += 1; }
     while (end > start && blank.test(content.charAt(end - 1))) { end -= 1; }
     if (start === end) { return content; }
+    if (before) { start = 0; }
+    if (after) { end = content.length; }
     return content.slice(0, start) + marker + content.slice(start, end) + marker + content.slice(end);
   }
 
@@ -1834,8 +1840,8 @@
 
   // mdWrapMarker() with one of those characters at the start, and the one
   // for the end at the end.
-  function mdHoldMarks(content, opening, closing) {
-    const held = mdWrapMarker(content, opening);
+  function mdHoldMarks(content, opening, closing, written) {
+    const held = mdWrapMarker(content, opening, written);
     const at = held.lastIndexOf(opening);
     return at === -1 ? held : held.slice(0, at) + closing + held.slice(at + 1);
   }
@@ -2185,11 +2191,11 @@
     const written = node.getAttribute('data-md') || '';
     if (tag === 'strong' || tag === 'b') {
       const inner = mdInlineChildren(node, singleLine);
-      return written.indexOf('__') === 0 ? mdHoldMarks(inner, MD_BOLD_OPEN, MD_BOLD_CLOSE) : mdWrapMarker(inner, '**');
+      return written.indexOf('__') === 0 ? mdHoldMarks(inner, MD_BOLD_OPEN, MD_BOLD_CLOSE, written) : mdWrapMarker(inner, '**', written);
     }
     if (tag === 'em' || tag === 'i') {
       const inner = mdInlineChildren(node, singleLine);
-      return written.charAt(0) === '_' || mdInStarredBold(node) ? mdHoldMarks(inner, MD_ITALIC_OPEN, MD_ITALIC_CLOSE) : mdWrapMarker(inner, '*');
+      return written.charAt(0) === '_' || mdInStarredBold(node) ? mdHoldMarks(inner, MD_ITALIC_OPEN, MD_ITALIC_CLOSE, written) : mdWrapMarker(inner, '*', written);
     }
     if (tag === 'code') {
       const code = mdSpacedText(node).replace(/\u00A0/g, ' ').replace(/`/g, '').replace(/[\r\n]+/g, ' ');

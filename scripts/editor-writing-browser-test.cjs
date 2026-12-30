@@ -524,7 +524,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([count >= 150, wrong], [true, []], 'Each of ' + count + ' presses on a random selection does what it says, and is stored so');
   });
 
-  await step('A mark right after a web address', async () => {
+  await step('A mark right after a web address, and loose stars', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const link = '[https://example.com/a](https://example.com/a)';
     for (const [start, keys, expected] of [
@@ -541,6 +541,12 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       same(await read(), expected, keys.join(' ') + ' after ' + (start || 'nothing'));
       await mode('visual');
       same(await page.evaluate(() => [document.querySelector('#visual-editor').textContent.includes('*'), Array.from(document.querySelectorAll('#visual-editor a')).pop().getAttribute('href')]), [false, 'https://example.com/a'], 'Read again, no mark shows, and the address is the address');
+    }
+    // A star between spaces is a sign of the text, though two of them read as
+    // italics: their spaces stay when the line is edited.
+    for (const [start, expected] of [['5 * 3 and 4 * 2 = x', '5 * 3 yand 4 * 2 = x'], ['5 ** 3 and 4 ** 2', '5 ** 3 yand 4 ** 2'], ['5 _ 3 and 4 _ 2', '5 _ 3 yand 4 _ 2']]) {
+      await fill(start); await select(start.includes('**') ? 'strong' : 'em', 3); await page.keyboard.type('y');
+      same(await read(), expected, 'A letter typed between the signs of ' + start);
     }
   });
 
