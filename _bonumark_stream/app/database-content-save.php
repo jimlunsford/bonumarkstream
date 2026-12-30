@@ -700,7 +700,9 @@ function bms_import_markdown_seen_before(string $path): bool
  * Returns how many posts were written. $report says the rest, by
  * section/filename: 'refused' each file left out with the reason; 'held' each
  * left out for the post it would replace, with that post's label; 'gone' the files whose posts aren't on the site any more; 'replaced' each
- * post a file replaced, by its label; 'same' how many files were passed over;
+ * post a file replaced, by its label; 'beside' each file that came in as a
+ * post of its own though a draft with something else has its address, with
+ * that draft's label; 'same' how many files were passed over;
  * 'times_approximate' each whose time could not be stored exactly on this
  * site; 'renamed' each Stream Post file whose own address the Stream archive
  * keeps (bms_stream_slug_is_reserved()), with the address its post got and
@@ -712,7 +714,7 @@ function bms_import_markdown_seen_before(string $path): bool
  */
 function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false, ?array &$report = null): int
 {
-    $report = ['times_approximate' => [], 'refused' => [], 'converted' => [], 'renamed' => [], 'held' => [], 'gone' => [], 'replaced' => [], 'addressed' => [], 'drafted' => [], 'undated' => [], 'same' => 0];
+    $report = ['times_approximate' => [], 'refused' => [], 'converted' => [], 'renamed' => [], 'held' => [], 'gone' => [], 'replaced' => [], 'beside' => [], 'addressed' => [], 'drafted' => [], 'undated' => [], 'same' => 0];
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         return 0;
     }
@@ -931,6 +933,9 @@ function bms_import_markdown_file(array $file, array $named, string $cutover, bo
     $known[$source] = $mark;
     if ($replaced !== '') {
         $report['replaced'][$source] = $replaced;
+    }
+    if ($elsewhere) {
+        $report['beside'][$source] = bms_import_markdown_post_label($post);
     }
     if (!$exact) {
         $report['times_approximate'][] = $source;

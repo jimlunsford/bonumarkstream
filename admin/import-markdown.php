@@ -33,6 +33,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!empty($report['replaced'])) {
             bms_flash(count($report['replaced']) . ' post(s) held something else than their files, and hold what the files hold now: ' . $posts($report['replaced'], ' replaced ') . '.' . $more($report['replaced']) . ' What each held before is kept: choose Revisions beside it in its list to compare it or put it back.', 'warning');
         }
+        if (!empty($report['beside'])) {
+            bms_flash(count($report['beside']) . ' file(s) came in as posts of their own, beside a draft that has the same address and holds something else: ' . $posts($report['beside'], ' beside ') . '.' . $more($report['beside']) . ' Each draft stays as it was. To keep one of the two, delete the other, or give it another slug.', 'warning');
+        }
         if (!empty($report['held'])) {
             bms_flash(count($report['held']) . ' file(s) were left out, because a post has their address and holds something else: ' . $posts($report['held'], ' and ') . '.' . $more($report['held']) . ' To replace what those posts hold with their files, select Force re-import.', 'warning');
         }
