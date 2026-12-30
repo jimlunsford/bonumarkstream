@@ -1223,7 +1223,10 @@ function ws_check_site(array $site): void
     $accountPage = bts_http($url . '/account.php?action=forgot', $visitor, null, WS_HTTP);
     $before = ws_mail_files($mailDir);
     bts_http($url . '/account.php', $visitor, ['csrf_token' => bts_token($accountPage['body'], 'forgot_password'), 'action' => 'forgot_password', 'username_or_email' => 'reader'], WS_HTTP);
-    $link = ws_mail_link(array_diff(ws_mail_files($mailDir), $before), 'reset');
+    // Where PHP-FPM answers, the mail goes out once the answer has (Work 93).
+    for ($try = 0; $try < 100 && ($link = ws_mail_link(array_diff(ws_mail_files($mailDir), $before), 'reset')) === ''; $try++) {
+        usleep(50000);
+    }
     bts_check($link !== '' && str_starts_with($link, $url . '/account.php?action=reset&token='), "{$label}: Password reset link is {$url}/account.php?action=reset&token=…");
     $opened = $link !== '' ? bts_http($site['origin'] . ws_url_target($link), $visitor, null, WS_HTTP) : ['status' => 0, 'body' => ''];
     bts_check($opened['status'] === 200 && str_contains($opened['body'], 'name="password"'), "{$label}: The password reset link opens the reset form");
