@@ -20,8 +20,8 @@
  *   the site has, and a reply to one of the owner's posts, take no place;
  *   a request that caches nothing gives its places back; a note cached
  *   because the account accepted the owner's follow while its request was
- *   under way takes its places too; the account counts under any spelling
- *   of its id that the site takes for it; a Create of a note that another
+ *   under way takes its places too; another spelling of its id is another
+ *   account's, and is refused; a Create of a note that another
  *   request caches while it is under way adds no note, and takes no place;
  * - a followed account's note that answers an http: address is kept, without
  *   that link (Work 93);
@@ -240,13 +240,13 @@ bts_section('One account the owner follows caches at most 200 new notes a day', 
     bts_check(($fetches[$poster] ?? 0) === $before, 'The account is not fetched for it, though the site\'s copy of it is out of date');
     $response = $send($wrap('Create', $over, 'n201-elsewhere'), '198.51.100.71');
     bts_check($response['status'] === 429 && $cached((string)$over['id']) === [], 'From another network too (' . $brief($response) . ')');
-    // The account's own server may spell its id another way that the site
-    // takes for the same account: it is still that account.
+    // Its own server may spell its id another way that the database takes for
+    // the same: that is another account, which the site can't keep beside it.
     $spelled = 'https://busy.example/users/p' . "\u{00F6}" . 'ster';
     $documents[$spelled] = apx_actor_document($spelled, $keys['public']);
     $response = $send(['actor' => $spelled] + $wrap('Create', $note($poster, 'n201-spelled'), 'n201-spelled'), $network);
-    bts_check($response['status'] === 429 && $cached($poster . '/notes/n201-spelled') === [] && ($fetches[$spelled] ?? 0) === 0,
-        'So is one sent under a spelling of its id that the site takes for the same account, before anything is fetched (' . $brief($response) . ')');
+    bts_check($response['status'] === 409 && $cached($poster . '/notes/n201-spelled') === [] && ($fetches[$spelled] ?? 0) === 0,
+        'One sent under another spelling of its id is refused before anything is fetched, so that doesn\'t get around it (' . $brief($response) . ')');
 
     $response = $send($wrap('Update', ['content' => '<p>Edited.</p>'] + $first, 'n199-1'), $network);
     bts_check($response['result'] === 'remote_note_updated', 'An Update of a note the site has is taken (' . $brief($response) . ')');

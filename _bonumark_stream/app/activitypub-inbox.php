@@ -273,35 +273,102 @@ function bms_activitypub_remote_actor_profile_json(array $profile, int $rowBytes
     return $json;
 }
 
-/** A remote actor's row as it is stored, however old, or null when there is none or the actor is deleted. */
-function bms_activitypub_stored_remote_actor(string $actorUri): ?array
+/** The row of the remote actor that $relation, a follower, a follow or an action of the owner's, names, or null when there is none or the actor is deleted. */
+function bms_activitypub_remote_actor_of(array $relation): ?array
 {
-    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_actors') . " WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted' LIMIT 1");
-    $stmt->execute(['actor_uri' => $actorUri]);
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_actors') . " WHERE id = :id AND lifecycle_state <> 'deleted' LIMIT 1");
+    $stmt->execute(['id' => (int)($relation['remote_actor_id'] ?? 0)]);
     $actor = $stmt->fetch();
     return is_array($actor) ? $actor : null;
 }
 
+/**
+ * A remote actor is the one with exactly its ID. The database takes IDs that
+ * differ only in letter case, accents or width, such as /users/Poster and
+ * /users/pöster, for one, and has one row for all of them. So what a lookup
+ * by ID returns is compared, and a change names the ID twice: once for the
+ * index, and once byte for byte (bms_activitypub_exact_actor()).
+ */
+const BMS_ACTIVITYPUB_EXACT_ACTOR = 'actor_uri = :actor_uri AND CAST(actor_uri AS BINARY) = CAST(:same_actor_uri AS BINARY)';
+
+/** The parameters of BMS_ACTIVITYPUB_EXACT_ACTOR for $actorUri. */
+function bms_activitypub_exact_actor(string $actorUri): array
+{
+    return ['actor_uri' => $actorUri, 'same_actor_uri' => $actorUri];
+}
+
+/** The one row the database has for the ID $actorUri and those it takes for it, or null. $latest reads it as it is now, also inside a transaction that began before. */
+function bms_activitypub_remote_actor_row_like(string $actorUri, bool $latest = false): ?array
+{
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1' . ($latest ? ' LOCK IN SHARE MODE' : ''));
+    $stmt->execute(['actor_uri' => $actorUri]);
+    $row = $stmt->fetch();
+    return is_array($row) ? $row : null;
+}
+
+/**
+ * The ID of the actor that $row is of. Through v0.8.11 one whose ID the
+ * database took for another's was written over it, and the row kept the first
+ * one's ID. So it is the one the owner follows, else the one that follows the
+ * site, else the one it names.
+ */
+function bms_activitypub_remote_actor_row_owner(array $row): string
+{
+    foreach (['activitypub_following', 'activitypub_followers'] as $table) {
+        $stmt = bms_db()->prepare('SELECT actor_uri FROM ' . bms_table($table) . " WHERE actor_uri = :actor_uri AND remote_actor_id = :id AND state IN ('pending', 'accepted') LIMIT 1");
+        $stmt->execute(['actor_uri' => (string)$row['actor_uri'], 'id' => (int)$row['id']]);
+        $named = $stmt->fetchColumn();
+        if (is_string($named)) {
+            return $named;
+        }
+    }
+    return (string)$row['actor_uri'];
+}
+
+/**
+ * The row that is, or can be, the remote actor $actorUri's, or null when the
+ * site has none. Where the one row the database has for IDs like it is another
+ * actor's, this one is refused: it is never written over the other.
+ */
+function bms_activitypub_own_remote_actor_row(string $actorUri, bool $latest = false): ?array
+{
+    $row = bms_activitypub_remote_actor_row_like($actorUri, $latest);
+    if ($row !== null && !hash_equals(bms_activitypub_remote_actor_row_owner($row), $actorUri)) {
+        throw new BmsActivityPubSecurityException(BMS_ACTIVITYPUB_LIKE_ANOTHER, 409);
+    }
+    return $row;
+}
+
+/** The remote actor $actorUri's row, in any state, or null when the site has none of it. */
+function bms_activitypub_remote_actor_row(string $actorUri): ?array
+{
+    $row = bms_activitypub_remote_actor_row_like($actorUri);
+    return $row !== null && hash_equals(bms_activitypub_remote_actor_row_owner($row), $actorUri) ? $row : null;
+}
+
+/** What is said of a remote actor that the database can't tell from another one the site has. */
+const BMS_ACTIVITYPUB_LIKE_ANOTHER = 'The site has another account whose ID differs from this one only in letter case, accents or width, and it can\'t keep both.';
+
 /** Whether the site has a row for the remote actor, in any state. */
 function bms_activitypub_remote_actor_is_known(string $actorUri): bool
 {
-    $stmt = bms_db()->prepare('SELECT 1 FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
-    $stmt->execute(['actor_uri' => $actorUri]);
-    return $stmt->fetchColumn() !== false;
+    return bms_activitypub_remote_actor_row($actorUri) !== null;
 }
 
 function bms_activitypub_cached_remote_actor(string $actorUri, bool $allowExpired = false): ?array
 {
-    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
-    $stmt->execute(['actor_uri' => $actorUri]);
-    $actor = $stmt->fetch();
-    if (!is_array($actor)) {
+    $actor = bms_activitypub_remote_actor_row_like($actorUri);
+    if ($actor === null || !hash_equals((string)$actor['actor_uri'], $actorUri)) {
         return null;
     }
     if ((string)($actor['lifecycle_state'] ?? 'active') !== 'active') {
         return null;
     }
     if (!$allowExpired) {
+        // Another actor's key: that one was written over this one.
+        if (!hash_equals((string)$actor['key_owner_uri'], $actorUri)) {
+            return null;
+        }
         try {
             $expiresAt = (new DateTimeImmutable((string)($actor['expires_at'] ?? ''), bms_utc_timezone()))->getTimestamp();
         } catch (Throwable $e) {
@@ -320,24 +387,24 @@ function bms_activitypub_mark_remote_actor_deleted(string $actorUri, string $rea
 {
     $actorUri = bms_activitypub_stored_identifier_uri($actorUri, false);
     $pdo = bms_db();
-    $known = $pdo->prepare('SELECT id FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
-    $known->execute(['actor_uri' => $actorUri]);
-    if ((int)$known->fetchColumn() < 1) {
+    $row = bms_activitypub_remote_actor_row($actorUri);
+    if ($row === null) {
         return false;
     }
+    $actor = bms_activitypub_exact_actor($actorUri);
     // A deleted actor keeps its row, so it stays deleted, with its profile cleared.
-    $stmt = $pdo->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = 'deleted', document_json = '{}', last_fetch_status = :http_status, last_fetch_error = :reason, failure_count = failure_count + 1, last_failed_at = UTC_TIMESTAMP(), deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'");
-    $stmt->execute(['http_status' => $httpStatus, 'reason' => bms_text_substr($reason, 0, 1000), 'actor_uri' => $actorUri]);
+    $stmt = $pdo->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = 'deleted', document_json = '{}', last_fetch_status = :http_status, last_fetch_error = :reason, failure_count = failure_count + 1, last_failed_at = UTC_TIMESTAMP(), deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND lifecycle_state <> 'deleted'");
+    $stmt->execute(['http_status' => $httpStatus, 'reason' => bms_text_substr($reason, 0, 1000), 'id' => (int)$row['id']]);
     $changed = $stmt->rowCount() > 0;
-    $pdo->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state NOT IN ('removed', 'blocked')")->execute(['actor_uri' => $actorUri]);
+    $pdo->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE " . BMS_ACTIVITYPUB_EXACT_ACTOR . " AND state NOT IN ('removed', 'blocked')")->execute($actor);
     if (bms_database_table_exists($pdo, bms_table('activitypub_following'))) {
-        $pdo->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = COALESCE(removed_at, UTC_TIMESTAMP()), last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['reason' => bms_text_substr($reason, 0, 1000), 'actor_uri' => $actorUri]);
-        $pdo->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'deleted', content_html = '', content_text = '', metadata_json = '{}', deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'")->execute(['actor_uri' => $actorUri]);
-        $pdo->prepare("UPDATE " . bms_table('activitypub_owner_interactions') . " SET state = 'retired', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state NOT IN ('undone', 'retired')")->execute(['reason' => bms_text_substr($reason, 0, 1000), 'actor_uri' => $actorUri]);
+        $pdo->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = COALESCE(removed_at, UTC_TIMESTAMP()), last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE " . BMS_ACTIVITYPUB_EXACT_ACTOR . " AND state <> 'removed'")->execute($actor + ['reason' => bms_text_substr($reason, 0, 1000)]);
+        $pdo->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'deleted', content_html = '', content_text = '', metadata_json = '{}', deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), updated_at = UTC_TIMESTAMP() WHERE " . BMS_ACTIVITYPUB_EXACT_ACTOR . " AND lifecycle_state <> 'deleted'")->execute($actor);
+        $pdo->prepare("UPDATE " . bms_table('activitypub_owner_interactions') . " SET state = 'retired', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE " . BMS_ACTIVITYPUB_EXACT_ACTOR . " AND state NOT IN ('undone', 'retired')")->execute($actor + ['reason' => bms_text_substr($reason, 0, 1000)]);
     }
     if (bms_database_table_exists($pdo, bms_table('activitypub_remote_replies'))) {
-        $pdo->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', lifecycle_state = 'deleted', content_html = '', content_text = '', deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'")->execute(['actor_uri' => $actorUri]);
-        $pdo->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'undone', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'active'")->execute(['actor_uri' => $actorUri]);
+        $pdo->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', lifecycle_state = 'deleted', content_html = '', content_text = '', deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), updated_at = UTC_TIMESTAMP() WHERE " . BMS_ACTIVITYPUB_EXACT_ACTOR . " AND lifecycle_state <> 'deleted'")->execute($actor);
+        $pdo->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'undone', updated_at = UTC_TIMESTAMP() WHERE " . BMS_ACTIVITYPUB_EXACT_ACTOR . " AND state = 'active'")->execute($actor);
     }
     return $changed;
 }
@@ -349,27 +416,29 @@ function bms_activitypub_mark_remote_actor_fetch_failure(string $actorUri, Throw
         bms_activitypub_mark_remote_actor_deleted($actorUri, 'Remote actor dereference returned HTTP 410.', 410);
         return;
     }
-    $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = CASE WHEN :http_status = 404 THEN 'unavailable' ELSE lifecycle_state END, last_fetch_status = :stored_status, last_fetch_error = :last_error, failure_count = failure_count + 1, last_failed_at = UTC_TIMESTAMP(), expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'");
+    $row = bms_activitypub_remote_actor_row($actorUri);
+    if ($row === null) {
+        return;
+    }
+    $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = CASE WHEN :http_status = 404 THEN 'unavailable' ELSE lifecycle_state END, last_fetch_status = :stored_status, last_fetch_error = :last_error, failure_count = failure_count + 1, last_failed_at = UTC_TIMESTAMP(), expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND lifecycle_state <> 'deleted'");
     // Only a message Bonumark wrote is kept for Admin to show; the detail of
     // anything else goes to the error log.
     $lastError = bms_failure_message($error, 'The remote actor could not be fetched because of an error on this site. The server error log has the detail.', 'activitypub-actor-fetch');
-    $stmt->execute(['http_status' => $status, 'stored_status' => $status > 0 ? $status : null, 'last_error' => bms_text_substr($lastError, 0, 1000), 'actor_uri' => $actorUri]);
+    $stmt->execute(['http_status' => $status, 'stored_status' => $status > 0 ? $status : null, 'last_error' => bms_text_substr($lastError, 0, 1000), 'id' => (int)$row['id']]);
 }
 
 /**
  * Store a fetched remote actor: its row, with only its profile (see
  * bms_activitypub_remote_actor_profile()). A blocked actor's profile stays
- * empty, as does a deleted actor's, which the fetch never reaches.
+ * empty, as does a deleted actor's, which the fetch never reaches. It is never
+ * written over another actor whose ID the database takes for this one's
+ * (bms_activitypub_own_remote_actor_row()).
  */
 function bms_activitypub_store_remote_actor(array $actor): array
 {
     $profile = bms_activitypub_actor_is_blocked((string)$actor['actor_uri']) ? [] : bms_activitypub_remote_actor_profile(is_array($actor['document'] ?? null) ? $actor['document'] : []);
     $documentJson = bms_activitypub_remote_actor_profile_json($profile, bms_activitypub_remote_actor_row_bytes($actor));
-    $sql = 'INSERT INTO ' . bms_table('activitypub_remote_actors') . ' (actor_uri, actor_type, preferred_username, display_name, inbox_url, shared_inbox_url, public_key_id, public_key_pem, key_owner_uri, document_json, fetched_at, expires_at, created_at, updated_at) '
-        . 'VALUES (:actor_uri, :actor_type, :preferred_username, :display_name, :inbox_url, :shared_inbox_url, :public_key_id, :public_key_pem, :key_owner_uri, :document_json, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), UTC_TIMESTAMP(), UTC_TIMESTAMP()) '
-        . 'ON DUPLICATE KEY UPDATE actor_type = VALUES(actor_type), document_json = IF(lifecycle_state = \'deleted\', \'{}\', VALUES(document_json)), lifecycle_state = IF(lifecycle_state = \'deleted\', \'deleted\', \'active\'), preferred_username = VALUES(preferred_username), display_name = VALUES(display_name), inbox_url = VALUES(inbox_url), shared_inbox_url = VALUES(shared_inbox_url), public_key_id = VALUES(public_key_id), public_key_pem = VALUES(public_key_pem), key_owner_uri = VALUES(key_owner_uri), fetched_at = UTC_TIMESTAMP(), expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), last_fetch_status = NULL, last_fetch_error = NULL, failure_count = 0, last_failed_at = NULL, updated_at = UTC_TIMESTAMP()';
-    $stmt = bms_db()->prepare($sql);
-    $stmt->execute([
+    $values = [
         'actor_uri' => (string)$actor['actor_uri'],
         'actor_type' => (string)$actor['actor_type'],
         'preferred_username' => (string)$actor['preferred_username'],
@@ -380,7 +449,25 @@ function bms_activitypub_store_remote_actor(array $actor): array
         'public_key_pem' => (string)$actor['public_key_pem'],
         'key_owner_uri' => (string)$actor['key_owner_uri'],
         'document_json' => $documentJson,
-    ]);
+    ];
+    $table = bms_table('activitypub_remote_actors');
+    $row = bms_activitypub_own_remote_actor_row((string)$actor['actor_uri']);
+    if ($row === null) {
+        try {
+            bms_db()->prepare('INSERT INTO ' . $table . ' (' . implode(', ', array_keys($values)) . ', fetched_at, expires_at, created_at, updated_at) VALUES (:' . implode(', :', array_keys($values))
+                . ', UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), UTC_TIMESTAMP(), UTC_TIMESTAMP())')->execute($values);
+        } catch (PDOException $e) {
+            // Another request stored the actor, or one like it, since.
+            $row = (int)($e->errorInfo[1] ?? 0) === 1062 ? bms_activitypub_own_remote_actor_row((string)$actor['actor_uri'], true) : null;
+            if ($row === null) {
+                throw $e;
+            }
+        }
+    }
+    if ($row !== null) {
+        bms_db()->prepare('UPDATE ' . $table . " SET document_json = IF(lifecycle_state = 'deleted', '{}', :document_json), lifecycle_state = IF(lifecycle_state = 'deleted', 'deleted', 'active'), actor_uri = :actor_uri, actor_type = :actor_type, preferred_username = :preferred_username, display_name = :display_name, inbox_url = :inbox_url, shared_inbox_url = :shared_inbox_url, public_key_id = :public_key_id, public_key_pem = :public_key_pem, key_owner_uri = :key_owner_uri, fetched_at = UTC_TIMESTAMP(), expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), last_fetch_status = NULL, last_fetch_error = NULL, failure_count = 0, last_failed_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id")
+            ->execute($values + ['id' => (int)$row['id']]);
+    }
     $stored = bms_activitypub_cached_remote_actor((string)$actor['actor_uri'], true);
     if (!is_array($stored)) {
         throw new RuntimeException('The remote actor cache write did not persist.');
@@ -398,9 +485,7 @@ function bms_activitypub_discover_remote_actor(string $actorUri, bool $force = f
             return $cached;
         }
     }
-    $state = bms_db()->prepare('SELECT lifecycle_state FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
-    $state->execute(['actor_uri' => $actorUri]);
-    if ((string)$state->fetchColumn() === 'deleted') {
+    if ((string)(bms_activitypub_own_remote_actor_row($actorUri)['lifecycle_state'] ?? '') === 'deleted') {
         throw new BmsActivityPubSecurityException('The remote actor is permanently deleted.', 410);
     }
     try {
@@ -432,10 +517,8 @@ function bms_activitypub_discover_remote_actor(string $actorUri, bool $force = f
  */
 function bms_activitypub_remote_actor_stored_with_long_identifier(string $actorUri): ?array
 {
-    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
-    $stmt->execute(['actor_uri' => $actorUri]);
-    $actor = $stmt->fetch();
-    if (!is_array($actor)) {
+    $actor = bms_activitypub_remote_actor_row($actorUri);
+    if ($actor === null) {
         return null;
     }
     $long = array_filter(
@@ -673,17 +756,13 @@ function bms_activitypub_result_adds_reply(string $resultCode): bool
  * places when it is stored. An Update or a Delete of a note the site has
  * takes none, and neither does a remote reply. Past either limit the
  * request gets 429, which servers retry later. The places are kept in the
- * shared rate limit store. The account counts as the site keeps the owner's
- * follow of it: every spelling of its id that the database takes for that
- * account counts as that account.
+ * shared rate limit store.
  *
  * @return list<int> The places' hits.
  */
 function bms_activitypub_take_new_followed_note_places(string $actorUri, string $clientAddress): array
 {
-    $following = bms_activitypub_following_row_by_actor($actorUri);
-    $accountUri = is_array($following) ? (string)$following['actor_uri'] : $actorUri;
-    $account = bms_throttle_take('activitypub_new_note_actor', [bms_text_lower($accountUri)], 200, 86400, ['inclusive' => true]);
+    $account = bms_throttle_take('activitypub_new_note_actor', [bms_text_lower($actorUri)], 200, 86400, ['inclusive' => true]);
     if (!$account['allowed']) {
         throw new BmsActivityPubSecurityException('Too many new notes from this actor today. Try again later.', 429);
     }
@@ -704,9 +783,7 @@ function bms_activitypub_take_new_followed_note_places(string $actorUri, string 
  * Whether $activity is a Create that would cache a new note from an
  * account the owner follows: a Note, a poll or an article by that account that the site does
  * not have, from an account that accepted the owner's follow and is not
- * blocked, and not a remote reply. The account is found as the site keeps
- * it, by any spelling of its id that the database takes for it, and the
- * note is its own when its author is the account as kept.
+ * blocked, and not a remote reply.
  * bms_activitypub_process_create_or_cache() makes the full checks.
  */
 function bms_activitypub_activity_adds_followed_note(array $activity): bool
@@ -774,10 +851,10 @@ function bms_activitypub_inbox_remote_actor(string $actorUri, bool $refresh, arr
             return $cached;
         }
     }
-    $state = bms_db()->prepare('SELECT lifecycle_state FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
-    $state->execute(['actor_uri' => $actorUri]);
-    $lifecycle = $state->fetchColumn();
-    if ((string)$lifecycle === 'deleted') {
+    // One the site can't tell from another it has is refused here, before
+    // anything is fetched.
+    $row = bms_activitypub_own_remote_actor_row($actorUri);
+    if ((string)($row['lifecycle_state'] ?? '') === 'deleted') {
         throw new BmsActivityPubSecurityException('The remote actor is permanently deleted.', 410);
     }
     if (bms_activitypub_actor_fetch_recently_failed($actorUri)) {
@@ -788,10 +865,10 @@ function bms_activitypub_inbox_remote_actor(string $actorUri, bool $refresh, arr
     $fetcher ??= static fn(string $url): array => bms_activitypub_fetch_json($url, null, $resolver, null, $deadline);
     $place = bms_activitypub_take_lookup_place($actorUri);
     try {
-        if ($lifecycle === false) {
+        if ($row === null) {
             $discovery['new_actor_places'][] = bms_activitypub_take_new_actor_place((string)$discovery['client_address']);
         }
-        $discovery['reservations'] = array_merge($discovery['reservations'], bms_activitypub_reserve_actor_discovery($actorUri, (string)$discovery['client_address'], $lifecycle !== false));
+        $discovery['reservations'] = array_merge($discovery['reservations'], bms_activitypub_reserve_actor_discovery($actorUri, (string)$discovery['client_address'], $row !== null));
     } catch (Throwable $e) {
         bms_activitypub_release_lookup_place($place);
         throw $e;
@@ -1077,14 +1154,19 @@ function bms_activitypub_upsert_follower(array $activity, array $remoteActor, in
     // followers' Follows at the same moment would then wait on each other.
     // When two Follows from one follower cross, the one replaced first may
     // keep its JSON until its receipt is removed after 30 days.
-    $earlier = bms_db()->prepare('SELECT follow_receipt_id, response_activity_uri FROM ' . bms_table('activitypub_followers') . ' WHERE actor_uri = :actor_uri LIMIT 1');
+    $earlier = bms_db()->prepare('SELECT actor_uri, state, follow_receipt_id, response_activity_uri FROM ' . bms_table('activitypub_followers') . ' WHERE actor_uri = :actor_uri LIMIT 1');
     $earlier->execute(['actor_uri' => $actorUri]);
     $earlierFollower = $earlier->fetch() ?: [];
+    // Another account's, whose ID the database takes for this one's. Once that
+    // one follows no more, its row is this one's.
+    if ($earlierFollower !== [] && !hash_equals((string)$earlierFollower['actor_uri'], $actorUri) && !in_array((string)$earlierFollower['state'], ['removed', 'rejected'], true)) {
+        throw new BmsActivityPubSecurityException(BMS_ACTIVITYPUB_LIKE_ANOTHER, 409);
+    }
     $earlierReceiptId = (int)($earlierFollower['follow_receipt_id'] ?? 0);
     bms_activitypub_supersede_responses_of($earlierFollower);
     $sql = 'INSERT INTO ' . bms_table('activitypub_followers') . ' (remote_actor_id, actor_uri, follow_activity_uri, follow_receipt_id, state, response_activity_uri, followed_at, moderated_at, created_at, updated_at) '
         . 'VALUES (:remote_actor_id, :actor_uri, :follow_activity_uri, :follow_receipt_id, :state, NULL, UTC_TIMESTAMP(), :moderated_at, UTC_TIMESTAMP(), UTC_TIMESTAMP()) '
-        . 'ON DUPLICATE KEY UPDATE remote_actor_id = VALUES(remote_actor_id), follow_activity_uri = VALUES(follow_activity_uri), follow_receipt_id = VALUES(follow_receipt_id), moderated_at = IF(state IN (\'blocked\', \'accepted\'), moderated_at, VALUES(moderated_at)), state = IF(state IN (\'blocked\', \'accepted\'), state, VALUES(state)), response_activity_uri = NULL, followed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()';
+        . 'ON DUPLICATE KEY UPDATE remote_actor_id = VALUES(remote_actor_id), actor_uri = VALUES(actor_uri), follow_activity_uri = VALUES(follow_activity_uri), follow_receipt_id = VALUES(follow_receipt_id), moderated_at = IF(state IN (\'blocked\', \'accepted\'), moderated_at, VALUES(moderated_at)), state = IF(state IN (\'blocked\', \'accepted\'), state, VALUES(state)), response_activity_uri = NULL, followed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()';
     $stmt = bms_db()->prepare($sql);
     $stmt->execute([
         'remote_actor_id' => (int)$remoteActor['id'],
@@ -1133,7 +1215,7 @@ function bms_activitypub_follow_response_document(array $follower, string $decis
 function bms_activitypub_queue_follow_response(array $follower, string $decision): ?int
 {
     $decision = $decision === 'accepted' ? 'accepted' : 'rejected';
-    $remoteActor = bms_activitypub_stored_remote_actor((string)$follower['actor_uri']);
+    $remoteActor = bms_activitypub_remote_actor_of($follower);
     if (!is_array($remoteActor)) {
         throw new RuntimeException('The remote actor cache is unavailable for the response delivery.');
     }
@@ -1613,8 +1695,8 @@ function bms_activitypub_process_undo(array $activity): string
     if (is_array($object) && !hash_equals($actorUri, bms_activitypub_actor_reference($object['actor'] ?? null))) {
         throw new BmsActivityPubSecurityException('The Undo actor does not own the Follow.', 400);
     }
-    $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND follow_activity_uri = :follow_activity_uri AND state IN ('pending', 'accepted', 'rejected')");
-    $stmt->execute(['actor_uri' => $actorUri, 'follow_activity_uri' => $followUri]);
+    $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE " . BMS_ACTIVITYPUB_EXACT_ACTOR . " AND follow_activity_uri = :follow_activity_uri AND state IN ('pending', 'accepted', 'rejected')");
+    $stmt->execute(bms_activitypub_exact_actor($actorUri) + ['follow_activity_uri' => $followUri]);
     return $stmt->rowCount() > 0 ? 'follow_undone' : 'undo_unmatched';
 }
 
@@ -1627,10 +1709,10 @@ function bms_activitypub_process_follow_response(array $activity, string $type):
     }
     $state = $type === 'Accept' ? 'accepted' : 'rejected';
     $responseUri = bms_activitypub_identifier_uri((string)($activity['id'] ?? ''), true);
-    $stmt = bms_db()->prepare('SELECT f.id, f.state FROM ' . bms_table('activitypub_following') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = f.remote_actor_id WHERE f.follow_activity_uri = :follow_activity_uri AND a.actor_uri = :actor_uri LIMIT 1 FOR UPDATE');
+    $stmt = bms_db()->prepare('SELECT f.id, f.state, f.actor_uri FROM ' . bms_table('activitypub_following') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = f.remote_actor_id WHERE f.follow_activity_uri = :follow_activity_uri AND a.actor_uri = :actor_uri LIMIT 1 FOR UPDATE');
     $stmt->execute(['follow_activity_uri' => $followUri, 'actor_uri' => $actorUri]);
     $following = $stmt->fetch();
-    if (!is_array($following)) {
+    if (!is_array($following) || !hash_equals((string)$following['actor_uri'], $actorUri)) {
         return 'response_unmatched';
     }
     // An Accept answers a follow that waits for one, never one the owner ended
@@ -1833,8 +1915,8 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         // The activity's places under the inbound limit per actor, and for
         // the six interaction types per actor and type: given back below,
         // with the network's, when no new receipt is stored for it.
-        $activityHits[] = bms_activitypub_enforce_inbound_actor_limit($actorUri);
-        $activityHits[] = bms_activitypub_enforce_stage5_rate_limit($actorUri, $type);
+        $activityHits[] = bms_activitypub_enforce_inbound_actor_limit((string)$remoteActor['actor_uri']);
+        $activityHits[] = bms_activitypub_enforce_stage5_rate_limit((string)$remoteActor['actor_uri'], $type);
     } catch (Throwable $e) {
         array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces, $notePlaces, $discovery['new_actor_places']));
         throw $e;

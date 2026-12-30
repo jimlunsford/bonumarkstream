@@ -924,11 +924,7 @@ function bms_activitypub_reconcile_delivery_target(array $delivery): ?array
  */
 function bms_activitypub_refresh_stored_profile(string $actorUri, BmsActivityPubDeliveryRun $run, ?callable $fetcher = null, ?callable $resolver = null): bool
 {
-    $failures = static function () use ($actorUri): int {
-        $stmt = bms_db()->prepare('SELECT failure_count FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
-        $stmt->execute(['actor_uri' => $actorUri]);
-        return (int)$stmt->fetchColumn();
-    };
+    $failures = static fn(): int => (int)(bms_activitypub_remote_actor_row($actorUri)['failure_count'] ?? 0);
     $before = $failures();
     try {
         bms_activitypub_known_remote_actor($actorUri, true, $fetcher ?? static fn(string $url): array => bms_activitypub_fetch_json($url, null, $resolver, null, microtime(true) + 10.0), $resolver);
@@ -963,15 +959,15 @@ function bms_activitypub_refresh_due_profiles(int $limit = 5, ?callable $fetcher
     $stored = 0;
     for ($try = 0; $try < $limit && $run->hasTime(); $try++) {
         $answering = $run->answeringSql('a.actor_uri');
-        $stmt = bms_db()->prepare('SELECT a.actor_uri FROM ' . bms_table('activitypub_followers') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . " a ON a.id = f.remote_actor_id WHERE f.state = 'accepted' AND a.lifecycle_state <> 'deleted'"
+        $stmt = bms_db()->prepare('SELECT a.id, a.actor_uri FROM ' . bms_table('activitypub_followers') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . " a ON a.id = f.remote_actor_id WHERE f.state = 'accepted' AND a.lifecycle_state <> 'deleted'"
             . ' AND a.fetched_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) AND (a.last_failed_at IS NULL OR a.last_failed_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY))' . $short . $answering['sql']
             . ' ORDER BY a.fetched_at ASC, a.id ASC LIMIT 1');
         $stmt->execute($answering['params']);
-        $actorUri = $stmt->fetchColumn();
-        if ($actorUri === false) {
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
             break;
         }
-        $stored += bms_activitypub_refresh_stored_profile((string)$actorUri, $run, $fetcher, $resolver) ? 1 : 0;
+        $stored += bms_activitypub_refresh_stored_profile(bms_activitypub_remote_actor_row_owner($row), $run, $fetcher, $resolver) ? 1 : 0;
     }
     return ['ok' => true, 'count' => $stored, 'message' => $stored > 0 ? 'Fetched ' . $stored . ' follower profile' . ($stored === 1 ? '' : 's') . ' again.' : ''];
 }
@@ -1001,7 +997,7 @@ function bms_activitypub_check_gone_inbox(array $delivery, BmsActivityPubDeliver
             continue;
         }
         $fetched++;
-        bms_activitypub_refresh_stored_profile((string)$actor['actor_uri'], $run, $fetcher, $resolver);
+        bms_activitypub_refresh_stored_profile(bms_activitypub_remote_actor_row_owner($actor), $run, $fetcher, $resolver);
     }
     $recipients = bms_activitypub_delivery_recipients($delivery);
     $lost = array_values(array_map(static fn(array $actor): int => (int)$actor['id'], array_filter($recipients, static fn(array $actor): bool => (string)$actor['lifecycle_state'] === 'unavailable' && (int)$actor['failure_count'] >= 3)));

@@ -240,6 +240,10 @@ function bms_activitypub_actor_handle(array $actor): string
     return $username !== '' && $host !== '' ? '@' . $username . '@' . $host : '';
 }
 
+/**
+ * Whether the owner blocked $actorUri or its domain. A block counts for every
+ * ID the database takes for the blocked one, since it can store only one.
+ */
 function bms_activitypub_actor_is_blocked(string $actorUri): bool
 {
     $stmt = bms_db()->prepare("SELECT 1 FROM " . bms_table('activitypub_followers') . " WHERE actor_uri = :actor_uri AND state = 'blocked' LIMIT 1");
