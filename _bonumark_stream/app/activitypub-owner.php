@@ -994,6 +994,21 @@ function bms_activitypub_owner_interaction_key(string $type, string $targetUri):
     return hash('sha256', strtolower($type) . "\n" . $targetUri);
 }
 
+/**
+ * The site's copy of the note $objectUri, when the note wasn't sent to the
+ * public or an earlier version didn't keep whom it was sent to, or null. Its
+ * server may not give it out again: only a like, which tells its author and
+ * nobody else, goes by the copy then.
+ */
+function bms_activitypub_kept_private_note(string $objectUri): ?array
+{
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_objects') . " WHERE object_uri = :object_uri AND lifecycle_state = 'active' LIMIT 1");
+    $stmt->execute(['object_uri' => $objectUri]);
+    $note = $stmt->fetch();
+    return is_array($note) && hash_equals((string)$note['object_uri'], $objectUri) && bms_activitypub_cached_note_visibility($note) !== 'public'
+        && !bms_activitypub_actor_is_blocked((string)$note['actor_uri']) ? $note : null;
+}
+
 function bms_activitypub_owner_interact(string $type, string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): array
 {
     if (!bms_activitypub_enabled()) {
@@ -1002,7 +1017,16 @@ function bms_activitypub_owner_interact(string $type, string $targetUri, ?callab
     if (!in_array($type, ['Like', 'Announce'], true)) {
         throw new InvalidArgumentException('Unsupported owner interaction.');
     }
-    $object = bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
+    try {
+        $object = bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
+    } catch (Throwable $e) {
+        // A server that says the note is gone is believed.
+        $gone = $e instanceof BmsActivityPubSecurityException && $e->httpStatus() === 410;
+        $object = $type === 'Like' && !$gone ? bms_activitypub_kept_private_note(trim($targetUri)) : null;
+        if ($object === null) {
+            throw $e;
+        }
+    }
     if ($type === 'Announce') {
         // An earlier version didn't keep whom a note was sent to: its server
         // is asked once more.

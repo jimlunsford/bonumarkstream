@@ -25,6 +25,9 @@
  *   request caches while it is under way adds no note, and takes no place;
  * - a followed account's note that answers an http: address is kept, without
  *   that link (Work 93);
+ * - a note that wasn't sent to the public, and that its server doesn't give
+ *   out again, can be liked by the copy the site has, and not boosted
+ *   (Work 93);
  * - a followed account's note whose link is longer than 500 bytes is kept,
  *   and links to its id instead, in the inbox and in the owner's like,
  *   boost or reply of a note the site fetches.
@@ -402,6 +405,43 @@ bts_section('A note that answers an http: address is kept, without that link', s
     bts_check($update['result'] === 'remote_note_updated' && $cached($account . '/notes/answer-0')['content_text'] === 'Changed.', 'An Update of such a note changes it (' . bts_show($update) . ')');
     $bad = $send($wrap('Create', $note($account, 'answer-bad', ['inReplyTo' => 'https://user:word@other.example/notes/4']), 'answer-bad'), '198.51.100.90');
     bts_check($bad['status'] === 400 && $cached($account . '/notes/answer-bad') === [], 'One that names an address no ID can be is refused, as before (' . bts_show($bad) . ')');
+});
+
+bts_section('A note its server doesn\'t give out again is liked by the copy the site has', static function () use ($follow, $send, $note, $wrap, $cached, &$documents, &$fetches, $fetcher, $resolver): void {
+    $account = $follow('https://quiet.example/users/uma', '198.51.100.91');
+    $followers = ['to' => [$account . '/followers']];
+    $id = static fn(int $number): string => $account . '/notes/quiet-' . $number;
+    // Its server answers 404 for each but one, for which it says 410.
+    $asked = static fn(string $url): array => $url === $id(4) ? throw new BmsActivityPubSecurityException('The remote document is gone.', 410) : $fetcher($url);
+    /** Like or boost a note: whom the activity is for, or why not. */
+    $act = static function (string $type, string $objectUri) use ($asked, $resolver): string {
+        try {
+            $result = bms_activitypub_owner_interact($type, $objectUri, $asked, $resolver);
+        } catch (Throwable $e) {
+            return $e->getMessage();
+        }
+        $payload = bms_db()->prepare('SELECT payload_json FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = ?');
+        $payload->execute([(int)$result['delivery_id']]);
+        $sent = (array)json_decode((string)$payload->fetchColumn(), true);
+        return $result['interaction']['state'] . ', for ' . implode(' and ', array_merge((array)($sent['to'] ?? []), (array)($sent['cc'] ?? []))) . ', of ' . basename((string)($sent['object'] ?? ''));
+    };
+    $got = [];
+    foreach (['to its followers' => $followers, 'to the owner alone' => ['to' => ['https://example.test/activitypub/actor']], 'kept by an earlier version, which didn\'t say whom it was for' => $followers, 'to the public' => [], 'gone from its server' => $followers, 'deleted here' => $followers] as $what => $addresses) {
+        $number = count($got);
+        $send($wrap('Create', $note($account, 'quiet-' . $number, $addresses), 'quiet-' . $number), '198.51.100.91');
+        // The 15 minutes its copy is good for are over.
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_objects') . ' SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE)' . ($number === 2 ? ", metadata_json = '{}'" : '') . ($number === 5 ? ", lifecycle_state = 'deleted'" : '') . ' WHERE object_uri = ?')->execute([$id($number)]);
+        $got[$what] = [$act('Like', $id($number)), $act('Announce', $id($number))];
+    }
+    $missing = 'The remote document was not available.';
+    $liked = static fn(int $number): string => 'active, for ' . $account . ', of quiet-' . $number;
+    bts_check_same($got, ['to its followers' => [$liked(0), $missing], 'to the owner alone' => [$liked(1), $missing], 'kept by an earlier version, which didn\'t say whom it was for' => [$liked(2), $missing], 'to the public' => [$missing, $missing],
+        'gone from its server' => array_fill(0, 2, 'The remote document is gone.'), 'deleted here' => array_fill(0, 2, 'The remote object is permanently deleted in the local cache.')], 'A like and a boost of one that was sent');
+    bts_check(($fetches[$id(0)] ?? 0) === 2 && ($fetches[$id(5)] ?? 0) === 0, 'Its server is asked first, but for one that is deleted here');
+    // Its server gives it out: that is what counts.
+    $documents[$id(0)] = $note($account, 'quiet-0', $followers + ['content' => '<p>As it is now.</p>']);
+    $act('Like', $id(0));
+    bts_check($cached($id(0))['content_text'] === 'As it is now.', 'Given out again, it is kept as it is now');
 });
 
 bts_section('A note whose link is longer than 500 bytes is kept, and links to its id', static function () use ($follow, $send, $note, $wrap, $cached, $brief, &$documents, $fetcher, $resolver): void {
