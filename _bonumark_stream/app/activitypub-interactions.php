@@ -386,7 +386,7 @@ function bms_activitypub_object_as_note(mixed $object): ?array
     // A name is text, not HTML.
     $name = static fn(mixed $named): string => is_array($named) ? $escape(bms_text_substr(bms_activitypub_text_field($named, 'name'), 0, 500)) : '';
     $title = $name($object);
-    $url = bms_activitypub_remote_link_url(bms_activitypub_text_field($object, 'url')) ?: bms_activitypub_remote_link_url(bms_activitypub_text_field($object, 'id'));
+    $url = bms_activitypub_remote_link_url(bms_activitypub_text_field($object, 'url')) ?: bms_activitypub_identifier_link_url(bms_activitypub_text_field($object, 'id'));
     $link = static fn(string $words): string => $url !== '' ? '<p><a href="' . $escape($url) . '">' . $words . '</a></p>' : '';
     if ($type === 'question') {
         $options = '';

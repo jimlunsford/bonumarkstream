@@ -11,6 +11,8 @@
  * - an answer to a note names its author, and its page says what it answers
  *   when that note is public;
  * - replies and followed notes that are only a picture, polls and articles;
+ * - a reply whose address, or whose writer's, has letters past ASCII links to
+ *   both (Work 94);
  * - an approved reply that changes waits for approval again, and so does a
  *   private one that is sent to the public;
  * - whom a note was sent to, and no Boost of one that isn't public;
@@ -290,6 +292,24 @@ bts_section('and in Following', static function () use ($ann): void {
     bts_check(!str_contains(apc_following($article)['content_html'], 'In short') && apc_following($article)['summary'] === 'In short', 'A sensitive article\'s summary is its warning');
     bts_check(apc_update($ann, $poll) === '202 remote_note_updated' && str_contains(apc_following($poll)['content_html'], '<li>That</li>'), 'An Update of a poll is taken');
     bts_check(apd_sql("SELECT DISTINCT object_type FROM {p}activitypub_remote_objects") === [['object_type' => 'Note']], 'Each is kept as a note');
+});
+
+bts_section('A reply whose address has letters past ASCII links to it, and to its writer', static function (): void {
+    $post = apc_save('A post answered from afar');
+    $object = (string)bms_activitypub_local_object($post)['object_uri'];
+    $jorg = 'https://masto.example/users/jörg';
+    apd_follower('masto.example', 'jörg');
+    $link = 'https://masto.example/users/j%C3%B6rg';
+    foreach (['picture' => [[], ['attachment' => [APC_PICTURE]], 'Picture: My cat'], 'poll' => [['<p>Tea?</p>'], ['type' => 'Question', 'oneOf' => [['type' => 'Note', 'name' => 'Yes']]], 'Open the poll'], 'article' => [[], ['type' => 'Article', 'name' => 'Snow', 'url' => 'https://masto.example/@jörg/schnee'], 'Read the article']] as $kind => [$text, $more, $words]) {
+        $note = apc_note($jorg, $text[0] ?? '', $more + ['id' => $jorg . '/statuses/grüße-' . $kind, 'inReplyTo' => $object]);
+        bts_expect(apc_create($jorg, $note) === '202 reply_pending', 'A reply from there that is a ' . $kind . ' is taken');
+        bms_activitypub_moderate_remote_reply((int)apc_reply_row($note)['id'], 'approve', 1);
+        $html = apc_comments($post);
+        bts_check(str_contains($html, '<a href="' . $link . '/statuses/gr%C3%BC%C3%9Fe-' . $kind . '" rel="nofollow noopener noreferrer">' . $words . '</a>'), 'Its link leads there: ' . $words);
+    }
+    preg_match_all('#<a href="([^"]*)"><bdi>#', $html, $writers);
+    bts_check($writers[1] === [$link, $link, $link], 'Each writer\'s name links to their profile (' . bts_show($writers[1]) . ')');
+    bts_check(!str_contains($html, 'href="#"'), 'No link leads nowhere');
 });
 
 bts_section('An approved reply that changes waits for approval again', static function () use ($ann): void {
