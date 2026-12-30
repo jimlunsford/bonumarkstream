@@ -19,6 +19,13 @@
  *   while the change waited, is sent: it stores nothing. The new address
  *   is the account's.
  *
+ * A reset link is stored, and mailed, only while the account is active and
+ * still has the address it goes to (Work 93). A request held between finding
+ * the account and storing its link, while the address is confirmed, changed in
+ * the account editor or removed, or the account is deactivated, stores and
+ * mails nothing. One that comes while a confirmation is under way waits for
+ * it, and does the same.
+ *
  * The mail is held by a local sendmail, the confirmation by a prepend file
  * that wraps the site's database statements, so each case runs the same
  * way every time, with no timing.
@@ -60,12 +67,13 @@ chmod($sendmail, 0700);
 // The prepend file: a request whose X-Bonumark-Test-Hold header says
 // "links", while $hold exists, writes $held and waits there, right before
 // the statement that stops the account's reset links, until the test
-// removes $hold.
+// removes $hold. One whose header says "store" waits before the statement
+// that stores a reset link.
 $prepend = $work . '/hold-before-links.php';
 file_put_contents($prepend, str_replace(['ESR_HOLD', 'ESR_HELD'], [var_export($hold, true), var_export($held, true)], <<<'PHP'
     <?php
     // Written by scripts/email-change-stops-reset-links-runtime-test.php.
-    if ((string)($_SERVER['HTTP_X_BONUMARK_TEST_HOLD'] ?? '') === 'links') {
+    if (in_array((string)($_SERVER['HTTP_X_BONUMARK_TEST_HOLD'] ?? ''), ['links', 'store'], true)) {
         $esrRoot = dirname((string)$_SERVER['SCRIPT_FILENAME']);
         while ($esrRoot !== dirname($esrRoot) && !is_file($esrRoot . '/_bonumark_stream/app/auth.php')) {
             $esrRoot = dirname($esrRoot);
@@ -81,7 +89,7 @@ file_put_contents($prepend, str_replace(['ESR_HOLD', 'ESR_HELD'], [var_export($h
 
             public function execute(?array $params = null): bool
             {
-                if (!self::$done && preg_match('/^UPDATE \S+password_reset_tokens SET used_at = NOW\(\) WHERE user_id = :user_id AND used_at IS NULL$/', $this->queryString) === 1) {
+                if (!self::$done && preg_match($_SERVER['HTTP_X_BONUMARK_TEST_HOLD'] === 'store' ? '/^INSERT INTO \S+password_reset_tokens /' : '/^UPDATE \S+password_reset_tokens SET used_at = NOW\(\) WHERE user_id = :user_id AND used_at IS NULL$/', $this->queryString) === 1) {
                     self::$done = true;
                     clearstatcache();
                     if (is_file(ESR_HOLD)) {
@@ -224,7 +232,7 @@ function esr_waiting_on_users(string $site, int $own): bool
         $row = array_change_key_case($row, CASE_LOWER);
         $statement = (string)($row['info'] ?? '');
         if ((int)($row['id'] ?? 0) !== $own && str_contains($statement, bts_site($site)['prefix'] . 'users')
-            && (stripos(ltrim($statement), 'UPDATE') === 0 || stripos($statement, 'FOR UPDATE') !== false)) {
+            && (stripos(ltrim($statement), 'UPDATE') === 0 || stripos($statement, 'FOR UPDATE') !== false || stripos($statement, 'LOCK IN SHARE MODE') !== false)) {
             return true;
         }
     }
@@ -299,6 +307,78 @@ bts_section('A reset sent while an email change is confirmed stores nothing', st
     bts_check($confirmAnswer['status'] === 200 && str_contains($confirmAnswer['body'], 'Email address confirmed.'), 'The confirmation answers "Email address confirmed." (HTTP ' . $confirmAnswer['status'] . ')');
     bts_check((string)$account['email'] === ESR_NEW_EMAIL && (string)($account['pending_email'] ?? '') === '', 'The new address is the account\'s');
     bts_check(str_contains(bts_request($site, '/account.php', $reader)['body'], 'value="sign_out_other_devices"'), 'The commenter stays signed in');
+});
+
+/** The commenter's reset links that still work, and to whom one was mailed. */
+function esr_links(string $site, string $mail): array
+{
+    $live = (int)bts_pdo()->query('SELECT COUNT(*) FROM ' . esr_table($site, 'password_reset_tokens') . ' WHERE used_at IS NULL AND expires_at >= NOW()')->fetchColumn();
+    return [$live, array_values(array_filter(['reader@example.test', ESR_NEW_EMAIL], static fn(string $to): bool => esr_mailed_token($mail, $to, 'reset') !== ''))];
+}
+
+bts_section('A reset link asked for as the account changes is neither stored nor mailed', static function () use ($site, $mail, $hold, $held): void {
+    $reader = (int)bts_row($site, 'users', 'username = ?', ['reader'])['id'];
+    $ask = static function (array $headers) use ($site): array {
+        $visitor = [];
+        $form = bts_form_fields(bts_request($site, '/account.php?action=forgot', $visitor)['body'], 'name="action" value="forgot_password"');
+        return [esr_send($site, '/account.php', $visitor, array_merge($form, ['username_or_email' => 'reader']), $headers), $visitor];
+    };
+    $usual = 'If an account matches that information, a password reset email has been sent.';
+    $changes = [
+        'its new address is confirmed' => static function () use ($site, $mail): bool {
+            $jar = bts_login($site, 'reader', BTS_OWNER_PASSWORD, ['path' => '/account.php']);
+            $form = bts_form_fields(bts_request($site, '/account.php', $jar)['body'], 'name="action" value="account_details"');
+            bts_request($site, '/account.php', $jar, array_merge($form, ['email' => ESR_NEW_EMAIL, 'current_password' => BTS_OWNER_PASSWORD]));
+            return str_contains(bts_request($site, '/account.php?action=confirm_email&token=' . rawurlencode(esr_mailed_token($mail, ESR_NEW_EMAIL, 'confirm_email')), $jar)['body'], 'Email address confirmed.');
+        },
+        'the owner gives it another address' => static function () use ($site, $reader): bool {
+            $owner = bts_login($site);
+            $form = bts_form_fields(bts_request($site, '/admin/user-edit.php?id=' . $reader, $owner)['body'], 'value="update_account"');
+            return bts_request($site, '/admin/user-edit.php?id=' . $reader, $owner, array_merge($form, ['email' => ESR_NEW_EMAIL]))['status'] === 302;
+        },
+        'it removes its address' => static function () use ($site): bool {
+            $jar = bts_login($site, 'reader', BTS_OWNER_PASSWORD, ['path' => '/account.php']);
+            $form = bts_form_fields(bts_request($site, '/account.php', $jar)['body'], 'name="action" value="account_details"');
+            return bts_request($site, '/account.php', $jar, array_merge($form, ['email' => '', 'current_password' => BTS_OWNER_PASSWORD]))['status'] === 302;
+        },
+        'the owner deactivates it' => static function () use ($site, $reader): bool {
+            $owner = bts_login($site);
+            $page = bts_request($site, '/admin/users.php', $owner);
+            return bts_request($site, '/admin/users.php', $owner, ['csrf_token' => bts_token($page['body']), 'action' => 'deactivate', 'user_id' => (string)$reader])['status'] === 302;
+        },
+        '' => static fn(): bool => true,
+    ];
+    foreach ($changes as $what => $change) {
+        esr_reset($site, $mail);
+        @unlink($held);
+        file_put_contents($hold, '');
+        [$socket, $visitor] = $ask(['X-Bonumark-Test-Hold: store']);
+        $wasHeld = esr_wait(static fn(): bool => is_file($held));
+        $changed = $change();
+        unlink($hold);
+        $answer = esr_answer($socket, $visitor);
+        $label = $what === '' ? 'Held the same way with no change' : 'Asked for just before ' . $what;
+        bts_check($wasHeld && $changed && $answer['status'] === 200 && str_contains($answer['body'], $usual), $label . ', the request answers as always');
+        bts_check_same(esr_links($site, $mail), $what === '' ? [1, ['reader@example.test']] : [0, []], $label . ': the links that work, and where one was mailed');
+    }
+
+    // The confirmation has stored the new address, and isn't finished yet.
+    esr_reset($site, $mail);
+    $jar = bts_login($site, 'reader', BTS_OWNER_PASSWORD, ['path' => '/account.php']);
+    $form = bts_form_fields(bts_request($site, '/account.php', $jar)['body'], 'name="action" value="account_details"');
+    bts_request($site, '/account.php', $jar, array_merge($form, ['email' => ESR_NEW_EMAIL, 'current_password' => BTS_OWNER_PASSWORD]));
+    $own = (int)bts_pdo()->query('SELECT CONNECTION_ID()')->fetchColumn();
+    @unlink($held);
+    file_put_contents($hold, '');
+    $confirm = esr_send($site, '/account.php?action=confirm_email&token=' . rawurlencode(esr_mailed_token($mail, ESR_NEW_EMAIL, 'confirm_email')), $jar, null, ['X-Bonumark-Test-Hold: links']);
+    $wasHeld = esr_wait(static fn(): bool => is_file($held));
+    [$socket, $visitor] = $ask([]);
+    $went = esr_wait(static fn(): bool => esr_waiting_on_users($site, $own) || esr_answered($socket));
+    unlink($hold);
+    $confirmed = esr_answer($confirm, $jar);
+    $answer = esr_answer($socket, $visitor);
+    bts_check($wasHeld && $went && str_contains($confirmed['body'], 'Email address confirmed.') && str_contains($answer['body'], $usual), 'Asked for while the confirmation is under way, the request answers as always');
+    bts_check_same(esr_links($site, $mail), [0, []], 'Asked for while the confirmation is under way: the links that work, and where one was mailed');
 });
 
 bts_section('Without an email change, a reset by email stores its password', static function () use ($site, $mail): void {

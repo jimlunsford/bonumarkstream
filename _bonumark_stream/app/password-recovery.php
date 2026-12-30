@@ -74,17 +74,26 @@ function bms_password_recovery_url(string $token): string
     return bms_mailed_site_url('account.php?action=reset&token=' . rawurlencode($token));
 }
 
-function bms_password_recovery_store_token(int $userId, string $token): void
+/**
+ * Store the reset link $token, to be mailed to $mailedTo, in place of the
+ * account's earlier ones: only while the account is active and has that
+ * address, in one statement, which waits for a change of either that is under
+ * way. Returns whether it is stored. A link that isn't must not be mailed.
+ */
+function bms_password_recovery_store_token(int $userId, string $token, string $mailedTo): bool
 {
     $pdo = bms_db();
     bms_retire_password_reset_links($userId);
 
-    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('password_reset_tokens') . ' (user_id, token_hash, requested_ip_hash, expires_at, used_at, created_at) VALUES (:user_id, :token_hash, :requested_ip_hash, DATE_ADD(NOW(), INTERVAL 1 HOUR), NULL, NOW())');
+    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('password_reset_tokens') . ' (user_id, token_hash, requested_ip_hash, expires_at, used_at, created_at) SELECT u.id, :token_hash, :requested_ip_hash, DATE_ADD(NOW(), INTERVAL 1 HOUR), NULL, NOW() FROM '
+        . bms_table('users') . " u WHERE u.id = :user_id AND u.status = 'active' AND u.email = :mailed_to LOCK IN SHARE MODE");
     $stmt->execute([
         'user_id' => $userId,
         'token_hash' => bms_password_recovery_token_hash($token),
         'requested_ip_hash' => bms_password_recovery_ip_hash(),
+        'mailed_to' => $mailedTo,
     ]);
+    return $stmt->rowCount() === 1;
 }
 
 function bms_password_recovery_send_email(array $user, string $token): void
@@ -130,8 +139,9 @@ function bms_password_recovery_request_reset(string $identifier): string
         $email = is_array($user) ? trim((string)($user['email'] ?? '')) : '';
         if ($user && $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) && bms_password_recovery_account_allowed((int)$user['id'])) {
             $token = bms_password_recovery_token();
-            bms_password_recovery_store_token((int)$user['id'], $token);
-            bms_password_recovery_send_email($user, $token);
+            if (bms_password_recovery_store_token((int)$user['id'], $token, (string)$user['email'])) {
+                bms_password_recovery_send_email($user, $token);
+            }
         }
     } catch (Throwable $e) {
         // The answer is the same whether or not an email was sent.
