@@ -425,32 +425,27 @@ function bms_place_from_page(array $page): ?array
     ];
 }
 
+/** The fields that hold a post's own copy of its place. */
+const BMS_PLACE_FIELDS = ['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'];
+
 /**
  * The place of the Stream Post the form being sent holds. A post keeps its own
  * copy of its place: it takes a new one from Local Places only when the place
  * was picked in this form (location_place_picked), or is another place than
- * $stored, the post it edits, has. "Show as" sets how this post shows its
- * copy. A new post has no $stored.
+ * the form was opened with. Without either, the copy the form was opened with
+ * stays, by the name it had, whatever became of the place since. "Show as"
+ * sets how this post shows its copy. $stored is the post the form edits; a
+ * new post has none.
  */
 function bms_place_request_fields(?array $stored = null): array
 {
-    $existing = is_array($stored['front_matter'] ?? null) ? $stored['front_matter'] : [];
-    $keys = ['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'];
-    $kept = [];
-    foreach ($keys as $key) {
-        $value = trim((string)($existing[$key] ?? ''));
-        if ($value !== '') {
-            $kept[$key] = $value;
-        }
-    }
     if (!array_key_exists('location_control_present', $_POST)) {
-        return $kept;
+        return bms_fields_held((array)$stored, BMS_PLACE_FIELDS);
     }
-    $placeId = max(0, (int)($_POST['location_place_id'] ?? 0));
-    if ($placeId < 1) {
-        return [];
-    }
-    $same = (int)($existing['location_place_id'] ?? 0) === $placeId;
+    $kept = bms_fields_as_opened('location_as_opened', $stored, BMS_PLACE_FIELDS);
+    $sentId = trim(bms_request_text($_POST, 'location_place_id'));
+    $placeId = max(0, (int)$sentId);
+    $same = $placeId > 0 && $placeId === (int)($kept['location_place_id'] ?? 0);
     $picked = (string)($_POST['location_place_picked'] ?? '') === '1';
     $place = !$same || $picked ? bms_place_get($placeId) : null;
     if ($place !== null) {

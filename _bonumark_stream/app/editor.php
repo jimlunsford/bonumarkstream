@@ -117,6 +117,7 @@ function bms_editor_refuse(string $url, ?array $stored, string $message, string 
     $isStream = $stored !== null && (string)($stored['post_type'] ?? 'stream') === 'stream';
     if ($isStream && isset($sent['location_control_present'])) {
         $sent['place'] = bms_place_request_fields($stored);
+        $sent['card'] = bms_stream_link_preview_request_fields($stored, false);
     }
     if ($changed) {
         $sent['content_hash'] = bms_editor_content_hash($stored);
@@ -163,13 +164,15 @@ function bms_editor_typed(array $page, string $name, string $stored): string
     return is_string($typed) ? $typed : $stored;
 }
 
-/** The form fields that say which version of $page the editor was opened on. */
+/** The form fields that say which version of $page the editor was opened on, and with which place and link card. */
 function bms_editor_version_inputs(array $page): string
 {
     $input = static fn(string $name, string $value): string => '<input type="hidden" name="' . $name . '" value="' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '">' . "\n";
     return $input('editor_key', bin2hex(random_bytes(8)))
         . $input('content_hash', bms_editor_typed($page, 'content_hash', bms_editor_content_hash($page)))
-        . $input('autosave_saved_at', bms_editor_autosave_saved_at($page));
+        . $input('autosave_saved_at', bms_editor_autosave_saved_at($page))
+        // A Page has neither a place nor a link card.
+        . ((string)($page['post_type'] ?? 'stream') === 'stream' ? bms_as_opened_input('location_as_opened', $page, BMS_PLACE_FIELDS) . bms_as_opened_input('link_card_as_opened', $page, BMS_LINK_PREVIEW_FIELDS) : '');
 }
 
 /**
@@ -554,6 +557,9 @@ function bms_stream_editor_gallery_items(array $page): array
 function bms_stream_link_card_fields(array $page): void
 {
     require_once __DIR__ . '/link-preview.php';
+    if (isset($page['typed']['card'])) {
+        $page = $page['typed']['card'] + array_fill_keys(BMS_LINK_PREVIEW_FIELDS, '') + $page;
+    }
     $card = bms_link_preview_from_page($page);
     if ($card['url'] === '') {
         return;
@@ -1095,7 +1101,7 @@ function bms_stream_location_fields(array $page = []): void
     echo '<section class="side-card editor-secondary-card editor-location-card" data-editor-card="location" data-editor-default-collapsed="1" aria-label="Location">';
     echo '<h3>Location</h3>';
     if (isset($page['typed']['place'])) {
-        $page = $page['typed']['place'] + array_fill_keys(['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'], '') + $page;
+        $page = $page['typed']['place'] + array_fill_keys(BMS_PLACE_FIELDS, '') + $page;
     }
     echo bms_place_picker_markup($page, 'editor');
     echo '</section>';
