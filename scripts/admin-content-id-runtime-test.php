@@ -7,7 +7,8 @@
  * - the owner reaches the post by its id;
  * - a commenter is refused, by id as by file, as before;
  * - an unknown id, a post in Trash and a post of the other kind are answered
- *   as an unknown file and a file in Trash are, and change nothing;
+ *   as an unknown file and a file in Trash are, and change nothing. The two
+ *   editors say of a post in Trash that it is there (Work 93);
  * - an address by section and file still works: a GET goes to the screen's
  *   address by id, and a POST from a page opened before is accepted;
  * - an action without the session's token is refused, by id as by file;
@@ -290,7 +291,8 @@ bts_section('Admin screens name a post by its id', static function () use ($sour
         $isPage = $screen === 'page-edit.php';
         $trashedId = $get($path . '?id=' . $ids[$isPage ? 'screen-page-trashed' : 'screen-trashed'], $owner);
         $trashedFile = $get($path . '?type=' . $type . '&file=' . ($isPage ? 'screen-page-trashed' : 'screen-trashed') . '.md', $owner);
-        bts_check($trashedId === $unknownFile && $trashedFile === $unknownFile, $screen . ' answers a post in Trash by id as by file: not found (' . bts_show($trashedId) . ')');
+        $inTrash = match ($screen) { 'edit.php' => 'This post is in Trash', 'page-edit.php' => 'This Page is in Trash', default => $notFound };
+        bts_check($trashedId === ['status' => 404, 'heading' => $inTrash] && $trashedFile === $unknownFile, $screen . ' answers a post in Trash by id with "' . $inTrash . '", and by file as an unknown file (' . bts_show($trashedId) . ')');
         $noRow = $get($path . '?type=' . $type . '&file=' . ($isPage ? 'screen-page-no-row' : 'screen-no-row') . '.md', $owner);
         bts_check($noRow === $unknownFile, $screen . ' answers a file with no row as before, as an unknown file (' . bts_show($noRow) . ')');
         if ($screen !== 'preview.php') {
@@ -414,7 +416,9 @@ bts_section('The editors save a post named by its id', static function () use ($
         bts_check($noToken['status'] === 403 && cid_state($site) === $state, $screen . ' refuses a save by id without the session\'s token, and changes nothing (HTTP ' . $noToken['status'] . ')');
         foreach (['an unknown id' => CID_UNKNOWN, 'a post in Trash' => $ids[$base . '-trashed']] as $what => $id) {
             $missing = cid_answer($site, bts_request($site, $path . '?id=' . $id, $owner, [$field => 'Missing.'] + $fields), $owner);
-            bts_check($missing['status'] === 404 && cid_state($site) === $state, $screen . ' answers a save for ' . $what . ' as not found, and changes nothing (' . bts_show($missing) . ')');
+            // An editor keeps what was typed, and its address says where the post is.
+            $answers = ($missing['then'] ?? $missing['status']) === 404 && ($missing['status'] === 404 || ($id !== CID_UNKNOWN && $screen !== 'quick-edit.php' && str_starts_with($missing['location'], $path . '?id=' . $id . '&typed=')));
+            bts_check($answers && cid_state($site) === $state, $screen . ' answers a save for ' . $what . ' as not found, and changes nothing (' . bts_show($missing) . ')');
         }
     }
     bts_site_stop($site);
