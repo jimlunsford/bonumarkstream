@@ -341,6 +341,33 @@ bts_section('A post that is tried again goes before its edit', static function (
         bts_check_same([$meanwhile, $run()], [[['Create https://masto.example/new', 'Update https://masto.example/new'], []], ['Create https://masto.example/inbox', 'Update https://masto.example/inbox']], 'Where the old inbox ' . $how . ' and one of two followers has a new one, that one gets the post, then the edit, and the other waits for both:');
     }
 
+    // The inbox is another one for a while, and the first again.
+    apd_clear();
+    $ann = apd_follower('masto.example', 'ann');
+    $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503, 'https://masto.example/new' => 503];
+    $post = apd_publish('There and back.');
+    $run();
+    $moves = static fn(string $inbox): mixed => apd_sql('UPDATE {p}activitypub_remote_actors SET shared_inbox_url = ? WHERE id = ?', ['https://masto.example/' . $inbox, $ann]);
+    $moves('new');
+    $edit($post, 'There and back again.');
+    $run();
+    $moves('inbox');
+    $GLOBALS['apd_answers'] = [];
+    $wait(0);
+    bts_check_same([...$run(), ...$run()], ['Create https://masto.example/inbox', 'Update https://masto.example/inbox'], 'Where the old inbox is the right one again, it gets the post, then the edit:');
+
+    // Retry on the post in Admin, before its time: the edit goes right after it.
+    apd_clear();
+    apd_follower('masto.example', 'ann');
+    $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503];
+    $post = apd_publish('By hand.');
+    $run();
+    $wait(36000);
+    $edit($post, 'By hand, edited.');
+    $GLOBALS['apd_answers'] = [];
+    bts_expect(bms_activitypub_retry_delivery((int)apd_sql('SELECT MIN(id) AS id FROM {p}activitypub_deliveries')[0]['id']), 'Retry takes the post');
+    bts_check_same($run(), ['Create https://masto.example/inbox', 'Update https://masto.example/inbox'], 'Once the post has arrived, its edit waits no longer:');
+
     // Ten posts wait for 20 servers that are away, and each is edited three times. A new post goes out first, also once those are due again.
     apd_clear();
     for ($server = 0; $server < 20; $server++) {
