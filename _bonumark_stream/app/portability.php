@@ -459,11 +459,12 @@ function bms_portability_media_category(string $publicPath): string
 /**
  * Each media library record an export lists, with its derivatives, read
  * from the database 500 at a time, so a library of any size takes little
- * memory.
+ * memory. When the database can't be read, $unread gets the reason, and the
+ * list ends there; without $unread, the reason is thrown.
  *
  * @return Generator<int,array<string,mixed>>
  */
-function bms_portability_media_manifest_items(): Generator
+function bms_portability_media_manifest_items(?callable $unread = null): Generator
 {
     $after = 0;
     do {
@@ -473,7 +474,11 @@ function bms_portability_media_manifest_items(): Generator
             $rows = $statement->fetchAll() ?: [];
         } catch (Throwable $e) {
             bms_log_lookup_failure('bms_portability_media_manifest_items', $e);
-            $rows = [];
+            if ($unread === null) {
+                throw $e;
+            }
+            $unread($e);
+            return;
         }
         foreach ($rows as $row) {
             $after = (int)($row['id'] ?? $after);
