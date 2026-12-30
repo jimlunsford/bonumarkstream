@@ -206,6 +206,21 @@ bts_section('A notice waits for the account it was made for', static function ()
         bts_check_same($waiting('owner', BTS_OWNER_PASSWORD, $path), [302, 302, 1], 'The owner signs in again at ' . $path . ': the notice is there, once');
         bts_check_same($waiting('changer', SB_PASSWORD, $path), [302, 302, 0], 'A commenter signs in there in the owner\'s place: no page has it');
     }
+
+    // The account page's own: the answer to its form waits, and the browser
+    // is signed out from another device before the next page.
+    foreach (['changer' => [SB_PASSWORD, 1], 'owner' => [BTS_OWNER_PASSWORD, 0]] as $username => [$password, $times]) {
+        $jar = bts_login($site, 'changer', SB_PASSWORD, ['path' => '/account.php']);
+        $form = bts_form_fields(bts_request($site, '/account.php', $jar)['body'], 'value="account_details"');
+        $saved = bts_request($site, '/account.php', $jar, $form)['status'];
+        $other = bts_login($site, 'changer', SB_PASSWORD, ['path' => '/account.php']);
+        bts_request($site, '/account.php', $other, bts_form_fields(bts_request($site, '/account.php', $other)['body'], 'value="sign_out_other_devices"'));
+        $signedOut = bts_request($site, '/account.php', $jar)['body'];
+        bts_check($saved === 302 && str_contains($signedOut, 'name="password"') && !str_contains($signedOut, 'Account details saved.'), 'The sign-in form it is left with doesn\'t say what became of the account\'s form');
+        bts_request($site, '/account.php', $jar, array_merge(bts_form_fields($signedOut, 'name="password"'), ['username' => $username, 'password' => $password]));
+        $seen = bts_request($site, '/account.php', $jar)['body'] . bts_request($site, '/account.php', $jar)['body'];
+        bts_check_same(substr_count($seen, 'Account details saved.'), $times, $times === 1 ? 'Signed in again, that account has the notice, once:' : 'Another account signed in there doesn\'t get it:');
+    }
 });
 
 bts_finish('Session binding runtime test');
