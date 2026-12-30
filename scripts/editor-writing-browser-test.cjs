@@ -546,14 +546,27 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     // An item of a list in a list whose Bullets are pressed: the browser leaves
     // it right inside another item, and a press there puts the pane in whole.
     // Undo and Redo of a press on and off again over two paragraphs after it
-    // stay in order, and lose neither.
+    // stay in order, and lose neither, by the keys and by the browser's menu.
     await fill('- milk\n  - monday\n  - eggs\n- bread\n\nnext words here\n\nlast one'); await pick(6, 6); await page.click('[data-command="insertUnorderedList"]');
     const nested = () => page.evaluate(() => document.querySelector('#visual-editor').innerHTML.replace(/ data-md[a-z-]*="[^"]*"|<\/?span[^>]*>|\n/g, ''));
     const kept = [await nested()]; await pick(4, 10); await key('Control+b'); kept.push(await nested());
     const both = await page.evaluate(() => { const [next, last] = Array.from(document.querySelectorAll('#visual-editor > p')).slice(-2).map((block) => block.firstChild); document.querySelector('#visual-editor').focus(); window.getSelection().setBaseAndExtent(next, 5, last, 4); return window.getSelection().toString().replace(/\s+/g, ' '); });
     await key('Control+i'); kept.push(await nested()); await key('Control+i'); kept.push(await nested());
-    const inOrder = []; for (const [press, at] of [['z', 2], ['z', 1], ['z', 0], ['y', 1], ['y', 2], ['y', 3], ['z', 2], ['y', 3]]) { await key('Control+' + press); inOrder.push(await nested() === kept[at]); }
-    same([both, kept[1] !== kept[0], kept[3] === kept[1], inOrder.filter((right) => !right).length], ['words here last', true, true, 0], 'Undo and Redo go back and forth through each press');
+    // The menu sends the command alone, with no key of the page's.
+    const browserMenu = await context.newCDPSession(page); const menu = async (name) => { for (const type of ['rawKeyDown', 'keyUp']) { await browserMenu.send('Input.dispatchKeyEvent', Object.assign({type: type, key: 'F20', code: 'F20', windowsVirtualKeyCode: 131}, type === 'keyUp' ? {} : {commands: [name]})); } };
+    for (const [step, how] of [[(name) => key(name === 'undo' ? 'Control+z' : 'Control+y'), 'the keys'], [menu, "the browser's menu"]]) {
+      const inOrder = []; for (const [name, at] of [['undo', 2], ['undo', 1], ['undo', 0], ['redo', 1], ['redo', 2], ['redo', 3], ['undo', 2], ['redo', 3]]) { await step(name); inOrder.push(await nested() === kept[at]); }
+      same([both, kept[1] !== kept[0], kept[3] === kept[1], inOrder.filter((right) => !right).length], ['words here last', true, true, 0], 'Undo and Redo by ' + how + ' go back and forth through each press');
+    }
+    // A letter typed in the title before a press: the menu takes the press back
+    // first, and then the letter.
+    const titleField = page.locator('#stream_title, #page_title').first(); const titled = await titleField.inputValue(); await titleField.click(); await key('End'); await page.keyboard.type('s');
+    await pick(4, 10); await key('Control+b'); const took = [await nested() !== kept[3]]; await menu('undo'); took.push(await nested() === kept[3], await titleField.inputValue() === titled + 's'); await menu('undo'); took.push(await nested() === kept[3], await titleField.inputValue() === titled);
+    same(took, [true, true, true, true, true], "The browser's menu takes back a press before a letter typed in the title before it");
+    // Typed after the press, the letter goes first, and alone.
+    await pick(4, 10); await key('Control+b'); const marked = await nested(); await titleField.click(); await key('End'); await page.keyboard.type('s');
+    await pick(0, 4); await key('Control+z'); const alone = [await nested() === marked, await titleField.inputValue() === titled]; await key('Control+z'); alone.push(await nested() === kept[3], await titleField.inputValue() === titled);
+    same(alone, [true, true, true, true], 'Undo in the pane takes back a letter typed in the title after a press, and then the press');
     // A line of a list made text, and one above a list: a triple press selects
     // to the start of the next line. A press leaves that line alone, and so does
     // what is typed over the selection, which has no other letters than before.

@@ -3411,7 +3411,7 @@
     const before = paneChanges.get(visual);
     const gone = before ? before.gone : new WeakSet();
     if (before) { before.seen.forEach(function (node) { gone.add(node); }); }
-    paneChanges.set(visual, { made: [], undone: [], seen: new Set(), gone: gone, replaced: null, takenBack: [], stale: false });
+    paneChanges.set(visual, { made: [], undone: [], seen: new Set(), gone: gone, replaced: null, takenBack: [] });
     seePaneNodes(visual);
   }
 
@@ -3545,7 +3545,6 @@
       const changes = paneChanges.get(visual);
       changes.made.push(made);
       changes.takenBack = [];
-      changes.stale = false;
       made.caret = places[0];
       made.until = places[1];
     } else {
@@ -3564,14 +3563,12 @@
 
   // Puts nodes in the pane in place of all it holds, for change. The elements
   // that go are kept for undoReplacedPane(): with them back, the browser's
-  // own steps before go on from there. Its last one, which did not come out
-  // as it was meant, it would still redo (stale).
+  // own steps before go on from there.
   function replacePane(visual, nodes, change) {
     const changes = paneChanges.get(visual);
     changes.replaced = { was: [], now: nodes, change: change, before: changes.replaced || null, since: [] };
     changes.takenBack = [];
-    changes.stale = true;
-    changes.replaced.was = swapPane(visual, nodes);
+    changes.replaced.was = swapPane(visual, nodes, 'insertHTML');
     changes.replaced.html = visual.innerHTML;
     changes.replaced.state = paneState(visual);
   }
@@ -3585,31 +3582,58 @@
   }
 
   // Keeps what each of the browser's own steps since the last replacePane()
-  // left in the pane (since): while there is one, an undo is the browser's,
-  // also where the pane looks as it did right after the replacement, as when a
-  // press was taken off again. In the same way the redo of a replacement that
-  // was taken back waits for the steps before it that were taken back after it
-  // (past).
-  function keepPaneState(visual, changes, inputType) {
+  // left, in the pane or in another field of the page, as the title (since):
+  // while there is one, an undo is the browser's, also where the pane looks as
+  // it did right after the replacement, as when a press was taken off again. In
+  // the same way the redo of a replacement that was taken back waits for the
+  // steps before it that were taken back after it (past).
+  function keepPaneStep(visual, event) {
+    const changes = paneChanges.get(visual);
+    if (!changes) { return; }
     const back = changes.takenBack[changes.takenBack.length - 1];
-    if (back && inputType === 'historyUndo') { back.past += 1; }
-    if (back && inputType === 'historyRedo' && back.past > 0) { back.past -= 1; }
+    if (event.inputType === 'historyUndo') {
+      if (back) { back.past += 1; }
+    } else if (event.inputType === 'historyRedo') {
+      if (back && back.past > 0) { back.past -= 1; }
+    } else {
+      changes.takenBack = [];
+    }
     if (!changes.replaced) { return; }
     const since = changes.replaced.since;
-    const state = paneState(visual);
-    if (inputType !== 'historyUndo') { since.push(state); return; }
+    const field = visual.contains(event.target) ? visual : event.target;
+    const state = field === visual ? paneState(visual) : field.value;
+    const other = function (step) { return step.field !== field || step.state !== state; };
+    if (event.inputType !== 'historyUndo') { since.push({ field: field, state: state }); return; }
+    // One undo can take back what was more than one step here, as letters typed
+    // one after another.
+    const known = field !== visual || changes.replaced.state === state || !since.every(other);
     since.pop();
-    while (since.length && since[since.length - 1] !== state && (since.includes(state) || changes.replaced.state === state)) { since.pop(); }
+    while (known && since.length && since[since.length - 1].field === field && other(since[since.length - 1])) { since.pop(); }
   }
 
   // Puts nodes in the pane, and gives what was there. What goes is gone for
-  // tidyPaneHistory(), and what comes is not.
-  function swapPane(visual, nodes) {
+  // tidyPaneHistory(), and what comes is not. In between, the browser gets a
+  // step of its own that shows nothing, or takes it back or does it again
+  // (command: insertHTML, undo or redo): its menus, and a phone, offer Undo
+  // and Redo for its own steps alone. No one else hears of it.
+  function swapPane(visual, nodes, command) {
     const gone = paneChanges.get(visual).gone;
     const was = Array.from(visual.childNodes);
+    const scrolled = [visual.scrollTop, window.scrollX, window.scrollY];
+    const hush = function (event) { event.stopImmediatePropagation(); };
+    const nothing = document.createElement('p');
+    nothing.textContent = 'x';
     paneNodes(visual).forEach(function (node) { gone.add(node); });
+    visual.replaceChildren(nothing);
+    selectInPane(visual, [nothing.firstChild, 0], [nothing.firstChild, 1]);
+    window.addEventListener('input', hush, true);
+    document.execCommand(command, false, 'x');
+    window.removeEventListener('input', hush, true);
+    paneNodes(visual).concat(nothing).forEach(function (node) { gone.add(node); });
     visual.replaceChildren.apply(visual, nodes);
     paneNodes(visual).forEach(function (node) { gone.delete(node); });
+    visual.scrollTop = scrolled[0];
+    window.scrollTo(scrolled[1], scrolled[2]);
     return was;
   }
 
@@ -3619,7 +3643,7 @@
     const changes = paneChanges.get(visual);
     const last = changes ? changes.replaced : null;
     if (!last || last.since.length || visual.innerHTML !== last.html) { return false; }
-    last.now = swapPane(visual, last.was);
+    last.now = swapPane(visual, last.was, 'undo');
     last.back = visual.innerHTML;
     last.past = 0;
     changes.replaced = last.before;
@@ -3630,15 +3654,14 @@
   }
 
   // Puts in again what undoReplacedPane() took back, once the pane is as that
-  // left it: the browser would redo what came after it. Says whether the
-  // browser has nothing to do.
+  // left it: the browser would redo what came after it. Says whether it did.
   function redoReplacedPane(visual) {
     const changes = paneChanges.get(visual);
     if (!changes) { return false; }
     const last = changes.takenBack[changes.takenBack.length - 1];
     if (last && !last.past && visual.innerHTML === last.back) {
       changes.takenBack.pop();
-      last.was = swapPane(visual, last.now);
+      last.was = swapPane(visual, last.now, 'redo');
       last.html = visual.innerHTML;
       last.state = paneState(visual);
       last.before = changes.replaced;
@@ -3647,7 +3670,7 @@
       tellReplacedPane(visual, changes);
       return true;
     }
-    return changes.stale && !last && changes.replaced !== null && visual.innerHTML === changes.replaced.html;
+    return false;
   }
 
   // Says that the pane changed. What the browser can redo stays as it was, and
@@ -3707,13 +3730,7 @@
       }
     } else {
       changes.undone = [];
-      // The browser has nothing to redo after anything new.
-      if (event instanceof InputEvent) {
-        changes.takenBack = [];
-        changes.stale = false;
-      }
     }
-    if (event instanceof InputEvent) { keepPaneState(visual, changes, event.inputType); }
     seePaneNodes(visual);
   }
 
@@ -4946,6 +4963,11 @@
       if ((pressed === 'z' && undoReplacedPane(visual)) || (/^(y|shift z)$/.test(pressed) && redoReplacedPane(visual))) { event.preventDefault(); }
     });
     visual.addEventListener('beforeinput', function (event) {
+      // Undo and Redo of the browser's own menus, or of a phone's.
+      if ((event.inputType === 'historyUndo' && undoReplacedPane(visual)) || (event.inputType === 'historyRedo' && redoReplacedPane(visual))) {
+        event.preventDefault();
+        return;
+      }
       tidyPaneHistory(visual, event);
       // Bold and Italic of the browser's own menus, or of a phone's.
       if (event.inputType === 'formatBold' || event.inputType === 'formatItalic') {
@@ -4964,6 +4986,10 @@
     visual.addEventListener('input', function (event) {
       tidyPaneHistory(visual, event);
       markVisualEdited(root);
+    });
+    // The browser keeps one row of steps for all fields of the page.
+    document.addEventListener('input', function (event) {
+      if (event instanceof InputEvent) { keepPaneStep(visual, event); }
     });
 
     const form = root.closest('form');
