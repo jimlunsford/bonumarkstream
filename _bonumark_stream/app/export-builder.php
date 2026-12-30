@@ -1101,6 +1101,7 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
  */
 function bms_export_static_archive(array &$cursor, BMS_ZipWriter $zip, callable $timeUp): bool
 {
+    require_once __DIR__ . '/renderer.php';
     $listed = static function (): array {
         $ids = [];
         bms_stream_query_each(['statuses' => ['published'], 'main_stream' => true], ['id'], static function (array $row) use (&$ids): bool {
