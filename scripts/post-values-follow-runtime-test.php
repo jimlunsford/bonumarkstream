@@ -522,10 +522,13 @@ bts_section('What an earlier version made is the site\'s too', static function (
     $text = 'Set max_input_vars to 5000 for Kowalskifirm.';
     $id = pv_compose($site, $owner, ['stream_body' => $text]);
     bts_check_same($values($id), ['Set max_input_vars to 5000 for Kowalskifirm', 'Set max_input_vars to 5000 for Kowalskifirm', $text, 'set-max-input-vars-to-5000-for-kowalskifirm'], 'What the site makes of ' . $text);
+    // A post made while the site ran that version.
+    $before = static fn(int $id) => bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "posts` SET created_at = '2026-01-02 03:04:05' WHERE id = ?")->execute([$id]);
     $earlier = ['title' => 'Set max input vars to 5000 for Kowalskifirm', 'seo_title' => 'Set max input vars to 5000 for Kowalskifirm', 'description' => 'Set max input vars to 5000 for Kowalskifirm.'];
     foreach (['edit' => 'body_markdown', 'quick-edit' => 'body_markdown'] as $screen => $field) {
         $id = pv_compose($site, $owner, ['stream_body' => $text]);
         $store($id, $earlier);
+        $before($id);
         $slug = pv_post($site, $id)['slug'];
         pv_save($site, $owner, $screen, $id, ['stream_robots' => 'noindex,follow']);
         bts_check_same($values($id), [...array_values($earlier), $slug], 'As v0.8.11 stored it, after a save in ' . $screen . ' with the same text');
@@ -534,9 +537,23 @@ bts_section('What an earlier version made is the site\'s too', static function (
     }
     $id = pv_compose($site, $owner, ['stream_body' => $text], 'publish');
     $store($id, $earlier);
+    $before($id);
     $slug = pv_post($site, $id)['slug'];
     pv_quick($site, $owner, $id, 'Then upload_max_filesize.');
     bts_check_same($values($id), ['Then upload_max_filesize', 'Then upload_max_filesize', 'Then upload_max_filesize.', $slug], 'So does one that is out, by the Stream\'s Quick edit, and its address stays');
+    // In one made since, those words are the owner's.
+    foreach (['title', 'seo_title', 'description'] as $number => $field) {
+        $id = pv_compose($site, $owner, ['stream_body' => $text]);
+        pv_save($site, $owner, 'edit', $id, ['stream_' . $field => $earlier[$field]]);
+        $typed = pv_post($site, $id)[$field];
+        pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Then post_max_size, number ' . $number . '.']);
+        $made = array_replace(array_combine(PV_MADE, ['Then post_max_size, number ' . $number, 'Then post_max_size, number ' . $number, 'Then post_max_size, number ' . $number . '.', 'then-post-max-size-number-' . $number]), [$field => $earlier[$field]]);
+        bts_check_same([$typed, $values($id)], [$earlier[$field], array_values($made)], 'A ' . $field . ' typed without the underscores in a post made since stays with another text, and the others follow:');
+    }
+    // A long word is cut between its parts, and an address is made as it was.
+    $long = 'See https://en.wikipedia.org/wiki/List_of_lists_of_lists_and_other_lists_that_are_long_ones_too';
+    $id = pv_compose($site, $owner, ['stream_body' => $long]);
+    bts_check_same($values($id), ['See https://en.wikipedia.org/wiki/List_of_lists_of_lists_and_other…', 'See https://en.wikipedia.org/wiki/List_of_lists_of_lists_and_other…', $long, 'see-https-en-wikipedia-org-wiki-list-of-lists-of-lists-and-other-lists'], 'What the site makes of a long address with underscores');
     $id = pv_compose($site, $owner, ['stream_body' => $text, 'stream_title' => 'Set max input vars', 'stream_seo_title' => 'max input vars', 'stream_description' => 'About max input vars.']);
     $typed = $values($id);
     pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Another text.']);

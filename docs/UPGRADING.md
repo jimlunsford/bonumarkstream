@@ -309,7 +309,7 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **Bold or italics typed right after a web address show as such.** The page showed their asterisks, as in `https://example.com/a**w**`.
 - **Two line breaks after each other keep their space.** In the Visual editor, Shift+Enter pressed twice became one line break once the post was saved. Now it begins a new paragraph. In a list, a heading or a table cell it stays a space, as before.
 - **A line such as `5 * 3 and 4 * 2` keeps its spaces** when you edit it in the Visual editor.
-- **Titles and descriptions the site makes keep the underscores inside a word.** A post that shows `max_input_vars` had "max input vars" in its page title, its share card and the feeds. What is stored stays until you change the text, and what you typed yourself always does. Addresses are made as before: `max-input-vars`.
+- **Titles and descriptions the site makes keep the underscores inside a word.** A post that shows `max_input_vars` had "max input vars" in its page title, its share card and the feeds. What is stored stays until you change the text, and what you typed yourself always does. A long address in a title is cut between its parts. Addresses are made as before: `max-input-vars`.
 - **Recovery names the blocks a longer one was moved past.** Where you had moved a list below two paragraphs that the old editor rewrote, it listed neither. Now each is there as `UNSURE`, with the original it had.
 
 ## v0.8.11 development build
