@@ -346,7 +346,7 @@ A waiting change is also cancelled, and its link stops working, when the account
 
 When a change is asked for, and again when the address changes or is removed, the site emails the account's current address. The email says what happened and when, and what to do if it was not you, and does not show the new address. While mail is off, no email is sent. An email that cannot be sent goes to the site's error log and does not stop the change, since an address that no longer works is a common reason to change it.
 
-In the account editor the owner sets an account's address directly, and it takes effect at once. When it is the owner's own address, the address it replaces gets the email; when it is a commenter's, no email is sent. When a password change, a reset or Sign out all other devices lands while the owner's change of their own address is being checked, the address stays as it was and no email is sent.
+In the account editor the owner sets an account's username and address directly, and they take effect at once. Changing the owner's own there needs their current password too. When the address is the owner's own address, the address it replaces gets the email; when it is a commenter's, no email is sent. When a password change, a reset or Sign out all other devices lands while the owner's change of their own username or address is being checked, both stay as they were and no email is sent.
 
 ## Pinned posts
 
