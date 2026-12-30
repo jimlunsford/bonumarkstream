@@ -147,7 +147,8 @@ bms_account_section('Session credential generation', static function (): void {
     bms_account_check('Signing in notes the time of the session\'s latest request', is_int($activeAt) && $activeAt >= $before && $activeAt <= time());
     bms_account_check('Signing in gives the session a new form token', is_string($token) && preg_match('/^[a-f0-9]{64}$/', $token) === 1 && $token !== str_repeat('a', 64));
     bms_clear_login_session();
-    bms_account_check('Signing out forgets the account, this install and when it signed in', array_keys($_SESSION) === ['csrf_token', 'bms_active_at'] && bms_session_signed_in_at() === 0);
+    // Whose session it was stays, so that what waits in it is not shown to the next account that signs in.
+    bms_account_check('Signing out forgets the account, this install and when it signed in', array_keys($_SESSION) === ['csrf_token', 'bms_active_at', 'bms_session_was_of'] && $_SESSION['bms_session_was_of'] === 9 && bms_session_signed_in_at() === 0);
     $signedIn = ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5, 'bms_signed_in_at' => 1767323045, 'csrf_token' => str_repeat('b', 64)];
     $_SESSION = $signedIn + ['bms_install' => bms_session_install_fingerprint()];
     bms_end_sign_in_of_another_install();
