@@ -411,7 +411,12 @@ function bms_upgrade_recovery_state_current(): array
     return $state;
 }
 
-/** Write the marker, in one step: a reader finds the earlier one or this one, whole. */
+/**
+ * Write the marker, in one step: a reader finds the earlier one or this one,
+ * whole. On a disk without room for another file, it is written into the room
+ * the earlier one has. Every page waits for as long as that one says that
+ * files are being replaced.
+ */
 function bms_upgrade_write_recovery_marker(array $state): void
 {
     $marker = ['status' => (string)($state['status'] ?? ''), 'phase' => (string)($state['phase'] ?? 'database_migration')];
@@ -426,7 +431,29 @@ function bms_upgrade_write_recovery_marker(array $state): void
     $marker['started_at'] = (string)($state['started_at'] ?? '') !== '' ? (string)$state['started_at'] : gmdate('c');
     $marker['updated_at'] = gmdate('c');
     $marker['package_sha256'] = strtolower(trim((string)($state['package_sha256'] ?? '')));
-    bms_upgrade_write_file(bms_upgrade_marker_path(), json_encode($marker, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    $json = json_encode($marker, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+    try {
+        bms_upgrade_write_file(bms_upgrade_marker_path(), $json);
+    } catch (RuntimeException $e) {
+        if (!bms_upgrade_write_over(bms_upgrade_marker_path(), $json)) {
+            throw $e;
+        }
+    }
+}
+
+/** Write $contents over what the file at $path holds, in the room it has, with spaces in the rest. False where that is too little. */
+function bms_upgrade_write_over(string $path, string $contents): bool
+{
+    clearstatcache(true, $path);
+    $room = is_file($path) && !is_link($path) ? (int)@filesize($path) : 0;
+    $file = $room >= strlen($contents) ? @fopen($path, 'r+b') : false;
+    if ($file === false) {
+        return false;
+    }
+    $written = @fwrite($file, str_pad($contents, $room)) === $room && @fflush($file);
+    fclose($file);
+    clearstatcache(true, $path);
+    return $written;
 }
 
 /** Remove the marker: the upgrade is complete, or the site is as it was before it. */
@@ -619,9 +646,15 @@ function bms_upgrade_recovery_message(array $recovery): string
     return 'A previous upgrade stopped after the database migration phase began. Bonumark kept the newer software files so they remain compatible with the database. Upload and retry ' . $package . ' to resume safely. ' . bms_upgrade_database_cause();
 }
 
-/** What usually stops a database change, and where the server says it, for the message of an upgrade one stopped. */
+/**
+ * What usually stops a database change, and where the server says it, for the
+ * message of an upgrade one stopped: a full disk, where that is so now.
+ */
 function bms_upgrade_database_cause(): string
 {
+    if (!bms_upgrade_has_room()) {
+        return 'The server\'s disk is full, or your hosting account has used all of its space. Free some first.';
+    }
     return 'If it stops there again, the reason is in the server\'s PHP error log. The usual one is that the database user in _bonumark_stream/config.php lacks a right: it needs CREATE, ALTER, INDEX and DROP on the site\'s database.';
 }
 
@@ -743,6 +776,40 @@ function bms_upgrade_reset_php_runtime_cache(): bool
         bms_log_admin_exception('upgrade-opcache-reset', $e);
         return false;
     }
+}
+
+/**
+ * Have PHP drop the code it keeps compiled, once an upgrade's files are in
+ * place, so that the next request runs them. Returns for how many seconds it
+ * can go on running the old code, which is 0 unless the host lets no site
+ * tell it (opcache.restrict_api or disable_functions). Then it looks whether
+ * a file has changed every opcache.revalidate_freq seconds, or never, until it
+ * is restarted, where opcache.validate_timestamps is off: -1.
+ */
+function bms_upgrade_drop_compiled_code(): int
+{
+    $on = static fn(string $setting): bool => !in_array(strtolower(trim((string)ini_get($setting))), ['', '0', 'off', 'false', 'no'], true);
+    if (bms_upgrade_reset_php_runtime_cache() || !$on('opcache.enable') || bms_upgrade_invalidate_php_runtime_file(__FILE__)) {
+        return 0;
+    }
+    return $on('opcache.validate_timestamps') ? max(0, (int)ini_get('opcache.revalidate_freq')) : -1;
+}
+
+/**
+ * What Upgrade says about PHP going on with the old code for $seconds, as
+ * bms_upgrade_drop_compiled_code() returned it, or '' when that is over by
+ * the time the owner reads it.
+ */
+function bms_upgrade_old_code_text(int $seconds): string
+{
+    if ($seconds >= 0 && $seconds <= 10) {
+        return '';
+    }
+    if ($seconds < 0) {
+        return ' PHP on this server still runs the code from before, because it keeps it in memory and lets no site tell it to read the files again. Restart PHP now, in your hosting control panel or by asking your host. Until then, the site runs old code on the new version\'s files.';
+    }
+    $minutes = (int)ceil($seconds / 60);
+    return ' PHP on this server can run the code from before for up to ' . ($seconds < 60 ? $seconds . ' seconds' : $minutes . ' minute' . ($minutes === 1 ? '' : 's')) . ', because it keeps it in memory, looks for changed files only that often, and lets no site tell it to look now. Until then, the site can run old code on the new version\'s files. To end that sooner, restart PHP in your hosting control panel, or ask your host.';
 }
 
 /** A file or folder named for the owner by its place in the site, never by the server folders around it. */
@@ -904,6 +971,12 @@ function bms_upgrade_replace_file(string $source, string $destination): void
     }
 }
 
+/** Write $contents to the file at $path, and say whether all of it is there. */
+function bms_upgrade_put_bytes(string $path, string $contents): bool
+{
+    return @file_put_contents($path, $contents) === strlen($contents);
+}
+
 /** Write $contents to $path in one step: whatever is there stays whole until it is replaced. */
 function bms_upgrade_write_file(string $path, string $contents, ?array $rights = null): void
 {
@@ -913,7 +986,7 @@ function bms_upgrade_write_file(string $path, string $contents, ?array $rights =
     // tempnam() makes the file in the system's temporary folder when it
     // cannot make it beside $path. Such a file is not used.
     if ($temporary === false || realpath(dirname($temporary)) !== realpath(dirname($path))
-        || @file_put_contents($temporary, $contents) !== strlen($contents)) {
+        || !bms_upgrade_put_bytes($temporary, $contents)) {
         if ($temporary !== false) {
             @unlink($temporary);
         }
@@ -1129,7 +1202,10 @@ function bms_upgrade_put_back(array $files, array $removed, string $backupRoot, 
 /**
  * The copies an attempt made beside the site's files and has not put in place,
  * as the copy's path => the path of the file it is for: those of $token, or
- * of every attempt. A file whose name only begins like one's is not one.
+ * of every attempt. A file whose name only begins like one's is not one. A
+ * folder that is a symbolic link isn't gone through, since more of the owner's
+ * can be behind it: of such a one, the folders are looked in that hold files
+ * of the release here, or of the one on its way.
  *
  * @return array<string,string>
  */
@@ -1149,8 +1225,14 @@ function bms_upgrade_waiting_copies(string $publicRoot, string $token = ''): arr
             }
         }
     }
+    $private = $publicRoot . '/_bonumark_stream';
+    foreach (array_filter(@scandir($private) ?: [], static fn(string $name): bool => str_ends_with($name, 'RELEASE-MANIFEST.json')) as $name) {
+        foreach (array_keys(bms_release_manifest_files($private . '/' . $name)) as $relative) {
+            $folders[] = rtrim($publicRoot . '/' . dirname((string)$relative), '/.');
+        }
+    }
     $copies = [];
-    foreach ($folders as $folder) {
+    foreach (array_unique($folders) as $folder) {
         foreach (@scandir($folder) ?: [] as $name) {
             if (preg_match($pattern, $name, $match) === 1 && is_file($folder . '/' . $name) && !is_link($folder . '/' . $name)) {
                 $copies[$folder . '/' . $name] = $folder . '/' . $match[1];
@@ -1207,6 +1289,23 @@ function bms_upgrade_space_needed(ZipArchive $zip, bool $withBackup): int
         }
     }
     return $bytes;
+}
+
+/** Whether another file of 64 KB can be written beside the marker: false on a full disk, or once a hosting account's own limit is reached. */
+function bms_upgrade_has_room(): bool
+{
+    $folder = dirname(bms_upgrade_marker_path());
+    $path = @tempnam($folder, '.bms-');
+    if ($path === false || realpath(dirname($path)) !== realpath($folder)) {
+        // That is for another reason.
+        if ($path !== false) {
+            @unlink($path);
+        }
+        return true;
+    }
+    $has = bms_upgrade_put_bytes($path, str_repeat("\0", 65536));
+    @unlink($path);
+    return $has;
 }
 
 /** Free disk space where the site keeps its private files, or null where PHP can't tell. A hosting account's quota is not in it. */
@@ -1725,7 +1824,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
         // replaced. Each PHP file was invalidated as it was put in place; the
         // shared opcode cache is reset once all are there. The current request
         // continues safely; subsequent requests compile the upgraded files.
-        bms_upgrade_reset_php_runtime_cache();
+        $keepsOldCode = bms_upgrade_drop_compiled_code();
     } catch (Throwable $e) {
         // The unpacked package goes first: putting files back needs room. The
         // marker comes before the copies go: from then on they are no longer
@@ -1791,6 +1890,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
             'backup' => $backupRoot,
             'migrations' => $ran,
             'removed' => $removed,
+            'keeps_old_code' => $keepsOldCode,
         ];
         $result['recorded'] = bms_upgrade_write_waiting_finish($result);
         bms_upgrade_clear_recovery_marker();

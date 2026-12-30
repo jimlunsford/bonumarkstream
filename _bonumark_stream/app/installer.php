@@ -217,17 +217,11 @@ function bm_installer_connection_failure(PDOException $e): RuntimeException
     return new RuntimeException('Bonumark Stream could not connect to the database with these details. Check the database name, username, password, and host, then try again. The exact reason is recorded in the PHP error log.');
 }
 
-function bm_connect(array $db): PDO
+/** The installer's connection. With $patient, each statement may take as long as it takes (bms_db_open()). */
+function bm_connect(array $db, bool $patient = PHP_SAPI === 'cli'): PDO
 {
-    $user = (string)($db['user'] ?? '');
-    $pass = (string)($db['password'] ?? '');
-    $dsn = bms_db_dsn($db);
     try {
-        $pdo = new PDO($dsn, $user, $pass, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES => false,
-        ]);
+        $pdo = bms_db_open($db, $patient);
     } catch (PDOException $e) {
         throw bm_installer_connection_failure($e);
     }
@@ -556,7 +550,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 throw new RuntimeException('Bonumark Stream could not prepare required runtime storage: ' . implode(', ', $failedPaths) . '. The PHP process must be able to write these paths.');
             }
 
-            $pdo = bm_connect($db);
+            // Once the server has answered, its tables are made however long
+            // that takes: an install that stops part way has to be cleared.
+            bm_connect($db);
+            $pdo = bm_connect($db, true);
             // Checked again here, before config.php or any table is
             // written: the tables may have appeared since the database step.
             bm_refuse_existing_site($pdo, (string)$db['prefix']);

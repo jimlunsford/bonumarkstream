@@ -250,6 +250,58 @@ bts_section('A theme folder that can\'t be read', static function (): void {
     }
     $answers = $visit();
     bts_check($wrong($answers) === '' && $theme($answers) === 'profile-split', 'Once it can be read again, the theme is back');
+
+    // Such a folder is no hindrance to an update of the theme (Work 93),
+    // which System Check asks for: the new one is in place, and what is left
+    // of the old one is named in the error log.
+    $update = static function (string $version) use ($site): array {
+        return (array)bts_run($site, <<<'PHP'
+            if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+                posix_setegid(65534);
+                posix_seteuid(65534);
+            }
+            require_once __DIR__ . '/_bonumark_stream/app/theme-installer.php';
+            $log = bms_root_path('tmp/theme-update.log');
+            @unlink($log);
+            ini_set('error_log', $log);
+            // As the ZIP is unpacked.
+            $unpacked = bms_root_path('tmp/theme-upload-test');
+            mkdir($unpacked . '/mine/assets/css', 0755, true);
+            file_put_contents($unpacked . '/mine/theme.json', json_encode(['name' => 'Mine', 'slug' => 'mine', 'version' => $arguments['version'], 'author' => 'Bonumark test', 'description' => 'A theme to update.', 'assets' => ['css' => ['assets/css/theme.css']]]));
+            file_put_contents($unpacked . '/mine/assets/css/theme.css', 'body { color: #00' . $arguments['version'][0] . "; }\n");
+            try {
+                $said = bms_theme_installer_install_candidate(bms_theme_installer_find_manifest_candidates($unpacked)[0], true, true)['version'];
+            } catch (Throwable $e) {
+                $said = $e->getMessage();
+            }
+            bms_theme_installer_remove_directory($unpacked);
+            bts_out([$said, (string)@file_get_contents($log)]);
+            PHP, ['version' => $version]);
+    };
+    [$said] = $update('1.0.0');
+    bts_expect($said === '1.0.0' && is_file($root . '/_bonumark_stream/themes/mine/theme.json'), 'A theme is installed (' . $said . ')');
+    foreach (['2.0.0' => '_bonumark_stream/themes/mine/extra', '3.0.0' => 'assets/themes/mine/extra'] as $version => $folder) {
+        mkdir($root . '/' . $folder);
+        file_put_contents($root . '/' . $folder . '/note.txt', 'x');
+        if ($asRoot) {
+            bts_capture(['chown', '-R', '65534:65534', $root . '/' . $folder]);
+        }
+        chmod($root . '/' . $folder, 0);
+        [$said, $log] = $update((string)$version);
+        clearstatcache();
+        $installed = json_decode((string)@file_get_contents($root . '/_bonumark_stream/themes/mine/theme.json'), true)['version'] ?? '';
+        $left = array_map('basename', glob($root . '/_bonumark_stream/tmp/theme-backup-*') ?: []);
+        bts_check($installed === $version && str_contains((string)@file_get_contents($root . '/assets/themes/mine/assets/css/theme.css'), '#00' . $version[0]) && !file_exists($root . '/' . $folder), 'A theme with a folder that can\'t be read, ' . $folder . ', is updated (' . $said . ')');
+        bts_check(count($left) === 1 && str_contains($log, 'Delete _bonumark_stream/tmp/' . $left[0] . ' by hand.'), 'What is left of the old one is named in the error log (' . bts_show([$left, $log]) . ')');
+        $answers = $visit();
+        bts_check($theme($answers) === 'mine' && !str_contains(html_entity_decode($answers['/admin/system-check.php']['body'], ENT_QUOTES, 'UTF-8'), 'can\'t be read'), 'Home shows it, and System Check has nothing to say of it');
+        foreach ($left as $name) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/_bonumark_stream/tmp/' . $name, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD) as $item) {
+                $item->isDir() && chmod($item->getPathname(), 0755);
+            }
+            bts_remove_tree($root . '/_bonumark_stream/tmp/' . $name);
+        }
+    }
     bts_site_stop($site);
 });
 

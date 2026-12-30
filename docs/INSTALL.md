@@ -38,7 +38,7 @@ See [`COMPATIBILITY.md`](COMPATIBILITY.md) for the maintained PHP/database matri
 
 ## Steps
 
-1. Upload the package contents to the target web root or subdirectory. A folder's name may have spaces, such as `my blog`, but not a comma or a semicolon: signing in to a site in such a folder does not work.
+1. Upload the package contents to the target web root or subdirectory. A [folder's name](#a-folders-name) has letters, digits, dashes and underscores, such as `my-blog`.
 2. Visit `install.php` in that folder, for example `https://example.com/install.php`, or `https://example.com/blog/install.php` for a site in the `blog` subfolder. The installer writes a one-time setup key to a new file, `_bonumark_stream/setup-key.php`, and asks for it.
 3. Open `_bonumark_stream/setup-key.php` in your hosting file manager or FTP program, copy the setup key, and paste it into the installer.
 4. Confirm the server checks.
@@ -52,6 +52,16 @@ The installer creates an empty site. It does not publish sample posts or pages. 
 The installer keeps its progress in a session. If it says that it has lost its place, allow cookies for the site in your browser. If they are allowed, PHP can't keep sessions: the folder that `session.save_path` names in PHP's settings has to be one that PHP can write to.
 
 The installer never runs over an installed site. When the database already has a settings or users table with the table prefix you enter, such as `bms_settings` or `bms_users`, it stops at the database step and changes nothing. To update an installed site, keep its `_bonumark_stream/config.php` and follow [Upgrading](UPGRADING.md). To bring back a site whose files were lost, restore `_bonumark_stream/config.php` and `_bonumark_stream/installed.lock` from your backup; [Manual deployment](server/MANUAL-DEPLOYMENT.md) lists the files a site keeps. To install a separate site in the same database, choose another table prefix. If an earlier install stopped before it finished, delete its tables first. While `_bonumark_stream/installed.lock` is there and `config.php` [can't be read](#editing-configphp), the installer says so, offers no setup and writes no setup key.
+
+### A folder's name
+
+With a comma or a semicolon in the folder's name, nobody can sign in. With a space, as in `my blog`, the site works in a browser, but the feeds, the sitemap, the links in the site's mail and ActivityPub name its address with the space as it is, and a feed reader, a mail program or another server may not follow that. Analytics counts nothing there, and the installer and System Check can't try whether the private folder is blocked, so [check that yourself](#private-storage-verification-during-install).
+
+What helps a site that already has a space in its folder is to [move it](#moving-a-site) to a folder without one. On Apache with PHP-FPM, each page in such a folder can answer `File not found.`, because Apache names the folder to PHP as `my%20blog`. This line, for Apache 2.4.26 or later, puts that right. It goes in the site's server block, or [above Bonumark Stream's rules](#your-own-lines-in-htaccess) in the main `.htaccess`:
+
+```apache
+ProxyFCGISetEnvIf "true" SCRIPT_FILENAME "%{unescape:%{reqenv:SCRIPT_FILENAME}}"
+```
 
 ## Database connection details
 

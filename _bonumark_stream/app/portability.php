@@ -241,7 +241,13 @@ function bms_portability_export_document(array $page): string
     // publication time), with this site's UTC offset so another site reads
     // the same instant, and the tags kept in the term tables.
     $frontMatter = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
-    $exportPage['stream_created_at'] = bms_portability_local_time_with_offset((string)($frontMatter['stream_created_at'] ?? ''));
+    $createdAt = trim((string)($frontMatter['stream_created_at'] ?? ''));
+    // A post edited in the full editor once it was out, or published by its
+    // schedule, has its publish time there, which is kept in UTC.
+    $publishTime = $createdAt !== '' && bms_revision_time_clock($createdAt, $page) === 'utc' ? bms_parse_timestamp($createdAt, bms_utc_timezone()) : null;
+    $exportPage['stream_created_at'] = $publishTime !== null
+        ? (new DateTimeImmutable('@' . $publishTime))->setTimezone(bms_site_timezone())->format('Y-m-d\TH:i:sP')
+        : bms_portability_local_time_with_offset($createdAt);
     $postId = (int)($page['post_id'] ?? 0);
     if ((string)($page['content_type'] ?? $page['post_type'] ?? 'stream') === 'stream' && empty($page['tags']) && $postId > 0) {
         $exportPage['tags'] = bms_portability_post_tags($postId);
@@ -289,11 +295,12 @@ function bms_portability_post_tags(int $postId): array
 /**
  * The Markdown entry an export writes for the Stream Post or Page with
  * $postType, $status and $slug, as bms_export_markdown_phase() names it, or
- * '' for a post no export carries, such as one in Trash.
+ * '' for a post no export carries, such as one in Trash. Capitals and spaces
+ * in $status don't matter, as they don't to the database.
  */
 function bms_portability_post_entry(string $postType, string $status, string $slug): string
 {
-    $folder = match ($postType . '/' . $status) {
+    $folder = match (strtolower(trim($postType) . '/' . trim($status))) {
         'stream/published' => 'posts/published',
         'stream/draft' => 'posts/drafts',
         'stream/scheduled' => 'posts/scheduled',
@@ -318,12 +325,14 @@ function bms_portability_revision_entry(int $id): string
  * revision to the post it restores from that entry.
  *
  * $row is the revision's row with its post's post_type, slug and status as
- * post_post_type, post_slug and post_status, or null ones. A revision kept
+ * post_post_type, post_slug and post_status, or null ones. $written is the
+ * entry the export wrote the post as, or '' when it didn't: the post can
+ * have changed its place since. A revision kept
  * without its text in the database carries the text of its file under
  * content/revisions/, when the file is there; text_from says which:
  * database, file, or none. One recorded without any text has a null body.
  */
-function bms_portability_revision_document(array $row, bool $postsExported = true): string
+function bms_portability_revision_document(array $row, ?string $written = null): string
 {
     $body = (string)($row['content_body'] ?? '');
     $frontMatter = (string)($row['content_front_matter'] ?? '');
@@ -340,15 +349,20 @@ function bms_portability_revision_document(array $row, bool $postsExported = tru
         }
     }
     $post = '';
-    if ($postsExported && (int)($row['post_id'] ?? 0) > 0 && ($row['post_slug'] ?? null) !== null) {
-        $post = bms_portability_post_entry((string)($row['post_post_type'] ?? ''), (string)($row['post_status'] ?? ''), (string)$row['post_slug']);
+    $postSlug = (string)($row['post_slug'] ?? '');
+    if ((int)($row['post_id'] ?? 0) > 0 && ($row['post_slug'] ?? null) !== null) {
+        $post = bms_portability_post_entry((string)($row['post_post_type'] ?? ''), (string)($row['post_status'] ?? ''), $postSlug);
+    }
+    if ($written !== null && $written !== $post) {
+        $post = $written;
+        $postSlug = basename($written, '.md');
     }
     $document = [
         'format' => 'bonumark-revision',
         'version' => 1,
         'post_type' => (string)($row['post_type'] ?? 'stream') === 'page' ? 'page' : 'stream',
         'post' => $post,
-        'post_slug' => $post !== '' ? (string)$row['post_slug'] : '',
+        'post_slug' => $post !== '' ? $postSlug : '',
         'slug' => (string)($row['slug'] ?? ''),
         'title' => (string)($row['title'] ?? ''),
         'status' => (string)($row['status'] ?? ''),

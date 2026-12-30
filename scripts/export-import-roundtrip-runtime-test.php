@@ -332,6 +332,12 @@ try {
             }
             $fields['front:' . $frontKey] = [$expected, $after['front'][$frontKey] ?? null];
         }
+        if ($key === 'stream:scheduled-then-live') {
+            // The schedule stored its publish time, in UTC, as its own time.
+            // The export names that moment, and the import stores it on the
+            // site's clock.
+            $fields['front:stream_created_at'] = [$sourceInstants[$key] ?? 'missing', gmdate('Y-m-d\TH:i:s\Z', (new DateTimeImmutable((string)($after['front']['stream_created_at'] ?? ''), new DateTimeZone('America/Indiana/Indianapolis')))->getTimestamp())];
+        }
         if ($key === 'stream:legacy-local') {
             // Stored before UTC storage: the raw value is site-local on the
             // source and UTC on the target. The public instant must match.

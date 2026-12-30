@@ -15,6 +15,15 @@
  * A damaged Bonumark export names the posts that can't be read, one with a
  * wrong checksum too, in the preview, before anything is imported.
  *
+ * The database copy holds every table of this site and none of another's in
+ * the same database, also when the other's prefix begins with this one's. It
+ * takes them by name, and the list names each table a migration makes. Export
+ * and EXPORT.txt name a table that can't be read, and an export that loses the
+ * database fails, in place of leaving out what it couldn't read.
+ *
+ * A post whose status is written with capitals or a space, as the database
+ * takes for the same, has its own name in the export.
+ *
  *   BMS_EXPORT_FILES_TEST_SOURCE  the tree to check; this checkout by default
  *
  * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
@@ -154,6 +163,115 @@ bts_section('The static copy', static function () use ($source): void {
     bts_check_same($seen['shown'], [20, 40, 45], 'The posts shown as Load More is pressed');
     bts_check_same($seen['missing'], [], 'What the copy asked for and didn\'t have');
     bts_check($seen['actions'] === 0 && str_contains($seen['words'], 'Words of post 1.') && !str_contains($seen['words'], 'could not be loaded'), 'A post\'s page shows its text, and nothing that fails');
+    bts_site_stop($site);
+});
+
+bts_section('Two sites in one database', static function () use ($source): void {
+    $made = [];
+    $statements = 0;
+    foreach (array_merge(glob($source . '/_bonumark_stream/migrations/*.php') ?: [], glob($source . '/_bonumark_stream/migrations/php/*.php') ?: []) as $file) {
+        $code = (string)file_get_contents($file);
+        $statements += substr_count($code, 'CREATE TABLE');
+        preg_match_all('/CREATE TABLE(?: IF NOT EXISTS)? `\{\{prefix\}\}(\w+)`/', $code, $match);
+        $made = array_merge($made, $match[1]);
+    }
+    sort($made);
+    bts_expect(count($made) === $statements && count($made) > 50, 'Each table a migration makes has its name in its statement (' . $statements . ')');
+
+    $site = bts_site_start(['source' => $source]);
+    $prefix = bts_site($site)['prefix'];
+    $listed = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        require_once __DIR__ . '/_bonumark_stream/app/export-builder.php';
+        $names = defined('BMS_DATABASE_TABLES') ? BMS_DATABASE_TABLES : [];
+        sort($names);
+        bts_out($names);
+        PHP);
+    bts_check_same($listed, $made, 'The tables an export looks for are the ones the migrations make');
+
+    $pdo = bts_pdo();
+    $tables = static fn(): array => $pdo->query('SHOW TABLES LIKE ' . $pdo->quote(str_replace('_', '\\_', $prefix) . '%'))->fetchAll(PDO::FETCH_COLUMN);
+    $own = $tables();
+    // The other site's tables: bms_blog_ beside bms_.
+    foreach (['users', 'settings', 'posts', 'activitypub_keys'] as $name) {
+        $pdo->exec("CREATE TABLE `{$prefix}blog_{$name}` LIKE `{$prefix}{$name}`");
+    }
+    $pdo->exec("INSERT INTO `{$prefix}blog_users` SELECT * FROM `{$prefix}users`");
+    bts_expect(count($tables()) === count($own) + 4, 'The other site\'s tables are in the database');
+    $owner = bts_login($site);
+    foreach (['database', 'full'] as $kind) {
+        $copy = export_files_entries(export_files_run($site, $owner, $kind)['body'])['database/bonumark.sql'] ?? '';
+        preg_match_all('/^-- Table: (\S+)$/m', $copy, $match);
+        $held = $match[1];
+        sort($held);
+        sort($own);
+        bts_check_same($held, $own, 'The ' . $kind . ' export holds every table of this site (' . count($own) . ') and no other');
+        bts_check(str_contains($copy, "INSERT INTO `{$prefix}users`") && !str_contains($copy, $prefix . 'blog_'), 'It has this site\'s accounts and nothing of the other site\'s');
+    }
+    bts_site_stop($site);
+});
+
+bts_section('A copy of the database that isn\'t whole says so', static function () use ($source): void {
+    // The site runs the code as it is by then, which changes below.
+    $site = bts_site_start(['source' => $source, 'php_ini' => ['opcache.enable=0']]);
+    $root = bts_site($site)['root'];
+    $prefix = bts_site($site)['prefix'];
+    $owner = bts_login($site);
+    $pdo = bts_pdo();
+    // A table that is there and can't be read, as one that is damaged.
+    $pdo->exec("RENAME TABLE `{$prefix}stream_likes` TO `{$prefix}away`");
+    $pdo->exec("CREATE VIEW `{$prefix}stream_likes` AS SELECT * FROM `{$prefix}away`");
+    $pdo->exec("DROP TABLE `{$prefix}away`");
+    $run = export_files_run($site, $owner, 'database');
+    $page = html_entity_decode(strip_tags($run['page']), ENT_QUOTES, 'UTF-8');
+    bts_check(str_contains($page, '1 file(s) or table(s) could not be read and are not in it: the table ' . $prefix . 'stream_likes.'), 'Export names a table that can\'t be read, before the download');
+    $entries = export_files_entries($run['body']);
+    bts_check(str_contains($entries['EXPORT.txt'] ?? '', '- the table ' . $prefix . 'stream_likes') && str_contains($entries['database/bonumark.sql'] ?? '', "INSERT INTO `{$prefix}users`"), 'EXPORT.txt does too, and the rest is there');
+    $pdo->exec("DROP VIEW `{$prefix}stream_likes`");
+
+    // The connection is lost as the sixth table is read.
+    $file = $root . '/_bonumark_stream/app/export-builder.php';
+    $code = (string)file_get_contents($file);
+    $broken = str_replace('                $rows = $pdo->query($sql)', "                if ((int)\$cursor['table'] === 5) { try { \$pdo->exec('KILL CONNECTION_ID()'); } catch (Throwable) { } }\n" . '                $rows = $pdo->query($sql)', $code);
+    bts_expect($broken !== $code, 'The export loses its connection there');
+    file_put_contents($file, $broken);
+    $form = bts_form_fields(bts_request($site, '/admin/export.php', $owner)['body'], 'name="export_kind" value="database"');
+    $answer = bts_request($site, '/admin/export.php', $owner, $form, ['timeout' => 120]);
+    $page = html_entity_decode(strip_tags(bts_request($site, '/admin/export.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
+    bts_check($answer['status'] === 302 && str_contains($page, 'Export failed. No download was created. The connection to the database was lost while the export read it.'), 'An export that loses the database fails with that reason, in place of a part of it (' . bts_show([$answer['status'], $answer['location'], mb_substr(trim((string)preg_replace('/\s+/', ' ', $page)), 380, 300)]) . ')');
+
+    // The connection is lost right before the posts are listed, which would be an export without them.
+    $form = bts_form_fields(bts_request($site, '/admin/stream-composer.php', $owner)['body'], 'name="stream_body"');
+    bts_request($site, '/admin/quick-post.php', $owner, array_replace($form, ['stream_body' => 'The harbor was calm.', 'stream_submit_action' => 'publish']));
+    $at = "    \$cursor += ['ids' => [], 'done' => 0, 'total' => 0];\n";
+    $broken = str_replace($at, $at . "    try { bms_db()->exec('KILL CONNECTION_ID()'); } catch (Throwable) { }\n", $code);
+    bts_expect($broken !== $code, 'The export loses its connection there');
+    file_put_contents($file, $broken);
+    foreach (['markdown', 'static'] as $kind) {
+        $form = bts_form_fields(bts_request($site, '/admin/export.php', $owner)['body'], 'name="export_kind" value="' . $kind . '"');
+        $answer = bts_request($site, '/admin/export.php', $owner, $form, ['timeout' => 120]);
+        $page = html_entity_decode(strip_tags(bts_request($site, '/admin/export.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
+        bts_check($answer['status'] === 302 && str_contains($page, 'Export failed. No download was created. The database could not be read. Start the export again.'), 'An export that can\'t read which posts there are (' . $kind . ') fails, in place of one without posts (HTTP ' . $answer['status'] . ')');
+    }
+    file_put_contents($file, $code);
+    bts_site_stop($site);
+});
+
+bts_section('A post whose status has capitals or a space', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $prefix = bts_site($site)['prefix'];
+    $owner = bts_login($site);
+    foreach (['plain', 'capitals', 'space'] as $slug) {
+        $form = bts_form_fields(bts_request($site, '/admin/stream-composer.php', $owner)['body'], 'name="stream_body"');
+        bts_request($site, '/admin/quick-post.php', $owner, array_replace($form, ['stream_body' => 'The harbor, ' . $slug . '.', 'stream_slug' => $slug, 'stream_submit_action' => 'publish']));
+    }
+    bts_pdo()->exec("UPDATE `{$prefix}posts` SET status = CASE slug WHEN 'capitals' THEN 'Published' WHEN 'space' THEN 'published ' ELSE status END WHERE post_type = 'stream'");
+    $guest = [];
+    bts_expect(substr_count(bts_request($site, '/', $guest)['body'], 'data-stream-card data-stream-url=') === 3, 'The site shows all three');
+    $entries = export_files_entries(export_files_run($site, $owner, 'markdown')['body']);
+    $names = array_values(array_filter(array_keys($entries), static fn(string $name): bool => $name === '' || str_starts_with($name, 'markdown/posts/')));
+    sort($names);
+    bts_check_same($names, ['markdown/posts/published/capitals.md', 'markdown/posts/published/plain.md', 'markdown/posts/published/space.md'], 'Each is in the export under its own name:');
     bts_site_stop($site);
 });
 

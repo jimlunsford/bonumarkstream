@@ -89,6 +89,7 @@ function bms_error_messages_test_catches(string $source): array
 // count must match, so a changed or added catch is checked again.
 $listed = [
     ['admin/upgrade.php', 'bms_upgrade_recovery_different_package_message()', 1, 'A package that is not the one recovery started with: its own message, and the package stays staged for the owner to confirm.'],
+    ['admin/import.php', 'BMS_ImportPreviewGone::MESSAGE', 1, 'A preview cleared while its import ran: its own message, and no failure.'],
     ['admin/import.php', 'bms_import_source_unavailable_message(', 1, 'A staged export that is gone or changed: its own message, which says what to do.'],
     ['admin/_activitypub-ui.php', 'return bms_ap_admin_h($value);', 1, 'A stored time that cannot be read is shown as stored.'],
     ['admin/_system-ui.php', 'return null;', 1, 'System Check shows its results as unavailable, never as an all-clear.'],

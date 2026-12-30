@@ -184,6 +184,12 @@
  * photo is left out names the next, and a place number that leaves no room
  * for others is replaced.
  *
+ * Images of a slow server (Work 93). A post's remote images are fetched over
+ * as many steps as they take, each once, also when the server ends the
+ * request that waits for one. A server that didn't answer three times in a
+ * row isn't asked again in that import. The rest of Admin doesn't wait for a
+ * step, and one whose preview was cleared, or whose owner signed out, stops.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -2082,6 +2088,13 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     $kept = ['*one*_two_', '***one***_**two**_', '**_one_****_two_**', '**so _onetwothree_**', '**one**__two__', '*one* *two*'];
     bts_check_same($both('side', $shapes), [$kept, $kept], 'Italics and bold side by side show without their asterisks, from WordPress as from JSON');
 
+    // Italics in italics (Work 93) are the outer ones', as bold in bold is. Where those can't have marks, for a star in their text, the ones in them keep theirs.
+    $nested = ['We <em>d <i>e</i> f</em> now', '<i><em>a</em> b</i> c', '<em>a <b>b <i>c</i></b> d</em>', '<b>x <em>d <i>e</i> f</em></b>', '<em>a <a href="' . $u . '/s">b <i>c</i></a> d</em>', '<i>a <em>b <i>c</i> d</em> e</i>', '<em>2 * 3 <i>e</i></em>'];
+    $kept = ['We *d e f* now', '*a b* c', '*a **b c** d*', '**x _d e f_**', "*a [b c]($u/s) d*", '*a b c d e*', '2 * 3 *e*'];
+    bts_check_same($both('nested', $nested), [$kept, $kept], 'Italics in italics stay whole, from WordPress as from JSON');
+    importers_import($site, $owner, 'nested-block.json', 'application/json', (string)json_encode([['title' => 'Nested block', 'slug' => 'nested-block', 'body' => '<p>' . $nested[0] . '</p><ul><li>' . $nested[1] . '</li></ul>']]));
+    bts_check_same(importers_bodies($site, ['nested-block']), ['nested-block' => "We *d e f* now\n\n- *a b* c"], 'And in a JSON body with blocks');
+
     // A hard space at either end of bold or italics (Work 89) goes outside the marks, and stays in the text.
     $hard = ['<i>&nbsp;A thought</i>', '<i>A thought&#160;</i>of mine', "x<b>\u{00A0}one&#xA0; </b>y", '<b><i>&nbsp;both</i></b>', '<i>a&nbsp;b</i>', 'x <code>&nbsp;go</code> y', '<i>x<br><span class="s">&nbsp;</span></i>after'];
     $space = "\u{00A0}";
@@ -2447,6 +2460,170 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
     bts_run($site, "@mkdir(__DIR__ . '/media/2020/03', 0755, true); copy(__DIR__ . '/_bonumark_stream/import-download-double.png', __DIR__ . '/media/2020/03/here.jpg');");
     importers_import($site, $owner, 'here.zip', 'application/zip', importers_export_zip(['markdown/posts/published/here.md' => $broken('here', '', '![H](/media/2020/03/here.jpg)'), 'media/2020/03/here.jpg' => 'not a picture', 'media-manifest.json' => (string)json_encode(['format_version' => 1, 'items' => [['path' => 'media/2020/03/here.jpg', 'original_filename' => 'here.jpg']]])]));
     bts_check(($status()['here'] ?? '') === 'published' && (importers_bodies($site, ['here'])['here'] ?? '') === '![H](/media/2020/03/here.jpg)', 'A photo the site has at its address stays when the export\'s copy is broken');
+    bts_site_stop($site);
+});
+
+/**
+ * Stand-ins for the servers a temporary application asks: slow.example.com
+ * takes 0.9 seconds for an image, a name with "silent" in it, or that host,
+ * never answers, which takes a second here, one with "refused" is refused at
+ * once, and one with "ends" ends the request that asks for it, as a
+ * host that stops long requests does. Returns what was asked, oldest first.
+ */
+function importers_other_servers(string $root): Closure
+{
+    $path = $root . '/_bonumark_stream/app/outbound-request.php';
+    $code = str_replace(["\$transport : 'bms_outbound_curl_transport';", "\$options['resolver'] : null;"], ["\$transport : 'importers_transport';", "\$options['resolver'] : static fn(string \$host): array => ['93.184.216.34'];"], (string)file_get_contents($path), $replaced);
+    if ($replaced !== 2) {
+        throw new RuntimeException('Cannot put stand-ins in place of other servers.');
+    }
+    file_put_contents($path, $code . <<<'PHP'
+
+        function importers_transport(array $target, array $request): array
+        {
+            file_put_contents(dirname(__DIR__) . '/import-requests.log', $target['url'] . "\n", FILE_APPEND);
+            $host = (string)parse_url($target['url'], PHP_URL_HOST);
+            $name = basename((string)parse_url($target['url'], PHP_URL_PATH));
+            if ($host === 'slow.example.com') {
+                usleep(900000);
+            }
+            if ($host === 'silent.example.com' || str_contains($name, 'silent')) {
+                usleep(1100000);
+                throw new BmsOutboundRequestException('transfer', 'Timeout was reached');
+            }
+            if (str_contains($name, 'refused')) {
+                throw new BmsOutboundRequestException('transfer', 'Could not connect to server');
+            }
+            if (str_contains($name, 'ends')) {
+                exit;
+            }
+            $image = imagecreatetruecolor(320, 240);
+            imagefill($image, 0, 0, crc32($target['url']) & 0xFFFFFF);
+            ob_start();
+            imagepng($image);
+            return ['status' => str_contains($name, 'missing') ? 404 : 200, 'headers' => [], 'body' => (string)ob_get_clean(), 'content_type' => 'image/png', 'primary_ip' => '93.184.216.34'];
+        }
+        PHP);
+    return static fn(): array => is_file($root . '/_bonumark_stream/import-requests.log') ? (array)file($root . '/_bonumark_stream/import-requests.log', FILE_IGNORE_NEW_LINES) : [];
+}
+
+/** The fields Confirm Import sends for the preview page $preview, with Import media into Media. */
+function importers_step_fields(array $preview): array
+{
+    preg_match('/name="preview_token"\s+value="([^"]+)"/', $preview['body'], $match);
+    return ['csrf_token' => bts_token($preview['body']), 'import_action' => 'import', 'preview_token' => html_entity_decode($match[1] ?? '', ENT_QUOTES, 'UTF-8'), 'target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'import', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0'];
+}
+
+/**
+ * Import $items as assets/admin-steps.js does, a step after another, up to
+ * $most, a step without an answer sent again: each step's seconds and answer.
+ */
+function importers_steps(string $site, array &$cookies, array $items, int $most = 12): array
+{
+    $form = importers_step_fields(importers_preview($site, $cookies, 'steps.json', 'application/json', (string)json_encode(['posts' => $items])));
+    $steps = [];
+    while (count($steps) < $most) {
+        $started = microtime(true);
+        $response = bts_request($site, '/admin/import.php', $cookies, $form, ['headers' => ['Accept: application/json'], 'timeout' => 120]);
+        $answer = (array)json_decode($response['body'], true);
+        $steps[] = ['seconds' => microtime(true) - $started, 'state' => (string)($answer['state'] ?? ''), 'progress' => (string)($answer['progress'] ?? $answer['message'] ?? '')];
+        if (in_array($answer['state'] ?? '', ['done', 'stopped'], true)) {
+            break;
+        }
+        $form['range_start'] = (string)($answer['next'] ?? $form['range_start']);
+    }
+    return $steps;
+}
+
+bts_section('Images of a slow server (Work 93)', static function () use ($source): void {
+    // A step takes two seconds.
+    $site = bts_site_start(['source' => $source, 'php_ini' => ['max_execution_time=5']]);
+    $root = bts_site($site)['root'];
+    $asked = importers_other_servers($root);
+    // While the site has a file named hold, a step waits right behind the items it wrote.
+    $screen = (string)file_get_contents($root . '/admin/import.php');
+    $held = str_replace("            \$summary = \$step['summary'];\n", "            for (\$wait = 0; \$wait < 200 && is_file(__DIR__ . '/hold'); \$wait++) { bms_without_session(static function (): void { usleep(50000); }); clearstatcache(); }\n            \$summary = \$step['summary'];\n", $screen);
+    bts_expect($held !== $screen, 'A step can be held where its items are written');
+    file_put_contents($root . '/admin/import.php', $held);
+    $kept = static fn(): array => array_values(array_filter(glob($root . '/_bonumark_stream/import-staging/*', GLOB_ONLYDIR) ?: [], static fn(string $path): bool => preg_match('#/[a-f0-9]{24}$#D', $path) === 1));
+    $post = static fn(string $slug, string $text): array => ['title' => ucfirst($slug), 'slug' => $slug, 'markdown' => $text, 'date' => '2024-08-01T10:00:00Z', 'status' => 'published'];
+    $images = static fn(string $server, array $names): string => implode("\n\n", array_map(static fn(string $name): string => '![' . $name . '](https://' . $server . '/' . $name . '.png)', $names));
+    $many = array_map(static fn(int $n): string => 'photo-' . $n, range(1, 7));
+    $owner = bts_login($site);
+
+    $steps = importers_steps($site, $owner, [$post('words', 'Words.'), $post('many', $images('slow.example.com', $many)), $post('more', 'More words.')]);
+    $bodies = importers_bodies($site, ['words', 'many', 'more']);
+    $longest = max(array_column($steps, 'seconds'));
+    bts_check(count($steps) >= 3 && $longest < 4.5 && end($steps)['state'] === 'done', 'A post with seven images of a server that takes a second for each comes in over ' . count($steps) . ' steps, none longer than ' . round($longest, 1) . ' seconds');
+    bts_check(str_contains($steps[0]['progress'], 'Fetching the images of item 2: ') && str_contains($steps[0]['progress'], ' of 7.'), 'A step says how many are there (' . $steps[0]['progress'] . ')');
+    bts_check_same($asked(), array_map(static fn(string $name): string => 'https://slow.example.com/' . $name . '.png', $many), 'What is asked for, each image once');
+    bts_check(preg_match_all('#!\[photo-\d\]\(/media/[^)\s]+\.png\)#', $bodies['many'] ?? '') === 7 && count($bodies) === 3, 'All seven are in Media, and the other posts are there (' . bts_show($bodies['many'] ?? '') . ')');
+    bts_check_same($kept(), [], 'What the import keeps beside it, once it is over');
+
+    // The server ends the request that waits for one of them, each time.
+    $before = count($asked());
+    $steps = importers_steps($site, $owner, [$post('ended', $images('one.example.com', ['first']) . "\n\n" . $images('two.example.com', ['ends-it']) . "\n\n" . $images('three.example.com', ['last'])), $post('after', 'After it.')], 6);
+    $bodies = importers_bodies($site, ['ended', 'after']);
+    bts_check(end($steps)['state'] === 'done' && count($bodies) === 2, 'A post with an image on which the server ends each request comes in all the same, after ' . count($steps) . ' steps');
+    bts_check_same(array_slice($asked(), $before), ['https://one.example.com/first.png', 'https://two.example.com/ends-it.png', 'https://two.example.com/ends-it.png', 'https://three.example.com/last.png'], 'The images fetched before stay, and that one is asked for twice: what is asked for');
+    bts_check(preg_match('#^!\[first\]\(/media/\S+\)\s+!\[ends-it\]\(https://two\.example\.com/ends-it\.png\)\s+!\[last\]\(/media/\S+\)$#', trim($bodies['ended'] ?? '')) === 1, 'It stays at its own address (' . bts_show($bodies['ended'] ?? '') . ')');
+
+    // A server that doesn't answer, and one that answers now and then.
+    $before = count($asked());
+    $steps = importers_steps($site, $owner, [$post('quiet', $images('silent.example.com', ['a', 'b', 'c', 'd'])), $post('quieter', $images('silent.example.com', ['e']) . "\n\n" . $images('one.example.com', ['here', 'missing-1', 'missing-2', 'missing-3', 'still-here'])), $post('flaky', $images('flaky.example.com', ['silent-1', 'silent-2', 'good-1', 'silent-3', 'silent-4', 'good-2'])), $post('back', $images('back.example.com', ['refused-1', 'refused-2', 'refused-3', 'refused-4', 'good-1', 'good-2']))]);
+    $counts = array_count_values(array_map(static fn(string $url): string => (string)parse_url($url, PHP_URL_HOST), array_slice($asked(), $before)));
+    ksort($counts);
+    bts_check_same($counts, ['back.example.com' => 6, 'flaky.example.com' => 6, 'one.example.com' => 5, 'silent.example.com' => 3], 'A server that didn\'t answer three times in a row isn\'t asked again in that import, one that answers in between, or refuses at once for a while, is: how often each is asked');
+    $bodies = importers_bodies($site, ['quiet', 'quieter', 'flaky', 'back']);
+    bts_check(substr_count($bodies['back'] ?? '', '/media/') === 2, 'The images of a server that was gone for a moment come in once it is back');
+    bts_check(substr_count($bodies['quiet'] ?? '', '(https://silent.example.com/') === 4 && substr_count($bodies['quieter'] ?? '', '/media/') === 2 && substr_count($bodies['flaky'] ?? '', '/media/') === 2, 'Each post comes in, and an image that couldn\'t be copied stays at its address');
+    $page = importers_text(bts_request($site, '/admin/import.php', $owner));
+    bts_check(str_contains($page, 'silent.example.com did not answer 3 times in a row, so this import asks it no more.'), 'Import says why');
+
+    // The rest of Admin while a step waits.
+    $begin = static function (string $name) use ($site, &$owner, $post, $images, $asked): mixed {
+        $slow = [$post($name . '-1', $images('slow.example.com', [$name . '-a', $name . '-b'])), $post($name . '-2', 'Words.')];
+        $fields = importers_step_fields(importers_preview($site, $owner, 'during.json', 'application/json', (string)json_encode(['posts' => $slow])));
+        $before = count($asked());
+        $step = bts_send($site, '/admin/import.php', $owner, $fields);
+        for ($wait = 0; $wait < 100 && count($asked()) === $before; $wait++) {
+            usleep(50000);
+        }
+        return $step;
+    };
+    $step = $begin('while');
+    $started = microtime(true);
+    $dashboard = bts_request($site, '/admin/index.php', $owner);
+    $seconds = microtime(true) - $started;
+    $open = importers_bodies($site, ['while-1']) === [];
+    bts_check($dashboard['status'] === 200 && $open && $seconds < 0.8, 'The Dashboard answers while the step still waits (' . round($seconds, 2) . ' seconds)');
+    bts_check(bts_answer($step)['status'] === 302 && count(importers_bodies($site, ['while-1', 'while-2'])) === 2, 'And the step goes on');
+    // Another file is uploaded as the import ends: its preview stays.
+    file_put_contents($root . '/admin/hold', '');
+    $step = bts_send($site, '/admin/import.php', $owner, importers_step_fields(importers_preview($site, $owner, 'first.json', 'application/json', (string)json_encode(['posts' => [$post('ends-now', 'Words.')]]))));
+    for ($wait = 0; $wait < 200 && importers_bodies($site, ['ends-now']) === []; $wait++) {
+        usleep(50000);
+    }
+    importers_preview($site, $owner, 'second.json', 'application/json', (string)json_encode(['posts' => [$post('comes-next', 'The next file.')]]));
+    unlink($root . '/admin/hold');
+    $answer = bts_answer($step);
+    $page = importers_text(bts_request($site, '/admin/import.php', $owner));
+    bts_check($answer['status'] === 302 && str_contains($page, 'Review 1 prepared item(s)') && str_contains($page, 'The next file.'), 'A file uploaded while the last step of an import ends keeps its preview (' . bts_show([$answer['status'], $answer['location']]) . ')');
+    // Clear Preview meanwhile: the step writes nothing more.
+    $step = $begin('cleared');
+    $page = bts_request($site, '/admin/import.php', $owner);
+    bts_request($site, '/admin/import.php', $owner, ['csrf_token' => bts_token($page['body']), 'import_action' => 'clear']);
+    $gone = $kept();
+    $answer = bts_answer($step);
+    bts_check($answer['status'] === 302 && importers_bodies($site, ['cleared-1', 'cleared-2']) === [] && str_contains(importers_text(bts_request($site, '/admin/import.php', $owner)), 'The import stopped, since its preview was cleared while it ran.'), 'Clear Preview while a step waits stops it, and Import says so');
+    bts_check($gone === [], 'What it kept went with the preview');
+    // Signed out meanwhile.
+    $step = $begin('signed-out');
+    bts_request($site, '/admin/logout.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/index.php', $owner)['body'])]);
+    $sessions = count(glob($root . '/sessions/sess_*') ?: []);
+    $answer = bts_answer($step);
+    bts_check(str_contains($answer['location'], 'login.php') && importers_bodies($site, ['signed-out-1', 'signed-out-2']) === [] && count(glob($root . '/sessions/sess_*') ?: []) === $sessions, 'Signed out while a step waits, it stops at the sign-in page, writes nothing more, and leaves no session (' . $answer['location'] . ')');
+    bts_check_same($kept(), [], 'What is left of all these imports');
     bts_site_stop($site);
 });
 

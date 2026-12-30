@@ -578,8 +578,13 @@ bts_section('A file whose slug a post has in the other status is not imported', 
         bts_check(str_contains($notices, $expected) && str_contains($notices, 'drafts/held-slug.md: The scheduled post “Waiting Post” already uses its slug.'), ucfirst($run) . ' says neither file with the scheduled post\'s slug was imported, and names that post (' . $notices . ')');
         bts_check($posts('held-slug') === ['scheduled: Waiting Post'], ucfirst($run) . ' leaves the scheduled post the only post with its slug (' . implode(', ', $posts('held-slug')) . ')');
         bts_check($posts('draft-only-slug') === ($options === [] ? ['draft: Draft Holder'] : ['draft: Draft Holder', 'published: Published Over A Draft']), ucfirst($run) . ($options === [] ? ' leaves out' : ' imports') . ' a published file whose slug only a draft has (' . implode(', ', $posts('draft-only-slug')) . ')');
+        $beside = '1 file(s) came in as posts of their own, beside a draft that has the same address and holds something else: published/draft-only-slug.md beside the draft “Draft Holder”.';
+        bts_check(str_contains($notices, $beside) === ($options !== []), ucfirst($run) . ($options === [] ? ' has nothing to say of that' : ' says so, and names the draft') . ' (' . $notices . ')');
         bts_check($posts('free-slug') === ['published: Free File'], ucfirst($run) . ' imports a published file whose slug no post has, once (' . implode(', ', $posts('free-slug')) . ')');
     }
+    // The post is there now, and the file is its file.
+    $notices = mdf_notices(mdf_import_folders($site, $owner, ['force_import' => '1']));
+    bts_check(!str_contains($notices, 'Draft Holder') && $posts('draft-only-slug') === ['draft: Draft Holder', 'published: Published Over A Draft'], 'Forced once more, the file goes over its own post, and the draft is not named (' . $notices . ')');
     bts_site_stop($site);
 });
 

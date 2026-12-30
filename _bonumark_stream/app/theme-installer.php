@@ -23,6 +23,25 @@ function bms_theme_installer_remove_directory(string $path): void
     @rmdir($path);
 }
 
+/**
+ * Remove what was a theme's folder before an update, moved to $path, once the
+ * new one is in its place. What can't be removed, such as a folder this
+ * account can't read, stays there, and the error log names it: the update is
+ * done.
+ */
+function bms_theme_installer_clear_replaced(string $path): void
+{
+    try {
+        bms_theme_installer_remove_directory($path);
+    } catch (Throwable $e) {
+        bms_log_sanitized_exception('theme-install', $e);
+    }
+    clearstatcache(true, $path);
+    if ($path !== '' && file_exists($path)) {
+        error_log('Bonumark Stream updated a theme and could not remove all of its earlier files. Delete _bonumark_stream/tmp/' . basename($path) . ' by hand.');
+    }
+}
+
 function bms_theme_installer_is_allowed_file(string $relative): bool
 {
     $relative = str_replace('\\', '/', trim($relative));
@@ -336,12 +355,8 @@ function bms_theme_installer_install_candidate(array $candidate, bool $replaceEx
             throw new RuntimeException('Installed theme did not pass final validation.');
         }
 
-        if ($backupPrivate !== '') {
-            bms_theme_installer_remove_directory($backupPrivate);
-        }
-        if ($backupAssets !== '') {
-            bms_theme_installer_remove_directory($backupAssets);
-        }
+        bms_theme_installer_clear_replaced($backupPrivate);
+        bms_theme_installer_clear_replaced($backupAssets);
 
         if ($activate) {
             bms_set_setting('active_public_theme', $slug);

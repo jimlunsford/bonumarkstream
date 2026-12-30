@@ -292,6 +292,19 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **A server gets your post before its edit.** While a post waits for its next try at a server that was down, its edits wait there too, listed in Admin → ActivityPub as `RETRY` with the reason.
 - **A followed account's post that answers an `http:` address shows on Following,** without that link. It was refused.
 - **On a site in a folder, followers get the right link to another part of the domain.** `/shop/` in a post on a site in `/blog` went out as `/blog/shop/`. Posts that followers have keep the wrong link until you edit them.
+- **A Database export holds this site's tables and no others:** the ones Bonumark Stream makes, by their names. A table of your own whose name begins with the site's prefix isn't in it. Export names a table it can't read, and an export that loses the database ends with that reason.
+- **A post that goes out while an export is made is in it, once.** On a large site an export takes a while, and a draft or scheduled post that was published meanwhile could be missing. A post you move to Trash meanwhile has its page in the static copy where a list there links it.
+- **A Markdown export gives an edited post the time its page shows.** Its `stream_created_at` was off by your site's distance from UTC.
+- **A post with many images from a slow server comes in.** Import fetches the images one after another, over as many steps as they take, and says how far it is. A server that doesn't answer three times in a row isn't asked again in that import, and its images keep their addresses. The rest of Admin doesn't wait for it.
+- **Force re-import names a draft it left beside a file's post.** A file in `published/` whose address a draft has, with another text, still comes in as a post of its own.
+- **Italics inside italics of an imported post stay whole.**
+- **A title with a `<` comes whole from an older export.** A published post from an export of v0.8.7 or earlier, such as "I <3 this town", was called "I". One you imported before gets its title back when you clear the field and save.
+- **Upgrade says when the server goes on running the old code.** PHP can keep compiled code without looking at the files, or look only every few minutes, and some hosts let no site tell it to look. Then Upgrade says to restart PHP, or for how long the old code can run on. The upgrade to this version is still run by the version you have, which doesn't say it: if the site looks as before after it, restart PHP or ask your host.
+- **An upgrade that stops leaves nothing behind a linked folder.** Where a folder of the release is a symbolic link, files whose names begin with `.bms-upgrade-` stayed in it. You can delete any you find there.
+- **A disk that fills during an upgrade doesn't close the site.** Its pages could say for ten minutes that the site is being updated. Now they answer, and Upgrade says that the disk is full.
+- **A theme with a folder that PHP can't read can be updated.** Its update failed each time. Now the new one is in place, and PHP's error log says what is left of the old one in `_bonumark_stream/tmp/`.
+- **A page doesn't wait forever for a database that never answers.** After 30 seconds it says what it says when the database is gone. So does the installer, as when you give it another program's port. Upgrades, exports, imports and the command line wait as long as they need, and so does a change you make, once the database has answered.
+- **The install guide says which names a site's folder can have:** letters, digits, dashes and underscores. [A folder's name](INSTALL.md#a-folders-name) says what a space, a comma and a semicolon do, and what helps a site that has a space in it already.
 
 ## v0.8.11 development build
 
@@ -797,7 +810,7 @@ A fresh install, rather than an upgrade, asks for a one-time setup key from `_bo
 
 ### An upgrade that was stopped
 
-A host that ends long requests, a server that restarts, or a full disk can stop an upgrade part way. **Run the same package again**, from Admin → Upgrade or with the owner-run script, whichever you like: it goes on from where the first one stopped. Until then another package is refused.
+A host that ends long requests, a server that restarts, or a full disk can stop an upgrade part way. **Run the same package again**, from Admin → Upgrade or with the owner-run script, whichever you like: it goes on from where the first one stopped. Where the disk is full, the message says so: free some space first. Until then another package is refused.
 
 - **Among the files:** the database was not changed. For up to ten minutes the pages say that the site is being updated. Open Admin → Upgrade: it puts the rest of the files in place, so that Admin runs one version, says that the upgrade was stopped, and takes the same package again. The owner-run script puts them in place too, and then asks you to run the same command a second time.
 - **While it changed the database:** the new files stay, and no older software is put back over a database that may have changed. The changes that finished are kept, and the same package goes on with the rest. If it stops there again, the reason is in PHP's error log. The usual one is that the database user in `_bonumark_stream/config.php` lacks a right: it needs `CREATE`, `ALTER`, `INDEX` and `DROP` on the site's database.
@@ -847,7 +860,7 @@ When PHP cannot replace the application code and shell access is unavailable, us
 
 ### After a command-line or manual upgrade
 
-PHP keeps the code it has compiled in its opcode cache (OPcache). Admin → Upgrade runs in the web server's PHP and has that cache read the new files. The owner-run helper, `scripts/deploy-update.php`, the migration helper, `scripts/run-migrations.php`, and a manual file copy run outside the web server's PHP and cannot reach its cache. If the server's PHP does not check file times (`opcache.validate_timestamps=0`), reload or restart PHP (PHP-FPM) after a command-line or manual upgrade, so it runs the new code; until then, pages can run the earlier release's code, or fail where they mix the two. With PHP's default, `opcache.validate_timestamps=1`, PHP reads changed files again by itself within `opcache.revalidate_freq` seconds, 2 by default.
+PHP keeps the code it has compiled in its opcode cache (OPcache). Admin → Upgrade runs in the web server's PHP and has that cache read the new files. Where PHP does not check file times and the host lets no site tell it (`opcache.restrict_api`), Admin → Upgrade says to restart PHP. Where PHP checks them only every so often (`opcache.revalidate_freq`), it says for how long the old code can run on. The owner-run helper, `scripts/deploy-update.php`, the migration helper, `scripts/run-migrations.php`, and a manual file copy run outside the web server's PHP and cannot reach its cache. If the server's PHP does not check file times (`opcache.validate_timestamps=0`), reload or restart PHP (PHP-FPM) after a command-line or manual upgrade, so it runs the new code; until then, pages can run the earlier release's code, or fail where they mix the two. With PHP's default, `opcache.validate_timestamps=1`, PHP reads changed files again by itself within `opcache.revalidate_freq` seconds, 2 by default.
 
 ## v0.8.3 - Timestamp Correction Hotfix
 

@@ -221,6 +221,11 @@ bts_section('A notice waits for the account it was made for', static function ()
         $seen = bts_request($site, '/account.php', $jar)['body'] . bts_request($site, '/account.php', $jar)['body'];
         bts_check_same(substr_count($seen, 'Account details saved.'), $times, $times === 1 ? 'Signed in again, that account has the notice, once:' : 'Another account signed in there doesn\'t get it:');
     }
+    // Nor does one that a device it was remembered on signs in, as the page that would show it opens.
+    $remembered = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);
+    $jar = [SB_COOKIE => sb_plant($site, ['csrf_token' => bin2hex(random_bytes(32)), 'bms_session_was_of' => (int)bts_row($site, 'users', "username = 'changer'")['id'], 'bms_account_notice' => ['message' => 'Account details saved.', 'type' => 'success']]), 'bms_remember' => (string)$remembered['bms_remember']];
+    $page = bts_request($site, '/account.php', $jar)['body'];
+    bts_check(str_contains($page, 'Signed in as') && !str_contains($page, 'Account details saved.'), 'Nor does one that a remembered device signs in as the page opens');
 });
 
 bts_finish('Session binding runtime test');

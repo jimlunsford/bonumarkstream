@@ -332,6 +332,10 @@ bts_section('Under PHP-FPM behind Nginx, with display_errors locked on and outpu
                         return parent::execute($params);
                     }
                 }
+                // One connection for the whole request, the change in it too.
+                if (function_exists('bms_db_wait_for_long_work')) {
+                    bms_db_wait_for_long_work();
+                }
                 bms_db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [SniPrintBefore::class, []]);
             }
         }

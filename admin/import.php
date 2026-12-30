@@ -211,6 +211,13 @@ function bms_import_upload_error_message(int $error): string
     return 'The server could not store the upload. Ask your host to check PHP\'s upload settings, or ' . $folder . '.';
 }
 
+/** Which item's remote images a step is fetching, and how many are there, from bms_import_commit_step(), or ''. */
+function bms_import_pictures_text(array $step): string
+{
+    $pictures = (array)($step['pictures'] ?? []);
+    return empty($pictures['total']) ? '' : ' Fetching the images of item ' . (int)$pictures['position'] . ': ' . (int)$pictures['done'] . ' of ' . (int)$pictures['total'] . '.';
+}
+
 /** How far an import has come: the preview's progress line. */
 function bms_import_progress_text(array $counts, int $totalItems): string
 {
@@ -275,6 +282,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_redirect(bms_admin_url('import.php'));
     }
     bms_verify_csrf();
+    bms_db_wait_for_long_work();
     $action = (string)($_POST['import_action'] ?? '');
 
     if ($action === 'clear') {
@@ -446,7 +454,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $newestEvent = $federate ? bms_activitypub_newest_publication_event() : 0;
             $step = $revisionsOnly
                 ? ['summary' => bms_import_empty_summary(), 'first' => 0, 'last' => (int)$preview['next_position'] - 1, 'attempted' => 0, 'next' => (int)$preview['next_position']]
-                : bms_import_commit_step($preview, $context, $rangeStart, $batchSize, $deadline);
+                // The rest of Admin doesn't wait for it, as it can wait for
+                // other servers.
+                : bms_without_session(static fn(): array => bms_import_commit_step($preview, $context, $rangeStart, $batchSize, $deadline));
             $summary = $step['summary'];
             bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => $mediaPolicy, 'started' => 1, 'last_batch_end' => $step['last']]));
             $counts = bms_import_preview_status_counts($previewId);
@@ -472,10 +482,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // ends where they continue.
                 if (bms_admin_step_wants_json() && $batchSize === 0) {
                     bms_import_auto_notes_keep($previewId, $stepNotes, $restoreNotes);
-                    bms_import_step_continue(bms_import_progress_text($counts, $totalItems), '', 'info', ['next' => $step['next']]);
+                    bms_import_step_continue(bms_import_progress_text($counts, $totalItems) . bms_import_pictures_text($step), '', 'info', ['next' => $step['next']]);
                 }
                 bms_import_auto_notes_keep($previewId, $stepNotes, $restoreNotes);
-                $message = ($batchSize > 0 ? 'Import batch complete.' : 'Import step complete.') . ' Processed item ' . max(1, $step['first']) . ' through ' . max($step['first'], $step['last']) . ' of ' . $totalItems . '. Imported ' . $summary['imported'] . ' item(s).';
+                $pictures = bms_import_pictures_text($step);
+                $message = $step['attempted'] === 0 && $pictures !== ''
+                    ? 'Import step complete.'
+                    : ($batchSize > 0 && $pictures === '' ? 'Import batch complete.' : 'Import step complete.') . ' Processed item ' . max(1, $step['first']) . ' through ' . max($step['first'], $step['last']) . ' of ' . $totalItems . '. Imported ' . $summary['imported'] . ' item(s).';
                 if ($summary['skipped'] > 0) {
                     $message .= ' Skipped ' . $summary['skipped'] . ' duplicate item(s).';
                 }
@@ -483,7 +496,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (($summary['media_failed'] ?? 0) > 0) {
                     $message .= ' Could not import ' . $summary['media_failed'] . ' image file(s); details: ' . bms_import_flash_detail_summary($summary['details'] ?? []);
                 }
-                $message .= $stepFailures . $restoreNotes . $itemNotes;
+                $message .= $stepFailures . $restoreNotes . $itemNotes . $pictures;
                 $message .= ' Select Continue Import to go on from item ' . $step['next'] . '. Total imported so far: ' . $counts['imported'] . '.';
                 bms_import_step_end('done', $message, $summary['failed'] > 0 ? 'warning' : 'success', bms_admin_url('import.php') . '#import-confirm');
             }
@@ -545,9 +558,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_import_preview_release_files($preview);
                 bms_import_step_end('done', $message, 'warning', bms_import_page_url(1, (string)array_key_first(array_filter($results))));
             }
-            bms_import_clear_preview();
+            bms_import_finish_preview($preview);
             $redirectStatus = $targetStatus === 'original' ? 'all' : ($targetStatus === 'published' ? 'published' : 'draft');
             bms_import_step_end('done', $message, 'success', bms_admin_url('content.php' . ($redirectStatus === 'all' ? '' : '?status=' . $redirectStatus)));
+        } catch (BMS_ImportPreviewGone) {
+            bms_import_step_end('stopped', BMS_ImportPreviewGone::MESSAGE, 'warning', bms_admin_url('import.php'), false);
         } catch (BMS_ImportSourceUnavailable $e) {
             bms_import_step_end('stopped', bms_import_source_unavailable_message((int)$e->getCode()), 'error', bms_admin_url('import.php'));
         } catch (Throwable $e) {

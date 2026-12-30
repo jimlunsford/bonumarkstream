@@ -585,11 +585,11 @@ function bms_import_item_made_at(BMS_ImportItem $item): string
 
 /**
  * Those of the title, search title and description in $fields, the document
- * of the draft $item becomes, that an earlier version made of its text and
+ * of the post $item becomes, that an earlier version made of its text and
  * that a save now stores otherwise, as it stores them: the spelling of v0.8.5
  * and earlier (bms_stream_page_with_made_values()), and, for one of an export
  * v0.8.7 or earlier made, migration 0036's rule (bms_generated_text_changes()),
- * which such a site's upgrade applies. A later site's drafts have had it, and
+ * which such a site's upgrade applies. A later site's posts have had it, and
  * a file by itself names no version: what reads so there is the owner's.
  *
  * @return array<string,string>
@@ -879,8 +879,10 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $fields['description'] = $item->description;
         $fields['seo_title'] = $carried['seo_title'];
     }
-    if ($status !== 'published') {
-        // What an earlier version made of a draft's text follows it here too.
+    if ($status !== 'published' || $item->metaValue('from_v087') === '1') {
+        // What an earlier version made of a draft's text follows it here too,
+        // and what v0.8.7 or earlier made of a published post's is made right,
+        // as an upgrade of its site does.
         $fields = array_replace($fields, bms_import_item_made_values($item, $fields));
     }
 
@@ -1052,11 +1054,13 @@ function bms_import_forget_item_media(array &$context, array $before): void
  * transaction: a request stopped at any point leaves the item either
  * written and recorded or neither, so continuing never writes it twice. An
  * item that cannot be written is rolled back and recorded as failed, with
- * the reason, and the import goes on.
+ * the reason, and the import goes on. False when the item waits for the
+ * next step, because not all of its remote images are fetched yet
+ * (BMS_ImportPictures).
  *
  * @param array<string,mixed> $row a row of import_preview_items
  */
-function bms_import_commit_preview_item(int $previewId, array $row, array &$context, array &$summary): void
+function bms_import_commit_preview_item(int $previewId, array $row, array &$context, array &$summary): bool
 {
     $pdo = bms_db();
     $position = (int)$row['position'];
@@ -1081,12 +1085,12 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
     $problems = json_decode((string)($row['problems'] ?? ''), true);
     if (is_array($problems) && $problems !== []) {
         $fail(implode(' ', array_map('strval', $problems)));
-        return;
+        return true;
     }
     $data = json_decode((string)($row['item_json'] ?? ''), true);
     if (!is_array($data)) {
         $fail('Its prepared copy could not be read. Create the preview again.');
-        return;
+        return true;
     }
     $item = BMS_ImportItem::fromArray($data);
     $itemSummary = bms_import_empty_summary();
@@ -1095,7 +1099,12 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
         // The remote images the item copies are downloaded before its
         // transaction starts, so no row stays locked while a download waits
         // for another site.
-        $context['media_downloads'] = bms_import_download_remote_images(bms_import_item_remote_image_fetches($item, $context));
+        $fetches = bms_import_item_remote_image_fetches($item, $context);
+        $images = $fetches !== [] ? $context['pictures']->fetch($position, $fetches, (float)$context['deadline']) : [];
+        if ($images === null) {
+            return false;
+        }
+        $context['media_downloads'] = $images;
         // The media files the item copies are held until it is saved, so a
         // request stopped before then leaves none in media/.
         $written = bms_media_hold(static function () use ($pdo, $items, $previewId, $position, $item, $record, $advance, &$context, &$itemSummary): bool {
@@ -1104,6 +1113,10 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
             $lock = $pdo->prepare('SELECT status FROM ' . $items . ' WHERE preview_id = ? AND position = ? FOR UPDATE');
             $lock->execute([$previewId, $position]);
             $current = $lock->fetchColumn();
+            if ($current === false) {
+                $pdo->commit();
+                throw new BMS_ImportPreviewGone();
+            }
             if (in_array($current, ['imported', 'skipped'], true)) {
                 $pdo->commit();
                 return false;
@@ -1117,6 +1130,8 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
         if ($written) {
             $summary = bms_import_merge_summary($summary, $itemSummary);
         }
+    } catch (BMS_ImportPreviewGone $e) {
+        throw $e;
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
@@ -1125,9 +1140,13 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
         bms_log_admin_exception('import-item', $e);
         $fail(bms_import_failure_reason($e));
     } finally {
-        bms_import_discard_remote_images($context['media_downloads'] ?? []);
-        unset($context['media_downloads']);
+        if (isset($context['media_downloads'])) {
+            bms_import_discard_remote_images($context['media_downloads']);
+            unset($context['media_downloads']);
+            $context['pictures']->done();
+        }
     }
+    return true;
 }
 
 /**
@@ -1135,11 +1154,12 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
  * onward, in order, until $limit items have been attempted (0 for no limit),
  * $deadline (a microtime) passes, or none are left. An item already
  * imported or skipped is never written again. At least one item is
- * attempted, so every step makes progress. Only one step of a preview runs
- * at a time.
+ * attempted, or one of its remote images fetched, so every step makes
+ * progress. Only one step of a preview runs at a time. pictures says which
+ * item waits for its images, and how many are there (BMS_ImportPictures).
  *
  * @param array<string,mixed> $context from bms_import_commit_context()
- * @return array{summary:array<string,mixed>,first:int,last:int,attempted:int,next:int}
+ * @return array{summary:array<string,mixed>,first:int,last:int,attempted:int,next:int,pictures:array{position:int,done:int,total:int}}
  */
 function bms_import_commit_step(array $preview, array $context, int $start, int $limit, float $deadline): array
 {
@@ -1160,6 +1180,8 @@ function bms_import_commit_step(array $preview, array $context, int $start, int 
     $first = 0;
     $last = $start - 1;
     $cursor = max(1, $start);
+    $context['pictures'] = new BMS_ImportPictures((string)$preview['token']);
+    $context['deadline'] = $deadline;
     try {
         $select = $pdo->prepare('SELECT position, label, item_json, problems, status FROM ' . bms_table('import_preview_items') . ' WHERE preview_id = ? AND position >= ? ORDER BY position LIMIT 50');
         while (true) {
@@ -1172,14 +1194,16 @@ function bms_import_commit_step(array $preview, array $context, int $start, int 
                 if (($limit > 0 && $attempted >= $limit) || ($attempted > 0 && microtime(true) >= $deadline)) {
                     break 2;
                 }
-                $cursor = (int)$row['position'] + 1;
-                if (in_array($row['status'], ['imported', 'skipped'], true)) {
-                    continue;
+                $cursor = (int)$row['position'];
+                if (!in_array($row['status'], ['imported', 'skipped'], true)) {
+                    if (!bms_import_commit_preview_item($previewId, $row, $context, $summary)) {
+                        break 2;
+                    }
+                    $attempted++;
+                    $first = $first ?: $cursor;
+                    $last = $cursor;
                 }
-                $attempted++;
-                $first = $first ?: (int)$row['position'];
-                $last = (int)$row['position'];
-                bms_import_commit_preview_item($previewId, $row, $context, $summary);
+                $cursor++;
             }
         }
         // Items passed over because they were done before count as processed.
@@ -1187,5 +1211,5 @@ function bms_import_commit_step(array $preview, array $context, int $start, int 
     } finally {
         $pdo->query('SELECT RELEASE_LOCK(' . $lock . ')')->fetchAll();
     }
-    return ['summary' => $summary, 'first' => $first, 'last' => $last, 'attempted' => $attempted, 'next' => $cursor];
+    return ['summary' => $summary, 'first' => $first, 'last' => $last, 'attempted' => $attempted, 'next' => $cursor, 'pictures' => $context['pictures']->waiting()];
 }

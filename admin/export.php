@@ -73,6 +73,9 @@ function bms_export_run_and_respond(array $job): never
             unset($_SESSION[bms_export_job_session_key()]);
         }
         $reason = bms_admin_exception_message($failure, '');
+        if ($reason === '' && bms_database_error_in($failure) !== null) {
+            $reason = 'The database could not be read. Start the export again.';
+        }
         $message = $busy && $reason !== '' ? $reason : 'Export failed. No download was created. ' . ($reason !== '' ? $reason : 'Check available storage and the export renderer, then try again.');
         if ($json) {
             bms_admin_step_json('stopped', ['message' => $message, 'can_continue' => $busy]);
@@ -119,6 +122,7 @@ function bms_export_run_and_respond(array $job): never
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
+    bms_db_wait_for_long_work();
     $action = (string)($_POST['export_action'] ?? 'start');
     if (!class_exists('ZipArchive')) {
         if (bms_admin_step_wants_json()) {
