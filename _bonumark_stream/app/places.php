@@ -445,15 +445,18 @@ function bms_place_request_fields(?array $stored = null): array
     $kept = bms_fields_as_opened('location_as_opened', $stored, BMS_PLACE_FIELDS);
     $sentId = trim(bms_request_text($_POST, 'location_place_id'));
     $placeId = max(0, (int)$sentId);
-    $same = $placeId > 0 && $placeId === (int)($kept['location_place_id'] ?? 0);
+    // A place without an ID, as a Markdown file can give a post one, is sent
+    // as 0 until Remove takes it off, which sends nothing.
+    $same = $placeId === (int)($kept['location_place_id'] ?? 0) && ($placeId > 0 || ($sentId === '0' && bms_place_from_page(['front_matter' => $kept]) !== null));
     $picked = (string)($_POST['location_place_picked'] ?? '') === '1';
     $place = !$same || $picked ? bms_place_get($placeId) : null;
     if ($place !== null) {
         return bms_place_snapshot_fields($place, (string)($_POST['location_display_mode'] ?? ''));
     }
     if ($same) {
-        $kept['location_display_mode'] = bms_place_normalize_display_mode((string)($_POST['location_display_mode'] ?? $kept['location_display_mode'] ?? 'exact'));
-        return $kept;
+        $mode = bms_place_normalize_display_mode(bms_request_text($_POST, 'location_display_mode', $kept['location_display_mode'] ?? ''));
+        // Left alone, it is stored as it was, also where that says no mode.
+        return $mode === bms_place_normalize_display_mode($kept['location_display_mode'] ?? '') ? $kept : ['location_display_mode' => $mode] + $kept;
     }
     return [];
 }
@@ -478,6 +481,10 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
     $selectedId = (int)($selected['id'] ?? 0);
     $selectedMode = bms_place_normalize_display_mode((string)($selected['default_display_mode'] ?? 'exact'));
     $selectedLabels = $selected ? bms_place_public_labels($selected, $selectedMode) : ['primary' => '', 'secondary' => ''];
+    if ($selected && $selectedLabels['primary'] === '') {
+        // The post shows nothing of it this way, but it has a place.
+        $selectedLabels = ['primary' => (string)current(array_filter([trim((string)$selected['name']), trim((string)$selected['area_label']), bms_place_location_line($selected), 'Saved place'])), 'secondary' => 'Not shown in the post this way'];
+    }
     $context = $context === 'front' ? 'front' : 'editor';
     // A form given back after a refused save keeps that its place was picked in
     // it: the editor hands over what was sent in $page['typed'].

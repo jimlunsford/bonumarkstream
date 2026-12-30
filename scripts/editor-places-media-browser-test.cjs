@@ -5,7 +5,7 @@ const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
-const [base, password, postId, pageId, out] = process.argv.slice(2);
+const [base, password, postId, pageId, out, handId] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base) || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install is required.');
 }
@@ -73,6 +73,25 @@ const result = {violations: []};
     });
     await page.locator('.local-places-create-close').click();
     await Promise.all([page.waitForNavigation(), page.locator('button.publish-main-button').click()]);
+    // A post whose place has a name and no ID, as from a Markdown file: it
+    // shows in the picker, stays through a save, and goes with Remove.
+    const hand = async () => {
+      await page.goto(base + '/admin/edit.php?id=' + handId);
+      const card = page.locator('[data-editor-card="location"] [data-side-card-toggle]').first();
+      if (await card.getAttribute('aria-expanded') !== 'true') { await card.click(); }
+      return [await shown(), await page.locator('[data-place-remove]').isVisible()];
+    };
+    const saved = () => Promise.all([page.waitForNavigation(), page.locator('button.publish-main-button').click()]);
+    result.hand = [await hand()];
+    await page.locator('[data-place-display-mode]').selectOption('area');
+    result.hand_area = await shown();
+    await page.locator('[data-place-display-mode]').selectOption('exact');
+    await saved();
+    result.hand.push(await hand());
+    await page.locator('[data-place-remove]').click();
+    result.hand_removed = await shown();
+    await saved();
+    result.hand.push(await hand());
     // Both editors, at both widths: the Add Media tiles have one layout, and
     // no card stays over the others as the page scrolls.
     result.screens = {};

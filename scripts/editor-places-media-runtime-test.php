@@ -5,6 +5,7 @@
  *
  * - A post keeps its own copy of its place. A new place gets the position of
  *   the moment it is saved, and "Show as" changes how one post shows it.
+ *   A place without an ID, as from a Markdown file, stays until Remove.
  * - The Add a Place dialog's heading has the dialog's own style.
  * - The Add Media tiles have one layout in both editors, and the Publish card
  *   covers nothing as the page scrolls, at either width.
@@ -44,7 +45,8 @@ bts_section('The Location card, the tiles and the Publish card', static function
         bms_place_save(['name' => 'New Flat', 'locality' => 'Seymour'] + $input, $place['id']);
         require_once __DIR__ . '/_bonumark_stream/app/pages.php';
         bms_upsert_database_content(['slug' => 'tiles-page', 'title' => 'Tiles', 'description' => '', 'body' => str_repeat("A line.\n\n", 40), 'date' => '2026-01-01'], 'pages/drafts', 'tiles-page.md', $owner);
-        bts_out(['post' => $post, 'refused' => $refused, 'place' => (int)$place['id'], 'page' => (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'tiles-page'")->fetchColumn()]);
+        bms_upsert_database_content(['slug' => 'by-hand', 'title' => 'By hand', 'description' => '', 'body' => 'Flour.', 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 10:00:00', 'location_name' => 'Old Mill', 'location_locality' => 'Hope'], 'published', 'by-hand.md', $owner);
+        bts_out(['hand' => (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'by-hand'")->fetchColumn(), 'post' => $post, 'refused' => $refused, 'place' => (int)$place['id'], 'page' => (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'tiles-page'")->fetchColumn()]);
         PHP);
     // The place is picked again in a form whose save is refused: the post
     // changed elsewhere after the form was opened.
@@ -73,7 +75,7 @@ bts_section('The Location card, the tiles and the Publish card', static function
     }
     $report = sys_get_temp_dir() . '/bms-editor-places-' . bin2hex(random_bytes(4));
     mkdir($report, 0700, true);
-    $status = bts_command(['node', __DIR__ . '/editor-places-media-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, (string)(int)$ids['post'], (string)(int)$ids['page'], $report], $report . '/browser.log')['status'];
+    $status = bts_command(['node', __DIR__ . '/editor-places-media-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, (string)(int)$ids['post'], (string)(int)$ids['page'], $report, (string)(int)$ids['hand']], $report . '/browser.log')['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     if (!bts_check($status === 0 && $result !== [], 'Chrome ran the checks')) {
         fwrite(STDOUT, (string)@file_get_contents($report . '/browser.log'));
@@ -90,6 +92,8 @@ bts_section('The Location card, the tiles and the Publish card', static function
         'The editor shows the post\'s own copy of its place, also as Show as changes it: ' . bts_show([$result['copy_shown'] ?? null, $result['copy_city_shown'] ?? null]));
     $saved = (array)json_decode((string)bts_row($site, 'posts', 'id = ?', [(int)$ids['post']])['content_front_matter'], true);
     bts_check(($saved['location_name'] ?? '') === 'Old Diner' && ($saved['location_display_mode'] ?? '') === 'city', 'Saved, the post keeps its copy and shows it the new way: ' . bts_show([$saved['location_name'] ?? null, $saved['location_display_mode'] ?? null]));
+    bts_check_same([$result['hand'] ?? null, $result['hand_area'] ?? null, $result['hand_removed'] ?? null], [[['Old Mill | Hope', true], ['Old Mill | Hope', true], [' | ', false]], 'Hope | ', ' | '],
+        'A place without an ID is shown by its name, with Remove, stays through a save, and goes with Remove:');
     bts_check(($result['change_value'] ?? null) === '', 'After Change the list has no place chosen, so choosing the post\'s own place again picks it (' . bts_show($result['change_value'] ?? null) . ')');
     bts_check(($result['heading'] ?? '') === '0px 0px 0px 0px', 'The Add a Place heading has no card heading line or margins (' . ($result['heading'] ?? 'none') . ')');
     $tile = ['grid', 'rgb(13, 13, 13)', 'rgb(255, 255, 255)', true, true];

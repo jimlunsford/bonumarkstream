@@ -166,6 +166,10 @@
 
       function showLabels(place, mode) {
         var labels = labelsFor(place, mode);
+        if (!labels.primary) {
+          // The post shows nothing of it this way, but it has a place.
+          labels = { primary: place.name || place.area_label || locationLine(place) || 'Saved place', secondary: 'Not shown in the post this way' };
+        }
         if (selectedPrimary) selectedPrimary.textContent = labels.primary;
         if (selectedSecondary) selectedSecondary.textContent = labels.secondary;
       }

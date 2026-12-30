@@ -15,7 +15,8 @@
  *   was all of isn't left empty.
  * - A post keeps its own copy of its place until a place is picked again, and
  *   "Show as" changes how that copy shows. A place name keeps no hidden
- *   spaces (Work 85C).
+ *   spaces (Work 85C). A place without an ID, as from a Markdown file written
+ *   by hand, stays through every save until Remove takes it off.
  * - A form that is refused, as another save changed the post meanwhile, comes
  *   back with the place, by the name it had, and the card it was opened with.
  *
@@ -275,6 +276,47 @@ function pc_place(string $site, int $id): array
     $front = (array)json_decode((string)(bts_row($site, 'posts', 'id = ?', [$id])['content_front_matter'] ?? ''), true);
     return array_filter(array_intersect_key($front, array_flip(['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'])), static fn(mixed $value): bool => trim((string)$value) !== '');
 }
+
+bts_section('A place without an ID stays', static function () use ($site, &$owner): void {
+    /** A post as a Markdown file written by hand gives it: its place has a name and no ID. */
+    $import = static fn(string $slug, string $place, string $status = 'published'): int => (int)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $page = bms_parse_markdown_string("---\ntitle: By hand\nslug: {$arguments['slug']}\nstatus: {$arguments['status']}\ncontent_type: stream\ndate: 2026-12-01\nstream_created_at: 2026-12-01 10:00:00\n{$arguments['place']}\n---\n\nAt the mil.\n");
+        bts_out(bms_upsert_database_content($page, $arguments['status'] === 'published' ? 'published' : 'drafts', $arguments['slug'] . '.md', $arguments['owner']));
+        PHP, ['slug' => $slug, 'place' => $place, 'status' => $status, 'owner' => (int)bts_row($site, 'users', "username = 'owner'")['id']]);
+    $mill = "location_name: Old Mill\nlocation_category: A mill\nlocation_locality: Hope\nlocation_region: Indiana";
+    $id = $import('by-hand', $mill);
+    $held = pc_place($site, $id);
+    bts_expect(($held['location_name'] ?? '') === 'Old Mill' && !isset($held['location_place_id']), 'A Markdown file gives a post a place without an ID (' . bts_show($held) . ')');
+    $editor = bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'];
+    bts_check(preg_match('#<div class="local-places-selected is-selected"[^>]*data-place-name="Old Mill".*?<strong data-place-selected-primary>Old Mill</strong>.*?<button[^>]*data-place-remove>Remove</button>#s', $editor) === 1, 'The editor shows it by its name, with Remove');
+    pc_save($site, $owner, $id, ['body_markdown' => 'At the mill.']);
+    bts_check_same([pc_post($site, $id)['body'], pc_place($site, $id)], ['At the mill.', $held], 'A typo is put right, and the place is as it was:');
+    bts_check(str_contains(pc_visit($site, $id), 'Old Mill') && str_contains(pc_preview($site, $owner, $id), 'Old Mill'), 'The post\'s page shows it, and so does the preview');
+    // Every other way to save the post leaves it too.
+    pc_quick($site, $owner, $id, 'At the mill again.');
+    $quick = bts_form_fields(bts_request($site, '/admin/quick-edit.php?id=' . $id, $owner)['body'], 'name="stream_title"');
+    bts_request($site, '/admin/quick-edit.php?id=' . $id, $owner, ['stream_title' => 'By hand, renamed', 'stream_status' => 'draft'] + $quick);
+    bts_check_same([pc_post($site, $id)['status'], pc_post($site, $id)['body'], pc_place($site, $id)['location_name'] ?? ''], ['draft', 'At the mill again.', 'Old Mill'], 'Quick edit in the Stream and in Admin keep it:');
+    pc_save($site, $owner, $id, ['location_display_mode' => 'city', 'stream_submit_action' => 'publish']);
+    bts_check_same([pc_place($site, $id)['location_name'] ?? '', pc_place($site, $id)['location_display_mode'] ?? ''], ['Old Mill', 'city'], 'Show as changes how it shows, and no more:');
+    // A form from before an upgrade says nothing of the place it was opened with.
+    $form = pc_form($site, $owner, $id);
+    unset($form['location_as_opened'], $form['link_card_as_opened']);
+    bts_request($site, '/admin/edit.php?id=' . $id, $owner, ['body_markdown' => 'From an old form.'] + $form);
+    bts_check_same([pc_post($site, $id)['body'], pc_place($site, $id)['location_name'] ?? ''], ['From an old form.', 'Old Mill'], 'A form opened before an upgrade keeps it as well:');
+    pc_save($site, $owner, $id, ['location_place_id' => '']);
+    bts_check_same(pc_place($site, $id), [], 'Removed, as the picker\'s Remove sends it, it is gone:');
+    $place = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(['name' => 'New Mill', 'category' => 'store', 'locality' => 'Hope', 'latitude' => '39.3', 'longitude' => '-85.7'])['id']);");
+    $id = $import('by-hand-two', $mill, 'draft');
+    pc_save($site, $owner, $id, ['location_place_id' => (string)$place, 'location_place_picked' => '1', 'location_display_mode' => 'exact']);
+    bts_check_same([pc_place($site, $id)['location_name'], (int)pc_place($site, $id)['location_place_id']], ['New Mill', $place], 'Another place takes its place when it is picked:');
+    // One that only has a town shows no name in the post. The editor still says what it is.
+    $id = $import('by-hand-town', 'location_locality: Hope', 'draft');
+    bts_check(str_contains(bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'], '<strong data-place-selected-primary>Hope</strong>'), 'A place that has a town and no name is shown by its town');
+    pc_save($site, $owner, $id, ['body_markdown' => 'Still there.']);
+    bts_check_same(pc_place($site, $id), ['location_locality' => 'Hope'], 'and stays through a save:');
+});
 
 bts_section('A refused form comes back with the place and the card it was opened with', static function () use ($site, &$owner): void {
     $place = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(['name' => 'Harbor Hall', 'category' => 'store', 'locality' => 'Hope', 'latitude' => '39.3', 'longitude' => '-85.7'])['id']);");
