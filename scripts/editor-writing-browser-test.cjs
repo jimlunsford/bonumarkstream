@@ -535,6 +535,31 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await newer.close();
   });
 
+  await step('Two editors that autosave', async () => {
+    // An autosave each second in place of each half minute.
+    const own = await newContext();
+    await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
+    const older = own.page; const newer = await own.context.newPage();
+    const state = (on, text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+    for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
+      const url = '/admin/' + script + '.php?id=' + ids[name === 'post' ? 'autosaved' : 'autosavedPage'];
+      await open(url, older); await open(url, newer);
+      await mode('markdown', newer); await newer.fill('#body_markdown', 'Saved in the newer tab.'); await save('.publish-main-button', newer);
+      await newer.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+      await mode('markdown', newer); await newer.fill('#body_markdown', 'Going on in the newer tab.'); await state(newer, 'Autosaved to server');
+      await mode('markdown', older); await older.fill('#body_markdown', 'Going on in the older tab.');
+      await state(older, 'This ' + name + ' changed elsewhere since you opened it. Your text is kept in this browser only.');
+      await newer.fill('#body_markdown', 'Going on in the newer tab, still.'); await state(newer, 'Autosaved to server'); await newer.waitForTimeout(1500);
+      const kept = await newer.evaluate(async () => { const key = document.querySelector('input[name=autosave_key]').value; const answer = await fetch(document.querySelector('[data-autosave-url]').getAttribute('data-autosave-url') + '?key=' + encodeURIComponent(key)); return [(await answer.json()).autosave.markdown, Object.keys(localStorage).filter((name) => name.startsWith(key)).map((name) => JSON.parse(localStorage.getItem(name)).markdown)]; });
+      same(kept, ['Going on in the newer tab, still.', ['Going on in the older tab.']], name + ': the server keeps the newer tab\'s text, and the browser the older one\'s');
+      await older.goto('about:blank'); await newer.goto('about:blank');
+      await open(url, newer); await newer.locator('[data-autosave-restore]').waitFor(); await newer.click('[data-autosave-discard]');
+      same(await newer.evaluate(() => Object.keys(localStorage).filter((name) => name.startsWith('bonumark-autosave:'))), [], name + ': Discard takes both away');
+      await newer.goto('about:blank');
+    }
+    await own.context.close();
+  });
+
   await step('A refused save', async () => {
     await open('/admin/page-new.php'); await mode('markdown'); await page.fill('#body_markdown', 'A long new Page.');
     await page.evaluate(() => { document.querySelector('#page_description').value = 'Typed.'; });

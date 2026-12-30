@@ -15,7 +15,8 @@
  *   New Page.
  * - A save of a post or a Page that went to Trash meanwhile says so, and
  *   once it is restored its editor has what was typed. New Page sent twice
- *   makes one Page.
+ *   makes one Page. An autosave of an editor opened before the last save
+ *   doesn't take the place of a newer one's.
  * - Schedule without a time is refused, in the editor, Admin Quick Edit and
  *   the composer.
  * - An emptied post is refused when it is, or is to be, published or
@@ -259,6 +260,29 @@ bts_section('New Page sent twice', static function () use ($site, &$owner, $form
     $send('/admin/page-new.php', ['body_markdown' => 'Another text.'] + $filled);
     $send('/admin/page-new.php', ['page_title' => 'Same form', 'body_markdown' => 'The text.', 'page_submit_action' => 'draft'] + $form('/admin/page-new.php'));
     bts_check_same($pages('Same form'), ['same-form', 'same-form-2', 'same-form-3'], 'Another text, or New Page opened again, makes another:');
+});
+
+bts_section('An autosave says which version it was opened on', static function () use ($site, &$owner, $ids, $body, $url, $form, $send): void {
+    foreach (['autosaved' => 'post', 'autosavedPage' => 'Page'] as $name => $noun) {
+        $id = $ids[$name];
+        $autosave = static function (array $form, string $text, array $without = []) use ($site, &$owner, $id): array {
+            $sent = ['csrf_token' => $form['csrf_token'], 'action' => 'save', 'key' => $form['autosave_key'], 'post_id' => (string)$id, 'markdown' => $text, 'content_hash' => $form['content_hash'], 'editor_key' => $form['editor_key'], 'type' => $form['type']];
+            return (array)json_decode(bts_request($site, '/admin/autosave.php', $owner, array_diff_key($sent, array_flip($without)))['body'], true);
+        };
+        $kept = static fn(array $form): string => (string)(json_decode(bts_request($site, '/admin/autosave.php?key=' . rawurlencode($form['autosave_key']), $owner)['body'], true)['autosave']['markdown'] ?? '');
+        $older = $form($url($id));
+        bts_check($autosave($older, 'Typed in the older one.')['ok'] === true && $kept($older) === 'Typed in the older one.', $noun . ': an autosave on the stored version is kept');
+        $send($url($id), ['body_markdown' => 'Saved in the newer one.'] + $form($url($id)));
+        $newer = $form($url($id));
+        $autosave($newer, 'Typed in the newer one.');
+        $answer = $autosave($older, 'More in the older one.');
+        bts_check($answer === ['ok' => false, 'changed' => true] && $kept($newer) === 'Typed in the newer one.', $noun . ': one of an editor opened before the last save is refused, and says why (' . bts_show($answer) . ')');
+        bts_check(($autosave($older, 'From before an upgrade.', ['content_hash', 'editor_key', 'type'])['ok'] ?? null) === true && $kept($newer) === 'From before an upgrade.', $noun . ': an editor opened before an upgrade says no version, and is kept as before');
+        // The answer to its own save never came: it is no older for that.
+        $open = $form($url($id));
+        $send($url($id), ['body_markdown' => 'Saved, and the answer was lost.'] + $open);
+        bts_check(($autosave($open, 'Typed after that.')['ok'] ?? null) === true, $noun . ': after its own save an editor is no older');
+    }
 });
 
 bts_section('Schedule needs a time', static function () use ($site, &$owner, $ids, $row, $url, $form, $send): void {
