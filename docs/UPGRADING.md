@@ -305,6 +305,13 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **A theme with a folder that PHP can't read can be updated.** Its update failed each time. Now the new one is in place, and PHP's error log says what is left of the old one in `_bonumark_stream/tmp/`.
 - **A page doesn't wait forever for a database that never answers.** After 30 seconds it says what it says when the database is gone. So does the installer, as when you give it another program's port. Upgrades, exports, imports and the command line wait as long as they need, and so does a change you make, once the database has answered.
 - **The install guide says which names a site's folder can have:** letters, digits, dashes and underscores. [A folder's name](INSTALL.md#a-folders-name) says what a space, a comma and a semicolon do, and what helps a site that has a space in it already.
+- **Bold and Italic in the Visual editor work on what you selected.** Where the selection had bold or italics in it already, a press could leave the mark on, or take it from the words beside it. Now a press puts it on all of the selection, and the next one takes it off. With both on, what you type gets both, also in a quote, right before code, and with an input method, as for Japanese. The two buttons show what is on.
+- **What you type after a paste goes after it.** Below a list you had left, or where you had joined two paragraphs, the caret could jump into the first word: "Then", a paste and one more letter gave "Txhen pasted".
+- **Bold or italics typed right after a web address show as such.** The page showed their asterisks, as in `https://example.com/a**w**`.
+- **Two line breaks after each other keep their space.** In the Visual editor, Shift+Enter pressed twice became one line break once the post was saved. Now it begins a new paragraph. In a list, a heading or a table cell it stays a space, as before.
+- **A line such as `5 * 3 and 4 * 2` keeps its spaces** when you edit it in the Visual editor.
+- **Titles and descriptions the site makes keep the underscores inside a word.** A post that shows `max_input_vars` had "max input vars" in its page title, its share card and the feeds. What is stored stays until you change the text, and what you typed yourself always does. A long address in a title is cut between its parts. Addresses are made as before: `max-input-vars`.
+- **Recovery names the blocks a longer one was moved past.** Where you had moved a list below two paragraphs that the old editor rewrote, it listed neither. Now each is there as `UNSURE`, with the original it had.
 
 ## v0.8.11 development build
 

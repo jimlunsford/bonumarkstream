@@ -1013,8 +1013,8 @@ function bms_dual_editor(string $bodyMarkdown, array $page = []): void
             <button type="button" data-command="formatBlock" data-value="H3" title="Heading 3">H3</button>
           </span>
           <span class="toolbar-group">
-            <button type="button" data-command="bold" aria-label="Bold" title="Bold, Ctrl+B" aria-keyshortcuts="Control+B Meta+B"><strong>B</strong></button>
-            <button type="button" data-command="italic" aria-label="Italic" title="Italic, Ctrl+I" aria-keyshortcuts="Control+I Meta+I"><em>I</em></button>
+            <button type="button" data-command="bold" aria-label="Bold" aria-pressed="false" title="Bold, Ctrl+B" aria-keyshortcuts="Control+B Meta+B"><strong>B</strong></button>
+            <button type="button" data-command="italic" aria-label="Italic" aria-pressed="false" title="Italic, Ctrl+I" aria-keyshortcuts="Control+I Meta+I"><em>I</em></button>
             <button type="button" data-command="createLink" title="Insert link, Ctrl+K" aria-keyshortcuts="Control+K Meta+K">Link</button>
             <button type="button" class="media-toolbar-button" data-open-media-picker title="Add media, Ctrl+Shift+M" aria-keyshortcuts="Control+Shift+M Meta+Shift+M">Add Media</button>
           </span>

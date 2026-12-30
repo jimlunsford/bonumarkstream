@@ -289,13 +289,35 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       }
       same(await read(), expected, keys.join(' ') + ' after ' + start);
     }
-    // A blank line before or after bold text stays.
-    for (const [selector, at, expected] of [['strong', 0, 'One  \n**  \ntwo** three'], ['strong', -1, 'One **two  \n**  \nthree'], ['em', 0, 'One  \n*  \ntwo* three']]) {
+    // Two after each other show an empty line, and a new paragraph has one
+    // when the text is opened again (Work 93).
+    for (const [selector, at, expected] of [['strong', 0, 'One\n\n**two** three'], ['strong', -1, 'One **two**\n\nthree'], ['em', 0, 'One\n\n*two* three']]) {
       await fill(selector === 'em' ? 'One *two* three' : 'One **two** three'); await select(selector, at); await key('Shift+Enter', 2);
       same((await read()).replace(/\n +/g, '\n'), expected, 'Two line breaks ' + (at ? 'after' : 'before') + ' a word in ' + selector);
       await mode('visual');
-      same(await page.evaluate(() => [document.querySelectorAll('#visual-editor br').length, document.querySelector('#visual-editor').textContent.includes('*')]), [2, false], 'Read again, both are there, and no mark shows');
+      same(await page.evaluate(() => [document.querySelectorAll('#visual-editor p').length, document.querySelector('#visual-editor').textContent.includes('*')]), [2, false], 'Read again, there are two paragraphs, and no mark shows');
     }
+    for (const [start, keys, expected] of [
+      ['One', ['Shift+Enter', 'Shift+Enter', 'two'], 'One\n\ntwo'],
+      ['One', ['Shift+Enter', 'Shift+Enter', 'Shift+Enter', 'two', 'Shift+Enter', 'three'], 'One\n\ntwo  \nthree'],
+      ['One', ['^b', 'Shift+Enter', 'Shift+Enter', 'two'], 'One\n\n**two**'],
+      ['One **bold**', ['Shift+Enter', 'Shift+Enter', 'two'], 'One **bold**\n\n**two**'],
+      ['One', ['Shift+Enter', 'Shift+Enter'], 'One'],
+      ['> One', ['Shift+Enter', 'Shift+Enter', 'two'], '> One\n>\n> two'],
+      ['- One', ['Shift+Enter', 'Shift+Enter', 'two'], '- One  two'],
+      ['Before.\n\nOne', ['Shift+Enter', 'Shift+Enter', 'two', '^z', '^z', '^z', '^z', '^z', '^z'], 'Before.\n\nOne'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) {
+        if (/^\^/.test(one)) { await key('Control+' + one[1]); } else if (one === 'Shift+Enter') { await key(one); } else { await page.keyboard.type(one); }
+      }
+      same(await read(), expected, keys.join(' ') + ' after ' + start);
+    }
+    // One in the middle of a text that is opened again and typed in.
+    await fill('Before.\n\nOne\n\nAfter.'); await select('p[data-md-block="1"]', -1); await key('Shift+Enter', 2); await page.keyboard.type('two');
+    same(await read(), 'Before.\n\nOne\n\ntwo\n\nAfter.', 'Two line breaks in the middle of a text leave the paragraphs beside them');
+    await mode('visual'); await select('p[data-md-block="2"]', -1); await page.keyboard.type(' more');
+    same(await read(), 'Before.\n\nOne\n\ntwo more\n\nAfter.', 'and the space is there when it is opened again');
     // In the middle of a text.
     await fill('One two'); await select('p', 3); await key('Control+b'); await key('Shift+Enter'); await page.keyboard.type('new');
     same((await read()).replace(/ +\n/, '\n'), 'One\n**new** two', 'A line break and a word in bold typed in the middle of a text');
@@ -353,6 +375,328 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await fill('say'); await page.click('#visual-editor'); await key('Control+End');
     await paste('two', '<i style="font-weight: bold;">two</i>');
     same(await read(), 'say*two*', 'A pasted style is not read');
+  });
+
+  // Work 93: the editor writes the marks itself, as elements. Selections are by
+  // the letters of the pane's texts.
+  await step('Bold and italics do what they say', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const pick = (from, to, on = page) => on.evaluate(([from, to]) => {
+      const visual = document.querySelector('#visual-editor'); visual.focus();
+      const at = (offset, end) => {
+        const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (!node.data.trim() && node.parentElement.matches('#visual-editor, blockquote, ul, ol')) { continue; }
+          if (offset < node.length || (end && offset === node.length)) { return [node, offset]; }
+          offset -= node.length;
+        }
+        return [visual, visual.childNodes.length];
+      };
+      const range = document.createRange(); range.setStart(...at(from, from === to)); range.setEnd(...at(to, true));
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    }, [from, to]);
+    const selected = () => page.evaluate(() => window.getSelection().toString());
+    const pressed = () => page.evaluate(async () => { await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); return ['bold', 'italic'].map((command) => document.querySelector('[data-command="' + command + '"]').getAttribute('aria-pressed') === 'true'); });
+    // What is selected, each press, and what is stored after it.
+    for (const [start, from, to, presses] of [
+      ['one two three', 4, 7, [['b', 'one **two** three'], ['i', 'one ***two*** three'], ['b', 'one *two* three'], ['i', 'one two three']]],
+      ['one **two** three', 0, 13, [['b', '**one two three**'], ['b', 'one two three']]],
+      ['**bold _in_ it** end', 5, 7, [['b', '**bold** _in_ **it** end'], ['b', '**bold** **_in_** **it** end']]],
+      ['*it **in** al* and', 3, 5, [['i', '*it* **in** *al* and'], ['b', '*it* in *al* and']]],
+      ['words words words', 0, 17, [['b', '**words words words**']]],
+      ['> quoted words\n>\n> more', 7, 12, [['i', '> quoted *words*\n>\n> more'], ['b', '> quoted ***words***\n>\n> more']]],
+      ['- one two\n- three\n  - four five', 4, 16, [['b', '- one **two**\n- **three**\n  - **four** five'], ['b', '- one two\n- three\n  - four five']]],
+      ['| a | b |\n| --- | --- |\n| c d | e |', 2, 5, [['i', '| a | b |\n| --- | --- |\n| *c d* | e |']]],
+      ['see [the docs](/x) now', 0, 7, [['b', '**see** [**the** docs](/x) now'], ['b', 'see [the docs](/x) now']]],
+      ['see [the docs](/x) now', 4, 12, [['b', 'see [**the docs**](/x) now']]],
+      ['see [the docs](/x) now', 0, 16, [['i', '*see [the docs](/x) now*']]],
+      // Code in a line has marks around it as a whole, or none.
+      ['a `code` b', 0, 8, [['b', '**a `code` b**'], ['b', 'a `code` b']]],
+      ['a `code` b', 2, 6, [['b', 'a **`code`** b'], ['b', 'a `code` b']]],
+      ['a `code` b', 3, 5, [['b', 'a `code` b']]],
+      // A heading shows in bold as it is.
+      ['## Some **head** line', 5, 9, [['b', '## Some head line'], ['b', '## Some head line'], ['i', '## Some *head* line']]],
+      ['one\n\n```\ncode\n```\n\nthree', 0, 12, [['b', '**one**\n\n```\ncode\n```\n\n**three**'], ['b', 'one\n\n```\ncode\n```\n\nthree']]],
+    ]) {
+      await fill(start); await pick(from, to);
+      const text = await selected();
+      for (const [press, expected] of presses) {
+        await key('Control+' + press);
+        const [bold, italic] = await pressed();
+        const still = await selected();
+        same([await read(), still], [expected, text], 'Ctrl+' + press.toUpperCase() + ' on "' + text.replace(/\n+/g, ' / ') + '" in ' + start.replace(/\n+/g, ' / ') + ', which stays selected');
+        await mode('visual'); await pick(from, to);
+        same(await pressed(), [bold, italic], 'The buttons show the same when it is opened again');
+      }
+    }
+    // Undo and Redo, across it too, with what was selected.
+    await fill('one two three'); await page.click('#visual-editor'); await key('Control+End'); await page.keyboard.type(' four');
+    await pick(4, 7); await key('Control+b'); await pick(8, 13); await key('Control+i'); await key('Control+End'); await page.keyboard.type(' x');
+    const steps = [await page.textContent('#visual-editor')];
+    const marks = () => page.evaluate(() => Array.from(document.querySelectorAll('#visual-editor strong, #visual-editor em')).map((node) => node.tagName + ' ' + node.textContent).join(', '));
+    for (let i = 0; i < 8 && await marks() === 'STRONG two, EM three'; i += 1) { await key('Control+z'); }
+    same([await marks(), await selected()], ['STRONG two', 'three'], 'Undo takes back the italics alone, and selects what they were on');
+    await key('Control+z');
+    same([await marks(), await selected(), (await page.textContent('#visual-editor')).trim()], ['', 'two', 'one two three four'], 'and then the bold');
+    await key('Control+y');
+    same([await marks(), await selected()], ['STRONG two', 'two'], 'Redo puts it on again');
+    await key('Control+y');
+    same([await marks(), await selected(), steps.length], ['STRONG two, EM three', 'three', 1], 'and the italics');
+    // In what the browser made itself: a list by its button, which it puts in
+    // a paragraph, two paragraphs joined, and the text after a list. The caret
+    // and the selection stay where they were.
+    for (const [start, keys, expected] of [
+      ['Shopping:', ['Enter', 'insertUnorderedList', '^b', 'milk', '^b', ' and eggs'], 'Shopping:\n\n- **milk** and eggs'],
+      ['Shopping:', ['Enter', 'insertOrderedList', 'milk ', '^i', 'and', '^i', ' eggs', 'Enter', 'tea'], 'Shopping:\n\n1. milk *and* eggs\n2. tea'],
+      ['We went out.\n\nThen home.', ['p[data-md-block="1"]', 'Backspace', 'End', ' ', '^b', 'Late', '^b', ' it was'], 'We went out.Then home. **Late** it was'],
+      ['- milk\n- eggs', ['Enter', 'Enter', 'Then ', '^b', 'home', '^b', ' at six'], '- milk\n- eggs\n\nThen **home** at six'],
+      ['- milk', ['Enter', 'Enter', 'Dear Anna, thank you', '=Anna', '^b', 'Bob'], '- milk\n\nDear **Bob**, thank you'],
+      ['- milk', ['Enter', 'Enter', 'Dear Anna, thank you', '=Anna', '^b', '^i', '^b', 'Bob'], '- milk\n\nDear *Bob*, thank you'],
+      ['Shopping for Anna', ['insertUnorderedList', '=for', '^i', 'with'], '- Shopping *with* Anna'],
+      // A space alone in a mark is a space.
+      ['Say hello', ['^b', ' ', '^b', 'to Anna'], 'Say hello to Anna'],
+      ['- Say hello', ['^i', ' ', '^i', 'to Anna'], '- Say hello to Anna'],
+      ['## Say hello', ['^i', ' ', '^i', 'to Anna'], '## Say hello to Anna'],
+      ['Say hello', ['^b', '^i', ' ', '^b', 'to Anna'], 'Say hello *to Anna*'],
+      // An address in a text that is marked as a whole stays one.
+      ['*soup*https://example.com/a now', ['=https://example.com/a now', '^i'], '*soup[https://example.com/a](https://example.com/a) now*'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) {
+        if (/^\^/.test(one)) {
+          await key('Control+' + one[1]);
+        } else if (/^p\[/.test(one)) {
+          await select(one, 0);
+        } else if (/^=./.test(one)) {
+          const at = await page.evaluate((text) => { const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT); let seen = ''; while (walker.nextNode()) { const node = walker.currentNode; if (node.data.trim() || !node.parentElement.matches('#visual-editor, blockquote, ul, ol')) { seen += node.data; } } return seen.replace(/\u00a0/g, ' ').indexOf(text); }, one.slice(1));
+          await pick(at, at + one.length - 1);
+        } else if (/^insert/.test(one)) {
+          await page.click('[data-command="' + one + '"]');
+        } else if (/^(Enter|Backspace|End)$/.test(one)) {
+          await key(one);
+        } else {
+          await page.keyboard.type(one);
+        }
+      }
+      const empty = await page.evaluate(() => Array.from(document.querySelectorAll('#visual-editor p')).filter((paragraph) => !paragraph.firstChild).length);
+      same([await read(), empty], [expected, 0], keys.join(' | ') + ' in ' + start.replace(/\n+/g, ' / '));
+      await mode('visual');
+    }
+    // Typed with a switch: in a quote, before code, in text that has both.
+    for (const [start, at, keys, expected] of [
+      ['> quoted', 6, ['^b', '^i', 'one', '^i', '^b', ' two'], '> quoted***one*** two'],
+      ['some `code` b', 5, ['^b', '^i', 'one', '^b', ' two'], 'some ***one*** *two*`code` b'],
+      ['***bold words***', 6, ['^b', 'x'], '***bold w**x**ords***'],
+      ['***bold words***', 6, ['^b', '^i', 'xy'], '***bold w***xy***ords***'],
+      ['***bold words***', 6, ['^i', 'x', '^i', 'y'], null],
+      ['[***the docs***](/x) z', 3, ['^b', 'q'], '[***the**q **docs***](/x) z'],
+      ['**one** two', 3, ['^i', 'x', '^b', 'y', '^i', 'z'], null],
+      ['## Head', 4, ['^b', 'x', '^i', 'y'], '## Headx*y*'],
+    ]) {
+      await fill(start); await pick(at, at);
+      const typed = [];
+      for (const one of keys) {
+        if (/^\^/.test(one)) { await key('Control+' + one[1]); typed.push(await pressed()); } else { await page.keyboard.type(one); }
+      }
+      const show = () => page.evaluate(() => { const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT); let seen = ''; while (walker.nextNode()) { const style = getComputedStyle(walker.currentNode.parentElement); for (const letter of walker.currentNode.data.replace(/\s+/g, '')) { seen += letter + (Number(style.fontWeight) >= 600 ? 'b' : '') + (style.fontStyle === 'normal' ? '' : 'i') + ' '; } } return seen; });
+      const seen = await show();
+      const stored = await read();
+      if (expected !== null) { same(stored, expected, keys.join(' ') + ' at letter ' + at + ' of ' + start); }
+      await mode('visual');
+      same(await show(), seen, 'Read again, ' + keys.join(' ') + ' in ' + start + ' shows each letter as it was typed');
+    }
+    // With an input method, as for Japanese.
+    const input = await context.newCDPSession(page);
+    const compose = async (text) => {
+      for (let length = 1; length <= text.length; length += 1) { await input.send('Input.imeSetComposition', {text: text.slice(0, length), selectionStart: length, selectionEnd: length}); }
+      await input.send('Input.insertText', {text});
+    };
+    for (const [start, at, keys, expected] of [
+      ['one', 3, ['^b'], 'one**\u3068\u3046x**'],
+      ['one', 3, ['^b', '^i'], 'one***\u3068\u3046x***'],
+      ['***one***', 2, ['^b', '^i'], '***on***\u3068\u3046x***e***'],
+      ['***one***', 2, ['^b'], '***on**\u3068\u3046x**e***'],
+      ['> quoted ***a***', 8, ['^b'], '> quoted ***a**\u3068\u3046x*'],
+    ]) {
+      await fill(start); await pick(at, at);
+      for (const one of keys) { await key('Control+' + one[1]); }
+      await compose('\u3068\u3046'); await page.keyboard.type('x');
+      same(await read(), expected, keys.join(' ') + ' and an input method at letter ' + at + ' of ' + start);
+    }
+    await input.detach();
+    // The buttons do what the keys do, and show what is on.
+    await fill('one **two** three'); await pick(4, 7);
+    const states = [await pressed()];
+    await page.click('[data-command="italic"]'); states.push(await pressed());
+    await pick(1, 1); states.push(await pressed()); await pick(5, 5); states.push(await pressed());
+    await key('Control+End'); await page.click('[data-command="bold"]'); states.push(await pressed()); await page.keyboard.type('x'); states.push(await pressed());
+    same([states, await read()], [[[true, false], [true, true], [false, false], [true, true], [true, false], [true, false]], 'one ***two*** three**x**'], 'The buttons show what is on where the caret or the selection is');
+    // End leaves the caret at the end of a text, and what was switched there is off again.
+    await fill('One'); await page.click('#visual-editor'); await key('Control+End'); await key('Control+b');
+    const ended = [await pressed()]; await key('End'); ended.push(await pressed()); await page.keyboard.type(' more');
+    same([ended, await read()], [[[true, false], [false, false]], 'One more'], 'A button that a key switched off again shows it');
+    // A line above one that begins with a mark, selected by a triple press: the
+    // selection ends beside the line break. Then a press further on.
+    await fill('Monday **Soup** and bread\n\nnext words here'); await select('strong', 0); await key('Shift+Enter');
+    await page.click('#visual-editor p', {clickCount: 3, position: {x: 8, y: 8}}); await key('Control+i'); await pick(26, 31); const next = await selected(); await key('Control+b');
+    await key('Control+z', 2); await key('Control+y');
+    same([next, await read()], ['words', '*Monday*  \n**Soup** and bread\n\nnext words here'], 'Undo twice and Redo once give the first of two presses');
+    await mode('visual');
+    // An item of a list in a list whose Bullets are pressed: the browser leaves
+    // it right inside another item, and a press there puts the pane in whole.
+    // Undo and Redo of a press on and off again over two paragraphs after it
+    // stay in order, and lose neither, by the keys and by the browser's menu.
+    await fill('- milk\n  - monday\n  - eggs\n- bread\n\nnext words here\n\nlast one'); await pick(6, 6); await page.click('[data-command="insertUnorderedList"]');
+    const nested = () => page.evaluate(() => document.querySelector('#visual-editor').innerHTML.replace(/ data-md[a-z-]*="[^"]*"|<\/?span[^>]*>|\n/g, ''));
+    const kept = [await nested()]; await pick(4, 10); await key('Control+b'); kept.push(await nested());
+    const both = await page.evaluate(() => { const [next, last] = Array.from(document.querySelectorAll('#visual-editor > p')).slice(-2).map((block) => block.firstChild); document.querySelector('#visual-editor').focus(); window.getSelection().setBaseAndExtent(next, 5, last, 4); return window.getSelection().toString().replace(/\s+/g, ' '); });
+    await key('Control+i'); kept.push(await nested()); await key('Control+i'); kept.push(await nested());
+    // The menu sends the command alone, with no key of the page's.
+    const browserMenu = await context.newCDPSession(page); const menu = async (name) => { for (const type of ['rawKeyDown', 'keyUp']) { await browserMenu.send('Input.dispatchKeyEvent', Object.assign({type: type, key: 'F20', code: 'F20', windowsVirtualKeyCode: 131}, type === 'keyUp' ? {} : {commands: [name]})); } };
+    for (const [step, how] of [[(name) => key(name === 'undo' ? 'Control+z' : 'Control+y'), 'the keys'], [menu, "the browser's menu"]]) {
+      const inOrder = []; for (const [name, at] of [['undo', 2], ['undo', 1], ['undo', 0], ['redo', 1], ['redo', 2], ['redo', 3], ['undo', 2], ['redo', 3]]) { await step(name); inOrder.push(await nested() === kept[at]); }
+      same([both, kept[1] !== kept[0], kept[3] === kept[1], inOrder.filter((right) => !right).length], ['words here last', true, true, 0], 'Undo and Redo by ' + how + ' go back and forth through each press');
+    }
+    // A letter typed in the title before a press: the menu takes the press back
+    // first, and then the letter.
+    const titleField = page.locator('#stream_title, #page_title').first(); const titled = await titleField.inputValue(); await titleField.click(); await key('End'); await page.keyboard.type('s');
+    await pick(4, 10); await key('Control+b'); const took = [await nested() !== kept[3]]; await menu('undo'); took.push(await nested() === kept[3], await titleField.inputValue() === titled + 's'); await menu('undo'); took.push(await nested() === kept[3], await titleField.inputValue() === titled);
+    same(took, [true, true, true, true, true], "The browser's menu takes back a press before a letter typed in the title before it");
+    // Typed after the press, the letter goes first, and alone.
+    await pick(4, 10); await key('Control+b'); const marked = await nested(); await titleField.click(); await key('End'); await page.keyboard.type('s');
+    await pick(0, 4); await key('Control+z'); const alone = [await nested() === marked, await titleField.inputValue() === titled]; await key('Control+z'); alone.push(await nested() === kept[3], await titleField.inputValue() === titled);
+    same(alone, [true, true, true, true], 'Undo in the pane takes back a letter typed in the title after a press, and then the press');
+    // A line of a list made text, and one above a list: a triple press selects
+    // to the start of the next line. A press leaves that line alone, and so does
+    // what is typed over the selection, which has no other letters than before.
+    for (const [start, change, line, presses, expected] of [
+      ['- milk\n- monday\n- eggs', ['=monday', 'insertUnorderedList'], 'monday', ['Control+b', 'X'], '- milk\n\n**X**\n\n- eggs'],
+      ['- milk\n- monday\n- eggs', ['=monday', 'insertUnorderedList'], 'monday', ['Control+b', 'Control+i'], '- milk\n\n***monday***\n\n- eggs'],
+      ['1. milk\n2. monday\n3. eggs', ['=milk', 'insertOrderedList'], 'milk', ['Control+i', 'Backspace', 'tea'], '*tea*\n\n1. monday\n3. eggs'],
+      ['Monday soup and bread\n\nmore', ['=soup', 'Home', 'Shift+Enter', 'insertUnorderedList'], 'Monday', ['Control+b', 'Control+i'], '***Monday***\n\n- soup and bread\n\nmore'],
+      ['Monday soup and bread\n\nmore', ['=soup', 'Home', 'Shift+Enter', 'insertUnorderedList'], 'Monday', ['Control+b', 'X'], '**X**\n\n- soup and bread\n\nmore'],
+    ]) {
+      await fill(start);
+      for (const one of change) {
+        if (one === 'Home') { continue; }
+        if (/^insert/.test(one)) { await page.click('[data-command="' + one + '"]'); continue; }
+        if (one === 'Shift+Enter') { await key(one); continue; }
+        await page.evaluate((text) => { const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT); while (walker.nextNode()) { const at = walker.currentNode.data.indexOf(text); if (at >= 0) { document.querySelector('#visual-editor').focus(); window.getSelection().collapse(walker.currentNode, at); return; } } }, one.slice(1));
+      }
+      const spot = await page.evaluate((text) => { const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT); while (walker.nextNode()) { const at = walker.currentNode.data.indexOf(text); if (at >= 0) { const range = document.createRange(); range.setStart(walker.currentNode, at); range.setEnd(walker.currentNode, at + text.length); const box = range.getBoundingClientRect(); return [(box.left + box.right) / 2, (box.top + box.bottom) / 2]; } } return null; }, line);
+      await page.mouse.click(spot[0], spot[1], {clickCount: 3});
+      const before = (await selected()).replace(/\s+/g, ''); let after = before;
+      for (const one of presses) {
+        if (/^Control|^Backspace$/.test(one)) { await key(one); } else { await page.keyboard.type(one); }
+        if (/^Control/.test(one)) { after = (await selected()).replace(/\s+/g, ''); }
+      }
+      same([after, await read()], [before, expected], presses.join(' | ') + ' on the line "' + line + '", after ' + change.join(' | ') + ' in ' + start.replace(/\n+/g, ' / '));
+      await mode('visual');
+    }
+    // A line across the page, and HTML that stays as it is, before and after the
+    // text that gets the mark: they stay selected too, and go with it.
+    for (const [start, expected] of [
+      ['---\n\nsoup and bread\n\n---', '---\n\n**soup and bread**\n\n---'],
+      ['<figure class="x"><figcaption>kept</figcaption></figure>\n\nsoup\n\n- bread\n\n---', '<figure class="x"><figcaption>kept</figcaption></figure>\n\n**soup**\n\n- **bread**\n\n---'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await page.evaluate(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('#visual-editor')); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); });
+      const holds = () => page.evaluate(() => { const range = window.getSelection().getRangeAt(0); return [range.toString().replace(/\s+/g, ''), range.cloneContents().querySelectorAll('hr, .editor-protected-block').length]; });
+      const before = await holds(); await key('Control+b'); const after = await holds(); const stored = await read();
+      await mode('visual'); same([after, stored], [before, expected], 'Bold on all of ' + start.replace(/\n+/g, ' / ') + ' keeps all of it selected');
+    }
+    // A list made in a heading looks as it did.
+    await fill('## soup and bread'); await page.click('#visual-editor'); await page.click('[data-command="insertUnorderedList"]'); await pick(0, 4); await key('Control+i');
+    same([await page.evaluate(() => getComputedStyle(document.querySelector('#visual-editor li')).fontWeight >= 600), await read()], [await page.evaluate(() => document.querySelector('#visual-editor h2') !== null), '- *soup* and bread'], 'Italics in a list that was made in a heading leave its look alone');
+    await mode('visual');
+    // Code in a line that is selected in part stays selected so.
+    await fill('one `code` two'); await pick(1, 6); await key('Control+b');
+    same([await selected(), await read()], ['ne co', 'o**ne** `code` two'], 'Code selected in part stays as it is, and selected');
+    await mode('visual');
+    // Where the browser doesn't give back what it was given, the pane is put in
+    // whole. Undo and Redo go the same way back and forth, whatever is beside it.
+    const whole = await context.newPage();
+    await whole.route('**/assets/editor.js*', async (route) => {
+      const answer = await route.fetch(); const code = await answer.text(); const at = 'const places = !done || ';
+      if (code.split(at).length !== 2) { throw new Error('The editor no longer decides there whether the pane is put in whole.'); }
+      await route.fulfill({response: answer, body: code.replace(at, 'const places = window.putInWhole || !done || ')});
+    });
+    await open('/admin/edit.php?id=' + ids.code, whole); await mode('visual', whole);
+    for (const plan of ['whole browser browser', 'browser whole browser', 'whole whole browser', 'whole typed browser', 'typed whole typed whole']) {
+      await mode('markdown', whole); await whole.fill('#body_markdown', 'Monday soup and bread\n\nnext words here\n\nlast one'); await mode('visual', whole);
+      const state = () => whole.evaluate(() => document.querySelector('#visual-editor').innerHTML.replace(/ data-md[a-z-]*="[^"]*"|<\/?p>|\n/g, ''));
+      const states = [await state()], places = [[0, 6], [26, 31], [36, 40], [16, 21]];
+      for (const [index, how] of plan.split(' ').entries()) {
+        if (how === 'typed') {
+          await whole.click('#visual-editor'); await whole.keyboard.press('Control+End'); await whole.keyboard.type('x');
+        } else {
+          await pick(...places[index], whole); await whole.evaluate((put) => { window.putInWhole = put; }, how === 'whole');
+          await whole.keyboard.press(index % 2 ? 'Control+i' : 'Control+b'); await whole.evaluate(() => { window.putInWhole = false; });
+        }
+        states.push(await state());
+      }
+      const last = states.length - 1, seen = [];
+      const path = [...Array(last).keys()].reverse().map((at) => ['z', at]).concat([...Array(last).keys()].map((at) => ['y', at + 1]), [['y', last], ['z', last - 1], ['z', last - 2], ['y', last - 1], ['z', last - 2], ['y', last - 1], ['y', last]]);
+      for (const [press, at] of path) { await whole.keyboard.press('Control+' + press); seen.push(await state() === states[at]); }
+      same([new Set(states).size, seen.filter((right) => !right).length], [states.length, 0], 'Undo and Redo after ' + plan + ', ' + path.length + ' presses, give each state as it was');
+    }
+    await whole.close();
+    // Presses at random, one after another: each does what it says to what
+    // is selected, and to no other letter.
+    let seed = 93;
+    const random = (count) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * count); };
+    const words = ['some', 'words', '\u0434\u043e\u043c', '**bold**', '_italic_', '***both***', '**bold _in_ it**', '*it **in** al*', '[link](/x)', '`code`', 'end.'];
+    const letters = () => page.evaluate(() => { const visual = document.querySelector('#visual-editor'); const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT); const seen = []; while (walker.nextNode()) { const style = getComputedStyle(walker.currentNode.parentElement); for (const letter of walker.currentNode.data) { seen.push([letter, Number(style.fontWeight) >= 600, style.fontStyle !== 'normal']); } } return seen; });
+    const shownAs = (seen) => seen.filter((letter) => letter[0].trim()).map((letter) => letter[0] + (letter[1] ? 'b' : '') + (letter[2] ? 'i' : '')).join(' ');
+    const wrong = [];
+    let count = 0;
+    for (let text = 0; text < 40 && wrong.length < 3; text += 1) {
+      const start = Array.from({length: 2 + random(4)}, () => words[random(words.length)]).join(' ');
+      const did = [];
+      await fill(start);
+      for (let press = 0; press < 4; press += 1) {
+        const before = await letters();
+        const starts = before.map((letter, index) => [letter, index]).filter(([letter, index]) => letter[0].trim() && (index === 0 || !before[index - 1][0].trim())).map(([, index]) => index);
+        const from = starts[random(starts.length)];
+        let to = from;
+        for (let more = 1 + random(3); more > 0; more -= 1) { while (to < before.length && !before[to][0].trim()) { to += 1; } while (to < before.length && before[to][0].trim()) { to += 1; } }
+        const which = random(2);
+        const off = before.slice(from, to).filter((letter) => letter[0].trim()).every((letter) => letter[1 + which]);
+        await pick(from, to); await key(which ? 'Control+i' : 'Control+b'); did.push((which ? '^i ' : '^b ') + before.slice(from, to).map((letter) => letter[0]).join('')); count += 1;
+        const expected = before.map((letter, index) => { const other = letter.slice(); if (index >= from && index < to) { other[1 + which] = !off; } return other; });
+        if (shownAs(expected) !== shownAs(await letters())) { wrong.push([start, did]); break; }
+      }
+      const shown = shownAs(await letters());
+      const stored = await read(); await mode('visual');
+      if (shownAs(await letters()) !== shown) { wrong.push([start, did, stored]); }
+    }
+    same([count >= 150, wrong], [true, []], 'Each of ' + count + ' presses on a random selection does what it says, and is stored so');
+  });
+
+  await step('A mark right after a web address, and loose stars', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const link = '[https://example.com/a](https://example.com/a)';
+    for (const [start, keys, expected] of [
+      ['See https://example.com/a', ['^b', 'w'], 'See ' + link + '**w**'],
+      ['See https://example.com/a', ['^i', 'w', '^i', ' x'], 'See ' + link + '*w* x'],
+      ['', ['See https://example.com/a', '^b', 'word', '^b', ' more'], 'See ' + link + '**word** more'],
+      ['See https://example.com/a.', ['^b', 'w'], 'See ' + link + '.**w**'],
+      ['See https://example.com/a', ['^b', ' w'], 'See https://example.com/a **w**'],
+      ['https://example.com/b and https://example.com/a', ['^b', 'w'], 'https://example.com/b and ' + link + '**w**'],
+      ['', ['Hi ', '^i', 'see https://example.com/a '], 'Hi *see https://example.com/a*'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) { if (/^\^/.test(one)) { await key('Control+' + one[1]); } else { await page.keyboard.type(one); } }
+      same(await read(), expected, keys.join(' ') + ' after ' + (start || 'nothing'));
+      await mode('visual');
+      same(await page.evaluate(() => [document.querySelector('#visual-editor').textContent.includes('*'), Array.from(document.querySelectorAll('#visual-editor a')).pop().getAttribute('href')]), [false, 'https://example.com/a'], 'Read again, no mark shows, and the address is the address');
+    }
+    // A star between spaces is a sign of the text, though two of them read as
+    // italics: their spaces stay when the line is edited.
+    for (const [start, expected] of [['5 * 3 and 4 * 2 = x', '5 * 3 yand 4 * 2 = x'], ['5 ** 3 and 4 ** 2', '5 ** 3 yand 4 ** 2'], ['5 _ 3 and 4 _ 2', '5 _ 3 yand 4 _ 2']]) {
+      await fill(start); await select(start.includes('**') ? 'strong' : 'em', 3); await page.keyboard.type('y');
+      same(await read(), expected, 'A letter typed between the signs of ' + start);
+    }
   });
 
   await step('Text a code box shows', async () => {

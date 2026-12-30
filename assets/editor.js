@@ -1689,14 +1689,23 @@
 
   // content between two marks, which stand inside the spaces and the line
   // breaks at its ends, typed ones (MD_HARD_BREAK) included: marks around
-  // those would show. Text with nothing else gets none.
-  function mdWrapMarker(content, marker) {
+  // those would show. Text with nothing else gets none. A mark that was
+  // written with a space inside it, in written, keeps it: it can be a sign of
+  // the text, as in "5 * 3 and 4 * 2".
+  function mdWrapMarker(content, marker, written) {
     const blank = /[\s\u0000]/;
+    const source = written || '';
+    const inside = source.replace(/^(\*{1,2}|_{1,2})([^]*)\1$/, '$2');
+    const keeps = inside !== source && /\S/.test(inside);
+    const before = keeps && /^[ \t]/.test(inside) && /^[ \t]/.test(content);
+    const after = keeps && /^[ \t]/.test(inside.slice(-1)) && /^[ \t]/.test(content.slice(-1));
     let start = 0;
     let end = content.length;
     while (start < end && blank.test(content.charAt(start))) { start += 1; }
     while (end > start && blank.test(content.charAt(end - 1))) { end -= 1; }
     if (start === end) { return content; }
+    if (before) { start = 0; }
+    if (after) { end = content.length; }
     return content.slice(0, start) + marker + content.slice(start, end) + marker + content.slice(end);
   }
 
@@ -1804,21 +1813,15 @@
 
   // The Markdown of nodes read in a row, with a space between the text of
   // an element of MD_SPACED_TAGS and the text beside it where nothing else
-  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text". A blank
-  // line right before or after bold or italic text stays, by the marks that
-  // stand on it: where two line breaks meet there, one of them is in the text.
+  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text".
   function mdInlineNodes(nodes, singleLine) {
     let markdown = '';
     let apart = false;
-    let marked = false;
     nodes.forEach(function (node) {
-      let value = mdInline(node, singleLine);
+      const value = mdInline(node, singleLine);
       if (value === '') { return; }
       const spaced = node.nodeType === Node.ELEMENT_NODE && MD_SPACED_TAGS.indexOf(node.tagName.toLowerCase()) !== -1;
       if ((apart || spaced) && /[^\s\u0000]$/.test(markdown) && /^[^\s\u0000]/.test(value)) { markdown += ' '; }
-      if (marked && /^\u0000\n/.test(value)) { markdown = markdown.replace(/([^\s\u0000*])(\*{1,3}|[\uFDD1\uFDD3]{1,2})\u0000\n$/, '$1\u0000\n$2'); }
-      marked = /^(STRONG|B|EM|I)$/.test(node.nodeName);
-      if (marked && /\u0000\n$/.test(markdown)) { value = value.replace(/^\u0000\n(\*{1,3}|[\uFDD0\uFDD2]{1,2})(?=[^\s\u0000*])/, '$1\u0000\n'); }
       markdown += value;
       apart = spaced;
     });
@@ -1840,8 +1843,8 @@
 
   // mdWrapMarker() with one of those characters at the start, and the one
   // for the end at the end.
-  function mdHoldMarks(content, opening, closing) {
-    const held = mdWrapMarker(content, opening);
+  function mdHoldMarks(content, opening, closing, written) {
+    const held = mdWrapMarker(content, opening, written);
     const at = held.lastIndexOf(opening);
     return at === -1 ? held : held.slice(0, at) + closing + held.slice(at + 1);
   }
@@ -1893,38 +1896,58 @@
     return marked;
   }
 
-  // nodes with each bare address in their bold and italic text as a link with
-  // the address as its label, which ends where it says and not at the next
-  // space: those that are links in the pane, and those typed since.
+  // nodes with each bare address in their bold and italic text, or right
+  // before it, as a link with the address as its label, which ends where it
+  // says and not at the next space: those that are links in the pane, and
+  // those typed since.
   function mdLabelledAddresses(nodes) {
     function labelled(link) { return mdLinkWritten(link, '[' + link.textContent + '](' + link.textContent + ')'); }
     const marks = 'strong, b, em, i';
     if (!nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.matches(marks) || node.querySelector(marks)); })) { return nodes; }
-    const linked = mdRewrittenLinks(nodes, function (link) {
-      const written = mdUnchangedSource(link);
-      return written === null || written.charAt(0) === '[' || !link.closest(marks) ? null : labelled(link);
-    });
     const holder = document.createElement('div');
-    linked.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
-    let changed = linked !== nodes;
-    holder.querySelectorAll(marks).forEach(function (mark) {
-      Array.from(mark.childNodes).forEach(function (node) {
-        if (node.nodeType !== Node.TEXT_NODE || mark.closest('a, code')) { return; }
-        const text = document.createElement('div');
-        let html = '';
-        let last = 0;
-        node.data.replace(MD_BARE_ADDRESSES, function (address, offset) {
-          html += escapeHtml(node.data.slice(last, offset)) + mdRenderInline(address);
-          last = offset + address.length;
-          return address;
-        });
-        text.innerHTML = html + escapeHtml(node.data.slice(last));
-        const links = Array.from(text.querySelectorAll('a')).map(function (link) { return [link, labelled(link)]; });
-        if (!links.length || !links.every(function (pair) { return pair[1]; }) || text.textContent !== node.data) { return; }
-        links.forEach(function (pair) { pair[0].replaceWith(pair[1]); });
-        node.replaceWith.apply(node, Array.from(text.childNodes));
-        changed = true;
+    nodes.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    // Whether node is marked, or something marked follows it without a space.
+    function meetsMark(node) {
+      if (paneElement(node).closest(marks)) { return true; }
+      for (let at = node; at !== holder; at = at.parentNode) {
+        for (let next = at.nextSibling; next; next = next.nextSibling) {
+          if (next.nodeType === Node.ELEMENT_NODE && next.matches(marks)) { return /^\S/.test(next.textContent); }
+          if (/\s/.test(next.textContent) || /^(BR|IMG|AUDIO|VIDEO|CODE)$/.test(next.nodeName)) { return false; }
+        }
+      }
+      return false;
+    }
+    let changed = false;
+    holder.querySelectorAll('a').forEach(function (link) {
+      const written = link.hasAttribute('title') || link.querySelector('img, audio, video, code') ? null : mdUnchangedSource(link);
+      const other = written === null || written.charAt(0) === '[' || !meetsMark(link) ? null : labelled(link);
+      if (!other) { return; }
+      link.replaceWith(other);
+      changed = true;
+    });
+    const texts = [];
+    const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) { texts.push(walker.currentNode); }
+    texts.forEach(function (node) {
+      if (node.parentElement.closest('a, code') || !meetsMark(node)) { return; }
+      // A space typed last is one that does not break, and no part of an address.
+      const data = node.data.replace(/\u00A0/g, ' ');
+      const marked = node.parentElement.closest(marks) !== null;
+      const text = document.createElement('div');
+      let html = '';
+      let last = 0;
+      data.replace(MD_BARE_ADDRESSES, function (address, offset) {
+        if (!marked && offset + address.length < data.length) { return address; }
+        html += escapeHtml(data.slice(last, offset)) + mdRenderInline(address);
+        last = offset + address.length;
+        return address;
       });
+      text.innerHTML = html + escapeHtml(data.slice(last));
+      const links = Array.from(text.querySelectorAll('a')).map(function (link) { return [link, labelled(link)]; });
+      if (!links.length || !links.every(function (pair) { return pair[1]; }) || text.textContent !== data) { return; }
+      links.forEach(function (pair) { pair[0].replaceWith(pair[1]); });
+      node.replaceWith.apply(node, Array.from(text.childNodes));
+      changed = true;
     });
     return changed ? Array.from(holder.childNodes) : nodes;
   }
@@ -1961,13 +1984,17 @@
     }
     const written = mdMarkedText(nodes, singleLine);
     if (!/https?:\/\//i.test(written) || !/[*_]/.test(written)) { return written; }
-    // Letters typed on to an address become a part of it, as before.
-    const read = mdShownOf(written).replace(/<a>/g, '');
-    if (read === mdShown(nodes).replace(/<a>/g, '')) { return written; }
+    // Letters typed on to an address become a part of it, as before. One that
+    // the letters before it would keep from being a link is written as one.
+    function letters(shown) { return shown.replace(/<a>/g, ''); }
+    function links(shown) { return shown.split('<a>').length; }
+    const shown = mdShown(nodes);
+    const read = mdShownOf(written);
+    if (letters(read) === letters(shown) && links(read) >= links(shown)) { return written; }
     const labelled = mdLabelledAddresses(nodes);
     if (labelled === nodes) { return written; }
     const markdown = mdMarkedText(labelled, singleLine);
-    return mdShownOf(markdown).replace(/<a>/g, '') === mdShown(nodes).replace(/<a>/g, '') ? markdown : written;
+    return letters(mdShownOf(markdown)) === letters(shown) ? markdown : written;
   }
 
   // The Markdown of nodes, with marks that read as they show. Bold and
@@ -2171,11 +2198,11 @@
     const written = node.getAttribute('data-md') || '';
     if (tag === 'strong' || tag === 'b') {
       const inner = mdInlineChildren(node, singleLine);
-      return written.indexOf('__') === 0 ? mdHoldMarks(inner, MD_BOLD_OPEN, MD_BOLD_CLOSE) : mdWrapMarker(inner, '**');
+      return written.indexOf('__') === 0 ? mdHoldMarks(inner, MD_BOLD_OPEN, MD_BOLD_CLOSE, written) : mdWrapMarker(inner, '**', written);
     }
     if (tag === 'em' || tag === 'i') {
       const inner = mdInlineChildren(node, singleLine);
-      return written.charAt(0) === '_' || mdInStarredBold(node) ? mdHoldMarks(inner, MD_ITALIC_OPEN, MD_ITALIC_CLOSE) : mdWrapMarker(inner, '*');
+      return written.charAt(0) === '_' || mdInStarredBold(node) ? mdHoldMarks(inner, MD_ITALIC_OPEN, MD_ITALIC_CLOSE, written) : mdWrapMarker(inner, '*', written);
     }
     if (tag === 'code') {
       const code = mdSpacedText(node).replace(/\u00A0/g, ' ').replace(/`/g, '').replace(/[\r\n]+/g, ' ');
@@ -2212,10 +2239,43 @@
     return mdTrim(mdInlineText(nodes, true));
   }
 
+  // nodes of a paragraph, in a list for each paragraph they make in Markdown.
+  // Two line breaks after each other show an empty line, and only a new
+  // paragraph has one there.
+  function mdParagraphs(nodes) {
+    if (!nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.tagName === 'BR' || node.querySelector('br')); })) { return [nodes]; }
+    const holder = document.createElement('div');
+    nodes.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    // The first and the last line break of each empty line between texts.
+    const between = [];
+    let breaks = null;
+    paneLeaves(Array.from(holder.childNodes)).forEach(function (leaf) {
+      if (leaf.nodeName === 'BR') {
+        if (breaks) { breaks.push(leaf); }
+        return;
+      }
+      if (leaf.nodeType === Node.TEXT_NODE && mdNodeIsEmpty(leaf)) { return; }
+      if (breaks && breaks.length > 1) { between.push([breaks[0], breaks[breaks.length - 1]]); }
+      breaks = [];
+    });
+    if (!between.length) { return [nodes]; }
+    const range = document.createRange();
+    return between.concat([null]).map(function (gap, index) {
+      range.selectNodeContents(holder);
+      if (index > 0) { range.setStartAfter(between[index - 1][1]); }
+      if (gap) { range.setEndBefore(gap[0]); }
+      return Array.from(range.cloneContents().childNodes);
+    });
+  }
+
   // A paragraph keeps its lines where no line after the first can start
   // another block, and is one line otherwise. A line break typed in the pane
   // is written as a hard break, two spaces at the end of the line.
   function mdParagraphLines(nodes) {
+    const paragraphs = mdParagraphs(nodes);
+    if (paragraphs.length > 1) {
+      return paragraphs.map(mdParagraphLines).reduce(function (lines, more) { return lines.concat(lines.length && more.length ? [''] : [], more); }, []);
+    }
     const parts = [];
     mdInlineText(nodes, false).split('\n').forEach(function (part) {
       const text = mdTrimSpaces(part.replace(/\u0000/g, ''));
@@ -3115,30 +3175,225 @@
     return documentLevel ? mdMergeVisual(documentLevel, container) : htmlToMarkdown(container.innerHTML);
   }
 
-  // Leaves a changed copy of the pane as the browser keeps one it changed
-  // itself: with text of its own in a paragraph, and without the blocks a
-  // selection emptied, but for the one the caret is in, or the white space
-  // between two blocks.
-  function tidyPaneCopy(copy, caretNode) {
-    let paragraph = null;
-    [copy].concat(Array.from(copy.querySelectorAll('blockquote, .editor-protected-block'))).forEach(function (holder) {
-      Array.from(holder.childNodes).forEach(function (node) {
-        const beside = [node.previousSibling, node.nextSibling].filter(Boolean);
-        if (node.nodeType === Node.TEXT_NODE && mdNodeIsEmpty(node) && beside.every(mdIsBlockNode)) { node.remove(); }
-      });
+  // The blocks of a pane, and what stands beside them: not the white space
+  // between two.
+  function paneBlocks(pane) {
+    return Array.from(pane.childNodes).filter(function (node) { return !isPaneGap(node); });
+  }
+
+  // Leaves blocks of a changed copy of the pane, which stand side by side in
+  // it, as the browser keeps what is put in, so that what comes out is what
+  // went in: with text of its own in a paragraph, a list the browser made
+  // inside a paragraph out of it, without the elements it wrote only for how
+  // a text looked, and without the blocks a selection emptied, but for those
+  // kept has. Returns the blocks there are then.
+  function tidyPaneBlocks(copy, blocks, kept) {
+    if (!blocks.length) { return []; }
+    const from = document.createTextNode('');
+    const to = document.createTextNode('');
+    blocks[0].before(from);
+    blocks[blocks.length - 1].after(to);
+    function each(change) {
+      for (let node = from.nextSibling; node !== to;) {
+        const next = node.nextSibling;
+        change(node);
+        node = next;
+      }
+    }
+    const holds = function (node) { return kept.some(function (one) { return node.contains(one); }); };
+    // Every element among them, the inner ones first.
+    const elements = [];
+    each(function (node) {
+      if (node.nodeType === Node.ELEMENT_NODE) { elements.push(node); elements.push.apply(elements, Array.from(node.querySelectorAll('*'))); }
     });
-    Array.from(copy.childNodes).forEach(function (node) {
+    elements.reverse().forEach(function (element) {
+      if (element.closest('.editor-protected-block')) { return; }
+      if (element.tagName === 'SPAN') { element.replaceWith.apply(element, Array.from(element.childNodes)); return; }
+      Array.from(element.childNodes).forEach(function (node) { if (isPaneGap(node) && !holds(node)) { node.remove(); } });
+      if (element.tagName !== 'P' || !Array.from(element.childNodes).some(mdIsBlockNode)) { return; }
+      // A block of its own for what stands before, between and after them.
+      let part = null;
+      Array.from(element.childNodes).forEach(function (node) {
+        if (mdIsBlockNode(node)) { element.before(node); part = null; return; }
+        if (!part) {
+          part = element.cloneNode(false);
+          element.before(part);
+        }
+        part.appendChild(node);
+      });
+      element.remove();
+    });
+    let paragraph = null;
+    each(function (node) {
+      if (isPaneGap(node) && !holds(node)) { node.remove(); return; }
       if (mdIsBlockNode(node)) {
         paragraph = null;
-        if (node.textContent === '' && mdNodeIsEmpty(node) && !node.querySelector('br') && !node.contains(caretNode)) { node.remove(); }
+        if (node.textContent === '' && mdNodeIsEmpty(node) && !node.querySelector('br') && !holds(node)) { node.remove(); }
         return;
       }
+      // White space at the end of the text shows nothing either.
+      if (node.nodeType === Node.TEXT_NODE && /^[ \t\r\n\f]*$/.test(node.data) && !holds(node) && (node.nextSibling === to || mdIsBlockNode(node.nextSibling))) { node.remove(); return; }
       if (!paragraph) {
         paragraph = document.createElement('p');
-        copy.insertBefore(paragraph, node);
+        node.before(paragraph);
       }
       paragraph.appendChild(node);
     });
+    const left = [];
+    each(function (node) { left.push(node); });
+    from.remove();
+    to.remove();
+    return left;
+  }
+
+  // A place in the pane, a node and an offset, as one in a text, or beside a
+  // line break or a picture, or in an element that holds nothing: that stays
+  // when the elements around it go.
+  function innerPlace(place) {
+    const next = place[1] > 0 ? 'previousSibling' : 'nextSibling';
+    const after = next === 'previousSibling';
+    let node = place[0];
+    if (node.nodeType === Node.TEXT_NODE) { return place; }
+    if (!node.childNodes.length) { return [node, 0]; }
+    node = node.childNodes[Math.max(0, place[1] - 1)];
+    for (;;) {
+      while (isPaneGap(node) && node[next]) { node = node[next]; }
+      if (node.nodeType !== Node.ELEMENT_NODE || !node.childNodes.length || node.classList.contains('editor-protected-block')) { break; }
+      node = after ? node.lastChild : node.firstChild;
+    }
+    if (node.nodeType === Node.TEXT_NODE) { return [node, after ? node.length : 0]; }
+    if (!/^(BR|HR|IMG|AUDIO|VIDEO)$/.test(node.nodeName) && !(node.classList && node.classList.contains('editor-protected-block'))) { return [node, 0]; }
+    return placeBeside(node, after);
+  }
+
+  // The place right after a node, or right before it, with the node, so that it
+  // is found again where tidyPaneBlocks() put the node in another element.
+  function placeBeside(node, after) {
+    return [node.parentNode, Array.prototype.indexOf.call(node.parentNode.childNodes, node) + (after ? 1 : 0), node, after];
+  }
+
+  function placeAgain(place) {
+    return place[2] && place[2].parentNode ? placeBeside(place[2], place[3]) : place;
+  }
+
+  // Reads blocks of a copy of the pane, which stand side by side in it, as the
+  // browser reads HTML that is put in: a list pasted into italics comes out of
+  // them, and its items are in italics. ends are the places that matter, the
+  // later one last. Returns the blocks there are then and the places in them,
+  // or the same ones, when nothing is read otherwise or something would be
+  // lost.
+  function readPaneBlocks(root, copy, blocks, ends) {
+    const signs = ['\uFDD4', '\uFDD5'];
+    const holder = document.createElement('div');
+    const written = blocks.map(function (node) { return node.outerHTML; }).join('');
+    holder.innerHTML = written;
+    if (holder.innerHTML === written || /[\uFDD4\uFDD5]/.test(written) || ends.some(function (end) { return /^(TABLE|THEAD|TBODY|TFOOT|TR|UL|OL)$/.test(end[0].nodeName); })) { return { blocks: blocks, ends: ends }; }
+    const same = ends[0][0] === ends[1][0] && ends[0][1] === ends[1][1];
+    const marked = document.createElement('div');
+    marked.append.apply(marked, blocks.map(function (node) { return node.cloneNode(true); }));
+    const places = ends.map(function (end) {
+      const block = blocks.findIndex(function (node) { return node.contains(end[0]); });
+      return block === -1 ? null : [nodeAtPath(marked.childNodes[block], nodePath(blocks[block], end[0])), end[1]];
+    });
+    if (places.some(function (place) { return !place; })) { return { blocks: blocks, ends: ends }; }
+    [1, 0].forEach(function (index) {
+      if (index === 1 && same) { return; }
+      const range = document.createRange();
+      range.setStart(places[index][0], places[index][1]);
+      range.insertNode(document.createTextNode(signs[index]));
+    });
+    holder.innerHTML = marked.innerHTML;
+    const found = signs.map(function (sign, index) {
+      if (index === 1 && same) { return null; }
+      const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const at = node.data.indexOf(sign);
+        if (at === -1) { continue; }
+        node.deleteData(at, 1);
+        if (node.length) { return [node, at]; }
+        const place = [node.parentNode, Array.prototype.indexOf.call(node.parentNode.childNodes, node)];
+        node.remove();
+        return place;
+      }
+      return null;
+    });
+    if (same) { found[1] = found[0]; }
+    if (!found[0] || !found[1]) { return { blocks: blocks, ends: ends }; }
+    const read = Array.from(holder.childNodes);
+    if (!read.length) { return { blocks: blocks, ends: ends }; }
+    const expected = paneMarkdown(root, copy);
+    blocks[0].before.apply(blocks[0], read);
+    blocks.forEach(function (node) { node.remove(); });
+    if (paneMarkdown(root, copy) === expected) { return { blocks: read, ends: found }; }
+    read[0].before.apply(read[0], blocks);
+    read.forEach(function (node) { node.remove(); });
+    return { blocks: blocks, ends: ends };
+  }
+
+  // Whether node is a line break after the text of a block, or before another
+  // block: it shows nothing, and the browser can leave it out.
+  function endsPaneText(node) {
+    if (node.nodeName !== 'BR') { return false; }
+    function beside(way) {
+      for (let at = node; at && !isPaneBlock(at); at = at.parentNode) {
+        for (let next = at[way]; next; next = next[way]) {
+          if (next.nodeType !== Node.TEXT_NODE || (next.length && !isPaneGap(next))) { return next; }
+        }
+      }
+      return null;
+    }
+    const next = beside('nextSibling');
+    const last = beside('previousSibling');
+    return (next === null || isPaneBlock(next)) && last !== null && !isPaneBlock(last);
+  }
+
+  // What nodes show, as one text, with a sign where a block begins and one
+  // for each line break and picture, and which node each part of it is.
+  function paneText(nodes) {
+    const parts = [];
+    let text = '';
+    function add(node, shows) {
+      parts.push({ node: node, at: text.length, length: shows.length });
+      text += shows;
+    }
+    nodes.forEach(function walk(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (node.length && !isPaneGap(node)) { add(node, node.data.replace(/\s/g, ' ')); }
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (/^(BR|HR|IMG|AUDIO|VIDEO)$/.test(node.tagName) || node.classList.contains('editor-protected-block')) { add(node, endsPaneText(node) ? '' : '\uFFFC'); return; }
+        // One that holds nothing shows nothing, and the caret can be in it.
+        if (isPaneBlock(node)) { add(node, '\n'); } else if (!node.firstChild) { add(node, ''); }
+        Array.from(node.childNodes).forEach(walk);
+      }
+    });
+    return { text: text, parts: parts };
+  }
+
+  // Where place, as innerPlace() gives it, is in the text shown: how much of
+  // it is before, and whether the place goes with what is after it.
+  function placeInText(shown, place) {
+    const node = place[0];
+    const inside = shown.parts.find(function (part) { return part.node === node; });
+    if (node.nodeType === Node.TEXT_NODE) { return inside ? { at: inside.at + place[1], after: place[1] === 0 } : null; }
+    if (!node.childNodes.length) {
+      if (!inside) { return null; }
+      return inside.length ? { at: inside.at + 1, after: false } : { at: inside.at, after: /^\n?$/.test(shown.text.charAt(inside.at - 1)) && /[^\n]/.test(shown.text.charAt(inside.at)) };
+    }
+    const next = shown.parts.find(function (one) { return one.node === node.childNodes[place[1]]; });
+    if (next) { return { at: next.at, after: next.length > 0 }; }
+    const last = shown.parts.find(function (one) { return one.node === node.childNodes[place[1] - 1]; });
+    return last ? { at: last.at + last.length, after: false } : null;
+  }
+
+  // The place in the text shown that where names, as a node and an offset.
+  function placeFromText(shown, where) {
+    const letter = where.after ? where.at : where.at - 1;
+    const part = shown.parts.find(function (one) { return one.at <= letter && letter < one.at + one.length; });
+    if (!part) { return null; }
+    if (part.node.nodeType === Node.TEXT_NODE) { return [part.node, where.at - part.at]; }
+    if (isPaneBlock(part.node) && shown.text.charAt(part.at) === '\n') { return [part.node, 0]; }
+    return [part.node.parentNode, Array.prototype.indexOf.call(part.node.parentNode.childNodes, part.node) + (where.after ? 0 : 1)];
   }
 
   // What undo and redo know of each pane since its elements were last put in
@@ -3156,7 +3411,7 @@
     const before = paneChanges.get(visual);
     const gone = before ? before.gone : new WeakSet();
     if (before) { before.seen.forEach(function (node) { gone.add(node); }); }
-    paneChanges.set(visual, { made: [], undone: [], seen: new Set(), gone: gone });
+    paneChanges.set(visual, { made: [], undone: [], seen: new Set(), gone: gone, replaced: null, takenBack: [] });
     seePaneNodes(visual);
   }
 
@@ -3191,17 +3446,18 @@
   // Changes the Visual pane so that the browser's undo takes the change back
   // whole, and keeps what was typed before it. change gets a copy of the
   // pane and the selection in that copy, as a range, and leaves the range
-  // where the caret goes. The blocks that differ in the copy then take the
-  // place of the pane's in one editing command of the browser's: put in at
-  // the caret alone, the browser would join them to the text around it its
-  // own way.
+  // where the caret goes, or, when it returns true, around what is selected
+  // then. The blocks that differ in the copy then take the place of the
+  // pane's in one editing command of the browser's: put in at the caret
+  // alone, the browser would join them to the text around it its own way.
   //
   // For the same reason the command replaces what is between two paragraphs
   // made for it, and those with it, so that nothing of the block before or
   // after is taken in. An undo brings them back with the rest, and
   // tidyPaneHistory() takes them out. Where the pane does not come out as
-  // the copy, the copy is put in without the browser's command, with an undo
-  // of its own (replacePane()).
+  // the copy, letter for letter, the copy is put in without the browser's
+  // command, with an undo of its own (replacePane()): the caret would be in
+  // another place than it says.
   function editPane(root, visual, change) {
     const selected = rangeInside(visual);
     const selectedFrom = [selected.startContainer, selected.startOffset];
@@ -3210,35 +3466,45 @@
     const place = document.createRange();
     place.setStart(nodeAtPath(copy, nodePath(visual, selected.startContainer)), selected.startOffset);
     place.setEnd(nodeAtPath(copy, nodePath(visual, selected.endContainer)), selected.endOffset);
-    change(copy, place);
-    let caretNode = place.startContainer;
-    let caretOffset = place.startOffset;
-    while (caretNode === copy && caretOffset > 0) {
-      caretNode = copy.childNodes[caretOffset - 1];
-      caretOffset = rangeLength(caretNode);
+    const selects = change(copy, place) === true;
+    let ends = [innerPlace([place.startContainer, place.startOffset])];
+    ends.push(selects ? innerPlace([place.endContainer, place.endOffset]) : ends[0]);
+    // The letters between them, which stay the same whatever is moved: what is
+    // typed next takes the place of all that is selected.
+    function lettersBetween() {
+      const range = document.createRange();
+      range.setStart(ends[0][0], Math.min(ends[0][1], rangeLength(ends[0][0])));
+      range.setEnd(ends[1][0], Math.min(ends[1][1], rangeLength(ends[1][0])));
+      return range.toString().replace(/\s+/g, '');
     }
-    tidyPaneCopy(copy, caretNode);
-    place.setStart(caretNode, Math.min(caretOffset, rangeLength(caretNode)));
-    place.collapse(true);
-    copy.normalize();
-    // Where the caret goes: the block it is in, counted without the white
-    // space between blocks, and the way there from that block.
-    const blocksOf = function (pane) {
-      return Array.from(pane.childNodes).filter(function (node) { return node.nodeType !== Node.TEXT_NODE || !mdNodeIsEmpty(node); });
-    };
-    const now = blocksOf(copy);
-    const caretBlock = now.findIndex(function (node) { return node.contains(place.startContainer); });
-    const caretPath = caretBlock === -1 ? [] : nodePath(now[caretBlock], place.startContainer);
-    caretOffset = place.startOffset;
-    const expected = paneMarkdown(root, copy);
-    const scrolled = [visual.scrollTop, window.scrollX, window.scrollY];
+    const letters = lettersBetween();
 
-    const before = blocksOf(visual);
+    // The blocks that differ, with all of a text that stands in no block.
+    const before = paneBlocks(visual);
+    let now = paneBlocks(copy);
     let first = 0;
     while (first < before.length && first < now.length && before[first].isEqualNode(now[first])) { first += 1; }
     let same = 0;
     while (same < before.length - first && same < now.length - first && before[before.length - 1 - same].isEqualNode(now[now.length - 1 - same])) { same += 1; }
-    const html = now.slice(first, now.length - same).map(function (node) { return node.outerHTML; }).join('');
+    while (first > 0 && !mdIsBlockNode(now[first - 1])) { first -= 1; }
+    while (same > 0 && !mdIsBlockNode(now[now.length - same])) { same -= 1; }
+    let changed = tidyPaneBlocks(copy, now.slice(first, now.length - same), ends.map(function (end) { return end[0]; }));
+    ends = ends.map(placeAgain);
+    place.setStart(ends[0][0], Math.min(ends[0][1], rangeLength(ends[0][0])));
+    place.setEnd(ends[1][0], Math.min(ends[1][1], rangeLength(ends[1][0])));
+    changed.forEach(function (node) { node.normalize(); });
+    ends = [innerPlace([place.startContainer, place.startOffset]), innerPlace([place.endContainer, place.endOffset])];
+    if (changed.length) {
+      const read = readPaneBlocks(root, copy, changed, ends);
+      ends = read.ends.map(innerPlace);
+      changed = tidyPaneBlocks(copy, read.blocks, ends.map(function (end) { return end[0]; }));
+      ends = ends.map(placeAgain).map(innerPlace);
+    }
+    if (lettersBetween() !== letters) { ends[1] = ends[0]; }
+    now = now.slice(0, first).concat(changed, now.slice(now.length - same));
+    const expected = paneMarkdown(root, copy);
+    const scrolled = [visual.scrollTop, window.scrollX, window.scrollY];
+    const html = changed.map(function (node) { return node.outerHTML; }).join('');
     const made = {
       from: selectedFrom,
       to: selectedTo,
@@ -3258,21 +3524,40 @@
     selection.removeAllRanges();
     selection.addRange(whole);
     const done = html === '' ? document.execCommand('delete') : document.execCommand('insertHTML', false, html);
-    if (done && !paneChangeIsBack(made) && paneMarkdown(root, visual) === expected) {
-      paneChanges.get(visual).made.push(made);
+
+    // Where the caret goes, or the selection: in a block that stayed by the
+    // way there from that block, and in one that was put in by the letters
+    // before it.
+    const shown = paneBlocks(visual);
+    const wanted = paneText(changed);
+    const got = paneText(shown.slice(first, Math.max(first, shown.length - same)));
+    const places = !done || paneChangeIsBack(made) || shown.length < first + same || got.text !== wanted.text ? [null] : ends.map(function (end) {
+      const block = now.findIndex(function (node) { return node.contains(end[2] || end[0]); });
+      if (block === -1) { return end[0] === copy ? [visual, 0] : null; }
+      if (block >= first && block < now.length - same) {
+        const where = placeInText(wanted, end);
+        return where && placeFromText(got, where);
+      }
+      const twin = shown[block < first ? block : shown.length - now.length + block];
+      return end[0] === copy ? placeBeside(twin, end[3]) : [nodeAtPath(twin, nodePath(now[block], end[0])), end[1]];
+    });
+    if (places.every(Boolean) && paneMarkdown(root, visual) === expected) {
+      const changes = paneChanges.get(visual);
+      changes.made.push(made);
+      changes.takenBack = [];
+      made.caret = places[0];
+      made.until = places[1];
     } else {
       if (done) { document.execCommand('undo'); }
       made.edges.forEach(function (edge) { edge.element.remove(); });
       replacePane(visual, Array.from(copy.childNodes), made);
+      [made.caret, made.until] = ends.map(function (end) { return end[0] !== copy ? end : end[2] ? placeBeside(end[2], end[3]) : [visual, 0]; });
     }
-
-    const shown = blocksOf(visual)[caretBlock] || visual;
-    caretNode = nodeAtPath(shown, caretPath);
-    made.caret = [caretNode, Math.min(caretOffset, rangeLength(caretNode))];
-    selectInPane(visual, made.caret, made.caret);
+    selectInPane(visual, made.caret, made.until);
     visual.scrollTop = scrolled[0];
     window.scrollTo(scrolled[1], scrolled[2]);
-    if (caretNode !== visual) { (caretNode.nodeType === Node.TEXT_NODE ? caretNode.parentNode : caretNode).scrollIntoView({ block: 'nearest' }); }
+    const caretNode = made.caret[0];
+    if (!selects && caretNode !== visual) { (caretNode.nodeType === Node.TEXT_NODE ? caretNode.parentNode : caretNode).scrollIntoView({ block: 'nearest' }); }
     visual.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
@@ -3281,25 +3566,119 @@
   // own steps before go on from there.
   function replacePane(visual, nodes, change) {
     const changes = paneChanges.get(visual);
-    changes.replaced = { was: Array.from(visual.childNodes), from: change.from, to: change.to, before: changes.replaced || null };
-    paneNodes(visual).forEach(function (node) { changes.gone.add(node); });
-    visual.replaceChildren.apply(visual, nodes);
+    changes.replaced = { was: [], now: nodes, change: change, before: changes.replaced || null, since: [] };
+    changes.takenBack = [];
+    changes.replaced.was = swapPane(visual, nodes, 'insertHTML');
     changes.replaced.html = visual.innerHTML;
+    changes.replaced.state = paneState(visual);
+  }
+
+  // What the pane holds, short: the same for the same.
+  function paneState(visual) {
+    const html = visual.innerHTML;
+    let sum = 0;
+    for (let at = 0; at < html.length; at += 1) { sum = (Math.imul(sum, 31) + html.charCodeAt(at)) | 0; }
+    return html.length + ':' + sum;
+  }
+
+  // Keeps what each of the browser's own steps since the last replacePane()
+  // left, in the pane or in another field of the page, as the title (since):
+  // while there is one, an undo is the browser's, also where the pane looks as
+  // it did right after the replacement, as when a press was taken off again. In
+  // the same way the redo of a replacement that was taken back waits for the
+  // steps before it that were taken back after it (past).
+  function keepPaneStep(visual, event) {
+    const changes = paneChanges.get(visual);
+    if (!changes) { return; }
+    const back = changes.takenBack[changes.takenBack.length - 1];
+    if (event.inputType === 'historyUndo') {
+      if (back) { back.past += 1; }
+    } else if (event.inputType === 'historyRedo') {
+      if (back && back.past > 0) { back.past -= 1; }
+    } else {
+      changes.takenBack = [];
+    }
+    if (!changes.replaced) { return; }
+    const since = changes.replaced.since;
+    const field = visual.contains(event.target) ? visual : event.target;
+    const state = field === visual ? paneState(visual) : field.value;
+    const other = function (step) { return step.field !== field || step.state !== state; };
+    if (event.inputType !== 'historyUndo') { since.push({ field: field, state: state }); return; }
+    // One undo can take back what was more than one step here, as letters typed
+    // one after another.
+    const known = field !== visual || changes.replaced.state === state || !since.every(other);
+    since.pop();
+    while (known && since.length && since[since.length - 1].field === field && other(since[since.length - 1])) { since.pop(); }
+  }
+
+  // Puts nodes in the pane, and gives what was there. What goes is gone for
+  // tidyPaneHistory(), and what comes is not. In between, the browser gets a
+  // step of its own that shows nothing, or takes it back or does it again
+  // (command: insertHTML, undo or redo): its menus, and a phone, offer Undo
+  // and Redo for its own steps alone. No one else hears of it.
+  function swapPane(visual, nodes, command) {
+    const gone = paneChanges.get(visual).gone;
+    const was = Array.from(visual.childNodes);
+    const scrolled = [visual.scrollTop, window.scrollX, window.scrollY];
+    const hush = function (event) { event.stopImmediatePropagation(); };
+    const nothing = document.createElement('p');
+    nothing.textContent = 'x';
+    paneNodes(visual).forEach(function (node) { gone.add(node); });
+    visual.replaceChildren(nothing);
+    selectInPane(visual, [nothing.firstChild, 0], [nothing.firstChild, 1]);
+    window.addEventListener('input', hush, true);
+    document.execCommand(command, false, 'x');
+    window.removeEventListener('input', hush, true);
+    paneNodes(visual).concat(nothing).forEach(function (node) { gone.add(node); });
+    visual.replaceChildren.apply(visual, nodes);
+    paneNodes(visual).forEach(function (node) { gone.delete(node); });
+    visual.scrollTop = scrolled[0];
+    window.scrollTo(scrolled[1], scrolled[2]);
+    return was;
   }
 
   // Takes back a change replacePane() put in, while the pane is as it left
-  // it. Says whether it did.
+  // it and the browser has no newer step to undo. Says whether it did.
   function undoReplacedPane(visual) {
     const changes = paneChanges.get(visual);
     const last = changes ? changes.replaced : null;
-    if (!last || visual.innerHTML !== last.html) { return false; }
-    paneNodes(visual).forEach(function (node) { changes.gone.add(node); });
-    visual.replaceChildren.apply(visual, last.was);
-    paneNodes(visual).forEach(function (node) { changes.gone.delete(node); });
+    if (!last || last.since.length || visual.innerHTML !== last.html) { return false; }
+    last.now = swapPane(visual, last.was, 'undo');
+    last.back = visual.innerHTML;
+    last.past = 0;
     changes.replaced = last.before;
-    selectInPane(visual, last.from, last.to);
-    visual.dispatchEvent(new Event('input', { bubbles: true }));
+    changes.takenBack.push(last);
+    selectInPane(visual, last.change.from, last.change.to);
+    tellReplacedPane(visual, changes);
     return true;
+  }
+
+  // Puts in again what undoReplacedPane() took back, once the pane is as that
+  // left it: the browser would redo what came after it. Says whether it did.
+  function redoReplacedPane(visual) {
+    const changes = paneChanges.get(visual);
+    if (!changes) { return false; }
+    const last = changes.takenBack[changes.takenBack.length - 1];
+    if (last && !last.past && visual.innerHTML === last.back) {
+      changes.takenBack.pop();
+      last.was = swapPane(visual, last.now, 'redo');
+      last.html = visual.innerHTML;
+      last.state = paneState(visual);
+      last.before = changes.replaced;
+      changes.replaced = last;
+      selectInPane(visual, last.change.caret, last.change.until);
+      tellReplacedPane(visual, changes);
+      return true;
+    }
+    return false;
+  }
+
+  // Says that the pane changed. What the browser can redo stays as it was, and
+  // so do the paragraphs its redo needs (undone).
+  function tellReplacedPane(visual, changes) {
+    const undone = changes.undone;
+    visual.dispatchEvent(new Event('input', { bubbles: true }));
+    changes.undone = undone;
   }
 
   // The last offset a range can have in node.
@@ -3347,7 +3726,7 @@
       changes.undone.pop();
       if (last) {
         last.edges.forEach(function (edge) { if (paneChangeIsBack({ edges: [edge] })) { edge.element.remove(); } });
-        selectInPane(visual, last.caret, last.caret);
+        selectInPane(visual, last.caret, last.until);
       }
     } else {
       changes.undone = [];
@@ -3355,51 +3734,333 @@
     seePaneNodes(visual);
   }
 
-  // What is typed first after Ctrl+B and Ctrl+I at the caret, where plain text
-  // turns bold and italic, or text that is both turns out of the outer of the
-  // two: Chrome would write one of them as a style, which the page's
-  // Content-Security-Policy keeps from the text, so the pane showed one mark
-  // and went on with it. Written as elements, both show, and typing goes on in
-  // them. In a quote, HTML would go beside the paragraph, so there Chrome
-  // writes it. Every other switch it writes with elements itself. A style it
-  // leaves is not read: it can say bold of text that was just switched off.
-  function typeMarked(visual, event) {
+  // Bold and italics in the Visual pane. The editor writes them itself, as
+  // elements. The browser writes some as a style, which the page's
+  // Content-Security-Policy keeps from the text, and can leave a mark on what
+  // is selected, or take it from the text beside.
+  const PANE_MARKS = { bold: { tag: 'strong', any: 'strong, b' }, italic: { tag: 'em', any: 'em, i' } };
+  // Text that shows in bold as it is. Bold is only taken from it.
+  const BOLD_AS_IT_IS = 'h1, h2, h3, h4, h5, h6, th';
+
+  function paneElement(node) {
+    return node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  }
+
+  function isPaneBlock(node) {
+    return mdIsBlockNode(node) || (node.nodeType === Node.ELEMENT_NODE && MD_SPACED_TAGS.indexOf(node.tagName.toLowerCase()) !== -1);
+  }
+
+  // Whether node is white space that shows nothing: between two blocks, or
+  // alone in one. A space that does not break shows.
+  function isPaneGap(node) {
+    return node.nodeType === Node.TEXT_NODE && /^[ \t\r\n\f]*$/.test(node.data) && node.parentNode !== null
+      && isPaneBlock(node.parentNode) && !node.parentNode.closest('pre')
+      && [node.previousSibling, node.nextSibling].every(function (beside) { return beside === null || isPaneBlock(beside); });
+  }
+
+  // What a mark can stand on in nodes: their texts, line breaks, pictures and
+  // players, and code in a line as one thing. Not the white space between
+  // blocks, a code box, or a block that stays as it is.
+  function paneLeaves(nodes) {
+    const leaves = [];
+    nodes.forEach(function walk(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (node.length && !isPaneGap(node)) { leaves.push(node); }
+      } else if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'PRE' || node.classList.contains('editor-protected-block')) {
+        return;
+      } else if (/^(CODE|BR|IMG|AUDIO|VIDEO)$/.test(node.tagName)) {
+        leaves.push(node);
+      } else {
+        Array.from(node.childNodes).forEach(walk);
+      }
+    });
+    return leaves;
+  }
+
+  // What range covers of the pane, a leaf each, with where it is covered from
+  // and to. Of code in a line all of the text, or none of it. Only a leaf
+  // that range begins or ends in is measured with a range of its own: the
+  // browser keeps each of those up to date as the elements around it move.
+  function coveredLeaves(pane, range) {
+    const covered = [];
+    const blocks = Array.from(pane.childNodes).filter(function (node) { return range.intersectsNode(node); });
+    paneLeaves(blocks).forEach(function (leaf) {
+      if (!range.intersectsNode(leaf)) { return; }
+      const part = { startOffset: 0, endOffset: rangeLength(leaf), text: leaf.textContent };
+      if (leaf.contains(range.startContainer) || leaf.contains(range.endContainer)) {
+        const own = document.createRange();
+        own.selectNodeContents(leaf);
+        if (leaf.contains(range.startContainer)) { own.setStart(range.startContainer, range.startOffset); }
+        if (leaf.contains(range.endContainer)) { own.setEnd(range.endContainer, range.endOffset); }
+        part.startOffset = own.startOffset;
+        part.endOffset = own.endOffset;
+        part.text = own.toString();
+      }
+      if (leaf.nodeType === Node.TEXT_NODE ? part.text === '' : leaf.tagName === 'CODE' && part.text !== leaf.textContent) { return; }
+      covered.push({ node: leaf, from: part.startOffset, to: part.endOffset, shows: /[^\s\u00A0]/.test(part.text) });
+    });
+    return covered;
+  }
+
+  function hasPaneMark(node, mark) {
+    return paneElement(node).closest(PANE_MARKS[mark].any) !== null;
+  }
+
+  // Whether all the text covered has the mark. asItIs counts what shows in
+  // bold without one.
+  function allMarked(covered, mark, asItIs) {
+    const shown = covered.filter(function (part) { return part.shows; });
+    return shown.length > 0 && shown.every(function (part) {
+      return hasPaneMark(part.node, mark) || (asItIs && mark === 'bold' && paneElement(part.node).closest(BOLD_AS_IT_IS) !== null);
+    });
+  }
+
+  // Puts leaves in marks of a kind, as far out as they reach in container:
+  // around a link or the other mark that is all among them, and inside one
+  // that is not, or that is alone. like is the element they had before, whose
+  // way of writing stays.
+  function markLeaves(container, leaves, mark, like) {
+    const any = PANE_MARKS[mark].any;
+    const chosen = new Set(leaves);
+    const above = new Set();
+    leaves.forEach(function (leaf) {
+      for (let at = leaf.parentNode; at && at !== container && !above.has(at); at = at.parentNode) { above.add(at); }
+    });
+    function whole(node) {
+      return chosen.has(node) || (above.has(node) && !isPaneBlock(node) && paneLeaves([node]).every(function (leaf) { return chosen.has(leaf); }));
+    }
+    function wrap(run) {
+      while (run.length && run[0].nodeName === 'BR') { run.shift(); }
+      while (run.length && run[run.length - 1].nodeName === 'BR') { run.pop(); }
+      if (!run.length || run.every(function (node) { return node.nodeType === Node.ELEMENT_NODE && node.matches(any); })) { return; }
+      let element = like ? like.cloneNode(false) : document.createElement(PANE_MARKS[mark].tag);
+      run[0].before(element);
+      element.append.apply(element, run);
+      element.querySelectorAll(any).forEach(function (inner) { inner.replaceWith.apply(inner, Array.from(inner.childNodes)); });
+      // One element for those that stand side by side.
+      const before = element.previousSibling;
+      if (before && before.nodeType === Node.ELEMENT_NODE && before.matches(any)) {
+        before.append.apply(before, Array.from(element.childNodes));
+        element.remove();
+        element = before;
+      }
+      const after = element.nextSibling;
+      if (after && after.nodeType === Node.ELEMENT_NODE && after.matches(any)) {
+        element.append.apply(element, Array.from(after.childNodes));
+        after.remove();
+      }
+    }
+    (function walk(parent) {
+      if (parent !== container && parent.matches(any)) { return; }
+      let run = [];
+      function end() {
+        if (run.length === 1 && run[0].nodeName === 'A') { walk(run[0]); } else { wrap(run); }
+        run = [];
+      }
+      Array.from(parent.childNodes).forEach(function (child) {
+        if (whole(child)) { run.push(child); return; }
+        end();
+        if (above.has(child)) { walk(child); }
+      });
+      end();
+    })(container);
+  }
+
+  // Takes a mark from leaves. What else had it from the same element keeps it.
+  function unmarkLeaves(pane, leaves, mark) {
+    const chosen = new Set(leaves);
+    leaves.forEach(function (leaf) {
+      for (;;) {
+        let around = null;
+        for (let at = leaf.parentElement; at && at !== pane; at = at.parentElement) {
+          if (at.matches(PANE_MARKS[mark].any)) { around = at; }
+        }
+        if (!around) { return; }
+        const container = around.parentNode;
+        const rest = paneLeaves(Array.from(around.childNodes)).filter(function (other) { return !chosen.has(other); });
+        around.replaceWith.apply(around, Array.from(around.childNodes));
+        markLeaves(container, rest, mark, around);
+      }
+    });
+  }
+
+  // The text of a leaf that is covered from and to, cut out as one of its own.
+  function cutLeaf(part) {
+    if (part.node.nodeType !== Node.TEXT_NODE) { return part.node; }
+    if (part.to < part.node.length) { part.node.splitText(part.to); }
+    return part.from > 0 ? part.node.splitText(part.from) : part.node;
+  }
+
+  // Which marks what is typed at the caret gets, and which the text there
+  // has. The browser knows what was switched on or off since the caret came
+  // there.
+  function caretMarks(node) {
+    const marks = {};
+    Object.keys(PANE_MARKS).forEach(function (mark) {
+      const has = hasPaneMark(node, mark);
+      marks[mark] = { has: has, wanted: mark === 'bold' && paneElement(node).closest(BOLD_AS_IT_IS) !== null ? has : document.queryCommandState(mark) };
+    });
+    return marks;
+  }
+
+  // Bold or Italic: for what is selected, off where all of it has the mark,
+  // and on otherwise; at the caret, for what is typed next.
+  function toggleMark(root, visual, mark) {
+    const range = rangeInside(visual);
+    if (range.collapsed) {
+      if (codeAround(range.startContainer, visual) || (mark === 'bold' && paneElement(range.startContainer).closest(BOLD_AS_IT_IS))) { return; }
+      document.execCommand(mark, false, null);
+      switchedAt.set(visual, [range.startContainer, range.startOffset]);
+      return;
+    }
+    const covered = coveredLeaves(visual, range);
+    const off = allMarked(covered, mark, true);
+    if (!covered.some(function (part) { return part.shows && (!off || hasPaneMark(part.node, mark)); })) { return; }
+    editPane(root, visual, function (pane, place) {
+      const parts = coveredLeaves(pane, place);
+      // What else is selected, before and after what gets the mark: a line, a
+      // block that stays as it is, or a part of code. It stays selected.
+      const ends = [innerPlace([place.startContainer, place.startOffset]), innerPlace([place.endContainer, place.endOffset])];
+      const more = [parts[0], parts[parts.length - 1]].map(function (part, index) {
+        const beside = place.cloneRange();
+        if (index === 0) {
+          if (part.node.nodeType === Node.TEXT_NODE) { beside.setEnd(part.node, part.from); } else { beside.setEndBefore(part.node); }
+        } else if (part.node.nodeType === Node.TEXT_NODE) {
+          beside.setStart(part.node, part.to);
+        } else {
+          beside.setStartAfter(part.node);
+        }
+        const rest = beside.cloneContents();
+        return /\S/.test(rest.textContent) || rest.querySelector('hr, img, audio, video, .editor-protected-block') !== null;
+      });
+      const leaves = parts.map(cutLeaf);
+      if (off) {
+        unmarkLeaves(pane, leaves, mark);
+      } else {
+        markLeaves(pane, leaves.filter(function (leaf) { return mark !== 'bold' || !paneElement(leaf).closest(BOLD_AS_IT_IS); }), mark);
+      }
+      place.setStartBefore(leaves[0]);
+      place.setEndAfter(leaves[leaves.length - 1]);
+      if (leaves[0].nodeType === Node.TEXT_NODE) { place.setStart(leaves[0], 0); }
+      if (leaves[leaves.length - 1].nodeType === Node.TEXT_NODE) { place.setEnd(leaves[leaves.length - 1], leaves[leaves.length - 1].length); }
+      const [first, last] = ends.map(placeAgain);
+      if (more[0] && pane.contains(first[0])) { place.setStart(first[0], first[1]); }
+      if (more[1] && pane.contains(last[0])) { place.setEnd(last[0], last[1]); }
+      return true;
+    });
+  }
+
+  // Where Bold or Italic was pressed last at a caret, a node and an offset.
+  const switchedAt = new WeakMap();
+
+  function wasSwitchedHere(visual, range) {
+    const at = switchedAt.get(visual);
+    return !!at && at[0] === range.startContainer && at[1] === range.startOffset;
+  }
+
+  // text at a caret in pane, in the marks that are wanted there, with the caret
+  // after it. At the end of a link, of code, or of text with a mark that is not
+  // wanted, it goes after that, and at the start before it.
+  function insertMarked(pane, place, text, marks) {
+    // Whether node shows nothing after the caret, or before it.
+    function shows(node, after) {
+      const beside = document.createRange();
+      beside.selectNodeContents(node);
+      beside[after ? 'setStart' : 'setEnd'](place.startContainer, place.startOffset);
+      return beside.toString() !== '';
+    }
+    // The line break that holds the caret at the end of a block goes.
+    let block = paneElement(place.startContainer);
+    while (block !== pane && !isPaneBlock(block)) { block = block.parentElement; }
+    const last = paneLeaves(Array.from(block.childNodes)).pop();
+    if (last && last.nodeName === 'BR' && !shows(block, true) && place.comparePoint(last, 0) >= 0) { last.remove(); }
+    const left = ['a', 'code'].concat(Object.keys(marks).filter(function (mark) {
+      return marks[mark].has && !marks[mark].wanted;
+    }).map(function (mark) { return PANE_MARKS[mark].any; })).join(', ');
+    let at = paneElement(place.startContainer).closest(left);
+    while (at && at !== pane && pane.contains(at)) {
+      const around = at.parentElement.closest(left);
+      if (!shows(at, true)) {
+        place.setStartAfter(at);
+      } else if (!shows(at, false)) {
+        place.setStartBefore(at);
+      }
+      place.collapse(true);
+      if (!paneLeaves([at]).length) { at.remove(); }
+      at = around;
+    }
+    const leaf = document.createTextNode(text.replace(/^ | $/g, '\u00A0'));
+    place.insertNode(leaf);
+    ['italic', 'bold'].forEach(function (mark) {
+      if (marks[mark].wanted === hasPaneMark(leaf, mark)) { return; }
+      (marks[mark].wanted ? markLeaves : unmarkLeaves)(pane, [leaf], mark);
+    });
+    place.setStart(leaf, leaf.length);
+    place.collapse(true);
+  }
+
+  // Whether marks leave the browser something it cannot write as elements: a
+  // mark that ends, or a second one. One mark in plain text it can.
+  function marksNeedHelp(marks) {
+    const kinds = Object.keys(marks);
+    const has = kinds.filter(function (mark) { return marks[mark].has; });
+    const wanted = kinds.filter(function (mark) { return marks[mark].wanted; });
+    return has.join() !== wanted.join() && (has.length > 0 || wanted.length > 1);
+  }
+
+  // What is typed first after a switch. Typing goes on in what is written
+  // here.
+  function typeMarked(root, visual, event) {
     if (event.inputType !== 'insertText' || event.isComposing || !event.data || !selectionInside(visual)) { return; }
     const range = rangeInside(visual);
-    const at = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
-    if (!range.collapsed || at.closest('blockquote, h1, h2, h3, h4, h5, h6, th, pre, code, a')) { return; }
-    // Right before code, the HTML would go into it.
-    let before = range.startContainer;
-    if (before.nodeType !== Node.TEXT_NODE) { before = before.childNodes[range.startOffset - 1] || before; }
-    if (before.nodeType !== Node.TEXT_NODE || before !== range.startContainer || range.startOffset === before.length) {
-      while (!before.nextSibling && before !== visual && !mdIsBlockNode(before.parentElement)) { before = before.parentElement; }
-      const next = before.nextSibling;
-      if (next && next.nodeType === Node.ELEMENT_NODE && (next.tagName === 'CODE' || next.querySelector('code'))) { return; }
-    }
-    const style = getComputedStyle(at);
-    const bold = document.queryCommandState('bold');
-    const italic = document.queryCommandState('italic');
-    const inBold = Number(style.fontWeight) >= 600;
-    const inItalic = style.fontStyle !== 'normal';
-    const innermost = at.closest('strong, b, em, i');
-    const inner = innermost && /^(em|i)$/i.test(innermost.tagName) ? bold && !italic : italic && !bold;
-    if (bold && italic) {
-      if (inBold || inItalic) { return; }
-    } else {
-      if (!inBold || !inItalic || inner) { return; }
-      // Only at the end of the text that has them, which it then follows.
-      let marked = innermost;
-      while (marked.parentElement.closest('strong, b, em, i')) { marked = marked.parentElement.closest('strong, b, em, i'); }
-      const rest = document.createRange();
-      rest.setStart(range.startContainer, range.startOffset);
-      rest.setEnd(marked, marked.childNodes.length);
-      if (rest.toString() !== '') { return; }
-    }
-    let html = escapeHtml(event.data).replace(/^ | $/g, '&nbsp;');
-    if (italic) { html = '<i>' + html + '</i>'; }
-    if (bold) { html = '<b>' + html + '</b>'; }
+    if (!range.collapsed || codeAround(range.startContainer, visual)) { return; }
+    const marks = caretMarks(range.startContainer);
+    // Without a switch, only where text that had both was taken out.
+    if (!marksNeedHelp(marks) || (!wasSwitchedHere(visual, range) && (marks.bold.has || marks.italic.has))) { return; }
     event.preventDefault();
-    document.execCommand('insertHTML', false, bold || italic ? html : '<span>' + html + '</span>');
+    editPane(root, visual, function (pane, place) { insertMarked(pane, place, event.data, marks); });
+  }
+
+  // What an input method writes is the browser's to put in, letter by letter.
+  // Where a switch before it needs help, startComposing() keeps the block as
+  // it was, and once the text is there, endComposing() puts it in that block,
+  // if the browser's has other marks.
+  function startComposing(visual) {
+    const range = rangeInside(visual);
+    if (!range.collapsed || !wasSwitchedHere(visual, range) || codeAround(range.startContainer, visual)) { return null; }
+    const marks = caretMarks(range.startContainer);
+    const block = Array.from(visual.childNodes).find(function (node) { return node.contains(range.startContainer); });
+    if (!block || !marksNeedHelp(marks)) { return null; }
+    return { marks: marks, index: nodePath(visual, block)[0], blocks: visual.childNodes.length, was: block.cloneNode(true), path: nodePath(block, range.startContainer), offset: range.startOffset };
+  }
+
+  function endComposing(root, visual, began, text) {
+    if (!began || !text || visual.childNodes.length !== began.blocks) { return; }
+    const holder = document.createElement('div');
+    holder.appendChild(began.was);
+    const place = document.createRange();
+    place.setStart(nodeAtPath(began.was, began.path), began.offset);
+    insertMarked(holder, place, text, began.marks);
+    const now = visual.childNodes[began.index];
+    if (!now || mdShown([now]) === mdShown(Array.from(holder.childNodes))) { return; }
+    editPane(root, visual, function (pane, range) {
+      const end = [place.startContainer, place.startOffset];
+      pane.childNodes[began.index].replaceWith.apply(pane.childNodes[began.index], Array.from(holder.childNodes));
+      range.setStart(end[0], end[1]);
+      range.collapse(true);
+    });
+  }
+
+  // The toolbar's Bold and Italic show whether they are on, for what is
+  // selected or typed next.
+  function showPaneMarks(root, visual) {
+    const range = selectionInside(visual) ? rangeInside(visual) : null;
+    const covered = range && !range.collapsed ? coveredLeaves(visual, range) : [];
+    const marks = range && range.collapsed && !codeAround(range.startContainer, visual) ? caretMarks(range.startContainer) : {};
+    Object.keys(PANE_MARKS).forEach(function (mark) {
+      const on = marks[mark] ? marks[mark].wanted : allMarked(covered, mark);
+      root.querySelectorAll('[data-command="' + mark + '"]').forEach(function (button) { button.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    });
   }
 
   // HTML in place of what range holds, with the caret after it. What takes
@@ -4248,6 +4909,12 @@
       return;
     }
 
+    if (PANE_MARKS[command]) {
+      toggleMark(root, visual, command);
+      showPaneMarks(root, visual);
+      return;
+    }
+
     if (command === 'formatBlock') {
       document.execCommand(command, false, normalizedFormatBlockValue(value));
       visual.dispatchEvent(new Event('input', { bubbles: true }));
@@ -4275,20 +4942,54 @@
 
     // Typing, toolbar commands, pasting, dropping, and media insertion all
     // fire input on the Visual pane. Re-rendering it from Markdown does not.
+    let marksShown = 0;
+    function showMarksSoon() {
+      window.cancelAnimationFrame(marksShown);
+      marksShown = window.requestAnimationFrame(function () { showPaneMarks(root, visual); });
+    }
     document.addEventListener('selectionchange', function () {
-      if (selectionInside(visual)) { paneCarets.set(visual, window.getSelection().getRangeAt(0).cloneRange()); }
+      if (!selectionInside(visual)) { return; }
+      paneCarets.set(visual, window.getSelection().getRangeAt(0).cloneRange());
+      showMarksSoon();
     });
+    // A key or a press that leaves the caret where it is, as End at the end of
+    // a line, can take back what Bold or Italic switched.
+    visual.addEventListener('keyup', showMarksSoon);
+    visual.addEventListener('pointerup', showMarksSoon);
     textarea.addEventListener('focus', function () { fieldsWithCaret.add(textarea); });
     visual.addEventListener('keydown', function (event) {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && String(event.key).toLowerCase() === 'z' && undoReplacedPane(visual)) { event.preventDefault(); }
+      if ((!event.ctrlKey && !event.metaKey) || event.altKey) { return; }
+      const pressed = (event.shiftKey ? 'shift ' : '') + String(event.key).toLowerCase();
+      if ((pressed === 'z' && undoReplacedPane(visual)) || (/^(y|shift z)$/.test(pressed) && redoReplacedPane(visual))) { event.preventDefault(); }
     });
     visual.addEventListener('beforeinput', function (event) {
+      // Undo and Redo of the browser's own menus, or of a phone's.
+      if ((event.inputType === 'historyUndo' && undoReplacedPane(visual)) || (event.inputType === 'historyRedo' && redoReplacedPane(visual))) {
+        event.preventDefault();
+        return;
+      }
       tidyPaneHistory(visual, event);
-      typeMarked(visual, event);
+      // Bold and Italic of the browser's own menus, or of a phone's.
+      if (event.inputType === 'formatBold' || event.inputType === 'formatItalic') {
+        event.preventDefault();
+        applyCommand(root, event.inputType === 'formatBold' ? 'bold' : 'italic');
+        return;
+      }
+      typeMarked(root, visual, event);
+    });
+    let composing = null;
+    visual.addEventListener('compositionstart', function () { composing = startComposing(visual); });
+    visual.addEventListener('compositionend', function (event) {
+      endComposing(root, visual, composing, event.data);
+      composing = null;
     });
     visual.addEventListener('input', function (event) {
       tidyPaneHistory(visual, event);
       markVisualEdited(root);
+    });
+    // The browser keeps one row of steps for all fields of the page.
+    document.addEventListener('input', function (event) {
+      if (event instanceof InputEvent) { keepPaneStep(visual, event); }
     });
 
     const form = root.closest('form');

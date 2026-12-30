@@ -12,6 +12,7 @@ function bms_stream_clean_text_for_seo(string $text): string
 {
     $text = preg_replace('/```.*?```/s', ' ', $text) ?? $text;
     $text = preg_replace('/~~~.*?~~~/s', ' ', $text) ?? $text;
+    require_once __DIR__ . '/markdown.php';
     // The parentheses after a link's or an image's text are read as the
     // public page reads them, with their address and title, so an address
     // with parentheses, as in [Foo](https://example.com/Foo_(bar)), leaves
@@ -21,11 +22,16 @@ function bms_stream_clean_text_for_seo(string $text): string
     if (!empty($GLOBALS['bms_stream_text_before_65d'])) {
         $parentheses = '\([^\)]*\)';
     } else {
-        require_once __DIR__ . '/markdown.php';
         $parentheses = '\((?:(?:' . bms_markdown_angle_pattern() . '|' . bms_markdown_address_pattern() . ')(?:\s+"[^"]*")?|[^\)]*+)\)';
     }
+    // An underscore inside a word is text, as in max_input_vars, and stays,
+    // as the page shows it. None did before Work 93.
+    $marks = '/[`*_>#~|]+/';
+    if (empty($GLOBALS['bms_stream_text_before_65d']) && empty($GLOBALS['bms_stream_text_before_93']) && preg_match('//u', $text) === 1) {
+        $marks = '/(?:' . substr(bms_markdown_word_underscores(), 1, -2) . ')(*SKIP)(*FAIL)|[`*_>#~|]/u';
+    }
     // Code spans keep their text as written, as the public page shows it.
-    $text = bms_text_keep_code_spans($text, static function (string $text) use ($parentheses): string {
+    $text = bms_text_keep_code_spans($text, static function (string $text) use ($parentheses, $marks): string {
         // Tags come out first: the Markdown marks below take out ">", and a
         // tag left without it would take the rest of the text with it.
         // Blocks, list items, and table cells keep their text apart, and a
@@ -35,7 +41,7 @@ function bms_stream_clean_text_for_seo(string $text): string
         $text = preg_replace('/!\[[^\]]*\]' . $parentheses . '/', ' ', $text) ?? $text;
         $text = preg_replace('/\[([^\]]+)\]' . $parentheses . '/', '$1', $text) ?? $text;
         $text = preg_replace('/^[\s>*_`#~\-+=|]+/m', ' ', $text) ?? $text;
-        $text = preg_replace('/[`*_>#~|]+/', ' ', $text) ?? $text;
+        $text = preg_replace($marks, ' ', $text) ?? $text;
         return html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     });
     $text = preg_replace('/\s+/', ' ', $text) ?? $text;
@@ -61,14 +67,43 @@ function bms_stream_text_made_before_65d(callable $make): string
 }
 
 /**
- * Whether $value is the text $make generates from a post, such as its meta
- * description, as the helpers make it now or made it before Work 65D
- * (bms_stream_text_made_before_65d()). A value a save made before is still
- * recognized as one the save made, so it is shown, and kept, as it is.
+ * What $make returns while bms_stream_clean_text_for_seo() takes out every
+ * underscore, as the text helpers did before Work 93: "max input vars" for
+ * max_input_vars. An address is still made so.
  */
-function bms_stream_text_is_generated(string $value, callable $make): bool
+function bms_stream_text_made_before_93(callable $make): string
 {
-    return $value === (string)$make() || $value === bms_stream_text_made_before_65d($make);
+    $previous = !empty($GLOBALS['bms_stream_text_before_93']);
+    $GLOBALS['bms_stream_text_before_93'] = true;
+    try {
+        return (string)$make();
+    } finally {
+        $GLOBALS['bms_stream_text_before_93'] = $previous;
+    }
+}
+
+/**
+ * What $make generates from a post, now, before Work 93, and before Work 65D
+ * (bms_stream_text_made_before_93(), bms_stream_text_made_before_65d()).
+ *
+ * @return list<string>
+ */
+function bms_stream_text_made_since_v088(callable $make): array
+{
+    return [(string)$make(), bms_stream_text_made_before_93($make), bms_stream_text_made_before_65d($make)];
+}
+
+/**
+ * Whether $value is the text $make generates from a post, such as its meta
+ * description, as the helpers make it now or made it before
+ * (bms_stream_text_made_since_v088()). A value a save made before is still
+ * recognized as one the save made, so it is shown, and kept, as it is. In a
+ * post made since, max input vars for max_input_vars is what the owner typed:
+ * $before is false for one.
+ */
+function bms_stream_text_is_generated(string $value, callable $make, bool $before = true): bool
+{
+    return $value === (string)$make() || ($before && ($value === bms_stream_text_made_before_93($make) || $value === bms_stream_text_made_before_65d($make)));
 }
 
 function bms_stream_first_heading_text(string $body): string
@@ -82,7 +117,8 @@ function bms_stream_first_heading_text(string $body): string
 
 function bms_stream_slug_candidate_from_text(string $text, int $maxWords = 10, int $maxLength = 72): string
 {
-    $text = bms_stream_clean_text_for_seo($text);
+    // Words apart, so that an address stays what it was: max-input-vars.
+    $text = bms_stream_text_made_before_93(static fn(): string => bms_stream_clean_text_for_seo($text));
     if ($text === '') {
         return '';
     }
@@ -128,7 +164,10 @@ function bms_stream_limit_text(string $text, int $limit, string $suffix = '…')
     }
 
     $cut = bms_text_substr($text, 0, max(0, $limit - bms_text_length($suffix)));
-    $cut = preg_replace('/\s+\S*$/u', '', $cut) ?: $cut;
+    // A word is cut between its parts where underscores hold them together,
+    // as in a long address: before Work 93 those were spaces.
+    $between = empty($GLOBALS['bms_stream_text_before_65d']) && empty($GLOBALS['bms_stream_text_before_93']) ? '/[\s_]+[^\s_]*$/u' : '/\s+\S*$/u';
+    $cut = preg_replace($between, '', $cut) ?: $cut;
     return rtrim($cut, " \t\n\r\0\x0B.,;:!?") . $suffix;
 }
 
@@ -306,8 +345,9 @@ function bms_stream_made_sources(array $page, string $body): array
  * Which of the Stream Post $page's title, search title and description are
  * still what the site made: each that equals what a save makes from the post
  * as it is stored (bms_stream_made_sources()), as
- * bms_stream_text_is_generated() compares it. Each is given with what it was
- * made from: the text's number in texts, and the date.
+ * bms_stream_text_is_generated() compares it. What versions through v0.8.11
+ * made otherwise counts in a post made while the site ran one. Each is given
+ * with what it was made from: the text's number in texts, and the date.
  *
  * So is one the helpers of v0.8.7 and earlier made without the text because
  * they found none where there is some, as in a post that begins with an HTML
@@ -328,6 +368,8 @@ function bms_stream_values_made(array $page): array
     $name = bms_stream_stored_name_words($sources['media']);
     // By the text's number, the dates those helpers can have put in.
     $dated = array_map(static fn(string $text): array => bms_stream_dates_through_v087($page, $text, $sources), $sources['texts']);
+    $left = bms_left_v0811_at();
+    $older = $left === '' || bms_stream_post_made_at($page) <= $left;
     $made = $earlier = $v087 = [];
     foreach (['title', 'seo_title', 'description'] as $field) {
         $value = trim((string)($page[$field] ?? ''));
@@ -339,7 +381,7 @@ function bms_stream_values_made(array $page): array
             // helpers of v0.8.7 and earlier found none.
             foreach ($dated[$number] ?: (bms_stream_clean_text_for_seo($text) !== '' ? [$sources['dates'][0]] : $sources['dates']) as $date) {
                 $make = static fn(): string => bms_stream_made_value($field, $text, $date, $sources['media']);
-                if (bms_stream_text_is_generated($value, $make)) {
+                if (bms_stream_text_is_generated($value, $make, $older)) {
                     $made[$field] = ['text' => $number, 'date' => $date];
                     continue 3;
                 }
@@ -352,7 +394,7 @@ function bms_stream_values_made(array $page): array
                     $v087[$field] = ['text' => $number, 'date' => $date, 'v087' => true];
                     continue 3;
                 }
-                if (bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], $old)) {
+                if (bms_text_is_spelled_through_v085($value, bms_stream_text_made_since_v088($make), $old)) {
                     $earlier[$field] = ['text' => $number, 'date' => $date];
                     continue 3;
                 }
@@ -481,6 +523,12 @@ function bms_left_v087_at(): string
     return bms_migration_ran_at('0030_imported_posts_federation_withheld');
 }
 
+/** The same for v0.8.11, which migration 0045 is the first since. */
+function bms_left_v0811_at(): string
+{
+    return bms_migration_ran_at('0045_generated_text_again');
+}
+
 /**
  * Since when this site's posts keep their ids, as the database writes a time,
  * or '' when that can't be read. Before v0.8.0 a post got another one each
@@ -592,7 +640,7 @@ function bms_stream_title_made_before_v050(string $title, string $body): bool
         return false;
     }
     $start = strtolower(rtrim(trim($match[1]), " .\u{2026}"));
-    return $start === '' || str_starts_with(strtolower(bms_stream_clean_text_for_seo($body)), $start);
+    return $start === '' || str_starts_with(strtolower(bms_stream_text_made_before_93(static fn(): string => bms_stream_clean_text_for_seo($body))), $start);
 }
 
 /**
@@ -822,7 +870,9 @@ function bms_stream_slug_text_candidate(string $body, array $media = [], string 
         }
     }
 
-    $headingCandidate = bms_stream_first_heading_text($body);
+    // Words apart from the start, as in bms_stream_slug_candidate_from_text(),
+    // so that the text is cut where it was.
+    $headingCandidate = bms_stream_text_made_before_93(static fn(): string => bms_stream_first_heading_text($body));
     if ($headingCandidate !== '') {
         $candidate = bms_stream_slug_candidate_from_text($headingCandidate, 10, 72);
         if ($candidate !== '') {
@@ -830,7 +880,7 @@ function bms_stream_slug_text_candidate(string $body, array $media = [], string 
         }
     }
 
-    $sentenceCandidate = bms_stream_first_sentence($body);
+    $sentenceCandidate = bms_stream_text_made_before_93(static fn(): string => bms_stream_first_sentence($body));
     if ($sentenceCandidate !== '') {
         $candidate = bms_stream_slug_candidate_from_text($sentenceCandidate, 10, 72);
         if ($candidate !== '') {
@@ -1062,7 +1112,7 @@ function bms_page_made_description(string $body): string
 
 /**
  * Whether the Page $page's Meta Description is still what the site made from
- * its text: what a save makes of it now or made before Work 65D
+ * its text: what a save makes of it now or made before
  * (bms_stream_text_is_generated()), or what a version through v0.8.5 stored
  * of it (bms_stream_value_through_v085()), whenever the Page is dated: one
  * that Trash or Restore as Draft brought back is dated then.
@@ -1077,7 +1127,7 @@ function bms_page_description_is_made(array $page): bool
     if (bms_stream_text_is_generated($value, $make)) {
         return true;
     }
-    return bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], static function () use ($page): array {
+    return bms_text_is_spelled_through_v085($value, bms_stream_text_made_since_v088($make), static function () use ($page): array {
         require_once __DIR__ . '/generated-text-migration.php';
         return [bms_generated_text_old_excerpt((string)($page['body'] ?? ''), 160)];
     });

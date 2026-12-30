@@ -478,6 +478,15 @@ bts_section('An old draft\'s Meta Description follows its text after a restore o
     pg_save($site, $owner, $id, ['page_title' => 'Then separator', 'body_markdown' => 'Who we are.', 'stream_submit_action' => 'publish']);
     $shown = pg_shown($site, $id, 'kowalskifirm');
     bts_check($shown === [] && pg_page($site, $id)['description'] === 'Who we are.', 'A draft of v0.8.3 with a line separator, changed and published, shows its first words nowhere (' . (implode(', ', $shown) ?: 'nowhere') . '), and its description is “' . pg_page($site, $id)['description'] . '”');
+    // Through v0.8.11, without the underscores inside words (Work 93).
+    $id = pg_new($site, $owner, ['page_title' => 'About limits', 'body_markdown' => 'About max_input_vars.']);
+    bts_check_same(pg_page($site, $id)['description'], 'About max_input_vars.', 'The description of a Page keeps the underscores of a word:');
+    $front = ['description' => 'About max input vars.'] + pg_page($site, $id)['front'];
+    bts_pdo()->prepare("UPDATE {$posts} SET description = ?, content_front_matter = ? WHERE id = ?")->execute([$front['description'], json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $id]);
+    pg_save($site, $owner, $id, ['page_title' => 'About more limits']);
+    bts_check_same(pg_page($site, $id)['description'], 'About max input vars.', 'One stored without them stays while the text does:');
+    pg_save($site, $owner, $id, ['body_markdown' => 'About post_max_size.']);
+    bts_check_same(pg_page($site, $id)['description'], 'About post_max_size.', 'And follows another text:');
     // One that is not what the site makes of the text is the owner's.
     $id = pg_new($site, $owner, ['page_title' => 'Own quotes', 'body_markdown' => 'He said "no".', 'page_description' => 'He said \\"yes\\".']);
     pg_save($site, $owner, $id, ['body_markdown' => 'Another text.']);

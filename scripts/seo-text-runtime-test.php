@@ -168,6 +168,9 @@ $posts = [
     'seo-paren-link' => ['Read [Foo](https://example.com/Foo_(bar)) today', '', 'Read Foo today', 'a link whose address holds parentheses'],
     'seo-paren-image' => ['See ![a photo](https://example.com/a_(1).jpg) here', '', 'See here', 'an image whose address holds parentheses'],
     'seo-paren-title' => ['Read [the notes](https://example.com/notes "Notes (draft)") now', '', 'Read the notes now', 'a link whose title holds parentheses'],
+    // Work 93: an underscore inside a word is text, as the page shows it.
+    'seo-underscores' => ['Set max_input_vars _to_ 5000, __not__ a__b', '', 'Set max_input_vars to 5000, not a__b', 'words with underscores in them'],
+    'seo-described-underscores' => ['Body of another post', 'About _max_input_vars_ and `a_b`', 'About max_input_vars and a_b', 'a meta description with underscores in a word'],
 ];
 
 bts_section('Stream Posts saved by the composer', static function () use ($site, &$owner, $posts): void {
@@ -325,6 +328,8 @@ bts_section('Pages saved by Admin → New Page, and Admin → Pages', static fun
         'seo-page-code' => ['Page with code', 'Use `<div>` here', '', 'Use <div> here', 'a tag in a code span'],
         // Work 65D.
         'seo-page-parentheses' => ['Page with a link', 'Read [Foo](https://example.com/Foo_(bar)) today', '', 'Read Foo today', 'a link whose address holds parentheses'],
+        // Work 93.
+        'seo-page-underscores' => ['Page with max_input_vars', 'Set _max_input_vars_ to 5000', '', 'Set max_input_vars to 5000', 'a word with underscores in it'],
     ];
     foreach ($pages as $slug => [$title, $body, $description, $expected, $what]) {
         $form = bts_request($site, '/admin/page-new.php', $owner);
