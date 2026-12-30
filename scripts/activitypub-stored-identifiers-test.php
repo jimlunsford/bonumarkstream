@@ -647,11 +647,11 @@ bts_section('The Following page and Admin → ActivityPub, signed in', static fu
     $conversation = bts_request($site, $conversationPath, $owner);
     bts_check($conversation['status'] === 200 && str_contains($conversation['body'], 'A note stored before.'), 'The note\'s conversation opens (HTTP ' . $conversation['status'] . ')');
 
-    // The page's forms carry a note's id as its link check passes it, and
-    // that check takes no characters past ASCII, as at 717fd06: the forms
-    // of this note carry none. The route is posted the note's id as stored.
+    // The page's forms carry a note's id as it is stored.
     $token = bts_token($timeline['body']);
-    $response = bts_request($site, $conversationPath, $owner, ['csrf_token' => $token, 'following_action' => 'like', 'object_uri' => $note]);
+    $like = bts_form_fields($conversation['body'], 'name="following_action" value="like"');
+    bts_check((string)($like['object_uri'] ?? '') === $note, 'The page\'s form carries the note\'s id');
+    $response = bts_request($site, $conversationPath, $owner, $like);
     $liked = bts_row($site, 'activitypub_owner_interactions', "interaction_type = 'Like' AND target_object_uri = ?", [$note]);
     bts_check((string)($liked['state'] ?? '') === 'active', 'A like posted to its conversation with the stored id stores the like');
     bts_check($response['status'] === 302 && str_contains($response['location'], 'following/conversation/?object='), 'The page returns to the conversation');
@@ -665,6 +665,19 @@ bts_section('The Following page and Admin → ActivityPub, signed in', static fu
     bts_request($site, '/admin/activitypub.php', $owner, $block);
     $blocked = bts_row($site, 'activitypub_blocks', "block_type = 'actor' AND block_value = ?", [$long]);
     bts_check($blocked !== [], 'Blocking the actor from Admin → ActivityPub stores the block');
+    // An id that isn't valid UTF-8, which no form of the site holds (Work 93).
+    $said = [];
+    bts_request($site, '/admin/activitypub.php', $owner);
+    foreach (['block_reply_actor', 'block_reply_domain', 'follow_actor'] as $action) {
+        // Past 500 bytes too, where one that an earlier version stored is taken.
+        foreach (['', str_repeat('/öö', 100)] as $end) {
+            bts_request($site, '/admin/activitypub.php', $owner, ['activitypub_action' => $action, 'actor_uri' => "https://93.184.216.34/users/K\xe4the" . $end] + $block);
+            preg_match('#<div class="flash notice[^"]*"[^>]*>.*?<p>(.*?)</p>#s', bts_request($site, '/admin/activitypub.php', $owner)['body'], $notice);
+            $said[] = html_entity_decode($notice[1] ?? '');
+        }
+    }
+    bts_check(array_values(array_unique($said)) === ['The ActivityPub identifier is not valid UTF-8.'] && (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'activitypub_blocks`')->fetchColumn() === 1,
+        'An id that is not valid UTF-8 is refused with that reason, and nothing is stored (' . implode(' | ', array_unique($said)) . ')');
     bts_site_stop($site);
 });
 

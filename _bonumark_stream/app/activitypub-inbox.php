@@ -25,13 +25,16 @@ function bms_activitypub_identifier_max_bytes(): int
 }
 
 /**
- * $value as an ActivityPub identifier: an https address with a host and no
- * user name or password, at most $maxBytes long, or, when $maxBytes is 0, as
- * long as the inbox keeps one.
+ * $value as an ActivityPub identifier: an https address in valid UTF-8, with
+ * a host and no user name or password, at most $maxBytes long, or, when
+ * $maxBytes is 0, as long as the inbox keeps one.
  */
 function bms_activitypub_identifier_uri(string $value, bool $allowFragment = true, int $maxBytes = 0): string
 {
     $value = trim($value);
+    if (preg_match('//u', $value) !== 1) {
+        throw new BmsActivityPubSecurityException('The ActivityPub identifier is not valid UTF-8.', 400);
+    }
     $parts = parse_url($value);
     if ($value === '' || strlen($value) > ($maxBytes > 0 ? $maxBytes : bms_activitypub_identifier_max_bytes()) || preg_match('/[\x00-\x20\x7f]/', $value) === 1
         || !is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
@@ -57,7 +60,7 @@ function bms_activitypub_stored_identifier_uri(string $value, bool $allowFragmen
         return bms_activitypub_identifier_uri($value, $allowFragment);
     }
     $maxCharacters = 500;
-    if (preg_match('//u', $value) !== 1 || bms_text_length($value) > $maxCharacters) {
+    if (bms_text_length($value) > $maxCharacters) {
         throw new BmsActivityPubSecurityException('The ActivityPub identifier is invalid.', 400);
     }
     return bms_activitypub_identifier_uri($value, $allowFragment, 4 * $maxCharacters);
