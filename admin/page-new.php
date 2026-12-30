@@ -27,6 +27,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $refuse = static function (string $message): never {
         bms_editor_refuse(bms_admin_url('page-new.php'), null, $message);
     };
+    // The same form sent twice, as when the first answer never came, makes one Page.
+    $madeAlready = bms_editor_page_made_already();
+    if ($madeAlready > 0) {
+        bms_flash('This Page was saved already. Here it is.', 'info');
+        bms_redirect(bms_admin_url('page-edit.php?id=' . $madeAlready));
+    }
     $submitAction = (string)($_POST['page_submit_action'] ?? $_POST['stream_submit_action'] ?? 'draft');
     $requestedStatus = $submitAction === 'publish' && bms_current_user_can('manage_pages') ? 'published' : 'draft';
     $section = bms_page_status_section($requestedStatus);
@@ -50,6 +56,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $newPageId = bms_insert_new_page($createdPage, $section, $filename, bms_current_user_id());
         bms_editor_note_saved();
+        bms_editor_note_page_made($newPageId);
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         bms_clear_submitted_autosave();
         if ($requestedStatus === 'published') {
@@ -73,6 +80,8 @@ function bms_page_editor_form(array $page, string $section, string $buttonLabel)
       <form id="stream-editor-form" method="post" class="editor-form editor-layout-form"<?= isset($page['typed']) ? ' data-editor-unsaved' : '' ?>>
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="content_kind" value="page">
+        <input type="hidden" name="editor_key" value="<?= bin2hex(random_bytes(8)) ?>">
+        <input type="hidden" name="autosave_editor" value="<?= htmlspecialchars(bms_editor_typed($page, 'autosave_editor', bin2hex(random_bytes(8))), ENT_QUOTES, 'UTF-8') ?>">
         <div class="editor-workspace">
           <div class="editor-primary-column">
             <?php bms_page_title_fields($page); ?>

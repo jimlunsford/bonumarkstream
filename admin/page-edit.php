@@ -19,9 +19,9 @@ $file = basename((string)($_GET['file'] ?? $_POST['file'] ?? ''));
 $anyStatus = $requestedType === null || bms_request_text($_POST, 'content_hash') !== '';
 $page = bms_admin_request_content($postId, $anyStatus ? ['pages/drafts', 'pages/published'] : [$section], $section, $file);
 if (!$page) {
-    bms_admin_error_page('Page not found', 'The requested page content record could not be found.', 404, [
+    bms_admin_error_page(...(bms_editor_trashed_page($postId, true) ?: ['Page not found', 'The requested page content record could not be found.', 404, [
         ['label' => 'All Pages', 'href' => bms_admin_url('pages.php'), 'style' => 'primary'],
-    ]);
+    ]]));
 }
 $postId = (int)$page['post_id'];
 $section = (string)$page['section'];
@@ -97,6 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+bms_editor_resume_from_trash($editUrl, $postId);
 $page = bms_editor_with_refused($page);
 $saveLabel = $section === 'pages/published' ? 'Save' : 'Save Draft';
 

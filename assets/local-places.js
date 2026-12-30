@@ -48,6 +48,9 @@
       var nearbyButton = picker.querySelector('[data-place-nearby]');
       var nearbyResults = picker.querySelector('[data-place-nearby-results]');
       var status = picker.querySelector('[data-place-status]');
+      var search = picker.querySelector('[data-place-search]');
+      var searchTimer = null;
+      var searchId = 0;
       var createOpen = picker.querySelector('[data-place-create-open]');
       var createModal = picker.querySelector('[data-place-create-modal]');
       var createCloseButtons = picker.querySelectorAll('[data-place-create-close]');
@@ -166,6 +169,10 @@
 
       function showLabels(place, mode) {
         var labels = labelsFor(place, mode);
+        if (!labels.primary) {
+          // The post shows nothing of it this way, but it has a place.
+          labels = { primary: place.name || place.area_label || locationLine(place) || 'Saved place', secondary: 'Not shown in the post this way' };
+        }
         if (selectedPrimary) selectedPrimary.textContent = labels.primary;
         if (selectedSecondary) selectedSecondary.textContent = labels.secondary;
       }
@@ -188,6 +195,8 @@
         if (change) change.hidden = false;
         if (remove) remove.hidden = false;
         if (pickerBody) pickerBody.hidden = true;
+        if (search) search.value = '';
+        clearPlaces();
         var option = ensureOption(place);
         if (select && option) select.value = String(place.id);
         if (toggle) {
@@ -241,18 +250,26 @@
         }, { enableHighAccuracy: false, timeout: 10000, maximumAge: forCreate ? 0 : 60000 });
       }
 
-      function renderNearby(places) {
+      function clearPlaces() {
+        if (nearbyResults) {
+          nearbyResults.innerHTML = '';
+          nearbyResults.hidden = true;
+        }
+      }
+
+      // Lists places to choose from under title, or says none when there are
+      // none; said is what the status line says beside them.
+      function renderPlaces(places, title, none, said) {
+        clearPlaces();
         if (!nearbyResults) {
           return;
         }
-        nearbyResults.innerHTML = '';
         if (!places || !places.length) {
-          nearbyResults.hidden = true;
-          setStatus('No saved places were found nearby. Add a new place if needed.', false);
+          setStatus(none, false);
           return;
         }
         var heading = document.createElement('strong');
-        heading.textContent = 'Nearby saved places';
+        heading.textContent = title;
         nearbyResults.appendChild(heading);
         places.forEach(function (place) {
           var button = document.createElement('button');
@@ -263,11 +280,62 @@
           button.addEventListener('click', function () {
             setSelected(place, place.default_display_mode || 'exact');
             setStatus('Location attached to this post.', false);
+            // As choosing from the list does, this changes the post.
+            if (placeId) placeId.dispatchEvent(new Event('change', { bubbles: true }));
           });
           nearbyResults.appendChild(button);
         });
         nearbyResults.hidden = false;
-        setStatus('Choose a nearby saved place.', false);
+        setStatus(said, false);
+      }
+
+      function renderNearby(places) {
+        renderPlaces(places, 'Nearby saved places', 'No saved places were found nearby. Add a new place if needed.', 'Choose a nearby saved place.');
+      }
+
+      // Asks the places endpoint, with fields beside the form's token.
+      function askPlaces(fields) {
+        var body = new URLSearchParams();
+        body.set('csrf_token', shared.csrfToken(form));
+        Object.keys(fields).forEach(function (name) { body.set(name, fields[name]); });
+        return window.fetch(nearbyEndpoint, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+          body: body.toString()
+        }).then(function (response) {
+          return response.json().then(function (json) {
+            if (!response.ok || !json || json.ok !== true) {
+              throw new Error(json && json.message ? json.message : 'Saved places could not be loaded.');
+            }
+            return json;
+          });
+        });
+      }
+
+      // The saved places with what is typed in their name, all of them, not
+      // only those the list above has.
+      function findByName() {
+        window.clearTimeout(searchTimer);
+        var name = search.value.trim();
+        var id = ++searchId;
+        if (name === '' || !nearbyEndpoint || !window.fetch) {
+          clearPlaces();
+          setStatus('', false);
+          return;
+        }
+        askPlaces({ name: name }).then(function (json) {
+          if (id !== searchId) {
+            return;
+          }
+          var places = json.places || [];
+          renderPlaces(places, 'Saved places', 'No saved place has this in its name.', json.total > places.length ? 'The first ' + places.length + ' of ' + json.total + '. Type more of the name to find the others.' : 'Choose a saved place.');
+        }).catch(function (error) {
+          if (id === searchId) {
+            setStatus(error && error.message ? error.message : 'Saved places could not be loaded.', true);
+          }
+        });
       }
 
       function findNearby() {
@@ -280,25 +348,9 @@
           if (nearbyButton) nearbyButton.disabled = false;
         };
         requestPosition(function (latitude, longitude, accuracy) {
-          var body = new URLSearchParams();
-          body.set('csrf_token', shared.csrfToken(form));
-          body.set('latitude', String(latitude));
-          body.set('longitude', String(longitude));
-          body.set('accuracy', String(accuracy));
-          window.fetch(nearbyEndpoint, {
-            method: 'POST',
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
-            body: body.toString()
-          }).then(function (response) {
-            return response.json().then(function (json) {
-              if (!response.ok || !json || json.ok !== true) {
-                throw new Error(json && json.message ? json.message : 'Nearby places could not be loaded.');
-              }
-              return json.places || [];
-            });
-          }).then(renderNearby).catch(function (error) {
+          askPlaces({ latitude: String(latitude), longitude: String(longitude), accuracy: String(accuracy) }).then(function (json) {
+            renderNearby(json.places || []);
+          }).catch(function (error) {
             setStatus(error && error.message ? error.message : 'Nearby places could not be loaded.', true);
           }).finally(nearbyReady);
         }, false, nearbyReady);
@@ -380,7 +432,6 @@
           event.preventDefault();
           picker.hidden = !picker.hidden;
           toggle.setAttribute('aria-expanded', picker.hidden ? 'false' : 'true');
-          if (!picker.hidden && !placeId.value && select) select.focus();
         });
       }
       if (select) {
@@ -413,6 +464,18 @@
         remove.addEventListener('click', function () {
           clearSelected();
           setStatus('Location removed from this post.', false);
+        });
+      }
+      if (search) {
+        search.addEventListener('input', function () {
+          window.clearTimeout(searchTimer);
+          searchTimer = window.setTimeout(findByName, 250);
+        });
+        search.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            findByName();
+          }
         });
       }
       if (nearbyButton) nearbyButton.addEventListener('click', findNearby);

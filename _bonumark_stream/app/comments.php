@@ -190,8 +190,43 @@ function bms_list_comments_for_slug(string $slug, bool $includeModeration = fals
     return $stmt->fetchAll() ?: [];
 }
 
-function bms_create_comment(string $slug, string $body): array
+/** The key of one comment form: what it posts is stored once, however often the form is sent (bms_comment_sent_before()). */
+function bms_comment_request_key(): string
 {
+    return bin2hex(random_bytes(16));
+}
+
+/** What a comment form posted, to tell the same comment sent again from another one under the same key. */
+function bms_comment_sent(string $slug, string $body): string
+{
+    return hash('sha256', bms_slugify($slug) . "\n" . str_replace(["\r\n", "\r"], "\n", trim($body)));
+}
+
+/**
+ * The status that this very comment, sent before from the form with $key, was
+ * stored with, or null when the session knows of none. A form is sent again
+ * after an answer that never arrived, or from the browser's Back. Other words
+ * under the same key are another comment.
+ */
+function bms_comment_sent_before(string $key, string $slug, string $body): ?string
+{
+    $entry = $_SESSION['bms_comments_sent'][$key] ?? null;
+    return is_array($entry) && ($entry['user_id'] ?? null) === bms_current_user_id() && ($entry['sent'] ?? '') === bms_comment_sent($slug, $body)
+        ? (string)($entry['status'] ?? '') : null;
+}
+
+/**
+ * Store a comment by the account that is signed in, and return its status.
+ * $requestKey is the form's own (bms_comment_request_key()), or '' for a form
+ * without one, as one opened before an upgrade.
+ */
+function bms_create_comment(string $slug, string $body, string $requestKey = ''): string
+{
+    $requestKey = preg_match('/^[a-f0-9]{32}$/D', $requestKey) === 1 ? $requestKey : '';
+    $sentBefore = $requestKey !== '' ? bms_comment_sent_before($requestKey, $slug, $body) : null;
+    if ($sentBefore !== null) {
+        return $sentBefore;
+    }
     if (!bms_comments_enabled()) {
         throw new RuntimeException('Comments are closed.');
     }
@@ -233,7 +268,11 @@ function bms_create_comment(string $slug, string $body): array
         bms_comment_throttle_release($throttle);
         throw $e;
     }
-    return bms_find_comment_by_id((int)bms_db()->lastInsertId()) ?? [];
+    if ($requestKey !== '') {
+        $_SESSION['bms_comments_sent'][$requestKey] = ['user_id' => bms_current_user_id(), 'sent' => bms_comment_sent($slug, $body), 'status' => $status];
+        $_SESSION['bms_comments_sent'] = array_slice($_SESSION['bms_comments_sent'], -100, null, true);
+    }
+    return $status;
 }
 
 function bms_find_comment_by_id(int $id): ?array
@@ -332,15 +371,22 @@ function bms_delete_trashed_comments_permanently(array $ids): int
     return $stmt->rowCount();
 }
 
-function bms_list_admin_comments(string $status = 'approved', int $limit = 100, string $query = ''): array
+/**
+ * One page of the comments that Admin lists with $status, newest first: only
+ * those that $query finds, unless it is ''. A page past the last is the last.
+ * A comment stays when its post is deleted for good, and post_gone says so:
+ * a newer post can have the address it had. One from before posts kept their
+ * ids can be of a post that is still here (bms_post_ids_last_since()).
+ *
+ * @return array{items:list<array>,total:int,page:int,total_pages:int}
+ */
+function bms_admin_comments_page(string $status, string $query = '', int $page = 1, int $perPage = 50): array
 {
-    $status = bms_comment_normalize_status($status);
-    $limit = max(1, min(200, $limit));
     $query = trim($query);
-    $where = ['c.status = :status'];
-    $params = ['status' => $status];
+    $where = 'c.status = :status';
+    $params = ['status' => bms_comment_normalize_status($status)];
     if ($query !== '') {
-        $where[] = '(c.body LIKE :query_body OR u.display_name LIKE :query_display_name OR u.username LIKE :query_username OR p.title LIKE :query_post_title OR c.post_slug LIKE :query_post_slug)';
+        $where .= ' AND (c.body LIKE :query_body OR u.display_name LIKE :query_display_name OR u.username LIKE :query_username OR p.title LIKE :query_post_title OR c.post_slug LIKE :query_post_slug)';
         $pattern = '%' . $query . '%';
         $params['query_body'] = $pattern;
         $params['query_display_name'] = $pattern;
@@ -348,15 +394,20 @@ function bms_list_admin_comments(string $status = 'approved', int $limit = 100, 
         $params['query_post_title'] = $pattern;
         $params['query_post_slug'] = $pattern;
     }
-    $sql = 'SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path, ' . bms_listed_post_columns('p') . ' '
-        . 'FROM ' . bms_table('comments') . ' c '
+    $from = ' FROM ' . bms_table('comments') . ' c '
         . 'INNER JOIN ' . bms_table('users') . ' u ON u.id = c.user_id '
         . 'LEFT JOIN ' . bms_table('posts') . ' p ON p.id = c.post_id '
-        . 'WHERE ' . implode(' AND ', $where) . ' '
-        . 'ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $limit;
-    $stmt = bms_db()->prepare($sql);
-    $stmt->execute($params);
-    return array_map('bms_with_listed_post_title', $stmt->fetchAll() ?: []);
+        . 'WHERE ' . $where;
+    $count = bms_db()->prepare('SELECT COUNT(*)' . $from);
+    $count->execute($params);
+    $total = (int)$count->fetchColumn();
+    $perPage = max(1, $perPage);
+    $totalPages = max(1, (int)ceil($total / $perPage));
+    $page = max(1, min($page, $totalPages));
+    $stmt = bms_db()->prepare('SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path, c.post_id > 0 AND p.id IS NULL AND c.created_at >= :ids_last_since AS post_gone, ' . bms_listed_post_columns('p')
+        . $from . ' ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage));
+    $stmt->execute($params + ['ids_last_since' => bms_post_ids_last_since() ?: '9999-12-31 00:00:00']);
+    return ['items' => array_map('bms_with_listed_post_title', $stmt->fetchAll() ?: []), 'total' => $total, 'page' => $page, 'total_pages' => $totalPages];
 }
 
 /** UTC storage, site-local display, and an unambiguous machine datetime. */
@@ -458,6 +509,7 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
         // The form carries the account it posts as, so a comment refused
         // for its form token is sent again on its own only by that account.
         'account_id' => bms_is_logged_in() ? (int)(bms_current_user()['id'] ?? 0) : 0,
+        'request_key' => bms_comment_request_key(),
         'can_create_comment_account' => $canCreateCommentAccount,
         'login_url' => bms_url_path('account.php?return_to=' . rawurlencode($commentReturnTo)),
         'register_url' => bms_url_path('account.php?action=register&return_to=' . rawurlencode($commentReturnTo) . '#create-account'),

@@ -49,6 +49,11 @@ function bms_put_back_notices(): void
         }
     }
     $GLOBALS['bms_taken_notices'] = [];
+    // A share that goes back to wait isn't kept as well (bms_composer_keep_share()).
+    if (isset($GLOBALS['bms_texts_before_share']) && session_status() === PHP_SESSION_ACTIVE && function_exists('bms_composer_store_recoveries')) {
+        bms_composer_store_recoveries($GLOBALS['bms_texts_before_share']);
+        unset($GLOBALS['bms_texts_before_share']);
+    }
     // No one was told that a share comes next (bms_share_target_promise_pending()).
     $request = $GLOBALS['bms_share_promise'] ?? null;
     if ($request !== null && session_status() === PHP_SESSION_ACTIVE && is_array($_SESSION['bms_share_target_pending'] ?? null)) {
@@ -67,8 +72,9 @@ function bms_put_back_notices(): void
  * next Admin page names that key, and assets/admin.js deletes the copy. The
  * key is noted with the others the same editor screen has used: its path
  * alone, and, for the Stream Post with $postId, both the one with its id and
- * the one with its file, $file, that an earlier version used. The path can
- * have a space in it, as in a site's folder, and no other whitespace.
+ * the one with its file, $file, that an earlier version used. So is the one
+ * this editor used if the post had changed elsewhere. The path can have a
+ * space in it, as in a site's folder, and no other whitespace.
  */
 function bms_note_saved_editor_copy(string $key, string $file = '', int $postId = 0): void
 {
@@ -78,6 +84,7 @@ function bms_note_saved_editor_copy(string $key, string $file = '', int $postId 
     }
     $keys = is_array($_SESSION['bms_saved_editor_copies'] ?? null) ? $_SESSION['bms_saved_editor_copies'] : [];
     $keys[] = $key;
+    $keys[] = $key . ':older:' . substr((string)preg_replace('/[^0-9a-f]/', '', bms_request_text($_POST, 'autosave_editor')), 0, 16);
     if (preg_match('/^(bonumark-autosave:.+?):(?:file:.+|post:[0-9]+|new-stream-post)$/', $key, $older) === 1) {
         $keys[] = $older[1];
         if ($postId > 0) {
@@ -1256,6 +1263,30 @@ function bms_redirect_to_installer(): never
 {
     header('Cache-Control: no-store');
     bms_redirect(bms_url_path('install.php'));
+}
+
+/**
+ * The hidden fields that say what a settings form shows in each of its fields
+ * as it opens, $shown: a text or a choice, or, for a box, whether it is
+ * ticked. A save changes only what differs from this
+ * (bms_settings_field_changed()), so a tab left open doesn't put back what
+ * another one saved since.
+ */
+function bms_settings_shown_inputs(array $shown): string
+{
+    $inputs = '';
+    foreach ($shown as $name => $value) {
+        $value = is_bool($value) ? ($value ? '1' : '') : (string)$value;
+        $inputs .= '<input type="hidden" name="shown[' . htmlspecialchars((string)$name, ENT_QUOTES, 'UTF-8') . ']" value="' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '">' . "\n";
+    }
+    return $inputs;
+}
+
+/** Whether the settings form being sent changed its field $name from what it showed. One that doesn't say, as one opened before an upgrade, changes them all. */
+function bms_settings_field_changed(string $name): bool
+{
+    $shown = $_POST['shown'][$name] ?? null;
+    return !is_string($shown) || bms_request_text($_POST, $name) !== $shown;
 }
 
 /**

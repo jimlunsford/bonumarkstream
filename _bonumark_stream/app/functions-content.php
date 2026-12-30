@@ -321,6 +321,42 @@ function bms_as_made_inputs(string $name, array $page, array $made): string
     return $inputs;
 }
 
+/**
+ * A hidden field, $name, that holds what $page has in the fields $keys of its
+ * front matter as its editor opens, such as its place: a save goes on from
+ * this, whatever another save has made of the post since
+ * (bms_fields_as_opened()). An editor that comes back after a refused save
+ * says what it said before.
+ */
+function bms_as_opened_input(string $name, array $page, array $keys): string
+{
+    $held = (string)json_encode(bms_fields_held($page, $keys), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    $typed = $page['typed'][$name] ?? null;
+    return '<input type="hidden" name="' . $name . '" value="' . htmlspecialchars(is_string($typed) ? $typed : $held, ENT_QUOTES, 'UTF-8') . '">' . "\n";
+}
+
+/** Those of the fields $keys that the front matter of $page holds something in. */
+function bms_fields_held(array $page, array $keys): array
+{
+    $held = [];
+    foreach ($keys as $key) {
+        $value = $page['front_matter'][$key] ?? '';
+        $held[$key] = is_scalar($value) ? trim((string)$value) : '';
+    }
+    return array_filter($held, static fn(string $value): bool => $value !== '');
+}
+
+/**
+ * What bms_as_opened_input() sent as $name with the form being saved, or what
+ * $stored, the post it edits, holds in $keys, where the form doesn't say, as
+ * one that was opened before an upgrade.
+ */
+function bms_fields_as_opened(string $name, ?array $stored, array $keys): array
+{
+    $sent = json_decode(bms_request_text($_POST, $name), true);
+    return bms_fields_held(is_array($sent) ? ['front_matter' => $sent] : (array)$stored, $keys);
+}
+
 /** What bms_as_made_inputs() sent as $name with the form being saved. */
 function bms_as_made_from_request(string $name): array
 {
@@ -331,10 +367,13 @@ function bms_as_made_from_request(string $name): array
 /**
  * The link card of the Stream Post the form being sent holds. $stored is the
  * post it edits, as it is stored, whose card stays while its link does
- * (bms_link_preview_stays()) and Remove this link card isn't ticked. A new
- * post has none.
+ * (bms_link_preview_stays()) and Remove this link card isn't ticked. Where
+ * another save has taken the card off since the form was opened, or has put
+ * another there, the form's own comes back while its address is in the text.
+ * A new post has none. $removes (false) leaves the tick out of it, as for the
+ * editor that comes back after a refused save.
  */
-function bms_stream_link_preview_request_fields(?array $stored = null): array
+function bms_stream_link_preview_request_fields(?array $stored = null, bool $removes = true): array
 {
     $keys = BMS_LINK_PREVIEW_FIELDS;
     if (array_key_exists('link_preview_enabled', $_POST)) {
@@ -349,15 +388,19 @@ function bms_stream_link_preview_request_fields(?array $stored = null): array
     }
 
     require_once __DIR__ . '/link-preview.php';
-    if ($stored === null || bms_request_text($_POST, 'link_preview_remove') === '1' || !bms_link_preview_stays($stored, (string)($_POST['body_markdown'] ?? ''))) {
+    if ($stored === null || ($removes && bms_request_text($_POST, 'link_preview_remove') === '1')) {
         return [];
     }
-    $existing = is_array($stored['front_matter'] ?? null) ? $stored['front_matter'] : [];
-    $fields = [];
-    foreach ($keys as $key) {
-        $fields[$key] = trim((string)($existing[$key] ?? ''));
+    $body = bms_request_text($_POST, 'body_markdown');
+    $fields = bms_fields_held($stored, $keys);
+    $opened = bms_fields_as_opened('link_card_as_opened', $stored, $keys);
+    $address = bms_link_preview_from_page(['front_matter' => $opened])['url'];
+    if ($opened !== $fields && $address !== '' && isset(bms_link_preview_addresses($body)[$address])) {
+        $fields = $opened;
+    } elseif (!bms_link_preview_stays($stored, $body)) {
+        return [];
     }
-    return trim((string)$fields['link_preview_url']) !== '' ? $fields : [];
+    return ($fields['link_preview_url'] ?? '') !== '' ? array_replace(array_fill_keys($keys, ''), $fields) : [];
 }
 
 /**

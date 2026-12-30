@@ -9,11 +9,13 @@
  * a browser submits them; deleting asks first, and confirming, for one
  * comment or two, deletes what it names without a PHP warning; a bulk action
  * with nothing selected says so. The status filters hold each count as its
- * own element. Accounts has a hidden column header row, one list of records
- * with Manage Account and one Actions menu each (Approve Account, Activate
- * Account), separate pending verification and approval counts, account
- * pictures, no table and no creation form; Add Commenter asks password
- * managers not to fill its fields.
+ * own element, and each list has pages of fifty, with the count of all. A
+ * comment on a post that was deleted for good says so, without a link.
+ * Accounts has a hidden column header row, one list of records with Manage
+ * Account and one Actions menu each (Approve Account, Activate Account),
+ * separate pending verification and approval counts, account pictures, no
+ * table and no creation form; Add Commenter asks password managers not to
+ * fill its fields.
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
@@ -521,25 +523,94 @@ foreach ([['2026-08-05 21:31:50', 'Aug 5, 2026 5:31 PM America/Indiana/Indianapo
     bts_check(html_entity_decode($time[1] ?? '', ENT_QUOTES, 'UTF-8') === $shown, 'A ' . $season . ' comment time reads on the site clock in the Comments screen (' . ($time[1] ?? 'no time shown') . ')');
 }
 
-// Existing list cap applies independently to each status and matching query.
-// Normalize the real public submission date for clock-independent ordering.
+// Fifty a page, for each status and for what a search finds, with the count of
+// all. The real public submission's date is set, so the order is known.
 $pdo->exec("UPDATE `{$prefix}comments` SET created_at='2026-01-01 12:00:00'");
 for ($n = 0; $n < 205; $n++) {
     $seed->execute(['other-post', $posts['other-post'], $commenterId, 'Limit fixture ' . $n, 'approved', '2026-04-01 12:00:00', '2026-04-01 12:00:00', '2026-04-01 12:00:00']);
 }
 $lastId = (int)$pdo->lastInsertId();
+$summary = static fn(string $html): string => bms_comments_test_text(bms_comments_test_xpath($html)->query('//p[@class="comments-list-summary"]')->item(0));
+$pages = static fn(string $html): array => array_map(static fn(DOMElement $link): string => bms_comments_test_text($link) . ' → ' . $link->getAttribute('href'), iterator_to_array(bms_comments_test_xpath($html)->query('//nav[@aria-label="Comment pages"]//a')));
 foreach (['approved', 'pending', 'trash'] as $status) {
     $pdo->prepare("UPDATE `{$prefix}comments` SET status=? WHERE body LIKE 'Limit fixture %'")->execute([$status]);
-    foreach (['', '&q=Limit%20fixture'] as $search) {
-        $response = bts_request($site, '/admin/comments.php?status=' . $status . $search, $owner);
-        $shown = bms_comments_test_ids($response['body']);
-        bts_expect($response['status'] === 200 && $shown === range($lastId, $lastId - 199), ucfirst($status) . ' preserves the 200-record cap and ID order for equal dates' . ($search === '' ? '' : ' with a matching search'));
+    $total = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}comments` WHERE status=" . $pdo->quote($status))->fetchColumn();
+    foreach (['' => $total, '&q=Limit+fixture' => 205] as $search => $found) {
+        $label = ucfirst($status) . ($search === '' ? '' : ' with a search');
+        $matching = $search === '' ? '' : ' matching your search';
+        $address = '/admin/comments.php?status=' . $status . $search;
+        $response = bts_request($site, $address, $owner);
+        bts_expect($response['status'] === 200 && bms_comments_test_ids($response['body']) === range($lastId, $lastId - 49), $label . ': the first page lists the newest 50, by ID for equal dates');
+        bts_check_same([$summary($response['body']), $pages($response['body'])], ['Comments 1 to 50 of ' . $found . $matching . ' · Newest first', ['Next → ' . $address . '&page=2']], $label . ': what the first page says of itself, and its links');
+        $response = bts_request($site, $address . '&page=2', $owner);
+        bts_check_same([bms_comments_test_ids($response['body']) === range($lastId - 50, $lastId - 99), $pages($response['body'])], [true, ['Previous → ' . $address, 'Next → ' . $address . '&page=3']], $label . ': the second page lists the next 50, and links the pages beside it');
+        foreach (['5', '99', 'x'] as $asked) {
+            $response = bts_request($site, $address . '&page=' . $asked, $owner);
+            $first = $asked === 'x' ? 1 : 201;
+            $ids205 = bms_comments_test_ids($response['body']);
+            bts_check($response['status'] === 200 && count($ids205) === ($first === 1 ? 50 : $found - 200) && $ids205[0] === $lastId - $first + 1 && str_starts_with($summary($response['body']), 'Comments ' . $first . ' to '), $label . ': page ' . $asked . ' is ' . ($first === 1 ? 'the first' : 'the last, with comment 201 and older') . ' (' . $summary($response['body']) . ')');
+        }
     }
     $filters = bts_links(bts_landmark($response['body'], 'comments-content-filter'));
     $statusLink = array_values(array_filter($filters, static fn(array $link): bool => str_contains($link['href'], 'status=' . $status)))[0];
-    $total = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}comments` WHERE status=" . $pdo->quote($status))->fetchColumn();
-    bts_expect($total > 200 && str_contains($statusLink['label'], (string)$total), ucfirst($status) . ' count includes records beyond the retrieval cap');
+    bts_expect($total > 200 && str_contains($statusLink['label'], (string)$total), ucfirst($status) . ' count is of all pages');
 }
+// An action on the second page comes back to it.
+$response = bts_request($site, '/admin/comments.php?status=trash&page=2', $owner);
+$restored = bms_comments_test_ids($response['body'])[0];
+$response = bms_comments_test_press($site, $owner, $response['body'], 'Trash comments', (string)$restored, 'Restore as approved: comment ' . $restored . ' by ' . bms_comments_test_row($pdo, $prefix, 'users', $commenterId)['display_name']);
+bts_check_same([$response['location'], bms_comments_test_row($pdo, $prefix, 'comments', $restored)['status']], ['/admin/comments.php?status=trash&page=2', 'approved'], 'An action on the second page: where it leads, and what became of the comment');
+
+// A post that is deleted for good leaves its comments and likes. Admin says
+// so, also when a newer post has its address, and its writer's Profile no
+// longer counts them.
+bts_section('A comment on a post that is deleted for good', static function () use ($site, &$owner, $pdo, $prefix, $seed, $userIds, $ownerId): void {
+    $make = static function (string $title) use ($pdo, $prefix, $ownerId): int {
+        bms_upsert_database_content(['slug' => 'passing-post', 'title' => $title, 'description' => '', 'body' => 'A post that goes.', 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 12:00:00'], 'published', 'passing-post.md', $ownerId);
+        return (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug='passing-post'")->fetchColumn();
+    };
+    $pdo->prepare("INSERT INTO `{$prefix}user_profiles` (user_id, about_markdown, now_text, links_json, interests_json, show_comment_count, created_at, updated_at) VALUES (?, '', '', '[]', '[]', 1, NOW(), NOW()) ON DUPLICATE KEY UPDATE show_comment_count = 1")->execute([$userIds['cedarhandle']]);
+    $profileCount = static function () use ($site): int {
+        $visitor = [];
+        return preg_match('#<strong>(\d+)</strong><span>Comment#', bts_request($site, '/profile/cedarhandle', $visitor)['body'], $match) === 1 ? (int)$match[1] : -1;
+    };
+    $about = static function (int $id) use ($site, &$owner): array {
+        $xpath = bms_comments_test_xpath(bts_request($site, '/admin/comments.php?status=approved&q=passing', $owner)['body']);
+        $record = $xpath->query('//article[@data-comment-id="' . $id . '"]')->item(0);
+        return $record === null ? [] : [bms_comments_test_text($xpath->query('.//p[contains(@class, "comment-record-post")]', $record)->item(0)), array_map(static fn(DOMElement $link): string => $link->getAttribute('href'), iterator_to_array($xpath->query('.//a[contains(@href, "/stream/")]', $record)))];
+    };
+    $before = $profileCount();
+    // The site has kept its posts' ids since before the comments.
+    $pdo->exec("UPDATE `{$prefix}migrations` SET ran_at = '2026-04-01 00:00:00' WHERE migration = '0021_durable_post_identity'");
+    $goneId = $make('The post that goes');
+    $seed->execute(['passing-post', $goneId, $userIds['cedarhandle'], 'Words on the passing post.', 'approved', '2026-05-01 12:00:00', '2026-05-01 12:00:00', '2026-05-01 12:00:00']);
+    $commentId = (int)$pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO `{$prefix}stream_likes` (post_id, post_slug, visitor_hash, created_at) VALUES (?, 'passing-post', ?, NOW())")->execute([$goneId, hash('sha256', 'a visitor')]);
+    bts_check_same([$about($commentId), $profileCount()], [['On: The post that goes (opens in a new tab)', ['/stream/passing-post/', '/stream/passing-post/']], $before + 1], 'While the post is there: what Admin says of it, its links, and that the Profile counts the comment');
+
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'type' => 'published', 'post_id' => $goneId]);
+    $trashId = (int)$pdo->query("SELECT id FROM `{$prefix}trash` WHERE post_id=" . $goneId)->fetchColumn();
+    bts_check_same([$about($commentId)[0] ?? '', $profileCount()], ['On: The post that goes (opens in a new tab)', $before + 1], 'In Trash it is still the same post');
+    bts_request($site, '/admin/delete-permanent.php', $owner, ['csrf_token' => $token, 'trash_id' => $trashId]);
+    bts_check(bms_comments_test_row($pdo, $prefix, 'posts', $goneId) === [], 'The post is deleted for good');
+    $gone = ['On: passing-post. This post was deleted for good.', []];
+    bts_check_same([$about($commentId), $profileCount()], [$gone, $before], 'Deleted for good: what Admin says of it, with no link, and the Profile no longer counts the comment');
+
+    $newerId = $make('The newer post');
+    $seed->execute(['passing-post', $newerId, $userIds['cedarhandle'], 'Words on the newer post.', 'approved', '2026-05-02 12:00:00', '2026-05-02 12:00:00', '2026-05-02 12:00:00']);
+    $newerComment = (int)$pdo->lastInsertId();
+    bts_check_same([$about($commentId), $about($newerComment)[1] ?? [], $profileCount()], [$gone, ['/stream/passing-post/', '/stream/passing-post/'], $before + 1], 'A newer post has the address: the earlier comment still has no link, and the newer one has');
+    $visitor = [];
+    $panel = bts_request($site, '/comments.php?slug=passing-post', $visitor)['body'];
+    bts_check(str_contains($panel, 'Words on the newer post.') && !str_contains($panel, 'Words on the passing post.'), 'The newer post shows only its own comment');
+    bts_check_same([bms_comments_test_row($pdo, $prefix, 'comments', $commentId)['status'] ?? 'deleted', (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}stream_likes` WHERE post_id=" . $goneId)->fetchColumn()], ['approved', 1], 'The comment and the like are kept');
+    // Before v0.8.0 a post got another id each time it was published from
+    // Drafts or moved there. A comment from then can be of a post still here.
+    $seed->execute(['passing-post', $goneId, $userIds['cedarhandle'], 'Words from long before.', 'approved', '2026-03-01 12:00:00', '2026-03-01 12:00:00', '2026-03-01 12:00:00']);
+    bts_check_same([$about((int)$pdo->lastInsertId()), $profileCount()], [['On: passing-post (opens in a new tab)', ['/stream/passing-post/', '/stream/passing-post/']], $before + 2], 'One from before posts kept their ids is not said to be of a post that is gone, keeps its link, and counts');
+});
+
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Comments and account management introduce no migrations');
 
 // The two screens in the Admin shell: each loads its own stylesheet, and
@@ -759,6 +830,7 @@ bts_section('Commenter accounts', static function () use ($site, &$owner, $pdo, 
         'Accounts has no Add commenter form; its Add Commenter action opens the Add Commenter screen');
     $new = bts_request($site, '/admin/user-new.php', $owner);
     $xpath = bms_comments_test_xpath($new['body']);
+    bts_check(str_contains($new['body'], 'Commenters can manage their profile and comment on Stream Posts.'), 'Add Commenter says what a commenter can do, and names no setting');
     $form = $xpath->query('//form[.//input[@name="new_commenter_username"]]')->item(0);
     $fields = [];
     foreach (['new_commenter_username', 'new_commenter_display_name', 'new_commenter_email', 'new_commenter_password'] as $field) {

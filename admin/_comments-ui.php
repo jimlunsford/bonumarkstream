@@ -27,11 +27,14 @@ function bms_comments_admin_status_class(string $status): string
     };
 }
 
-function bms_comments_admin_return_url(string $status, string $query = ''): string
+function bms_comments_admin_return_url(string $status, string $query = '', int $page = 1): string
 {
     $args = ['status' => $status];
     if ($query !== '') {
         $args['q'] = $query;
+    }
+    if ($page > 1) {
+        $args['page'] = $page;
     }
     return bms_admin_url('comments.php?' . http_build_query($args));
 }

@@ -381,26 +381,41 @@ function bms_delete_trash_item_file(array $item): void
     }
 }
 
+/** Thrown when emptying Trash can't begin, or stops part way. Its message says how far it came. */
+final class BmsTrashNotEmptied extends RuntimeException
+{
+}
+
 /**
- * Delete for good what $delete gets one at a time: the Trash records of
- * $items. Returns how many were deleted. $left is how many had left Trash by
- * the time their turn came, and stay as they are.
+ * Delete for good what $delete gets one at a time: the Trash records that
+ * $list gives. Returns how many were deleted. $left is how many had left Trash
+ * by the time their turn came, and stay as they are. BmsTrashNotEmptied says
+ * that Trash can't be read, or, when one can't be deleted, how many were.
  */
-function bms_delete_trash_items(array $items, callable $delete, ?int &$left = null): int
+function bms_delete_trash_items(callable $list, callable $delete, ?int &$left = null): int
 {
     $left = 0;
+    $items = bms_lookup_or_null($list);
+    if ($items === null) {
+        throw new BmsTrashNotEmptied('Trash can’t be read, so nothing was deleted. The server’s error log has the detail.');
+    }
+    $deleted = 0;
     foreach ($items as $item) {
         try {
             $delete((int)$item['trash_id']);
+            $deleted++;
         } catch (BmsNotInTrash $e) {
             $left++;
+        } catch (Throwable $e) {
+            throw new BmsTrashNotEmptied('Emptying Trash stopped: “' . ((string)($item['title'] ?? '') ?: 'an item') . '” could not be deleted. ' . rtrim(bms_admin_exception_message($e, 'The server’s error log has the detail.'))
+                . ' ' . $deleted . ' of ' . count($items) . ($deleted === 1 ? ' was' : ' were') . ' permanently deleted before that. The others are still in Trash.', 0, $e);
         }
     }
-    return count($items) - $left;
+    return $deleted;
 }
 
 /** Delete every Stream Post in Trash for good (bms_delete_trash_items()). */
 function bms_empty_trash(?int &$left = null): int
 {
-    return bms_delete_trash_items(bms_list_trash_items(), 'bms_delete_trash_item_permanently', $left);
+    return bms_delete_trash_items('bms_list_trash_items', 'bms_delete_trash_item_permanently', $left);
 }

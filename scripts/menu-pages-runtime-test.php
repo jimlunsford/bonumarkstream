@@ -32,6 +32,9 @@
  *   sitemap lists no Profile either, and the site's own goes on listing it.
  * - The menu holds 100 items. One more, a Page or a link, is refused with a
  *   message that says so, and the menu stays as it is.
+ * - An address is taken as it was typed, tel: and sms: among them, or
+ *   refused with the reason, and the form keeps what was typed. What the
+ *   menu has already stays (Work 93).
  * - A menu label is cut at 80 letters, in any script and in emoji, whether
  *   it was typed or is a Page's title, and the other items stay. A menu that
  *   can't be written, here for a label that isn't valid UTF-8, is refused
@@ -458,6 +461,67 @@ bts_section('Long labels, and a menu that can\'t be written', static function ()
     bts_check_same($send('add_custom', $changed + ['custom_label' => 'Broken', 'custom_url' => "/stream/?q=\xD0"]), $refused, 'So does a URL');
     bts_check_same(mp_labels(mp_visit($site, '/')['body']), ['Home', 'Feed'], 'And the public menu');
     bts_run($site, "bms_set_setting('public_navigation_account_links_enabled', '0'); bts_out(true);");
+});
+
+bts_section('An address Navigation can\'t use is refused with the reason', static function () use ($site, &$owner): void {
+    mp_menu($site, [['Home', '/'], ['Feed', '/feed.xml']]);
+    $menu = static fn(): array => array_column((array)json_decode((string)bts_run($site, "bts_out(bms_setting('primary_navigation'));"), true), 'url', 'label');
+    /** Sends one of the screen's forms; returns its notices and the page that answers it. */
+    $send = static function (array $fields) use ($site, &$owner): array {
+        $answer = bts_request($site, '/admin/navigation.php', $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/navigation.php', $owner)['body']), 'primary_navigation_enabled' => '1'] + $fields);
+        $html = $answer['status'] === 302 ? bts_request($site, '/admin/navigation.php', $owner)['body'] : $answer['body'];
+        return [implode(' ', mp_notices($html)), $html];
+    };
+    $add = static fn(string $label, string $url): array => $send(['nav_action' => 'add_custom', 'custom_label' => $label, 'custom_url' => $url, 'custom_target' => '_blank']);
+    // Each is taken as it was typed.
+    $good = ['Call' => 'tel:+1-812-555-0100', 'Text' => 'sms:+18125550100?body=Hi', 'Short' => 'tel:911', 'Write' => 'mailto:jim@example.test', 'Shop' => 'https://www.example.test/shop?a=1#b', 'Port' => 'http://example.test:8080/', 'About' => '/pages/about/', 'No slash' => 'stream/', 'Map' => 'sitemap.xml', 'Top' => '#top', 'Version' => 'v1.2/notes'];
+    $said = array_map(static fn(string $label, string $url): string => $add($label, $url)[0], array_keys($good), $good);
+    $stored = array_diff_key($menu(), ['Home' => 1, 'Feed' => 1]);
+    bts_check(array_unique($said) === ['Custom link added to navigation.'] && $stored === ['No slash' => '/stream/', 'Map' => '/sitemap.xml', 'Version' => '/v1.2/notes'] + $good || $stored == ['No slash' => '/stream/', 'Map' => '/sitemap.xml', 'Version' => '/v1.2/notes'] + $good, 'A phone number, a text message, an email address, a web address and a path are taken as they were typed (' . bts_show($stored) . ')');
+    $public = mp_visit($site, '/')['body'];
+    bts_check(str_contains($public, '<a href="tel:+1-812-555-0100" target="_blank" rel="noopener">Call</a>') && str_contains($public, '<a href="sms:+18125550100?body=Hi"'), 'Visitors get them so');
+    bts_run($site, 'bms_set_setting(\'base_path\', \'/blog\'); bts_out(true);');
+    bts_check_same(bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/renderer.php'; bts_out(array_map('bms_resolve_navigation_url', ['tel:+1-812-555-0100', 'SMS:123', 'tel:911', '/feed.xml']));"), ['tel:+1-812-555-0100', 'SMS:123', 'tel:911', '/blog/feed.xml'], 'On a site in a folder too:');
+    bts_run($site, 'bms_set_setting(\'base_path\', \'\'); bts_out(true);');
+    $before = $menu();
+    $bad = ['example.com' => 'write https://example.com.', 'www.example.com/shop' => 'write https://www.example.com/shop.', 'example.com:8443/x' => 'write https://example.com:8443/x.', 'käse.example' => 'write https://käse.example.', '//cdn.example/x' => 'such as https://cdn.example/x.',
+        'jim@example.com' => 'write mailto:jim@example.com.', '+1 812 555 0100' => 'write tel:+1 812 555 0100.', '../up/' => 'It can’t have ./ or ../ in it.', '/a/../b' => 'It can’t have ./ or ../ in it.', 'https://' => 'no whole web address', 'https:example.com' => 'no whole web address',
+        'xmpp:a@example.test' => 'starts with xmpp:', 'matrix:u/a:example.test' => 'starts with matrix:', 'javascript:alert(1)' => 'starts with javascript:', 'JavaScript:alert(1)' => 'starts with JavaScript:', "java\tscript:alert(1)" => 'one line, without tabs', 'data:text/html,x' => 'starts with data:', '#a b' => 'no spaces', 'tel:' => 'Nothing comes after tel:'];
+    $wrong = [];
+    foreach ($bad as $url => $reason) {
+        [$said, $html] = $add('Typed & kept', $url);
+        $form = bts_form_fields($html, 'name="custom_url"');
+        $kept = [$form['custom_label'], $form['custom_url'], $form['custom_target']] === ['Typed & kept', str_replace("\t", "\t", $url), '_blank'];
+        if (!str_starts_with($said, 'The link was not added: this address can’t be used.') || !str_contains($said, $reason) || !$kept) {
+            $wrong[$url] = [$said, $form['custom_url'] ?? null];
+        }
+    }
+    bts_check($wrong === [] && $menu() === $before, 'Anything else is refused with the reason, and the form keeps the label, the address and the choice (' . bts_show($wrong) . ')');
+    // The menu's own form: nothing is saved, and it comes back as it was sent.
+    $items = ['nav_label' => ['Home, renamed', 'Feed', 'Call'], 'nav_url' => ['/', 'feeds.example.com', 'tel:+1-812-555-0100'], 'nav_target' => ['_self', '_blank', '_self'], 'nav_source' => ['custom', 'custom', 'custom'], 'nav_object_type' => ['', '', ''], 'nav_object_slug' => ['', '', '']];
+    foreach (['save', 'move-down:0'] as $action) {
+        [$said, $html] = $send(['nav_action' => $action, 'public_navigation_account_links_enabled' => '1'] + $items);
+        preg_match_all('#name="nav_(label|url)\[\]" value="([^"]*)"#', $html, $fields);
+        bts_check(str_starts_with($said, 'The menu was not saved: the address of “Feed” can’t be used. For another site, write https://feeds.example.com.') && $menu() === $before
+            && $fields[2] === ['Home, renamed', '/', 'Feed', 'feeds.example.com', 'Call', 'tel:+1-812-555-0100'] && preg_match('#name="public_navigation_account_links_enabled" value="1" checked#', $html) === 1,
+            'Pressed ' . $action . ', the menu\'s form is refused as a whole and comes back as it was sent (' . $said . ')');
+    }
+    // With two such addresses, Remove on one names the other, and the form
+    // comes back without the first, so that Remove on the other is enough.
+    [$said, $html] = $send(['nav_action' => 'remove:2', 'nav_url' => ['/', 'feeds.example.com', 'calls.example.com']] + $items);
+    preg_match_all('#name="nav_(label|url)\[\]" value="([^"]*)"#', $html, $fields);
+    bts_check(str_starts_with($said, 'The menu was not saved: the address of “Feed” can’t be used.') && $menu() === $before && $fields[2] === ['Home, renamed', '/', 'Feed', 'feeds.example.com'], 'Remove on one of two items with such an address names the other, and takes the one off the form (' . $said . ')');
+    [$said] = $send(['nav_action' => 'remove:1'] + $items);
+    bts_check(str_starts_with($said, 'Navigation updated.') && $menu() === ['Home, renamed' => '/', 'Call' => 'tel:+1-812-555-0100'], 'Remove on the item with that address takes it off (' . $said . ', ' . bts_show($menu()) . ')');
+    // What the menu has already stays, whatever it is.
+    bts_run($site, <<<'PHP'
+        bms_set_setting('primary_navigation', json_encode([['label' => 'Home', 'url' => '/', 'source' => 'custom'], ['label' => 'Old', 'url' => '/example.com', 'source' => 'custom'], ['label' => 'Older', 'url' => 'xmpp:a@example.test', 'source' => 'custom'], ['label' => 'Oldest', 'url' => 'http://', 'source' => 'custom']]));
+        bts_out(true);
+        PHP);
+    $form = bts_request($site, '/admin/navigation.php', $owner)['body'];
+    preg_match_all('#name="nav_url\[\]" value="([^"]*)"#', $form, $urls);
+    [$said] = $send(['nav_action' => 'save', 'nav_label' => ['Home', 'Old, renamed', 'Older', 'Oldest'], 'nav_url' => array_map('html_entity_decode', $urls[1]), 'nav_target' => array_fill(0, 4, '_self')]);
+    bts_check(str_starts_with($said, 'Navigation saved.') && $menu()['Old, renamed'] === '/example.com', 'An item that is there already is saved again as it is (' . $said . ', ' . bts_show($menu()) . ')');
 });
 
 bts_section('One query for the whole menu', static function () use ($site): void {

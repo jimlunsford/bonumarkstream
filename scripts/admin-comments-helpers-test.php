@@ -49,7 +49,7 @@ bts_check($formatted === 'Aug 5, 2026 5:31 PM America/New_York', 'A summer comme
 $formatted = bms_comments_admin_date('2026-01-10 03:15:00');
 bts_check($formatted === 'Jan 9, 2026 10:15 PM America/New_York', 'A winter comment time reads on the site clock, five hours behind UTC (' . $formatted . ')');
 bts_check(bms_comments_admin_status_class('trash') === 'trash', 'The trash status has its own class');
-bts_check(bms_comments_admin_return_url('pending', 'jim') === '/admin/comments.php?status=pending&q=jim', 'The return address keeps the status filter and the search');
+bts_check(bms_comments_admin_return_url('pending', 'jim') === '/admin/comments.php?status=pending&q=jim' && bms_comments_admin_return_url('pending', 'jim', 3) === '/admin/comments.php?status=pending&q=jim&page=3', 'The return address keeps the status filter, the search and the page');
 
 restore_error_handler();
 bts_finish('Admin comments helper test');

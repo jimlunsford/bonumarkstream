@@ -15,7 +15,10 @@
  *   was all of isn't left empty.
  * - A post keeps its own copy of its place until a place is picked again, and
  *   "Show as" changes how that copy shows. A place name keeps no hidden
- *   spaces (Work 85C).
+ *   spaces (Work 85C). A place without an ID, as from a Markdown file written
+ *   by hand, stays through every save until Remove takes it off.
+ * - A form that is refused, as another save changed the post meanwhile, comes
+ *   back with the place, by the name it had, and the card it was opened with.
  *
  * BMS_POST_CARD_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -265,6 +268,114 @@ bts_section('A post keeps its own copy of its place', static function () use ($s
     bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'places` SET name = ? WHERE id = ?')->execute(['Rose Clinic ', $rose]);
     bts_request($site, '/admin/place-delete.php?id=' . $rose, $owner, ['csrf_token' => bts_token(bts_request($site, '/admin/place-delete.php?id=' . $rose, $owner)['body']), 'id' => (string)$rose, 'confirm_name' => 'Rose Clinic']);
     bts_check((int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'places` WHERE id = ' . $rose)->fetchColumn() === 0, 'Delete Place takes the name as it shows');
+});
+
+/** The place the post holds, each field of it that has something in it. */
+function pc_place(string $site, int $id): array
+{
+    $front = (array)json_decode((string)(bts_row($site, 'posts', 'id = ?', [$id])['content_front_matter'] ?? ''), true);
+    return array_filter(array_intersect_key($front, array_flip(['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'])), static fn(mixed $value): bool => trim((string)$value) !== '');
+}
+
+bts_section('A place without an ID stays', static function () use ($site, &$owner): void {
+    /** A post as a Markdown file written by hand gives it: its place has a name and no ID. */
+    $import = static fn(string $slug, string $place, string $status = 'published'): int => (int)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $page = bms_parse_markdown_string("---\ntitle: By hand\nslug: {$arguments['slug']}\nstatus: {$arguments['status']}\ncontent_type: stream\ndate: 2026-12-01\nstream_created_at: 2026-12-01 10:00:00\n{$arguments['place']}\n---\n\nAt the mil.\n");
+        bts_out(bms_upsert_database_content($page, $arguments['status'] === 'published' ? 'published' : 'drafts', $arguments['slug'] . '.md', $arguments['owner']));
+        PHP, ['slug' => $slug, 'place' => $place, 'status' => $status, 'owner' => (int)bts_row($site, 'users', "username = 'owner'")['id']]);
+    $mill = "location_name: Old Mill\nlocation_category: A mill\nlocation_locality: Hope\nlocation_region: Indiana";
+    $id = $import('by-hand', $mill);
+    $held = pc_place($site, $id);
+    bts_expect(($held['location_name'] ?? '') === 'Old Mill' && !isset($held['location_place_id']), 'A Markdown file gives a post a place without an ID (' . bts_show($held) . ')');
+    $editor = bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'];
+    bts_check(preg_match('#<div class="local-places-selected is-selected"[^>]*data-place-name="Old Mill".*?<strong data-place-selected-primary>Old Mill</strong>.*?<button[^>]*data-place-remove>Remove</button>#s', $editor) === 1, 'The editor shows it by its name, with Remove');
+    pc_save($site, $owner, $id, ['body_markdown' => 'At the mill.']);
+    bts_check_same([pc_post($site, $id)['body'], pc_place($site, $id)], ['At the mill.', $held], 'A typo is put right, and the place is as it was:');
+    bts_check(str_contains(pc_visit($site, $id), 'Old Mill') && str_contains(pc_preview($site, $owner, $id), 'Old Mill'), 'The post\'s page shows it, and so does the preview');
+    // Every other way to save the post leaves it too.
+    pc_quick($site, $owner, $id, 'At the mill again.');
+    $quick = bts_form_fields(bts_request($site, '/admin/quick-edit.php?id=' . $id, $owner)['body'], 'name="stream_title"');
+    bts_request($site, '/admin/quick-edit.php?id=' . $id, $owner, ['stream_title' => 'By hand, renamed', 'stream_status' => 'draft'] + $quick);
+    bts_check_same([pc_post($site, $id)['status'], pc_post($site, $id)['body'], pc_place($site, $id)['location_name'] ?? ''], ['draft', 'At the mill again.', 'Old Mill'], 'Quick edit in the Stream and in Admin keep it:');
+    pc_save($site, $owner, $id, ['location_display_mode' => 'city', 'stream_submit_action' => 'publish']);
+    bts_check_same([pc_place($site, $id)['location_name'] ?? '', pc_place($site, $id)['location_display_mode'] ?? ''], ['Old Mill', 'city'], 'Show as changes how it shows, and no more:');
+    // A form from before an upgrade says nothing of the place it was opened with.
+    $form = pc_form($site, $owner, $id);
+    unset($form['location_as_opened'], $form['link_card_as_opened']);
+    bts_request($site, '/admin/edit.php?id=' . $id, $owner, ['body_markdown' => 'From an old form.'] + $form);
+    bts_check_same([pc_post($site, $id)['body'], pc_place($site, $id)['location_name'] ?? ''], ['From an old form.', 'Old Mill'], 'A form opened before an upgrade keeps it as well:');
+    pc_save($site, $owner, $id, ['location_place_id' => '']);
+    bts_check_same(pc_place($site, $id), [], 'Removed, as the picker\'s Remove sends it, it is gone:');
+    $place = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(['name' => 'New Mill', 'category' => 'store', 'locality' => 'Hope', 'latitude' => '39.3', 'longitude' => '-85.7'])['id']);");
+    $id = $import('by-hand-two', $mill, 'draft');
+    pc_save($site, $owner, $id, ['location_place_id' => (string)$place, 'location_place_picked' => '1', 'location_display_mode' => 'exact']);
+    bts_check_same([pc_place($site, $id)['location_name'], (int)pc_place($site, $id)['location_place_id']], ['New Mill', $place], 'Another place takes its place when it is picked:');
+    // One that only has a town shows no name in the post. The editor still says what it is.
+    $id = $import('by-hand-town', 'location_locality: Hope', 'draft');
+    bts_check(str_contains(bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'], '<strong data-place-selected-primary>Hope</strong>'), 'A place that has a town and no name is shown by its town');
+    pc_save($site, $owner, $id, ['body_markdown' => 'Still there.']);
+    bts_check_same(pc_place($site, $id), ['location_locality' => 'Hope'], 'and stays through a save:');
+    // The post changed elsewhere, so the save is refused and the form comes
+    // back: with the place, or without it when it was removed there. Sent
+    // again as it came back, the post has it so.
+    $kept = [];
+    foreach (['removed' => ['location_place_id' => ''], 'left alone' => []] as $what => $change) {
+        $id = $import('by-hand-' . strtok($what, ' '), $mill);
+        $open = pc_form($site, $owner, $id);
+        pc_save($site, $owner, $id, ['body_markdown' => 'Changed elsewhere.']);
+        $answer = bts_request($site, '/admin/edit.php?id=' . $id, $owner, $change + ['body_markdown' => 'Mine.'] + $open);
+        $address = '/admin/edit.php?' . (string)parse_url($answer['location'], PHP_URL_QUERY);
+        $back = bts_request($site, $address, $owner)['body'];
+        bts_expect(str_contains($back, 'data-editor-changed'), 'The save of a post whose place was ' . $what . ' is refused, as it changed elsewhere');
+        bts_request($site, $address, $owner, bts_form_fields($back, 'name="stream_title"'));
+        $kept[$what] = [str_contains($back, 'data-place-name="Old Mill"'), pc_post($site, $id)['body'], pc_place($site, $id)['location_name'] ?? '', str_contains(pc_visit($site, $id), 'Old Mill')];
+    }
+    bts_check_same($kept, ['removed' => [false, 'Mine.', '', false], 'left alone' => [true, 'Mine.', 'Old Mill', true]], 'A refused form comes back without a place that was removed in it, and with one that was left alone, and the post is saved so:');
+});
+
+bts_section('A refused form comes back with the place and the card it was opened with', static function () use ($site, &$owner): void {
+    $place = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(['name' => 'Harbor Hall', 'category' => 'store', 'locality' => 'Hope', 'latitude' => '39.3', 'longitude' => '-85.7'])['id']);");
+    /** Send $form over a newer version; returns the form that comes back, and its page. */
+    $refused = static function (int $id, array $form) use ($site, &$owner): array {
+        $answer = bts_request($site, '/admin/edit.php?id=' . $id, $owner, $form);
+        $html = bts_request($site, '/admin/edit.php?' . (string)parse_url($answer['location'], PHP_URL_QUERY), $owner)['body'];
+        return ['form' => bts_form_fields($html, 'name="stream_title"'), 'html' => $html, 'stopped' => str_contains($html, 'data-editor-changed'), 'address' => '/admin/edit.php?' . (string)parse_url($answer['location'], PHP_URL_QUERY)];
+    };
+    foreach (['taken off the post' => '', 'picked again' => (string)$place] as $what => $sent) {
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'places` SET name = ? WHERE id = ?')->execute(['Harbor Hall', $place]);
+        $id = pc_compose($site, $owner, ['stream_body' => 'At the hall.', 'location_place_id' => (string)$place, 'location_display_mode' => 'exact'], 'publish');
+        $open = pc_form($site, $owner, $id);
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'places` SET name = ? WHERE id = ?')->execute(['Harbor House', $place]);
+        pc_save($site, $owner, $id, ['location_place_id' => $sent, 'location_place_picked' => $sent === '' ? '0' : '1', 'body_markdown' => 'Changed elsewhere.']);
+        $back = $refused($id, ['body_markdown' => 'At the hall, mine.'] + $open);
+        bts_check($back['stopped'] && str_contains($back['html'], 'data-place-name="Harbor Hall"') && !str_contains(preg_replace('#<select data-place-select>.*?</select>#s', '', $back['html']), 'Harbor House'), 'A place renamed and ' . $what . ' meanwhile comes back by the name it had');
+        bts_request($site, $back['address'], $owner, $back['form']);
+        bts_check_same([pc_post($site, $id)['body'], pc_place($site, $id)['location_name'] ?? ''], ['At the hall, mine.', 'Harbor Hall'], 'Sent again, the post has it so:');
+    }
+
+    $with = 'Reading ' . PC_URL . ' today.';
+    $id = pc_compose($site, $owner, ['stream_body' => $with] + pc_card(PC_URL, 'Kowalskifirm offer'), 'publish');
+    foreach ([['Reading today.', $with . ' Mine.', PC_URL, 'with the link in the text'], ['Reading today.', 'Nothing to read.', '', 'without the link']] as [$elsewhere, $mine, $card, $what]) {
+        $open = pc_form($site, $owner, $id);
+        pc_save($site, $owner, $id, ['body_markdown' => $elsewhere]);
+        bts_expect(pc_post($site, $id)['card'] === '', 'Another save took the link out, and the card with it');
+        $back = $refused($id, ['body_markdown' => $mine] + $open);
+        bts_check($back['stopped'] && str_contains($back['html'], 'Kowalskifirm offer</p>') === ($card !== ''), 'The form that comes back ' . $what . ' ' . ($card !== '' ? 'shows the card' : 'shows none'));
+        bts_request($site, $back['address'], $owner, $back['form']);
+        bts_check_same([pc_post($site, $id)['body'], pc_post($site, $id)['card'], pc_post($site, $id)['card title']], [$mine, $card, $card !== '' ? 'Kowalskifirm offer' : ''], 'Sent again, the post has what the form showed:');
+        pc_save($site, $owner, $id, ['body_markdown' => $with]);
+        if (pc_post($site, $id)['card'] === '') {
+            $id = pc_compose($site, $owner, ['stream_body' => $with] + pc_card(PC_URL, 'Kowalskifirm offer'), 'publish');
+        }
+    }
+    // Removed on purpose in the form itself, it doesn't come back.
+    $open = pc_form($site, $owner, $id);
+    pc_save($site, $owner, $id, ['body_markdown' => 'Reading today.']);
+    $back = $refused($id, ['body_markdown' => $with, 'link_preview_remove' => '1'] + $open);
+    bts_check(preg_match('#name="link_preview_remove" value="1" checked#', $back['html']) === 1, 'Remove this link card stays ticked');
+    bts_request($site, $back['address'], $owner, $back['form']);
+    bts_check_same([pc_post($site, $id)['body'], pc_post($site, $id)['card']], [$with, ''], 'and the card stays away:');
 });
 
 bts_section('Compare and View name what else a restore would change', static function () use ($site, &$owner): void {

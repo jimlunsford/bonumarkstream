@@ -382,6 +382,30 @@ foreach (['REPEATABLE READ', 'READ COMMITTED'] as $isolation) {
     bts_expect($activeRow($f['slug'], 'draft') === $saved && $trashRow($f['id']) === null, 'Winning restoration remains complete and unchanged');
     fwrite(STDOUT, json_encode(['isolation' => $isolation, 'race' => 'competing-creation-both-orders', 'protected' => true]) . "\n");
 }
+// Two Pages restored at the same moment. Each holds the gap its old id lies
+// in, and waits for the other to insert there, so the database ends one of
+// the two: that one is tried again.
+$free = (int)$pdo->query("SELECT MAX(id) FROM `{$prefix}posts`")->fetchColumn() + 1000;
+$together = [];
+foreach (['first', 'second'] as $place => $name) {
+    $together[$name] = $seed('together-' . $name);
+    $pdo->prepare("UPDATE `{$prefix}trash` SET post_id = ? WHERE id = ?")->execute([$free + $place, $together[$name]['id']]);
+}
+$worker = null;
+BmsPageRestoreTestPDO::$beforeInsert = static function () use (&$worker, $startWorker, $awaitBlocked, $together): void {
+    $worker = $startWorker('restore', (string)$together['second']['id'], 'REPEATABLE READ');
+    $awaitBlocked($worker, 'INSERT INTO ');
+};
+$pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+$error = null;
+try { bms_restore_page_trash_item($together['first']['id']); } catch (Throwable $e) { $error = $e; }
+$result = $finishWorker($worker);
+bts_check($error === null && $result['ok'] && !$pdo->inTransaction() && !$result['transaction_open'], 'Two Pages restored at the same moment both come back (' . ($error !== null ? $error->getMessage() : '') . ($result['error'] ?? '') . ')');
+if ($error === null && $result['ok']) {
+    foreach (['first', 'second'] as $place => $name) {
+        bts_expect((int)$verifyRestored($together[$name])['id'] === $free + $place, 'Each has its own id again');
+    }
+}
 $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
 
 

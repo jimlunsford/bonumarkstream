@@ -5,7 +5,9 @@
  *
  * It also reads the screen as rendered (linked stylesheet, the one flat form
  * and its single save action, the closed read-only installation details and
- * the Site Identity link) and submits the form as rendered.
+ * the Site Identity link) and submits the form as rendered. With General,
+ * Writing or Reading open in two tabs, the older one changes only what was
+ * changed in it (Work 93).
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
@@ -164,7 +166,7 @@ $general = bms_settings_test_nodes($screen, './div[' . bms_settings_test_class('
 bts_check_same(array_map(static fn(DOMElement $node): string => trim($node->nodeName . ' ' . $node->getAttribute('class')), $general === null ? [] : bms_settings_test_nodes($screen, './*', $general)), ['form settings-general-form', 'details settings-installation-details', 'p settings-general-identity'], 'General Settings shows its form, then the installation details and the Site Identity link');
 $generalForm = bms_settings_test_nodes($screen, './div/form[' . bms_settings_test_class('settings-general-form') . ']')[0] ?? null;
 bts_check_same(bms_settings_test_texts($screen, './/label', $generalForm), ['Site name', 'Tagline', 'Admin email', 'Your current password', 'Timezone'], 'General Settings form labels');
-bts_check_same(array_keys(bms_settings_test_form($screen, $generalForm)), ['csrf_token', 'site_name', 'site_tagline', 'site_admin_email', 'current_password', 'timezone'], 'General Settings form fields');
+bts_check_same(array_keys(bms_settings_test_form($screen, $generalForm)), ['csrf_token', 'shown', 'site_name', 'site_tagline', 'site_admin_email', 'current_password', 'timezone'], 'General Settings form fields');
 bts_check($generalForm !== null && bms_settings_test_nodes($screen, './/section | .//fieldset | .//details', $generalForm) === [], 'General Settings form is flat, with no sections inside');
 bts_check_same(bms_settings_test_texts($screen, './/button | .//input[@type="submit"]'), ['Save changes'], 'General Settings has one save action');
 bts_check_same(bms_settings_test_texts($screen, './/button[not(@type) or @type="submit"] | .//input[@type="submit"]', $generalForm), ['Save changes'], 'General Settings save action submits the form');
@@ -254,7 +256,7 @@ foreach (['in its settings' => true, 'in config.php' => false] as $where => $inS
     bts_check(str_contains(html_entity_decode($screen, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $unknown) && $general()['timezone'] === 'Not/A_Timezone', 'General says so too, and has it chosen');
     bts_check((string)bts_run($site, 'bts_out(bms_site_timezone_name());') === 'UTC', 'The site runs on UTC');
     bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_name' => 'Zone name'] + $general());
-    bts_check($value('timezone') === 'Not/A_Timezone' && $value('site_name') === 'Zone name', 'A save of another field doesn\'t change it');
+    bts_check((string)bts_run($site, "bts_out(bms_setting_or_config('timezone'));") === 'Not/A_Timezone' && $value('site_name') === 'Zone name', 'A save of another field doesn\'t change it');
 }
 file_put_contents($configFile, $config);
 bts_request($site, '/admin/settings.php', $sessions['owner'], ['timezone' => 'Pacific/Auckland'] + $general());
@@ -277,6 +279,43 @@ foreach (['Boats & weather', 'Say "hi" & <a href="https://example.test/?a=1&b=2"
     bts_request($site, '/admin/site-identity.php', $sessions['owner'], $fields);
     bts_check($fields['site_footer_text'] === $shown && $fields['site_tagline'] === $shown && $value('site_footer_text') === $stored, 'In Site Identity, so do the footer text and the tagline');
 }
+// A screen left open in another tab changes only what is changed in it.
+$tabs = [
+    '/admin/settings.php' => ['name="site_name"', ['site_name' => 'Saved in the newer tab', 'site_tagline' => 'A newer tagline', 'timezone' => 'Asia/Tokyo'], ['site_tagline' => 'Typed in the older tab']],
+    '/admin/settings-writing.php' => ['name="default_editor_mode"', ['default_editor_mode' => 'markdown', 'media_upload_limit_mb' => '17', 'autosave_enabled' => null], ['media_privacy_mode' => 'strict']],
+    '/admin/settings-reading.php' => ['name="stream_posts_per_page"', ['stream_posts_per_page' => '7', 'stream_show_dates' => null, 'sitemap_include_profiles' => '1', 'remember_login_enabled' => '1'], ['stream_index_policy' => 'all', 'sitemap_include_pages' => null]],
+];
+foreach ($tabs as $path => [$marker, $newer, $older]) {
+    $open = static fn(): array => bts_form_fields((string)bts_request($site, $path, $sessions['owner'])['body'], $marker);
+    // A box that isn't ticked sends nothing.
+    $changed = static fn(array $form, array $changes): array => array_filter($changes + $form, static fn(mixed $value): bool => $value !== null);
+    if ($path === '/admin/settings-reading.php') {
+        bts_request($site, $path, $sessions['owner'], $changed($open(), ['remember_login_enabled' => null, 'sitemap_include_profiles' => null]));
+    }
+    $tab = $open();
+    bts_request($site, $path, $sessions['owner'], $changed($open(), $newer));
+    $saved = array_map(static fn(string $key): string => $value($key), array_combine(array_keys($newer), array_keys($newer)));
+    bts_expect($saved === array_map('strval', array_map(static fn(?string $value): string => $value ?? '0', $newer)), 'The newer tab saves its changes in ' . $path);
+    if ($path === '/admin/settings-reading.php') {
+        $pdo->exec("INSERT INTO `{$prefix}remember_tokens` (user_id, selector, token_hash, user_agent_hash, created_at, last_used_at, expires_at) SELECT id, 'two-tabs', REPEAT('a', 64), '', NOW(), NOW(), NOW() + INTERVAL 9 DAY FROM `{$prefix}users` WHERE username = 'owner'");
+    }
+    bts_request($site, $path, $sessions['owner'], $changed($tab, $older));
+    $now = array_map(static fn(string $key): string => $value($key), array_combine(array_keys($older + $newer), array_keys($older + $newer)));
+    bts_check($now === array_map(static fn(?string $value): string => $value ?? '0', $older + $newer), 'Saved in the older tab, ' . $path . ' has what was changed there, and keeps the rest (' . bts_show($now) . ')');
+    if ($path === '/admin/settings-reading.php') {
+        bts_check((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}remember_tokens` WHERE selector = 'two-tabs'")->fetchColumn() === 1, 'and forgets no device, though it showed them as off');
+    }
+    // A form from before an upgrade doesn't say what it showed.
+    $before = array_filter($tab, static fn(string $name): bool => !str_starts_with($name, 'shown['), ARRAY_FILTER_USE_KEY);
+    bts_request($site, $path, $sessions['owner'], $changed($before, []));
+    $key = array_key_first($newer);
+    bts_check($value($key) === $tab[$key], 'A form from before an upgrade saves all it shows, as before (' . $key . ': ' . $value($key) . ')');
+}
+$tab = $general();
+bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_admin_email' => 'newer@example.test', 'current_password' => BTS_OWNER_PASSWORD] + $general());
+bts_expect($value('site_admin_email') === 'newer@example.test', 'The newer tab saves another Admin email, with the password');
+bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_name' => 'From the older tab'] + $tab);
+bts_check($value('site_admin_email') === 'newer@example.test' && $value('site_name') === 'From the older tab', 'The older one saves its site name without a password, and leaves the email');
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Settings requests introduce no migrations');
 $public = bts_request($site, '/', $guest);
 bts_expect($public['status'] === 200 && !str_contains($public['body'], 'assets/admin-shell.css') && !str_contains($public['body'], 'assets/admin-settings.css'), 'Public homepage renders without Admin foundation assets');

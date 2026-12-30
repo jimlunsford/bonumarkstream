@@ -93,6 +93,34 @@ function bms_editor_note_saved(int $postId = 0): void
 }
 
 /**
+ * The Page that New Page's form being sent made already, the first time it was
+ * sent, or 0: a browser can send the same form again when the first answer
+ * never came. Another text, title or other field makes another Page, and so
+ * does New Page opened again, whose form has a key of its own (editor_key). A
+ * form without one, as from before an upgrade, is taken as it comes.
+ */
+function bms_editor_page_made_already(): int
+{
+    $made = bms_request_text($_POST, 'editor_key') !== '' ? (int)($_SESSION['bms_editor_new_pages'][bms_editor_new_page_sent()] ?? 0) : 0;
+    return $made > 0 && bms_find_database_content_by_id($made, ['pages/drafts', 'pages/published']) !== null ? $made : 0;
+}
+
+/** Keep, for bms_editor_page_made_already(), that the form being sent made the Page $postId: the newest 20. */
+function bms_editor_note_page_made(int $postId): void
+{
+    $made = is_array($_SESSION['bms_editor_new_pages'] ?? null) ? $_SESSION['bms_editor_new_pages'] : [];
+    $_SESSION['bms_editor_new_pages'] = array_slice([...$made, bms_editor_new_page_sent() => $postId], -20, null, true);
+}
+
+/** What tells New Page's form being sent from another: its key and all it holds, but for the button pressed. */
+function bms_editor_new_page_sent(): string
+{
+    $sent = array_diff_key($_POST, ['csrf_token' => 1, 'autosave_key' => 1, 'stream_submit_action' => 1, 'page_submit_action' => 1]);
+    ksort($sent);
+    return hash('sha256', (string)json_encode($sent, JSON_INVALID_UTF8_SUBSTITUTE));
+}
+
+/**
  * Answer a save the editor's form asked for and that was refused: with the
  * editor again, holding everything that was typed. The form is kept in the
  * session, up to 8 MB of the newest ones, and the editor's address names it:
@@ -117,6 +145,7 @@ function bms_editor_refuse(string $url, ?array $stored, string $message, string 
     $isStream = $stored !== null && (string)($stored['post_type'] ?? 'stream') === 'stream';
     if ($isStream && isset($sent['location_control_present'])) {
         $sent['place'] = bms_place_request_fields($stored);
+        $sent['card'] = bms_stream_link_preview_request_fields($stored, false);
     }
     if ($changed) {
         $sent['content_hash'] = bms_editor_content_hash($stored);
@@ -133,6 +162,63 @@ function bms_editor_refuse(string $url, ?array $stored, string $message, string 
         bms_flash($message, $type);
     }
     bms_redirect($url . (str_contains($url, '?') ? '&' : '?') . 'typed=' . $key);
+}
+
+/**
+ * What the editor's address answers for the Stream Post, or the Page, with the
+ * id $postId when it is in Trash, for bms_admin_error_page(), or [] when it
+ * isn't. A save of a form that was opened before that is refused as any other:
+ * what was typed is kept, and the page the browser goes to says where the post
+ * is. Once it is restored, its editor opens with what was typed
+ * (bms_editor_resume_from_trash()).
+ */
+function bms_editor_trashed_page(int $postId, bool $isPage): array
+{
+    if ($postId < 1) {
+        return [];
+    }
+    $record = bms_db()->prepare('SELECT * FROM ' . bms_table('trash') . ' WHERE post_id = ? AND original_status ' . ($isPage ? 'IN' : 'NOT IN') . " ('page_draft', 'page_published') ORDER BY id DESC LIMIT 1");
+    $record->execute([$postId]);
+    $record = $record->fetch();
+    if (!is_array($record)) {
+        return [];
+    }
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+        bms_verify_csrf();
+        bms_editor_refuse(bms_admin_url(($isPage ? 'page-edit.php' : 'edit.php') . '?id=' . $postId), ['post_id' => $postId] + bms_trash_row_to_content_page($record, $isPage ? 'page' : 'stream'), '');
+    }
+    $noun = $isPage ? 'Page' : 'post';
+    $key = bms_request_text($_GET, 'typed');
+    $kept = $_SESSION['bms_refused_editors'][$key] ?? null;
+    $typed = is_array($kept) && ($kept['user_id'] ?? null) === bms_current_user_id() && (int)($kept['post_id'] ?? 0) === $postId;
+    if ($typed) {
+        $_SESSION['bms_refused_editors'][$key]['in_trash'] = true;
+    }
+    return ['This ' . $noun . ' is in Trash', $typed
+        ? 'It was moved to Trash after you opened the editor, so nothing was saved. What you typed is kept until you sign out: restore the ' . $noun . ' and open it, and it is there.'
+        : 'Restore it from Trash to edit it.', 404, [
+        ['label' => 'Open Trash', 'href' => bms_admin_url(($isPage ? 'pages.php' : 'content.php') . '?status=trash'), 'style' => 'primary'],
+        ['label' => $isPage ? 'All Pages' : 'Stream Posts', 'href' => bms_admin_url($isPage ? 'pages.php' : 'content.php'), 'style' => 'secondary'],
+    ]];
+}
+
+/**
+ * Open the editor at $url with what was typed for the post $postId before it
+ * went to Trash (bms_editor_trashed_page()), the first time it opens after
+ * that. Another visit has the stored version.
+ */
+function bms_editor_resume_from_trash(string $url, int $postId): void
+{
+    if (isset($_GET['typed']) || bms_page_is_shown_to_no_one()) {
+        return;
+    }
+    foreach (array_reverse((array)($_SESSION['bms_refused_editors'] ?? []), true) as $key => $kept) {
+        if (!empty($kept['in_trash']) && ($kept['user_id'] ?? null) === bms_current_user_id() && (int)($kept['post_id'] ?? 0) === $postId) {
+            unset($_SESSION['bms_refused_editors'][$key]['in_trash']);
+            bms_flash('This is what you typed before it went to Trash. It is not saved yet.', 'warning');
+            bms_redirect($url . '&typed=' . $key);
+        }
+    }
 }
 
 /** Forget the refused form the editor's address names, once what it holds is saved. */
@@ -163,13 +249,21 @@ function bms_editor_typed(array $page, string $name, string $stored): string
     return is_string($typed) ? $typed : $stored;
 }
 
-/** The form fields that say which version of $page the editor was opened on. */
+/** The form fields that say which version of $page the editor was opened on, and with which place and link card. */
 function bms_editor_version_inputs(array $page): string
 {
     $input = static fn(string $name, string $value): string => '<input type="hidden" name="' . $name . '" value="' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '">' . "\n";
+    // The form comes back after the post changed elsewhere, to be saved over
+    // it or not: until it is, it is still the older one (admin/autosave.php).
+    $behind = !empty($page['typed_over_change']) || bms_editor_typed($page, 'editor_behind', '') === '1';
     return $input('editor_key', bin2hex(random_bytes(8)))
+        // Whose autosaves this editor's are, also when its form comes back.
+        . $input('autosave_editor', bms_editor_typed($page, 'autosave_editor', bin2hex(random_bytes(8))))
         . $input('content_hash', bms_editor_typed($page, 'content_hash', bms_editor_content_hash($page)))
-        . $input('autosave_saved_at', bms_editor_autosave_saved_at($page));
+        . ($behind ? $input('editor_behind', '1') : '')
+        . $input('autosave_saved_at', bms_editor_autosave_saved_at($page))
+        // A Page has neither a place nor a link card.
+        . ((string)($page['post_type'] ?? 'stream') === 'stream' ? bms_as_opened_input('location_as_opened', $page, BMS_PLACE_FIELDS) . bms_as_opened_input('link_card_as_opened', $page, BMS_LINK_PREVIEW_FIELDS) : '');
 }
 
 /**
@@ -554,6 +648,9 @@ function bms_stream_editor_gallery_items(array $page): array
 function bms_stream_link_card_fields(array $page): void
 {
     require_once __DIR__ . '/link-preview.php';
+    if (isset($page['typed']['card'])) {
+        $page = $page['typed']['card'] + array_fill_keys(BMS_LINK_PREVIEW_FIELDS, '') + $page;
+    }
     $card = bms_link_preview_from_page($page);
     if ($card['url'] === '') {
         return;
@@ -1095,7 +1192,7 @@ function bms_stream_location_fields(array $page = []): void
     echo '<section class="side-card editor-secondary-card editor-location-card" data-editor-card="location" data-editor-default-collapsed="1" aria-label="Location">';
     echo '<h3>Location</h3>';
     if (isset($page['typed']['place'])) {
-        $page = $page['typed']['place'] + array_fill_keys(['location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'], '') + $page;
+        $page = $page['typed']['place'] + array_fill_keys(BMS_PLACE_FIELDS, '') + $page;
     }
     echo bms_place_picker_markup($page, 'editor');
     echo '</section>';

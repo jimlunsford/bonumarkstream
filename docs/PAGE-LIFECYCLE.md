@@ -25,6 +25,7 @@ The Page editor, and its preview, build the Page to store with `bms_page_prepare
 - The form sends what the site had made as it opened (`page_as_made`), so a tab left open doesn't turn the site's words into the owner's. In the editor, Slug and the address follow the title as it is typed, until the owner types in Slug. A menu link to a Page whose address changes is named after the save.
 - The editor's autosave copies are kept under the Page's id, so they stay with a draft whose address changes. They hold its title and, where the owner typed it, its Slug.
 - A save over a version newer than the one the editor was opened on is refused, and a refused save comes back with what was typed (see [Architecture](ARCHITECTURE.md)).
+- New Page's form sent again, as by a browser that never got its answer, makes no second Page: it leads to the one it made (`bms_editor_page_made_already()`). Another title, text or field makes another Page.
 - New Page, an import and Publish in the Pages list store the values they are given. Restore Over Current does too, but for the Slug: see [Keeping revisions](#keeping-revisions).
 
 ## Restoring a Page from Trash
@@ -38,6 +39,7 @@ The Page editor, and its preview, build the Page to store with `bms_page_prepare
 - When a Page with the same status already uses the slug, it stops and asks for that Page to be renamed or removed first.
 - It creates the Page with `bms_insert_new_page()`, in that function's own savepoint, and then deletes exactly one Trash row.
 - It returns only after the commit or the savepoint release succeeds. On any failure it rolls back: no Page is created, the Trash item stays, and the error reaches the caller.
+- When the database ends its transaction because another one waits for the same rows (a deadlock), it is tried again, up to ten times in all (`bms_retry_after_deadlock()`). Inside a caller's transaction it isn't: that is the caller's to do.
 
 ## Deleting a Page for good
 
@@ -52,7 +54,7 @@ A Page keeps revisions as a Stream Post does. `bms_update_existing_page()` keeps
 - Each revision records the post type of what it was saved from (migration 0041), so a Page's revisions are listed, compared, and restored apart from those of a Stream Post with the same slug. Each also records the id of its Page, so a Page's revisions are listed, counted, and restored by that id and follow the Page when its slug changes; a revision kept without an id is found by the Page's slug. The Page editor's **Revisions** card and a Page's Actions menu open them.
 - **Restore Over Current** writes the fields the Page editor saves (title, date, descriptions, indexing setting, and body) back on the Page the revision belongs to, through `bms_update_existing_page()`, which keeps the Page as it stood as a revision first. The Page keeps its status, and its slug and address too, but for a Page that was never public whose slug is still what the site made (`bms_page_slug_made_from()`): that one is made again from the title put back, with a number while something else has it (`bms_page_slug_made_again()`, decided on the Page's locked row). A menu link to the address it had is named after the restore. A revision kept without its Page's id is written over the Page with its file name or slug. Restore Over Current never makes a Page: when the Page is in Trash, or no longer exists, it is refused. **Restore as Draft** always makes a new draft Page, under a slug of its own when the revision's slug is taken.
 - A revision with no text, in the database or in its file under `content/revisions/`, is not offered for either restore, and both refuse it (`bms_revision_has_content()`): restoring it would give the Page the editor's placeholder text.
-- Revisions are kept as long as a Stream Post's are. Saves made before migration 0041 kept no revision of a Page, and none is made up for them.
+- Revisions are kept as long as a Stream Post's are: also when the Page is deleted for good. Then the Revisions screen has a button that deletes them, after a question that says how many there are (`bms_delete_revisions_of_gone_post()`). While the Page is in Pages or in Trash, or where the revisions can't tell whether it is (`bms_revision_post_is_gone()`), there is none. A draft made from one keeps the address because it was public, which only the revisions say: the screen and the question say so. Saves made before migration 0041 kept no revision of a Page, and none is made up for them.
 
 ## A Page in the public menu
 

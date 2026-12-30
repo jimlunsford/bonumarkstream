@@ -29,7 +29,7 @@ bms_admin_header('Add Commenter', [
 ?>
 <section class="panel page-intro-panel account-create-intro">
   <h2>Create a sign-in for someone who participates through comments.</h2>
-  <p class="meta">Commenters can manage their profile and join conversations when comments are enabled. They cannot publish Stream Posts or enter the publishing tools.</p>
+  <p class="meta">Commenters can manage their profile and comment on Stream Posts. They cannot publish Stream Posts or enter the publishing tools.</p>
 </section>
 
 <section class="panel settings-panel account-create-panel">

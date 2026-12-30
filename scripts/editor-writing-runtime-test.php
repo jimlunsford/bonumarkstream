@@ -13,6 +13,11 @@
  *   hash, as one opened before an upgrade, saves as before.
  * - Each save that is refused keeps what was typed, in the post, the Page and
  *   New Page.
+ * - A save of a post or a Page that went to Trash meanwhile says so, and
+ *   once it is restored its editor has what was typed. New Page sent twice
+ *   makes one Page. An autosave of an editor opened before the last save
+ *   doesn't take the place of a newer one's, also not once its own save was
+ *   refused for that and its form came back.
  * - Schedule without a time is refused, in the editor, Admin Quick Edit and
  *   the composer.
  * - An emptied post is refused when it is, or is to be, published or
@@ -67,7 +72,10 @@ $ids = bts_run($site, <<<'PHP'
     foreach (['code' => 'draft', 'paste' => 'draft', 'intent' => 'draft', 'intentScheduled' => 'scheduled', 'twopost' => 'draft', 'quick' => 'published', 'stale' => 'draft', 'other' => 'draft', 'out' => 'scheduled', 'refused' => 'draft', 'emptied' => 'published', 'time' => 'scheduled', 'copies' => 'published'] as $name => $status) {
         $ids[$name] = $make('writing-' . strtolower($name), $status);
     }
-    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage'] as $name) {
+    foreach (['trashed' => 'published', 'autosaved' => 'draft'] as $name => $status) {
+        $ids[$name] = $make('writing-' . $name, $status);
+    }
+    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage', 'trashedPage', 'autosavedPage'] as $name) {
         $ids[$name] = $make('writing-' . strtolower($name), 'draft', 'Some text.', 'page');
     }
     $make('harbor', 'published', 'Some text.', 'page');
@@ -209,6 +217,92 @@ bts_section('A refused save keeps what was typed', static function () use ($site
     bts_check($holds($new['form'], $typed) && str_starts_with($new['to'], '/admin/page-new.php?typed='), 'So does New Page');
     $new = $send('/admin/page-new.php', ['page_title' => 'Taken', 'page_slug' => 'writing-stalepage', 'body_markdown' => ''] + $new['form']);
     bts_check($holds($new['form'], ['page_title' => 'Taken', 'page_slug' => 'writing-stalepage', 'page_description' => 'Typed.']) && str_contains($new['html'], 'Page body cannot be empty.'), 'And without a text');
+});
+
+bts_section('A save of a post that went to Trash meanwhile', static function () use ($site, &$owner, $ids, $row, $body, $url, $form, $send, $holds): void {
+    foreach (['trashed' => 'post', 'trashedPage' => 'Page'] as $name => $noun) {
+        $id = $ids[$name];
+        $isPage = $noun === 'Page';
+        $address = $url($id);
+        $title = $isPage ? 'page_title' : 'stream_title';
+        $typed = ['body_markdown' => 'Typed while it went to Trash.', $title => 'Typed title'];
+        $open = $form($address);
+        $plain = $form($address);
+        bts_request($site, $isPage ? '/admin/page-delete.php' : '/admin/delete.php', $owner, ['csrf_token' => $open['csrf_token'], 'post_id' => (string)$id, 'type' => $isPage ? 'draft' : 'published']);
+        $trash = bts_row($site, 'trash', 'post_id = ?', [$id]);
+        bts_expect($trash !== [], $noun . ': it is in Trash');
+        $answer = $send($address, $typed + $open);
+        bts_check(str_contains($answer['html'], 'This ' . $noun . ' is in Trash') && str_contains($answer['html'], 'nothing was saved. What you typed is kept') && preg_match('#<a[^>]*href="[^"]*/admin/' . ($isPage ? 'pages' : 'content') . '\.php\?status=trash"[^>]*>\s*Open Trash#', $answer['html']) === 1, $noun . ': the save says that it is in Trash, and leads there');
+        bts_check(!str_contains(json_encode(bts_row($site, 'trash', 'post_id = ?', [$id])), 'Typed while') && !str_contains($answer['html'], 'could not be found'), $noun . ': and nothing is written');
+        $visit = bts_request($site, $address, $owner);
+        bts_check($visit['status'] === 404 && str_contains($visit['body'], 'Restore it from Trash to edit it.'), $noun . ': its editor says so too, when nothing was typed');
+        bts_request($site, $isPage ? '/admin/page-restore.php' : '/admin/restore.php', $owner, ['csrf_token' => $open['csrf_token'], 'trash_id' => (string)$trash['id']]);
+        // A script that reads the editor for its token takes nothing.
+        bts_request($site, $address, $owner, null, ['headers' => ['X-Requested-With: XMLHttpRequest']]);
+        $first = bts_request($site, $address, $owner);
+        $back = (string)parse_url((string)$first['location'], PHP_URL_PATH) . '?' . (string)parse_url((string)$first['location'], PHP_URL_QUERY);
+        $html = $first['status'] === 302 ? bts_request($site, $back, $owner)['body'] : '';
+        $again = $html !== '' ? bts_form_fields($html, 'name="body_markdown"') : [];
+        bts_check($holds($again, $typed) && str_contains($html, 'This is what you typed before it went to Trash. It is not saved yet.') && str_contains($html, 'data-editor-unsaved'), $noun . ': restored, its editor opens with what was typed');
+        bts_check(($form($address)['body_markdown'] ?? '') === ($plain['body_markdown'] ?? null), $noun . ': opened once more, it has the stored version');
+        $send($back, $again);
+        bts_check($body($id) === 'Typed while it went to Trash.' && (string)$row($id)['title'] === 'Typed title', $noun . ': and what was typed can be saved');
+    }
+});
+
+bts_section('New Page sent twice', static function () use ($site, &$owner, $form, $send): void {
+    $pages = static fn(string $title): array => array_map('strval', array_column(bts_pdo()->query('SELECT slug FROM `' . bts_site($site)['prefix'] . "posts` WHERE post_type = 'page' AND title = " . bts_pdo()->quote($title) . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'slug'));
+    $filled = ['page_title' => 'Same form', 'body_markdown' => 'The text.', 'page_submit_action' => 'draft'] + $form('/admin/page-new.php');
+    $first = $send('/admin/page-new.php', $filled);
+    $second = $send('/admin/page-new.php', $filled);
+    $third = $send('/admin/page-new.php', ['page_submit_action' => 'publish'] + $filled);
+    bts_check_same($pages('Same form'), ['same-form'], 'The same form sent again makes no second Page:');
+    bts_check($first['to'] === $second['to'] && $second['to'] === $third['to'] && str_contains($second['html'], 'This Page was saved already. Here it is.'), 'It leads to the Page the first one made, and says so');
+    $send('/admin/page-new.php', ['body_markdown' => 'Another text.'] + $filled);
+    $send('/admin/page-new.php', ['page_title' => 'Same form', 'body_markdown' => 'The text.', 'page_submit_action' => 'draft'] + $form('/admin/page-new.php'));
+    bts_check_same($pages('Same form'), ['same-form', 'same-form-2', 'same-form-3'], 'Another text, or New Page opened again, makes another:');
+});
+
+bts_section('An autosave says which version it was opened on', static function () use ($site, &$owner, $ids, $body, $url, $form, $send): void {
+    foreach (['autosaved' => 'post', 'autosavedPage' => 'Page'] as $name => $noun) {
+        $id = $ids[$name];
+        $autosave = static function (array $form, string $text, array $without = []) use ($site, &$owner, $id): array {
+            $sent = ['csrf_token' => $form['csrf_token'], 'action' => 'save', 'key' => $form['autosave_key'], 'post_id' => (string)$id, 'markdown' => $text, 'content_hash' => $form['content_hash'], 'editor_key' => $form['editor_key'], 'type' => $form['type'], 'editor_behind' => $form['editor_behind'] ?? '', 'autosave_editor' => $form['autosave_editor'] ?? ''];
+            return (array)json_decode(bts_request($site, '/admin/autosave.php', $owner, array_diff_key($sent, array_flip($without)))['body'], true);
+        };
+        // It wrote nothing, and the time the browser keeps its text with is the server's.
+        $changed = static fn(array $answer): bool => array_diff_key($answer, ['now' => 1]) === ['ok' => false, 'changed' => true] && abs((int)strtotime((string)($answer['now'] ?? '')) - time()) < 60;
+        $kept = static fn(array $form): string => (string)(json_decode(bts_request($site, '/admin/autosave.php?key=' . rawurlencode($form['autosave_key']), $owner)['body'], true)['autosave']['markdown'] ?? '');
+        $older = $form($url($id));
+        bts_check($autosave($older, 'Typed in the older one.')['ok'] === true && $kept($older) === 'Typed in the older one.', $noun . ': an autosave on the stored version is kept');
+        $send($url($id), ['body_markdown' => 'Saved in the newer one.'] + $form($url($id)));
+        $newer = $form($url($id));
+        $answer = $autosave($older, 'More in the older one.');
+        bts_check(($answer['ok'] ?? null) === true && ($answer['older'] ?? null) === true && $kept($newer) === 'More in the older one.', $noun . ': one of an editor opened before the last save is kept while no other editor has one here, and the answer says that the ' . $noun . ' changed (' . bts_show($answer) . ')');
+        $autosave($newer, 'Typed in the newer one.');
+        $answer = $autosave($older, 'More in the older one.');
+        bts_check($changed($answer) && $kept($newer) === 'Typed in the newer one.', $noun . ': it doesn\'t write over the newer one\'s, and is told so (' . bts_show($answer) . ')');
+        bts_check(($autosave($older, 'From before an upgrade.', ['content_hash', 'editor_key', 'type'])['ok'] ?? null) === true && $kept($newer) === 'From before an upgrade.', $noun . ': an editor opened before an upgrade says no version, and is kept as before');
+        // Its save is refused, and the form comes back to be saved over the
+        // newer version. Until it is, it is still the older one.
+        $autosave($newer, 'Still in the newer one.');
+        $back = $send($url($id), ['body_markdown' => 'More in the older one.'] + $older);
+        $answers = [$autosave($back['form'], 'More, half a minute later.')];
+        // Refused once more, for another reason.
+        $again = $send($back['to'], ($noun === 'Page' ? ['page_title' => ''] : ['stream_submit_action' => 'schedule', 'stream_scheduled_at' => '']) + $back['form']);
+        $answers[] = $autosave($again['form'], 'More, a minute later.');
+        bts_check(array_map($changed, $answers) === [true, true] && str_contains($back['html'], 'data-editor-changed') && $body($id) === 'Saved in the newer one.' && $kept($newer) === 'Still in the newer one.', $noun . ': nor is one of its form that came back once its save was refused (' . bts_show($answers) . ')');
+        // One kept before the last save is of no use any more, so the older
+        // editor's takes its place.
+        bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "autosaves` SET updated_at = '2020-01-01 00:00:00'");
+        bts_check(($autosave($again['form'], 'More, later.')['ok'] ?? null) === true && $kept($newer) === 'More, later.' && ($autosave($again['form'], 'More, later still.')['ok'] ?? null) === true, $noun . ': it is kept where only one from before the last save is, and goes on there');
+        $send($again['to'], ($noun === 'Page' ? ['page_title' => 'Saved over it'] : []) + $again['form']);
+        bts_check($body($id) === 'More in the older one.' && ($autosave($form($url($id)), 'And on.')['ok'] ?? null) === true, $noun . ': saved over it, its editor is the newer one');
+        // The answer to its own save never came: it is no older for that.
+        $open = $form($url($id));
+        $send($url($id), ['body_markdown' => 'Saved, and the answer was lost.'] + $open);
+        bts_check(($autosave($open, 'Typed after that.')['ok'] ?? null) === true, $noun . ': after its own save an editor is no older');
+    }
 });
 
 bts_section('Schedule needs a time', static function () use ($site, &$owner, $ids, $row, $url, $form, $send): void {

@@ -12,7 +12,13 @@
  * - a comment has up to 5,000 characters, whatever their script, with a line
  *   break as one (Work 85B);
  * - a comment links its writer's name only while a visitor can open the
- *   Profile: not one that is private or of a deactivated account (Work 85B).
+ *   Profile: not one that is private or of a deactivated account (Work 85B);
+ * - a comment sent twice from one form is stored once, and counts once toward
+ *   the comment limits (Work 93). Other words from the same form, the same
+ *   words from another form, and a form without a key, as one opened before
+ *   an upgrade, are stored as they come;
+ * - when the comments can't be read after one is stored, the page says that
+ *   it was posted (Work 93).
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -99,6 +105,56 @@ bts_section('A name on a comment links to a Profile a visitor can open', static 
         bts_check_same(bts_request($site, '/profile/reader', $visitor)['status'], $link !== '' ? 200 : 404, 'What that Profile answers a visitor');
     }
     $set('public', 'active');
+});
+
+bts_section('A comment sent twice is stored once', static function () use ($site): void {
+    $reader = bts_login($site, 'reader');
+    $form = static function () use ($site, &$reader): array {
+        bts_run($site, '$pdo->exec("DELETE FROM `{$prefix}throttle_hits`");');
+        return bts_form_fields(bts_request($site, '/comments.php?slug=shared-name', $reader)['body'], 'name="body"');
+    };
+    $send = static function (array $form, string $body) use ($site, &$reader): array {
+        $answer = bts_request($site, '/comments.php', $reader, ['body' => $body] + $form);
+        return [$answer['status'], preg_match('/class="comment-notice">([^<]*)/', $answer['body'], $match) === 1 ? $match[1] : '', substr_count($answer['body'], '<p>' . $body . '</p>')];
+    };
+    $stored = static fn(string $body): int => (int)bts_run($site, '$found = $pdo->prepare("SELECT COUNT(*) FROM `{$prefix}comments` WHERE body = ?"); $found->execute($arguments); bts_out((int)$found->fetchColumn());', [$body]);
+    $hits = static fn(): int => (int)bts_run($site, 'bts_out((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}throttle_hits` WHERE bucket = \'comment\'")->fetchColumn());');
+
+    $first = $form();
+    bts_check_same($send($first, 'Said once.'), [200, 'Comment posted.', 1], 'The first time: the answer, and how often the comment is listed');
+    bts_check_same($send($first, 'Said once.'), [200, 'Comment posted.', 1], 'The same form sent again: the answer, and how often the comment is listed');
+    bts_check_same([$stored('Said once.'), $hits()], [1, 1], 'How often it is stored, and how often it counts toward the limits');
+    bts_check_same([$send($first, 'Said after that.')[0], $stored('Said after that.')], [200, 1], 'Other words from the same form are another comment');
+    $second = $form();
+    bts_check(($first['comment_request_key'] ?? '') !== '' && ($second['comment_request_key'] ?? '') !== ($first['comment_request_key'] ?? ''), 'Each form has a key of its own');
+    bts_check_same([$send($second, 'Said once.')[0], $stored('Said once.')], [200, 2], 'The same words from another form are another comment');
+    $old = array_diff_key($form(), ['comment_request_key' => true]);
+    bts_check_same([$send($old, 'From a form without a key.')[0], $send($old, 'From a form without a key.')[0], $stored('From a form without a key.')], [200, 200, 2], 'A form without a key is taken as it comes');
+
+    $set = static fn(string $status): mixed => bts_run($site, '$pdo->prepare("UPDATE `{$prefix}settings` SET setting_value = ? WHERE setting_key = \'comments_default_status\'")->execute($arguments);', [$status]);
+    $set('pending');
+    $held = $form();
+    bts_check_same([$send($held, 'Said and held.')[1], $send($held, 'Said and held.')[1], $stored('Said and held.')], ['Comment saved for review.', 'Comment saved for review.', 1], 'One that waits for review says so both times');
+    $set('approved');
+});
+
+bts_section('The comments can\'t be read after one is stored', static function () use ($site): void {
+    $reader = bts_login($site, 'reader');
+    bts_run($site, '$pdo->exec("DELETE FROM `{$prefix}throttle_hits`"); $pdo->exec("INSERT INTO `{$prefix}settings` (setting_key, setting_value, updated_at) VALUES (\'activitypub_enabled\', \'1\', NOW()) ON DUPLICATE KEY UPDATE setting_value = \'1\'");');
+    $form = bts_form_fields(bts_request($site, '/comments.php?slug=shared-name', $reader)['body'], 'name="body"');
+    bts_run($site, '$pdo->exec("RENAME TABLE `{$prefix}activitypub_local_objects` TO `{$prefix}unreadable`");');
+    $answers = [];
+    for ($time = 0; $time < 2; $time++) {
+        $answer = bts_request($site, '/comments.php', $reader, ['body' => 'Said while the list is away.'] + $form);
+        $answers[] = [$answer['status'], trim(strip_tags($answer['body']))];
+    }
+    $visitor = [];
+    $read = bts_request($site, '/comments.php?slug=shared-name', $visitor)['status'];
+    bts_run($site, '$pdo->exec("RENAME TABLE `{$prefix}unreadable` TO `{$prefix}activitypub_local_objects`");');
+    $said = [200, 'Comment posted. The comments can\'t be shown right now. Open this page again in a few minutes.'];
+    bts_check_same($answers, [$said, $said], 'The answer the first time, and when it is sent again');
+    bts_check_same($read, 503, 'The comments themselves answer as a page that can\'t be read');
+    bts_check_same(substr_count(bts_request($site, '/comments.php?slug=shared-name', $visitor)['body'], 'Said while the list is away.'), 1, 'Readable again, they hold the comment once');
 });
 
 bts_section('The Stream Post shows its own author', static function () use ($site, $ids): void {

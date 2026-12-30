@@ -144,6 +144,9 @@ function bms_revision_page_from_row(array $revision): array
             $frontMatter = $decoded;
         }
     }
+    // It says which clock the revision's own time is on, for a restore, and is no value of the post's.
+    $clock = (string)($frontMatter[BMS_REVISION_CLOCK] ?? '');
+    unset($frontMatter[BMS_REVISION_CLOCK]);
     $body = (string)($revision['content_body'] ?? '');
     $postType = bms_revision_post_type($revision);
     $date = substr((string)($revision['created_at'] ?? date('Y-m-d')), 0, 10);
@@ -164,6 +167,7 @@ function bms_revision_page_from_row(array $revision): array
         'featured_media' => (string)($frontMatter['featured_media'] ?? ''),
         'media_gallery' => bms_normalize_media_gallery($frontMatter['media_gallery'] ?? [], (string)($frontMatter['featured_media'] ?? '')),
         'stream_created_at' => (string)($frontMatter['stream_created_at'] ?? ''),
+        'stream_created_at_clock' => $clock,
         'seo_title' => (string)($frontMatter['seo_title'] ?? ''),
         'robots' => (string)($frontMatter['robots'] ?? ''),
         'body' => $body,
@@ -203,17 +207,29 @@ function bms_revision_page_for_restore(array $revision): array
     }
     // A save of a published post stores its publish time, kept in UTC, in its
     // front matter, so a revision can hold it that way. A draft reads it on
-    // the site's clock.
+    // the site's clock. The revision says which it is. One from before
+    // revisions did is told by the times of its post, while that has them.
     $time = trim((string)$page['stream_created_at']);
-    if ($page['post_type'] === 'stream' && $time !== '' && (int)($revision['post_id'] ?? 0) > 0) {
+    $clock = (string)$page['stream_created_at_clock'];
+    unset($page['stream_created_at_clock']);
+    if ($page['post_type'] === 'stream' && $time !== '' && $clock === '' && (int)($revision['post_id'] ?? 0) > 0) {
         $post = bms_db()->prepare('SELECT published_at, scheduled_at FROM ' . bms_table('posts') . ' WHERE id = ?');
         $post->execute([(int)$revision['post_id']]);
-        $row = $post->fetch() ?: [];
-        if ($time === (string)($row['scheduled_at'] ?? '') || ($time === (string)($row['published_at'] ?? '') && bms_stream_published_at_is_utc($row))) {
-            $page['stream_created_at'] = bms_published_time_on_site_clock(['scheduled_at' => $time]);
-        }
+        $clock = bms_revision_time_clock($time, $post->fetch() ?: []);
+    }
+    if ($page['post_type'] === 'stream' && $time !== '' && $clock === 'utc') {
+        $page['stream_created_at'] = bms_published_time_on_site_clock(['scheduled_at' => $time]);
     }
     return $page;
+}
+
+/** The key a revision's stored front matter says in which clock its stream_created_at is on: 'utc' or 'site'. */
+const BMS_REVISION_CLOCK = 'stream_created_at_clock';
+
+/** The clock the time $time of a Stream Post is on, 'utc' or 'site': UTC when it is the publish time, or the time it was scheduled for, of its row $post. */
+function bms_revision_time_clock(string $time, array $post): string
+{
+    return $time === trim((string)($post['scheduled_at'] ?? '')) || ($time === trim((string)($post['published_at'] ?? '')) && bms_stream_published_at_is_utc($post)) ? 'utc' : 'site';
 }
 
 /**
@@ -247,6 +263,11 @@ function bms_record_revision_from_page(array $page, string $status = 'published'
         ? ['id' => $pagePostId]
         : (bms_find_post_by_slug_status($slug, $status, $postType) ?: bms_find_post_by_slug_status($slug, 'published', $postType) ?: bms_find_post_by_slug_status($slug, 'draft', $postType));
     $frontMatter = bms_content_front_matter_for_database($page);
+    // Its post can be scheduled again, or deleted for good, before the revision is restored.
+    $time = trim((string)($frontMatter['stream_created_at'] ?? ''));
+    if ($postType === 'stream' && $time !== '' && array_key_exists('published_at', $page)) {
+        $frontMatter[BMS_REVISION_CLOCK] = bms_revision_time_clock($time, $page);
+    }
     $frontMatterJson = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $body = (string)($page['body'] ?? '');
     $hash = hash('sha256', $body . "\n" . ($frontMatterJson ?: '{}'));
@@ -309,29 +330,36 @@ function bms_revision_post_condition(int $postId, string $slug, string $alias = 
 }
 
 /**
- * The newest $limit revisions of $postType ('stream' or 'page'), newest
- * first: those of the post with $postId when it is given
- * (bms_revision_post_condition(), with $slug, the post's slug), or those
- * with $slug when only it is given, or all.
+ * One page of the revisions of $postType ('stream' or 'page'), newest first:
+ * those of the post with $postId when it is given
+ * (bms_revision_post_condition(), with $slug, the post's slug, or, for a post
+ * that is gone, only those that name it), or those with $slug when only it is
+ * given, or all. A page past the last is the last.
+ *
+ * No revision's text is read, only what the list shows of each: has_content
+ * says whether there is something to restore (bms_revision_has_content()),
+ * and post_gone whether its post is gone (bms_revision_post_is_gone()).
+ *
+ * @return array{items:list<array>,total:int,page:int,total_pages:int}
  */
-function bms_list_revisions(?string $slug = null, int $limit = 100, string $postType = 'stream', int $postId = 0): array
+function bms_revisions_page(?string $slug = null, string $postType = 'stream', int $postId = 0, int $perPage = 50, int $page = 1): array
 {
-    if (!bms_is_installed()) {
-        return [];
-    }
+    $none = ['items' => [], 'total' => 0, 'page' => 1, 'total_pages' => 1];
     $postType = $postType === 'page' ? 'page' : 'stream';
-    if ($postType === 'page' && !bms_revisions_post_type_ready()) {
-        return [];
+    $typed = bms_is_installed() && bms_revisions_post_type_ready();
+    if (!bms_is_installed() || ($postType === 'page' && !$typed)) {
+        return $none;
     }
-    $limit = max(1, min(250, $limit));
-    $sql = 'SELECT r.*, u.display_name AS author_name FROM ' . bms_table('revisions') . ' r LEFT JOIN ' . bms_table('users') . ' u ON u.id = r.author_id';
-    $conditions = [];
+    $conditions = ['1 = 1'];
     $params = [];
-    if (bms_revisions_post_type_ready()) {
+    if ($typed) {
         $conditions[] = 'r.post_type = :post_type';
         $params['post_type'] = $postType;
     }
-    if ($postId > 0) {
+    if ($postId > 0 && trim((string)$slug) === '') {
+        $conditions[] = 'r.post_id = :revision_post_id';
+        $params['revision_post_id'] = $postId;
+    } elseif ($postId > 0) {
         [$condition, $conditionParams] = bms_revision_post_condition($postId, (string)$slug);
         $conditions[] = $condition;
         $params += $conditionParams;
@@ -339,13 +367,154 @@ function bms_list_revisions(?string $slug = null, int $limit = 100, string $post
         $conditions[] = 'r.slug = :slug';
         $params['slug'] = bms_slugify($slug);
     }
-    if ($conditions !== []) {
-        $sql .= ' WHERE ' . implode(' AND ', $conditions);
+    $pdo = bms_db();
+    $from = ' FROM ' . bms_table('revisions') . ' r WHERE ' . implode(' AND ', $conditions);
+    $count = $pdo->prepare('SELECT COUNT(*)' . $from);
+    $count->execute($params);
+    $total = (int)$count->fetchColumn();
+    if ($total < 1) {
+        return $none;
     }
-    $sql .= ' ORDER BY r.created_at DESC, r.id DESC LIMIT ' . $limit;
-    $stmt = bms_db()->prepare($sql);
-    $stmt->execute($params);
-    return $stmt->fetchAll() ?: [];
+    $perPage = max(1, $perPage);
+    $totalPages = (int)ceil($total / $perPage);
+    $page = max(1, min($page, $totalPages));
+    $ids = $pdo->prepare('SELECT r.id' . $from . ' ORDER BY r.created_at DESC, r.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage));
+    $ids->execute($params);
+    $ids = array_map('intval', $ids->fetchAll(PDO::FETCH_COLUMN));
+    $items = [];
+    if ($ids !== []) {
+        // A photo post without words can be listed by what a save makes of it now (bms_stream_listed_title()).
+        $rows = $pdo->query("SELECT r.id, r.post_id, r.slug, r.title, r.status, r.original_filename, r.markdown_path, r.content_front_matter, r.author_id, r.created_at, r.content_body REGEXP '[^[:space:]]' AS has_text, CASE WHEN r.title LIKE 'bms %' THEN LEFT(r.content_body, 4000) END AS content_body, u.display_name AS author_name"
+            . ' FROM ' . bms_table('revisions') . ' r LEFT JOIN ' . bms_table('users') . ' u ON u.id = r.author_id WHERE r.id IN (' . implode(', ', $ids) . ')')->fetchAll() ?: [];
+        $rows = array_column($rows, null, 'id');
+        $gone = [];
+        foreach ($ids as $id) {
+            if (!isset($rows[$id])) {
+                continue;
+            }
+            $row = $rows[$id] + ['post_type' => $postType];
+            $row['has_content'] = (int)$row['has_text'] === 1 || bms_revision_has_content(['content_body' => ''] + $row);
+            $post = (int)$row['post_id'] > 0 ? 'id ' . (int)$row['post_id'] : 'slug ' . $row['slug'];
+            $row['post_gone'] = $gone[$post] ??= bms_revision_post_is_gone((int)$row['post_id'], (string)$row['slug'], $postType);
+            $items[] = $row;
+        }
+    }
+    return ['items' => $items, 'total' => $total, 'page' => $page, 'total_pages' => $totalPages];
+}
+
+/**
+ * Whether the post that revisions name is gone for good: in neither Content,
+ * Pages nor Trash. They name it by its id, $postId, or, kept without one, by
+ * $slug. A Trash record from before records kept their post's id counts for
+ * the post that had its slug.
+ *
+ * The answer is no where that can't be told: when all the revisions of an id
+ * are from before posts kept theirs (bms_post_ids_last_since()), or those
+ * without one from v0.8.7 or earlier, which kept a scheduled post's that way.
+ * Their post can be here under another id, or another address.
+ */
+function bms_revision_post_is_gone(int $postId, string $slug, string $postType): bool
+{
+    $postType = $postType === 'page' ? 'page' : 'stream';
+    $trash = bms_table('trash') . ' t WHERE t.original_status ' . ($postType === 'page' ? 'IN' : 'NOT IN') . " ('page_draft', 'page_published') AND ";
+    $slugs = bms_table('revisions') . ' r WHERE r.post_id = ?' . (bms_revisions_post_type_ready() ? " AND r.post_type = '" . $postType . "'" : '');
+    $checks = $postId > 0
+        ? [['SELECT 1 FROM ' . bms_table('posts') . ' WHERE id = ?', [$postId]], ['SELECT 1 FROM ' . $trash . 't.post_id = ?', [$postId]], ['SELECT 1 FROM ' . $trash . 't.post_id IS NULL AND t.slug IN (SELECT r.slug FROM ' . $slugs . ')', [$postId]]]
+        : [['SELECT 1 FROM ' . bms_table('posts') . ' WHERE slug = ? AND post_type = ?', [bms_slugify($slug), $postType]], ['SELECT 1 FROM ' . $trash . 't.slug = ?', [bms_slugify($slug)]]];
+    foreach ($checks as [$sql, $params]) {
+        $found = bms_db()->prepare($sql . ' LIMIT 1');
+        $found->execute($params);
+        if ($found->fetchColumn() !== false) {
+            return false;
+        }
+    }
+    $since = $postId > 0 ? bms_post_ids_last_since() : bms_left_v087_at();
+    [$condition, $params] = bms_revisions_of_gone_post_condition($postId, $slug, $postType);
+    $newest = bms_db()->prepare('SELECT MAX(r.created_at) FROM ' . bms_table('revisions') . ' r WHERE ' . $condition);
+    $newest->execute($params);
+    return $since !== '' && (string)$newest->fetchColumn() >= $since;
+}
+
+/**
+ * What is left of a post or a Page that is gone (bms_revision_post_is_gone()),
+ * by its id, $postId, or, for revisions that name none, by $slug and $postType:
+ * how many revisions there are, their type, the newest one's slug and title,
+ * and in address_of the title of a draft or a scheduled post that has its
+ * address now, as one made from a revision has, or ''. The address of that one
+ * was public, which only the revisions say, so without them it follows the
+ * post's words again (bms_post_was_public()). Null when the post is there, or
+ * has no revisions.
+ *
+ * @return array{count:int,post_type:string,slug:string,title:string,address_of:string}|null
+ */
+function bms_revisions_of_gone_post(int $postId, string $slug = '', string $postType = 'stream'): ?array
+{
+    if (!bms_is_installed()) {
+        return null;
+    }
+    [$condition, $params] = bms_revisions_of_gone_post_condition($postId, $slug, $postType);
+    $newest = bms_db()->prepare('SELECT r.*, (SELECT COUNT(*) FROM ' . bms_table('revisions') . ' r WHERE ' . $condition . ') AS found FROM ' . bms_table('revisions') . ' r WHERE ' . $condition . ' ORDER BY r.created_at DESC, r.id DESC LIMIT 1');
+    $newest->execute([...$params, ...$params]);
+    $newest = $newest->fetch();
+    if (!is_array($newest)) {
+        return null;
+    }
+    $postType = bms_revision_post_type($newest);
+    if (!bms_revision_post_is_gone($postId, (string)$newest['slug'], $postType)) {
+        return null;
+    }
+    $holder = bms_db()->prepare('SELECT p.* FROM ' . bms_table('posts') . " p WHERE p.status IN ('draft', 'scheduled') AND p.post_type = ? AND p.slug IN (SELECT r.slug FROM " . bms_table('revisions') . " r WHERE r.status = 'published' AND " . $condition . ') ORDER BY p.id DESC LIMIT 1');
+    $holder->execute([$postType, ...$params]);
+    $holder = $holder->fetch();
+    return ['count' => (int)$newest['found'], 'post_type' => $postType, 'slug' => (string)$newest['slug'], 'title' => trim(bms_stream_listed_title($newest)) ?: (string)$newest['slug'],
+        'address_of' => is_array($holder) ? (trim(bms_stream_listed_title($holder)) ?: (string)$holder['slug']) : ''];
+}
+
+/** The SQL condition on revisions r, with its parameters, for what bms_revisions_of_gone_post() counts and bms_delete_revisions_of_gone_post() deletes. */
+function bms_revisions_of_gone_post_condition(int $postId, string $slug, string $postType): array
+{
+    if ($postId > 0) {
+        return ['r.post_id = ?', [$postId]];
+    }
+    return bms_revisions_post_type_ready()
+        ? ['r.post_id IS NULL AND r.slug = ? AND r.post_type = ?', [bms_slugify($slug), $postType === 'page' ? 'page' : 'stream']]
+        : ['r.post_id IS NULL AND r.slug = ?', [bms_slugify($slug)]];
+}
+
+/**
+ * Delete for good the revisions of a post or a Page that is gone, with the
+ * files that early versions kept their text in, and return how many there
+ * were. bms_revisions_of_gone_post() says which. While the post is there, or
+ * in Trash, nothing is deleted, and the message says so.
+ */
+function bms_delete_revisions_of_gone_post(int $postId, string $slug = '', string $postType = 'stream'): int
+{
+    [$deleted, $paths] = bms_content_transaction(static function () use ($postId, $slug, $postType): array {
+        if (bms_revisions_of_gone_post($postId, $slug, $postType) === null) {
+            throw new RuntimeException('Nothing was deleted: the ' . ($postType === 'page' ? 'Page' : 'post') . ' these revisions belong to is there, or they are gone already.');
+        }
+        [$condition, $params] = bms_revisions_of_gone_post_condition($postId, $slug, $postType);
+        $pdo = bms_db();
+        $files = $pdo->prepare('SELECT DISTINCT r.markdown_path FROM ' . bms_table('revisions') . ' r WHERE ' . $condition);
+        $files->execute($params);
+        $paths = $files->fetchAll(PDO::FETCH_COLUMN);
+        $delete = $pdo->prepare('DELETE FROM ' . bms_table('revisions') . ' WHERE ' . str_replace('r.', '', $condition));
+        $delete->execute($params);
+        return [$delete->rowCount(), $paths];
+    }, 'Check Revisions before you try again.');
+    $named = bms_db()->prepare('SELECT 1 FROM ' . bms_table('revisions') . ' WHERE markdown_path = ? LIMIT 1');
+    foreach ($paths as $path) {
+        $file = bms_revision_file_path((string)$path, PHP_INT_MAX);
+        if ($file === null) {
+            continue;
+        }
+        // Two revisions kept in the same second can name one file.
+        $named->execute([$path]);
+        if ($named->fetchColumn() === false && @unlink($file)) {
+            @rmdir(dirname($file));
+        }
+    }
+    return $deleted;
 }
 
 /**
@@ -396,7 +565,7 @@ function bms_revision_list_post_id(string $slug, string $postType): int
 
 /**
  * How many revisions the Stream Post or Page ($postType) with $postId has,
- * as bms_list_revisions() lists them: $slug, its slug, finds those kept
+ * as bms_revisions_page() lists them: $slug, its slug, finds those kept
  * without its id.
  */
 function bms_revision_count_for_post(int $postId, string $slug, string $postType = 'stream'): int

@@ -156,6 +156,12 @@ body.bonumark-admin .places-record-panel {
   padding: 0;
 }
 
+body.bonumark-admin .places-record-panel .content-pagination {
+  border-top: 1px solid var(--admin-border);
+  margin-top: 0;
+  padding: 14px 20px;
+}
+
 body.bonumark-admin .places-search-region {
   border-bottom: 1px solid var(--admin-border);
   padding: 18px 20px;
@@ -632,6 +638,11 @@ body.bonumark-admin .editor-location-card .local-places-nearby-result:focus-visi
     background: transparent;
     border: 0;
     box-shadow: none;
+  }
+
+  body.bonumark-admin .places-record-panel .content-pagination {
+    border-top: 0;
+    padding: 12px 0 0;
   }
 
   body.bonumark-admin .places-search-region,

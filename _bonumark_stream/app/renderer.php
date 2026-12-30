@@ -191,53 +191,33 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         }
     }
 
-    $returnSource = $returnToOverride !== null ? $returnToOverride : (string)($_SERVER['REQUEST_URI'] ?? bms_url_path());
+    $returnTo = bms_stream_safe_return_url($returnToOverride !== null ? $returnToOverride : (string)($_SERVER['REQUEST_URI'] ?? bms_url_path()));
     $replyUri = (string)($overrides['reply_object_uri'] ?? '');
-    $recovery = bms_composer_recovery(bms_stream_safe_return_url($returnSource), $replyUri);
+    // Asked for a form token and a key alone, for a form that has a text of
+    // its own (admin/stream-composer.php), it brings no text back, and the
+    // key is no kept text's.
+    $renews = !empty($overrides['renews']);
+    $recovery = $renews ? [] : bms_composer_recovery($returnTo, $replyUri);
 
     // A share waits while this composer holds a text that wasn't posted, so
     // neither takes the other's place. A reply's composer never takes one.
-    $prefillBody = '';
-    $sharedSignedOut = false;
-    if ($replyUri !== '') {
-        // Nothing is shared into a reply.
-    } elseif (trim((string)($recovery['stream_body'] ?? '')) !== '') {
-        if (bms_share_target_pending_shares() !== []) {
-            bms_share_target_promise_pending();
-            // Other texts that weren't posted come before what was shared.
-            $others = array_values(array_filter(bms_composer_recoveries_here(bms_stream_safe_return_url($returnSource), $replyUri), static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''
-                && ($kept['composer_request_key'] ?? '') !== ($recovery['composer_request_key'] ?? '')));
-            $waits = 'This text was not posted yet. Post it, and what you just shared comes next.';
-            if (bms_composer_unconfirmed($recovery)) {
-                // A save that could not be confirmed can't be sent again from here.
-                $waits = 'This text may not have been posted. Check your Stream and Drafts. What you just shared is still waiting.';
-            } elseif (array_filter($others, 'bms_composer_unconfirmed') !== []) {
-                $waits = 'This text was not posted yet. What you just shared is still waiting.';
-            } elseif ($others !== []) {
-                $waits = 'This text was not posted yet. Post it, and the next one comes up. What you just shared comes after them.';
+    $shares = 0;
+    $justShared = false;
+    if ($replyUri === '' && !$renews) {
+        if (trim((string)($recovery['stream_body'] ?? '')) === '') {
+            $sentSignedOut = bms_share_target_pending_sent_signed_out();
+            $payload = bms_share_target_take_pending_payload();
+            if (!bms_share_target_payload_is_empty($payload)) {
+                $recovery = bms_composer_keep_share(bms_share_target_body_from_payload($payload), $sentSignedOut, $returnTo, $recovery);
+                $justShared = true;
             }
-            $flashes[] = [
-                'type' => 'warning',
-                'message' => $waits,
-                'class' => 'is-warning',
-            ];
         }
-    } else {
-        $sharedSignedOut = bms_share_target_pending_sent_signed_out();
-        $sharedPayload = bms_share_target_take_pending_payload();
-        if (!bms_share_target_payload_is_empty($sharedPayload)) {
-            $prefillBody = bms_share_target_body_from_payload($sharedPayload);
-            $more = count(bms_share_target_pending_shares());
-            if ($more > 0) {
-                bms_share_target_promise_pending();
-            }
-            $flashes[] = [
-                'type' => 'success',
-                'message' => 'Shared content is ready. Edit it, then hit Post.' . ($more > 0 ? ' ' . ($more === 1 ? 'Another share is' : $more . ' more shares are') . ' waiting, and ' . ($more === 1 ? 'comes' : 'come') . ' next.' : ''),
-                'class' => 'is-success',
-            ];
+        $shares = count(bms_share_target_pending_shares());
+        if ($shares > 0) {
+            bms_share_target_promise_pending();
         }
     }
+    $keptNotice = $recovery === [] ? [] : bms_composer_kept_notice($recovery, $returnTo, $replyUri, $shares, $justShared);
 
     $requestKey = (string)($recovery['composer_request_key'] ?? '');
     if (!isset($_SESSION['bms_composer_requests'][$requestKey])) {
@@ -248,14 +228,14 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         }
     }
     // A share sent while signed out says so above the text it fills in.
-    $sharedNotice = $sharedSignedOut && $prefillBody !== ''
+    $sharedNotice = !empty($recovery['share']['sent_signed_out']) && trim((string)($recovery['stream_body'] ?? '')) !== ''
         ? 'This text came from a share sent while signed out. Check it before you post.'
         : '';
 
     $view = [
         'action_url' => bms_admin_url('quick-post.php'),
         'csrf' => bms_csrf_token(),
-        'return_to' => bms_stream_safe_return_url($returnSource),
+        'return_to' => $returnTo,
         'accept' => bms_allowed_media_accept_attribute(),
         'textarea_id' => 'stream_body',
         'file_id' => 'stream_media',
@@ -263,14 +243,16 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         'preview_id' => 'stream-compose-preview',
         'link_preview_id' => 'stream-link-preview',
         'link_preview_endpoint' => bms_admin_url('link-preview.php'),
-        'location_picker_html' => bms_place_picker_markup(['location_place_id' => $recovery['location_place_id'] ?? '', 'location_display_mode' => $recovery['location_display_mode'] ?? 'exact'], 'front'),
+        'location_picker_html' => bms_place_picker_markup(bms_composer_kept_place($recovery), 'front'),
         'scheduled_runner_url' => bms_admin_url('scheduled-runner.php'),
         // The composer as it opens now: assets/stream-owner.js asks it for the
         // form token after the browser has been signed in again.
         'composer_endpoint' => bms_admin_url('stream-composer.php'),
         'placeholder' => 'What is happening?',
-        'body_value' => trim((string)($recovery['stream_body'] ?? '')) !== '' ? $recovery['stream_body'] : $prefillBody,
+        'body_value' => trim((string)($recovery['stream_body'] ?? '')) !== '' ? $recovery['stream_body'] : '',
         'shared_notice' => $sharedNotice,
+        // What stands beside the Discard button of a text that came back.
+        'kept_notice' => $keptNotice,
         'request_key' => $requestKey,
         'recovery' => $recovery,
         'can_publish' => $canPublish,

@@ -243,6 +243,38 @@ function bms_admin_header(string $title, array $actions = [], string $navigation
     ob_end_flush();
 }
 
+/** Say, before the header of a list that could not be read (bms_lookup_or_null()), that this screen failed. */
+function bms_admin_list_unread_status(): void
+{
+    http_response_code(503);
+    header('Retry-After: ' . BMS_PUBLIC_RETRY_SECONDS);
+}
+
+/** What stands in the place of $list, such as "Trash", when it could not be read. */
+function bms_admin_list_unread(string $list): string
+{
+    return '<div class="empty-state content-list-empty-state" role="alert"><h2>' . htmlspecialchars($list, ENT_QUOTES, 'UTF-8') . ' can’t be read.</h2>'
+        . '<p>The site’s database could not be read, so this says nothing about what is in it. The server’s error log has the detail. Try again in a moment.</p></div>';
+}
+
+/**
+ * The links to the pages before and after $page, under a list that has
+ * $totalPages of them, or '' for a list of one. $url gives a page's address
+ * by its number, and $label says what the pages are of.
+ */
+function bms_admin_page_links(int $page, int $totalPages, callable $url, string $label): string
+{
+    if ($totalPages < 2) {
+        return '';
+    }
+    $link = static fn(int $to, string $rel, string $text): string => '<a class="button-link secondary" rel="' . $rel . '" href="' . htmlspecialchars($url($to), ENT_QUOTES, 'UTF-8') . '">' . $text . '</a>';
+    return '<nav class="content-pagination" aria-label="' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '">'
+        . ($page > 1 ? $link($page - 1, 'prev', 'Previous') : '')
+        . '<span>Page ' . $page . ' of ' . $totalPages . '</span>'
+        . ($page < $totalPages ? $link($page + 1, 'next', 'Next') : '')
+        . '</nav>';
+}
+
 function bms_admin_footer(): void
 {
     $version = htmlspecialchars(bms_version(), ENT_QUOTES, 'UTF-8');

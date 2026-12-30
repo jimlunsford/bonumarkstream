@@ -8,7 +8,8 @@ require_once __DIR__ . '/_comments-ui.php';
 
 $status = bms_comment_normalize_status((string)($_GET['status'] ?? 'approved'));
 $q = trim((string)($_GET['q'] ?? ''));
-$returnUrl = bms_comments_admin_return_url($status, $q);
+$page = max(1, (int)bms_request_text($_GET, 'page', '1'));
+$returnUrl = bms_comments_admin_return_url($status, $q, $page);
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     bms_verify_csrf();
@@ -99,7 +100,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 }
 
 $counts = bms_admin_comment_status_counts();
-$comments = bms_list_admin_comments($status, 200, $q);
+$list = bms_admin_comments_page($status, $q, $page);
+$comments = $list['items'];
+$returnUrl = bms_comments_admin_return_url($status, $q, $list['page']);
+$firstShown = ($list['page'] - 1) * 50 + 1;
 $csrf = htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8');
 $canManageUsers = bms_current_user_can('manage_users');
 $statusLabel = bms_comment_status_label($status);
@@ -156,7 +160,7 @@ bms_admin_header('Comments');
         </div>
         <button type="submit" class="secondary-button">Apply</button>
       </form>
-      <p class="comments-list-summary"><?= count($comments) ?> comment<?= count($comments) === 1 ? '' : 's' ?> shown<?= count($comments) === 200 ? ' (200-comment limit)' : '' ?> · Newest first</p>
+      <p class="comments-list-summary"><?= $list['total_pages'] > 1 ? 'Comments ' . $firstShown . ' to ' . ($firstShown + count($comments) - 1) . ' of ' . $list['total'] : ($list['total'] === 1 ? '1 comment' : $list['total'] . ' comments') ?><?= $q !== '' ? ' matching your search' : '' ?> · Newest first</p>
     </div>
     <noscript><p class="field-help">Select individual comments below, then choose a bulk action and Apply.</p></noscript>
     <?php if ($status === 'trash'): ?><p id="comments_delete_help" class="field-help comments-delete-help">Permanent deletion removes the selected comments. This cannot be undone. You will be asked to confirm.</p><?php endif; ?>
@@ -169,7 +173,9 @@ bms_admin_header('Comments');
           $username = trim((string)($comment['username'] ?? ''));
           $postSlug = trim((string)($comment['post_slug'] ?? ''));
           $postTitle = trim((string)($comment['post_title'] ?? '')) ?: ($postSlug !== '' ? $postSlug : 'Stream Post unavailable');
-          $postUrl = $postSlug !== '' ? bms_stream_url($postSlug) : '';
+          // A post that is gone has no page: its address can be a newer one's.
+          $postGone = !empty($comment['post_gone']);
+          $postUrl = !$postGone && $postSlug !== '' ? bms_stream_url($postSlug) : '';
           $profileUrl = bms_public_profile_url_for_user($comment);
           $authorUrl = $canManageUsers && (int)($comment['user_id'] ?? 0) > 0
               ? bms_admin_url('user-edit.php?id=' . (int)$comment['user_id'])
@@ -209,7 +215,7 @@ bms_admin_header('Comments');
               <?php if ($postUrl !== ''): ?>
                 <a href="<?= htmlspecialchars($postUrl, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener"><?= htmlspecialchars($postTitle, ENT_QUOTES, 'UTF-8') ?><span class="sr-only"> (opens in a new tab)</span></a>
               <?php else: ?>
-                <span><?= htmlspecialchars($postTitle, ENT_QUOTES, 'UTF-8') ?></span>
+                <span><?= htmlspecialchars($postTitle, ENT_QUOTES, 'UTF-8') ?><?= $postGone ? '. This post was deleted for good.' : '' ?></span>
               <?php endif; ?>
             </p>
             <div class="comment-record-actions">
@@ -242,6 +248,7 @@ bms_admin_header('Comments');
         </article>
       <?php endforeach; ?>
     </div>
+    <?= bms_admin_page_links($list['page'], $list['total_pages'], static fn(int $to): string => bms_comments_admin_return_url($status, $q, $to), 'Comment pages') ?>
   <?php endif; ?>
 </section>
 <?php bms_admin_footer(); ?>

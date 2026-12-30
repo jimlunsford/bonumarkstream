@@ -43,9 +43,16 @@ $status = (string)($_GET['status'] ?? 'all');
 $status = in_array($status, ['all', 'draft', 'published', 'trash'], true) ? $status : 'all';
 $q = trim((string)($_GET['q'] ?? ''));
 
-$drafts = bms_list_page_records('draft');
-$published = bms_list_page_records('published');
-$trash = bms_list_page_trash_items();
+$drafts = bms_lookup_or_null(static fn(): array => bms_list_page_records('draft'));
+$published = bms_lookup_or_null(static fn(): array => bms_list_page_records('published'));
+$trash = bms_lookup_or_null('bms_list_page_trash_items');
+$counts = ['all' => isset($drafts, $published) ? count($drafts) + count($published) : null, 'draft' => $drafts === null ? null : count($drafts), 'published' => $published === null ? null : count($published), 'trash' => $trash === null ? null : count($trash)];
+$drafts ??= [];
+$published ??= [];
+$trash ??= [];
+if ($counts[$status] === null) {
+    bms_admin_list_unread_status();
+}
 foreach ($drafts as &$item) {
     $item['content_status'] = 'draft';
     $item['section'] = 'pages/drafts';
@@ -93,14 +100,14 @@ bms_admin_header('Pages', [
 ]);
 ?>
 <nav class="content-filter pages-content-filter" aria-label="Page status filters">
-  <a class="<?= $status === 'all' ? 'active' : '' ?>"<?= $status === 'all' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php'), ENT_QUOTES, 'UTF-8') ?>">All <span><?= count($drafts) + count($published) ?></span></a>
-  <a class="<?= $status === 'draft' ? 'active' : '' ?>"<?= $status === 'draft' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=draft'), ENT_QUOTES, 'UTF-8') ?>">Drafts <span><?= count($drafts) ?></span></a>
-  <a class="<?= $status === 'published' ? 'active' : '' ?>"<?= $status === 'published' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=published'), ENT_QUOTES, 'UTF-8') ?>">Published <span><?= count($published) ?></span></a>
-  <a class="<?= $status === 'trash' ? 'active' : '' ?>"<?= $status === 'trash' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=trash'), ENT_QUOTES, 'UTF-8') ?>">Trash <span><?= count($trash) ?></span></a>
+  <a class="<?= $status === 'all' ? 'active' : '' ?>"<?= $status === 'all' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php'), ENT_QUOTES, 'UTF-8') ?>">All <span><?= $counts['all'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'draft' ? 'active' : '' ?>"<?= $status === 'draft' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=draft'), ENT_QUOTES, 'UTF-8') ?>">Drafts <span><?= $counts['draft'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'published' ? 'active' : '' ?>"<?= $status === 'published' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=published'), ENT_QUOTES, 'UTF-8') ?>">Published <span><?= $counts['published'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'trash' ? 'active' : '' ?>"<?= $status === 'trash' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=trash'), ENT_QUOTES, 'UTF-8') ?>">Trash <span><?= $counts['trash'] ?? '–' ?></span></a>
 </nav>
 
 <?php if ($status === 'trash' && $trash): ?>
-  <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" class="trash-empty-form" aria-describedby="pages-empty-trash-warning" data-confirm="Permanently delete <?= count($trash) === 1 ? '1 page' : 'all ' . count($trash) . ' pages' ?> in Page Trash? This cannot be undone. Older versions stay in Admin → Revisions.">
+  <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" class="trash-empty-form" aria-describedby="pages-empty-trash-warning" data-confirm="Permanently delete <?= count($trash) === 1 ? '1 page' : 'all ' . count($trash) . ' pages' ?> in Page Trash? This cannot be undone. Older versions stay in Admin → Revisions, where you can delete them too.">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="empty_page_trash" value="1">
     <p id="pages-empty-trash-warning">Permanently delete all <?= count($trash) ?> page<?= count($trash) === 1 ? '' : 's' ?> in Page Trash. This cannot be undone.</p>
@@ -125,7 +132,9 @@ bms_admin_header('Pages', [
     </form>
   </div>
 
-  <?php if (!$items): ?>
+  <?php if ($counts[$status] === null): ?>
+    <?= bms_admin_list_unread($status === 'trash' ? 'Page Trash' : 'This list') ?>
+  <?php elseif (!$items): ?>
     <div class="empty-state content-list-empty-state">
       <h2><?= $q !== '' ? 'No matching pages.' : match ($status) {
           'trash' => 'Page Trash is empty.',
@@ -215,7 +224,7 @@ bms_admin_header('Pages', [
                     <input type="hidden" name="trash_id" value="<?= (int)($item['trash_id'] ?? 0) ?>">
                     <button type="submit" class="content-action-button state-link">Restore</button>
                   </form>
-                  <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" aria-describedby="page-delete-warning-<?= (int)($item['trash_id'] ?? 0) ?>" data-confirm="Permanently delete 1 page? This cannot be undone. Older versions stay in Admin → Revisions.">
+                  <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" aria-describedby="page-delete-warning-<?= (int)($item['trash_id'] ?? 0) ?>" data-confirm="Permanently delete 1 page? This cannot be undone. Older versions stay in Admin → Revisions, where you can delete them too.">
                     <p class="page-action-warning" id="page-delete-warning-<?= (int)($item['trash_id'] ?? 0) ?>">Permanently deletes this Page. This cannot be undone.</p>
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="trash_id" value="<?= (int)($item['trash_id'] ?? 0) ?>">

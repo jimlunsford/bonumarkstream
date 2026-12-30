@@ -61,6 +61,7 @@ $slug = (string)($data['slug'] ?? '');
     <form class="comment-form" method="post" action="<?= htmlspecialchars((string)($data['comments_url'] ?? 'comments.php'), ENT_QUOTES, 'UTF-8') ?>" data-comment-form data-comment-account="<?= (int)($data['account_id'] ?? 0) ?>">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($data['csrf'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="comment_request_key" value="<?= htmlspecialchars((string)($data['request_key'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
 
       <label for="comment_body_<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>">Add a comment</label>
       <textarea id="comment_body_<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>" name="body" rows="4" maxlength="5000" required></textarea>

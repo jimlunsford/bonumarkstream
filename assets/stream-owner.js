@@ -345,8 +345,31 @@
     });
   }
 
+  // Discard, beside a text the composer brought back. It asks first: the
+  // text is gone then, from this browser too.
+  function setupDiscards(scope) {
+    scope.querySelectorAll('[data-stream-discard-form]').forEach(function (discard) {
+      if (discard.dataset.discardInitialized === '1' || insideUserContent(discard)) {
+        return;
+      }
+      discard.dataset.discardInitialized = '1';
+      discard.addEventListener('submit', function (event) {
+        if (!window.confirm('Discard this text? It can’t be brought back.')) {
+          event.preventDefault();
+          return;
+        }
+        var composer = discard.closest('.stream-compose');
+        composer = composer ? composer.querySelector('[data-stream-form]') : null;
+        if (composer) {
+          forgetComposerCopy(composer);
+        }
+      });
+    });
+  }
+
   function setupComposer(root) {
     var scope = root || document;
+    setupDiscards(scope);
     var forms = scope.querySelectorAll('[data-stream-form]');
 
     forms.forEach(function (form) {

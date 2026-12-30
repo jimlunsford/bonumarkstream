@@ -436,10 +436,11 @@ bts_section('General asks for the current password to save a new Admin email', s
     bts_check_same(cpw_field_value(bts_request($site, '/admin/mail.php', $owner)['body'], 'mail_from_email'), 'other-admin@example.test', 'With From email blank, mail is then sent from the new Admin email');
     $saves('Clearing it with the current password', cpw_save_general($site, $owner, ['site_admin_email' => ''], BTS_OWNER_PASSWORD), ['site_admin_email' => '']);
     // A site whose settings hold no Admin email shows the one config.php
-    // holds, and saving it as shown asks for no password.
+    // holds, and saving it as shown asks for no password, and stores none.
     cpw_store_setting($site, 'site_admin_email', null);
     bts_check_same(cpw_field_value(bts_request($site, '/admin/settings.php', $owner)['body'], 'site_admin_email'), 'owner@example.test', 'With no Admin email saved, General shows the one config.php holds');
-    $saves('Saving it as shown, without the password,', cpw_save_general($site, $owner, [], null), ['site_admin_email' => 'owner@example.test']);
+    $saves('Saving it as shown, without the password,', cpw_save_general($site, $owner, [], null), ['site_admin_email' => null]);
+    bts_check_same(cpw_field_value(bts_request($site, '/admin/settings.php', $owner)['body'], 'site_admin_email'), 'owner@example.test', 'After that, General shows the same one');
     cpw_save_general($site, $owner, ['site_name' => 'Disposable Test Site', 'site_tagline' => 'Disposable', 'timezone' => 'UTC'], null);
     cpw_store_setting($site, 'mail_from_email', 'sender@example.test');
 });

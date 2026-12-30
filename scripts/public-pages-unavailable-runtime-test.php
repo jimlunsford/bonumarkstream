@@ -621,7 +621,8 @@ bts_section('The owner stays signed in', static function () use ($site): void {
 
 bts_section('A notice waits for a page that can be shown', static function () use ($site): void {
     $owner = bts_login($site);
-    $waits = static function (string $failure, string $path, string $message, callable $fail) use ($site, &$owner): void {
+    // What was shared stays in the composer after that, until it is discarded.
+    $waits = static function (string $failure, string $path, string $message, callable $fail, bool $stays = false) use ($site, &$owner): void {
         $status = 0;
         $fail(static function () use ($site, $path, &$owner, &$status): void {
             foreach ([1, 2] as $try) {
@@ -631,7 +632,11 @@ bts_section('A notice waits for a page that can be shown', static function () us
         $next = bts_request($site, $path, $owner);
         $later = bts_request($site, $path, $owner);
         bts_check($status >= 500 && $next['status'] === 200 && substr_count($next['body'], $message) === 1, 'When ' . $path . ' fails twice, ' . $failure . ', the next page has the notice, once (HTTP ' . $status . ', then ' . substr_count($next['body'], $message) . ' times)');
-        bts_check(!str_contains($later['body'], $message), 'And the page after it does not');
+        bts_check(substr_count($later['body'], $message) === ($stays ? 1 : 0), 'And the page after it ' . ($stays ? 'has it too' : 'does not'));
+        if ($stays) {
+            bts_request($site, '/admin/quick-post.php', $owner, bts_form_fields($later['body'], 'name="composer_discard"'));
+            bts_check(!str_contains(bts_request($site, $path, $owner)['body'], $message), 'Until it is discarded');
+        }
     };
     $post = static function (int $number) use ($site, &$owner): void {
         $form = bts_request($site, '/admin/stream-composer.php', $owner)['body'];
@@ -666,15 +671,15 @@ bts_section('A notice waits for a page that can be shown', static function () us
     $waits('at its end, after a share', '/?bms-shared=1', 'Kowalski shared words one', static function (callable $open) use ($site, $share): void {
         $share(false, 'Kowalski shared words one');
         pu_with_view_code($site, 'footer', 'throw new LogicException("detail for the log");', $open);
-    });
+    }, true);
     $waits('by an error that stops PHP, after a share', '/?bms-shared=1', 'Kowalski shared words two', static function (callable $open) use ($site, $share): void {
         $share(false, 'Kowalski shared words two');
         pu_with_view_code($site, 'footer', 'eval("function bms_version() {}");', $open);
-    });
+    }, true);
     $waits('after a share sent while signed out', '/?bms-shared=1', 'This text came from a share sent while signed out.', static function (callable $open) use ($site, $share): void {
         $share(true, 'Kowalski shared words three');
         pu_with_view_code($site, 'footer', 'throw new LogicException("detail for the log");', $open);
-    });
+    }, true);
     bts_run($site, "bms_set_setting('pwa_share_target_enabled', '0');\nbms_set_setting('pwa_enabled', '0');\nbts_out(true);");
     // The sections below compare the site's pages with what they were.
     $prefix = bts_site($site)['prefix'];

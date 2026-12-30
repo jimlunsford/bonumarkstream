@@ -364,12 +364,15 @@ function bms_scheduled_utc_to_site_date(string $utc): string
  * stops at its limit before it has tried every due post names the due posts
  * whose slug a published post has without trying them, and the posts the
  * list named for another reason that it did not try stay named. A run
- * tries at most twice $limit posts.
+ * tries at most twice $limit posts. 'failed' is '' or why the run stopped:
+ * 'database' when the due posts could not be read or their run not stored,
+ * 'error' for anything else.
  */
 function bms_run_due_scheduled_posts(int $limit = 20): array
 {
     $published = 0;
     $skipped = [];
+    $failed = '';
     if (!bms_is_installed() || !bms_database_content_columns_ready()) {
         return ['published' => 0, 'skipped' => 0];
     }
@@ -433,11 +436,12 @@ function bms_run_due_scheduled_posts(int $limit = 20): array
         }
     } catch (Throwable $e) {
         error_log('Bonumark Stream scheduled-post runner error: ' . $e->getMessage());
+        $failed = bms_database_error_in($e) !== null ? 'database' : 'error';
     } finally {
         flock($handle, LOCK_UN);
         fclose($handle);
     }
-    return ['published' => $published, 'skipped' => count($skipped)];
+    return ['published' => $published, 'skipped' => count($skipped), 'failed' => $failed];
 }
 
 /**
@@ -698,8 +702,14 @@ function bms_scheduled_task_handlers(): array
                     // cron's answer, so the posts are named only in Admin.
                     $messages[] = 'Skipped ' . $skipped . ' due scheduled post' . ($skipped === 1 ? '' : 's') . ' that could not be published. The Dashboard and System Check name ' . ($skipped === 1 ? 'it' : 'them') . '.';
                 }
+                $failed = (string)($run['failed'] ?? '');
+                if ($failed !== '') {
+                    $messages[] = ($failed === 'database' ? 'The due scheduled posts could not be read.' : 'Publishing the due scheduled posts stopped.') . ' The server error log has the detail.';
+                }
                 return [
-                    'ok' => true,
+                    'ok' => $failed === '',
+                    'status' => $failed === '' ? 'completed' : 'error',
+                    'unreadable' => $failed === 'database',
                     'count' => $published,
                     'message' => $messages !== [] ? implode(' ', $messages) : 'No due scheduled posts were waiting.',
                 ];
@@ -847,7 +857,7 @@ function bms_run_registered_scheduled_tasks(string $source, array $context = [],
                 'status' => trim((string)($result['status'] ?? 'completed')) ?: 'completed',
                 'count' => max(0, (int)($result['count'] ?? 0)),
                 'message' => trim((string)($result['message'] ?? '')),
-            ];
+            ] + (empty($result['unreadable']) ? [] : ['unreadable' => true]);
         } catch (Throwable $e) {
             error_log('Bonumark Stream scheduled task handler ' . $name . ' failed: ' . $e->getMessage());
             $results[$name] = [
@@ -855,7 +865,7 @@ function bms_run_registered_scheduled_tasks(string $source, array $context = [],
                 'status' => 'error',
                 'count' => 0,
                 'message' => (string)($definition['label'] ?? $name) . ' failed.',
-            ];
+            ] + (bms_database_error_in($e) === null ? [] : ['unreadable' => true]);
         }
     }
     return $results;
@@ -916,7 +926,17 @@ function bms_run_due_tasks(string $source = 'manual', bool $force = false, int $
         'skipped' => false,
     ];
 
-    if (!bms_is_installed() || !bms_database_content_columns_ready()) {
+    $ready = bms_is_installed() ? bms_lookup_or_null('bms_database_content_columns_ready') : false;
+    if ($ready === null) {
+        // The site is set up, and its database can't be read.
+        return array_merge($base, [
+            'ok' => false,
+            'status' => 'error',
+            'unreadable' => true,
+            'message' => 'The site’s database could not be read, so no scheduled task ran. The server error log has the detail.',
+        ]);
+    }
+    if (!$ready) {
         return array_merge($base, [
             'status' => 'unavailable',
             'message' => 'Scheduled tasks are unavailable until Bonumark Stream is installed and ready.',
@@ -991,6 +1011,10 @@ function bms_run_due_tasks(string $source = 'manual', bool $force = false, int $
             'task_results' => $taskResults,
             'message' => $message,
         ]);
+        // Whether a task failed because the database could not be read, for web cron's answer.
+        if (array_filter(array_column($taskResults, 'unreadable')) !== []) {
+            $result['unreadable'] = true;
+        }
         bms_scheduled_tasks_mark_last_run($result);
         bms_scheduled_tasks_record_history($result);
         return $result;
@@ -1003,7 +1027,7 @@ function bms_run_due_tasks(string $source = 'manual', bool $force = false, int $
             'status' => 'error',
             'completed_at_unix' => $completedAt,
             'message' => $message,
-        ]);
+        ] + (bms_database_error_in($e) === null ? [] : ['unreadable' => true]));
         try {
             bms_scheduled_tasks_mark_last_run($result);
             bms_scheduled_tasks_record_history($result);
@@ -1073,7 +1097,10 @@ function bms_handle_web_cron_request(): never
         }
     }
     $result = bms_run_due_tasks('web_cron', true, 50);
-    http_response_code(!empty($result['ok']) ? 200 : 500);
+    http_response_code(!empty($result['ok']) ? 200 : (!empty($result['unreadable']) ? 503 : 500));
+    if (http_response_code() === 503) {
+        header('Retry-After: ' . BMS_PUBLIC_RETRY_SECONDS);
+    }
     echo json_encode([
         'ok' => !empty($result['ok']),
         'status' => (string)($result['status'] ?? 'error'),

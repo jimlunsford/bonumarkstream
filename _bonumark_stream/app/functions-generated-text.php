@@ -481,6 +481,20 @@ function bms_left_v087_at(): string
     return bms_migration_ran_at('0030_imported_posts_federation_withheld');
 }
 
+/**
+ * Since when this site's posts keep their ids, as the database writes a time,
+ * or '' when that can't be read. Before v0.8.0 a post got another one each
+ * time it was published from Drafts or moved there, so what names an id from
+ * then that no post has now can be of a post that is still here. A site first
+ * installed with a later version never did that.
+ */
+function bms_post_ids_last_since(): string
+{
+    $lock = @file_get_contents(bms_installed_lock_path());
+    $installed = is_string($lock) && preg_match('/^Version: *([0-9]+\.[0-9]+\.[0-9]+)/m', $lock, $version) === 1 ? $version[1] : '';
+    return $installed !== '' && version_compare($installed, '0.8.0', '>=') ? '1970-01-01 00:00:00' : bms_migration_ran_at('0021_durable_post_identity');
+}
+
 /** When $migration ran on this site, or '' when that can't be read. */
 function bms_migration_ran_at(string $migration): string
 {
