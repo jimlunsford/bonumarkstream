@@ -778,6 +778,11 @@ body.stream-media-viewer-open {
   .stream-media-viewer-next { right: 0.85rem; }
 }
 
+/* What stands beside a text the composer brought back, and its Discard button. */
+.stream-compose-kept { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; margin: 1rem 0; }
+.stream-compose-kept-message { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+.stream-compose-discard { flex: 0 0 auto; }
+
 /* Front composer multi-photo preview. */
 .stream-compose-preview.has-error { color: var(--danger); }
 .stream-compose-preview-message { margin: 0; }

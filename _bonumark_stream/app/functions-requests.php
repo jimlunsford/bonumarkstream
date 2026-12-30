@@ -49,6 +49,11 @@ function bms_put_back_notices(): void
         }
     }
     $GLOBALS['bms_taken_notices'] = [];
+    // A share that goes back to wait isn't kept as well (bms_composer_keep_share()).
+    if (isset($GLOBALS['bms_texts_before_share']) && session_status() === PHP_SESSION_ACTIVE) {
+        bms_composer_store_recoveries($GLOBALS['bms_texts_before_share']);
+        unset($GLOBALS['bms_texts_before_share']);
+    }
     // No one was told that a share comes next (bms_share_target_promise_pending()).
     $request = $GLOBALS['bms_share_promise'] ?? null;
     if ($request !== null && session_status() === PHP_SESSION_ACTIVE && is_array($_SESSION['bms_share_target_pending'] ?? null)) {

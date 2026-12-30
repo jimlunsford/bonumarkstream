@@ -628,7 +628,8 @@ function bms_share_target_body_from_payload(array $payload): string
 
 /**
  * Keep $payload in the session for the composer, after the shares that wait
- * already: each reaches the composer once, the oldest first. One that waits
+ * already: each reaches the composer once, the oldest first, and stays there
+ * until it is posted or discarded (bms_composer_keep_share()). One that waits
  * already with the same words isn't kept twice. $sentSignedOut marks a share
  * sent while signed out, which waited for this session to sign in: the
  * composer says where its text came from
@@ -715,7 +716,7 @@ function bms_share_target_front_composer_url(): string
     return bms_url_path('?bms-shared=1');
 }
 
-/** The oldest waiting share, for this page, which is then forgotten, unless the page doesn't go out (bms_put_back_notices()). */
+/** The oldest waiting share, for this page's composer, which keeps it (bms_composer_keep_share()). It waits again when the page doesn't go out (bms_put_back_notices()). */
 function bms_share_target_take_pending_payload(): array
 {
     $payload = bms_share_target_pending_payload();

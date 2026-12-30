@@ -22,6 +22,18 @@ if (bms_composer_request_too_large()) {
 
 bms_verify_csrf();
 
+// Discard, beside a text the composer brought back: that text is forgotten,
+// and what waits behind it comes next.
+$discard = bms_request_text($_POST, 'composer_discard');
+if ($discard !== '') {
+    if (bms_composer_discard($discard)) {
+        bms_flash('The text was discarded.', 'success');
+    } else {
+        bms_flash('There was nothing left to discard: that text was posted or discarded already.', 'info');
+    }
+    bms_composer_response(true, $returnTo);
+}
+
 $hiddenSubmitAction = strtolower(trim((string)($_POST['stream_submit_action'] ?? 'publish')));
 $buttonSubmitAction = strtolower(trim((string)($_POST['stream_submit_action_button'] ?? '')));
 $submitAction = $hiddenSubmitAction === 'schedule' ? 'schedule' : ($buttonSubmitAction !== '' ? $buttonSubmitAction : $hiddenSubmitAction);

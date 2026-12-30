@@ -81,7 +81,16 @@ function bms_composer_complete_request(string $key, string $returnTo): void
 {
     $_SESSION['bms_composer_requests'][$key]['state'] = 'complete';
     $_SESSION['bms_composer_requests'][$key]['return_to'] = $returnTo;
-    bms_composer_store_recoveries(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => ($kept['composer_request_key'] ?? '') !== $key));
+    bms_composer_discard($key);
+}
+
+/** Forget the text kept under $key, and only that one. False when none is, as after it was posted. */
+function bms_composer_discard(string $key): bool
+{
+    $kept = bms_composer_recoveries();
+    $left = array_filter($kept, static fn(array $text): bool => ($text['composer_request_key'] ?? '') !== $key);
+    bms_composer_store_recoveries($left);
+    return count($left) < count($kept);
 }
 
 function bms_composer_preserve_request(string $key, array $input, bool $safeToRetry): void
@@ -100,21 +109,53 @@ function bms_composer_preserve_request(string $key, array $input, bool $safeToRe
             $recovery[$field] = $input[$field];
         }
     }
-    // A text refused again keeps its place; a new one waits after the others.
-    // One of this composer's whose save was never confirmed, which may be
-    // posted and can't be sent again, gives way to a new one, so that it
-    // doesn't hold the composer for good.
+    // A text refused again keeps its place, and what it says of the share it
+    // came from; a new one waits after the others. One of this composer's
+    // whose save was never confirmed, which may be posted and can't be sent
+    // again, gives way to a new one, so that it doesn't hold the composer.
     $kept = bms_composer_recoveries();
     $place = array_search($key, array_column($kept, 'composer_request_key'), true);
     if ($place === false) {
         $kept = array_values(array_filter($kept, static fn(array $other): bool => !bms_composer_unconfirmed($other)
-            || ($other['return_to'] ?? '') !== ($recovery['return_to'] ?? '')
-            || ($other['activitypub_reply_object_uri'] ?? '') !== ($recovery['activitypub_reply_object_uri'] ?? '')));
+            || !bms_composer_text_is_of($other, (string)($recovery['return_to'] ?? ''), (string)($recovery['activitypub_reply_object_uri'] ?? ''))));
         $kept[] = $recovery;
     } else {
-        $kept[$place] = $recovery;
+        $kept[$place] = $recovery + array_intersect_key($kept[$place], ['share' => 1]);
     }
     bms_composer_store_recoveries(array_slice($kept, -10));
+}
+
+/**
+ * Keep the share that the composer at $returnTo is about to show, as a text
+ * that wasn't posted is kept: it comes back in the Stream's composers until
+ * it is posted or discarded, and posting it in two of them posts it once.
+ * $recovery is what a refused Post without words left in that composer, or
+ * []; it takes the words in. The kept text is returned. When the page isn't
+ * shown, the share waits again and nothing is kept (bms_put_back_notices()).
+ */
+function bms_composer_keep_share(string $body, bool $sentSignedOut, string $returnTo, array $recovery): array
+{
+    $GLOBALS['bms_texts_before_share'] = bms_composer_recoveries();
+    $key = (string)($recovery['composer_request_key'] ?? '');
+    $share = ['stream_body' => $body, 'share' => ['sent_signed_out' => $sentSignedOut]] + $recovery
+        + ['composer_request_key' => $key !== '' ? $key : bms_composer_request_key(), 'user_id' => bms_current_user_id(), 'return_to' => $returnTo];
+    $kept = array_filter(bms_composer_recoveries(), static fn(array $text): bool => ($text['composer_request_key'] ?? '') !== $share['composer_request_key']);
+    bms_composer_store_recoveries(array_slice([...$kept, $share], -10));
+    return $share;
+}
+
+/** Whether a share with the words $body, which the composer keeps already as it was shared, needs no other place. */
+function bms_composer_keeps_share(string $body, bool $sentSignedOut): bool
+{
+    $kept = bms_composer_recoveries();
+    foreach ($kept as $place => $text) {
+        if (isset($text['share']) && ($text['stream_body'] ?? '') === $body && ($text['user_id'] ?? null) === bms_current_user_id() && !bms_composer_unconfirmed($text)) {
+            $kept[$place]['share']['sent_signed_out'] = $sentSignedOut || !empty($text['share']['sent_signed_out']);
+            bms_composer_store_recoveries($kept);
+            return true;
+        }
+    }
+    return false;
 }
 
 /** The texts that were not posted, the oldest first. A session from an earlier version holds one, not a list. */
@@ -139,12 +180,18 @@ function bms_composer_rekey_recovery(string $old, string $new): void
     bms_composer_store_recoveries(array_map(static fn(array $kept): array => ($kept['composer_request_key'] ?? '') === $old ? ['composer_request_key' => $new] + $kept : $kept, bms_composer_recoveries()));
 }
 
+/** Whether the kept text $kept is of the composer at $returnTo. One that was shared is of each of the Stream's, and of no reply's. */
+function bms_composer_text_is_of(array $kept, string $returnTo, string $replyUri): bool
+{
+    return ($kept['user_id'] ?? null) === bms_current_user_id()
+        && ($kept['activitypub_reply_object_uri'] ?? '') === $replyUri
+        && (($kept['return_to'] ?? '') === $returnTo || ($replyUri === '' && isset($kept['share'])));
+}
+
 /** The texts kept for this composer, the oldest first. */
 function bms_composer_recoveries_here(string $returnTo, string $replyUri): array
 {
-    return array_values(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => ($kept['user_id'] ?? null) === bms_current_user_id()
-        && ($kept['return_to'] ?? '') === $returnTo
-        && ($kept['activitypub_reply_object_uri'] ?? '') === $replyUri));
+    return array_values(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => bms_composer_text_is_of($kept, $returnTo, $replyUri)));
 }
 
 /** Whether the save of the kept text $kept was never confirmed, so that it can't be sent again. */
@@ -164,6 +211,47 @@ function bms_composer_recovery(string $returnTo, string $replyUri): array
     $written = array_values(array_filter($here, static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''));
     $sendable = array_values(array_filter($written, static fn(array $kept): bool => !bms_composer_unconfirmed($kept)));
     return $sendable[0] ?? $written[0] ?? $here[0] ?? [];
+}
+
+/**
+ * What the composer says beside the text it brings back, $recovery, where its
+ * Discard button is, and how: a message and a type. [] when there is none.
+ * $shares more wait behind it; $justShared says that this is the first time
+ * a share is shown.
+ */
+function bms_composer_kept_notice(array $recovery, string $returnTo, string $replyUri, int $shares, bool $justShared): array
+{
+    $words = trim((string)($recovery['stream_body'] ?? '')) !== '';
+    $filledIn = array_filter(['stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots', 'stream_scheduled_at', 'location_place_id'], static fn(string $field): bool => trim((string)($recovery[$field] ?? '')) !== '');
+    if (!$words && $filledIn === []) {
+        return [];
+    }
+    if ($justShared) {
+        return ['type' => 'success', 'message' => 'Shared content is ready. Edit it, then hit Post.'
+            . ($shares > 0 ? ' ' . ($shares === 1 ? 'Another share is' : $shares . ' more shares are') . ' waiting, and ' . ($shares === 1 ? 'comes' : 'come') . ' next.' : '')];
+    }
+    // Other texts that weren't posted come before what was shared.
+    $others = array_filter(bms_composer_recoveries_here($returnTo, $replyUri), static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''
+        && ($kept['composer_request_key'] ?? '') !== ($recovery['composer_request_key'] ?? ''));
+    if (bms_composer_unconfirmed($recovery)) {
+        // It can't be sent again from here: it may be posted.
+        return ['type' => 'warning', 'message' => 'This text may not have been posted. Check your Stream and Drafts first. If it isn\'t there, copy it before you discard it.'
+            . ($shares > 0 ? ($others === [] ? ' What you just shared comes next.' : ' What you just shared is still waiting.') : ($others !== [] ? ' Another text comes next.' : ''))];
+    }
+    $what = match (true) {
+        !$words => 'What you filled in',
+        $replyUri !== '' => 'This reply',
+        isset($recovery['share']) => 'What you shared earlier',
+        default => 'This text',
+    };
+    $next = match (true) {
+        $shares > 0 && array_filter($others, 'bms_composer_unconfirmed') !== [] => '. What you just shared is still waiting.',
+        $shares > 0 && $others !== [] => ', and the next one comes up. What you just shared comes after them.',
+        $shares > 0 => ', and what you just shared comes next.',
+        $others !== [] => ', and the next one comes up.',
+        default => '.',
+    };
+    return ['type' => 'warning', 'message' => $what . ' was not posted yet. Post it or discard it' . $next];
 }
 
 function bms_composer_response(bool $ok, string $returnTo, string $message = '', int $status = 422): never

@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/pwa.php';
+require_once __DIR__ . '/../_bonumark_stream/app/composer.php';
 
 bms_require_installed();
 
@@ -54,7 +55,8 @@ if ($method === 'POST') {
         }
         bms_redirect(bms_admin_url('login.php?return_to=' . rawurlencode(bms_admin_url('share-target.php?pending=' . $token))));
     }
-    if (!bms_share_target_store_pending($incoming)) {
+    // Shared again while the composer still holds it, it has its place already.
+    if (!bms_composer_keeps_share(bms_share_target_body_from_payload($incoming), false) && !bms_share_target_store_pending($incoming)) {
         bms_share_target_refuse('This one was not kept: ' . bms_share_target_pending_limit() . ' shares are waiting already. Post them first, then share it again.', 'error', 429, true);
     }
 } elseif ($pendingToken === '') {
@@ -89,13 +91,9 @@ if ($method !== 'POST') {
         bms_flash('What was shared is no longer waiting: a share waits 15 minutes for sign-in, and reaches the composer once. Share it again.', 'info');
         bms_redirect(bms_url_path());
     }
-    bms_share_target_store_pending($taken['share'], true);
-}
-
-$payload = bms_share_target_pending_payload();
-if (bms_share_target_payload_is_empty($payload)) {
-    bms_flash('No shared text or URL was received. Use the front composer to write a normal stream post.', 'info');
-    bms_redirect(bms_url_path());
+    if (!bms_composer_keeps_share(bms_share_target_body_from_payload($taken['share']), true)) {
+        bms_share_target_store_pending($taken['share'], true);
+    }
 }
 
 bms_redirect(bms_share_target_front_composer_url());

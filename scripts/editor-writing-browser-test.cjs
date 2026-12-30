@@ -718,6 +718,49 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([/^These files are too large together: \S+ \([\d.]+ MB\), \S+ \([\d.]+ MB\)\. This site takes 1 MB in one post\./.test(large), sent, await page.locator('[data-stream-body]').first().inputValue()], [true, 0, 'Two photos.'], 'Photos too large together are named before they are sent: ' + large);
   });
 
+  await step('Discard, beside a text that came back', async () => {
+    const own = await browser.newContext({viewport: {width: 1440, height: 900}});
+    const tab = await own.newPage();
+    tab.setDefaultTimeout(15000);
+    tab.on('pageerror', (error) => result.errors.push(tab.url() + ': ' + error.message));
+    const questions = []; let agree = false;
+    tab.on('dialog', (dialog) => { questions.push(dialog.message()); return agree ? dialog.accept() : dialog.dismiss(); });
+    await signIn(tab);
+    const body = tab.locator('[data-stream-body]').first();
+    const button = tab.locator('.stream-compose-discard');
+    const notice = () => tab.locator('.stream-compose-kept-message').allTextContents();
+    // The address "stream" is taken by the archive, so the site refuses it.
+    const refuse = async (text) => {
+      await tab.goto(base + '/'); await body.fill(text);
+      await tab.locator('[data-stream-more-menu] summary').first().click(); await tab.locator('[data-stream-advanced-toggle]').first().click();
+      await tab.fill('#stream_slug_front', 'stream');
+      await tab.locator('[data-stream-primary-submit]').first().click();
+      await tab.locator('[data-composer-error]', {hasText: 'stream'}).first().waitFor();
+    };
+    await tab.goto(base + '/');
+    same(await button.count(), 0, 'An empty composer has no Discard button');
+    await refuse('Refused, then discarded.');
+    await tab.goto(base + '/');
+    same([await body.inputValue(), await notice()], ['Refused, then discarded.', ['This text was not posted yet. Post it or discard it.']], 'A refused text that comes back has one');
+    // This browser keeps the same text, and another, as it does while signed out.
+    const key = await tab.evaluate(() => { const key = 'bonumark-autosave:' + new URL(window.BonumarkShared.assetBase()).pathname + ':composer'; localStorage.setItem(key, JSON.stringify([{body: 'Refused, then discarded.', savedAt: '2026-01-01T00:00:00.000Z'}, {body: 'Written while signed out.', savedAt: '2026-01-02T00:00:00.000Z'}])); return key; });
+    await tab.reload();
+    await button.click(); await tab.waitForTimeout(300);
+    same([questions.length, /^Discard this text\?/.test(questions[0] || ''), await body.inputValue()], [1, true, 'Refused, then discarded.'], 'It asks first, and Cancel keeps the text');
+    await body.fill('Refused, then discarded, and edited.');
+    agree = true;
+    await Promise.all([tab.waitForNavigation(), button.click()]);
+    same([await body.inputValue(), await button.count(), (await tab.evaluate((key) => JSON.parse(localStorage.getItem(key)).map((copy) => copy.body), key))], ['Written while signed out.', 0, ['Written while signed out.']], 'Discarded, it is gone from the site and from this browser, and the other text the browser keeps is there');
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await tab.setViewportSize({width, height});
+      await refuse('Refused at ' + width + '.');
+      await tab.goto(base + '/');
+      same(await tab.evaluate(() => { const box = (selector) => document.querySelector(selector).getBoundingClientRect(); const [row, press, form] = ['.stream-compose-kept', '.stream-compose-discard', '#stream-composer-form'].map(box); return [document.documentElement.scrollWidth <= window.innerWidth, press.right <= row.right && press.left >= row.left, press.height >= 36, row.top > form.bottom]; }), [true, true, true, true], 'At ' + width + ' pixels the button is in its line, under the composer');
+      await Promise.all([tab.waitForNavigation(), button.click()]);
+    }
+    await own.close();
+  });
+
   await step('On a phone', async () => {
     const phone = await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
     const small = await phone.newPage();
