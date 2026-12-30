@@ -479,9 +479,11 @@ function bms_import_remote_image_fetches(string $body, array $cache): array
 /** The preview an import step works on is gone: it was cleared, or its owner signed out, meanwhile. */
 final class BMS_ImportPreviewGone extends RuntimeException
 {
+    public const MESSAGE = 'The import stopped, since its preview was cleared while it ran. The items it had written by then are here.';
+
     public function __construct()
     {
-        parent::__construct('The import stopped, since its preview was cleared while it ran. The items it had written by then are here.');
+        parent::__construct(self::MESSAGE);
     }
 }
 

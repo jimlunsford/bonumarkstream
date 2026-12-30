@@ -561,8 +561,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_import_clear_preview();
             $redirectStatus = $targetStatus === 'original' ? 'all' : ($targetStatus === 'published' ? 'published' : 'draft');
             bms_import_step_end('done', $message, 'success', bms_admin_url('content.php' . ($redirectStatus === 'all' ? '' : '?status=' . $redirectStatus)));
-        } catch (BMS_ImportPreviewGone $e) {
-            bms_import_step_end('stopped', $e->getMessage(), 'warning', bms_admin_url('import.php'), false);
+        } catch (BMS_ImportPreviewGone) {
+            bms_import_step_end('stopped', BMS_ImportPreviewGone::MESSAGE, 'warning', bms_admin_url('import.php'), false);
         } catch (BMS_ImportSourceUnavailable $e) {
             bms_import_step_end('stopped', bms_import_source_unavailable_message((int)$e->getCode()), 'error', bms_admin_url('import.php'));
         } catch (Throwable $e) {
