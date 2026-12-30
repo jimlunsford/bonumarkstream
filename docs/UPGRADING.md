@@ -292,6 +292,19 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **A server gets your post before its edit.** While a post waits for its next try at a server that was down, its edits wait there too.
 - **A followed account's post that answers an `http:` address shows on Following,** without that link. It was refused.
 - **On a site in a folder, followers get the right link to another part of the domain.** `/shop/` in a post on a site in `/blog` went out as `/blog/shop/`. Posts that followers have keep the wrong link until you edit them.
+- **A Database export holds this site's tables and no others:** the ones Bonumark Stream makes, by their names. A table of your own whose name begins with the site's prefix isn't in it.
+- **A post that goes out while an export is made is in it, once.** On a large site an export takes a while, and a draft or scheduled post that was published meanwhile could be missing.
+- **A Markdown export gives an edited post the time its page shows.** Its `stream_created_at` was off by your site's distance from UTC.
+- **A post with many images from a slow server comes in.** Import fetches the images one after another, over as many steps as they take, and says how far it is. A server that doesn't answer three times in a row isn't asked again in that import, and its images keep their addresses. The rest of Admin doesn't wait for it.
+- **Force re-import names a draft it left beside a file's post.** A file in `published/` whose address a draft has, with another text, still comes in as a post of its own.
+- **Italics inside italics of an imported post stay whole.**
+- **A title with a `<` comes whole from an older export.** A published post from an export of v0.8.7 or earlier, such as "I <3 this town", was called "I". One you imported before gets its title back when you clear the field and save.
+- **Upgrade says when the server goes on running the old code.** PHP can keep compiled code without looking at the files, and some hosts let no site tell it to look. Then Upgrade says to restart PHP. The upgrade to this version is still run by the version you have, which doesn't say it: if the site looks as before after it, restart PHP or ask your host.
+- **An upgrade that stops leaves nothing behind a linked folder.** Where a folder of the release is a symbolic link, files whose names begin with `.bms-upgrade-` stayed in it. You can delete any you find there.
+- **A disk that fills during an upgrade doesn't close the site.** Its pages could say for ten minutes that the site is being updated. Now they answer, and Upgrade says that the disk is full.
+- **A theme with a folder that PHP can't read can be updated.** Its update failed each time. Now the new one is in place, and PHP's error log says what is left of the old one in `_bonumark_stream/tmp/`.
+- **A page doesn't wait forever for a database that never answers.** After 30 seconds it says what it says when the database is gone. So does the installer, as when you give it another program's port. Upgrades, exports, imports and the command line wait as long as they need.
+- **The install guide says which names a site's folder can have:** letters, digits, dashes and underscores. [A folder's name](INSTALL.md#a-folders-name) says what a space, a comma and a semicolon do, and what helps a site that has a space in it already.
 
 ## v0.8.11 development build
 
