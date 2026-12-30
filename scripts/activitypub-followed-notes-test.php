@@ -23,6 +23,8 @@
  *   under way takes its places too; another spelling of its id is another
  *   account's, and is refused; a Create of a note that another
  *   request caches while it is under way adds no note, and takes no place;
+ * - new notes that arrive at the same moment are all kept: storing one doesn't
+ *   hold up another, and one that arrives twice is stored once (Work 94);
  * - a followed account's note that answers an http: address is kept, without
  *   that link (Work 93);
  * - a note that wasn't sent to the public, and that its server doesn't give
@@ -326,9 +328,9 @@ bts_section('A note cached because its account accepted the owner\'s follow whil
 });
 
 /**
- * Runs $GLOBALS['afn_before_lock'] once, just before the site locks a
- * cached note to write it, as another request would cache the note at that
- * moment.
+ * Runs $GLOBALS['afn_before_lock'] once, just before the site first writes a
+ * note, or locks one it has to write it, as another request would cache the
+ * note at that moment.
  */
 final class AfnCachedMeanwhile extends PDOStatement
 {
@@ -339,7 +341,7 @@ final class AfnCachedMeanwhile extends PDOStatement
     public function execute(?array $params = null): bool
     {
         $step = $GLOBALS['afn_before_lock'] ?? null;
-        if (is_callable($step) && str_contains($this->queryString, 'activitypub_remote_objects WHERE object_uri = :object_uri LIMIT 1 FOR UPDATE')) {
+        if (is_callable($step) && preg_match('/^INSERT INTO \S*activitypub_remote_objects |activitypub_remote_objects WHERE object_uri = :object_uri LIMIT 1 FOR UPDATE$/', $this->queryString) === 1) {
             $GLOBALS['afn_before_lock'] = null;
             $step();
         }
@@ -353,7 +355,7 @@ bts_section('A Create of a note that another request caches while it is under wa
     $raced = $note($racer, 'raced');
     $first = $racer . '/creates/raced-first';
     // The account sends the note's Create twice. The first to arrive caches
-    // the note just before the second locks it to write it.
+    // the note just before the second writes it.
     $GLOBALS['afn_before_lock'] = static function () use ($racer, $raced, $first): void {
         $actorId = bts_pdo()->prepare('SELECT id FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = ?');
         $actorId->execute([$racer]);
@@ -379,6 +381,53 @@ bts_section('A Create of a note that another request caches while it is under wa
     bts_check(in_array($response['result'], ['remote_note_updated', 'database error 1020'], true)
         && ($cached((string)$raced['id'])['source_activity_uri'] ?? '') === $first && $accountPlaces($racer) === 0 && $networkPlaces($network) === 0,
         'The second adds no note, and keeps no places: the note is the first\'s (' . $brief($response) . ', ' . $accountPlaces($racer) . ' and ' . $networkPlaces($network) . ' taken)');
+});
+
+bts_section('A new note is stored without holding up another', static function () use ($follow, $note, $cached): void {
+    $account = $follow('https://together.example/users/tess', '198.51.100.94');
+    $actor = bms_activitypub_remote_actor_row($account);
+    $db = bms_db_config();
+    $other = new PDO(bms_db_dsn($db), (string)($db['user'] ?? ''), (string)($db['password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+    /** Store a note through the second connection, as another request does. */
+    $elsewhere = static function (string $suffix, string $actorUri, string $state = 'active') use ($other, $account): void {
+        $other->prepare('INSERT INTO ' . bms_table('activitypub_remote_objects') . " (remote_actor_id, actor_uri, object_uri, object_type, source_activity_uri, last_activity_uri, content_html, content_text, content_hash, metadata_json, lifecycle_state, fetched_at, expires_at, created_at, updated_at) VALUES (1, ?, ?, 'Note', 'https://together.example/elsewhere', 'https://together.example/elsewhere', '<p>Theirs.</p>', 'Theirs.', '', '{}', ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$actorUri, $account . '/notes/' . $suffix, $state]);
+    };
+    bms_db()->beginTransaction();
+    try {
+        $stored = bms_activitypub_store_remote_object($note($account, 'first'), $actor, $account . '/creates/first');
+        $started = microtime(true);
+        $outcome = 'stored';
+        try {
+            $elsewhere('second', $account);
+        } catch (PDOException $e) {
+            $outcome = 'not stored: ' . $e->getMessage();
+        }
+        $waited = microtime(true) - $started;
+        bts_check($stored['content_text'] === 'Note first.' && $outcome === 'stored' && $waited < 0.5, 'While one is being stored, a second one is stored at once (' . $outcome . ', after ' . number_format($waited, 2) . ' s)');
+    } finally {
+        bms_db()->rollBack();
+    }
+    // The same note, stored by another request after this one began.
+    $got = [];
+    foreach (['here by now' => [$account, 'active'], 'deleted by now' => [$account, 'deleted'], 'blocked by now' => [$account, 'blocked'], 'another account\'s' => ['https://together.example/users/other', 'active']] as $what => [$actorUri, $state]) {
+        $suffix = 'same-' . count($got);
+        bms_db()->beginTransaction();
+        try {
+            bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_remote_objects'))->fetchColumn();
+            $elsewhere($suffix, $actorUri, $state);
+            $row = bms_activitypub_store_remote_object($note($account, $suffix), $actor, $account . '/creates/' . $suffix);
+            bms_db()->commit();
+            $result = 'kept as it is now, and ' . ($row['source_activity_uri'] === 'https://together.example/elsewhere' ? 'the other one\'s' : 'this one\'s');
+        } catch (Throwable $e) {
+            bms_db()->rollBack();
+            $result = $e->getMessage();
+        }
+        $got[$what] = $result . ': ' . $cached($account . '/notes/' . $suffix)['content_text'];
+    }
+    bts_check_same($got, ['here by now' => 'kept as it is now, and the other one\'s: Note same-0.', 'deleted by now' => 'A deleted remote object cannot be resurrected.: Theirs.', 'blocked by now' => 'A blocked remote object cannot be restored.: Theirs.',
+        'another account\'s' => 'A remote object cannot change owning actors.: Theirs.'], 'One that another request stored meanwhile');
 });
 
 bts_section('A note that answers an http: address is kept, without that link', static function () use ($follow, $send, $note, $wrap, $cached, $accountPlaces, $networkPlaces): void {
