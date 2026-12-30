@@ -2088,6 +2088,13 @@ bts_section('WordPress dates and addresses (Work 86C)', static function () use (
     $kept = ['*one*_two_', '***one***_**two**_', '**_one_****_two_**', '**so _onetwothree_**', '**one**__two__', '*one* *two*'];
     bts_check_same($both('side', $shapes), [$kept, $kept], 'Italics and bold side by side show without their asterisks, from WordPress as from JSON');
 
+    // Italics in italics (Work 93) are the outer ones', as bold in bold is. Where those can't have marks, for a star in their text, the ones in them keep theirs.
+    $nested = ['We <em>d <i>e</i> f</em> now', '<i><em>a</em> b</i> c', '<em>a <b>b <i>c</i></b> d</em>', '<b>x <em>d <i>e</i> f</em></b>', '<em>a <a href="' . $u . '/s">b <i>c</i></a> d</em>', '<i>a <em>b <i>c</i> d</em> e</i>', '<em>2 * 3 <i>e</i></em>'];
+    $kept = ['We *d e f* now', '*a b* c', '*a **b c** d*', '**x _d e f_**', "*a [b c]($u/s) d*", '*a b c d e*', '2 * 3 *e*'];
+    bts_check_same($both('nested', $nested), [$kept, $kept], 'Italics in italics stay whole, from WordPress as from JSON');
+    importers_import($site, $owner, 'nested-block.json', 'application/json', (string)json_encode([['title' => 'Nested block', 'slug' => 'nested-block', 'body' => '<p>' . $nested[0] . '</p><ul><li>' . $nested[1] . '</li></ul>']]));
+    bts_check_same(importers_bodies($site, ['nested-block']), ['nested-block' => "We *d e f* now\n\n- *a b* c"], 'And in a JSON body with blocks');
+
     // A hard space at either end of bold or italics (Work 89) goes outside the marks, and stays in the text.
     $hard = ['<i>&nbsp;A thought</i>', '<i>A thought&#160;</i>of mine', "x<b>\u{00A0}one&#xA0; </b>y", '<b><i>&nbsp;both</i></b>', '<i>a&nbsp;b</i>', 'x <code>&nbsp;go</code> y', '<i>x<br><span class="s">&nbsp;</span></i>after'];
     $space = "\u{00A0}";

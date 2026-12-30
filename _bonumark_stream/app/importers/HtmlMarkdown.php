@@ -156,8 +156,9 @@ final class BMS_HtmlMarkdown
     private bool $inLink = false;
     private bool $textOnly = false;
 
-    /** How many elements read now are in bold already. */
+    /** How many of the elements being read now are bold, and how many italics. */
     private int $inBold = 0;
+    private int $inItalics = 0;
 
     /** Whether the HTML has no later "-->", or no later end tag of a script or style. @var array<string,true> */
     private array $unclosed = [];
@@ -1421,11 +1422,14 @@ final class BMS_HtmlMarkdown
             }
             return $this->text($children, $break);
         }
+        $lost = $this->lost;
         $this->inBold += $kind === 'bold' ? 1 : 0;
+        $this->inItalics += $kind === 'italic' ? 1 : 0;
         $inner = $this->text($children, $break);
         $this->inBold -= $kind === 'bold' ? 1 : 0;
-        // Bold in bold has its marks already.
-        if ($kind === 'bold' && $this->inBold > 0) {
+        $this->inItalics -= $kind === 'italic' ? 1 : 0;
+        // Bold in bold, and italics in italics, have their marks already.
+        if (($kind === 'bold' ? $this->inBold : $this->inItalics) > 0) {
             return $inner;
         }
         // Only the ends are looked at: a pattern over all the text so far, or
@@ -1433,6 +1437,11 @@ final class BMS_HtmlMarkdown
         $last = substr(strtr(substr($before, -3), self::HELD_MARKS), -1);
         $follows = in_array($last, ['*', '_'], true) && $inner !== '' && self::spaceAt($inner, 0) === 0 ? $last : '';
         $mark = self::mark($kind, str_replace($break, "\n", $inner), $this->inBold > 0, $follows);
+        if ($mark === '' && $kind === 'italic' && $this->holds($id, ['em', 'i'])) {
+            // None can stand around all of it, so those in it keep theirs.
+            $this->lost = $lost;
+            return $this->text($children, $break);
+        }
         if ($mark === '') {
             return $inner;
         }
