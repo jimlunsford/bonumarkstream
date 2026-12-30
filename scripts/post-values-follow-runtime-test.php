@@ -707,6 +707,25 @@ bts_section('An imported draft follows its text and its title too', static funct
             bts_check_same([$post['title'], $post['seo_title'], $post['description']], ['Paris', 'Paris', 'Paris'], 'A title, search title and description the owner typed as the text begins, before a "<"');
         }
     }
+    // Published posts too (Work 93): a "<" cut what was made of the text. The
+    // address stays, and so does what the owner typed.
+    $town = 'I <3 this town & Kowalskifirm.';
+    foreach (['0.8.3' => 1, '0.8.7' => 2, '0.8.11' => 2] as $version => $format) {
+        $slug = 'town-' . str_replace('.', '', (string)$version);
+        $front = ['status' => 'published', 'date' => '2026-01-05', 'stream_created_at' => '2026-01-05 10:00:00', 'published_at' => '2026-01-05T15:00:00Z', 'title' => 'I', 'seo_title' => 'I', 'description' => 'I'];
+        $ids = pv_import($site, $owner, 'full-export.zip', pv_export($format, [
+            'posts/published/' . $slug . '.md' => [['slug' => $slug] + $front, $town],
+            'posts/published/' . $slug . '-own.md' => [['slug' => $slug . '-own', 'title' => 'My town', 'seo_title' => 'A town', 'description' => 'Where I live.'] + $front, $town],
+            'pages/published/' . $slug . '-page.md' => [['slug' => $slug . '-page', 'title' => 'A Page of the town'] + $front, $town],
+        ], (string)$version), ['target_status' => 'original']);
+        $old = $version !== '0.8.11';
+        $post = pv_post($site, (int)$ids[$slug]);
+        bts_check_same([$post['status'], $post['slug'], $post['title'], $post['seo_title'], $post['description']], ['published', $slug, ...($old ? ['I <3 this town & Kowalskifirm', 'I <3 this town & Kowalskifirm', 'I <3 this town & Kowalskifirm.'] : ['I', 'I', 'I'])], 'A published post from an export of v' . $version . ', whose text has a "<",');
+        $post = pv_post($site, (int)$ids[$slug . '-own']);
+        bts_check_same([$post['title'], $post['seo_title'], $post['description']], ['My town', 'A town', 'Where I live.'], 'One with a title, search title and description of the owner\'s');
+        bts_check_same([pv_post($site, (int)$ids[$slug . '-page'])['title'], pv_post($site, (int)$ids[$slug . '-page'])['description']], ['A Page of the town', $old ? 'I <3 this town & Kowalskifirm.' : 'I'], 'Such a Page');
+    }
+
     $file = "---\ntitle: \"My file\"\nslug: \"my-file\"\nstatus: \"draft\"\nstream_created_at: \"2026-01-05 10:00:00\"\ndescription: \"He said \\\\\\\"leave Kowalskifirm\\\\\\\" thrice.\"\n---\n\n" . $quoted . "\n";
     $id = (int)(pv_import($site, $owner, 'my-file.md', $file, ['preserve_dates' => '0'])['my-file'] ?? 0);
     bts_expect($id > 0, 'A draft from a Markdown file of v0.8.5');
@@ -841,7 +860,8 @@ bts_section('What v0.8.7 made of a post that begins with a tag follows its text'
     $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
     $day = $now->setTimezone(new DateTimeZone('America/Indiana/Indianapolis'));
     $id = (int)(pv_import($site, $owner, 'full-export.zip', pv_export(1, ['posts/published/quoted.md' => [['title' => 'Media post from ' . $day->format('M j, Y'), 'seo_title' => 'Media post from ' . $day->format('M j, Y'), 'description' => 'Short-form stream post from The \\"Boat\\" Blog on ' . $day->format('F j, Y') . '.', 'slug' => 'quoted', 'status' => 'published', 'date' => $now->format('Y-m-d'), 'stream_created_at' => $now->format('Y-m-d H:i:s')], $tagged('barge')]], '0.8.5'), ['target_status' => 'original'])['quoted'] ?? 0);
-    bts_expect($id > 0 && str_contains(pv_post($site, $id)['description'], '\\"Boat\\"'), 'An export of v0.8.5 brings one with a backslash before each quotation mark (' . ($id > 0 ? pv_post($site, $id)['description'] : 'missing') . ')');
+    bts_expect($id > 0 && pv_post($site, $id)['status'] === 'published', 'An export of v0.8.5 brings one with a backslash before each quotation mark');
+    bts_check_same($values($id), ['The barge moved from the old blog', 'The barge moved from the old blog', 'The barge moved from the old blog. More of it.'], 'What it is called here, made right as an upgrade makes it');
     $check('That one', $id, $all);
     // One from before, with a title of the owner's.
     $id = pv_compose($site, $owner, ['stream_body' => $tagged('barge')], 'publish');

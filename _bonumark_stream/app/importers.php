@@ -585,11 +585,11 @@ function bms_import_item_made_at(BMS_ImportItem $item): string
 
 /**
  * Those of the title, search title and description in $fields, the document
- * of the draft $item becomes, that an earlier version made of its text and
+ * of the post $item becomes, that an earlier version made of its text and
  * that a save now stores otherwise, as it stores them: the spelling of v0.8.5
  * and earlier (bms_stream_page_with_made_values()), and, for one of an export
  * v0.8.7 or earlier made, migration 0036's rule (bms_generated_text_changes()),
- * which such a site's upgrade applies. A later site's drafts have had it, and
+ * which such a site's upgrade applies. A later site's posts have had it, and
  * a file by itself names no version: what reads so there is the owner's.
  *
  * @return array<string,string>
@@ -879,8 +879,10 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $fields['description'] = $item->description;
         $fields['seo_title'] = $carried['seo_title'];
     }
-    if ($status !== 'published') {
-        // What an earlier version made of a draft's text follows it here too.
+    if ($status !== 'published' || $item->metaValue('from_v087') === '1') {
+        // What an earlier version made of a draft's text follows it here too,
+        // and what v0.8.7 or earlier made of a published post's is made right,
+        // as an upgrade of its site does.
         $fields = array_replace($fields, bms_import_item_made_values($item, $fields));
     }
 
