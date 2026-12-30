@@ -185,7 +185,7 @@ bts_section('Images of other sites', static function () use ($source): void {
         bms_upsert_database_content(['slug' => 'pier', 'title' => 'Pier', 'description' => 'A pier.', 'body' => "![The pier](https://pictures.example/pier.png)\n\nhttps://news.example/story", 'date' => '2026-03-01', 'stream_created_at' => '2026-03-01 09:00:00', 'content_type' => 'stream', 'post_type' => 'stream',
             'link_preview_url' => 'https://news.example/story', 'link_preview_title' => 'The story', 'link_preview_description' => 'A story.', 'link_preview_image' => 'https://pictures.example/card.png', 'link_preview_site_name' => 'News'], 'published', 'pier.md', $owner);
         $token = bin2hex(random_bytes(32));
-        bms_password_recovery_store_token($owner, $token);
+        bms_password_recovery_store_token($owner, $token, 'owner@example.test');
         bts_out($token);
         PHP);
     $jars = ['a visitor' => [], 'the owner' => bts_login($site), 'a commenter' => bts_login($site, 'reader')];
