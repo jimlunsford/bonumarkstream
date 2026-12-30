@@ -224,7 +224,7 @@ const BMS_DATABASE_ANSWER_SECONDS = 30;
  * This request's connection, for bms_db(): pdo, once it is open; refused, the
  * failure that is not tried again; and patient, whether each answer may take
  * as long as it takes. It may on the command line, and in a web request once
- * bms_db_wait_for_long_work() was called.
+ * bms_db_wait_for_long_work() or bms_db_wait_for_change() was called.
  */
 function &bms_db_connection(): array
 {
@@ -244,6 +244,30 @@ function bms_db_wait_for_long_work(): void
     $connection = &bms_db_connection();
     if (!$connection['patient']) {
         $connection = ['pdo' => null, 'refused' => null, 'patient' => true];
+    }
+}
+
+/**
+ * Let a change to the site take as long as the database needs, from here on
+ * (bms_db_wait_for_long_work()). A change that a request gives up on while
+ * the database confirms it can be stored all the same, and what comes after
+ * it, such as telling followers, would not happen. The database has answered
+ * this request before, so one that never answers doesn't hold it here. Where
+ * it takes no other connection, the one that is open goes on, with its limit.
+ */
+function bms_db_wait_for_change(): void
+{
+    $connection = &bms_db_connection();
+    $open = $connection;
+    if ($open['patient'] || !$open['pdo'] instanceof PDO || $open['pdo']->inTransaction()) {
+        return;
+    }
+    bms_db_wait_for_long_work();
+    try {
+        bms_db();
+    } catch (PDOException $e) {
+        bms_log_lookup_failure('bms_db_wait_for_change', $e, true);
+        $connection = $open;
     }
 }
 

@@ -357,7 +357,7 @@ bts_section('A Full export whose every step stops just before it saves', static 
         return;
     }
     $parts = (array)($twice['parts'] ?? []);
-    bts_check((int)($twice['stopped'] ?? 0) > 332 && count($parts) === 15, 'Each of the ' . number_format((int)($twice['stopped'] ?? 0)) . ' steps, including the last of each of the ' . count($parts) . ' parts, was stopped just before it saved and done again');
+    bts_check((int)($twice['stopped'] ?? 0) > 332 && count($parts) === 16, 'Each of the ' . number_format((int)($twice['stopped'] ?? 0)) . ' steps, including the last of each of the ' . count($parts) . ' parts, was stopped just before it saved and done again');
     $entries = export_resume_entries($site, $token);
     $different = export_resume_differences($entries, $fullReference);
     bts_check($different === [], 'The export holds the ' . count($fullReference) . ' entries of a Full export built in one step, in the same order, with the same contents' . ($different ? '; differ: ' . implode(', ', array_slice($different, 0, 5)) : ''));
@@ -395,12 +395,14 @@ bts_section('Posts that go out while a Full export is built', static function ()
             'a draft goes out with an earlier date' => ['waiting', "UPDATE {$posts} SET status = 'published', published_at = '" . $at(598) . "', sort_time = NULL WHERE slug = 'waiting'"],
             'a scheduled post goes out' => ['planned', "UPDATE {$posts} SET status = 'published', published_at = UTC_TIMESTAMP(), scheduled_at = NULL, sort_time = NULL WHERE slug = 'planned'"],
             'a post goes to Drafts' => ['out-3', "UPDATE {$posts} SET status = 'draft', sort_time = NULL WHERE slug = 'out-3'"],
+            'a post goes to Drafts and out again' => ['out-3', "UPDATE {$posts} SET status = 'draft', sort_time = NULL WHERE slug = 'out-3'", "UPDATE {$posts} SET status = 'published' WHERE slug = 'out-3'"],
+            'a post gets another address' => ['out-9', "UPDATE {$posts} SET slug = 'out-9', content_front_matter = REPLACE(content_front_matter, 'out-3', 'out-9') WHERE slug = 'out-3'"],
             'a Page goes out' => ['half', "UPDATE {$posts} SET status = 'published', published_at = UTC_TIMESTAMP() WHERE slug = 'half'"],
             'a new post goes out' => ['brand-new', null],
         ];
         // One export, a unit of work a step up to the static copy's files,
-        // with $change made before step $when.
-        $build = static function (int $when, ?string $change) use ($pdo, $write, $at): array {
+        // with $change made before step $when, and $back two steps later.
+        $build = static function (int $when, ?string $change, ?string $back) use ($pdo, $write, $at): array {
             $job = bms_export_job_start('full');
             $phases = bms_export_job_phases('full');
             $steps = 0;
@@ -413,6 +415,9 @@ bts_section('Posts that go out while a Full export is built', static function ()
                 if ($steps === $when) {
                     $where = $phase;
                     $change === null ? $write('brand-new', 'published', $at(0)) : $pdo->exec($change);
+                }
+                if ($steps === $when + 2 && $back !== null) {
+                    $pdo->exec($back);
                 }
                 $job = bms_export_job_step($job, 0.0);
                 $steps++;
@@ -431,13 +436,16 @@ bts_section('Posts that go out while a Full export is built', static function ()
             bms_export_job_delete($job);
             return ['steps' => $steps, 'at' => $where, 'names' => $names, 'text' => $text];
         };
+        // The one that gets another address is one post under both.
+        $as = static fn(string $slug): string => $slug === 'out-9' ? 'out-3' : $slug;
         $wrong = [];
         $built = 0;
         $listed = 0;
         $kept = $pdo->query("SELECT * FROM {$posts}")->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($changes as $label => [$slug, $change]) {
-            for ($when = 0, $steps = 1; $when < $steps; $when++) {
-                $export = $build($when, $change);
+        foreach ($changes as $label => $what) {
+            [$slug, $change, $back] = $what + [2 => null];
+            for ($when = 0, $steps = 1; $when < $steps - ($back !== null ? 2 : 0); $when++) {
+                $export = $build($when, $change, $back);
                 [$steps, $names, $text] = [$export['steps'], $export['names'], $export['text']];
                 $built++;
                 $say = static function (string $what) use (&$wrong, $label, $when, $export): void {
@@ -451,7 +459,7 @@ bts_section('Posts that go out while a Full export is built', static function ()
                 $markdown = array_values(preg_grep('#^markdown/(?:posts|pages)/#', $names));
                 foreach ($rows as $row) {
                     // A post made once the Markdown is written is in the static copy alone.
-                    $found = count(preg_grep('#/' . $row['slug'] . '\.md$#', $markdown));
+                    $found = count(array_filter($markdown, static fn(string $path): bool => $as(basename($path, '.md')) === $as($row['slug'])));
                     if ($found !== 1 && !($found === 0 && $row['slug'] === 'brand-new' && $export['at'] !== 'markdown')) {
                         $say($row['slug'] . ' as Markdown ' . $found . ' times');
                     }
@@ -462,7 +470,7 @@ bts_section('Posts that go out while a Full export is built', static function ()
                 }
                 foreach (preg_grep('#^revisions/#', $names) as $name) {
                     $revision = (array)json_decode($text[$name], true);
-                    if (!in_array($revision['post'] ?? '', $markdown, true) || basename((string)$revision['post'], '.md') !== $revision['slug']) {
+                    if (!in_array($revision['post'] ?? '', $markdown, true) || $as(basename((string)$revision['post'], '.md')) !== $as($revision['slug'])) {
                         $say('the revision of ' . ($revision['slug'] ?? '?') . ' names "' . ($revision['post'] ?? '') . '"');
                     }
                 }
@@ -474,24 +482,24 @@ bts_section('Posts that go out while a Full export is built', static function ()
                     $cards = array_merge($cards, $match[1]);
                 }
                 $listed = max($listed, count($cards));
-                $cards = array_count_values($cards);
-                $after = in_array($export['at'], ['static_index', 'static_pages', 'static_posts'], true);
+                $cards = array_count_values(array_map($as, $cards));
+                $after = in_array($export['at'], ['static_index', 'static_pages', 'static_late_posts'], true);
                 foreach ($rows as $row) {
                     if ($row['status'] !== 'published') {
                         continue;
                     }
-                    if (!in_array(($row['post_type'] === 'page' ? 'static/pages/' : 'static/stream/') . $row['slug'] . '/index.html', $names, true) && !($row['post_type'] === 'page' && $export['at'] === 'static_posts')) {
+                    if (!in_array(($row['post_type'] === 'page' ? 'static/pages/' : 'static/stream/') . $row['slug'] . '/index.html', $names, true) && !($row['post_type'] === 'page' && $export['at'] === 'static_late_posts')) {
                         $say($row['slug'] . ' has no page in the static copy');
                     }
-                    $count = $cards[$row['slug']] ?? 0;
+                    $count = $cards[$as($row['slug'])] ?? 0;
                     if ($row['post_type'] === 'stream' && $count !== 1 && !($count === 0 && $row['slug'] === $slug && $after)) {
                         $say($row['slug'] . ' is in the static archive ' . $count . ' times');
                     }
                 }
-                foreach (['static/index.html', 'static/feed.xml', 'static/sitemap.xml', 'static/stream/index.html'] as $name) {
+                foreach (array_merge(['static/index.html', 'static/feed.xml', 'static/sitemap.xml'], preg_grep('#^static/stream/(?:page/\d+/)?index\.html$#', $names)) as $name) {
                     preg_match_all('#/stream/([a-z0-9-]+)/(?:index\.html)?["<\#]#', $text[$name] ?? '', $match);
                     foreach (array_unique($match[1]) as $linked) {
-                        if ($linked !== 'page' && !($label === 'a post goes to Drafts' && $linked === $slug) && !in_array('static/stream/' . $linked . '/index.html', $names, true)) {
+                        if ($linked !== 'page' && !in_array('static/stream/' . $linked . '/index.html', $names, true)) {
                             $say($name . ' links ' . $linked . ', which has no page');
                         }
                     }
@@ -499,14 +507,14 @@ bts_section('Posts that go out while a Full export is built', static function ()
                 // As it was before the change.
                 $pdo->exec("DELETE FROM {$posts} WHERE slug = 'brand-new'");
                 foreach ($kept as $row) {
-                    $pdo->prepare("UPDATE {$posts} SET status = ?, published_at = ?, scheduled_at = ?, sort_time = NULL WHERE id = ?")->execute([$row['status'], $row['published_at'], $row['scheduled_at'], $row['id']]);
+                    $pdo->prepare("UPDATE {$posts} SET slug = ?, content_front_matter = ?, status = ?, published_at = ?, scheduled_at = ?, sort_time = NULL WHERE id = ?")->execute([$row['slug'], $row['content_front_matter'], $row['status'], $row['published_at'], $row['scheduled_at'], $row['id']]);
                 }
             }
         }
         bts_out(['built' => $built, 'steps' => $steps, 'listed' => $listed, 'wrong' => $wrong]);
         PHP);
     bts_expect((int)($report['steps'] ?? 0) > 20 && (int)($report['listed'] ?? 0) >= 5, 'The exports are built a unit at a time, in ' . ($report['steps'] ?? 0) . ' steps, and their static archives list posts');
-    bts_check_same((array)($report['wrong'] ?? ['?']), [], 'In ' . ($report['built'] ?? 0) . ' exports, a post or a Page going out, made, or moved to Drafts before each step in turn, what isn\'t in them once');
+    bts_check_same((array)($report['wrong'] ?? ['?']), [], 'In ' . ($report['built'] ?? 0) . ' exports, a post or a Page going out, made, renamed, moved to Drafts, or moved there and back before each step in turn, what isn\'t in them once');
     bts_site_stop($site);
 });
 

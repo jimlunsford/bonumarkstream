@@ -780,15 +780,36 @@ function bms_upgrade_reset_php_runtime_cache(): bool
 
 /**
  * Have PHP drop the code it keeps compiled, once an upgrade's files are in
- * place, so that the next request runs them. False where it goes on running
- * the old code until it is restarted: it doesn't look whether a file has
- * changed (opcache.validate_timestamps is off), and the host lets no site
- * tell it (opcache.restrict_api or disable_functions).
+ * place, so that the next request runs them. Returns for how many seconds it
+ * can go on running the old code, which is 0 unless the host lets no site
+ * tell it (opcache.restrict_api or disable_functions). Then it looks whether
+ * a file has changed every opcache.revalidate_freq seconds, or never, until it
+ * is restarted, where opcache.validate_timestamps is off: -1.
  */
-function bms_upgrade_drop_compiled_code(): bool
+function bms_upgrade_drop_compiled_code(): int
 {
     $on = static fn(string $setting): bool => !in_array(strtolower(trim((string)ini_get($setting))), ['', '0', 'off', 'false', 'no'], true);
-    return bms_upgrade_reset_php_runtime_cache() || !$on('opcache.enable') || $on('opcache.validate_timestamps') || bms_upgrade_invalidate_php_runtime_file(__FILE__);
+    if (bms_upgrade_reset_php_runtime_cache() || !$on('opcache.enable') || bms_upgrade_invalidate_php_runtime_file(__FILE__)) {
+        return 0;
+    }
+    return $on('opcache.validate_timestamps') ? max(0, (int)ini_get('opcache.revalidate_freq')) : -1;
+}
+
+/**
+ * What Upgrade says about PHP going on with the old code for $seconds, as
+ * bms_upgrade_drop_compiled_code() returned it, or '' when that is over by
+ * the time the owner reads it.
+ */
+function bms_upgrade_old_code_text(int $seconds): string
+{
+    if ($seconds >= 0 && $seconds <= 10) {
+        return '';
+    }
+    if ($seconds < 0) {
+        return ' PHP on this server still runs the code from before, because it keeps it in memory and lets no site tell it to read the files again. Restart PHP now, in your hosting control panel or by asking your host. Until then, the site runs old code on the new version\'s files.';
+    }
+    $minutes = (int)ceil($seconds / 60);
+    return ' PHP on this server can run the code from before for up to ' . ($seconds < 60 ? $seconds . ' seconds' : $minutes . ' minute' . ($minutes === 1 ? '' : 's')) . ', because it keeps it in memory, looks for changed files only that often, and lets no site tell it to look now. Until then, the site can run old code on the new version\'s files. To end that sooner, restart PHP in your hosting control panel, or ask your host.';
 }
 
 /** A file or folder named for the owner by its place in the site, never by the server folders around it. */
@@ -1803,7 +1824,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
         // replaced. Each PHP file was invalidated as it was put in place; the
         // shared opcode cache is reset once all are there. The current request
         // continues safely; subsequent requests compile the upgraded files.
-        $keepsOldCode = !bms_upgrade_drop_compiled_code();
+        $keepsOldCode = bms_upgrade_drop_compiled_code();
     } catch (Throwable $e) {
         // The unpacked package goes first: putting files back needs room. The
         // marker comes before the copies go: from then on they are no longer

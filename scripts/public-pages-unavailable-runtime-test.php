@@ -39,7 +39,8 @@
  * middle of a page, is given up after BMS_DATABASE_ANSWER_SECONDS (Work 93),
  * and the page is the one for a database that doesn't answer. It waits once.
  * An export, an import, a migration and a Profile export wait as long as the
- * database needs. scripts/fixtures/database-relay.php stands in for it.
+ * database needs, and so does a change it takes long to confirm, whose
+ * followers hear of it. scripts/fixtures/database-relay.php stands in for it.
  *
  * The addresses are opened with PHP's display_errors on, which the site
  * turns off for a web request, and again under PHP-FPM behind Nginx with
@@ -823,6 +824,46 @@ bts_section('A database that takes the connection and says nothing', static func
     $answer = $ask('/admin/', $owner);
     $relay['say']('');
     bts_check($answer['status'] === 200 && bts_run($site, 'bts_out(bms_pending_migration_names());') === [], 'So does a migration (' . bts_show([$answer['status'], $answer['tries']]) . ')');
+
+    // A change the database takes long to confirm is made whole: what comes after it, such as telling followers, is as well.
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/activitypub.php';
+        foreach (['base_url' => 'https://stream.example', 'activitypub_enabled' => '1', 'activitypub_paused' => '0', 'activitypub_delivery_suspended' => '1'] as $key => $value) { bms_set_setting($key, $value); }
+        bms_activitypub_create_signing_key();
+        bts_out(true);
+        PHP);
+    $compose = static function (string $text, string $action, array $more = []) use ($site, &$owner): array {
+        $form = bts_form_fields(bts_request($site, '/admin/stream-composer.php', $owner)['body'], 'name="stream_body"');
+        bts_request($site, '/admin/quick-post.php', $owner, array_replace($form, ['stream_body' => $text, 'stream_submit_action' => $action], $more));
+        return bts_row($site, 'posts', "post_type = 'stream'", [], 'id DESC');
+    };
+    // A change goes on a second connection, or on the first where the database has no room for another.
+    $relay['connections']();
+    $relay['say']('one');
+    $post = $compose('Made on the connection that is there.', 'publish');
+    $relay['say']('');
+    bts_check_same([trim((string)($post['content_body'] ?? '')), $post['status'] ?? '', $relay['connections']()], ['Made on the connection that is there.', 'published', 3], 'Where the database takes no other connection, a change is made on the one that is there: the post, and how often the composer and Post tried to connect');
+    $told = static fn(array $post): array => array_map('strval', array_column(bts_pdo()->query("SELECT event_type FROM `{$prefix}activitypub_publication_events` WHERE post_id = " . (int)$post['id'] . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'event_type'));
+    $public = $compose('Goes to Trash.', 'publish');
+    $due = $compose('Goes out by itself.', 'schedule', ['stream_schedule_enabled' => '1', 'stream_scheduled_at' => gmdate('Y-m-d', time() + 172800) . 'T09:30']);
+    bts_expect($told($public) === ['published'] && $due['status'] === 'scheduled', 'A post is out, and one is scheduled');
+    bts_pdo()->exec("UPDATE `{$prefix}posts` SET scheduled_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE id = " . (int)$due['id']);
+    $token = bts_token(bts_request($site, '/admin/theme.php', $owner)['body']);
+    $slow('COMMIT');
+    try {
+        bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'type' => 'published', 'post_id' => (string)$public['id'], 'file' => $public['slug'] . '.md'], ['timeout' => 90]);
+    } catch (RuntimeException) {
+    }
+    bts_pdo()->exec("UPDATE `{$prefix}settings` SET setting_value = IF(setting_key = 'scheduled_tasks_last_run_at', '0', '1') WHERE setting_key IN ('scheduled_tasks_last_run_at', 'scheduled_tasks_public_traffic_enabled')");
+    $guest = [];
+    try {
+        bts_request($site, '/', $guest, null, ['timeout' => 90]);
+    } catch (RuntimeException) {
+    }
+    $relay['say']('');
+    $status = static fn(array $post): string => (string)bts_row($site, 'posts', 'id = ?', [$post['id']])['status'];
+    bts_check_same([$status($public), $told($public)], ['trash', ['published', 'unpublished']], 'A post moved to Trash while the database takes long to confirm it is there, and followers hear of it:');
+    bts_check_same([$status($due), $told($due)], ['published', ['published']], 'So is a due post that a visit publishes:');
     bts_site_stop($site);
 });
 

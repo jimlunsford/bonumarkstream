@@ -2466,7 +2466,8 @@ bts_section('A date still to come, code, brackets, a check-in, and what an impor
 /**
  * Stand-ins for the servers a temporary application asks: slow.example.com
  * takes 0.9 seconds for an image, a name with "silent" in it, or that host,
- * never answers, and one with "ends" ends the request that asks for it, as a
+ * never answers, which takes a second here, one with "refused" is refused at
+ * once, and one with "ends" ends the request that asks for it, as a
  * host that stops long requests does. Returns what was asked, oldest first.
  */
 function importers_other_servers(string $root): Closure
@@ -2487,7 +2488,11 @@ function importers_other_servers(string $root): Closure
                 usleep(900000);
             }
             if ($host === 'silent.example.com' || str_contains($name, 'silent')) {
+                usleep(1100000);
                 throw new BmsOutboundRequestException('transfer', 'Timeout was reached');
+            }
+            if (str_contains($name, 'refused')) {
+                throw new BmsOutboundRequestException('transfer', 'Could not connect to server');
             }
             if (str_contains($name, 'ends')) {
                 exit;
@@ -2535,6 +2540,11 @@ bts_section('Images of a slow server (Work 93)', static function () use ($source
     $site = bts_site_start(['source' => $source, 'php_ini' => ['max_execution_time=5']]);
     $root = bts_site($site)['root'];
     $asked = importers_other_servers($root);
+    // While the site has a file named hold, a step waits right behind the items it wrote.
+    $screen = (string)file_get_contents($root . '/admin/import.php');
+    $held = str_replace("            \$summary = \$step['summary'];\n", "            for (\$wait = 0; \$wait < 200 && is_file(__DIR__ . '/hold'); \$wait++) { bms_without_session(static function (): void { usleep(50000); }); clearstatcache(); }\n            \$summary = \$step['summary'];\n", $screen);
+    bts_expect($held !== $screen, 'A step can be held where its items are written');
+    file_put_contents($root . '/admin/import.php', $held);
     $kept = static fn(): array => array_values(array_filter(glob($root . '/_bonumark_stream/import-staging/*', GLOB_ONLYDIR) ?: [], static fn(string $path): bool => preg_match('#/[a-f0-9]{24}$#D', $path) === 1));
     $post = static fn(string $slug, string $text): array => ['title' => ucfirst($slug), 'slug' => $slug, 'markdown' => $text, 'date' => '2024-08-01T10:00:00Z', 'status' => 'published'];
     $images = static fn(string $server, array $names): string => implode("\n\n", array_map(static fn(string $name): string => '![' . $name . '](https://' . $server . '/' . $name . '.png)', $names));
@@ -2560,11 +2570,12 @@ bts_section('Images of a slow server (Work 93)', static function () use ($source
 
     // A server that doesn't answer, and one that answers now and then.
     $before = count($asked());
-    $steps = importers_steps($site, $owner, [$post('quiet', $images('silent.example.com', ['a', 'b', 'c', 'd'])), $post('quieter', $images('silent.example.com', ['e']) . "\n\n" . $images('one.example.com', ['here', 'missing-1', 'missing-2', 'missing-3', 'still-here'])), $post('flaky', $images('flaky.example.com', ['silent-1', 'silent-2', 'good-1', 'silent-3', 'silent-4', 'good-2']))]);
+    $steps = importers_steps($site, $owner, [$post('quiet', $images('silent.example.com', ['a', 'b', 'c', 'd'])), $post('quieter', $images('silent.example.com', ['e']) . "\n\n" . $images('one.example.com', ['here', 'missing-1', 'missing-2', 'missing-3', 'still-here'])), $post('flaky', $images('flaky.example.com', ['silent-1', 'silent-2', 'good-1', 'silent-3', 'silent-4', 'good-2'])), $post('back', $images('back.example.com', ['refused-1', 'refused-2', 'refused-3', 'refused-4', 'good-1', 'good-2']))]);
     $counts = array_count_values(array_map(static fn(string $url): string => (string)parse_url($url, PHP_URL_HOST), array_slice($asked(), $before)));
     ksort($counts);
-    bts_check_same($counts, ['flaky.example.com' => 6, 'one.example.com' => 5, 'silent.example.com' => 3], 'A server that didn\'t answer three times in a row isn\'t asked again in that import, one that answers in between is: how often each is asked');
-    $bodies = importers_bodies($site, ['quiet', 'quieter', 'flaky']);
+    bts_check_same($counts, ['back.example.com' => 6, 'flaky.example.com' => 6, 'one.example.com' => 5, 'silent.example.com' => 3], 'A server that didn\'t answer three times in a row isn\'t asked again in that import, one that answers in between, or refuses at once for a while, is: how often each is asked');
+    $bodies = importers_bodies($site, ['quiet', 'quieter', 'flaky', 'back']);
+    bts_check(substr_count($bodies['back'] ?? '', '/media/') === 2, 'The images of a server that was gone for a moment come in once it is back');
     bts_check(substr_count($bodies['quiet'] ?? '', '(https://silent.example.com/') === 4 && substr_count($bodies['quieter'] ?? '', '/media/') === 2 && substr_count($bodies['flaky'] ?? '', '/media/') === 2, 'Each post comes in, and an image that couldn\'t be copied stays at its address');
     $page = importers_text(bts_request($site, '/admin/import.php', $owner));
     bts_check(str_contains($page, 'silent.example.com did not answer 3 times in a row, so this import asks it no more.'), 'Import says why');
@@ -2587,6 +2598,17 @@ bts_section('Images of a slow server (Work 93)', static function () use ($source
     $open = importers_bodies($site, ['while-1']) === [];
     bts_check($dashboard['status'] === 200 && $open && $seconds < 0.8, 'The Dashboard answers while the step still waits (' . round($seconds, 2) . ' seconds)');
     bts_check(bts_answer($step)['status'] === 302 && count(importers_bodies($site, ['while-1', 'while-2'])) === 2, 'And the step goes on');
+    // Another file is uploaded as the import ends: its preview stays.
+    file_put_contents($root . '/admin/hold', '');
+    $step = bts_send($site, '/admin/import.php', $owner, importers_step_fields(importers_preview($site, $owner, 'first.json', 'application/json', (string)json_encode(['posts' => [$post('ends-now', 'Words.')]]))));
+    for ($wait = 0; $wait < 200 && importers_bodies($site, ['ends-now']) === []; $wait++) {
+        usleep(50000);
+    }
+    importers_preview($site, $owner, 'second.json', 'application/json', (string)json_encode(['posts' => [$post('comes-next', 'The next file.')]]));
+    unlink($root . '/admin/hold');
+    $answer = bts_answer($step);
+    $page = importers_text(bts_request($site, '/admin/import.php', $owner));
+    bts_check($answer['status'] === 302 && str_contains($page, 'Review 1 prepared item(s)') && str_contains($page, 'The next file.'), 'A file uploaded while the last step of an import ends keeps its preview (' . bts_show([$answer['status'], $answer['location']]) . ')');
     // Clear Preview meanwhile: the step writes nothing more.
     $step = $begin('cleared');
     $page = bts_request($site, '/admin/import.php', $owner);

@@ -24,13 +24,18 @@ function bms_csrf_token(): string
     return $_SESSION['csrf_token'];
 }
 
-/** Refuse a form post whose token bms_csrf_token_is_valid() doesn't take. */
+/**
+ * Refuse a form post whose token bms_csrf_token_is_valid() doesn't take. What
+ * the form changes may take as long as the database needs
+ * (bms_db_wait_for_change()).
+ */
 function bms_verify_csrf(string $form = ''): void
 {
     if (!bms_csrf_token_is_valid($form)) {
         bms_abort_request('Invalid request token.', 403);
     }
     bms_note_admin_folder();
+    bms_db_wait_for_change();
 }
 
 /**

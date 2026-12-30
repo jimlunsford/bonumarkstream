@@ -296,7 +296,7 @@ $site = bts_site_start(['source' => $source, 'php_ini' => ['memory_limit=128M', 
 // static site. It is installed before the server reads the builder, so no
 // cached copy of the builder is ever out of date.
 $builder = bts_site($site)['root'] . '/_bonumark_stream/app/export-builder.php';
-$written = "            \$zip->addString('static/' . bms_stream_relative_directory_for_post(\$page) . '/index.html', bms_render_public_content_page(\$page));\n";
+$written = "            \$zip->addString('static/' . \$address . '/index.html', bms_render_public_content_page(\$page));\n";
 $instrumented = str_replace($written, $written . "            if ((int)\$row['id'] % 250 === 0 && is_file(dirname(__DIR__, 2) . '/export-fault.txt')) { throw new RuntimeException('Injected export failure.'); }\n", (string)file_get_contents($builder), $faultInstalled);
 file_put_contents($builder, $instrumented);
 $work = sys_get_temp_dir() . '/bms-export-steps-' . bin2hex(random_bytes(4));

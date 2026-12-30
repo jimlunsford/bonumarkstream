@@ -594,6 +594,19 @@ function bms_import_clear_preview(): void
 }
 
 /**
+ * The import of $preview is over: remove it, with its files. Another one that
+ * was made while its last step ran stays, in the session and in the database.
+ */
+function bms_import_finish_preview(array $preview): void
+{
+    $entry = $_SESSION[bms_import_preview_session_key()] ?? null;
+    if (is_array($entry) && hash_equals((string)$preview['token'], (string)($entry['token'] ?? ''))) {
+        unset($_SESSION[bms_import_preview_session_key()]);
+    }
+    bms_import_preview_delete($preview);
+}
+
+/**
  * Remove a preview an earlier version wrote as a JSON file, and the files it
  * staged. The file is scanned, not decoded, so a preview of any size takes
  * little memory.

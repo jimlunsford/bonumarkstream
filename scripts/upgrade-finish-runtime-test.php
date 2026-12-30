@@ -966,11 +966,18 @@ PHP);
     // it keeps running what it compiled until it is told the files changed.
     // The upgrader tells it, so the request after an upgrade runs the files
     // the upgrade installed. Where the host keeps sites from telling it, the
-    // old code runs on, and Upgrade says to restart PHP (Work 93).
-    foreach (['' => true, ' that no site may clear' => false] as $kind => $allowed) {
+    // old code runs on, and Upgrade says for how long, or to restart PHP
+    // (Work 93).
+    foreach ([
+        '' => [],
+        ' that no site may clear' => ['opcache.restrict_api=/nowhere'],
+        ' that looks at the files every ten minutes, and that no site may clear' => ['opcache.validate_timestamps=1', 'opcache.revalidate_freq=600', 'opcache.restrict_api=/nowhere'],
+    ] as $kind => $settings) {
+        $allowed = $settings === [];
+        $says = count($settings) === 1 ? 'PHP on this server still runs the code from before, because it keeps it in memory and lets no site tell it to read the files again. Restart PHP now,' : 'PHP on this server can run the code from before for up to 10 minutes, because it keeps it in memory, looks for changed files only that often, and lets no site tell it to look now.';
         $cached = bts_site_start([
             'config' => ['site_name' => 'Upgrade Opcode Cache Fixture'],
-            'php_ini' => array_merge(['opcache.enable=1', 'opcache.validate_timestamps=0', 'opcache.file_update_protection=0', 'upload_max_filesize=24M', 'post_max_size=25M', 'memory_limit=256M'], $allowed ? [] : ['opcache.restrict_api=/nowhere']),
+            'php_ini' => array_merge(['opcache.enable=1', 'opcache.validate_timestamps=0', 'opcache.file_update_protection=0', 'upload_max_filesize=24M', 'post_max_size=25M', 'memory_limit=256M'], $settings),
         ]);
         $cachedRoot = bts_site($cached)['root'];
         $homeTemplate = $cachedRoot . '/_bonumark_stream/app/views/default/templates/home.php';
@@ -994,8 +1001,8 @@ PHP);
         bts_check($after['status'] === 200 && str_contains($after['body'], '</html>') && str_contains($after['body'], '<!-- bms-compiled-before-upgrade -->') === !$allowed,
             $allowed ? 'The home page after the upgrade runs the files the upgrade installed, not code compiled before it' : 'The home page after it still runs the code compiled before it');
         $said = implode(' ', bms_finish_notices(bts_request($cached, '/admin/index.php', $cachedOwner)['body']));
-        bts_check(str_contains($said, 'Upgrade complete.') && str_contains($said, 'Dynamic public routes now use the upgraded code.') === $allowed && str_contains($said, 'PHP on this server still runs the code from before') === !$allowed && str_contains($said, 'Restart PHP now') === !$allowed,
-            $allowed ? 'Upgrade says that the new code runs' : 'Upgrade says so, and to restart PHP (' . $said . ')');
+        bts_check(str_contains($said, 'Upgrade complete.') && str_contains($said, 'Dynamic public routes now use the upgraded code.') === $allowed && str_contains($said, $says) === !$allowed && substr_count($said, 'estart PHP') === ($allowed ? 0 : 1),
+            $allowed ? 'Upgrade says that the new code runs' : 'Upgrade says so, and what ends it (' . $said . ')');
         if (!$allowed) {
             bts_site_restart($cached);
             $restarted = bts_request($cached, '/', $visitor);

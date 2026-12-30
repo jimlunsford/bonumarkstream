@@ -9,6 +9,8 @@
  *
  * - nothing: everything goes through, both ways;
  * - "silent": a connection is taken, and nothing is ever said on it;
+ * - "one": while a connection is open, another is turned away, as by a
+ *   database that has no room for more;
  * - "hold <seconds> <text>": the answer to a statement with that text in it
  *   comes that much later.
  *
@@ -73,6 +75,12 @@ if ($listen === false) {
     exit(1);
 }
 $pairs = [];
+// Whether the site still uses the connection $pair: it says goodbye before it closes one.
+$open = static function (array $pair): bool {
+    $read = [$pair['site']];
+    $write = $except = null;
+    return @stream_select($read, $write, $except, 0) === 0 || !in_array((string)stream_socket_recvfrom($pair['site'], 5, STREAM_PEEK), ['', "\x01\0\0\0\x01"], true);
+};
 while (true) {
     $read = [$listen];
     foreach ($pairs as $pair) {
@@ -90,7 +98,15 @@ while (true) {
     $hold = preg_match('/^hold ([0-9.]+) (.+)$/sD', $state, $match) === 1 ? [(float)$match[1], $match[2]] : null;
     if (in_array($listen, $read, true)) {
         $site = @stream_socket_accept($listen, 0);
-        if ($site !== false) {
+        if ($site !== false && $state === 'one') {
+            // The one of the page before is closed by then.
+            usleep(200000);
+        }
+        if ($site !== false && $state === 'one' && array_filter($pairs, $open) !== []) {
+            fwrite($site, "\x17\0\0\0\xff\x10\x04Too many connections");
+            fclose($site);
+            fwrite(STDOUT, "taken\n");
+        } elseif ($site !== false) {
             $pairs[] = ['site' => $site, 'database' => $state === 'silent' ? null : (stream_socket_client($target, $number, $message, 10) ?: null), 'until' => 0.0];
             fwrite(STDOUT, "taken\n");
         }

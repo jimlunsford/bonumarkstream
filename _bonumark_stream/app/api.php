@@ -558,6 +558,9 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
     bms_api_require_scopes($token, $requiredScopes);
 
     bms_api_touch_token($token);
+    if (!in_array(bms_api_request_method(), ['GET', 'HEAD'], true)) {
+        bms_db_wait_for_change();
+    }
     return $token;
 }
 

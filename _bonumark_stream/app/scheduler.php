@@ -402,6 +402,10 @@ function bms_run_due_scheduled_posts(int $limit = 20): array
                 $triedAll = true;
                 break;
             }
+            if ($tried === []) {
+                bms_db_wait_for_change();
+                $pdo = bms_db();
+            }
             foreach ($ids as $id) {
                 $tried[] = $id;
                 try {
