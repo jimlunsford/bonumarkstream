@@ -17,7 +17,9 @@
  * pending upgrade is installed or canceled within a visit, and an export in
  * steps is abandoned after an hour without a step, so nothing that old is
  * still in use. A finished sitemap is kept for five minutes, and one that
- * nobody has asked for since is removed too. Preview files that earlier versions wrote are never used
+ * nobody has asked for since is removed too. So are the app icons of a favicon
+ * or a background color the site no longer has: those of the present ones
+ * stay, however old. Preview files that earlier versions wrote are never used
  * again, and neither are the rate limit files earlier versions kept in tmp/:
  * rate limits now share one database table (see throttle.php), so those are
  * removed whatever their age. While an upgrade waits for recovery, its
@@ -42,12 +44,12 @@ function bms_temporary_files_max_age(): int
 
 /**
  * Remove abandoned import previews, upgrade packages, export leftovers, old
- * kept sitemaps, and the rate limit files of earlier versions. $unread gets
- * the folders older than a day that were passed over because this process may
- * not read them.
+ * kept sitemaps and app icons, and the rate limit files of earlier versions.
+ * $unread gets the folders older than a day that were passed over because this
+ * process may not read them.
  *
  * @param list<string> $unread
- * @return array{import_previews:int,import_files:int,upgrade_files:int,export_files:int,sitemap_files:int,rate_limit_files:int}
+ * @return array{import_previews:int,import_files:int,upgrade_files:int,export_files:int,sitemap_files:int,icon_files:int,rate_limit_files:int}
  */
 function bms_sweep_stale_temporary_files(?int $now = null, array &$unread = []): array
 {
@@ -60,7 +62,7 @@ function bms_sweep_stale_temporary_files(?int $now = null, array &$unread = []):
         }
         return $changed !== null && $changed < $cutoff;
     };
-    $removed = ['import_previews' => 0, 'import_files' => 0, 'upgrade_files' => 0, 'export_files' => 0, 'sitemap_files' => 0, 'rate_limit_files' => 0];
+    $removed = ['import_previews' => 0, 'import_files' => 0, 'upgrade_files' => 0, 'export_files' => 0, 'sitemap_files' => 0, 'icon_files' => 0, 'rate_limit_files' => 0];
 
     // Import previews in the database, then the preview files earlier
     // versions wrote, then the staged files no remaining preview uses.
@@ -136,6 +138,13 @@ function bms_sweep_stale_temporary_files(?int $now = null, array &$unread = []):
         }
     }
 
+    if (is_dir(bms_root_path('tmp/app-icons'))) {
+        require_once __DIR__ . '/appearance.php';
+        require_once __DIR__ . '/pwa.php';
+        $favicon = bms_pwa_icon_source();
+        $removed['icon_files'] = bms_pwa_remove_kept_icons($favicon ? bms_pwa_kept_icon_name($favicon) : '', $cutoff);
+    }
+
     // The sign-in, registration and mobile share rate limit files earlier
     // versions kept. Nothing reads them any more.
     foreach (bms_temporary_files_entries(bms_root_path('tmp'), '/^(?:login-attempts|registration-attempts|share-target-rate-limits)\.json$/') as $path) {
@@ -159,7 +168,7 @@ function bms_temporary_files_sweep_message(array $removed, array $unread = []): 
     $total = array_sum(array_map('intval', $removed));
     return ($total === 0
         ? 'No abandoned temporary files were found.'
-        : 'Removed ' . $total . ' abandoned temporary item' . ($total === 1 ? '' : 's') . ': import previews and staged files, upgrade packages, unfinished exports and kept sitemaps older than a day, and the rate limit files of earlier versions.')
+        : 'Removed ' . $total . ' abandoned temporary item' . ($total === 1 ? '' : 's') . ': import previews and staged files, upgrade packages, unfinished exports, and kept sitemaps and app icons older than a day, and the rate limit files of earlier versions.')
         . ($unread === [] ? '' : ' ' . count($unread) . ' temporary folder' . (count($unread) === 1 ? '' : 's') . ' couldn\'t be removed, because PHP can\'t read ' . (count($unread) === 1 ? 'it' : 'them') . ': ' . bms_release_file_list(array_map('bms_site_path_label', $unread), 3) . '. Remove ' . (count($unread) === 1 ? 'it' : 'them') . ' with the account that made ' . (count($unread) === 1 ? 'it' : 'them') . '.');
 }
 

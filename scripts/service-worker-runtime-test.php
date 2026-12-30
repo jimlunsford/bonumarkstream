@@ -59,6 +59,12 @@
  * while the database can't be read, which holds no icon. Site Identity says
  * when the favicon is too large.
  *
+ * The app icons are drawn once (Work 93): each size when it is first asked
+ * for, whatever else the address holds, by one request at a time, and again
+ * only once the favicon or the background color has changed. They are kept in
+ * a private folder, the old ones go, and where none can be kept each request
+ * still has its icon.
+ *
  * App icons without an image library (Work 62C): on a server that has
  * neither GD nor Imagick, the manifest's app icon and the page's Apple touch
  * icon are the Site Identity favicon itself, at a versioned address, with
@@ -688,6 +694,97 @@ bts_section('The app icon kept for a year, and a favicon too large for one', sta
         bts_out([$said(3000), $said(8000), $said(8200), $said(20000), bms_pwa_icon_megapixel_limit(), bms_pwa_favicon_too_large_message()]);
         PHP);
     bts_check_same($answers, [false, false, true, true, 66, ''], 'Without a limit of PHP\'s, a favicon of 64 megapixels is opened, and one of 67 is not');
+});
+
+bts_section('The app icons are drawn once and kept', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1']]);
+    $root = bts_site($site)['root'];
+    $folder = $root . '/_bonumark_stream/tmp/app-icons';
+    $files = static function () use ($folder): array {
+        clearstatcache();
+        return array_map('basename', glob($folder . '/*') ?: []);
+    };
+    // A picture with nothing in its corners, where the background color shows.
+    $favicon = static function (int $blue) use ($root): void {
+        $image = imagecreatetruecolor(600, 600);
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
+        imagefill($image, 0, 0, (int)imagecolorallocatealpha($image, 0, 0, 0, 127));
+        imagefilledellipse($image, 300, 300, 400, 400, (int)imagecolorallocate($image, 200, 40, $blue));
+        imagepng($image, $root . '/media/site/identity.png');
+        touch($root . '/media/site/identity.png', 1700000000 + $blue);
+    };
+    mkdir($root . '/media/site', 0700, true);
+    $favicon(10);
+    bts_run($site, "bms_set_setting('site_favicon_path', 'media/site/identity.png');\nbms_set_setting('pwa_background_color', '#102030');\nbts_out(true);");
+    $visitor = [];
+    $ask = static function (string $query) use ($site, &$visitor): array {
+        return bts_request($site, '/pwa-icon.php?' . $query, $visitor);
+    };
+    /** An icon's size, its color in a corner, and in the middle. */
+    $of = static function (array $answer): array {
+        $image = $answer['status'] === 200 ? @imagecreatefromstring($answer['body']) : false;
+        $color = static fn(int $at): string => sprintf('#%06x', (int)imagecolorat($image, $at, $at) & 0xffffff);
+        return $image === false ? [] : [imagesx($image), $color(2), $color((int)(imagesx($image) / 2))];
+    };
+    $drawn = [$of($ask('size=180')), $of($ask('size=192')), $of($ask('size=512'))];
+    bts_check_same($drawn, [[180, '#102030', '#c8280a'], [192, '#102030', '#c8280a'], [512, '#102030', '#c8280a']], 'Each size is drawn on the background color');
+    $kept = $files();
+    bts_check(count($kept) === 3 && preg_match('/^([a-f0-9]{16})-180\.png \1-192\.png \1-512\.png$/D', implode(' ', $kept)) === 1 && (fileperms($folder) & 0077) === 0 && (fileperms($folder . '/' . $kept[0]) & 0077) === 0, 'The three are kept in a private folder (' . implode(', ', $kept) . ')');
+    bts_check(in_array(bts_request($site, '/_bonumark_stream/tmp/app-icons/' . ($kept[0] ?? ''), $visitor)['status'], [403, 404], true), 'No address leads to the files');
+
+    // Another picture in the kept file's place shows whether one is drawn.
+    $mark = imagecreatetruecolor(192, 192);
+    imagefill($mark, 0, 0, (int)imagecolorallocate($mark, 1, 2, 3));
+    imagepng($mark, $folder . '/' . ($kept[1] ?? 'x'));
+    $marked = [192, '#010203', '#010203'];
+    bts_check_same([$of($ask('size=192')), $of($ask('size=192&v=anything')), $of($ask('v[]=1&size=192&x=2')), $of($ask('size=77'))], [$marked, $marked, $marked, $marked], 'Asked for again, also with anything else in the address, the kept one is sent');
+    bts_check(count($files()) === 3, 'and nothing else is kept');
+
+    // Two that come together: one draws, and the other waits for it.
+    array_map('unlink', glob($folder . '/*') ?: []);
+    $lock = "'bms_app_icon_" . substr(hash('sha256', getenv('BMS_DB_NAME') . '|' . bts_site($site)['prefix']), 0, 24) . "'";
+    $held = (int)bts_pdo()->query('SELECT GET_LOCK(' . $lock . ', 0)')->fetchColumn();
+    $sockets = [];
+    for ($index = 0; $index < 2; $index++) {
+        $address = bts_site($site)['address'];
+        $sockets[$index] = stream_socket_client('tcp://' . $address);
+        fwrite($sockets[$index], "GET /pwa-icon.php?size=512&n={$index} HTTP/1.0\r\nHost: {$address}\r\nConnection: close\r\n\r\n");
+    }
+    $waiting = 0;
+    for ($try = 0; $try < 200 && $waiting < 2; $try++) {
+        usleep(20000);
+        $waiting = count(array_filter(bts_pdo()->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC), static fn(array $row): bool => str_contains((string)($row['Info'] ?? $row['INFO'] ?? ''), "GET_LOCK('bms_app_icon_")));
+    }
+    $before = $files();
+    bts_pdo()->query('SELECT RELEASE_LOCK(' . $lock . ')')->fetchAll();
+    $answers = array_map(static function ($socket): string {
+        stream_set_timeout($socket, 30);
+        return explode("\r\n\r\n", (string)stream_get_contents($socket), 2)[1] ?? '';
+    }, $sockets);
+    bts_check($held === 1 && $waiting >= 1 && $before === [] && $answers[0] !== '' && $answers[0] === $answers[1] && count($files()) === 1, 'Of requests that come together, one draws at a time, and all get the same icon (' . $waiting . ' waited)');
+
+    bts_run($site, "bms_set_setting('pwa_background_color', '#a0b0c0');\nbts_out(true);");
+    bts_check_same([$of($ask('size=192')), count($files())], [[192, '#a0b0c0', '#c8280a'], 1], 'With another background color it is drawn again, and the ones before it go');
+    $favicon(90);
+    bts_check_same([$of($ask('size=192')), $of($ask('size=180')), count($files())], [[192, '#a0b0c0', '#c8285a'], [180, '#a0b0c0', '#c8285a'], 2], 'So it is with another favicon');
+
+    // The daily cleanup: one of an earlier favicon goes, the present ones stay however old.
+    $sweep = static fn(): int => (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';\nrequire_once __DIR__ . '/_bonumark_stream/app/temporary-files.php';\nbts_out(bms_sweep_stale_temporary_files()['icon_files']);");
+    copy($folder . '/' . $files()[0], $folder . '/0123456789abcdef-192.png');
+    foreach ($files() as $file) {
+        touch($folder . '/' . $file, time() - 90000);
+    }
+    bts_check_same([$sweep(), count($files()), in_array('0123456789abcdef-192.png', $files(), true)], [1, 2, false], 'The daily cleanup removes one of another favicon, and leaves the present ones');
+    bts_run($site, "bms_set_setting('site_favicon_path', '');\nbts_out(true);");
+    bts_check_same([$sweep(), $files()], [2, []], 'With no favicon it removes them all');
+
+    // Where nothing can be kept.
+    bts_run($site, "bms_set_setting('site_favicon_path', 'media/site/identity.png');\nbts_out(true);");
+    rmdir($folder);
+    file_put_contents($folder, 'in the way');
+    bts_check_same($of($ask('size=192')), [192, '#a0b0c0', '#c8285a'], 'Where the folder can\'t be made, the icon is sent all the same');
+    bts_check((int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'media`')->fetchColumn() === 0, 'Media has none of them');
 });
 
 /** Publish a Stream post with the composer, as the owner. */
