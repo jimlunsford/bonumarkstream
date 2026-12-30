@@ -267,7 +267,7 @@ bts_section('An autosave says which version it was opened on', static function (
     foreach (['autosaved' => 'post', 'autosavedPage' => 'Page'] as $name => $noun) {
         $id = $ids[$name];
         $autosave = static function (array $form, string $text, array $without = []) use ($site, &$owner, $id): array {
-            $sent = ['csrf_token' => $form['csrf_token'], 'action' => 'save', 'key' => $form['autosave_key'], 'post_id' => (string)$id, 'markdown' => $text, 'content_hash' => $form['content_hash'], 'editor_key' => $form['editor_key'], 'type' => $form['type'], 'editor_behind' => $form['editor_behind'] ?? ''];
+            $sent = ['csrf_token' => $form['csrf_token'], 'action' => 'save', 'key' => $form['autosave_key'], 'post_id' => (string)$id, 'markdown' => $text, 'content_hash' => $form['content_hash'], 'editor_key' => $form['editor_key'], 'type' => $form['type'], 'editor_behind' => $form['editor_behind'] ?? '', 'autosave_editor' => $form['autosave_editor'] ?? ''];
             return (array)json_decode(bts_request($site, '/admin/autosave.php', $owner, array_diff_key($sent, array_flip($without)))['body'], true);
         };
         $kept = static fn(array $form): string => (string)(json_decode(bts_request($site, '/admin/autosave.php?key=' . rawurlencode($form['autosave_key']), $owner)['body'], true)['autosave']['markdown'] ?? '');
@@ -275,9 +275,11 @@ bts_section('An autosave says which version it was opened on', static function (
         bts_check($autosave($older, 'Typed in the older one.')['ok'] === true && $kept($older) === 'Typed in the older one.', $noun . ': an autosave on the stored version is kept');
         $send($url($id), ['body_markdown' => 'Saved in the newer one.'] + $form($url($id)));
         $newer = $form($url($id));
+        $answer = $autosave($older, 'More in the older one.');
+        bts_check(($answer['ok'] ?? null) === true && ($answer['older'] ?? null) === true && $kept($newer) === 'More in the older one.', $noun . ': one of an editor opened before the last save is kept while no other editor has one here, and the answer says that the ' . $noun . ' changed (' . bts_show($answer) . ')');
         $autosave($newer, 'Typed in the newer one.');
         $answer = $autosave($older, 'More in the older one.');
-        bts_check($answer === ['ok' => false, 'changed' => true] && $kept($newer) === 'Typed in the newer one.', $noun . ': one of an editor opened before the last save is refused, and says why (' . bts_show($answer) . ')');
+        bts_check($answer === ['ok' => false, 'changed' => true] && $kept($newer) === 'Typed in the newer one.', $noun . ': it doesn\'t write over the newer one\'s, and is told so (' . bts_show($answer) . ')');
         bts_check(($autosave($older, 'From before an upgrade.', ['content_hash', 'editor_key', 'type'])['ok'] ?? null) === true && $kept($newer) === 'From before an upgrade.', $noun . ': an editor opened before an upgrade says no version, and is kept as before');
         // Its save is refused, and the form comes back to be saved over the
         // newer version. Until it is, it is still the older one.
@@ -288,6 +290,10 @@ bts_section('An autosave says which version it was opened on', static function (
         $again = $send($back['to'], ($noun === 'Page' ? ['page_title' => ''] : ['stream_submit_action' => 'schedule', 'stream_scheduled_at' => '']) + $back['form']);
         $answers[] = $autosave($again['form'], 'More, a minute later.');
         bts_check($answers === array_fill(0, 2, ['ok' => false, 'changed' => true]) && str_contains($back['html'], 'data-editor-changed') && $body($id) === 'Saved in the newer one.' && $kept($newer) === 'Still in the newer one.', $noun . ': nor is one of its form that came back once its save was refused (' . bts_show($answers) . ')');
+        // One kept before the last save is of no use any more, so the older
+        // editor's takes its place.
+        bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "autosaves` SET updated_at = '2020-01-01 00:00:00'");
+        bts_check(($autosave($again['form'], 'More, later.')['ok'] ?? null) === true && $kept($newer) === 'More, later.' && ($autosave($again['form'], 'More, later still.')['ok'] ?? null) === true, $noun . ': it is kept where only one from before the last save is, and goes on there');
         $send($again['to'], ($noun === 'Page' ? ['page_title' => 'Saved over it'] : []) + $again['form']);
         bts_check($body($id) === 'More in the older one.' && ($autosave($form($url($id)), 'And on.')['ok'] ?? null) === true, $noun . ': saved over it, its editor is the newer one');
         // The answer to its own save never came: it is no older for that.
