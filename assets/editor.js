@@ -5499,6 +5499,10 @@
       let offeredCopy = null;
       let copiesBehind = [];
       const discardedTexts = [];
+      // Whether anything was typed here, and the texts this page kept last, on
+      // the server and in the browser.
+      let typed = false;
+      const keptHere = { server: null, browser: null };
       const autosaveSessionKey = (function () {
         const explicitKey = autosaveKeyField && autosaveKeyField.value ? String(autosaveKeyField.value) : '';
         if (explicitKey.indexOf('bonumark-autosave:') === 0) {
@@ -5647,30 +5651,27 @@
           }
         } catch (error) {}
       }
-      function deleteServerAutosaveForKey(key) {
-        if (!autosaveUrl || !window.fetch || !key) { return Promise.resolve(false); }
-        const data = serverPayload('delete');
-        data.set('key', key);
-        return fetch(autosaveUrl, { method: 'POST', body: data, credentials: 'same-origin' })
-          .then(function (response) { return response.ok; })
-          .catch(function () { return false; });
-      }
-      function deleteServerAutosave() {
-        const keys = [autosaveKeyValue(), 'bonumark-autosave:' + location.pathname].filter(function (key, index, list) {
-          return key && list.indexOf(key) === index;
-        });
-        return Promise.all(keys.map(deleteServerAutosaveForKey)).then(function (results) {
-          return results.some(Boolean);
-        });
-      }
-      function forgetCopy(saved) {
-        if (saved.place === 'server') {
-          deleteServerAutosave();
-        } else if (saved.place.indexOf(autosaveOlderKeys) === 0) {
+      // Forgets the copy the owner was shown, and no other: where another
+      // editor, or another tab, kept a newer one in its place since, that one
+      // stays. Resolves to it, or to null. One with the same text goes too.
+      function forgetCopy(saved, again) {
+        if (saved.place !== 'server') {
+          const there = browserCopyUnder(saved.place);
+          if (there && there.markdown !== saved.markdown) { return Promise.resolve(there); }
           try { localStorage.removeItem(saved.place); } catch (error) {}
-        } else {
-          clearBrowserAutosave();
+          return Promise.resolve(null);
         }
+        if (!autosaveUrl || !window.fetch) { return Promise.resolve(null); }
+        const data = serverPayload('delete');
+        data.append('copy_time', saved.savedAt);
+        data.append('copy_editor', saved.editor);
+        return fetch(autosaveUrl, { method: 'POST', body: data, credentials: 'same-origin' })
+          .then(function (response) { return response.ok ? response.json() : null; })
+          .then(function (data) {
+            const there = answeredCopy(data) || null;
+            return there && there.markdown === saved.markdown && !again ? forgetCopy(there, true) : there;
+          })
+          .catch(function () { return null; });
       }
       // An editor's text can be in more than one place: its last copy stands
       // for the ones it kept before.
@@ -5678,26 +5679,29 @@
         return first.markdown === second.markdown || (!!first.editor && first.editor === second.editor);
       }
       // Discards the copy the banner offers, wherever that text is kept. The
-      // text of another editor, which the owner hasn't seen, is offered next.
+      // text of another editor, which the owner hasn't seen, is offered next,
+      // and so is one that was kept in the place of it since.
       function discardAutosave() {
         if (!offeredCopy) { return; }
         const offered = offeredCopy;
         const next = copiesBehind.filter(function (saved) { return !sameEditor(offered, saved); });
-        copiesBehind.concat(offered).forEach(function (saved) {
-          if (next.indexOf(saved) !== -1) { return; }
-          discardedTexts.push(saved.markdown);
-          forgetCopy(saved);
-        });
+        const gone = copiesBehind.concat(offered).filter(function (saved) { return next.indexOf(saved) === -1; });
+        gone.forEach(function (saved) { discardedTexts.push(saved.markdown); });
         offeredCopy = null;
+        copiesBehind = [];
         hideRestoreBanner(true);
-        // What came back from a refused save is still not saved.
-        dirty = refused;
-        if (refused) {
+        // What was typed here, or came back from a refused save, is not saved.
+        dirty = typed || refused;
+        if (dirty) {
           showSaveState('Autosave discarded. Not saved. Your changes are here.', 'dirty');
         } else {
           showSaveState(autosaveEnabled ? 'Autosave discarded. No unsaved changes.' : 'Autosave discarded.', 'ready');
         }
         offerCopies(next);
+        Promise.all(gone.map(function (saved) { return forgetCopy(saved); })).then(function (there) {
+          const newer = there.filter(function (saved) { return saved && saved.markdown !== keptHere[saved.source]; });
+          if (newer.length) { offerCopies(newer.concat(offeredCopy || [], copiesBehind).sort(newestFirst)); }
+        });
       }
       // The copies of editors whose post had changed elsewhere. One older
       // than the last save of the text is of no use any more, but for the form
@@ -5706,7 +5710,7 @@
         let keys = [];
         try { keys = Object.keys(localStorage); } catch (error) {}
         return keys.filter(function (key) { return key.indexOf(autosaveOlderKeys) === 0; }).map(function (key) {
-          const saved = browserCopyUnder(key, key);
+          const saved = browserCopyUnder(key);
           if (!saved || refused || autosaveIsNewerThanSaved(saved)) { return saved; }
           try { localStorage.removeItem(key); } catch (error) {}
           return null;
@@ -5716,6 +5720,7 @@
       // another editor, or nothing.
       function showRestoreBanner(saved, label, other) {
         const source = saved.source;
+        const typedOn = refused && saved.editor === fieldValue('input[name="autosave_editor"]');
         const bannerTitle = banner.querySelector('[data-autosave-banner-title]');
         const bannerText = banner.querySelector('[data-autosave-banner-text]');
         if (bannerTitle) {
@@ -5725,7 +5730,7 @@
         }
         if (bannerText) {
           bannerText.textContent = (source === 'browser' ? 'This backup only exists in this browser. ' : 'This server copy follows your account. ')
-            + (refused ? 'It has what you typed after the save that was refused. ' : saved.older ? 'It was written over an older version than the one saved now. ' : '')
+            + (typedOn ? 'It has what you typed after the save that was refused. ' : saved.older ? 'It was written over an older version than the one saved now. ' : '')
             + (other ? 'You can restore it, or discard it to see another text of this ' + contentKind() + ', kept at ' + keptAt(other) + '.' : refused ? 'You can restore it, or discard it and keep the text shown here.' : (source === 'browser' ? 'You can restore it or discard it.' : 'You can restore it or keep the saved version.'));
         }
         banner.setAttribute('data-autosave-source', source);
@@ -5760,6 +5765,7 @@
       });
       function markDirty() {
         dirty = true;
+        typed = true;
         heldBack = false;
         updateEditorMetrics(root);
         scheduleComposerViewportFill(root);
@@ -5806,6 +5812,7 @@
           localSnapshot.source = 'browser';
           if (older) { localSnapshot.older = true; }
           localStorage.setItem(older ? autosaveOlderKeys + localSnapshot.editor : autosaveKeyValue(), JSON.stringify(localSnapshot));
+          keptHere.browser = localSnapshot.markdown;
           return true;
         } catch (error) {
           return false;
@@ -5860,12 +5867,14 @@
       // renewed.
       function saveServerAutosave(renewed) {
         if (!autosaveUrl || !window.fetch) { return Promise.resolve('failed'); }
-        return fetch(autosaveUrl, { method: 'POST', body: serverPayload('save'), credentials: 'same-origin' })
+        const sent = serverPayload('save');
+        return fetch(autosaveUrl, { method: 'POST', body: sent, credentials: 'same-origin' })
           .then(function (response) { return response.ok ? response.json() : null; })
           .catch(function () { return null; })
           .then(function (data) {
             learnClock(data);
             if (data && data.ok) {
+              keptHere.server = sent.get('markdown');
               clearBrowserAutosave();
               // The newer editor can write over it there.
               const kept = data.older ? keepBrowserCopy(true) : false;
@@ -5887,14 +5896,14 @@
         if (!postCreated) { return true; }
         return saved.postCreated ? saved.postCreated === postCreated : !saved.savedAt || parseAutosaveTimestamp(saved.savedAt) >= parseAutosaveTimestamp(postCreated);
       }
-      function browserCopyUnder(key, place) {
+      function browserCopyUnder(key) {
         try {
           const savedRaw = localStorage.getItem(key);
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
             if (saved && typeof saved === 'object' && isThisPostsCopy(saved)) {
               saved.source = 'browser';
-              saved.place = place || 'browser';
+              saved.place = key;
               return saved;
             }
           }
@@ -5910,27 +5919,31 @@
         if (!autosaveUrl || !window.fetch) { return Promise.resolve(null); }
         return fetch(autosaveUrl + '?key=' + encodeURIComponent(autosaveKeyValue()), { credentials: 'same-origin' })
           .then(function (response) { return response.ok ? response.json() : null; })
-          .then(function (data) {
-            learnClock(data);
-            if (data && data.ok && data.autosave) {
-              // The slug as the editor sent it: the server names a copy
-              // without one itself.
-              const sent = data.autosave.fields || {};
-              return {
-                title: data.autosave.title,
-                slug: typeof sent.slug === 'string' ? sent.slug : data.autosave.slug,
-                // A form sends a line break as two characters.
-                markdown: String(data.autosave.markdown || '').replace(/\r\n?/g, '\n'),
-                savedAt: data.autosave.updated_at,
-                editor: typeof sent.autosave_editor === 'string' ? sent.autosave_editor : '',
-                older: sent.older === true,
-                source: 'server',
-                place: 'server'
-              };
-            }
-            return data && data.ok ? null : undefined;
-          })
+          .then(answeredCopy)
           .catch(function () { return undefined; });
+      }
+      // The copy an answer of the server holds, as serverCopy() says it.
+      function answeredCopy(data) {
+        learnClock(data);
+        if (!data || !data.ok) { return undefined; }
+        if (!data.autosave) { return null; }
+        // The slug as the editor sent it: the server names a copy without one
+        // itself.
+        const sent = data.autosave.fields || {};
+        return {
+          title: data.autosave.title,
+          slug: typeof sent.slug === 'string' ? sent.slug : data.autosave.slug,
+          // A form sends a line break as two characters.
+          markdown: String(data.autosave.markdown || '').replace(/\r\n?/g, '\n'),
+          savedAt: data.autosave.updated_at,
+          editor: typeof sent.autosave_editor === 'string' ? sent.autosave_editor : '',
+          older: sent.older === true,
+          source: 'server',
+          place: 'server'
+        };
+      }
+      function newestFirst(first, second) {
+        return parseAutosaveTimestamp(second.savedAt) - parseAutosaveTimestamp(first.savedAt);
       }
       // Whether a copy is one to offer: newer than the text the editor opened
       // with, another than it holds, and not discarded.
@@ -5957,9 +5970,7 @@
           const own = fieldValue('input[name="autosave_editor"]');
           const offered = offerCopies([server, browserCopy()].concat(olderCopies()).filter(function (saved) {
             return !!saved && (!refused || saved.editor === own);
-          }).sort(function (first, second) {
-            return parseAutosaveTimestamp(second.savedAt) - parseAutosaveTimestamp(first.savedAt);
-          }));
+          }).sort(newestFirst));
           if (!offered && server !== undefined && !(server && isWorthOffering(server))) { heldBack = false; }
         });
       }

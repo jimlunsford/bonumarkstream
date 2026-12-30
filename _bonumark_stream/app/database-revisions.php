@@ -801,14 +801,27 @@ function bms_get_autosave(string $draftKey): ?array
     return $row;
 }
 
-function bms_delete_autosave(string $draftKey): void
+/**
+ * Deletes the signed-in user's autosave under $draftKey. With $time and
+ * $editor, as the editor was told them when it was shown a copy, only that
+ * copy: one that was kept there since stays.
+ */
+function bms_delete_autosave(string $draftKey, ?string $time = null, string $editor = ''): void
 {
     if (!bms_is_installed()) {
         return;
     }
-    $draftKey = substr(hash('sha256', trim($draftKey) !== '' ? $draftKey : 'editor'), 0, 64);
-    $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('autosaves') . ' WHERE draft_key = :draft_key AND user_id = :user_id');
-    $stmt->execute(['draft_key' => $draftKey, 'user_id' => bms_current_user_id()]);
+    $where = '';
+    $values = ['draft_key' => substr(hash('sha256', trim($draftKey) !== '' ? $draftKey : 'editor'), 0, 64), 'user_id' => bms_current_user_id()];
+    if ($time !== null) {
+        $kept = bms_get_autosave($draftKey);
+        if ($kept === null || (string)$kept['updated_at'] !== $time || (string)($kept['fields']['autosave_editor'] ?? '') !== $editor) {
+            return;
+        }
+        $where = ' AND updated_at = :time AND fields_json = :fields';
+        $values += ['time' => $time, 'fields' => (string)$kept['fields_json']];
+    }
+    bms_db()->prepare('DELETE FROM ' . bms_table('autosaves') . ' WHERE draft_key = :draft_key AND user_id = :user_id' . $where)->execute($values);
 }
 
 /**

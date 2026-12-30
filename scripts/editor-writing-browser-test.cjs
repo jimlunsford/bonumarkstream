@@ -1134,6 +1134,51 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await own.context.close(); await other.context.close();
   });
 
+  // Work 94: Discard takes the copy the banner shows. One that another editor
+  // kept in its place since stays, and is offered.
+  await step('Discard, and a newer copy by then', async () => {
+    const own = await newContext(); const other = await newContext();
+    for (const {context: at} of [own, other]) { await at.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); }); }
+    const state = (on, text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+    const offers = async (on) => { await on.locator('[data-autosave-discard]').waitFor(); await on.waitForTimeout(300); };
+    const discard = async () => { await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(700); return [await own.page.locator('[data-autosave-banner]').isVisible(), (await left(own.page))[0]]; };
+    for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
+      const url = '/admin/' + script + '.php?id=' + ids[name === 'post' ? 'typedon' : 'typedonPage'];
+      // The desk is offered its own text. The phone takes that one up, and goes on.
+      await open(url, own.page); await mode('markdown', own.page); await own.page.fill('#body_markdown', 'From the desk.'); await state(own.page, 'Autosaved to server');
+      await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page);
+      await open(url, other.page); await offers(other.page); await other.page.click('[data-autosave-restore]'); await mode('markdown', other.page);
+      await other.page.fill('#body_markdown', 'From the desk.\n\nAnd from the phone, much more.'); await other.page.waitForTimeout(1500); await other.page.goto('about:blank');
+      same(await discard(), [true, 'From the desk.\n\nAnd from the phone, much more.'], name + ': Discard leaves the text the phone has kept since, and offers it');
+      await own.page.click('[data-autosave-restore]');
+      same(await read(own.page), 'From the desk.\n\nAnd from the phone, much more.', name + ': Restore brings that one back');
+      await own.page.waitForTimeout(1500);
+      // An editor left open keeps its text again and again: it is the same text.
+      await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page);
+      await open(url, other.page); await offers(other.page); await other.page.click('[data-autosave-restore]'); await other.page.waitForTimeout(2500); await other.page.goto('about:blank');
+      same(await discard(), [false, ''], name + ': the same text kept once more goes with one press');
+      // Typed on beside the banner, this editor's own text is no other's.
+      await open(url, other.page); await mode('markdown', other.page); await other.page.fill('#body_markdown', 'From the phone.'); await state(other.page, 'Autosaved to server'); await other.page.goto('about:blank');
+      await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page);
+      await mode('markdown', own.page); await own.page.fill('#body_markdown', 'Typed here meanwhile.'); await state(own.page, 'Autosaved to server'); await own.page.waitForTimeout(1200);
+      same([...await discard(), await field('#body_markdown', own.page), /Not saved|Autosav/.test(await own.page.textContent('[data-editor-save-state]'))], [false, 'Typed here meanwhile.', 'Typed here meanwhile.', true], name + ': what was typed here meanwhile stays, and is not offered to itself');
+      // In the browser's own storage too, where another tab keeps a newer one.
+      await own.page.fill('#body_markdown', 'Kept once more.'); await own.page.waitForTimeout(1500); await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page); await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(500);
+      const put = (text, minutes) => own.page.evaluate(([text, minutes]) => {
+        const form = document.querySelector('#stream-editor-form');
+        localStorage.setItem(form.elements.autosave_key.value, JSON.stringify({markdown: text, title: '', slug: '', editor: text.length + 'abc', postCreated: form.getAttribute('data-editor-post-created'), savedAt: new Date(Date.now() + minutes * 60000).toISOString()}));
+      }, [text, minutes]);
+      await put('A text of one tab.', 1); await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page);
+      await put('A longer text of another tab.', 2); await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(500);
+      const kept = (await left(own.page))[1]; await own.page.click('[data-autosave-restore]');
+      same([kept, await read(own.page)], [['A longer text of another tab.'], 'A longer text of another tab.'], name + ': the same in this browser, when another tab has kept a newer one');
+      await own.page.waitForTimeout(1500); await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page); await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(500);
+      same(await left(own.page), ['', []], name + ': and nothing is left in the end');
+      await own.page.goto('about:blank');
+    }
+    await own.context.close(); await other.context.close();
+  });
+
   // Work 94: what is typed after a refused save, and kept, is offered when the
   // form is opened again, and nothing writes over it until the owner has chosen.
   await step('Typed on after a refused save', async () => {
