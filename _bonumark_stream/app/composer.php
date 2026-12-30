@@ -7,11 +7,22 @@ function bms_composer_request_key(): string
 {
     $key = bin2hex(random_bytes(16));
     $_SESSION['bms_composer_requests'][$key] = ['state' => 'ready', 'user_id' => bms_current_user_id(), 'created' => time()];
-    // Bound old ready/completed forms. An uncertain request remains blocked.
+    // A form that nothing was saved from is forgotten after a day, unless a
+    // kept text goes by its key. What a form saved is known for as long as
+    // the session lasts, the newest 100 of them, so that the same form sent
+    // again days later isn't saved again. An uncertain request remains blocked.
+    $kept = array_column(bms_composer_recoveries(), 'composer_request_key');
+    $complete = [];
     foreach ($_SESSION['bms_composer_requests'] as $id => $entry) {
-        if (($entry['state'] ?? '') !== 'working' && (int)($entry['created'] ?? 0) < time() - 86400) {
+        $state = $entry['state'] ?? '';
+        if ($state === 'complete') {
+            $complete[] = $id;
+        } elseif ($state !== 'working' && (int)($entry['created'] ?? 0) < time() - 86400 && !in_array($id, $kept, true)) {
             unset($_SESSION['bms_composer_requests'][$id]);
         }
+    }
+    foreach (array_slice($complete, 0, -100) as $id) {
+        unset($_SESSION['bms_composer_requests'][$id]);
     }
     return $key;
 }
@@ -79,8 +90,10 @@ function bms_composer_begin_request(string $key, string $sent = ''): ?string
 
 function bms_composer_complete_request(string $key, string $returnTo): void
 {
-    $_SESSION['bms_composer_requests'][$key]['state'] = 'complete';
-    $_SESSION['bms_composer_requests'][$key]['return_to'] = $returnTo;
+    $entry = ['state' => 'complete', 'return_to' => $returnTo] + (array)($_SESSION['bms_composer_requests'][$key] ?? []);
+    // The last one saved is the last one forgotten (bms_composer_request_key()).
+    unset($_SESSION['bms_composer_requests'][$key]);
+    $_SESSION['bms_composer_requests'][$key] = $entry;
     bms_composer_discard($key);
 }
 

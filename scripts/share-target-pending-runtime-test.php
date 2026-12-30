@@ -743,6 +743,40 @@ bts_section('Texts that were not posted are kept until they are', static functio
     bts_check(($again['ok'] ?? null) === true && $posted('Kowalski pressed twice') === 1, 'One form sent twice is still one post');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 
+    // The form of a day ago, sent again: what it saved isn't saved again.
+    $age = static fn(int $seconds) => share_session_edit($site, $owner, static fn(string $data): string => (string)preg_replace_callback('/s:7:"created";i:(\d+)/', static fn(array $time): string => 's:7:"created";i:' . ((int)$time[1] - $seconds), $data));
+    $page = $home();
+    $send($page, 'Kowalski sent yesterday');
+    $unsent = $home();
+    $age(90000);
+    $home();
+    $again = $send($page, 'Kowalski sent yesterday');
+    bts_check(($again['ok'] ?? null) === true && ($again['message'] ?? '') === 'This submission was already saved.' && $held($home()) === '' && $posted('Kowalski sent yesterday') === 1,
+        'A form that has saved is known a day later, and saves nothing again (' . bts_show($again['message'] ?? '') . ')');
+    $answer = $send($unsent, 'Kowalski from an old form');
+    bts_check(($answer['ok'] ?? null) === false && str_contains((string)($answer['message'] ?? ''), 'This composer has expired.') && $held($home()) === 'Kowalski from an old form', 'One of a day ago that nothing was saved from has expired, and its text is kept');
+    $age(90000);
+    $answer = $send($home(), 'Kowalski from an old form');
+    bts_check(($answer['ok'] ?? null) === true && $posted('Kowalski from an old form') === 1, 'A text that was kept for a day can still be posted');
+    $saved = 0;
+    share_session_edit($site, $owner, static function (string $data) use (&$saved): string {
+        return (string)preg_replace_callback('/(bms_composer_requests\|a:)(\d+)(:\{)/', static function (array $match) use (&$saved): string {
+            $more = '';
+            for ($number = 0; $number < 120; $number++) {
+                $more .= 's:32:"' . md5('kowalski' . $number) . '";a:4:{s:5:"state";s:8:"complete";s:7:"user_id";i:1;s:7:"created";i:' . time() . ';s:9:"return_to";s:1:"/";}';
+            }
+            $saved = (int)$match[2] + 120;
+            return $match[1] . $saved . $match[3] . $more;
+        }, $data);
+    });
+    $home();
+    $left = 0;
+    share_session_edit($site, $owner, static function (string $data) use (&$left): string {
+        $left = substr_count($data, 's:8:"complete"');
+        return $data;
+    });
+    bts_check($saved > 120 && $left === 100, 'The newest 100 that saved are known, and no more (' . $left . ')');
+
     // A save that was never confirmed, and a text refused before or after it.
     /** Refuse two texts from two composers, the save of $unconfirmed one (0 or 1, or none) left unconfirmed, then share. */
     $pair = static function (string $name, ?int $unconfirmed) use ($site, &$owner, $pdo, $prefix, $home, $send, $bad, $context): void {
