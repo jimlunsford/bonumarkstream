@@ -550,34 +550,9 @@ function bms_share_target_clean_url(string $url): string
     if (!preg_match('#^https?://#i', $url)) {
         return '';
     }
-    $url = bms_share_target_ascii_url($url);
+    $url = bms_web_address_in_ascii($url);
     // One that grows past the limit once it is encoded can't be kept whole.
     return strlen($url) <= $limit && filter_var($url, FILTER_VALIDATE_URL) ? $url : '';
-}
-
-/**
- * The web address $url written in ASCII, as a browser sends it: a host with
- * other letters in its punycode form, where PHP can write it, and every other
- * letter outside ASCII percent-encoded. An address that is ASCII already is
- * returned as it is.
- */
-function bms_share_target_ascii_url(string $url): string
-{
-    if (preg_match('/[^\x00-\x7F]/', $url) !== 1 || preg_match('~^(https?://)([^/?#]*)(.*)$~is', $url, $parts) !== 1) {
-        return $url;
-    }
-    [, $scheme, $authority, $rest] = $parts;
-    $encode = static fn(string $part): string => (string)preg_replace_callback('/[^\x00-\x7F]+/', static fn(array $match): string => rawurlencode($match[0]), $part);
-    $at = strrpos($authority, '@');
-    $user = $at === false ? '' : substr($authority, 0, $at + 1);
-    $host = $at === false ? $authority : substr($authority, $at + 1);
-    $port = preg_match('/:\d*$/D', $host, $match) === 1 ? $match[0] : '';
-    $host = substr($host, 0, strlen($host) - strlen($port));
-    if (preg_match('/[^\x00-\x7F]/', $host) === 1 && function_exists('idn_to_ascii')) {
-        $ascii = idn_to_ascii($host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
-        $host = is_string($ascii) && $ascii !== '' ? $ascii : $host;
-    }
-    return $scheme . $encode($user) . $host . $port . $encode($rest);
 }
 
 /** The most characters a share keeps of its title, its text, and its web address. */

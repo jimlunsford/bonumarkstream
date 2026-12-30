@@ -7,7 +7,9 @@
  *
  * - Links and texts. The last link removed is gone from the Profile, also
  *   for an account from before user_profiles. A link has at most 2,048
- *   characters and the website 255. A line break counts as one character.
+ *   characters and the website 255. An address with letters such as ö is
+ *   stored as a browser sends it (Work 93). A line break counts as one
+ *   character.
  * - A refused save keeps what was typed: every field, and the links, the
  *   photos' text and Featured work added on the page. A picture that came
  *   with it has to be chosen again, and nothing was saved. Each item of the
@@ -183,6 +185,26 @@ bts_section('Links', static function () use ($site, $pdo, $prefix, $ids, &$mallo
     bts_check_same([ep_save($site, $mallory, ['headline' => 'Changed beside a long link'] + ep_open($site, $mallory)), $stored()], ['', ['Long 300000', 'Short ' . strlen('https://short.example/')]], 'A save that changes another field: the notice, and the links');
     bts_check_same([ep_save($site, $mallory, ep_rows(ep_open($site, $mallory), 'profile_links', [['label' => 'Long', 'url' => $long(300000)], ['label' => 'Newer', 'url' => $long(2050)]])), $stored()], ['error: The URL of the Profile link "Newer" is too long. Keep it under 2048 characters.', ['Long 300000', 'Short ' . strlen('https://short.example/')]], 'A new link that is too long beside it: the notice, and the links');
     ep_save($site, $mallory, ep_rows(ep_rows(ep_open($site, $mallory), 'profile_links', []), 'featured_items', []));
+});
+
+bts_section('An address with letters outside ASCII', static function () use ($site, $pdo, $prefix, $ids, &$mallory, &$guest): void {
+    $stored = static function () use ($pdo, $prefix, $ids): array {
+        $row = $pdo->query('SELECT u.website, p.links_json, p.featured_items_json FROM `' . $prefix . 'users` u INNER JOIN `' . $prefix . 'user_profiles` p ON p.user_id = u.id WHERE u.id = ' . $ids['mallory'])->fetch(PDO::FETCH_ASSOC);
+        return [$row['website'], array_column(json_decode((string)$row['links_json'], true), 'url'), array_column(json_decode((string)$row['featured_items_json'], true), 'target')];
+    };
+    $city = 'https://de.wikipedia.org/wiki/K%C3%B6ln?q=%C3%A4#%C3%9C';
+    $form = ep_rows(ep_rows(['website' => 'de.wikipedia.org/wiki/Köln?q=ä#Ü'] + ep_open($site, $mallory), 'profile_links', [['label' => 'City', 'url' => 'https://de.wikipedia.org/wiki/Köln?q=ä#Ü'], ['label' => 'As sent', 'url' => $city]]), 'featured_items', [['type' => 'external', 'target' => 'https://ja.wikipedia.org/wiki/東京', 'title' => 'Tokyo', 'description' => '']]);
+    bts_check_same([ep_save($site, $mallory, $form), $stored()], ['', [$city, [$city, $city], ['https://ja.wikipedia.org/wiki/%E6%9D%B1%E4%BA%AC']]], 'The website, two links and featured work: the notice, and what is stored');
+    $page = bts_request($site, '/profile/mallory', $guest)['body'];
+    bts_check(substr_count($page, 'href="' . $city . '"') >= 2 && str_contains($page, 'href="https://ja.wikipedia.org/wiki/%E6%9D%B1%E4%BA%AC"'), 'The Profile links them');
+    bts_check_same([ep_save($site, $mallory, ep_open($site, $mallory)), $stored()[0]], ['', $city], 'Saved again as it comes back, nothing changes');
+    if (function_exists('idn_to_ascii')) {
+        bts_check_same([ep_save($site, $mallory, ['website' => 'http://münchen.example:8080/straße'] + ep_open($site, $mallory)), $stored()[0]], ['', 'http://xn--mnchen-3ya.example:8080/stra%C3%9Fe'], 'A host with such letters');
+    } else {
+        bts_skip('A host with letters outside ASCII', 'PHP has no intl extension to write it with');
+    }
+    bts_check_same(ep_save($site, $mallory, ['website' => 'https://example.com/a b'] + ep_open($site, $mallory)), 'error: Enter a valid website url or leave it blank.', 'An address with a space is still refused');
+    ep_save($site, $mallory, ep_rows(ep_rows(['website' => ''] + ep_open($site, $mallory), 'profile_links', []), 'featured_items', []));
 });
 
 bts_section('A line break is one character', static function () use ($site, $pdo, $prefix, $ids, &$mallory): void {
