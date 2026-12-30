@@ -4723,9 +4723,13 @@
       // editor. Another tab neither writes over them nor deletes them.
       const autosaveOlderKeys = autosaveKeyValue() + ':older:';
       // How far this browser's clock is behind the site's, in milliseconds,
-      // from the answers to its autosaves. The copies it keeps are compared
-      // with times of the site's.
+      // from the last answer about its autosave. The copies it keeps are
+      // compared with times of the site's.
       let clockBehind = 0;
+      function learnClock(data) {
+        const now = data ? parseAutosaveTimestamp(data.now) : 0;
+        if (now) { clockBehind = now - Date.now(); }
+      }
       // When the post was made. A browser copy says it too: once a site was
       // set up anew at the same address, an id can be another post's.
       const postCreated = form.getAttribute('data-editor-post-created') || '';
@@ -5021,8 +5025,7 @@
           .then(function (response) { return response.ok ? response.json() : null; })
           .catch(function () { return null; })
           .then(function (data) {
-            const now = data ? parseAutosaveTimestamp(data.now) : 0;
-            if (now) { clockBehind = now - Date.now(); }
+            learnClock(data);
             if (data && data.ok) {
               clearBrowserAutosave();
               // The newer editor can write over it there.
@@ -5067,6 +5070,7 @@
         return fetch(autosaveUrl + '?key=' + encodeURIComponent(autosaveKeyValue()), { credentials: 'same-origin' })
           .then(function (response) { return response.ok ? response.json() : null; })
           .then(function (data) {
+            learnClock(data);
             if (data && data.ok && data.autosave) {
               // The slug as the editor sent it: the server names a copy
               // without one itself.
@@ -5136,6 +5140,8 @@
       if (form.hasAttribute('data-editor-unsaved')) {
         dirty = true;
         showSaveState('Not saved. Your changes are here.', 'dirty');
+        // For the site's time alone.
+        if (autosaveEnabled) { serverCopy(); }
       } else {
         showSaveState(autosaveEnabled ? 'Autosave ready. No unsaved changes.' : 'No unsaved changes.', 'ready');
         if (autosaveEnabled) { offerNewestCopy(); }
