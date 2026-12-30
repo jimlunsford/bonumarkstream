@@ -316,6 +316,22 @@ bts_section('A place without an ID stays', static function () use ($site, &$owne
     bts_check(str_contains(bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'], '<strong data-place-selected-primary>Hope</strong>'), 'A place that has a town and no name is shown by its town');
     pc_save($site, $owner, $id, ['body_markdown' => 'Still there.']);
     bts_check_same(pc_place($site, $id), ['location_locality' => 'Hope'], 'and stays through a save:');
+    // The post changed elsewhere, so the save is refused and the form comes
+    // back: with the place, or without it when it was removed there. Sent
+    // again as it came back, the post has it so.
+    $kept = [];
+    foreach (['removed' => ['location_place_id' => ''], 'left alone' => []] as $what => $change) {
+        $id = $import('by-hand-' . strtok($what, ' '), $mill);
+        $open = pc_form($site, $owner, $id);
+        pc_save($site, $owner, $id, ['body_markdown' => 'Changed elsewhere.']);
+        $answer = bts_request($site, '/admin/edit.php?id=' . $id, $owner, $change + ['body_markdown' => 'Mine.'] + $open);
+        $address = '/admin/edit.php?' . (string)parse_url($answer['location'], PHP_URL_QUERY);
+        $back = bts_request($site, $address, $owner)['body'];
+        bts_expect(str_contains($back, 'data-editor-changed'), 'The save of a post whose place was ' . $what . ' is refused, as it changed elsewhere');
+        bts_request($site, $address, $owner, bts_form_fields($back, 'name="stream_title"'));
+        $kept[$what] = [str_contains($back, 'data-place-name="Old Mill"'), pc_post($site, $id)['body'], pc_place($site, $id)['location_name'] ?? '', str_contains(pc_visit($site, $id), 'Old Mill')];
+    }
+    bts_check_same($kept, ['removed' => [false, 'Mine.', '', false], 'left alone' => [true, 'Mine.', 'Old Mill', true]], 'A refused form comes back without a place that was removed in it, and with one that was left alone, and the post is saved so:');
 });
 
 bts_section('A refused form comes back with the place and the card it was opened with', static function () use ($site, &$owner): void {

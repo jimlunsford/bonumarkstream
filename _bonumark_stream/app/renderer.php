@@ -243,7 +243,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         'preview_id' => 'stream-compose-preview',
         'link_preview_id' => 'stream-link-preview',
         'link_preview_endpoint' => bms_admin_url('link-preview.php'),
-        'location_picker_html' => bms_place_picker_markup(['location_place_id' => $recovery['location_place_id'] ?? '', 'location_display_mode' => $recovery['location_display_mode'] ?? 'exact'], 'front'),
+        'location_picker_html' => bms_place_picker_markup(bms_composer_kept_place($recovery), 'front'),
         'scheduled_runner_url' => bms_admin_url('scheduled-runner.php'),
         // The composer as it opens now: assets/stream-owner.js asks it for the
         // form token after the browser has been signed in again.
