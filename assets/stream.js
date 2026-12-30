@@ -684,7 +684,7 @@
 
       // What the form says when no answer tells whether its comment was
       // posted. It can be, and the site knows the form it came from.
-      var unsureNotice = 'The site did not say whether your comment was posted. It is still here. Post it again to be sure: it won\'t be there twice.';
+      var unsureNotice = 'The site gave no clear answer: your comment may be posted already. It is still here. Post it again to be sure: it won\'t be there twice.';
 
       // Says, above the form, why the comment in it was not posted.
       function commentNotice(form, message) {

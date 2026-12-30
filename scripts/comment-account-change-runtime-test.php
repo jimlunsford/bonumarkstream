@@ -105,7 +105,7 @@ bts_section('A refused comment, after the browser signs in to another account', 
     foreach (['lost-answer' => 'The answer never arrives', 'gateway-error' => 'Another server answers with an error'] as $scenario => $label) {
         $lost = $seen[$scenario] ?? [];
         $text = (string)($lost['text'] ?? 'missing');
-        $unsure = ['The site did not say whether your comment was posted. It is still here. Post it again to be sure: it won\'t be there twice.'];
+        $unsure = ['The site gave no clear answer: your comment may be posted already. It is still here. Post it again to be sure: it won\'t be there twice.'];
         bts_check_same([$lost['notices'] ?? [], $lost['body'] ?? ''], [[$unsure, $unsure], $text], $label . ', twice: what the form says each time, and the text in it');
         bts_check_same([$lost['notice'] ?? [], $lost['shown'] ?? 0, $lost['bodyAfter'] ?? '-', $postedBy($text)], [['Comment posted.'], 1, '', ['alice']], $label . ': posted once more, what the page says, how often the comment shows, the empty form, and who posted it, once');
     }
