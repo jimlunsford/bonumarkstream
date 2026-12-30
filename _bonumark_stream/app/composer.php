@@ -271,14 +271,10 @@ function bms_composer_discard(string $key): bool
  * discarded. $safeToRetry says that nothing of it was stored. Where the
  * database can't be written, the session keeps it until it can. Returns the
  * key the text goes by from here on: another one when that of $key was saved
- * or discarded meanwhile. When the session was lost on the way, the answer has
- * the text, and nothing is kept (bms_composer_response()).
+ * or discarded meanwhile.
  */
 function bms_composer_preserve_request(string $key, array $input, bool $safeToRetry): string
 {
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        return $key;
-    }
     if (bms_composer_request($key) !== null) {
         $_SESSION['bms_composer_requests'][$key] = ['kept' => true] + ($safeToRetry ? ['state' => 'ready'] : []) + $_SESSION['bms_composer_requests'][$key];
     }
@@ -701,21 +697,20 @@ function bms_composer_kept_notice(array $kept, array $recovery, string $returnTo
 
 /**
  * Answer the composer: with JSON for its script, and otherwise with the page at
- * $returnTo, under $message. $key is the one that what was sent goes by from
- * here on, when it is another than the form's, and $hasNoPage says that no page
- * brings that text back, so the answer has it to copy.
+ * $returnTo, under $message. For a text that was not saved, $key is the one it
+ * goes by from here on, and $kept says whether the composer keeps it: where it
+ * doesn't, no page brings it back, so the answer has it to copy.
  */
-function bms_composer_response(bool $ok, string $returnTo, string $message = '', int $status = 422, string $key = '', bool $hasNoPage = false): never
+function bms_composer_response(bool $ok, string $returnTo, string $message = '', int $status = 422, string $key = '', bool $kept = true): never
 {
     if (str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
         http_response_code($ok ? 200 : $status);
         bms_json_headers('no-store', false, 'UTF-8');
-        echo json_encode(['ok' => $ok, 'redirect' => $ok ? $returnTo : null, 'message' => $message] + ($key !== '' ? ['request_key' => $key] : []), JSON_INVALID_UTF8_SUBSTITUTE);
+        echo json_encode(['ok' => $ok, 'redirect' => $ok ? $returnTo : null, 'message' => $message] + ($key !== '' ? ['request_key' => $key, 'kept' => $kept] : []), JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
-    if (!$ok && ($hasNoPage || session_status() !== PHP_SESSION_ACTIVE)) {
-        // Nothing can be kept for the next page, so this one has the text.
-        bms_abort_request(trim($message . "\n\nYour text, to copy:\n\n" . bms_request_text($_POST, 'stream_body')), $hasNoPage ? 409 : 503);
+    if (!$ok && (!$kept || session_status() !== PHP_SESSION_ACTIVE)) {
+        bms_abort_request(trim($message . "\n\nYour text, to copy:\n\n" . bms_request_text($_POST, 'stream_body')), session_status() === PHP_SESSION_ACTIVE ? 409 : 503);
     }
     if ($message !== '') {
         bms_flash($message, $ok ? 'success' : 'error');

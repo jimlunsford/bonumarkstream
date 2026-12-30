@@ -56,7 +56,6 @@ $featuredMedia = '';
 $mediaGallery = [];
 $uploadedMedia = [];
 $requestKey = bms_request_text($_POST, 'composer_request_key');
-$sentKey = $requestKey;
 $sent = bms_composer_sent($_POST, $_FILES);
 $words = bms_composer_words($_POST);
 $requestStarted = false;
@@ -232,9 +231,9 @@ try {
     $safeToRetry = $requestStarted && (!$commitAttempted || $rolledBack);
     // Words that were saved or discarded elsewhere don't come back: the page
     // that has them keeps them. Others are kept, under the key they go by now.
-    $gone = $e instanceof BmsComposerTextGone ? $e : null;
-    $requestKey = $gone !== null ? $gone->key : $requestKey;
-    if ($gone === null || !$gone->unchanged) {
+    $requestKey = $e instanceof BmsComposerTextGone ? $e->key : $requestKey;
+    $kept = session_status() === PHP_SESSION_ACTIVE && !($e instanceof BmsComposerTextGone && $e->unchanged);
+    if ($kept) {
         $requestKey = bms_composer_preserve_request($requestKey, $_POST, $safeToRetry);
     }
     foreach (array_reverse($uploadedMedia) as $uploadedItem) {
@@ -248,7 +247,7 @@ try {
     if (!$safeToRetry && $requestStarted) {
         $message = 'The save result could not be confirmed. Check your Stream and Drafts before starting another post. Your text is preserved.';
     }
-    bms_composer_response(false, $returnTo, $message !== '' ? $message : 'The post could not be saved. Your text is preserved. Please try again.', 422, $requestKey !== $sentKey ? $requestKey : '', $gone !== null && $gone->unchanged);
+    bms_composer_response(false, $returnTo, $message !== '' ? $message : 'The post could not be saved. Your text is preserved. Please try again.', 422, $requestKey, $kept);
 }
 
 bms_composer_response(true, $returnTo);

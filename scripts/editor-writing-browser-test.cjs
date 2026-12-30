@@ -1455,7 +1455,14 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await body.fill('Refused, then discarded, and edited.');
     agree = true;
     await Promise.all([tab.waitForNavigation(), button.click()]);
-    same([await body.inputValue(), await button.count(), (await tab.evaluate((key) => JSON.parse(localStorage.getItem(key)).map((copy) => copy.body), key))], ['Written while signed out.', 0, ['Written while signed out.']], 'Discarded, it is gone from the site and from this browser, and the other text the browser keeps is there');
+    same([await body.inputValue(), await button.count(), (await tab.evaluate((key) => JSON.parse(localStorage.getItem(key)).map((copy) => copy.body), key))], ['Written while signed out.', 1, ['Written while signed out.']], 'Discarded, it is gone from the site and from this browser, and the other text the browser keeps is there, with a Discard button of its own');
+    const line = () => tab.evaluate(() => { const box = (selector) => document.querySelector(selector).getBoundingClientRect(); const [row, press, form] = ['.stream-compose-kept', '.stream-compose-discard', '#stream-composer-form'].map(box); return [document.documentElement.scrollWidth <= window.innerWidth, press.right <= row.right && press.left >= row.left, press.height >= 36, row.top > form.bottom]; });
+    const places = [await line()]; await tab.setViewportSize({width: 390, height: 844}); places.push(await line()); await tab.setViewportSize({width: 1440, height: 900});
+    same(places, [[true, true, true, true], [true, true, true, true]], 'It stands where the site\'s own does, on a phone too');
+    agree = false; await button.click(); await tab.waitForTimeout(200);
+    same([await body.inputValue(), questions.length], ['Written while signed out.', 3], 'It asks too');
+    agree = true; await button.click(); await tab.waitForTimeout(200);
+    same([await body.inputValue(), await button.count(), await tab.evaluate((key) => localStorage.getItem(key), key)], ['', 0, null], 'and lets go of the text');
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await tab.setViewportSize({width, height});
       await refuse('Refused at ' + width + '.');
@@ -1463,6 +1470,68 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       same(await tab.evaluate(() => { const box = (selector) => document.querySelector(selector).getBoundingClientRect(); const [row, press, form] = ['.stream-compose-kept', '.stream-compose-discard', '#stream-composer-form'].map(box); return [document.documentElement.scrollWidth <= window.innerWidth, press.right <= row.right && press.left >= row.left, press.height >= 36, row.top > form.bottom]; }), [true, true, true, true], 'At ' + width + ' pixels the button is in its line, under the composer');
       await Promise.all([tab.waitForNavigation(), button.click()]);
     }
+    await own.close();
+  });
+
+  // Work 94: two tabs of one browser when the sign-in ends. Each keeps a copy
+  // of its own, and each text comes back once, with Discard, and is posted once.
+  await step('Signed out in two tabs', async () => {
+    const own = await browser.newContext({viewport: {width: 1440, height: 900}});
+    const tabs = [];
+    const open = async (address) => { const tab = await own.newPage(); tab.setDefaultTimeout(15000); tab.on('dialog', (dialog) => dialog.accept()); tab.on('pageerror', (error) => result.errors.push(tab.url() + ': ' + error.message)); tabs.push(tab); if (address) { await tab.goto(base + address); } return tab; };
+    const first = await open(); await signIn(first);
+    const box = (tab) => tab.locator('[data-stream-body]').first();
+    // Presses Post, and gives what the composer says, or 'posted'.
+    const press = async (tab) => {
+      await tab.evaluate(() => document.querySelectorAll('[data-composer-error]').forEach((line) => { line.textContent = ''; }));
+      const answer = Promise.race([tab.waitForNavigation().then(() => 'posted'), tab.locator('[data-composer-error]:not(:empty)').first().waitFor().then(() => '')]);
+      await tab.locator('[data-stream-primary-submit]').first().click();
+      return await answer || (await tab.locator('[data-composer-error]').first().textContent()).split('.')[0];
+    };
+    const advanced = async (tab, slug) => { await tab.locator('[data-stream-more-menu] summary').first().click(); await tab.locator('[data-stream-advanced-toggle]').first().click(); await tab.fill('#stream_slug_front', slug); };
+    const line = async (tab) => (await tab.locator('[data-composer-restored]').allTextContents()).join(' ');
+    const kept = (tab, name) => tab.evaluate((name) => [].concat(JSON.parse(localStorage.getItem(Object.keys(localStorage).filter((key) => key.endsWith(name))[0]) || '[]')).map((copy) => copy.body), name);
+    const inStream = (tab, start) => tab.evaluate(async (start) => { const page = new DOMParser().parseFromString(await (await fetch('/stream/')).text(), 'text/html'); return Array.from(page.querySelectorAll('[data-stream-quick-edit-content]')).map((card) => card.textContent.trim()).filter((text) => text.startsWith(start)).sort(); }, start);
+    const signedOut = 'You are signed out, so this was not posted';
+
+    await first.goto(base + '/'); const second = await open('/');
+    await box(first).fill('Tab one.'); await box(second).fill('Tab two.');
+    await own.clearCookies();
+    same([await press(first), await press(second), await kept(first, ':composer')], [signedOut, signedOut, ['Tab one.', 'Tab two.']], 'Each of two tabs keeps its text');
+    await signIn(await open());
+    const third = await open('/'); const fourth = await open('/'); await fourth.waitForTimeout(800);
+    same([await box(third).inputValue(), await line(third), await third.locator('.stream-compose-discard').count()], ['Tab one.', 'Restored the text you were writing when you were signed out. It has not been posted. Another one comes next.Discard', 1], 'Signed in again, the first one is back, with Discard');
+    // One text, now in three tabs.
+    const presses = [await press(third), await press(fourth), await press(first)];
+    same([presses, await inStream(third, 'Tab one.')], [['posted', 'posted', 'posted'], ['Tab one.']], 'Posted from each of three tabs that show it, it is one post');
+    same([await box(third).inputValue(), await line(third)], ['Tab two.', 'Restored the text you were writing when you were signed out. It has not been posted.Discard'], 'Then the second one comes');
+    await third.locator('.stream-compose-discard').click(); await third.waitForTimeout(300);
+    same([await box(third).inputValue(), await line(third), await kept(third, ':composer')], ['', '', []], 'Discarded, nothing is left of it');
+    // The tab it was written in has it still, and the site refuses it from there: it is the site's then.
+    await advanced(second, 'stream'); await press(second); await third.goto(base + '/');
+    same([await kept(third, ':composer'), await box(third).inputValue(), await line(third), await third.locator('.stream-compose-kept-message').allTextContents()], [[], 'Tab two.', '', ['This text was not posted yet. Post it or discard it.']], 'A text the site keeps is not kept in this browser as well');
+
+    // A text the site keeps, written on while signed out: it is one text.
+    await box(third).fill('Tab two, and more.'); await own.clearCookies(); await press(third);
+    await signIn(await open()); const fifth = await open('/');
+    same([await box(fifth).inputValue(), await line(fifth), await fifth.locator('.stream-compose-discard').count()], ['Tab two, and more.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What was written last takes the place of what the site keeps');
+    await advanced(fifth, ''); await press(fifth);
+    same([await box(fifth).inputValue(), await line(fifth), await kept(fifth, ':composer'), await inStream(fifth, 'Tab two')], ['', '', [], ['Tab two, and more.']], 'Posted, neither comes back');
+
+    // Quick edit of one post in both.
+    const card = '/stream/writing-quick/';
+    const edit = async (tab, text) => { await tab.goto(base + card); await tab.locator('[data-stream-card] details summary').first().click(); await tab.locator('[data-stream-quick-edit-open]').first().click(); await tab.locator('[data-stream-quick-edit-textarea]:focus').first().waitFor(); await tab.fill('[data-stream-quick-edit-textarea]', text); };
+    const save = async (tab) => { await tab.locator('[data-stream-quick-edit-save]').first().click(); await tab.waitForTimeout(900); };
+    await edit(first, 'Quick one.'); await edit(second, 'Quick two.');
+    await own.clearCookies(); await save(first); await save(second);
+    const both = await kept(first, ':quick-edit:' + ids.quick);
+    await signIn(await open()); const sixth = await open(card); await sixth.waitForTimeout(400);
+    const quick = (tab) => tab.evaluate(() => { const form = document.querySelector('[data-stream-quick-edit-form]'); return [form.hidden, form.hidden ? '' : form.querySelector('textarea').value, form.querySelector('[data-stream-quick-edit-status]').textContent]; });
+    const restored = 'Restored the edit you were writing when you were signed out. It has not been saved.';
+    same([both, await quick(sixth)], [['Quick one.', 'Quick two.'], [false, 'Quick one.', restored + ' This browser keeps another edit of this post. It comes back when you open the page again, once this one is saved or canceled.']], 'Quick edit of one post in two tabs: each keeps its edit, and the first is back');
+    await sixth.locator('[data-stream-quick-edit-cancel]').first().click(); await sixth.reload(); await sixth.waitForTimeout(400);
+    const next = await quick(sixth); await save(sixth); await sixth.reload(); await sixth.waitForTimeout(400);
+    same([next, (await quick(sixth))[0], await kept(sixth, ':quick-edit:' + ids.quick)], [[false, 'Quick two.', restored], true, []], 'Canceled, the other one comes, and saved, nothing is left');
     await own.close();
   });
 

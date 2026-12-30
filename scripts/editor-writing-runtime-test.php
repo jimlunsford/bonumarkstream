@@ -35,7 +35,8 @@
  * Bullets and Numbers, media and rules, a text longer than its pane, a button
  * whose save was stopped, one post in two editors, Discard beside a newer
  * copy, what is typed on after a refused save, New Page after Back, the kept
- * copy, Quick edit, the composer, and a text it keeps in two browsers.
+ * copy, Quick edit, the composer, texts written while signed out in two tabs,
+ * and a text the composer keeps in two browsers.
  *
  * BMS_EDITOR_WRITING_TEST_SOURCE optionally selects the application tree to
  * test. Requires Chrome and playwright-core (NODE_PATH), and BMS_DB_* with
