@@ -1142,7 +1142,10 @@ function bms_upgrade_put_back(array $files, array $removed, string $backupRoot, 
 /**
  * The copies an attempt made beside the site's files and has not put in place,
  * as the copy's path => the path of the file it is for: those of $token, or
- * of every attempt. A file whose name only begins like one's is not one.
+ * of every attempt. A file whose name only begins like one's is not one. A
+ * folder that is a symbolic link isn't gone through, since more of the owner's
+ * can be behind it: of such a one, the folders are looked in that hold files
+ * of the release here, or of the one on its way.
  *
  * @return array<string,string>
  */
@@ -1162,8 +1165,14 @@ function bms_upgrade_waiting_copies(string $publicRoot, string $token = ''): arr
             }
         }
     }
+    $private = $publicRoot . '/_bonumark_stream';
+    foreach (array_filter(@scandir($private) ?: [], static fn(string $name): bool => str_ends_with($name, 'RELEASE-MANIFEST.json')) as $name) {
+        foreach (array_keys(bms_release_manifest_files($private . '/' . $name)) as $relative) {
+            $folders[] = rtrim($publicRoot . '/' . dirname((string)$relative), '/.');
+        }
+    }
     $copies = [];
-    foreach ($folders as $folder) {
+    foreach (array_unique($folders) as $folder) {
         foreach (@scandir($folder) ?: [] as $name) {
             if (preg_match($pattern, $name, $match) === 1 && is_file($folder . '/' . $name) && !is_link($folder . '/' . $name)) {
                 $copies[$folder . '/' . $name] = $folder . '/' . $match[1];

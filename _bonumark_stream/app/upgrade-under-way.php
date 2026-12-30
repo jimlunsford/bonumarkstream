@@ -71,6 +71,20 @@ if (!defined('BMS_UPGRADE_UNDER_WAY_LOADED')) {
             }
             $look($private, false);
             $look($root, false);
+            // A folder that is a symbolic link isn't gone through: of such a
+            // one, the folders are looked in that hold a file of the release.
+            $folders = [];
+            foreach ([$prefix, ''] as $which) {
+                $manifest = json_decode((string)@file_get_contents($private . '/' . $which . 'RELEASE-MANIFEST.json'), true);
+                foreach (is_array($manifest) && is_array($manifest['files'] ?? null) ? $manifest['files'] : [] as $file) {
+                    $folders[dirname((string)($file['path'] ?? ''))] = true;
+                }
+            }
+            foreach (array_keys($folders) as $folder) {
+                if (!preg_match('#(?:^|/)\.{1,2}(?:/|$)#', (string)$folder) && is_dir($root . '/' . $folder)) {
+                    $look($root . '/' . $folder, false);
+                }
+            }
             $left = 0;
             foreach ($copies as $copy => $file) {
                 if (!@rename($copy, $file)) {

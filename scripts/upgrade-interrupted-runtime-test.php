@@ -31,7 +31,8 @@
  *   end with the finishing step run and the owner told.
  *
  * - The backup holds what the releases shipped behind a link to a folder, and
- *   nothing else such a link leads to, the site itself included (Work 87).
+ *   nothing else such a link leads to, the site itself included (Work 87). An
+ *   upgrade that is stopped or fails leaves no copies there (Work 93).
  *
  * Then: the finishing step with the backup an earlier version's upgrader
  * made, for each main .htaccess a release shipped; a site that stops
@@ -502,7 +503,9 @@ bts_section('Links in the software\'s folders', static function () use ($site, $
     };
     // A new file of the release whose place a folder has taken once the copies are made.
     $was = $files();
-    $package = $later('99.0.68', "return ['DO 0'];", false, ['docs/zz-taken.txt' => 'new']);
+    $guide = (string)file_get_contents($away . '/server/NGINX.md');
+    $behind = static fn(): array => array_map('basename', glob($away . '/server/.bms-upgrade-*') ?: []);
+    $package = $later('99.0.68', "return ['DO 0'];", false, ['docs/zz-taken.txt' => 'new', 'docs/server/NGINX.md' => 'A guide of another release.']);
     $process = bts_start(array_merge([PHP_BINARY, $root . '/scripts/deploy-update.php', '--yes', '--confirm-db-backup'], $allowRoot, [$package['zip']]), $log = bts_temp_file('fails', '.log'), $root);
     $taken = bui_until(static fn(): bool => (bui_marker($root)['step'] ?? '') === 'placing');
     mkdir($root . '/docs/zz-taken.txt');
@@ -513,6 +516,22 @@ bts_section('Links in the software\'s folders', static function () use ($site, $
     $said = (string)file_get_contents($log);
     $now = $files();
     bts_check($taken && str_contains($said, 'restored only the software changed') && $now === $was, 'An upgrade that fails puts every file back, and the owner\'s links are untouched' . ($now === $was ? '' : ': ' . bts_show(array_slice(array_diff_assoc($now, $was) + array_diff_assoc($was, $now), 0, 5)) . substr($said, -300)));
+    bts_check_same([$behind(), file_get_contents($away . '/server/NGINX.md') === $guide], [[], true], 'It leaves no copy behind the linked folder, and the file there is as it was:');
+    // One that is stopped while it puts its files in place: the next page puts
+    // the rest there, behind the link too. The same package then finishes it.
+    $package = $later('99.0.68', "return ['DO 0'];", false, ['docs/server/NGINX.md' => 'The guide of 99.0.68.']);
+    $stopped = bui_stop_helper($root, $package['zip'], static fn(): bool => (bui_marker($root)['step'] ?? '') === 'placing');
+    $waited = $behind();
+    $page = bts_request($site, '/admin/upgrade.php', $owner);
+    bts_check($stopped && count($waited) === 1 && $behind() === [] && file_get_contents($away . '/server/NGINX.md') === 'The guide of 99.0.68.' && bui_waiting($root) === [], 'Stopped while it puts its files in place, the next page puts the one behind the link there too (' . bts_show([$waited, $behind(), $page['status']]) . ')');
+    bui_upgrade($site, $owner, $package['zip']);
+    bts_check($whole($package) === [] && $behind() === [], 'The same package finishes it');
+    // One that is stopped while it makes the copies.
+    $package = $later('99.0.69', "return ['DO 0'];", true, ['docs/server/NGINX.md' => 'The guide of 99.0.69.']);
+    $stopped = bui_stop_helper($root, $package['zip'], static fn(): bool => $behind() !== []);
+    $waited = $behind();
+    bui_upgrade($site, $owner, $package['zip']);
+    bts_check($stopped && count($waited) === 1 && $behind() === [] && $whole($package) === [] && file_get_contents($away . '/server/NGINX.md') === 'The guide of 99.0.69.', 'Stopped while it makes its copies, and run again, it leaves none of the first ones there');
     foreach ($links as $link) {
         unlink($root . '/' . $link);
     }
