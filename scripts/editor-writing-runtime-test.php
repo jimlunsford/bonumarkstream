@@ -14,7 +14,8 @@
  * - Each save that is refused keeps what was typed, in the post, the Page and
  *   New Page.
  * - A save of a post or a Page that went to Trash meanwhile says so, and
- *   once it is restored its editor has what was typed.
+ *   once it is restored its editor has what was typed. New Page sent twice
+ *   makes one Page.
  * - Schedule without a time is refused, in the editor, Admin Quick Edit and
  *   the composer.
  * - An emptied post is refused when it is, or is to be, published or
@@ -245,6 +246,19 @@ bts_section('A save of a post that went to Trash meanwhile', static function () 
         $send($back, $again);
         bts_check($body($id) === 'Typed while it went to Trash.' && (string)$row($id)['title'] === 'Typed title', $noun . ': and what was typed can be saved');
     }
+});
+
+bts_section('New Page sent twice', static function () use ($site, &$owner, $form, $send): void {
+    $pages = static fn(string $title): array => array_map('strval', array_column(bts_pdo()->query('SELECT slug FROM `' . bts_site($site)['prefix'] . "posts` WHERE post_type = 'page' AND title = " . bts_pdo()->quote($title) . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'slug'));
+    $filled = ['page_title' => 'Same form', 'body_markdown' => 'The text.', 'page_submit_action' => 'draft'] + $form('/admin/page-new.php');
+    $first = $send('/admin/page-new.php', $filled);
+    $second = $send('/admin/page-new.php', $filled);
+    $third = $send('/admin/page-new.php', ['page_submit_action' => 'publish'] + $filled);
+    bts_check_same($pages('Same form'), ['same-form'], 'The same form sent again makes no second Page:');
+    bts_check($first['to'] === $second['to'] && $second['to'] === $third['to'] && str_contains($second['html'], 'This Page was saved already. Here it is.'), 'It leads to the Page the first one made, and says so');
+    $send('/admin/page-new.php', ['body_markdown' => 'Another text.'] + $filled);
+    $send('/admin/page-new.php', ['page_title' => 'Same form', 'body_markdown' => 'The text.', 'page_submit_action' => 'draft'] + $form('/admin/page-new.php'));
+    bts_check_same($pages('Same form'), ['same-form', 'same-form-2', 'same-form-3'], 'Another text, or New Page opened again, makes another:');
 });
 
 bts_section('Schedule needs a time', static function () use ($site, &$owner, $ids, $row, $url, $form, $send): void {

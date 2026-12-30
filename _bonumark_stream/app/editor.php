@@ -93,6 +93,33 @@ function bms_editor_note_saved(int $postId = 0): void
 }
 
 /**
+ * The Page that New Page's form being sent made already, the first time it was
+ * sent, or 0: a browser can send the same form again when the first answer
+ * never came. Another text, title or other field makes another Page, and so
+ * does New Page opened again, whose form has a key of its own (editor_key).
+ */
+function bms_editor_page_made_already(): int
+{
+    $made = (int)($_SESSION['bms_editor_new_pages'][bms_editor_new_page_sent()] ?? 0);
+    return $made > 0 && bms_find_database_content_by_id($made, ['pages/drafts', 'pages/published']) !== null ? $made : 0;
+}
+
+/** Keep, for bms_editor_page_made_already(), that the form being sent made the Page $postId: the newest 20. */
+function bms_editor_note_page_made(int $postId): void
+{
+    $made = is_array($_SESSION['bms_editor_new_pages'] ?? null) ? $_SESSION['bms_editor_new_pages'] : [];
+    $_SESSION['bms_editor_new_pages'] = array_slice([...$made, bms_editor_new_page_sent() => $postId], -20, null, true);
+}
+
+/** What tells New Page's form being sent from another: its key and all it holds, but for the button pressed. */
+function bms_editor_new_page_sent(): string
+{
+    $sent = array_diff_key($_POST, ['csrf_token' => 1, 'autosave_key' => 1, 'stream_submit_action' => 1, 'page_submit_action' => 1]);
+    ksort($sent);
+    return hash('sha256', (string)json_encode($sent, JSON_INVALID_UTF8_SUBSTITUTE));
+}
+
+/**
  * Answer a save the editor's form asked for and that was refused: with the
  * editor again, holding everything that was typed. The form is kept in the
  * session, up to 8 MB of the newest ones, and the editor's address names it:
