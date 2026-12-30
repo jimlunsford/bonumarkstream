@@ -923,12 +923,19 @@ function bms_use_open_site_address(string $confirmed): string
 /**
  * The sign-in page, asked to return to the page this request opened. Only a
  * page that can be opened again is returned to: a GET or HEAD request for a
- * path on this site. Anything else signs in to the Dashboard.
+ * path on this site. Anything else signs in to the Dashboard. Where the
+ * server runs Admin from another folder than the site's address names, as
+ * after a move or behind a proxy that changes the path, its own path may not
+ * be the browser's: the page is named as Admin's pages name each other.
  */
 function bms_login_url_for_request(): string
 {
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     $requested = (string)($_SERVER['REQUEST_URI'] ?? '');
+    if (!bms_request_at_base_path()) {
+        $query = (string)parse_url($requested, PHP_URL_QUERY);
+        $requested = bms_admin_url(basename((string)($_SERVER['SCRIPT_NAME'] ?? '')) . ($query !== '' ? '?' . $query : ''));
+    }
     $returnTo = in_array($method, ['GET', 'HEAD'], true) ? bms_stream_safe_return_url($requested, '') : '';
     $dashboard = bms_admin_url();
     if ($returnTo === '' || in_array($returnTo, [$dashboard, $dashboard . '/', bms_admin_url('index.php')], true)) {

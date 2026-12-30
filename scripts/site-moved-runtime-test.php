@@ -12,6 +12,9 @@
  *   and mailed links name the stored one until the owner changes it.
  * - Behind a proxy that takes the folder away, with the base path set by
  *   hand, the browser is at the stored folder, and nothing changes there.
+ * - An Admin address typed while signed out leads through sign-in to that
+ *   screen, on a site that moved and behind a proxy that takes a folder away
+ *   or adds one (Work 93).
  *
  * Each site is installed in one place and its stored address set to another,
  * which is what a move leaves. A fake Sendmail program captures the mail.
@@ -217,7 +220,7 @@ bts_section('A site that moved into a folder', static function (): void {
     $here = bts_site($site)['base'];
     $jar = [];
     $response = bts_request($site, '/admin/settings.php', $jar);
-    bts_check_same($response['location'], '../admin/login.php?return_to=%2Fblog%2Fadmin%2Fsettings.php', 'Admin leads to its sign-in, and back');
+    bts_check_same($response['location'], '../admin/login.php?return_to=..%2Fadmin%2Fsettings.php', 'Admin leads to its sign-in, and back');
     // A page at the host's root links to it. Over http, browsers don't name the kind of request.
     $response = bts_request($site, '/admin/', $jar, null, ['headers' => ['Referer: ' . bts_site($site)['origin'] . '/', 'Accept: text/html,application/xhtml+xml']]);
     bts_check(str_starts_with($response['location'], '../admin/login.php'), 'So does a link to it on another page of the host (' . $response['location'] . ')');
@@ -277,6 +280,38 @@ bts_section('Behind a proxy that takes the folder away', static function (): voi
     $general = (string)bts_request($site, '/admin/settings.php', $jar, null, $at('/app/admin/'))['body'];
     bts_check(str_contains($general, 'use_open_address'), 'Opened from an Admin page in the other folder, it offers it');
     bts_site_stop($site);
+});
+
+bts_section('An Admin address typed while signed out', static function (): void {
+    // Where the browser is, the folder the server runs the site from, and the
+    // one its address names.
+    foreach (['On a site that moved to a folder' => ['/new', '/new', ''], 'Behind a proxy that takes the folder away' => ['/blog', '', '/blog'], 'Behind a proxy that adds a folder' => ['', '/app', ''], 'Where nothing changes the path' => ['/blog', '/blog', '/blog']] as $where => [$browser, $server, $stored]) {
+        $site = sm_site($server, 'http://stream.example', $stored);
+        $jar = [];
+        // Asks for a path as the browser at $browser does, and returns the answer, with its Location as the path the browser goes to.
+        $open = static function (string $path, string $from = '', ?array $form = null) use ($site, &$jar, $browser): array {
+            $answer = bts_request($site, substr($path, strlen($browser)), $jar, $form, ['headers' => array_filter(['Host: stream.example', $from !== '' ? 'Referer: http://stream.example' . $from : ''])]);
+            $to = $answer['location'];
+            if (str_starts_with($to, '../')) {
+                $folder = substr($path, 0, (int)strrpos(substr($path, 0, strcspn($path, '?')), '/'));
+                $to = dirname($folder) . '/' . substr($to, 3);
+            }
+            return ['to' => str_replace('//', '/', $to)] + $answer;
+        };
+        $reached = [];
+        foreach (['/admin/settings.php' => 200, '/admin/content.php?status=drafts&q=a%20b' => 200, '/admin/index.php' => 200, '/admin/' => 200] as $typed => $status) {
+            $jar = [];
+            $signIn = $open($browser . $typed);
+            $page = $open($signIn['to']);
+            $sent = $open($signIn['to'], $signIn['to'], ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD] + bts_form_fields($page['body'], 'name="username"'));
+            $last = $open($sent['to'] === $browser . '/admin' ? $sent['to'] . '/' : $sent['to'], $signIn['to']);
+            $reached[$typed] = [$page['status'], $sent['to'], $last['status']];
+        }
+        $dashboard = $browser === $stored || $server !== $browser ? $browser . '/admin' : $browser . '/admin/';
+        bts_check_same($reached, ['/admin/settings.php' => [200, $browser . '/admin/settings.php', 200], '/admin/content.php?status=drafts&q=a%20b' => [200, $browser . '/admin/content.php?status=drafts&q=a%20b', 200],
+            '/admin/index.php' => [200, $dashboard, 200], '/admin/' => [200, $dashboard, 200]], $where . ', what each typed address leads to after signing in');
+        bts_site_stop($site);
+    }
 });
 
 bts_section('With ActivityPub on', static function (): void {

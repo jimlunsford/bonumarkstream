@@ -248,8 +248,10 @@ function bms_stream_safe_return_url(string $returnTo = '', ?string $fallback = n
     }
 
     // As Admin's own pages name each other where it is open in another folder.
-    if (bms_admin_opened_folder() !== null && preg_match('~^\.\./admin/(?:[a-z0-9-]+\.php)?(?:\?[^\x00-\x20#\x7F]*)?$~D', $returnTo) === 1) {
-        return $returnTo;
+    // Where the browser turns out to be at the site's own, as behind a proxy
+    // that changes the path, it is the same page there.
+    if (preg_match('~^\.\./admin/((?:[a-z0-9-]+\.php)?(?:\?[^\x00-\x20#\x7F]*)?)$~D', $returnTo, $match) === 1) {
+        return bms_admin_opened_folder() !== null ? $returnTo : bms_admin_url($match[1]);
     }
 
     // Only an absolute path: no scheme, no host, and no control characters.
