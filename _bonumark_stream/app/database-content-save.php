@@ -236,6 +236,31 @@ function bms_content_transaction(callable $work, string $check = 'Check the post
 }
 
 /**
+ * What $work, which makes a transaction of its own, returns. When the
+ * database ends that transaction because it and another one wait for each
+ * other, or asks for it to be tried again (MariaDB's error 1020), nothing of
+ * it is stored, and $work runs again, a moment later. Inside a transaction
+ * that is already open, that is for the one who opened it to do.
+ */
+function bms_retry_after_deadlock(callable $work): mixed
+{
+    if (bms_db()->inTransaction()) {
+        return $work();
+    }
+    for ($try = 1; ; $try++) {
+        try {
+            return $work();
+        } catch (Throwable $e) {
+            // $work can have wrapped the database's error in its own.
+            if ($try >= 10 || !in_array((int)(bms_database_error_in($e)?->errorInfo[1] ?? 0), [1213, 1020], true)) {
+                throw $e;
+            }
+            usleep(random_int(2000, 20000) * $try);
+        }
+    }
+}
+
+/**
  * The posts row of the Stream Post or Page $page was read from, read again
  * and held until the transaction ends (bms_content_transaction()). An action
  * that writes a post back holds its row first and works from it, not from

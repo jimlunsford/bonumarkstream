@@ -443,12 +443,23 @@ function bms_insert_new_page(array $page, string $section, string $filename, ?in
     }
 }
 
+/**
+ * Bring a Page back from Trash as it was. Two that are restored at the same
+ * moment can wait for each other, and the database then ends one: that one is
+ * tried again (bms_retry_after_deadlock()).
+ */
 function bms_restore_page_trash_item(int $id): array
 {
     bms_require_capability('manage_pages');
     if (!bms_database_content_columns_ready()) {
         throw new RuntimeException('Database Page storage is required for restoration.');
     }
+    return bms_retry_after_deadlock(static fn(): array => bms_restore_page_trash_record($id));
+}
+
+/** Restore the Page of the Trash record $id, for bms_restore_page_trash_item(), in a transaction of its own or inside the caller's. */
+function bms_restore_page_trash_record(int $id): array
+{
     $pdo = bms_db();
     $ownsTransaction = !$pdo->inTransaction();
     $savepoint = 'bms_page_restore_' . bin2hex(random_bytes(8));
