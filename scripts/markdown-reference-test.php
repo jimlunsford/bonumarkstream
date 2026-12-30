@@ -178,8 +178,9 @@ $claims = [
         ref_is("a  \nb  \nc", "<p>a<br>\nb<br>\nc</p>"),
         ref_is("> a  \n> b", "<blockquote><p>a<br>\nb</p></blockquote>"),
     ],
-    'The editor writes a line break typed in the Visual pane this way.' => [
+    'The editor writes a line break typed in the Visual pane this way, and two after each other as the end of the paragraph.' => [
         ref_see('scripts/plain-text-blocks-runtime-test.php', 'Markdown mode writes the line break typed with Shift+Enter as two spaces at the end of its line'),
+        ref_see('scripts/editor-writing-browser-test.cjs', 'Two line breaks in the middle of a text leave the paragraphs beside them'),
     ],
     'Only regular spaces count: one space, a tab, a non-breaking space (typed, or written as `&nbsp;`, `&#160;`, or `&#xA0;`), or a backslash at the end of a line makes no break, and the backslash is shown.' => [
         ref_is("a \nb", '<p>a b</p>'),
