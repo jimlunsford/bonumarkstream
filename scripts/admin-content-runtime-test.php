@@ -987,6 +987,69 @@ bts_section('Pages keep revisions', static function () use ($site, &$owner, &$gu
 
 // Record menus (Work 62C): the Stream posts list, and the Actions menu of
 // each record, whose buttons change the post they name.
+bts_section('A list that can\'t be read says so', static function () use ($site, &$owner, $pdo, $prefix, $ownerId): void {
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/pages.php';
+        $_SESSION['bms_user_id'] = (int)$arguments[0];
+        foreach (['stream' => 'Unread post ', 'page' => 'Unread page '] as $type => $name) {
+            foreach ([1, 2, 3, 4] as $number) {
+                $slug = bms_slugify($name . $number);
+                $page = bms_parse_markdown_string(bms_build_markdown_document(['title' => $name . $number, 'slug' => $slug, 'status' => 'draft', 'content_type' => $type, 'date' => '2026-12-01', 'stream_created_at' => '2026-12-01 10:00:00'], 'Text ' . $number));
+                $type === 'page' ? bms_insert_new_page($page, 'pages/drafts', $slug . '.md', (int)$arguments[0]) : bms_upsert_database_content($page, 'drafts', $slug . '.md', (int)$arguments[0]);
+            }
+        }
+        bts_out(true);
+        PHP, [$ownerId]);
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    $act = static function (string $script, array $form) use ($site, &$owner, $token): string {
+        $answer = bts_request($site, '/admin/' . $script, $owner, ['csrf_token' => $token] + $form);
+        $html = bts_request($site, (string)parse_url($answer['location'], PHP_URL_PATH) . '?' . (string)parse_url($answer['location'], PHP_URL_QUERY), $owner)['body'];
+        preg_match_all('#<div class="flash notice[^"]*"[^>]*>.*?</div></div>#s', $html, $notices);
+        return trim((string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(implode(' ', $notices[0])), ENT_QUOTES, 'UTF-8')));
+    };
+    foreach ([1, 2, 3] as $number) {
+        foreach (['post' => 'delete.php', 'page' => 'page-delete.php'] as $kind => $script) {
+            $act($script, ['type' => 'draft', 'post_id' => (string)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug = 'unread-{$kind}-{$number}'")->fetchColumn()]);
+        }
+    }
+    $inTrash = static fn(string $kind): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}trash` WHERE original_status " . ($kind === 'page' ? 'IN' : 'NOT IN') . " ('page_draft', 'page_published')")->fetchColumn();
+    bts_expect($inTrash('post') >= 3 && $inTrash('page') >= 3, 'Posts and Pages are in Trash');
+    /** What the screen says while $table can't be read: its status, its heading in the list, and the count on the tab $tab. */
+    $screen = static function (string $path, string $table, string $tab) use ($site, &$owner, $pdo, $prefix): array {
+        $pdo->exec("RENAME TABLE `{$prefix}{$table}` TO `{$prefix}{$table}_away`");
+        try {
+            $answer = bts_request($site, $path, $owner);
+        } finally {
+            $pdo->exec("RENAME TABLE `{$prefix}{$table}_away` TO `{$prefix}{$table}`");
+        }
+        return [$answer['status'], preg_match('#content-list-empty-state"[^>]*>\s*<h2>(.*?)</h2>#s', $answer['body'], $m) === 1 ? html_entity_decode($m[1], ENT_QUOTES, 'UTF-8') : '', preg_match('#>' . $tab . ' <span>(.*?)</span>#', $answer['body'], $m) === 1 ? $m[1] : ''];
+    };
+    bts_check_same([$screen('/admin/content.php', 'posts', 'All'), $screen('/admin/pages.php', 'posts', 'All'), $screen('/admin/content.php?status=trash', 'trash', 'Trash'), $screen('/admin/pages.php?status=trash', 'trash', 'Trash')],
+        [[503, 'This list can’t be read.', '–'], [503, 'This list can’t be read.', '–'], [503, 'Trash can’t be read.', '–'], [503, 'Page Trash can’t be read.', '–']], 'Content, Pages and both Trash lists say so, and not that they are empty:');
+    $partly = $screen('/admin/content.php', 'trash', 'Trash');
+    bts_check($partly[0] === 200 && $partly[1] === '' && $partly[2] === '–', 'While only Trash can\'t be read, the posts are listed, and Trash has no count (' . bts_show($partly) . ')');
+
+    foreach (['post' => ['delete-permanent.php', 'empty_trash', 'content.php'], 'page' => ['page-delete-permanent.php', 'empty_page_trash', 'pages.php']] as $kind => [$script, $field]) {
+        $before = $inTrash($kind);
+        $pdo->exec("RENAME TABLE `{$prefix}trash` TO `{$prefix}trash_away`");
+        bts_request($site, '/admin/' . $script, $owner, ['csrf_token' => $token, $field => '1']);
+        $pdo->exec("RENAME TABLE `{$prefix}trash_away` TO `{$prefix}trash`");
+        $says = html_entity_decode(strip_tags(bts_request($site, '/admin/index.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
+        bts_check(str_contains($says, 'Trash can’t be read, so nothing was deleted.') && !str_contains($says, 'emptied.') && $inTrash($kind) === $before, 'Empty Trash, while it can\'t be read, says that nothing was deleted (' . $kind . ')');
+        // The second one can't be deleted.
+        $second = (int)$pdo->query("SELECT id FROM `{$prefix}trash` WHERE original_status " . ($kind === 'page' ? 'IN' : 'NOT IN') . " ('page_draft', 'page_published') ORDER BY deleted_at DESC, id DESC LIMIT 1 OFFSET 1")->fetchColumn();
+        $pdo->exec("CREATE TRIGGER `{$prefix}trash_stays` BEFORE DELETE ON `{$prefix}trash` FOR EACH ROW BEGIN IF OLD.id = {$second} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'It stays.'; END IF; END");
+        try {
+            $says = $act($script, [$field => '1']);
+        } finally {
+            $pdo->exec("DROP TRIGGER IF EXISTS `{$prefix}trash_stays`");
+        }
+        bts_check(str_contains($says, 'Emptying Trash stopped:') && str_contains($says, '1 of ' . $before . ' was permanently deleted before that. The others are still in Trash.') && !str_contains($says, 'It stays.') && $inTrash($kind) === $before - 1, 'When it stops half way it says how many were deleted (' . $says . ')');
+        $says = $act($script, [$field => '1']);
+        bts_check(str_contains($says, 'rash emptied. ' . ($before - 1) . ' ') && $inTrash($kind) === 0, 'The next time it empties the rest (' . $says . ')');
+    }
+});
+
 bts_section('Record list and Actions menus', static function () use ($site, &$owner, $pdo, $prefix, $ownerId): void {
     foreach ([['menu-draft', 'drafts', 'Menu draft fixture', '2026-03-01 08:00:00'], ['menu-live', 'published', 'Menu live fixture', '2026-03-02 08:00:00']] as [$slug, $section, $title, $date]) {
         bms_upsert_database_content(['slug' => $slug, 'title' => $title, 'description' => '', 'body' => 'Menu fixture body.', 'date' => substr($date, 0, 10), 'stream_created_at' => $date], $section, $slug . '.md', $ownerId);

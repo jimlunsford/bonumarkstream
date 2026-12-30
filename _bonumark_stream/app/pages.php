@@ -524,5 +524,5 @@ function bms_delete_page_trash_item_permanently(int $id): array
 /** Delete every Page in Trash for good (bms_delete_trash_items()). */
 function bms_empty_page_trash(?int &$left = null): int
 {
-    return bms_delete_trash_items(bms_list_page_trash_items(), 'bms_delete_page_trash_item_permanently', $left);
+    return bms_delete_trash_items('bms_list_page_trash_items', 'bms_delete_page_trash_item_permanently', $left);
 }

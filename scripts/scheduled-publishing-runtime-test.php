@@ -541,4 +541,54 @@ bts_section('A post restored from Trash after its scheduled time', static functi
         'Once that one is published, it comes back as a draft, and stays one (' . $answer . ')');
 });
 
+bts_section('A run that can\'t read the posts says so', static function () use ($site, &$owner, $seed, $post, $runNow, $token): void {
+    $prefix = bts_site($site)['prefix'];
+    $root = bts_site($site)['root'];
+    $ids = $seed(['due' => ['halyard-due', 'Halyard due', 'scheduled', -60]]);
+    $key = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+        bms_set_setting('scheduled_tasks_web_cron_enabled', '1');
+        bts_out(bms_scheduled_tasks_generate_web_cron_key());
+        PHP);
+    $cron = static function () use ($site, $key): array {
+        $jar = [];
+        $answer = bts_request($site, '/api/v1/cron', $jar, null, ['headers' => ['X-Bonumark-Cron-Key: ' . $key]]);
+        return [$answer['status'], json_decode($answer['body'], true)['ok'] ?? null, bts_header($answer, 'Retry-After') !== ''];
+    };
+    /** The command line run as a host's cron job makes it: its exit code, ok, and message. */
+    $command = static function () use ($root): array {
+        $run = bts_capture([PHP_BINARY, $root . '/scripts/run-scheduled-tasks.php'], null, 60, null, $root);
+        $said = (array)json_decode(trim($run['stdout']), true);
+        return [$run['status'], $said['ok'] ?? null, (string)($said['message'] ?? '')];
+    };
+    bts_pdo()->exec("RENAME TABLE `{$prefix}posts` TO `{$prefix}posts_away`");
+    try {
+        [$web, $line, $screen] = [$cron(), $command(), $runNow()];
+    } finally {
+        bts_pdo()->exec("RENAME TABLE `{$prefix}posts_away` TO `{$prefix}posts`");
+    }
+    bts_check_same($web, [503, false, true], 'Web cron answers that it failed, and to try again:');
+    bts_check($line[0] === 1 && $line[1] === false && str_contains($line[2], 'could not be read'), 'The command says so, and ends with 1 (' . bts_show($line) . ')');
+    bts_check(str_contains($screen, 'could not be read') && !str_contains($screen, 'No due scheduled posts were waiting.'), 'So does Run Now (' . $screen . ')');
+    // The whole database can't be reached.
+    $config = (string)file_get_contents($root . '/_bonumark_stream/config.php');
+    file_put_contents($root . '/_bonumark_stream/config.php', str_replace("'host' => '" . getenv('BMS_DB_HOST') . "'", "'host' => '127.0.0.1:1'", $config));
+    try {
+        $line = $command();
+    } finally {
+        file_put_contents($root . '/_bonumark_stream/config.php', $config);
+    }
+    bts_check($line[0] === 1 && $line[1] === false && $line[2] === 'The site’s database could not be read, so no scheduled task ran. The server error log has the detail.', 'The command says so too when the database is gone (' . bts_show($line) . ')');
+    // One that isn't set up yet answers as before.
+    rename($root . '/_bonumark_stream/installed.lock', $root . '/_bonumark_stream/installed.lock.away');
+    try {
+        $line = $command();
+    } finally {
+        rename($root . '/_bonumark_stream/installed.lock.away', $root . '/_bonumark_stream/installed.lock');
+    }
+    bts_check_same($line, [0, true, 'Scheduled tasks are unavailable until Bonumark Stream is installed and ready.'], 'A site that isn\'t set up yet says that it isn\'t:');
+    [$web, $line] = [$cron(), $command()];
+    bts_check($web === [200, true, false] && $line[0] === 0 && $line[1] === true && $post($ids['due'])['status'] === 'published', 'With the posts back, a run publishes the one that was due (' . bts_show([$web, $line]) . ')');
+});
+
 bts_finish('Scheduled publishing runtime regression');

@@ -213,31 +213,35 @@ $sort = in_array($sort, ['date_desc', 'date_asc'], true) ? $sort : 'date_desc';
 // counts; the search and the sort apply in the query.
 $perPage = 25;
 $requestedPage = max(1, (int)(filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT) ?: 1));
-$counts = [
-    'draft' => bms_stream_query_count(['statuses' => ['draft']]),
-    'scheduled' => bms_stream_query_count(['statuses' => ['scheduled']]),
-    'published' => bms_stream_query_count(['statuses' => ['published']]),
-    'pinned' => bms_stream_query_count(['statuses' => ['published'], 'pinned' => true]),
-    'trash' => bms_trash_count(),
-];
+$counts = array_map('bms_lookup_or_null', [
+    'draft' => static fn(): int => bms_stream_query_count(['statuses' => ['draft']]),
+    'scheduled' => static fn(): int => bms_stream_query_count(['statuses' => ['scheduled']]),
+    'published' => static fn(): int => bms_stream_query_count(['statuses' => ['published']]),
+    'pinned' => static fn(): int => bms_stream_query_count(['statuses' => ['published'], 'pinned' => true]),
+    'trash' => static fn(): int => bms_trash_count(),
+]);
+$counts['all'] = isset($counts['draft'], $counts['scheduled'], $counts['published']) ? $counts['draft'] + $counts['scheduled'] + $counts['published'] : null;
 if ($status === 'trash') {
-    $list = bms_trash_query_page($q, $sort === 'date_asc', $perPage, $requestedPage);
-    $items = $list['items'];
+    $list = bms_lookup_or_null(static fn(): array => bms_trash_query_page($q, $sort === 'date_asc', $perPage, $requestedPage));
+    $items = $list['items'] ?? [];
 } else {
-    $list = bms_stream_query_paged([
+    $list = bms_lookup_or_null(static fn(): array => bms_stream_query_paged([
         'statuses' => $status === 'all' ? ['draft', 'scheduled', 'published'] : ($status === 'pinned' ? ['published'] : [$status]),
         'pinned' => $status === 'pinned',
         'admin_search' => $q,
         // Pinned posts are always listed newest pin first.
         'oldest_first' => $status !== 'pinned' && $sort === 'date_asc',
         'label_status' => true,
-    ], $perPage, $requestedPage);
-    $items = $list['pages'];
+    ], $perPage, $requestedPage));
+    $items = $list['pages'] ?? [];
+}
+if ($list === null) {
+    bms_admin_list_unread_status();
 }
 $items = bms_filter_content_items_for_current_user($items);
-$totalItems = $list['total'];
-$totalPages = $list['total_pages'];
-$currentPage = $list['page'];
+$totalItems = $list['total'] ?? 0;
+$totalPages = $list['total_pages'] ?? 1;
+$currentPage = $list['page'] ?? 1;
 $pageOffset = ($currentPage - 1) * $perPage;
 $pageUrl = static fn (int $page): string => bms_admin_url('content.php' . bms_query_string([
     'status' => $status !== 'all' ? $status : '',
@@ -252,12 +256,12 @@ bms_admin_header('Content');
   <p class="content-timezone">Dates: <?= htmlspecialchars(bms_site_timezone_name(), ENT_QUOTES, 'UTF-8') ?></p>
 </div>
 <nav class="content-filter" aria-label="Stream post status filters">
-  <a class="<?= $status === 'all' ? 'active' : '' ?>"<?= $status === 'all' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php'), ENT_QUOTES, 'UTF-8') ?>">All <span><?= $counts['draft'] + $counts['scheduled'] + $counts['published'] ?></span></a>
-  <a class="<?= $status === 'draft' ? 'active' : '' ?>"<?= $status === 'draft' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=draft'), ENT_QUOTES, 'UTF-8') ?>">Drafts <span><?= $counts['draft'] ?></span></a>
-  <a class="<?= $status === 'scheduled' ? 'active' : '' ?>"<?= $status === 'scheduled' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=scheduled'), ENT_QUOTES, 'UTF-8') ?>">Scheduled <span><?= $counts['scheduled'] ?></span></a>
-  <a class="<?= $status === 'published' ? 'active' : '' ?>"<?= $status === 'published' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=published'), ENT_QUOTES, 'UTF-8') ?>">Published <span><?= $counts['published'] ?></span></a>
-  <a class="<?= $status === 'pinned' ? 'active' : '' ?>"<?= $status === 'pinned' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=pinned'), ENT_QUOTES, 'UTF-8') ?>">Pinned <span><?= $counts['pinned'] ?></span></a>
-  <a class="<?= $status === 'trash' ? 'active' : '' ?>"<?= $status === 'trash' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=trash'), ENT_QUOTES, 'UTF-8') ?>">Trash <span><?= $counts['trash'] ?></span></a>
+  <a class="<?= $status === 'all' ? 'active' : '' ?>"<?= $status === 'all' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php'), ENT_QUOTES, 'UTF-8') ?>">All <span><?= $counts['all'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'draft' ? 'active' : '' ?>"<?= $status === 'draft' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=draft'), ENT_QUOTES, 'UTF-8') ?>">Drafts <span><?= $counts['draft'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'scheduled' ? 'active' : '' ?>"<?= $status === 'scheduled' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=scheduled'), ENT_QUOTES, 'UTF-8') ?>">Scheduled <span><?= $counts['scheduled'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'published' ? 'active' : '' ?>"<?= $status === 'published' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=published'), ENT_QUOTES, 'UTF-8') ?>">Published <span><?= $counts['published'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'pinned' ? 'active' : '' ?>"<?= $status === 'pinned' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=pinned'), ENT_QUOTES, 'UTF-8') ?>">Pinned <span><?= $counts['pinned'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'trash' ? 'active' : '' ?>"<?= $status === 'trash' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php?status=trash'), ENT_QUOTES, 'UTF-8') ?>">Trash <span><?= $counts['trash'] ?? '–' ?></span></a>
 </nav>
 
 
@@ -299,7 +303,9 @@ bms_admin_header('Content');
     <?php if ($status === 'pinned'): ?><p id="content-pinned-order" class="content-results-summary">Pinned posts are ordered by when they were pinned, newest first.</p><?php endif; ?>
   </div>
 
-  <?php if (!$items): ?>
+  <?php if ($list === null): ?>
+    <?= bms_admin_list_unread($status === 'trash' ? 'Trash' : 'This list') ?>
+  <?php elseif (!$items): ?>
     <div class="empty-state content-list-empty-state">
       <h2><?= $q !== '' ? 'No matching posts.' : ($status === 'trash' ? 'Trash is empty.' : 'No posts in this view.') ?></h2>
       <p><?= $q !== '' ? 'Try different search terms or clear the search to see all posts in this view.' : ($status === 'trash' ? 'Posts moved to Trash will appear here.' : ($status === 'all' ? 'Create your first Stream post from the Stream composer. Save a draft there when you need the full editor.' : 'Choose another status to find your posts.')) ?></p>

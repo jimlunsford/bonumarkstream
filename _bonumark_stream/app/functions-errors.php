@@ -81,6 +81,24 @@ function bms_log_lookup_failure(string $lookup, Throwable $e, bool $pageStands =
 }
 
 /**
+ * What $read gives, or null when the database could not be read for it: one
+ * of the lookups that go on with a default after that, such as an empty list
+ * (bms_log_lookup_failure()). A screen asks so to say that a list can't be
+ * read, and not that it is empty.
+ */
+function bms_lookup_or_null(callable $read): mixed
+{
+    $before = !empty($GLOBALS['bms_lookup_unread']);
+    $GLOBALS['bms_lookup_unread'] = false;
+    try {
+        $found = $read();
+        return empty($GLOBALS['bms_lookup_unread']) ? $found : null;
+    } finally {
+        $GLOBALS['bms_lookup_unread'] = $before || !empty($GLOBALS['bms_lookup_unread']);
+    }
+}
+
+/**
  * The message of a failure that Bonumark wrote for people to read, or ''.
  *
  * Bonumark throws a RuntimeException or an InvalidArgumentException, or one

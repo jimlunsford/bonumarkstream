@@ -43,9 +43,16 @@ $status = (string)($_GET['status'] ?? 'all');
 $status = in_array($status, ['all', 'draft', 'published', 'trash'], true) ? $status : 'all';
 $q = trim((string)($_GET['q'] ?? ''));
 
-$drafts = bms_list_page_records('draft');
-$published = bms_list_page_records('published');
-$trash = bms_list_page_trash_items();
+$drafts = bms_lookup_or_null(static fn(): array => bms_list_page_records('draft'));
+$published = bms_lookup_or_null(static fn(): array => bms_list_page_records('published'));
+$trash = bms_lookup_or_null('bms_list_page_trash_items');
+$counts = ['all' => isset($drafts, $published) ? count($drafts) + count($published) : null, 'draft' => $drafts === null ? null : count($drafts), 'published' => $published === null ? null : count($published), 'trash' => $trash === null ? null : count($trash)];
+$drafts ??= [];
+$published ??= [];
+$trash ??= [];
+if ($counts[$status] === null) {
+    bms_admin_list_unread_status();
+}
 foreach ($drafts as &$item) {
     $item['content_status'] = 'draft';
     $item['section'] = 'pages/drafts';
@@ -93,10 +100,10 @@ bms_admin_header('Pages', [
 ]);
 ?>
 <nav class="content-filter pages-content-filter" aria-label="Page status filters">
-  <a class="<?= $status === 'all' ? 'active' : '' ?>"<?= $status === 'all' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php'), ENT_QUOTES, 'UTF-8') ?>">All <span><?= count($drafts) + count($published) ?></span></a>
-  <a class="<?= $status === 'draft' ? 'active' : '' ?>"<?= $status === 'draft' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=draft'), ENT_QUOTES, 'UTF-8') ?>">Drafts <span><?= count($drafts) ?></span></a>
-  <a class="<?= $status === 'published' ? 'active' : '' ?>"<?= $status === 'published' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=published'), ENT_QUOTES, 'UTF-8') ?>">Published <span><?= count($published) ?></span></a>
-  <a class="<?= $status === 'trash' ? 'active' : '' ?>"<?= $status === 'trash' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=trash'), ENT_QUOTES, 'UTF-8') ?>">Trash <span><?= count($trash) ?></span></a>
+  <a class="<?= $status === 'all' ? 'active' : '' ?>"<?= $status === 'all' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php'), ENT_QUOTES, 'UTF-8') ?>">All <span><?= $counts['all'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'draft' ? 'active' : '' ?>"<?= $status === 'draft' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=draft'), ENT_QUOTES, 'UTF-8') ?>">Drafts <span><?= $counts['draft'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'published' ? 'active' : '' ?>"<?= $status === 'published' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=published'), ENT_QUOTES, 'UTF-8') ?>">Published <span><?= $counts['published'] ?? '–' ?></span></a>
+  <a class="<?= $status === 'trash' ? 'active' : '' ?>"<?= $status === 'trash' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('pages.php?status=trash'), ENT_QUOTES, 'UTF-8') ?>">Trash <span><?= $counts['trash'] ?? '–' ?></span></a>
 </nav>
 
 <?php if ($status === 'trash' && $trash): ?>
@@ -125,7 +132,9 @@ bms_admin_header('Pages', [
     </form>
   </div>
 
-  <?php if (!$items): ?>
+  <?php if ($counts[$status] === null): ?>
+    <?= bms_admin_list_unread($status === 'trash' ? 'Page Trash' : 'This list') ?>
+  <?php elseif (!$items): ?>
     <div class="empty-state content-list-empty-state">
       <h2><?= $q !== '' ? 'No matching pages.' : match ($status) {
           'trash' => 'Page Trash is empty.',
