@@ -355,6 +355,153 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await read(), 'say*two*', 'A pasted style is not read');
   });
 
+  // Work 93: the editor writes the marks itself, as elements. Selections are by
+  // the letters of the pane's texts.
+  await step('Bold and italics do what they say', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const pick = (from, to, on = page) => on.evaluate(([from, to]) => {
+      const visual = document.querySelector('#visual-editor'); visual.focus();
+      const at = (offset, end) => {
+        const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (!node.data.trim() && node.parentElement.matches('#visual-editor, blockquote, ul, ol')) { continue; }
+          if (offset < node.length || (end && offset === node.length)) { return [node, offset]; }
+          offset -= node.length;
+        }
+        return [visual, visual.childNodes.length];
+      };
+      const range = document.createRange(); range.setStart(...at(from, from === to)); range.setEnd(...at(to, true));
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    }, [from, to]);
+    const selected = () => page.evaluate(() => window.getSelection().toString());
+    const pressed = () => page.evaluate(async () => { await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); return ['bold', 'italic'].map((command) => document.querySelector('[data-command="' + command + '"]').getAttribute('aria-pressed') === 'true'); });
+    // What is selected, each press, and what is stored after it.
+    for (const [start, from, to, presses] of [
+      ['one two three', 4, 7, [['b', 'one **two** three'], ['i', 'one ***two*** three'], ['b', 'one *two* three'], ['i', 'one two three']]],
+      ['one **two** three', 0, 13, [['b', '**one two three**'], ['b', 'one two three']]],
+      ['**bold _in_ it** end', 5, 7, [['b', '**bold** _in_ **it** end'], ['b', '**bold** **_in_** **it** end']]],
+      ['*it **in** al* and', 3, 5, [['i', '*it* **in** *al* and'], ['b', '*it* in *al* and']]],
+      ['words words words', 0, 17, [['b', '**words words words**']]],
+      ['> quoted words\n>\n> more', 7, 12, [['i', '> quoted *words*\n>\n> more'], ['b', '> quoted ***words***\n>\n> more']]],
+      ['- one two\n- three\n  - four five', 4, 16, [['b', '- one **two**\n- **three**\n  - **four** five'], ['b', '- one two\n- three\n  - four five']]],
+      ['| a | b |\n| --- | --- |\n| c d | e |', 2, 5, [['i', '| a | b |\n| --- | --- |\n| *c d* | e |']]],
+      ['see [the docs](/x) now', 0, 7, [['b', '**see** [**the** docs](/x) now'], ['b', 'see [the docs](/x) now']]],
+      ['see [the docs](/x) now', 4, 12, [['b', 'see [**the docs**](/x) now']]],
+      ['see [the docs](/x) now', 0, 16, [['i', '*see [the docs](/x) now*']]],
+      // Code in a line has marks around it as a whole, or none.
+      ['a `code` b', 0, 8, [['b', '**a `code` b**'], ['b', 'a `code` b']]],
+      ['a `code` b', 2, 6, [['b', 'a **`code`** b'], ['b', 'a `code` b']]],
+      ['a `code` b', 3, 5, [['b', 'a `code` b']]],
+      // A heading shows in bold as it is.
+      ['## Some **head** line', 5, 9, [['b', '## Some head line'], ['b', '## Some head line'], ['i', '## Some *head* line']]],
+      ['one\n\n```\ncode\n```\n\nthree', 0, 12, [['b', '**one**\n\n```\ncode\n```\n\n**three**'], ['b', 'one\n\n```\ncode\n```\n\nthree']]],
+    ]) {
+      await fill(start); await pick(from, to);
+      const text = await selected();
+      for (const [press, expected] of presses) {
+        await key('Control+' + press);
+        const [bold, italic] = await pressed();
+        const still = await selected();
+        same([await read(), still], [expected, text], 'Ctrl+' + press.toUpperCase() + ' on "' + text.replace(/\n+/g, ' / ') + '" in ' + start.replace(/\n+/g, ' / ') + ', which stays selected');
+        await mode('visual'); await pick(from, to);
+        same(await pressed(), [bold, italic], 'The buttons show the same when it is opened again');
+      }
+    }
+    // Undo and Redo, across it too, with what was selected.
+    await fill('one two three'); await page.click('#visual-editor'); await key('Control+End'); await page.keyboard.type(' four');
+    await pick(4, 7); await key('Control+b'); await pick(8, 13); await key('Control+i'); await key('Control+End'); await page.keyboard.type(' x');
+    const steps = [await page.textContent('#visual-editor')];
+    const marks = () => page.evaluate(() => Array.from(document.querySelectorAll('#visual-editor strong, #visual-editor em')).map((node) => node.tagName + ' ' + node.textContent).join(', '));
+    for (let i = 0; i < 8 && await marks() === 'STRONG two, EM three'; i += 1) { await key('Control+z'); }
+    same([await marks(), await selected()], ['STRONG two', 'three'], 'Undo takes back the italics alone, and selects what they were on');
+    await key('Control+z');
+    same([await marks(), await selected(), (await page.textContent('#visual-editor')).trim()], ['', 'two', 'one two three four'], 'and then the bold');
+    await key('Control+y');
+    same([await marks(), await selected()], ['STRONG two', 'two'], 'Redo puts it on again');
+    await key('Control+y');
+    same([await marks(), await selected(), steps.length], ['STRONG two, EM three', 'three', 1], 'and the italics');
+    // Typed with a switch: in a quote, before code, in text that has both.
+    for (const [start, at, keys, expected] of [
+      ['> quoted', 6, ['^b', '^i', 'one', '^i', '^b', ' two'], '> quoted***one*** two'],
+      ['some `code` b', 5, ['^b', '^i', 'one', '^b', ' two'], 'some ***one*** *two*`code` b'],
+      ['***bold words***', 6, ['^b', 'x'], '***bold w**x**ords***'],
+      ['***bold words***', 6, ['^b', '^i', 'xy'], '***bold w***xy***ords***'],
+      ['***bold words***', 6, ['^i', 'x', '^i', 'y'], null],
+      ['[***the docs***](/x) z', 3, ['^b', 'q'], '[***the**q **docs***](/x) z'],
+      ['**one** two', 3, ['^i', 'x', '^b', 'y', '^i', 'z'], null],
+      ['## Head', 4, ['^b', 'x', '^i', 'y'], '## Headx*y*'],
+    ]) {
+      await fill(start); await pick(at, at);
+      const typed = [];
+      for (const one of keys) {
+        if (/^\^/.test(one)) { await key('Control+' + one[1]); typed.push(await pressed()); } else { await page.keyboard.type(one); }
+      }
+      const show = () => page.evaluate(() => { const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT); let seen = ''; while (walker.nextNode()) { const style = getComputedStyle(walker.currentNode.parentElement); for (const letter of walker.currentNode.data.replace(/\s+/g, '')) { seen += letter + (Number(style.fontWeight) >= 600 ? 'b' : '') + (style.fontStyle === 'normal' ? '' : 'i') + ' '; } } return seen; });
+      const seen = await show();
+      const stored = await read();
+      if (expected !== null) { same(stored, expected, keys.join(' ') + ' at letter ' + at + ' of ' + start); }
+      await mode('visual');
+      same(await show(), seen, 'Read again, ' + keys.join(' ') + ' in ' + start + ' shows each letter as it was typed');
+    }
+    // With an input method, as for Japanese.
+    const input = await context.newCDPSession(page);
+    const compose = async (text) => {
+      for (let length = 1; length <= text.length; length += 1) { await input.send('Input.imeSetComposition', {text: text.slice(0, length), selectionStart: length, selectionEnd: length}); }
+      await input.send('Input.insertText', {text});
+    };
+    for (const [start, at, keys, expected] of [
+      ['one', 3, ['^b'], 'one**\u3068\u3046x**'],
+      ['one', 3, ['^b', '^i'], 'one***\u3068\u3046x***'],
+      ['***one***', 2, ['^b', '^i'], '***on***\u3068\u3046x***e***'],
+      ['***one***', 2, ['^b'], '***on**\u3068\u3046x**e***'],
+      ['> quoted ***a***', 8, ['^b'], '> quoted ***a**\u3068\u3046x*'],
+    ]) {
+      await fill(start); await pick(at, at);
+      for (const one of keys) { await key('Control+' + one[1]); }
+      await compose('\u3068\u3046'); await page.keyboard.type('x');
+      same(await read(), expected, keys.join(' ') + ' and an input method at letter ' + at + ' of ' + start);
+    }
+    await input.detach();
+    // The buttons do what the keys do, and show what is on.
+    await fill('one **two** three'); await pick(4, 7);
+    const states = [await pressed()];
+    await page.click('[data-command="italic"]'); states.push(await pressed());
+    await pick(1, 1); states.push(await pressed()); await pick(5, 5); states.push(await pressed());
+    await key('Control+End'); await page.click('[data-command="bold"]'); states.push(await pressed()); await page.keyboard.type('x'); states.push(await pressed());
+    same([states, await read()], [[[true, false], [true, true], [false, false], [true, true], [true, false], [true, false]], 'one ***two*** three**x**'], 'The buttons show what is on where the caret or the selection is');
+    // Presses at random, one after another: each does what it says to what
+    // is selected, and to no other letter.
+    let seed = 93;
+    const random = (count) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * count); };
+    const words = ['some', 'words', '\u0434\u043e\u043c', '**bold**', '_italic_', '***both***', '**bold _in_ it**', '*it **in** al*', '[link](/x)', '`code`', 'end.'];
+    const letters = () => page.evaluate(() => { const visual = document.querySelector('#visual-editor'); const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT); const seen = []; while (walker.nextNode()) { const style = getComputedStyle(walker.currentNode.parentElement); for (const letter of walker.currentNode.data) { seen.push([letter, Number(style.fontWeight) >= 600, style.fontStyle !== 'normal']); } } return seen; });
+    const shownAs = (seen) => seen.filter((letter) => letter[0].trim()).map((letter) => letter[0] + (letter[1] ? 'b' : '') + (letter[2] ? 'i' : '')).join(' ');
+    const wrong = [];
+    let count = 0;
+    for (let text = 0; text < 40 && wrong.length < 3; text += 1) {
+      const start = Array.from({length: 2 + random(4)}, () => words[random(words.length)]).join(' ');
+      const did = [];
+      await fill(start);
+      for (let press = 0; press < 4; press += 1) {
+        const before = await letters();
+        const starts = before.map((letter, index) => [letter, index]).filter(([letter, index]) => letter[0].trim() && (index === 0 || !before[index - 1][0].trim())).map(([, index]) => index);
+        const from = starts[random(starts.length)];
+        let to = from;
+        for (let more = 1 + random(3); more > 0; more -= 1) { while (to < before.length && !before[to][0].trim()) { to += 1; } while (to < before.length && before[to][0].trim()) { to += 1; } }
+        const which = random(2);
+        const off = before.slice(from, to).filter((letter) => letter[0].trim()).every((letter) => letter[1 + which]);
+        await pick(from, to); await key(which ? 'Control+i' : 'Control+b'); did.push((which ? '^i ' : '^b ') + before.slice(from, to).map((letter) => letter[0]).join('')); count += 1;
+        const expected = before.map((letter, index) => { const other = letter.slice(); if (index >= from && index < to) { other[1 + which] = !off; } return other; });
+        if (shownAs(expected) !== shownAs(await letters())) { wrong.push([start, did]); break; }
+      }
+      const shown = shownAs(await letters());
+      const stored = await read(); await mode('visual');
+      if (shownAs(await letters()) !== shown) { wrong.push([start, did, stored]); }
+    }
+    same([count >= 150, wrong], [true, []], 'Each of ' + count + ' presses on a random selection does what it says, and is stored so');
+  });
+
   await step('Text a code box shows', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const boxed = 'Run:\n\n```sh\nls\ncd x\n```\n\nThen **read** it.\n\nEnd.';

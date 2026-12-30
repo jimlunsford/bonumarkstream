@@ -435,7 +435,7 @@ bts_section('In Chrome', static function () use ($site, $ids, $marked): void {
     }
     bts_run($site, '$pdo->exec("DELETE FROM `{$prefix}throttle_hits`");');
     $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'ids' => $ids, 'photos' => $photos, 'addresses' => $marked]);
-    $status = bts_command(['node', __DIR__ . '/editor-writing-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log', 240)['status'];
+    $status = bts_command(['node', __DIR__ . '/editor-writing-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log', 600)['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     foreach ((array)($result['checks'] ?? []) as [$passed, $label, $seen]) {
         bts_check($passed, $label . ($passed ? '' : ' (' . $seen . ')'));

@@ -700,6 +700,12 @@ body.bonumark-admin .visual-toolbar button:hover {
   color: var(--admin-text);
 }
 
+body.bonumark-admin .visual-toolbar button[aria-pressed="true"] {
+  background: var(--admin-selected);
+  border-color: var(--admin-accent);
+  color: var(--admin-accent);
+}
+
 body.bonumark-admin .visual-editor,
 body.bonumark-admin .visual-preview {
   background: var(--admin-bg);

@@ -525,7 +525,7 @@ body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) :is(.edi
   min-height: 44px;
 }
 
-body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) :is(.editor-tab.active, .editor-tab:hover, .visual-toolbar button:hover) {
+body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) :is(.editor-tab.active, .editor-tab:hover, .visual-toolbar button:hover, .visual-toolbar button[aria-pressed="true"]) {
   background: var(--admin-selected);
   border-color: var(--admin-accent);
   color: var(--admin-accent);
