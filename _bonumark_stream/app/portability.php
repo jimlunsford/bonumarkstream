@@ -241,7 +241,13 @@ function bms_portability_export_document(array $page): string
     // publication time), with this site's UTC offset so another site reads
     // the same instant, and the tags kept in the term tables.
     $frontMatter = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
-    $exportPage['stream_created_at'] = bms_portability_local_time_with_offset((string)($frontMatter['stream_created_at'] ?? ''));
+    $createdAt = trim((string)($frontMatter['stream_created_at'] ?? ''));
+    // A post edited in the full editor once it was out, or published by its
+    // schedule, has its publish time there, which is kept in UTC.
+    $publishTime = $createdAt !== '' && bms_revision_time_clock($createdAt, $page) === 'utc' ? bms_parse_timestamp($createdAt, bms_utc_timezone()) : null;
+    $exportPage['stream_created_at'] = $publishTime !== null
+        ? (new DateTimeImmutable('@' . $publishTime))->setTimezone(bms_site_timezone())->format('Y-m-d\TH:i:sP')
+        : bms_portability_local_time_with_offset($createdAt);
     $postId = (int)($page['post_id'] ?? 0);
     if ((string)($page['content_type'] ?? $page['post_type'] ?? 'stream') === 'stream' && empty($page['tags']) && $postId > 0) {
         $exportPage['tags'] = bms_portability_post_tags($postId);

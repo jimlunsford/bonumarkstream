@@ -341,6 +341,43 @@ bts_section('An export from before Work 53, without offsets', static function ()
     bts_site_stop($sites['D']);
 });
 
+bts_section('A post edited once it was out, and one its schedule published', static function () use (&$sites, $source, $zones): void {
+    // The full editor and the schedule keep the publish time, in UTC, where a
+    // post's own time was. The page shows 20:20 in Phoenix.
+    $site = $sites['A'];
+    $owner = bts_login($site);
+    $id = (int)(bts_row($site, 'posts', "slug = 'summer-note'")['id'] ?? 0);
+    $path = '/admin/edit.php?id=' . $id;
+    $saved = bts_request($site, $path, $owner, ['body_markdown' => 'A warm evening by the water, edited.'] + bts_form_fields(bts_request($site, $path, $owner)['body'], 'name="body_markdown"'));
+    bts_pdo()->exec('UPDATE `' . bts_site($site)['prefix'] . "posts` SET scheduled_at = '2025-08-01 15:00:00' WHERE slug = 'future-plan'");
+    $kept = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+        bms_run_due_scheduled_posts(5);
+        $kept = [];
+        foreach ($pdo->query('SELECT slug, status, published_at, content_front_matter FROM `' . $prefix . "posts` WHERE slug IN ('summer-note', 'future-plan') ORDER BY slug DESC")->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $kept[$row['slug']] = [$row['status'], $row['published_at'], json_decode((string)$row['content_front_matter'], true)['stream_created_at'] ?? ''];
+        }
+        bts_out($kept);
+        PHP);
+    $out = $kept['future-plan'][1] ?? '';
+    bts_expect($saved['status'] === 302 && ($kept['summer-note'] ?? null) === ['published', '2025-07-02 03:20:00', '2025-07-02 03:20:00'] && ($kept['future-plan'] ?? null) === ['published', $out, $out], 'Both hold their publish time in UTC');
+    $documents = sites_documents(sites_export($site, $owner));
+    $times = static function (string $slug) use ($documents): array {
+        $document = $documents['markdown/posts/published/' . $slug . '.md'] ?? '';
+        return array_map(static fn(string $name): string => preg_match('/^' . $name . ': "?([^"\n]*)"?$/m', $document, $match) === 1 ? $match[1] : '', ['stream_created_at', 'published_at']);
+    };
+    bts_check_same($times('summer-note'), ['2025-07-01T20:20:00-07:00', '2025-07-02T03:20:00Z'], 'The edited post\'s file gives the time its page shows, and its publish time');
+    bts_check_same($times('future-plan')[0], (new DateTimeImmutable($out, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($zones['A']))->format('Y-m-d\TH:i:sP'), 'So does the other one\'s');
+    // A post that was not edited keeps the time it was made.
+    bts_check_same($times('first-light')[0], '2026-01-05T22:30:00-07:00', 'The file of a post nobody edited gives the time it was made');
+    $sites['E'] = bts_site_start(['source' => $source, 'timezone' => $zones['B']]);
+    $other = bts_login($sites['E']);
+    sites_import($sites['E'], $other, sites_export($site, $owner));
+    $records = (array)bts_run($sites['E'], SITES_RECORDS);
+    bts_check(($records['records']['stream:summer-note']['created_instant'] ?? '') === '2025-07-02T03:20:00Z' && ($records['records']['stream:summer-note']['public_time'] ?? '') === '2025-07-02T03:20:00Z', 'Imported in Kolkata, the edited post\'s own time is that moment too');
+    bts_site_stop($sites['E']);
+});
+
 if ($previous !== '') {
     bts_section('A Full export written by the earlier version at ' . $previous, static function () use ($previous, $source, $zones): void {
         $old = bts_site_start(['source' => $previous, 'timezone' => $zones['A']]);
