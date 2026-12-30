@@ -1246,6 +1246,34 @@ function bms_install_base_url_from_request(): string
     return $origin . $dir;
 }
 
+/**
+ * Do $work once the answer to this request has gone out, so that how long it
+ * takes doesn't show in the answer: where PHP can end a request and go on, as
+ * under PHP-FPM and LiteSpeed. Elsewhere it is done now. $work changes neither
+ * the answer nor the session, which is stored by then, and what fails in it
+ * after the answer is logged.
+ */
+function bms_after_answer(callable $work): void
+{
+    $finish = array_values(array_filter(['fastcgi_finish_request', 'litespeed_finish_request'], 'function_exists'))[0] ?? null;
+    if ($finish === null) {
+        $work();
+        return;
+    }
+    register_shutdown_function(static function () use ($work, $finish): void {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        ignore_user_abort(true);
+        $finish();
+        try {
+            $work();
+        } catch (Throwable $e) {
+            bms_log_sanitized_exception('after-answer', $e);
+        }
+    });
+}
+
 function bms_redirect(string $url): never
 {
     header('Location: ' . $url);

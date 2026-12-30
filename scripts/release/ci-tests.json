@@ -273,7 +273,11 @@
     },
     {
       "name": "Run password reset links HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 13, "php81-mariadb": 12, "php83-mysql": 12, "php83-mariadb": 12, "php84-mariadb": 13, "php85-mysql": 14},
+      "env": {
+        "BMS_RESET_LINKS_TEST_REQUIRE": "1"
+      },
+      "note": "GitHub's Ubuntu runners have Nginx and PHP-FPM: without either, the part where the answer goes out before the mail fails instead of being skipped.",
       "run": [
         "php scripts/reset-links-runtime-test.php"
       ]

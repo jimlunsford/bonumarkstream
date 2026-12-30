@@ -117,6 +117,12 @@ function bms_password_recovery_send_email(array $user, string $token): void
     bms_mail_send($settings, $message);
 }
 
+/**
+ * Ask for a reset link for the account $identifier names. The answer is the
+ * same whether or not there is one, and where PHP can, it goes out before
+ * the link is stored and mailed (bms_after_answer()), so how long it takes
+ * says nothing either.
+ */
 function bms_password_recovery_request_reset(string $identifier): string
 {
     $identifier = trim($identifier);
@@ -134,18 +140,20 @@ function bms_password_recovery_request_reset(string $identifier): string
         return bms_password_recovery_public_message();
     }
 
-    try {
-        $user = bms_find_user_by_username_or_email($identifier, 'active');
-        $email = is_array($user) ? trim((string)($user['email'] ?? '')) : '';
-        if ($user && $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) && bms_password_recovery_account_allowed((int)$user['id'])) {
-            $token = bms_password_recovery_token();
-            if (bms_password_recovery_store_token((int)$user['id'], $token, (string)$user['email'])) {
-                bms_password_recovery_send_email($user, $token);
+    bms_after_answer(static function () use ($identifier): void {
+        try {
+            $user = bms_find_user_by_username_or_email($identifier, 'active');
+            $email = is_array($user) ? trim((string)($user['email'] ?? '')) : '';
+            if ($user && $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) && bms_password_recovery_account_allowed((int)$user['id'])) {
+                $token = bms_password_recovery_token();
+                if (bms_password_recovery_store_token((int)$user['id'], $token, (string)$user['email'])) {
+                    bms_password_recovery_send_email($user, $token);
+                }
             }
+        } catch (Throwable $e) {
+            // The answer is the same whether or not an email was sent.
         }
-    } catch (Throwable $e) {
-        // The answer is the same whether or not an email was sent.
-    }
+    });
 
     return bms_password_recovery_public_message();
 }

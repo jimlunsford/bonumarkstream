@@ -16,8 +16,15 @@
  *
  * A link the account did not act on still sets a new password.
  *
+ * Under PHP-FPM, where PHP can end an answer and go on, a password reset and
+ * a resent verification answer before their mail goes out (Work 93), as soon
+ * for a name that has an account as for one that has none, in the same words.
+ * The mail follows, its link works, and one that can't be sent is logged.
+ *
  * BMS_RESET_LINKS_TEST_SOURCE optionally selects the application tree to
- * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
+ * test, for example a checkout of an earlier commit. With
+ * BMS_RESET_LINKS_TEST_REQUIRE=1 the test fails where there is no PHP-FPM or
+ * Nginx; otherwise that part is skipped there. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
  * random bms_t* tables are created and removed.
  */
@@ -29,6 +36,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require __DIR__ . '/fixtures/disposable-site.php';
+require __DIR__ . '/fixtures/fpm-site.php';
 bts_require_database();
 
 $source = rtrim((string)getenv('BMS_RESET_LINKS_TEST_SOURCE') ?: dirname(__DIR__), '/');
@@ -209,6 +217,67 @@ bts_section('An email address change stops the unused reset links', static funct
     bts_request($site, $editor, $owner, $fields);
     bts_check((string)(bts_row($site, 'users', 'id = ?', [$id])['email'] ?? '') === 'edited-new@example.test', 'The owner changes the Commenter\'s address in the account editor');
     bts_check($token !== '' && !rl_link_works($site, $token, 'edited'), 'The reset link sent to the earlier address no longer works');
+});
+
+bts_section('Under PHP-FPM, the answer goes out before the mail', static function () use ($source, $mail): void {
+    if (bts_fpm_missing('The answer before the mail', (string)getenv('BMS_RESET_LINKS_TEST_REQUIRE')) !== '') {
+        return;
+    }
+    // A Sendmail program that takes its time, and one that refuses.
+    $slow = $mail . '/slow-sendmail';
+    file_put_contents($slow, "#!/bin/sh\nif [ -f " . escapeshellarg($mail . '/refuse') . " ]; then exit 75; fi\nsleep 2\nn=\$(date +%s%N)\ncat > " . escapeshellarg($mail) . "/message-\$n.eml\nexit 0\n");
+    chmod($slow, 0700);
+    $site = bts_site_start(['source' => $source, 'address' => bts_free_address(), 'serve' => false, 'config' => [
+        'mail_transport' => 'sendmail', 'mail_sendmail_path' => $slow, 'mail_from_email' => 'sender@example.test', 'mail_from_name' => 'Reset Links Fixture',
+        'registration_mode' => 'open', 'registration_require_email_verification' => '1', 'trusted_proxies' => ['127.0.0.1'],
+    ]]);
+    try {
+        rl_commenter($site, 'known');
+        rl_commenter($site, 'waiting');
+        bts_run($site, '$pdo->exec("UPDATE `{$prefix}users` SET status = \'pending\', email_verified_at = NULL WHERE username = \'waiting\'"); bts_out(true);');
+        bts_fpm_serve($site, [], static function (string $log) use ($site, $mail): void {
+            // Sends the form for $name: whether the answer took under a second, its notice, and whether the visitor's session still takes a form after it.
+            $ask = static function (string $action, string $name) use ($site): array {
+                $jar = [];
+                $options = rl_from();
+                $page = bts_request($site, '/account.php?action=' . ($action === 'forgot_password' ? 'forgot' : 'login'), $jar, null, $options);
+                $form = array_merge(bts_form_fields($page['body'], 'value="' . $action . '"'), ['username_or_email' => $name]);
+                $started = microtime(true);
+                $answer = bts_request($site, '/account.php', $jar, $form, $options);
+                $took = microtime(true) - $started;
+                preg_match('/<div class="account-notice[^"]*"[^>]*>(.*?)<\/div>/s', $answer['body'], $notice);
+                $again = bts_request($site, '/account.php?action=forgot', $jar, null, $options);
+                return [$took < 1.0 ? 'at once' : 'after ' . round($took, 1) . ' s', trim(strip_tags($notice[1] ?? '')), $again['status']];
+            };
+            $arrived = static function (int $before): bool {
+                for ($try = 0; $try < 120 && count(rl_mail()) <= $before; $try++) {
+                    usleep(50000);
+                }
+                return count(rl_mail()) === $before + 1;
+            };
+            $words = ['forgot_password' => 'If an account matches that information, a password reset email has been sent.', 'resend_verification' => 'If that account is pending email verification, a fresh verification link has been sent.'];
+            foreach (['forgot_password' => 'known', 'resend_verification' => 'waiting'] as $action => $name) {
+                $before = count(rl_mail());
+                $usual = ['at once', $words[$action], 200];
+                bts_check_same([$ask($action, $name), $ask($action, 'nobody')], [$usual, $usual], ($action === 'forgot_password' ? 'A password reset' : 'A new verification email') . ' for a name with an account, and for one without: when it answers, and what');
+                bts_check($arrived($before), 'The mail follows, one');
+            }
+            bts_check(rl_link_works($site, rl_mail_token('reset'), 'known'), 'The reset link sets a new password');
+            $jar = [];
+            bts_check(str_contains(bts_request($site, '/account.php?action=verify&token=' . rl_mail_token('verify'), $jar)['body'], 'Email verified.'), 'The verification link verifies the account');
+
+            bts_run($site, '$pdo->exec("UPDATE `{$prefix}users` SET status = \'pending\', email_verified_at = NULL WHERE username = \'waiting\'"); bts_out(true);');
+            touch($mail . '/refuse');
+            bts_check_same($ask('resend_verification', 'waiting'), ['at once', $words['resend_verification'], 200], 'A mail that can\'t be sent changes nothing in the answer');
+            for ($try = 0; $try < 60 && !str_contains((string)@file_get_contents($log), 'verification-resend'); $try++) {
+                usleep(50000);
+            }
+            bts_check(str_contains((string)@file_get_contents($log), 'Bonumark Stream mail error [verification-resend]'), 'And the error log says so');
+            unlink($mail . '/refuse');
+        });
+    } finally {
+        bts_site_stop($site);
+    }
 });
 
 bts_finish('Reset links runtime test');

@@ -571,6 +571,11 @@ function bms_registration_create_public_account(string $username, string $displa
     ];
 }
 
+/**
+ * Mail a fresh verification link to the pending account $usernameOrEmail
+ * names. The answer is the same whether or not there is one, and where PHP
+ * can, it goes out before the mail does (bms_after_answer()).
+ */
 function bms_registration_resend_verification(string $usernameOrEmail): string
 {
     if (!bms_registration_require_email_verification()) {
@@ -592,7 +597,10 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
 
     $user = bms_find_user_by_username_or_email($needle, 'pending');
 
-    if (is_array($user) && trim((string)($user['email_verified_at'] ?? '')) === '' && bms_registration_resend_account_allowed((int)$user['id'])) {
+    bms_after_answer(static function () use ($user): void {
+        if (!is_array($user) || trim((string)($user['email_verified_at'] ?? '')) !== '' || !bms_registration_resend_account_allowed((int)$user['id'])) {
+            return;
+        }
         try {
             $mailAllowed = bms_registration_verification_mail_take() > 0;
         } catch (BmsThrottleUnavailableException $e) {
@@ -616,7 +624,7 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
                 bms_registration_store_verification_token((int)$user['id'], $token, (string)($user['email'] ?? ''));
             }
         }
-    }
+    });
 
     return bms_registration_resend_generic_message();
 }
