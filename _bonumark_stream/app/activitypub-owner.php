@@ -742,8 +742,10 @@ function bms_activitypub_remote_note_data(array $note, string $actorUri): array
     if (strlen($humanUrl) > bms_activitypub_identifier_max_bytes()) {
         $humanUrl = bms_activitypub_remote_link_url($objectUri);
     }
+    $inReplyTo = bms_activitypub_note_in_reply_to($note);
     $metadata = [
-        'inReplyTo' => bms_activitypub_remote_link_url(bms_activitypub_target_object_id($note['inReplyTo'] ?? null)),
+        // As its own server has it, so that the conversation finds that note.
+        'inReplyTo' => bms_activitypub_identifier_link_url($inReplyTo) !== '' ? $inReplyTo : '',
         'sensitive' => !empty($note['sensitive']),
         'summary' => bms_activitypub_remote_plain_text(is_string($note['summary'] ?? null) ? (string)$note['summary'] : '', 1000),
         'media' => $media,

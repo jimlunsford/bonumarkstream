@@ -23,6 +23,8 @@
  *   under way takes its places too; the account counts under any spelling
  *   of its id that the site takes for it; a Create of a note that another
  *   request caches while it is under way adds no note, and takes no place;
+ * - a followed account's note that answers an http: address is kept, without
+ *   that link (Work 93);
  * - a followed account's note whose link is longer than 500 bytes is kept,
  *   and links to its id instead, in the inbox and in the owner's like,
  *   boost or reply of a note the site fetches.
@@ -373,6 +375,33 @@ bts_section('A Create of a note that another request caches while it is under wa
     bts_check(in_array($response['result'], ['remote_note_updated', 'database error 1020'], true)
         && ($cached((string)$raced['id'])['source_activity_uri'] ?? '') === $first && $accountPlaces($racer) === 0 && $networkPlaces($network) === 0,
         'The second adds no note, and keeps no places: the note is the first\'s (' . $brief($response) . ', ' . $accountPlaces($racer) . ' and ' . $networkPlaces($network) . ' taken)');
+});
+
+bts_section('A note that answers an http: address is kept, without that link', static function () use ($follow, $send, $note, $wrap, $cached, $accountPlaces, $networkPlaces): void {
+    $account = $follow('https://answers.example/users/ana', '198.51.100.90');
+    $metadata = static fn(string $id): array => (array)json_decode((string)($cached($id)['metadata_json'] ?? ''), true);
+    $asks = ['http' => 'http://old.example/notes/1', 'HTTP, as an object' => ['type' => 'Note', 'id' => 'HTTP://old.example/notes/2'], 'https' => 'https://other.example/notes/3', 'letters past ASCII' => 'https://other.example/notes/Überfahrt', 'nothing' => null];
+    $got = [];
+    foreach ($asks as $what => $inReplyTo) {
+        $suffix = 'answer-' . count($got);
+        $answer = $send($wrap('Create', $note($account, $suffix, $inReplyTo === null ? [] : ['inReplyTo' => $inReplyTo]), $suffix), '198.51.100.90');
+        $id = $account . '/notes/' . $suffix;
+        $row = bms_activitypub_following_presentation_row($cached($id) + ['object_uri' => $id]);
+        $got[$what] = [$answer['status'], $answer['result'], $metadata($id)['inReplyTo'] ?? null, $row['in_reply_to'], $row['in_reply_to_label']];
+    }
+    bts_check_same($got, [
+        'http' => [202, 'remote_note_cached', '', '', ''],
+        'HTTP, as an object' => [202, 'remote_note_cached', '', '', ''],
+        'https' => [202, 'remote_note_cached', 'https://other.example/notes/3', 'https://other.example/notes/3', 'a post on other.example'],
+        'letters past ASCII' => [202, 'remote_note_cached', 'https://other.example/notes/Überfahrt', 'https://other.example/notes/%C3%9Cberfahrt', 'a post on other.example'],
+        'nothing' => [202, 'remote_note_cached', '', '', ''],
+    ], 'Each is taken, and says what it answers where that can be linked');
+    bts_check($accountPlaces($account) === 5, 'Each takes one of the account\'s places (' . $accountPlaces($account) . ')');
+    // An Update of one, and one from an account nobody here follows.
+    $update = $send($wrap('Update', $note($account, 'answer-0', ['inReplyTo' => 'http://old.example/notes/1', 'content' => '<p>Changed.</p>']), 'answer-0'), '198.51.100.90');
+    bts_check($update['result'] === 'remote_note_updated' && $cached($account . '/notes/answer-0')['content_text'] === 'Changed.', 'An Update of such a note changes it (' . bts_show($update) . ')');
+    $bad = $send($wrap('Create', $note($account, 'answer-bad', ['inReplyTo' => 'https://user:word@other.example/notes/4']), 'answer-bad'), '198.51.100.90');
+    bts_check($bad['status'] === 400 && $cached($account . '/notes/answer-bad') === [], 'One that names an address no ID can be is refused, as before (' . bts_show($bad) . ')');
 });
 
 bts_section('A note whose link is longer than 500 bytes is kept, and links to its id', static function () use ($follow, $send, $note, $wrap, $cached, $brief, &$documents, $fetcher, $resolver): void {

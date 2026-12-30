@@ -716,7 +716,7 @@ function bms_activitypub_activity_adds_followed_note(array $activity): bool
         $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
         $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
         $noteActor = bms_activitypub_note_actor($note);
-        $inReplyTo = bms_activitypub_target_object_id($note['inReplyTo'] ?? null);
+        $inReplyTo = bms_activitypub_note_in_reply_to($note);
         $inReplyTo = $inReplyTo !== '' ? bms_activitypub_identifier_uri($inReplyTo, false) : '';
     } catch (BmsActivityPubSecurityException $e) {
         return false;
@@ -863,6 +863,17 @@ function bms_activitypub_target_object_id(mixed $object): string
         return bms_activitypub_text_field($object, 'id');
     }
     return '';
+}
+
+/**
+ * The ID of what $note answers, or '' when it answers nothing. An http:
+ * address, which no post this site has or keeps is at, is left out: the note
+ * is taken without it.
+ */
+function bms_activitypub_note_in_reply_to(array $note): string
+{
+    $inReplyTo = bms_activitypub_target_object_id($note['inReplyTo'] ?? null);
+    return stripos($inReplyTo, 'http://') === 0 ? '' : $inReplyTo;
 }
 
 function bms_activitypub_insert_replay_fingerprint(array $verification): bool
@@ -1638,7 +1649,7 @@ function bms_activitypub_process_create_or_cache(array $activity, array $remoteA
     if (!is_array($note) || array_is_list($note)) {
         return bms_activitypub_process_reply_create($activity, $remoteActor, $receiptId);
     }
-    $inReplyTo = bms_activitypub_target_object_id($note['inReplyTo'] ?? null);
+    $inReplyTo = bms_activitypub_note_in_reply_to($note);
     if ($inReplyTo !== '') {
         $result = bms_activitypub_process_reply_create($activity, $remoteActor, $receiptId);
         if ($result !== 'reply_unknown_target') {
