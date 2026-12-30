@@ -17,6 +17,10 @@
  *   is signed out once, and keeps the rest of what it holds: the owner who
  *   signs in again on the page Admin > Upgrade opened after an upgrade sees
  *   the upgrade complete. A remembered device signs such a session back in.
+ * - A notice that waits for the next page is shown only to the account it was
+ *   made for (Work 93): not to one that signs in in the same browser after
+ *   the first was signed out from another device. The first, signing in
+ *   again, has it.
  *
  * Each planted session is a session file written in the store, as a visitor
  * gets one from the site, with the record of the cookie the site sent for
@@ -177,6 +181,31 @@ bts_section('A session signed in before sessions carried the install fingerprint
     $jar = [SB_COOKIE => $id, 'bms_remember' => (string)$remembered['bms_remember']];
     bts_check(sb_dashboard($site, $jar)['status'] === 200, 'A remembered device signs an earlier session back in');
     bts_check(sb_dashboard($site, $jar)['status'] === 200 && str_contains(sb_stored($site, (string)$jar[SB_COOKIE]), 'bms_install|'), 'From then on the session carries the install fingerprint');
+});
+
+bts_section('A notice waits for the account it was made for', static function () use ($site): void {
+    bts_run($site, "bms_set_setting('registration_mode', 'invite');\nbts_out(true);");
+    // The owner makes an invite code, whose notice the next Admin page shows,
+    // and is signed out from another device before it opens. $then signs in.
+    $waiting = static function (string $username, string $password, string $signInPath) use ($site): array {
+        $jar = bts_login($site);
+        $page = bts_request($site, '/admin/registration.php', $jar);
+        $made = bts_request($site, '/admin/registration.php', $jar, ['csrf_token' => sb_token($page), 'action' => 'create_invite', 'label' => 'For a friend', 'max_uses' => '1', 'expires_at' => '']);
+        $other = bts_login($site);
+        $account = bts_request($site, '/admin/user.php', $other);
+        bts_request($site, '/admin/user.php', $other, ['csrf_token' => sb_token($account), 'action' => 'sign_out_other_devices']);
+        $form = bts_form_fields(bts_request($site, $signInPath, $jar)['body'], 'name="password"');
+        $signIn = bts_request($site, $signInPath, $jar, array_merge($form, ['username' => $username, 'password' => $password]));
+        $seen = '';
+        foreach (['/account.php', '/', '/admin/index.php', '/admin/registration.php'] as $path) {
+            $seen .= bts_request($site, $path, $jar)['body'];
+        }
+        return [$made['status'], $signIn['status'], substr_count($seen, 'Invite code created:')];
+    };
+    foreach (['/account.php', '/admin/login.php'] as $path) {
+        bts_check_same($waiting('owner', BTS_OWNER_PASSWORD, $path), [302, 302, 1], 'The owner signs in again at ' . $path . ': the notice is there, once');
+        bts_check_same($waiting('changer', SB_PASSWORD, $path), [302, 302, 0], 'A commenter signs in there in the owner\'s place: no page has it');
+    }
 });
 
 bts_finish('Session binding runtime test');

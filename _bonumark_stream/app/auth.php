@@ -220,8 +220,12 @@ function bms_delete_session_cookie(): void
     bms_remove_session_cookie();
 }
 
+/** End this session's sign-in. What waits in it stays, with whose session it was, for the next sign-in (bms_bind_login_session()). */
 function bms_clear_login_session(): void
 {
+    if ((int)($_SESSION['bms_user_id'] ?? 0) > 0) {
+        $_SESSION['bms_session_was_of'] = (int)$_SESSION['bms_user_id'];
+    }
     unset($_SESSION['bms_logged_in'], $_SESSION['bms_user_id'], $_SESSION['bms_session_version'], $_SESSION['bms_signed_in_at'], $_SESSION['bms_install']);
 }
 
@@ -278,10 +282,18 @@ function bms_user_session_version(array $user): int
 /**
  * Sign this session in as $user. $signedInAt is when the sign-in happened
  * (bms_session_signed_in_at()): now, unless a remembered device resumes the
- * sign-in it was remembered with (bms_restore_remembered_login()).
+ * sign-in it was remembered with (bms_restore_remembered_login()). A notice
+ * that waits for the next page is for the account it was made for: when the
+ * session was another's, it goes, and so do the names of that account's
+ * editor copies.
  */
 function bms_bind_login_session(array $user, ?int $signedInAt = null): void
 {
+    $before = (int)($_SESSION['bms_user_id'] ?? $_SESSION['bms_session_was_of'] ?? 0);
+    if ($before > 0 && $before !== (int)$user['id']) {
+        unset($_SESSION['flash'], $_SESSION['bms_account_notice'], $_SESSION['bms_saved_editor_copies']);
+    }
+    unset($_SESSION['bms_session_was_of']);
     $_SESSION['bms_logged_in'] = true;
     $_SESSION['bms_user_id'] = (int)$user['id'];
     $_SESSION['bms_session_version'] = bms_user_session_version($user);
