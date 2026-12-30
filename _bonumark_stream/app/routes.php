@@ -126,7 +126,8 @@ function bms_handle_account_route(): void
             // Who is signed in can't be read: this browser was.
             $signedIn = bms_session_holds_sign_in();
         }
-        $carried = $signedIn ? $carried : null;
+        // Asking can sign another account in, by a device it remembered here.
+        $carried = $signedIn ? $_SESSION['bms_account_notice'] ?? null : null;
     }
     // A page that fails says it itself (bms_public_route_answers()).
     if ($carried !== null && !bms_page_is_shown_to_no_one()) {
