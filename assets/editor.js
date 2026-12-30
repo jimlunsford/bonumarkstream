@@ -1984,13 +1984,17 @@
     }
     const written = mdMarkedText(nodes, singleLine);
     if (!/https?:\/\//i.test(written) || !/[*_]/.test(written)) { return written; }
-    // Letters typed on to an address become a part of it, as before.
-    const read = mdShownOf(written).replace(/<a>/g, '');
-    if (read === mdShown(nodes).replace(/<a>/g, '')) { return written; }
+    // Letters typed on to an address become a part of it, as before. One that
+    // the letters before it would keep from being a link is written as one.
+    function letters(shown) { return shown.replace(/<a>/g, ''); }
+    function links(shown) { return shown.split('<a>').length; }
+    const shown = mdShown(nodes);
+    const read = mdShownOf(written);
+    if (letters(read) === letters(shown) && links(read) >= links(shown)) { return written; }
     const labelled = mdLabelledAddresses(nodes);
     if (labelled === nodes) { return written; }
     const markdown = mdMarkedText(labelled, singleLine);
-    return mdShownOf(markdown).replace(/<a>/g, '') === mdShown(nodes).replace(/<a>/g, '') ? markdown : written;
+    return letters(mdShownOf(markdown)) === letters(shown) ? markdown : written;
   }
 
   // The Markdown of nodes, with marks that read as they show. Bold and
@@ -3171,30 +3175,195 @@
     return documentLevel ? mdMergeVisual(documentLevel, container) : htmlToMarkdown(container.innerHTML);
   }
 
-  // Leaves a changed copy of the pane as the browser keeps one it changed
-  // itself: with text of its own in a paragraph, and without the blocks a
-  // selection emptied, but for the one the caret is in, or the white space
-  // between two blocks.
-  function tidyPaneCopy(copy, caretNode) {
-    let paragraph = null;
-    [copy].concat(Array.from(copy.querySelectorAll('blockquote, .editor-protected-block'))).forEach(function (holder) {
-      Array.from(holder.childNodes).forEach(function (node) {
-        const beside = [node.previousSibling, node.nextSibling].filter(Boolean);
-        if (node.nodeType === Node.TEXT_NODE && mdNodeIsEmpty(node) && beside.every(mdIsBlockNode)) { node.remove(); }
-      });
+  // The blocks of a pane, and what stands beside them: not the white space
+  // between two.
+  function paneBlocks(pane) {
+    return Array.from(pane.childNodes).filter(function (node) { return !isPaneGap(node); });
+  }
+
+  // Leaves blocks of a changed copy of the pane, which stand side by side in
+  // it, as the browser keeps what is put in, so that what comes out is what
+  // went in: with text of its own in a paragraph, a list the browser made
+  // inside a paragraph out of it, without the elements it wrote only for how
+  // a text looked, and without the blocks a selection emptied, but for those
+  // kept has. Returns the blocks there are then.
+  function tidyPaneBlocks(copy, blocks, kept) {
+    if (!blocks.length) { return []; }
+    const from = document.createTextNode('');
+    const to = document.createTextNode('');
+    blocks[0].before(from);
+    blocks[blocks.length - 1].after(to);
+    function each(change) {
+      for (let node = from.nextSibling; node !== to;) {
+        const next = node.nextSibling;
+        change(node);
+        node = next;
+      }
+    }
+    const holds = function (node) { return kept.some(function (one) { return node.contains(one); }); };
+    // Every element among them, the inner ones first.
+    const elements = [];
+    each(function (node) {
+      if (node.nodeType === Node.ELEMENT_NODE) { elements.push(node); elements.push.apply(elements, Array.from(node.querySelectorAll('*'))); }
     });
-    Array.from(copy.childNodes).forEach(function (node) {
+    elements.reverse().forEach(function (element) {
+      if (element.closest('.editor-protected-block')) { return; }
+      if (element.tagName === 'SPAN') { element.replaceWith.apply(element, Array.from(element.childNodes)); return; }
+      Array.from(element.childNodes).forEach(function (node) { if (isPaneGap(node) && !holds(node)) { node.remove(); } });
+      if (!/^(P|H[1-6])$/.test(element.tagName) || !Array.from(element.childNodes).some(mdIsBlockNode)) { return; }
+      // A block of its own for what stands before, between and after them.
+      let part = null;
+      Array.from(element.childNodes).forEach(function (node) {
+        if (mdIsBlockNode(node)) { element.before(node); part = null; return; }
+        if (!part) {
+          part = element.cloneNode(false);
+          element.before(part);
+        }
+        part.appendChild(node);
+      });
+      element.remove();
+    });
+    let paragraph = null;
+    each(function (node) {
+      if (isPaneGap(node) && !holds(node)) { node.remove(); return; }
       if (mdIsBlockNode(node)) {
         paragraph = null;
-        if (node.textContent === '' && mdNodeIsEmpty(node) && !node.querySelector('br') && !node.contains(caretNode)) { node.remove(); }
+        if (node.textContent === '' && mdNodeIsEmpty(node) && !node.querySelector('br') && !holds(node)) { node.remove(); }
         return;
       }
       if (!paragraph) {
         paragraph = document.createElement('p');
-        copy.insertBefore(paragraph, node);
+        node.before(paragraph);
       }
       paragraph.appendChild(node);
     });
+    const left = [];
+    each(function (node) { left.push(node); });
+    from.remove();
+    to.remove();
+    return left;
+  }
+
+  // A place in the pane, a node and an offset, as one in a text, or beside a
+  // line break or a picture, or in an element that holds nothing: that stays
+  // when the elements around it go.
+  function innerPlace(place) {
+    const next = place[1] > 0 ? 'previousSibling' : 'nextSibling';
+    const after = next === 'previousSibling';
+    let node = place[0];
+    if (node.nodeType === Node.TEXT_NODE) { return place; }
+    if (!node.childNodes.length) { return [node, 0]; }
+    node = node.childNodes[Math.max(0, place[1] - 1)];
+    for (;;) {
+      while (isPaneGap(node) && node[next]) { node = node[next]; }
+      if (node.nodeType !== Node.ELEMENT_NODE || !node.childNodes.length || node.classList.contains('editor-protected-block')) { break; }
+      node = after ? node.lastChild : node.firstChild;
+    }
+    if (node.nodeType === Node.TEXT_NODE) { return [node, after ? node.length : 0]; }
+    if (!/^(BR|HR|IMG|AUDIO|VIDEO)$/.test(node.nodeName) && !(node.classList && node.classList.contains('editor-protected-block'))) { return [node, 0]; }
+    return [node.parentNode, Array.prototype.indexOf.call(node.parentNode.childNodes, node) + (after ? 1 : 0)];
+  }
+
+  // Reads blocks of a copy of the pane, which stand side by side in it, as the
+  // browser reads HTML that is put in: a list pasted into italics comes out of
+  // them, and its items are in italics. ends are the places that matter, the
+  // later one last. Returns the blocks there are then and the places in them,
+  // or the same ones, when nothing is read otherwise or something would be
+  // lost.
+  function readPaneBlocks(root, copy, blocks, ends) {
+    const signs = ['\uFDD4', '\uFDD5'];
+    const holder = document.createElement('div');
+    const written = blocks.map(function (node) { return node.outerHTML; }).join('');
+    holder.innerHTML = written;
+    if (holder.innerHTML === written || /[\uFDD4\uFDD5]/.test(written) || ends.some(function (end) { return /^(TABLE|THEAD|TBODY|TFOOT|TR|UL|OL)$/.test(end[0].nodeName); })) { return { blocks: blocks, ends: ends }; }
+    const same = ends[0][0] === ends[1][0] && ends[0][1] === ends[1][1];
+    const marked = document.createElement('div');
+    marked.append.apply(marked, blocks.map(function (node) { return node.cloneNode(true); }));
+    const places = ends.map(function (end) {
+      const block = blocks.findIndex(function (node) { return node.contains(end[0]); });
+      return block === -1 ? null : [nodeAtPath(marked.childNodes[block], nodePath(blocks[block], end[0])), end[1]];
+    });
+    if (places.some(function (place) { return !place; })) { return { blocks: blocks, ends: ends }; }
+    [1, 0].forEach(function (index) {
+      if (index === 1 && same) { return; }
+      const range = document.createRange();
+      range.setStart(places[index][0], places[index][1]);
+      range.insertNode(document.createTextNode(signs[index]));
+    });
+    holder.innerHTML = marked.innerHTML;
+    const found = signs.map(function (sign, index) {
+      if (index === 1 && same) { return null; }
+      const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const at = node.data.indexOf(sign);
+        if (at === -1) { continue; }
+        node.deleteData(at, 1);
+        if (node.length) { return [node, at]; }
+        const place = [node.parentNode, Array.prototype.indexOf.call(node.parentNode.childNodes, node)];
+        node.remove();
+        return place;
+      }
+      return null;
+    });
+    if (same) { found[1] = found[0]; }
+    if (!found[0] || !found[1]) { return { blocks: blocks, ends: ends }; }
+    const read = Array.from(holder.childNodes);
+    if (!read.length) { return { blocks: blocks, ends: ends }; }
+    const expected = paneMarkdown(root, copy);
+    blocks[0].before.apply(blocks[0], read);
+    blocks.forEach(function (node) { node.remove(); });
+    if (paneMarkdown(root, copy) === expected) { return { blocks: read, ends: found }; }
+    read[0].before.apply(read[0], blocks);
+    read.forEach(function (node) { node.remove(); });
+    return { blocks: blocks, ends: ends };
+  }
+
+  // What nodes show, as one text, with a sign where a block begins and one
+  // for each line break and picture, and which node each part of it is.
+  function paneText(nodes) {
+    const parts = [];
+    let text = '';
+    function add(node, shows) {
+      parts.push({ node: node, at: text.length, length: shows.length });
+      text += shows;
+    }
+    nodes.forEach(function walk(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (node.length && !isPaneGap(node)) { add(node, node.data.replace(/\s/g, ' ')); }
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (/^(BR|HR|IMG|AUDIO|VIDEO)$/.test(node.tagName) || node.classList.contains('editor-protected-block')) { add(node, '\uFFFC'); return; }
+        // One that holds nothing shows nothing, and the caret can be in it.
+        if (isPaneBlock(node)) { add(node, '\n'); } else if (!node.firstChild) { add(node, ''); }
+        Array.from(node.childNodes).forEach(walk);
+      }
+    });
+    return { text: text, parts: parts };
+  }
+
+  // Where place, as innerPlace() gives it, is in the text shown: how much of
+  // it is before, and whether the place goes with what is after it.
+  function placeInText(shown, place) {
+    const node = place[0];
+    const inside = shown.parts.find(function (part) { return part.node === node; });
+    if (node.nodeType === Node.TEXT_NODE) { return inside ? { at: inside.at + place[1], after: place[1] === 0 } : null; }
+    const beside = node.childNodes[place[1]] || node.childNodes[place[1] - 1];
+    if (!beside) {
+      if (!inside) { return null; }
+      return inside.length ? { at: inside.at + 1, after: false } : { at: inside.at, after: /^\n?$/.test(shown.text.charAt(inside.at - 1)) && /[^\n]/.test(shown.text.charAt(inside.at)) };
+    }
+    const part = shown.parts.find(function (one) { return one.node === beside; });
+    return part ? { at: part.at + (node.childNodes[place[1]] ? 0 : part.length), after: !!node.childNodes[place[1]] } : null;
+  }
+
+  // The place in the text shown that where names, as a node and an offset.
+  function placeFromText(shown, where) {
+    const letter = where.after ? where.at : where.at - 1;
+    const part = shown.parts.find(function (one) { return one.at <= letter && letter < one.at + one.length; });
+    if (!part) { return null; }
+    if (part.node.nodeType === Node.TEXT_NODE) { return [part.node, where.at - part.at]; }
+    if (isPaneBlock(part.node) && shown.text.charAt(part.at) === '\n') { return [part.node, 0]; }
+    return [part.node.parentNode, Array.prototype.indexOf.call(part.node.parentNode.childNodes, part.node) + (where.after ? 0 : 1)];
   }
 
   // What undo and redo know of each pane since its elements were last put in
@@ -3212,7 +3381,7 @@
     const before = paneChanges.get(visual);
     const gone = before ? before.gone : new WeakSet();
     if (before) { before.seen.forEach(function (node) { gone.add(node); }); }
-    paneChanges.set(visual, { made: [], undone: [], seen: new Set(), gone: gone });
+    paneChanges.set(visual, { made: [], undone: [], seen: new Set(), gone: gone, replaced: null, takenBack: [], stale: false });
     seePaneNodes(visual);
   }
 
@@ -3248,17 +3417,17 @@
   // whole, and keeps what was typed before it. change gets a copy of the
   // pane and the selection in that copy, as a range, and leaves the range
   // where the caret goes, or, when it returns true, around what is selected
-  // then. The blocks that differ in the copy then take the
-  // place of the pane's in one editing command of the browser's: put in at
-  // the caret alone, the browser would join them to the text around it its
-  // own way.
+  // then. The blocks that differ in the copy then take the place of the
+  // pane's in one editing command of the browser's: put in at the caret
+  // alone, the browser would join them to the text around it its own way.
   //
   // For the same reason the command replaces what is between two paragraphs
   // made for it, and those with it, so that nothing of the block before or
   // after is taken in. An undo brings them back with the rest, and
   // tidyPaneHistory() takes them out. Where the pane does not come out as
-  // the copy, the copy is put in without the browser's command, with an undo
-  // of its own (replacePane()).
+  // the copy, letter for letter, the copy is put in without the browser's
+  // command, with an undo of its own (replacePane()): the caret would be in
+  // another place than it says.
   function editPane(root, visual, change) {
     const selected = rangeInside(visual);
     const selectedFrom = [selected.startContainer, selected.startOffset];
@@ -3268,37 +3437,32 @@
     place.setStart(nodeAtPath(copy, nodePath(visual, selected.startContainer)), selected.startOffset);
     place.setEnd(nodeAtPath(copy, nodePath(visual, selected.endContainer)), selected.endOffset);
     const selects = change(copy, place) === true;
-    let caretNode = place.startContainer;
-    let caretOffset = place.startOffset;
-    while (caretNode === copy && caretOffset > 0) {
-      caretNode = copy.childNodes[caretOffset - 1];
-      caretOffset = rangeLength(caretNode);
-    }
-    const until = selects ? [place.endContainer, place.endOffset] : [caretNode, caretOffset];
-    tidyPaneCopy(copy, caretNode);
-    place.setStart(caretNode, Math.min(caretOffset, rangeLength(caretNode)));
-    place.setEnd(until[0], Math.min(until[1], rangeLength(until[0])));
-    copy.normalize();
-    // Where the caret goes, or the selection: the block each end is in,
-    // counted without the white space between blocks, and the way there from
-    // that block.
-    const blocksOf = function (pane) {
-      return Array.from(pane.childNodes).filter(function (node) { return node.nodeType !== Node.TEXT_NODE || !mdNodeIsEmpty(node); });
-    };
-    const now = blocksOf(copy);
-    const ends = [[place.startContainer, place.startOffset], [place.endContainer, place.endOffset]].map(function (end) {
-      const block = now.findIndex(function (node) { return node.contains(end[0]); });
-      return { block: block, path: block === -1 ? [] : nodePath(now[block], end[0]), offset: end[1] };
-    });
-    const expected = paneMarkdown(root, copy);
-    const scrolled = [visual.scrollTop, window.scrollX, window.scrollY];
+    let ends = [innerPlace([place.startContainer, place.startOffset])];
+    ends.push(selects ? innerPlace([place.endContainer, place.endOffset]) : ends[0]);
 
-    const before = blocksOf(visual);
+    // The blocks that differ, with all of a text that stands in no block.
+    const before = paneBlocks(visual);
+    let now = paneBlocks(copy);
     let first = 0;
     while (first < before.length && first < now.length && before[first].isEqualNode(now[first])) { first += 1; }
     let same = 0;
     while (same < before.length - first && same < now.length - first && before[before.length - 1 - same].isEqualNode(now[now.length - 1 - same])) { same += 1; }
-    const html = now.slice(first, now.length - same).map(function (node) { return node.outerHTML; }).join('');
+    while (first > 0 && !mdIsBlockNode(now[first - 1])) { first -= 1; }
+    while (same > 0 && !mdIsBlockNode(now[now.length - same])) { same -= 1; }
+    let changed = tidyPaneBlocks(copy, now.slice(first, now.length - same), ends.map(function (end) { return end[0]; }));
+    place.setStart(ends[0][0], Math.min(ends[0][1], rangeLength(ends[0][0])));
+    place.setEnd(ends[1][0], Math.min(ends[1][1], rangeLength(ends[1][0])));
+    changed.forEach(function (node) { node.normalize(); });
+    ends = [innerPlace([place.startContainer, place.startOffset]), innerPlace([place.endContainer, place.endOffset])];
+    if (changed.length) {
+      const read = readPaneBlocks(root, copy, changed, ends);
+      changed = tidyPaneBlocks(copy, read.blocks, read.ends.map(function (end) { return end[0]; }));
+      ends = read.ends.map(innerPlace);
+    }
+    now = now.slice(0, first).concat(changed, now.slice(now.length - same));
+    const expected = paneMarkdown(root, copy);
+    const scrolled = [visual.scrollTop, window.scrollX, window.scrollY];
+    const html = changed.map(function (node) { return node.outerHTML; }).join('');
     const made = {
       from: selectedFrom,
       to: selectedTo,
@@ -3318,38 +3482,65 @@
     selection.removeAllRanges();
     selection.addRange(whole);
     const done = html === '' ? document.execCommand('delete') : document.execCommand('insertHTML', false, html);
-    if (done && !paneChangeIsBack(made) && paneMarkdown(root, visual) === expected) {
-      paneChanges.get(visual).made.push(made);
+
+    // Where the caret goes, or the selection: in a block that stayed by the
+    // way there from that block, and in one that was put in by the letters
+    // before it.
+    const shown = paneBlocks(visual);
+    const wanted = paneText(changed);
+    const got = paneText(shown.slice(first, Math.max(first, shown.length - same)));
+    const places = !done || paneChangeIsBack(made) || shown.length < first + same || got.text !== wanted.text ? [null] : ends.map(function (end) {
+      const block = now.findIndex(function (node) { return node.contains(end[0]); });
+      if (block === -1) { return end[0] === copy ? [visual, 0] : null; }
+      if (block >= first && block < now.length - same) {
+        const where = placeInText(wanted, end);
+        return where && placeFromText(got, where);
+      }
+      return [nodeAtPath(shown[block < first ? block : shown.length - now.length + block], nodePath(now[block], end[0])), end[1]];
+    });
+    if (places.every(Boolean) && paneMarkdown(root, visual) === expected) {
+      const changes = paneChanges.get(visual);
+      changes.made.push(made);
+      changes.takenBack = [];
+      changes.stale = false;
+      made.caret = places[0];
+      made.until = places[1];
     } else {
       if (done) { document.execCommand('undo'); }
       made.edges.forEach(function (edge) { edge.element.remove(); });
       replacePane(visual, Array.from(copy.childNodes), made);
+      [made.caret, made.until] = ends.map(function (end) { return end[0] === copy ? [visual, 0] : end; });
     }
-
-    const shown = blocksOf(visual);
-    const places = ends.map(function (end) {
-      const node = nodeAtPath(shown[end.block] || visual, end.path);
-      return [node, Math.min(end.offset, rangeLength(node))];
-    });
-    made.caret = places[0];
-    made.until = places[1];
     selectInPane(visual, made.caret, made.until);
     visual.scrollTop = scrolled[0];
     window.scrollTo(scrolled[1], scrolled[2]);
-    caretNode = made.caret[0];
+    const caretNode = made.caret[0];
     if (!selects && caretNode !== visual) { (caretNode.nodeType === Node.TEXT_NODE ? caretNode.parentNode : caretNode).scrollIntoView({ block: 'nearest' }); }
     visual.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   // Puts nodes in the pane in place of all it holds, for change. The elements
   // that go are kept for undoReplacedPane(): with them back, the browser's
-  // own steps before go on from there.
+  // own steps before go on from there. Its last one, which did not come out
+  // as it was meant, it would still redo (stale).
   function replacePane(visual, nodes, change) {
     const changes = paneChanges.get(visual);
-    changes.replaced = { was: Array.from(visual.childNodes), from: change.from, to: change.to, before: changes.replaced || null };
-    paneNodes(visual).forEach(function (node) { changes.gone.add(node); });
-    visual.replaceChildren.apply(visual, nodes);
+    changes.replaced = { was: [], now: nodes, change: change, before: changes.replaced || null };
+    changes.takenBack = [];
+    changes.stale = true;
+    changes.replaced.was = swapPane(visual, nodes);
     changes.replaced.html = visual.innerHTML;
+  }
+
+  // Puts nodes in the pane, and gives what was there. What goes is gone for
+  // tidyPaneHistory(), and what comes is not.
+  function swapPane(visual, nodes) {
+    const gone = paneChanges.get(visual).gone;
+    const was = Array.from(visual.childNodes);
+    paneNodes(visual).forEach(function (node) { gone.add(node); });
+    visual.replaceChildren.apply(visual, nodes);
+    paneNodes(visual).forEach(function (node) { gone.delete(node); });
+    return was;
   }
 
   // Takes back a change replacePane() put in, while the pane is as it left
@@ -3358,13 +3549,32 @@
     const changes = paneChanges.get(visual);
     const last = changes ? changes.replaced : null;
     if (!last || visual.innerHTML !== last.html) { return false; }
-    paneNodes(visual).forEach(function (node) { changes.gone.add(node); });
-    visual.replaceChildren.apply(visual, last.was);
-    paneNodes(visual).forEach(function (node) { changes.gone.delete(node); });
+    last.now = swapPane(visual, last.was);
+    last.back = visual.innerHTML;
     changes.replaced = last.before;
-    selectInPane(visual, last.from, last.to);
+    changes.takenBack.push(last);
+    selectInPane(visual, last.change.from, last.change.to);
     visual.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
+  }
+
+  // Puts in again what undoReplacedPane() took back, while the pane is as that
+  // left it. Says whether the browser has nothing to redo.
+  function redoReplacedPane(visual) {
+    const changes = paneChanges.get(visual);
+    if (!changes || !changes.stale) { return false; }
+    const last = changes.takenBack[changes.takenBack.length - 1];
+    if (last && visual.innerHTML === last.back) {
+      changes.takenBack.pop();
+      last.was = swapPane(visual, last.now);
+      last.html = visual.innerHTML;
+      last.before = changes.replaced;
+      changes.replaced = last;
+      selectInPane(visual, last.change.caret, last.change.until);
+      visual.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
+    return !last && changes.replaced !== null && visual.innerHTML === changes.replaced.html;
   }
 
   // The last offset a range can have in node.
@@ -3416,6 +3626,11 @@
       }
     } else {
       changes.undone = [];
+      // The browser has nothing to redo after anything new.
+      if (event instanceof InputEvent) {
+        changes.takenBack = [];
+        changes.stale = false;
+      }
     }
     seePaneNodes(visual);
   }
@@ -3436,6 +3651,14 @@
     return mdIsBlockNode(node) || (node.nodeType === Node.ELEMENT_NODE && MD_SPACED_TAGS.indexOf(node.tagName.toLowerCase()) !== -1);
   }
 
+  // Whether node is white space that shows nothing: between two blocks, or
+  // alone in one. A space that does not break shows.
+  function isPaneGap(node) {
+    return node.nodeType === Node.TEXT_NODE && /^[ \t\r\n\f]*$/.test(node.data) && node.parentNode !== null
+      && isPaneBlock(node.parentNode) && !node.parentNode.closest('pre')
+      && [node.previousSibling, node.nextSibling].every(function (beside) { return beside === null || isPaneBlock(beside); });
+  }
+
   // What a mark can stand on in nodes: their texts, line breaks, pictures and
   // players, and code in a line as one thing. Not the white space between
   // blocks, a code box, or a block that stays as it is.
@@ -3443,8 +3666,7 @@
     const leaves = [];
     nodes.forEach(function walk(node) {
       if (node.nodeType === Node.TEXT_NODE) {
-        const beside = [node.previousSibling, node.nextSibling].filter(Boolean);
-        if (node.length && !(mdNodeIsEmpty(node) && beside.every(isPaneBlock))) { leaves.push(node); }
+        if (node.length && !isPaneGap(node)) { leaves.push(node); }
       } else if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'PRE' || node.classList.contains('editor-protected-block')) {
         return;
       } else if (/^(CODE|BR|IMG|AUDIO|VIDEO)$/.test(node.tagName)) {
@@ -4603,15 +4825,24 @@
     // Typing, toolbar commands, pasting, dropping, and media insertion all
     // fire input on the Visual pane. Re-rendering it from Markdown does not.
     let marksShown = 0;
+    function showMarksSoon() {
+      window.cancelAnimationFrame(marksShown);
+      marksShown = window.requestAnimationFrame(function () { showPaneMarks(root, visual); });
+    }
     document.addEventListener('selectionchange', function () {
       if (!selectionInside(visual)) { return; }
       paneCarets.set(visual, window.getSelection().getRangeAt(0).cloneRange());
-      window.cancelAnimationFrame(marksShown);
-      marksShown = window.requestAnimationFrame(function () { showPaneMarks(root, visual); });
+      showMarksSoon();
     });
+    // A key or a press that leaves the caret where it is, as End at the end of
+    // a line, can take back what Bold or Italic switched.
+    visual.addEventListener('keyup', showMarksSoon);
+    visual.addEventListener('pointerup', showMarksSoon);
     textarea.addEventListener('focus', function () { fieldsWithCaret.add(textarea); });
     visual.addEventListener('keydown', function (event) {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && String(event.key).toLowerCase() === 'z' && undoReplacedPane(visual)) { event.preventDefault(); }
+      if ((!event.ctrlKey && !event.metaKey) || event.altKey) { return; }
+      const pressed = (event.shiftKey ? 'shift ' : '') + String(event.key).toLowerCase();
+      if ((pressed === 'z' && undoReplacedPane(visual)) || (/^(y|shift z)$/.test(pressed) && redoReplacedPane(visual))) { event.preventDefault(); }
     });
     visual.addEventListener('beforeinput', function (event) {
       tidyPaneHistory(visual, event);

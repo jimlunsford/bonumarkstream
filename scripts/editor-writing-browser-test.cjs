@@ -443,6 +443,46 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([await marks(), await selected()], ['STRONG two', 'two'], 'Redo puts it on again');
     await key('Control+y');
     same([await marks(), await selected(), steps.length], ['STRONG two, EM three', 'three', 1], 'and the italics');
+    // In what the browser made itself: a list by its button, which it puts in
+    // a paragraph, two paragraphs joined, and the text after a list. The caret
+    // and the selection stay where they were.
+    for (const [start, keys, expected] of [
+      ['Shopping:', ['Enter', 'insertUnorderedList', '^b', 'milk', '^b', ' and eggs'], 'Shopping:\n\n- **milk** and eggs'],
+      ['Shopping:', ['Enter', 'insertOrderedList', 'milk ', '^i', 'and', '^i', ' eggs', 'Enter', 'tea'], 'Shopping:\n\n1. milk *and* eggs\n2. tea'],
+      ['We went out.\n\nThen home.', ['p[data-md-block="1"]', 'Backspace', 'End', ' ', '^b', 'Late', '^b', ' it was'], 'We went out.Then home. **Late** it was'],
+      ['- milk\n- eggs', ['Enter', 'Enter', 'Then ', '^b', 'home', '^b', ' at six'], '- milk\n- eggs\n\nThen **home** at six'],
+      ['- milk', ['Enter', 'Enter', 'Dear Anna, thank you', '=Anna', '^b', 'Bob'], '- milk\n\nDear **Bob**, thank you'],
+      ['- milk', ['Enter', 'Enter', 'Dear Anna, thank you', '=Anna', '^b', '^i', '^b', 'Bob'], '- milk\n\nDear *Bob*, thank you'],
+      ['Shopping for Anna', ['insertUnorderedList', '=for', '^i', 'with'], '- Shopping *with* Anna'],
+      // A space alone in a mark is a space.
+      ['Say hello', ['^b', ' ', '^b', 'to Anna'], 'Say hello to Anna'],
+      ['- Say hello', ['^i', ' ', '^i', 'to Anna'], '- Say hello to Anna'],
+      ['## Say hello', ['^i', ' ', '^i', 'to Anna'], '## Say hello to Anna'],
+      ['Say hello', ['^b', '^i', ' ', '^b', 'to Anna'], 'Say hello *to Anna*'],
+      // An address in a text that is marked as a whole stays one.
+      ['*soup*https://example.com/a now', ['=https://example.com/a now', '^i'], '*soup[https://example.com/a](https://example.com/a) now*'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) {
+        if (/^\^/.test(one)) {
+          await key('Control+' + one[1]);
+        } else if (/^p\[/.test(one)) {
+          await select(one, 0);
+        } else if (/^=./.test(one)) {
+          const at = await page.evaluate((text) => { const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT); let seen = ''; while (walker.nextNode()) { const node = walker.currentNode; if (node.data.trim() || !node.parentElement.matches('#visual-editor, blockquote, ul, ol')) { seen += node.data; } } return seen.replace(/\u00a0/g, ' ').indexOf(text); }, one.slice(1));
+          await pick(at, at + one.length - 1);
+        } else if (/^insert/.test(one)) {
+          await page.click('[data-command="' + one + '"]');
+        } else if (/^(Enter|Backspace|End)$/.test(one)) {
+          await key(one);
+        } else {
+          await page.keyboard.type(one);
+        }
+      }
+      const empty = await page.evaluate(() => Array.from(document.querySelectorAll('#visual-editor p')).filter((paragraph) => !paragraph.firstChild).length);
+      same([await read(), empty], [expected, 0], keys.join(' | ') + ' in ' + start.replace(/\n+/g, ' / '));
+      await mode('visual');
+    }
     // Typed with a switch: in a quote, before code, in text that has both.
     for (const [start, at, keys, expected] of [
       ['> quoted', 6, ['^b', '^i', 'one', '^i', '^b', ' two'], '> quoted***one*** two'],
@@ -492,6 +532,10 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await pick(1, 1); states.push(await pressed()); await pick(5, 5); states.push(await pressed());
     await key('Control+End'); await page.click('[data-command="bold"]'); states.push(await pressed()); await page.keyboard.type('x'); states.push(await pressed());
     same([states, await read()], [[[true, false], [true, true], [false, false], [true, true], [true, false], [true, false]], 'one ***two*** three**x**'], 'The buttons show what is on where the caret or the selection is');
+    // End leaves the caret at the end of a text, and what was switched there is off again.
+    await fill('One'); await page.click('#visual-editor'); await key('Control+End'); await key('Control+b');
+    const ended = [await pressed()]; await key('End'); ended.push(await pressed()); await page.keyboard.type(' more');
+    same([ended, await read()], [[[true, false], [false, false]], 'One more'], 'A button that a key switched off again shows it');
     // Presses at random, one after another: each does what it says to what
     // is selected, and to no other letter.
     let seed = 93;
