@@ -94,7 +94,7 @@ try {
         $older = $post !== null && (bms_request_text($_POST, 'editor_behind') === '1' || !bms_editor_form_is_current($post));
         $kept = $older ? bms_get_autosave($key) : null;
         if ($kept !== null && (string)($kept['fields']['autosave_editor'] ?? '') !== $editor && str_replace(' ', 'T', (string)$kept['updated_at']) . 'Z' >= bms_editor_autosave_saved_at($post)) {
-            echo json_encode(['ok' => false, 'changed' => true]);
+            echo json_encode(['ok' => false, 'changed' => true, 'now' => gmdate('c')]);
             exit;
         }
     }
@@ -114,7 +114,7 @@ try {
     ];
     bms_autosave_require_existing_file_access((string)$fields['section'], (string)$fields['filename']);
     bms_save_autosave($key, $fields, $markdown);
-    echo json_encode(['ok' => true, 'saved_at' => date('c'), 'older' => $older]);
+    echo json_encode(['ok' => true, 'saved_at' => date('c'), 'older' => $older, 'now' => gmdate('c')]);
 } catch (Throwable $e) {
     bms_log_admin_exception('autosave', $e);
     http_response_code(400);

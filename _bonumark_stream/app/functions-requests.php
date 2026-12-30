@@ -72,8 +72,9 @@ function bms_put_back_notices(): void
  * next Admin page names that key, and assets/admin.js deletes the copy. The
  * key is noted with the others the same editor screen has used: its path
  * alone, and, for the Stream Post with $postId, both the one with its id and
- * the one with its file, $file, that an earlier version used. The path can
- * have a space in it, as in a site's folder, and no other whitespace.
+ * the one with its file, $file, that an earlier version used. So is the one
+ * this editor used if the post had changed elsewhere. The path can have a
+ * space in it, as in a site's folder, and no other whitespace.
  */
 function bms_note_saved_editor_copy(string $key, string $file = '', int $postId = 0): void
 {
@@ -83,6 +84,7 @@ function bms_note_saved_editor_copy(string $key, string $file = '', int $postId 
     }
     $keys = is_array($_SESSION['bms_saved_editor_copies'] ?? null) ? $_SESSION['bms_saved_editor_copies'] : [];
     $keys[] = $key;
+    $keys[] = $key . ':older:' . substr((string)preg_replace('/[^0-9a-f]/', '', bms_request_text($_POST, 'autosave_editor')), 0, 16);
     if (preg_match('/^(bonumark-autosave:.+?):(?:file:.+|post:[0-9]+|new-stream-post)$/', $key, $older) === 1) {
         $keys[] = $older[1];
         if ($postId > 0) {

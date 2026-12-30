@@ -81,6 +81,7 @@ function bms_page_editor_form(array $page, string $section, string $buttonLabel)
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="content_kind" value="page">
         <input type="hidden" name="editor_key" value="<?= bin2hex(random_bytes(8)) ?>">
+        <input type="hidden" name="autosave_editor" value="<?= htmlspecialchars(bms_editor_typed($page, 'autosave_editor', bin2hex(random_bytes(8))), ENT_QUOTES, 'UTF-8') ?>">
         <div class="editor-workspace">
           <div class="editor-primary-column">
             <?php bms_page_title_fields($page); ?>

@@ -4718,10 +4718,12 @@
       // The key an earlier version kept this post's browser copy under: by
       // its file, not its id.
       const autosaveEarlierKey = autosaveKeyValue().replace(/:post:\d+$/, function () { return ':file:' + editorRecordFile(form); });
-      // The key of the copy an editor keeps once the post has changed
-      // elsewhere since it was opened. The newer editor, in another tab,
-      // neither writes over it nor deletes it.
-      const autosaveOlderKey = autosaveKeyValue() + ':older';
+      // What the keys start with of the copies that editors keep once the
+      // post has changed elsewhere since they were opened, one for each
+      // editor. Another tab neither writes over them nor deletes them.
+      const autosaveOlderKeys = autosaveKeyValue() + ':older:';
+      // The server's time at its last answer to an autosave.
+      let serverTime = '';
       // When the post was made. A browser copy says it too: once a site was
       // set up anew at the same address, an id can be another post's.
       const postCreated = form.getAttribute('data-editor-post-created') || '';
@@ -4738,10 +4740,12 @@
         return Number.isNaN(parsed) ? 0 : parsed;
       }
       const savedBaselineTime = parseAutosaveTimestamp(autosaveSavedAtField ? autosaveSavedAtField.value : '');
+      // The copy of an editor whose post had changed elsewhere holds a text
+      // the post never had, also in the second the post was saved.
       function autosaveIsNewerThanSaved(saved) {
         if (!saved || !saved.savedAt) { return true; }
         if (!savedBaselineTime) { return true; }
-        return parseAutosaveTimestamp(saved.savedAt) > (savedBaselineTime + 1000);
+        return parseAutosaveTimestamp(saved.savedAt) > savedBaselineTime + (saved.older ? -1 : 1000);
       }
       function currentMarkdown() {
         syncVisualToMarkdown(root);
@@ -4828,8 +4832,8 @@
       function forgetCopy(saved) {
         if (saved.place === 'server') {
           deleteServerAutosave();
-        } else if (saved.place === 'older') {
-          try { localStorage.removeItem(autosaveOlderKey); } catch (error) {}
+        } else if (saved.place.indexOf(autosaveOlderKeys) === 0) {
+          try { localStorage.removeItem(saved.place); } catch (error) {}
         } else {
           clearBrowserAutosave();
         }
@@ -4852,13 +4856,17 @@
         showSaveState(autosaveEnabled ? 'Autosave discarded. No unsaved changes.' : 'Autosave discarded.', 'ready');
         autosaveDismissed = !offerCopies(next);
       }
-      // The copy of an editor whose post had changed elsewhere, or null. One
-      // older than the last save of the text is of no use any more.
-      function olderCopy() {
-        const saved = browserCopyUnder(autosaveOlderKey, 'older');
-        if (!saved || autosaveIsNewerThanSaved(saved)) { return saved; }
-        try { localStorage.removeItem(autosaveOlderKey); } catch (error) {}
-        return null;
+      // The copies of editors whose post had changed elsewhere. One older
+      // than the last save of the text is of no use any more.
+      function olderCopies() {
+        let keys = [];
+        try { keys = Object.keys(localStorage); } catch (error) {}
+        return keys.filter(function (key) { return key.indexOf(autosaveOlderKeys) === 0; }).map(function (key) {
+          const saved = browserCopyUnder(key, key);
+          if (!saved || autosaveIsNewerThanSaved(saved)) { return saved; }
+          try { localStorage.removeItem(key); } catch (error) {}
+          return null;
+        }).filter(Boolean);
       }
       // Shows the banner that offers saved. After it comes other, the text of
       // another editor, or nothing.
@@ -4937,22 +4945,27 @@
         }
         return data;
       }
-      // Keeps a copy of the post in this browser, under the key its save
-      // sends: the next Admin page deletes it once the server has saved the
-      // post (bms_note_saved_editor_copy()). older keeps it as the copy of an
-      // editor whose post has changed elsewhere. Says whether it could.
       function contentKind() {
         return fieldValue('input[name="content_kind"]') === 'page' ? 'Page' : 'post';
       }
       function keptAt(saved) {
         return new Date(parseAutosaveTimestamp(saved.savedAt) || Date.now()).toLocaleString();
       }
+      // Keeps a copy of the post in this browser, under the key its save
+      // sends: the next Admin page deletes it once the server has saved the
+      // post (bms_note_saved_editor_copy()). older keeps it as the copy of an
+      // editor whose post has changed elsewhere, at the time the server said
+      // so: it is compared with the post's, and this browser's clock can be
+      // wrong. Says whether it could.
       function keepBrowserCopy(older) {
         try {
           const localSnapshot = snapshot();
           localSnapshot.source = 'browser';
-          if (older) { localSnapshot.older = true; }
-          localStorage.setItem(older ? autosaveOlderKey : autosaveKeyValue(), JSON.stringify(localSnapshot));
+          if (older) {
+            localSnapshot.older = true;
+            localSnapshot.savedAt = serverTime || localSnapshot.savedAt;
+          }
+          localStorage.setItem(older ? autosaveOlderKeys + localSnapshot.editor : autosaveKeyValue(), JSON.stringify(localSnapshot));
           return true;
         } catch (error) {
           return false;
@@ -5011,6 +5024,7 @@
           .then(function (response) { return response.ok ? response.json() : null; })
           .catch(function () { return null; })
           .then(function (data) {
+            serverTime = data && data.now ? data.now : '';
             if (data && data.ok) {
               clearBrowserAutosave();
               // The newer editor can write over it there.
@@ -5062,7 +5076,8 @@
               return {
                 title: data.autosave.title,
                 slug: typeof sent.slug === 'string' ? sent.slug : data.autosave.slug,
-                markdown: data.autosave.markdown,
+                // A form sends a line break as two characters.
+                markdown: String(data.autosave.markdown || '').replace(/\r\n?/g, '\n'),
                 savedAt: data.autosave.updated_at,
                 editor: typeof sent.autosave_editor === 'string' ? sent.autosave_editor : '',
                 older: sent.older === true,
@@ -5088,11 +5103,11 @@
           copiesBehind.filter(function (other) { return !sameEditor(saved, other); })[0]);
         return true;
       }
-      // Offers the newest of the server autosave, this browser's copy and that
-      // of an editor whose post had changed elsewhere.
+      // Offers the newest of the server autosave, this browser's copy and those
+      // of editors whose post had changed elsewhere.
       function offerNewestCopy() {
         return serverCopy().then(function (server) {
-          offerCopies([server, browserCopy(), olderCopy()].filter(Boolean).sort(function (first, second) {
+          offerCopies([server, browserCopy()].concat(olderCopies()).filter(Boolean).sort(function (first, second) {
             return parseAutosaveTimestamp(second.savedAt) - parseAutosaveTimestamp(first.savedAt);
           }));
         });
