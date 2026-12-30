@@ -13,6 +13,8 @@
  *   hash, as one opened before an upgrade, saves as before.
  * - Each save that is refused keeps what was typed, in the post, the Page and
  *   New Page.
+ * - A save of a post or a Page that went to Trash meanwhile says so, and
+ *   once it is restored its editor has what was typed.
  * - Schedule without a time is refused, in the editor, Admin Quick Edit and
  *   the composer.
  * - An emptied post is refused when it is, or is to be, published or
@@ -67,7 +69,10 @@ $ids = bts_run($site, <<<'PHP'
     foreach (['code' => 'draft', 'paste' => 'draft', 'intent' => 'draft', 'intentScheduled' => 'scheduled', 'twopost' => 'draft', 'quick' => 'published', 'stale' => 'draft', 'other' => 'draft', 'out' => 'scheduled', 'refused' => 'draft', 'emptied' => 'published', 'time' => 'scheduled', 'copies' => 'published'] as $name => $status) {
         $ids[$name] = $make('writing-' . strtolower($name), $status);
     }
-    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage'] as $name) {
+    foreach (['trashed' => 'published', 'autosaved' => 'draft'] as $name => $status) {
+        $ids[$name] = $make('writing-' . $name, $status);
+    }
+    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage', 'trashedPage', 'autosavedPage'] as $name) {
         $ids[$name] = $make('writing-' . strtolower($name), 'draft', 'Some text.', 'page');
     }
     $make('harbor', 'published', 'Some text.', 'page');
@@ -209,6 +214,37 @@ bts_section('A refused save keeps what was typed', static function () use ($site
     bts_check($holds($new['form'], $typed) && str_starts_with($new['to'], '/admin/page-new.php?typed='), 'So does New Page');
     $new = $send('/admin/page-new.php', ['page_title' => 'Taken', 'page_slug' => 'writing-stalepage', 'body_markdown' => ''] + $new['form']);
     bts_check($holds($new['form'], ['page_title' => 'Taken', 'page_slug' => 'writing-stalepage', 'page_description' => 'Typed.']) && str_contains($new['html'], 'Page body cannot be empty.'), 'And without a text');
+});
+
+bts_section('A save of a post that went to Trash meanwhile', static function () use ($site, &$owner, $ids, $row, $body, $url, $form, $send, $holds): void {
+    foreach (['trashed' => 'post', 'trashedPage' => 'Page'] as $name => $noun) {
+        $id = $ids[$name];
+        $isPage = $noun === 'Page';
+        $address = $url($id);
+        $title = $isPage ? 'page_title' : 'stream_title';
+        $typed = ['body_markdown' => 'Typed while it went to Trash.', $title => 'Typed title'];
+        $open = $form($address);
+        $plain = $form($address);
+        bts_request($site, $isPage ? '/admin/page-delete.php' : '/admin/delete.php', $owner, ['csrf_token' => $open['csrf_token'], 'post_id' => (string)$id, 'type' => $isPage ? 'draft' : 'published']);
+        $trash = bts_row($site, 'trash', 'post_id = ?', [$id]);
+        bts_expect($trash !== [], $noun . ': it is in Trash');
+        $answer = $send($address, $typed + $open);
+        bts_check(str_contains($answer['html'], 'This ' . $noun . ' is in Trash') && str_contains($answer['html'], 'nothing was saved. What you typed is kept') && preg_match('#<a[^>]*href="[^"]*/admin/' . ($isPage ? 'pages' : 'content') . '\.php\?status=trash"[^>]*>\s*Open Trash#', $answer['html']) === 1, $noun . ': the save says that it is in Trash, and leads there');
+        bts_check(!str_contains(json_encode(bts_row($site, 'trash', 'post_id = ?', [$id])), 'Typed while') && !str_contains($answer['html'], 'could not be found'), $noun . ': and nothing is written');
+        $visit = bts_request($site, $address, $owner);
+        bts_check($visit['status'] === 404 && str_contains($visit['body'], 'Restore it from Trash to edit it.'), $noun . ': its editor says so too, when nothing was typed');
+        bts_request($site, $isPage ? '/admin/page-restore.php' : '/admin/restore.php', $owner, ['csrf_token' => $open['csrf_token'], 'trash_id' => (string)$trash['id']]);
+        // A script that reads the editor for its token takes nothing.
+        bts_request($site, $address, $owner, null, ['headers' => ['X-Requested-With: XMLHttpRequest']]);
+        $first = bts_request($site, $address, $owner);
+        $back = (string)parse_url((string)$first['location'], PHP_URL_PATH) . '?' . (string)parse_url((string)$first['location'], PHP_URL_QUERY);
+        $html = $first['status'] === 302 ? bts_request($site, $back, $owner)['body'] : '';
+        $again = $html !== '' ? bts_form_fields($html, 'name="body_markdown"') : [];
+        bts_check($holds($again, $typed) && str_contains($html, 'This is what you typed before it went to Trash. It is not saved yet.') && str_contains($html, 'data-editor-unsaved'), $noun . ': restored, its editor opens with what was typed');
+        bts_check(($form($address)['body_markdown'] ?? '') === ($plain['body_markdown'] ?? null), $noun . ': opened once more, it has the stored version');
+        $send($back, $again);
+        bts_check($body($id) === 'Typed while it went to Trash.' && (string)$row($id)['title'] === 'Typed title', $noun . ': and what was typed can be saved');
+    }
 });
 
 bts_section('Schedule needs a time', static function () use ($site, &$owner, $ids, $row, $url, $form, $send): void {

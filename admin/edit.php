@@ -22,6 +22,7 @@ $section = $type === 'published' ? 'published' : ($type === 'scheduled' ? 'sched
 $anyStatus = $requestedType === null || bms_request_text($_POST, 'content_hash') !== '';
 $page = bms_admin_request_content($postId, $anyStatus ? ['drafts', 'published', 'scheduled'] : [$section], $section, $file);
 if (!$page) {
+    bms_editor_answer_trashed($postId, false);
     bms_admin_error_page('Stream post not found', 'The requested Stream Post could not be found.', 404);
 }
 $postId = (int)$page['post_id'];
@@ -170,6 +171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+bms_editor_resume_from_trash($editUrl, $postId);
 $page = bms_editor_with_refused($page);
 $saveLabel = $section === 'published' ? 'Update Post' : ($section === 'scheduled' ? 'Save Scheduled Post' : 'Save Draft');
 
