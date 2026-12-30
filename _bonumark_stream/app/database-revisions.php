@@ -144,6 +144,9 @@ function bms_revision_page_from_row(array $revision): array
             $frontMatter = $decoded;
         }
     }
+    // It says which clock the revision's own time is on, for a restore, and is no value of the post's.
+    $clock = (string)($frontMatter[BMS_REVISION_CLOCK] ?? '');
+    unset($frontMatter[BMS_REVISION_CLOCK]);
     $body = (string)($revision['content_body'] ?? '');
     $postType = bms_revision_post_type($revision);
     $date = substr((string)($revision['created_at'] ?? date('Y-m-d')), 0, 10);
@@ -164,6 +167,7 @@ function bms_revision_page_from_row(array $revision): array
         'featured_media' => (string)($frontMatter['featured_media'] ?? ''),
         'media_gallery' => bms_normalize_media_gallery($frontMatter['media_gallery'] ?? [], (string)($frontMatter['featured_media'] ?? '')),
         'stream_created_at' => (string)($frontMatter['stream_created_at'] ?? ''),
+        'stream_created_at_clock' => $clock,
         'seo_title' => (string)($frontMatter['seo_title'] ?? ''),
         'robots' => (string)($frontMatter['robots'] ?? ''),
         'body' => $body,
@@ -203,17 +207,29 @@ function bms_revision_page_for_restore(array $revision): array
     }
     // A save of a published post stores its publish time, kept in UTC, in its
     // front matter, so a revision can hold it that way. A draft reads it on
-    // the site's clock.
+    // the site's clock. The revision says which it is. One from before
+    // revisions did is told by the times of its post, while that has them.
     $time = trim((string)$page['stream_created_at']);
-    if ($page['post_type'] === 'stream' && $time !== '' && (int)($revision['post_id'] ?? 0) > 0) {
+    $clock = (string)$page['stream_created_at_clock'];
+    unset($page['stream_created_at_clock']);
+    if ($page['post_type'] === 'stream' && $time !== '' && $clock === '' && (int)($revision['post_id'] ?? 0) > 0) {
         $post = bms_db()->prepare('SELECT published_at, scheduled_at FROM ' . bms_table('posts') . ' WHERE id = ?');
         $post->execute([(int)$revision['post_id']]);
-        $row = $post->fetch() ?: [];
-        if ($time === (string)($row['scheduled_at'] ?? '') || ($time === (string)($row['published_at'] ?? '') && bms_stream_published_at_is_utc($row))) {
-            $page['stream_created_at'] = bms_published_time_on_site_clock(['scheduled_at' => $time]);
-        }
+        $clock = bms_revision_time_clock($time, $post->fetch() ?: []);
+    }
+    if ($page['post_type'] === 'stream' && $time !== '' && $clock === 'utc') {
+        $page['stream_created_at'] = bms_published_time_on_site_clock(['scheduled_at' => $time]);
     }
     return $page;
+}
+
+/** The key a revision's stored front matter says in which clock its stream_created_at is on: 'utc' or 'site'. */
+const BMS_REVISION_CLOCK = 'stream_created_at_clock';
+
+/** The clock the time $time of a Stream Post is on, 'utc' or 'site': UTC when it is the publish time, or the time it was scheduled for, of its row $post. */
+function bms_revision_time_clock(string $time, array $post): string
+{
+    return $time === trim((string)($post['scheduled_at'] ?? '')) || ($time === trim((string)($post['published_at'] ?? '')) && bms_stream_published_at_is_utc($post)) ? 'utc' : 'site';
 }
 
 /**
@@ -247,6 +263,11 @@ function bms_record_revision_from_page(array $page, string $status = 'published'
         ? ['id' => $pagePostId]
         : (bms_find_post_by_slug_status($slug, $status, $postType) ?: bms_find_post_by_slug_status($slug, 'published', $postType) ?: bms_find_post_by_slug_status($slug, 'draft', $postType));
     $frontMatter = bms_content_front_matter_for_database($page);
+    // Its post can be scheduled again, or deleted for good, before the revision is restored.
+    $time = trim((string)($frontMatter['stream_created_at'] ?? ''));
+    if ($postType === 'stream' && $time !== '' && array_key_exists('published_at', $page)) {
+        $frontMatter[BMS_REVISION_CLOCK] = bms_revision_time_clock($time, $page);
+    }
     $frontMatterJson = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $body = (string)($page['body'] ?? '');
     $hash = hash('sha256', $body . "\n" . ($frontMatterJson ?: '{}'));

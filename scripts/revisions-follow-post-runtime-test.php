@@ -24,7 +24,9 @@
  *   however long their texts are (Work 93);
  * - the revisions of a post or a Page that was deleted for good can be
  *   deleted, those of one that is there or in Trash can't, and neither are
- *   another post's.
+ *   another post's;
+ * - a draft made from a revision has the time its post had, on the site's
+ *   clock, also once the post was scheduled again or deleted for good.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -389,6 +391,53 @@ bts_section('The revisions of a post that is gone can be deleted', static functi
     $act('revisions.php', bts_form_fields($gone['html'], 'permanently</button>'));
     $left = bts_pdo()->query('SELECT slug FROM `' . $prefix . 'revisions` WHERE post_id IS NULL')->fetchAll(PDO::FETCH_COLUMN);
     bts_check(in_array('stays-post', $left, true) && !in_array('no-such-post', $left, true), 'and only the ones of none can be deleted (' . bts_show($left) . ')');
+});
+
+bts_section('A revision says which clock its time is on', static function () use ($site, &$owner): void {
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    $restore = static function (int $revision) use ($site, &$owner, $token): array {
+        $answer = bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => $token, 'revision_id' => (string)$revision, 'restore_mode' => 'draft']);
+        $row = bts_row($site, 'posts', 'id = ?', [(int)(preg_match('/id=(\d+)/', $answer['location'], $m) === 1 ? $m[1] : 0)]);
+        return (array)json_decode((string)($row['content_front_matter'] ?? ''), true);
+    };
+    // The site has kept its publish times in UTC for years.
+    bts_run($site, "bms_set_setting('stream_published_at_utc_cutover', '2020-01-01 00:00:00'); bts_out(true);");
+    foreach (['deleted for good', 'scheduled again'] as $fate) {
+        $id = rf_seed($site, 'clock-' . strtok($fate, ' '), 'drafts', 'In the evening.');
+        // Published at 9:15 in the evening of June 1 in Indianapolis, 1:15 on June 2 in UTC, and saved again as published.
+        bts_request($site, '/admin/publish.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id, 'type' => 'draft']);
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "posts` SET published_at = '2026-06-02 01:15:00' WHERE id = ?")->execute([$id]);
+        $address = '/admin/edit.php?id=' . $id;
+        foreach (['Once.', 'Twice.'] as $body) {
+            bts_request($site, $address, $owner, ['body_markdown' => $body, 'stream_created_at' => '2026-06-02 01:15:00'] + bts_form_fields(bts_request($site, $address, $owner)['body'], 'name="body_markdown"'));
+        }
+        $revision = max(rf_revisions($site, $id));
+        $front = (array)json_decode((string)bts_row($site, 'revisions', 'id = ?', [$revision])['content_front_matter'], true);
+        bts_expect(($front['stream_created_at'] ?? '') === '2026-06-02 01:15:00', 'The revision holds the time in UTC (' . $fate . ': ' . bts_show($front['stream_created_at'] ?? null) . ')');
+        $before = $restore($revision);
+        if ($fate === 'deleted for good') {
+            bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id, 'type' => 'published']);
+            bts_request($site, '/admin/delete-permanent.php', $owner, ['csrf_token' => $token, 'trash_id' => (string)bts_row($site, 'trash', 'post_id = ?', [$id])['id']]);
+            bts_expect(bts_row($site, 'posts', 'id = ?', [$id]) === [], 'The post is gone');
+        } else {
+            bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id]);
+            bts_request($site, $address, $owner, ['stream_submit_action' => 'schedule', 'stream_scheduled_at' => gmdate('Y-m-d\TH:i', time() + 5 * 86400)] + bts_form_fields(bts_request($site, $address, $owner)['body'], 'name="body_markdown"'));
+            bts_expect(bts_row($site, 'posts', 'id = ?', [$id])['status'] === 'scheduled', 'The post waits for another time');
+        }
+        $after = $restore($revision);
+        bts_check_same([$before['stream_created_at'] ?? '', $after['stream_created_at'] ?? ''], ['2026-06-01 21:15:00', '2026-06-01 21:15:00'], 'A draft made from it has the time on the site\'s clock, before and after the post was ' . $fate . ':');
+        bts_check(!array_key_exists('stream_created_at_clock', $after), 'and nothing of how the revision keeps it');
+    }
+    // One an earlier version kept says nothing of it, and is read as before.
+    $id = rf_seed($site, 'clock-before', 'published', 'Earlier.');
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "posts` SET published_at = '2026-06-02 01:15:00' WHERE id = ?")->execute([$id]);
+    $keep = bts_pdo()->prepare('INSERT INTO `' . bts_site($site)['prefix'] . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'stream', 'clock-before', 'Earlier', 'published', 'x.md', 'content/revisions/x/y.md', 'Text.', ?, 'database', '', 1, NOW())");
+    $times = [];
+    foreach (['2026-06-02 01:15:00', '2026-05-30 08:00:00'] as $time) {
+        $keep->execute([$id, json_encode(['stream_created_at' => $time])]);
+        $times[] = $restore((int)bts_pdo()->lastInsertId())['stream_created_at'] ?? '';
+    }
+    bts_check_same($times, ['2026-06-01 21:15:00', '2026-05-30 08:00:00'], 'One from before is told by its post\'s own times:');
 });
 
 bts_site_stop($site);
