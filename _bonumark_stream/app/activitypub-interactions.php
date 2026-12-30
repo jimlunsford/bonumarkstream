@@ -45,6 +45,16 @@ function bms_activitypub_remote_link_url(string $value): string
     return filter_var($value, FILTER_VALIDATE_URL) ? $value : '';
 }
 
+/**
+ * The address of a link to $identifier, an ActivityPub ID as it is stored, or
+ * '' when it can't be one. An ID can hold letters past ASCII as they are, and
+ * the link has those percent-encoded. A form sends the ID itself.
+ */
+function bms_activitypub_identifier_link_url(string $identifier): string
+{
+    return bms_activitypub_remote_link_url((string)preg_replace_callback('/[^\x00-\x7f]+/', static fn(array $letters): string => rawurlencode($letters[0]), $identifier));
+}
+
 function bms_activitypub_sanitize_remote_html_node(DOMNode $node): string
 {
     if ($node instanceof DOMText) {

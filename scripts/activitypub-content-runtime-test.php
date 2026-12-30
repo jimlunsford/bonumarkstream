@@ -7,6 +7,8 @@
  * - the Following collection has the number of accounts and names none, at
  *   every way to ask for it, signed in or not, and the owner's Following page
  *   stays as it is;
+ * - on the owner's Following page, a post whose ID has letters past ASCII can
+ *   be liked, boosted, opened and answered (Work 93);
  * - a Profile that can't be read makes the account's address answer 503;
  * - where the host has PHP compress every answer, the answers name no length,
  *   and a server that asks for compression reads them whole;
@@ -88,6 +90,76 @@ bts_section('The Following collection has a number and no accounts', static func
     bts_check(str_contains(bts_request($site, '/admin/activitypub.php', $owner)['body'], 'https://social.example/users/ann'), 'The owner sees them in Admin');
     $actor = acr_get($site, '/activitypub/actor')['json'];
     bts_check(($actor['following'] ?? '') === 'https://stream.example/activitypub/following' && ($actor['manuallyApprovesFollowers'] ?? null) === true, 'The account names the collection, and says that follows wait');
+});
+
+bts_section('A followed post whose ID has letters past ASCII', static function () use ($site, &$owner): void {
+    // Two that have such letters, and one that ordinary ones name. The
+    // account is on an address, which needs no DNS, and the site is paused,
+    // so nothing is sent.
+    $ids = ['ferry' => 'https://93.184.216.34/@dee/Überfahrt', 'berries' => 'https://93.184.216.34/@dee/Übernachtung-ö?a=1&b=2', 'plain' => 'https://93.184.216.34/users/dee/statuses/7'];
+    bts_run($site, <<<'PHP'
+        bms_set_setting('activitypub_paused', '1');
+        $uri = 'https://93.184.216.34/users/dee';
+        $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_remote_actors` (actor_uri, actor_type, preferred_username, display_name, inbox_url, public_key_id, public_key_pem, key_owner_uri, document_json, fetched_at, expires_at, created_at, updated_at) VALUES (?, 'Person', 'dee', 'Dee', ?, ?, 'fixture', ?, '{}', UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute([$uri, $uri . '/inbox', $uri . '#main-key', $uri]);
+        $actor = ['id' => (int)$pdo->lastInsertId(), 'actor_uri' => $uri];
+        $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_following` (remote_actor_id, actor_uri, follow_activity_uri, state, created_at, updated_at) VALUES (?, ?, 'https://stream.example/follows/dee', 'accepted', UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute(array_values($actor));
+        $note = $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_remote_objects` (remote_actor_id, actor_uri, object_uri, object_type, content_html, content_text, content_hash, metadata_json, lifecycle_state, remote_published_at, fetched_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'Note', ?, ?, '', ?, 'active', ?, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+        foreach ($arguments as $name => $id) {
+            $note->execute([$actor['id'], $actor['actor_uri'], $id, '<p>About ' . $name . '.</p>', 'About ' . $name . '.', json_encode(['visibility' => 'public', 'inReplyTo' => $name === 'plain' ? $arguments['ferry'] : '']), gmdate('Y-m-d H:i:s', time() - 60 - strlen($name))]);
+        }
+        PHP, $ids);
+    /** The card of the note named $name at $address: its forms by their button, its links by their words, and its reply form. */
+    $card = static function (string $address, string $name) use ($site, &$owner): array {
+        $answer = bts_request($site, $address, $owner);
+        $html = '';
+        foreach (explode('<div class="following-feed-item">', $answer['body']) as $part) {
+            $html = str_contains($part, 'About ' . $name . '.') ? $part : $html;
+        }
+        preg_match_all('#<form method="post" class="following-action-form">.*?</form>#s', $html, $forms);
+        $fields = [];
+        foreach ($forms[0] as $form) {
+            $fields[trim(strip_tags($form))] = bts_form_fields($form, '<button');
+        }
+        preg_match_all('#<a class="[^"]*" href="([^"]*)"[^>]*>(Conversation|Remote post|Reply)</a>#', (string)preg_replace('/>\s+|\s+</', '$0', str_replace("\n", '', preg_replace('/\s+/', ' ', $html))), $links);
+        preg_match('#<section class="following-reply-region[^"]*" id="([^"]*)"#', $html, $anchor);
+        return ['status' => $answer['status'], 'forms' => $fields, 'links' => array_combine($links[2], array_map(static fn(string $link): string => html_entity_decode($link), $links[1])), 'anchor' => $anchor[1] ?? '', 'html' => $html, 'page' => $answer['body']];
+    };
+    $anchors = [];
+    foreach ($ids as $name => $id) {
+        $row = static fn(string $type): string => (string)(bts_row($site, 'activitypub_owner_interactions', "interaction_type = ? AND target_object_uri = BINARY ?", [$type, $id])['state'] ?? 'none');
+        $seen = $card('/following/', $name);
+        $encoded = str_replace(['%3A', '%2F', '%40', '%3F', '%3D', '%26'], [':', '/', '@', '?', '=', '&'], rawurlencode($id));
+        bts_check(($seen['links']['Remote post'] ?? '') === $encoded && ($seen['links']['Conversation'] ?? '') === '/following/conversation/?object=' . rawurlencode($id), $name . ': its links carry the ID percent-encoded (' . bts_show($seen['links']) . ')');
+        $did = [];
+        foreach (['Like' => 'Like', 'Boost' => 'Announce', 'Unlike' => 'Like', 'Unboost' => 'Announce'] as $button => $type) {
+            $form = $card('/following/', $name)['forms'][$button] ?? [];
+            bts_request($site, '/following/', $owner, $form);
+            $did[$button] = $row($type);
+        }
+        bts_check_same($did, ['Like' => 'active', 'Boost' => 'active', 'Unlike' => 'undone', 'Unboost' => 'undone'], $name . ': the page\'s own buttons like it, boost it, and take both back');
+        $open = $card((string)($seen['links']['Conversation'] ?? '/following/conversation/?object='), $name);
+        $anchors[$name] = $open['anchor'];
+        bts_check($open['status'] === 200 && $open['anchor'] !== '' && str_ends_with((string)($seen['links']['Reply'] ?? ''), '#' . $open['anchor']), $name . ': Conversation opens it, and Reply leads to its reply form (HTTP ' . $open['status'] . ', ' . ($seen['links']['Reply'] ?? 'no Reply') . ')');
+        if ($open['anchor'] === '') {
+            continue;
+        }
+        bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'An answer about ' . $name . '.', 'stream_submit_action' => 'publish'] + bts_form_fields($open['page'], 'name="stream_body"'));
+        $post = bts_row($site, 'posts', "content_body LIKE ?", ['%An answer about ' . $name . '.%']);
+        bts_check((bts_row($site, 'activitypub_reply_targets', 'post_id = ?', [$post['id'] ?? 0], 'post_id')['in_reply_to_uri'] ?? '') === $id, $name . ': an answer from the page is stored as one to it');
+        $visitor = [];
+        bts_check(str_contains(html_entity_decode(bts_request($site, '/stream/' . ($post['slug'] ?? '') . '/', $visitor)['body']), 'href="' . $encoded . '"'), $name . ': and the answer\'s page links it');
+    }
+    bts_check(count(array_unique($anchors)) === 3 && !in_array('', $anchors, true), 'Each has an anchor of its own (' . implode(', ', $anchors) . ')');
+    $thread = $card('/following/conversation/?object=' . rawurlencode($ids['ferry']), 'plain');
+    bts_check($thread['html'] !== '' && str_contains(html_entity_decode($thread['html']), 'In reply to <a href="https://93.184.216.34/@dee/%C3%9Cberfahrt"'), 'The conversation has the answer to the first of them, which links it');
+    // As the other sections have it.
+    bts_run($site, <<<'PHP'
+        foreach (['activitypub_remote_objects', 'activitypub_following', 'activitypub_remote_actors'] as $table) {
+            $pdo->exec('DELETE FROM `' . $prefix . $table . "` WHERE actor_uri = 'https://93.184.216.34/users/dee'");
+        }
+        $pdo->exec('DELETE FROM `' . $prefix . "activitypub_deliveries`");
+        bms_set_setting('activitypub_paused', '0');
+        PHP);
 });
 
 bts_section('A Profile that can\'t be read', static function () use ($site): void {

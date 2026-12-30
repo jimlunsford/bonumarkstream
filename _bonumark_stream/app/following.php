@@ -110,9 +110,11 @@ function bms_activitypub_following_presentation_row(array $row): array
         }
     }
     $visibility = bms_activitypub_text_field($metadata, 'visibility');
-    $inReplyTo = bms_activitypub_remote_link_url((string)($metadata['inReplyTo'] ?? ''));
-    $objectUri = bms_activitypub_remote_link_url((string)($row['object_uri'] ?? ''));
-    $actorUri = bms_activitypub_remote_link_url((string)($row['actor_uri'] ?? ''));
+    // The page's forms, and the conversation, name a note by its ID as it is
+    // stored; its links are made from it.
+    $inReplyTo = bms_activitypub_identifier_link_url((string)($metadata['inReplyTo'] ?? ''));
+    $objectUri = (string)($row['object_uri'] ?? '');
+    $actorUri = bms_activitypub_identifier_link_url((string)($row['actor_uri'] ?? ''));
     $humanUrl = bms_activitypub_remote_link_url((string)($row['human_url'] ?? ''));
     $time = bms_activitypub_following_timestamp((string)($row['remote_published_at'] ?? $row['created_at'] ?? ''));
     $conversationUrl = bms_url_path('following/conversation/?object=' . rawurlencode($objectUri));
@@ -139,7 +141,7 @@ function bms_activitypub_following_presentation_row(array $row): array
             $actorUri !== '' && str_starts_with($inReplyTo, rtrim($actorUri, '/') . '/') => 'their own post',
             default => 'a post on ' . bms_activitypub_actor_domain($inReplyTo),
         },
-        'permalink' => $humanUrl !== '' ? $humanUrl : $objectUri,
+        'permalink' => $humanUrl !== '' ? $humanUrl : bms_activitypub_identifier_link_url($objectUri),
         'lifecycle_state' => $state === 'deleted' ? 'deleted' : 'active',
         'published_datetime' => $time['datetime'],
         'published_label' => $time['label'],

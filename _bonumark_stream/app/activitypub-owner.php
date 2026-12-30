@@ -1207,7 +1207,7 @@ function bms_activitypub_post_reply_context(int $postId): ?array
         bms_log_lookup_failure('bms_activitypub_post_reply_context', $e, true);
         return null;
     }
-    $url = bms_activitypub_remote_link_url((string)($note['human_url'] ?? '')) ?: bms_activitypub_remote_link_url((string)$note['object_uri']);
+    $url = bms_activitypub_remote_link_url((string)($note['human_url'] ?? '')) ?: bms_activitypub_identifier_link_url((string)$note['object_uri']);
     return $url !== '' ? ['url' => $url, 'label' => bms_activitypub_actor_handle($note) ?: bms_activitypub_actor_domain((string)$note['actor_uri'])] : null;
 }
 
