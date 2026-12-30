@@ -262,48 +262,70 @@ function revisions_export_confirm(string $site, array &$owner, array $options): 
 }
 
 /**
- * Confirm the preview and continue, as the owner does, until a request has
- * written revisions; then stop that request's process part way, as a host's
- * time limit or a crash would, and restart the server. Returns how many
- * revisions were written when it was stopped, or 0 when every request ended
- * by itself first.
+ * Have the site's import wait at the second revision it writes after it has
+ * stored some, for as long as import-pause.txt is there. import-paused.txt
+ * says that it waits. Before the site's server reads the file.
+ */
+function revisions_export_can_pause(string $site): bool
+{
+    $file = bts_site($site)['root'] . '/_bonumark_stream/app/importers-restore.php';
+    $written = "                    \$restore['revisions_' . bms_import_restore_revision_entry(\$zip, \$entry, \$state)]++;\n";
+    $code = str_replace($written, $written . <<<'PHP'
+                            for ($pause = dirname(__DIR__, 2) . '/import-pause'; (int)$restore['revisions_next'] > 0 && is_file($pause . '.txt'); usleep(5000)) {
+                                touch($pause . 'd.txt');
+                                clearstatcache();
+                            }
+
+        PHP, (string)file_get_contents($file), $places);
+    file_put_contents($file, $code);
+    return $places === 1;
+}
+
+/**
+ * Confirm the preview and continue, as the owner does, until a request is
+ * restoring revisions and has stored some; then stop that request's process,
+ * as a host's time limit or a crash would, and restart the server. The
+ * request waits for it (revisions_export_can_pause()): one stopped as it ends
+ * can take the owner's sign-in with it, which PHP is writing then. Returns how
+ * many revisions are stored, or 0 when every request ended by itself.
  */
 function revisions_export_stop_during_revisions(string $site, array &$owner, array $options): int
 {
     $root = bts_site($site)['root'];
     $address = bts_site($site)['address'];
-    $count = bts_pdo()->prepare('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'revisions`');
-    for ($steps = 0; $steps < 100; $steps++) {
-        $page = bts_request($site, '/admin/import.php', $owner, null, ['timeout' => 300]);
-        if (!str_contains($page['body'], 'name="preview_token"')) {
-            return 0;
-        }
-        $body = http_build_query(array_merge(bts_form_fields($page['body'], 'name="preview_token"'), $options));
-        $options = array_diff_key($options, ['range_start' => true]);
-        @unlink($root . '/import-worker.pid');
-        $socket = stream_socket_client('tcp://' . $address, $error, $message, 5);
-        if ($socket === false) {
-            throw new RuntimeException('Cannot reach the test site: ' . $message);
-        }
-        $cookie = implode('; ', array_map(static fn(string $key, string $value): string => $key . '=' . $value, array_keys($owner), $owner));
-        fwrite($socket, "POST /admin/import.php HTTP/1.1\r\nHost: {$address}\r\nCookie: {$cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
-        stream_set_blocking($socket, false);
-        $started = microtime(true);
-        while (!feof($socket) && microtime(true) - $started < 300) {
-            fread($socket, 65536);
-            $count->execute();
-            $written = (int)$count->fetchColumn();
-            if ($written > 0) {
-                posix_kill((int)@file_get_contents($root . '/import-worker.pid'), 9);
-                fclose($socket);
-                bts_site_restart($site);
-                // More may have been written before the process stopped.
-                $count->execute();
-                return (int)$count->fetchColumn();
+    touch($root . '/import-pause.txt');
+    try {
+        for ($steps = 0; $steps < 100; $steps++) {
+            $page = bts_request($site, '/admin/import.php', $owner, null, ['timeout' => 300]);
+            if (!str_contains($page['body'], 'name="preview_token"')) {
+                return 0;
             }
-            usleep(5000);
+            $body = http_build_query(array_merge(bts_form_fields($page['body'], 'name="preview_token"'), $options));
+            $options = array_diff_key($options, ['range_start' => true]);
+            $socket = stream_socket_client('tcp://' . $address, $error, $message, 5);
+            if ($socket === false) {
+                throw new RuntimeException('Cannot reach the test site: ' . $message);
+            }
+            $cookie = implode('; ', array_map(static fn(string $key, string $value): string => $key . '=' . $value, array_keys($owner), $owner));
+            fwrite($socket, "POST /admin/import.php HTTP/1.1\r\nHost: {$address}\r\nCookie: {$cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
+            stream_set_blocking($socket, false);
+            $started = microtime(true);
+            while (!feof($socket) && microtime(true) - $started < 300) {
+                fread($socket, 65536);
+                clearstatcache();
+                if (is_file($root . '/import-paused.txt')) {
+                    posix_kill((int)@file_get_contents($root . '/import-worker.pid'), 9);
+                    fclose($socket);
+                    unlink($root . '/import-pause.txt');
+                    bts_site_restart($site);
+                    return (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'revisions`')->fetchColumn();
+                }
+                usleep(5000);
+            }
+            fclose($socket);
         }
-        fclose($socket);
+    } finally {
+        @unlink($root . '/import-pause.txt');
     }
     return 0;
 }
@@ -442,6 +464,7 @@ bts_section('A Full export of ' . number_format($postCount) . ' posts with revis
 bts_section('A fresh install imports the revisions at memory_limit=128M', static function () use ($source, $limits, $origin, $originRows, $work, &$destination): void {
     $destination = bts_site_start(['source' => $source, 'php_ini' => $limits]);
     $root = bts_site($destination)['root'];
+    bts_expect(revisions_export_can_pause($destination), 'The import can be stopped while it is at work');
     // A different file already uses the photo's name here.
     @mkdir($root . '/media/2026/01', 0755, true);
     $image = imagecreatetruecolor(40, 30);
