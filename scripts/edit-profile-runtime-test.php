@@ -16,6 +16,9 @@
  *   form's lists is read as text, also where PHP shows its warnings.
  * - A page opened before a newer save stops once: nothing is written, what
  *   was typed stays, and the page says what differs. A second press saves.
+ * - A form sent twice, as after a slow save was stopped in the browser and
+ *   pressed again, stores a new photo once (Work 93), also when a text was
+ *   changed in between. The page opened again stores the same photo again.
  * - Pictures and covers saved at the same moment leave no file but the ones
  *   the Profile names, and an account that is deleted leaves none.
  * - The page tells the truth. It gives the smaller of its own limit and the
@@ -185,6 +188,41 @@ bts_section('Links', static function () use ($site, $pdo, $prefix, $ids, &$mallo
     bts_check_same([ep_save($site, $mallory, ['headline' => 'Changed beside a long link'] + ep_open($site, $mallory)), $stored()], ['', ['Long 300000', 'Short ' . strlen('https://short.example/')]], 'A save that changes another field: the notice, and the links');
     bts_check_same([ep_save($site, $mallory, ep_rows(ep_open($site, $mallory), 'profile_links', [['label' => 'Long', 'url' => $long(300000)], ['label' => 'Newer', 'url' => $long(2050)]])), $stored()], ['error: The URL of the Profile link "Newer" is too long. Keep it under 2048 characters.', ['Long 300000', 'Short ' . strlen('https://short.example/')]], 'A new link that is too long beside it: the notice, and the links');
     ep_save($site, $mallory, ep_rows(ep_rows(ep_open($site, $mallory), 'profile_links', []), 'featured_items', []));
+});
+
+bts_section('A form sent twice stores a new photo once', static function () use ($site, $pdo, $prefix, $ids, &$mallory): void {
+    $stored = static function () use ($pdo, $prefix, $ids): array {
+        $photos = json_decode((string)$pdo->query('SELECT profile_photos_json FROM `' . $prefix . 'user_profiles` WHERE user_id = ' . $ids['mallory'])->fetchColumn(), true) ?: [];
+        return array_column($photos, 'alt', 'path');
+    };
+    $with = static function (array $fields, array $photos): array {
+        $files = $rows = [];
+        foreach (array_values($photos) as $slot => [$alt, $png]) {
+            $rows += ['profile_photo_order[' . $slot . ']' => (string)$slot, 'profile_photos[' . $slot . '][existing_path]' => '', 'profile_photos[' . $slot . '][alt]' => $alt, 'profile_photos[' . $slot . '][caption]' => ''];
+            $files['profile_photo_files[' . $slot . ']'] = ['a.png', 'image/png', $png];
+        }
+        return [$rows + $fields, $files];
+    };
+    $png = ep_png(40, 30);
+    $same = ep_png(41, 30);
+    $form = $with(ep_open($site, $mallory), [['Harbor', $png], ['Twice', $same], ['Twice again', $same]]);
+    bts_check_same([ep_save($site, $mallory, ...$form), array_values($stored())], ['', ['Harbor', 'Twice', 'Twice again']], 'Three new photos, two of them one picture: the notice, and what is stored');
+    $first = $stored();
+    bts_check_same([ep_save($site, $mallory, ...$form), $stored()], ['', $first], 'The same form sent again: the notice, and what is stored');
+    $form[0]['profile_photos[0][alt]'] = 'Harbor at dusk';
+    bts_check_same([ep_save($site, $mallory, ...$form), array_keys($stored()), array_values($stored())], ['', array_keys($first), ['Harbor at dusk', 'Twice', 'Twice again']], 'Sent once more with another text for a photo: the photos are the same, with that text');
+    $form[0]['headline'] = 'Changed in between';
+    ep_save($site, $mallory, ep_open($site, $mallory));
+    $refused = ep_send($site, $mallory, ['headline' => 'Changed again'] + $form[0], $form[1]);
+    $again = $with(ep_fields($refused['body']) ?? ep_open($site, $mallory), [['Harbor at dusk', $png], ['Twice', $same], ['Twice again', $same]]);
+    ep_save($site, $mallory, ...$again);
+    bts_check_same(array_keys($stored()), array_keys($first), 'The pages that answer it hold the same form: the photos chosen again there are the same');
+    ep_save($site, $mallory, ...$with(array_filter(ep_open($site, $mallory), static fn(string $name): bool => !str_starts_with($name, 'profile_photos['), ARRAY_FILTER_USE_KEY), [['Harbor again', $png]]));
+    bts_check_same(count($stored()), 4, 'The page opened again takes the same picture as a new photo');
+    $files = array_filter(glob(bts_site($site)['root'] . '/media/profile-photos/' . $ids['mallory'] . '/*.png') ?: [], static fn(string $file): bool => !str_contains(basename($file), '-w'));
+    bts_check_same(count(array_intersect(array_map('basename', $files), array_map('basename', array_keys($stored())))), 4, 'Each has its file');
+    ep_save($site, $mallory, array_combine(array_map(static fn(int $slot): string => 'profile_photo_remove_paths[' . $slot . ']', array_keys(array_keys($stored()))), array_keys($stored())) + array_filter(ep_open($site, $mallory), static fn(string $name): bool => !str_starts_with($name, 'profile_photo'), ARRAY_FILTER_USE_KEY));
+    bts_check_same($stored(), [], 'Removed again, for the checks below');
 });
 
 bts_section('An address with letters outside ASCII', static function () use ($site, $pdo, $prefix, $ids, &$mallory, &$guest): void {

@@ -91,6 +91,7 @@ $formatDate = static function ($value): string {
               <input type="hidden" name="action" value="profile">
               <input type="hidden" name="profile_account" value="<?= $h((string)($profileForm['account'] ?? '')) ?>">
               <input type="hidden" name="profile_mark" value="<?= $h((string)($profileForm['mark'] ?? '')) ?>">
+              <input type="hidden" name="profile_form_key" value="<?= $h((string)($profileForm['key'] ?? '')) ?>">
 
               <section class="stream-state-card account-card ledger-panel ledger-account-panel profile-edit-section">
                 <div class="profile-edit-section-heading">

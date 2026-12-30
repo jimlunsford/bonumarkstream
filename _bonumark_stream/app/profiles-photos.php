@@ -190,6 +190,43 @@ function bms_profile_photo_rows_from_form(array $form, array $files, int $userId
 }
 
 /**
+ * $rows (bms_profile_photo_rows_from_form()) where the form with $key was sent
+ * before, as after a slow save was stopped in the browser: a new photo that
+ * its first save stored, and that is still in $stored, the Profile's photos,
+ * is named by its path in place of its file. 'sent' says which file a row's
+ * is, for bms_profile_note_photos_sent().
+ */
+function bms_profile_photo_rows_sent_before(string $key, array $rows, array $stored): array
+{
+    $before = $key !== '' && is_array($_SESSION['bms_profile_photos_sent'][$key] ?? null) ? $_SESSION['bms_profile_photos_sent'][$key] : [];
+    $free = array_diff(array_column($stored, 'path'), array_column($rows, 'path'));
+    foreach ($rows as $index => $row) {
+        $file = (string)($row['file']['tmp_name'] ?? '');
+        $rows[$index]['sent'] = $key !== '' && $file !== '' && is_file($file) ? (string)hash_file('sha256', $file) : '';
+        foreach ($rows[$index]['sent'] !== '' ? $before : [] as $photo) {
+            if (($photo['sent'] ?? '') === $rows[$index]['sent'] && in_array($photo['path'] ?? '', $free, true)) {
+                $rows[$index] = ['path' => $photo['path'], 'file' => [], 'mark' => ''] + $rows[$index];
+                $free = array_diff($free, [$photo['path']]);
+                break;
+            }
+        }
+    }
+    return $rows;
+}
+
+/** Keep, for bms_profile_photo_rows_sent_before(), the new photos of $rows that a save of the form with $key stored: of the newest 20 forms. */
+function bms_profile_note_photos_sent(string $key, array $rows): void
+{
+    $new = array_values(array_filter($rows, static fn(array $row): bool => $row['sent'] !== '' && $row['upload'] !== ''));
+    if ($key === '' || $new === [] || session_status() !== PHP_SESSION_ACTIVE) {
+        return;
+    }
+    $forms = is_array($_SESSION['bms_profile_photos_sent'] ?? null) ? $_SESSION['bms_profile_photos_sent'] : [];
+    $forms[$key] = [...(array)($forms[$key] ?? []), ...array_map(static fn(array $row): array => ['sent' => $row['sent'], 'path' => $row['upload']], $new)];
+    $_SESSION['bms_profile_photos_sent'] = array_slice($forms, -20, null, true);
+}
+
+/**
  * The photos $stored once the form's $rows are applied to them
  * (bms_profile_photo_rows_from_form()). A stored photo the form doesn't
  * name, which another browser added since the form was opened, stays, after
