@@ -432,7 +432,6 @@
           event.preventDefault();
           picker.hidden = !picker.hidden;
           toggle.setAttribute('aria-expanded', picker.hidden ? 'false' : 'true');
-          if (!picker.hidden && !placeId.value && select) select.focus();
         });
       }
       if (select) {
