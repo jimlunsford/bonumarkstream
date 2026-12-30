@@ -165,22 +165,54 @@ function bms_delete_expired_remember_tokens(): void
     }
 }
 
+/** Forget the device this browser's remembered-device cookie names, whatever else the cookie holds. */
+function bms_forget_device_of_cookie(): void
+{
+    $selector = explode(':', bms_cookie_text(bms_remember_cookie_name()), 2)[0];
+    if (!preg_match('/^[a-f0-9]{24}$/', $selector)) {
+        return;
+    }
+    try {
+        $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector');
+        $stmt->execute(['selector' => $selector]);
+    } catch (Throwable $e) {
+        // Token cleanup should not block logout.
+    }
+}
+
 function bms_revoke_current_remember_token(): void
 {
-    $cookie = bms_cookie_text(bms_remember_cookie_name());
-    if ($cookie !== '') {
-        $parts = explode(':', $cookie, 2);
-        $selector = $parts[0] ?? '';
-        if (preg_match('/^[a-f0-9]{24}$/', $selector)) {
-            try {
-                $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector');
-                $stmt->execute(['selector' => $selector]);
-            } catch (Throwable $e) {
-                // Token cleanup should not block logout.
-            }
-        }
-    }
+    bms_forget_device_of_cookie();
     bms_clear_remember_cookie();
+}
+
+/**
+ * The SQL that says whether a remembered device, the row of the table alias
+ * $device, was renewed within the last minute, by the database's clock. A
+ * cookie that doesn't match such a device is taken for the one from before:
+ * the browser sent it at the same moment as the request that renewed the
+ * device, as when two pages are opened at once.
+ */
+function bms_remember_just_renewed_sql(string $device): string
+{
+    return 'ABS(TIMESTAMPDIFF(SECOND, ' . $device . '.last_used_at, NOW())) <= 60';
+}
+
+/**
+ * Whether another request of this browser had the remembered device first,
+ * such as that of a page opened at the same moment: it renewed the device
+ * while this one still had the cookie from before. For the whole of this
+ * request the device then signs nobody in, and stays as it is. The answer
+ * leaves the browser's cookies alone, the session's too: the other page's
+ * answer has new ones for both. $set records it.
+ */
+function bms_remembered_device_went_to_another(?bool $set = null): bool
+{
+    static $went = false;
+    if ($set !== null) {
+        $went = $set;
+    }
+    return $went;
 }
 
 /**
@@ -317,6 +349,8 @@ function bms_create_remember_token(array $user): bool
     }
 
     bms_delete_expired_remember_tokens();
+    // This browser keeps one cookie, so the device it has one for goes.
+    bms_forget_device_of_cookie();
 
     $selector = bin2hex(random_bytes(12));
     $validator = bin2hex(random_bytes(32));
@@ -370,8 +404,10 @@ function bms_create_remember_token(array $user): bool
  * such a cookie, and signing in stays bms_restore_remembered_login()'s,
  * which reads the device again with its account. When the device cannot be
  * read, the answer is yes, so the session is kept, as it was before this
- * check. $name is another name the cookie can have
- * (bms_remember_cookie_name()).
+ * check. When another request of this browser has just renewed the device,
+ * the answer is no, and that is noted
+ * (bms_remembered_device_went_to_another()). $name is another name the
+ * cookie can have (bms_remember_cookie_name()).
  */
 function bms_remember_cookie_names_device(?string $name = null): bool
 {
@@ -385,7 +421,7 @@ function bms_remember_cookie_names_device(?string $name = null): bool
         return false;
     }
     try {
-        $stmt = bms_db()->prepare('SELECT token_hash, user_agent_hash FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector AND expires_at >= NOW() LIMIT 1');
+        $stmt = bms_db()->prepare('SELECT t.token_hash, t.user_agent_hash, ' . bms_remember_just_renewed_sql('t') . ' AS just_renewed FROM ' . bms_table('remember_tokens') . ' t WHERE t.selector = :selector AND t.expires_at >= NOW() LIMIT 1');
         $stmt->execute(['selector' => $selector]);
         $row = $stmt->fetch();
     } catch (Throwable $e) {
@@ -393,10 +429,27 @@ function bms_remember_cookie_names_device(?string $name = null): bool
         return true;
     }
     if (!is_array($row) || !hash_equals((string)($row['token_hash'] ?? ''), hash('sha256', $validator))) {
+        if ($name === null && !empty($row['just_renewed'])) {
+            bms_remembered_device_went_to_another(true);
+        }
         return false;
     }
     $binding = (string)($row['user_agent_hash'] ?? '');
     return hash_equals($binding, bms_remember_user_agent_hash()) || hash_equals($binding, bms_remember_legacy_user_agent_hash());
+}
+
+/**
+ * Leave the remembered device to the request that renewed it first
+ * (bms_remembered_device_went_to_another()). A session that this request
+ * started for the device alone goes, with its cookie: arriving after the
+ * other page's, it would take the place of the session that is signed in.
+ */
+function bms_leave_remembered_device_to_another(): void
+{
+    bms_remembered_device_went_to_another(true);
+    if (bms_session_started_for_device()) {
+        bms_discard_new_session();
+    }
 }
 
 function bms_restore_remembered_login(): bool
@@ -411,6 +464,11 @@ function bms_restore_remembered_login(): bool
     }
     if (!bms_remember_login_enabled()) {
         bms_clear_remember_cookie();
+        return false;
+    }
+    // Another page has the device: asked again, this request would take its
+    // own cookie for a wrong one.
+    if (bms_remembered_device_went_to_another()) {
         return false;
     }
 
@@ -439,11 +497,18 @@ function bms_restore_remembered_login(): bool
         // The device and its account are read together, in one statement, so
         // a credential change reads as done or not begun: never a device the
         // change forgot with the account's new generation.
-        $stmt = bms_db()->prepare('SELECT u.*, t.token_hash AS remember_token_hash, t.user_agent_hash AS remember_user_agent_hash, t.created_at AS remember_created_at FROM ' . bms_table('remember_tokens') . ' t INNER JOIN ' . bms_table('users') . ' u ON u.id = t.user_id WHERE t.selector = :selector AND t.expires_at >= NOW() AND u.status = :status LIMIT 1');
+        $stmt = bms_db()->prepare('SELECT u.*, t.token_hash AS remember_token_hash, t.user_agent_hash AS remember_user_agent_hash, t.created_at AS remember_created_at, ' . bms_remember_just_renewed_sql('t') . ' AS remember_just_renewed FROM ' . bms_table('remember_tokens') . ' t INNER JOIN ' . bms_table('users') . ' u ON u.id = t.user_id WHERE t.selector = :selector AND t.expires_at >= NOW() AND u.status = :status LIMIT 1');
         $stmt->execute(['selector' => $selector, 'status' => 'active']);
         $user = $stmt->fetch();
         $tokenHash = is_array($user) ? (string)($user['remember_token_hash'] ?? '') : '';
         if ($tokenHash === '' || !hash_equals($tokenHash, hash('sha256', $validator))) {
+            // The cookie from before a renewal of the last minute is no copy
+            // of it: the device stays, for the page that renewed it. A wrong
+            // one later than that ends the device.
+            if (!empty($user['remember_just_renewed'])) {
+                bms_leave_remembered_device_to_another();
+                return false;
+            }
             bms_revoke_current_remember_token();
             return false;
         }
@@ -459,7 +524,7 @@ function bms_restore_remembered_login(): bool
         // Only the device as it was read is renewed. When a change has
         // forgotten it since, or another request renewed it first, no row
         // changes and this request is not signed in; the cookie is left for
-        // the request that renewed it.
+        // the request that renewed it, and the device isn't asked for again.
         $newValidator = bin2hex(random_bytes(32));
         $expires = time() + (bms_remember_login_days() * 86400);
         $update = bms_db()->prepare('UPDATE ' . bms_table('remember_tokens') . ' SET token_hash = :token_hash, user_agent_hash = :user_agent_hash, expires_at = :expires_at, last_used_at = NOW() WHERE selector = :selector AND token_hash = :read_token_hash');
@@ -471,6 +536,7 @@ function bms_restore_remembered_login(): bool
             'read_token_hash' => $tokenHash,
         ]);
         if ($update->rowCount() !== 1) {
+            bms_leave_remembered_device_to_another();
             return false;
         }
 

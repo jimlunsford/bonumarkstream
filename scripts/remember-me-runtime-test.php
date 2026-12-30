@@ -23,7 +23,10 @@
  *
  * The remembered-device cookie is HttpOnly and SameSite=Lax. The database
  * keeps only the hash of its validator, and each use renews the validator,
- * records the use, and retires the cookie it replaced. On a site whose
+ * records the use, and retires the cookie it replaced: it signs nobody in,
+ * and more than a minute later it forgets the device. Pages opened at once
+ * by a browser whose sign-in has ended keep it remembered: one of them is
+ * signed in, and the others leave the browser's cookies to it. On a site whose
  * timezone is far from UTC, the device's expiry is stored on the UTC clock.
  * The Admin and Account sign-in forms offer "Remember this device" only
  * while remembered devices are on, and say it keeps the browser signed in
@@ -119,12 +122,72 @@ function rm_cookie_parts(string $setCookie): array
     return str_contains($value, ':') ? explode(':', $value, 2) : ['', ''];
 }
 
+/** The cookies a response sets, by name, with '' for one that it removes. */
+function rm_sent_cookies(array $response): array
+{
+    $cookies = [];
+    foreach (bts_set_cookies($response) as $line) {
+        [$name, $value] = array_pad(explode('=', explode(';', trim(substr($line, strlen('Set-Cookie:'))), 2)[0], 2), 2, '');
+        $cookies[$name] = $value === 'deleted' ? '' : $value;
+    }
+    return $cookies;
+}
+
 /** Seconds from the database's UTC clock to a stored UTC time; positive when it is later. */
 function rm_seconds_from_now(string $stored): int
 {
     $statement = bts_pdo()->prepare('SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), ?)');
     $statement->execute([$stored]);
     return (int)$statement->fetchColumn();
+}
+
+/** Set a device's last use back by more than a minute: its earlier cookie then wasn't sent at the same moment. */
+function rm_age_last_use(string $site, string $selector): void
+{
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'remember_tokens` SET last_used_at = last_used_at - INTERVAL 62 SECOND WHERE selector = ?')->execute([$selector]);
+}
+
+/**
+ * Open pages of a site at once, each with the cookies $cookies, as a browser
+ * that opens its tabs again, and read their answers. With $selector, that
+ * device is held until every page waits to renew it, each sent when the one
+ * before it waits: all have read the device before one renews it.
+ *
+ * @param list<string> $paths
+ * @return list<array{status:int,headers:list<string>,body:string}>
+ */
+function rm_open_at_once(string $site, array $cookies, array $paths, string $selector = ''): array
+{
+    $address = bts_site($site)['address'];
+    $cookie = implode('; ', array_map(static fn(string $key, string $value): string => $key . '=' . $value, array_keys($cookies), $cookies));
+    $pdo = bts_pdo();
+    if ($selector !== '') {
+        $pdo->beginTransaction();
+        $pdo->prepare('SELECT id FROM `' . bts_site($site)['prefix'] . 'remember_tokens` WHERE selector = ? FOR UPDATE')->execute([$selector]);
+    }
+    $sockets = [];
+    foreach ($paths as $path) {
+        $socket = stream_socket_client('tcp://' . $address, $number, $error, 10);
+        bts_expect($socket !== false, 'The site takes the request for ' . $path);
+        fwrite($socket, "GET {$path} HTTP/1.0\r\nHost: {$address}\r\nUser-Agent: Bonumark Disposable Site Regression\r\nConnection: close\r\nCookie: {$cookie}\r\n\r\n");
+        $sockets[] = $socket;
+        if ($selector !== '') {
+            bts_expect(bts_wait_for_rows($site, count($sockets), ['remember_tokens']), 'Page ' . count($sockets) . ' waits to renew the device');
+        }
+    }
+    if ($selector !== '') {
+        $pdo->commit();
+    }
+    $answers = [];
+    foreach ($sockets as $socket) {
+        stream_set_timeout($socket, 60);
+        [$head, $body] = array_pad(explode("\r\n\r\n", (string)stream_get_contents($socket), 2), 2, '');
+        fclose($socket);
+        $lines = explode("\r\n", $head);
+        preg_match('/^HTTP\/\S+\s+(\d{3})/', $lines[0], $status);
+        $answers[] = ['status' => (int)($status[1] ?? 0), 'headers' => $lines, 'body' => $body];
+    }
+    return $answers;
 }
 
 /**
@@ -372,8 +435,85 @@ bts_section('The remembered-device cookie, its stored validator, and its renewal
     bts_check($sinceUse !== null && $sinceUse >= 0 && $sinceUse <= 120, 'The use is recorded on the UTC clock (last used ' . bts_show($row['last_used_at'] ?? null) . ')');
     $expires = rm_seconds_from_now((string)($row['expires_at'] ?? ''));
     bts_check($expires > $days - 120 && $expires <= $days + 5, 'The renewed expiry is again 30 days ahead on the UTC clock (' . ($row['expires_at'] ?? '') . ')');
-    bts_check(!rm_remembered_signs_in($site, $old, RM_CHROME_WINDOWS), 'The cookie it replaced no longer signs in');
-    bts_check(count(rm_selectors($site, $readerId)) === 0, 'A replaced cookie that comes back forgets the device');
+    $copy = $old;
+    bts_check(!rm_remembered_signs_in($site, $copy, RM_CHROME_WINDOWS), 'The cookie it replaced no longer signs in');
+    rm_age_last_use($site, $selector);
+    bts_check(!rm_remembered_signs_in($site, $old, RM_CHROME_WINDOWS) && $old['bms_remember'] === '' && count(rm_selectors($site, $readerId)) === 0,
+        'A replaced cookie that comes back more than a minute later forgets the device');
+});
+
+bts_section('Pages opened at once keep a device remembered', static function () use ($source): void {
+    [$site, $ownerId, $readerId] = rm_site($source);
+    $signedIn = static fn(array $answer): bool => str_contains($answer['body'], 'Your account') && !str_contains($answer['body'], '<h1>Sign in</h1>');
+    $remembered = static function () use ($site): array {
+        $jar = bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true]);
+        $session = (string)array_key_first(array_diff_key($jar, ['bms_remember' => true]));
+        bts_expect($session !== '' && isset($jar['bms_remember']), 'The Commenter signs in with Remember this device');
+        return [$jar, $session];
+    };
+
+    // Two pages meet: both have read the device before either renews it.
+    foreach (['The browser was closed' => false, 'Its session is gone from the server' => true] as $case => $withCookie) {
+        [$jar, $session] = $remembered();
+        $sent = $withCookie ? [$session => str_repeat('f', 26)] + rm_device($jar) : rm_device($jar);
+        $before = rm_selectors($site, $readerId);
+        [$browser, $second] = array_map('rm_sent_cookies', rm_open_at_once($site, $sent, ['/', '/'], rm_selector($jar)));
+        if (($browser['bms_remember'] ?? '') === '') {
+            [$browser, $second] = [$second, $browser];
+        }
+        bts_check(rm_selectors($site, $readerId) === $before, "{$case}: of two pages opened at once, the one that comes second keeps the device remembered (" . count($before) . ' before, ' . count(rm_selectors($site, $readerId)) . ' after)');
+        bts_check(($browser['bms_remember'] ?? '') !== '' && ($browser[$session] ?? '') !== '' && $second === [],
+            "{$case}: the browser's new cookies come from the page that is signed in; the other sets and removes none (" . bts_show($second) . ')');
+        $again = $browser;
+        bts_check($signedIn(bts_request($site, '/account.php', $again)) && $again === $browser, "{$case}: opened again, the second page is signed in by the first one's session");
+        $browser = rm_device($browser);
+        bts_check(rm_remembered_signs_in($site, $browser, 'Bonumark Disposable Site Regression'), "{$case}: the device signs in again later");
+    }
+
+    // The second page's request arrives when the first one has the device.
+    [$jar, $session] = $remembered();
+    $selector = rm_selector($jar);
+    $newer = $before = [$session => str_repeat('f', 26)] + rm_device($jar);
+    bts_expect($signedIn(bts_request($site, '/account.php', $newer)), 'The device signs the first page in');
+    foreach (['/account.php' => 200, '/' => 200, '/admin/index.php' => 302] as $path => $status) {
+        $older = $before;
+        $late = bts_request($site, $path, $older);
+        bts_check($late['status'] === $status && !$signedIn($late) && rm_sent_cookies($late) === [] && in_array($selector, rm_selectors($site, $readerId), true),
+            "{$path} opened with the cookie from before a renewal of the last minute isn't signed in, leaves the browser's cookies alone, and the device stays (HTTP {$late['status']}, " . bts_show(array_keys(rm_sent_cookies($late))) . ')');
+    }
+    $device = rm_device($newer);
+    bts_check(rm_remembered_signs_in($site, $device, 'Bonumark Disposable Site Regression'), 'The cookie from the renewal signs in after that');
+
+    // More than a minute later it is a wrong cookie, as any other.
+    rm_age_last_use($site, $selector);
+    $older = $before;
+    $late = bts_request($site, '/account.php', $older);
+    bts_check(!$signedIn($late) && !in_array($selector, rm_selectors($site, $readerId), true) && !isset($older['bms_remember']) && !isset($older[$session]),
+        'More than a minute after the renewal, it forgets the device, and both cookies are removed');
+    bts_check(!rm_remembered_signs_in($site, $device, 'Bonumark Disposable Site Regression'), 'The device\'s later cookie no longer signs in either');
+
+    // Signing in with the password on the page that came second.
+    [$jar] = $remembered();
+    $selector = rm_selector($jar);
+    $newer = $older = rm_device($jar);
+    bts_expect($signedIn(bts_request($site, '/account.php', $newer)), 'The device signs the first page in');
+    $form = bts_request($site, '/account.php', $older);
+    $answer = bts_request($site, '/account.php', $older, ['csrf_token' => bts_token($form['body'], 'login'), 'action' => 'login', 'username' => 'reader', 'password' => RM_READER_PASSWORD, 'remember_me' => '1']);
+    bts_expect($answer['status'] === 302 && ($older['bms_remember'] ?? '') !== '', 'The Commenter signs in on it with the password (HTTP ' . $answer['status'] . ')');
+    bts_check(!in_array($selector, rm_selectors($site, $readerId), true) && in_array(rm_selector($older), rm_selectors($site, $readerId), true),
+        'A sign-in with Remember this device in a browser that still has the earlier cookie takes the place of that device');
+
+    // As browsers do: several pages, whichever comes first.
+    $owner = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);
+    $device = rm_device($owner);
+    $kept = $opened = 0;
+    for ($round = 1; $round <= 8; $round++) {
+        $sent = array_column(array_map('rm_sent_cookies', rm_open_at_once($site, $device, ['/admin/index.php', '/', '/account.php', '/admin/content.php'])), 'bms_remember');
+        $opened += count($sent) === 1 && $sent[0] !== '' ? 1 : 0;
+        $kept += count(rm_selectors($site, $ownerId)) === 1 ? 1 : 0;
+        $device = $sent === [] ? $device : ['bms_remember' => (string)end($sent)];
+    }
+    bts_check($kept === 8 && $opened === 8, "Four pages opened at once, eight times: one of them renews the device, and it stays ({$opened} and {$kept} of 8)");
 });
 
 bts_section('Sign-in forms offer Remember this device only while it is on', static function () use ($source): void {

@@ -49,7 +49,8 @@ bms_send_security_headers();
  * Otherwise it is removed with the cookie the site was about to send for it
  * (bms_discard_new_session()), so the request leaves no session file and
  * sets no new session cookie. A remembered-device cookie that matches no
- * device is removed, as before.
+ * device is removed, as before. One from just before another page renewed
+ * the device stays (bms_remembered_device_went_to_another()).
  *
  * A request without a session still gets the no-cache headers PHP sends for
  * a session: pages differ for signed-in visitors, and a page's form token
@@ -81,10 +82,25 @@ function bms_resume_session(): void
         return;
     }
     if ($rememberCookie !== '' && bms_is_installed() && bms_remember_cookie_names_device()) {
+        bms_session_started_for_device(true);
         bms_end_idle_sign_in();
         return;
     }
     bms_discard_new_session();
+}
+
+/**
+ * Whether this request started its session, a new and empty one, only for
+ * the remembered device to sign the browser back in with
+ * (bms_resume_session(), bms_end_idle_sign_in()). $set records it.
+ */
+function bms_session_started_for_device(?bool $set = null): bool
+{
+    static $started = false;
+    if ($set !== null) {
+        $started = $set;
+    }
+    return $started && session_status() === PHP_SESSION_ACTIVE;
 }
 
 /**
@@ -93,7 +109,10 @@ function bms_resume_session(): void
  * about to send for it. The browser's own session cookie, which names no
  * session, is deleted, so it stops sending it, at the site's path and at
  * the path PHP's session.cookie_path names, where a build that left the
- * cookie to PHP could have set it (bms_remove_session_cookie()). The
+ * cookie to PHP could have set it (bms_remove_session_cookie()). It stays
+ * when another page of this browser has the remembered device
+ * (bms_remembered_device_went_to_another()): the browser may have that
+ * page's session by now, in a cookie of the same name. The
  * request's other cookies, such as the removal of a remembered-device
  * cookie that matched no device, are still sent. A later sign-in on this
  * request starts a session of its own.
@@ -106,7 +125,7 @@ function bms_discard_new_session(): void
         return;
     }
     bms_take_back_session_cookies();
-    if (bms_cookie_text(bms_session_cookie_name()) !== '') {
+    if (bms_cookie_text(bms_session_cookie_name()) !== '' && !bms_remembered_device_went_to_another()) {
         bms_remove_session_cookie(true);
     }
 }
@@ -189,7 +208,9 @@ function bms_end_idle_sign_in(): void
         bms_clear_session_work();
         if (bms_remember_login_enabled() && bms_cookie_text(bms_remember_cookie_name()) !== '') {
             $_SESSION = ['bms_handed_to_device_at' => $now];
-            if (!bms_regenerate_session(false, [])) {
+            if (bms_regenerate_session(false, [])) {
+                bms_session_started_for_device(true);
+            } else {
                 // PHP couldn't give the browser a new session, as after
                 // output: this one is emptied instead.
                 $_SESSION = [];
