@@ -86,9 +86,10 @@ try {
         $post = bms_find_database_content_by_id($postId, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published']);
         $filename = $post !== null ? (string)$post['filename'] : '';
         // An editor opened on an older version than the stored one doesn't
-        // write over what a newer one keeps here. It keeps its text in the
-        // browser (assets/editor.js), and its save says what changed.
-        if ($post !== null && !bms_editor_form_is_current($post)) {
+        // write over what a newer one keeps here, and neither does its form
+        // once a save of it was refused for that (editor_behind). It keeps its
+        // text in the browser (assets/editor.js), and its save says what changed.
+        if ($post !== null && (bms_request_text($_POST, 'editor_behind') === '1' || !bms_editor_form_is_current($post))) {
             echo json_encode(['ok' => false, 'changed' => true]);
             exit;
         }

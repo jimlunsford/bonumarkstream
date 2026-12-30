@@ -253,8 +253,12 @@ function bms_editor_typed(array $page, string $name, string $stored): string
 function bms_editor_version_inputs(array $page): string
 {
     $input = static fn(string $name, string $value): string => '<input type="hidden" name="' . $name . '" value="' . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . '">' . "\n";
+    // The form comes back after the post changed elsewhere, to be saved over
+    // it or not: until it is, it is still the older one (admin/autosave.php).
+    $behind = !empty($page['typed_over_change']) || bms_editor_typed($page, 'editor_behind', '') === '1';
     return $input('editor_key', bin2hex(random_bytes(8)))
         . $input('content_hash', bms_editor_typed($page, 'content_hash', bms_editor_content_hash($page)))
+        . ($behind ? $input('editor_behind', '1') : '')
         . $input('autosave_saved_at', bms_editor_autosave_saved_at($page))
         // A Page has neither a place nor a link card.
         . ((string)($page['post_type'] ?? 'stream') === 'stream' ? bms_as_opened_input('location_as_opened', $page, BMS_PLACE_FIELDS) . bms_as_opened_input('link_card_as_opened', $page, BMS_LINK_PREVIEW_FIELDS) : '');

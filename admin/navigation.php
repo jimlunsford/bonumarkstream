@@ -139,6 +139,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $items = $posted = bms_admin_navigation_posted_items();
+        if (preg_match('/^remove:(\d+)$/', $action, $match) && isset($items[(int)$match[1]])) {
+            array_splice($items, (int)$match[1], 1);
+        }
         bms_admin_navigation_check_urls($items);
         if (preg_match('/^move-up:(\d+)$/', $action, $match)) {
             $index = (int)$match[1];
@@ -149,11 +152,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $index = (int)$match[1];
             if (isset($items[$index], $items[$index + 1])) {
                 [$items[$index], $items[$index + 1]] = [$items[$index + 1], $items[$index]];
-            }
-        } elseif (preg_match('/^remove:(\d+)$/', $action, $match)) {
-            $index = (int)$match[1];
-            if (isset($items[$index])) {
-                array_splice($items, $index, 1);
             }
         }
 

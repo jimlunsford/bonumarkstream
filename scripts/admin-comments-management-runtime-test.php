@@ -580,6 +580,8 @@ bts_section('A comment on a post that is deleted for good', static function () u
         return $record === null ? [] : [bms_comments_test_text($xpath->query('.//p[contains(@class, "comment-record-post")]', $record)->item(0)), array_map(static fn(DOMElement $link): string => $link->getAttribute('href'), iterator_to_array($xpath->query('.//a[contains(@href, "/stream/")]', $record)))];
     };
     $before = $profileCount();
+    // The site has kept its posts' ids since before the comments.
+    $pdo->exec("UPDATE `{$prefix}migrations` SET ran_at = '2026-04-01 00:00:00' WHERE migration = '0021_durable_post_identity'");
     $goneId = $make('The post that goes');
     $seed->execute(['passing-post', $goneId, $userIds['cedarhandle'], 'Words on the passing post.', 'approved', '2026-05-01 12:00:00', '2026-05-01 12:00:00', '2026-05-01 12:00:00']);
     $commentId = (int)$pdo->lastInsertId();
@@ -603,6 +605,10 @@ bts_section('A comment on a post that is deleted for good', static function () u
     $panel = bts_request($site, '/comments.php?slug=passing-post', $visitor)['body'];
     bts_check(str_contains($panel, 'Words on the newer post.') && !str_contains($panel, 'Words on the passing post.'), 'The newer post shows only its own comment');
     bts_check_same([bms_comments_test_row($pdo, $prefix, 'comments', $commentId)['status'] ?? 'deleted', (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}stream_likes` WHERE post_id=" . $goneId)->fetchColumn()], ['approved', 1], 'The comment and the like are kept');
+    // Before v0.8.0 a post got another id each time it was published from
+    // Drafts or moved there. A comment from then can be of a post still here.
+    $seed->execute(['passing-post', $goneId, $userIds['cedarhandle'], 'Words from long before.', 'approved', '2026-03-01 12:00:00', '2026-03-01 12:00:00', '2026-03-01 12:00:00']);
+    bts_check_same([$about((int)$pdo->lastInsertId()), $profileCount()], [['On: passing-post (opens in a new tab)', ['/stream/passing-post/', '/stream/passing-post/']], $before + 2], 'One from before posts kept their ids is not said to be of a post that is gone, keeps its link, and counts');
 });
 
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Comments and account management introduce no migrations');

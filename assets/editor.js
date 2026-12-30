@@ -4685,6 +4685,9 @@
       const autosaveKeyField = form.querySelector('input[name="autosave_key"]');
       const autosaveSavedAtField = form.querySelector('input[name="autosave_saved_at"]');
       let autosaveDismissed = false;
+      // The copy in the banner, and those that come after it.
+      let offeredCopy = null;
+      let copiesBehind = [];
       const autosaveSessionKey = (function () {
         const explicitKey = autosaveKeyField && autosaveKeyField.value ? String(autosaveKeyField.value) : '';
         if (explicitKey.indexOf('bonumark-autosave:') === 0) {
@@ -4821,14 +4824,21 @@
           return results.some(Boolean);
         });
       }
+      // Discards the copy the banner offers: the server's and this browser's
+      // go together, and that of an older editor by itself. What the owner
+      // hasn't seen stays, and is offered next.
       function discardAutosave() {
-        autosaveDismissed = true;
-        clearBrowserAutosave();
-        try { localStorage.removeItem(autosaveOlderKey); } catch (error) {}
+        if (offeredCopy && offeredCopy.older) {
+          try { localStorage.removeItem(autosaveOlderKey); } catch (error) {}
+        } else {
+          clearBrowserAutosave();
+          deleteServerAutosave();
+        }
+        const next = copiesBehind.filter(function (saved) { return saved.older; });
         hideRestoreBanner(true);
         dirty = false;
         showSaveState(autosaveEnabled ? 'Autosave discarded. No unsaved changes.' : 'Autosave discarded.', 'ready');
-        deleteServerAutosave();
+        autosaveDismissed = !offerCopies(next);
       }
       // The copy of an editor whose post had changed elsewhere, or null. One
       // older than the last save of the text is of no use any more.
@@ -4864,6 +4874,7 @@
         if (restoreButton) { restoreButton.disabled = false; }
         if (discardButton) { discardButton.disabled = false; }
         banner.hidden = false;
+        offeredCopy = saved;
         if (restoreButton) {
           restoreButton.onclick = function (event) {
             if (event) { event.preventDefault(); event.stopPropagation(); }
@@ -4912,7 +4923,7 @@
         if ((action || 'save') === 'save') {
           data.append('markdown', currentMarkdown());
           // The version this editor was opened on, as a save says it.
-          ['content_hash', 'editor_key', 'type'].forEach(function (name) { data.append(name, fieldValue('input[name="' + name + '"]')); });
+          ['content_hash', 'editor_key', 'type', 'editor_behind'].forEach(function (name) { data.append(name, fieldValue('input[name="' + name + '"]')); });
         }
         return data;
       }
@@ -5041,20 +5052,27 @@
           })
           .catch(function () { return null; });
       }
+      // Offers the first of copies that the banner can show, and says whether
+      // one was. The rest wait behind it.
+      function offerCopies(copies) {
+        return copies.some(function (saved, index) {
+          const when = new Date(parseAutosaveTimestamp(saved.savedAt) || Date.now()).toLocaleString();
+          copiesBehind = copies.slice(index + 1);
+          return saved.source === 'browser'
+            ? showRestoreBanner(saved, 'Restored local browser backup from ' + when, 'browser')
+            : showRestoreBanner(saved, 'Restored server autosave from ' + when, 'server');
+        });
+      }
       // Offers the newer of the server autosave and this browser's copy, or,
-      // when that one is not offered, the other.
+      // when that one is not offered, the other. The copy of an editor whose
+      // post had changed elsewhere comes after them, however new it is.
       function offerNewestCopy() {
         return serverCopy().then(function (server) {
           if (autosaveDismissed) { return; }
-          const copies = [server, browserCopy(), olderCopy()].filter(Boolean).sort(function (first, second) {
+          const copies = [server, browserCopy()].filter(Boolean).sort(function (first, second) {
             return parseAutosaveTimestamp(second.savedAt) - parseAutosaveTimestamp(first.savedAt);
           });
-          copies.some(function (saved) {
-            const when = new Date(parseAutosaveTimestamp(saved.savedAt) || Date.now()).toLocaleString();
-            return saved.source === 'browser'
-              ? showRestoreBanner(saved, 'Restored local browser backup from ' + when, 'browser')
-              : showRestoreBanner(saved, 'Restored server autosave from ' + when, 'server');
-          });
+          offerCopies(copies.concat(olderCopy() || []));
         });
       }
       function runAutosave() {

@@ -143,7 +143,7 @@ function bms_composer_preserve_request(string $key, array $input, bool $safeToRe
     } else {
         $kept[$place] = $recovery + array_intersect_key($kept[$place], ['share' => 1]);
     }
-    bms_composer_store_recoveries(array_slice($kept, -10));
+    bms_composer_store_recoveries($kept);
 }
 
 /**
@@ -161,7 +161,7 @@ function bms_composer_keep_share(string $body, bool $sentSignedOut, string $retu
     $share = ['stream_body' => $body, 'share' => ['sent_signed_out' => $sentSignedOut]] + $recovery
         + ['composer_request_key' => $key !== '' ? $key : bms_composer_request_key(), 'user_id' => bms_current_user_id(), 'return_to' => $returnTo];
     $kept = array_filter(bms_composer_recoveries(), static fn(array $text): bool => ($text['composer_request_key'] ?? '') !== $share['composer_request_key']);
-    bms_composer_store_recoveries(array_slice([...$kept, $share], -10));
+    bms_composer_store_recoveries([...$kept, $share]);
     return $share;
 }
 
@@ -187,8 +187,13 @@ function bms_composer_recoveries(): array
     return isset($kept['composer_request_key']) ? [$kept] : array_values(array_filter($kept, 'is_array'));
 }
 
+/** Keep the texts $recoveries, the oldest first: the newest ten that weren't posted, and beside them the newest ten shares. */
 function bms_composer_store_recoveries(array $recoveries): void
 {
+    $left = [10, 10];
+    $recoveries = array_reverse(array_filter(array_reverse($recoveries), static function (array $text) use (&$left): bool {
+        return $left[isset($text['share']) ? 1 : 0]-- > 0;
+    }));
     unset($_SESSION['bms_composer_recovery']);
     if ($recoveries !== []) {
         $_SESSION['bms_composer_recovery'] = array_values($recoveries);
@@ -207,6 +212,14 @@ function bms_composer_text_is_of(array $kept, string $returnTo, string $replyUri
     return ($kept['user_id'] ?? null) === bms_current_user_id()
         && ($kept['activitypub_reply_object_uri'] ?? '') === $replyUri
         && (($kept['return_to'] ?? '') === $returnTo || ($replyUri === '' && isset($kept['share'])));
+}
+
+/** The place the kept text $kept is to be posted with, as a post holds one, or [] when it has none, or the place is no longer there. */
+function bms_composer_kept_place(array $kept): array
+{
+    require_once __DIR__ . '/places.php';
+    $place = bms_place_get((int)($kept['location_place_id'] ?? 0));
+    return $place !== null ? bms_place_snapshot_fields($place, (string)($kept['location_display_mode'] ?? '')) : [];
 }
 
 /** The texts kept for this composer, the oldest first. */

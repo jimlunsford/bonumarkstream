@@ -127,11 +127,15 @@ bms_admin_header($title, $isPage ? [
 <?php endif; ?>
 
 <?php if ($gone !== null): ?>
-  <?php $goneCount = $gone['count'] === 1 ? '1 revision' : $gone['count'] . ' revisions'; ?>
+  <?php
+    $goneCount = $gone['count'] === 1 ? '1 revision' : $gone['count'] . ' revisions';
+    // A draft made from one keeps the address because it was public, which only they say.
+    $addressFollows = $gone['address_of'] === '' ? '' : 'Without them the address of “' . $gone['address_of'] . '”, which was public, follows its ' . ($isPage ? 'title' : 'words') . ' again until it is published.';
+  ?>
   <section class="panel revision-gone-panel">
     <h2>This <?= $isPage ? 'Page' : 'post' ?> was deleted for good</h2>
-    <p><?= $gone['count'] === 1 ? 'One revision is' : $gone['count'] . ' revisions are' ?> left of “<?= htmlspecialchars($gone['title'], ENT_QUOTES, 'UTF-8') ?>”. Restore as Draft makes a new <?= $isPage ? 'Page' : 'post' ?> from one. They stay here, and in a Full export, until you delete them.</p>
-    <form method="post" action="<?= htmlspecialchars(bms_admin_url('revisions.php'), ENT_QUOTES, 'UTF-8') ?>" data-confirm="Permanently delete <?= htmlspecialchars($gone['count'] === 1 ? 'the last revision' : 'all ' . $goneCount, ENT_QUOTES, 'UTF-8') ?> of “<?= htmlspecialchars($gone['title'], ENT_QUOTES, 'UTF-8') ?>”? This cannot be undone. Nothing is left of it then.">
+    <p><?= $gone['count'] === 1 ? 'One revision is' : $gone['count'] . ' revisions are' ?> left of “<?= htmlspecialchars($gone['title'], ENT_QUOTES, 'UTF-8') ?>”. Restore as Draft makes a new <?= $isPage ? 'Page' : 'post' ?> from one. They stay here, and in a Full export, until you delete them.<?= $addressFollows !== '' ? ' ' . htmlspecialchars($addressFollows, ENT_QUOTES, 'UTF-8') : '' ?></p>
+    <form method="post" action="<?= htmlspecialchars(bms_admin_url('revisions.php'), ENT_QUOTES, 'UTF-8') ?>" data-confirm="Permanently delete <?= htmlspecialchars($gone['count'] === 1 ? 'the last revision' : 'all ' . $goneCount, ENT_QUOTES, 'UTF-8') ?> of “<?= htmlspecialchars($gone['title'], ENT_QUOTES, 'UTF-8') ?>”? This cannot be undone. Nothing is left of it then.<?= $addressFollows !== '' ? ' ' . htmlspecialchars($addressFollows, ENT_QUOTES, 'UTF-8') : '' ?>">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="type" value="<?= $isPage ? 'page' : 'stream' ?>">
       <?php if ($byPostId): ?><input type="hidden" name="post_id" value="<?= $postId ?>"><?php else: ?><input type="hidden" name="slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>"><?php endif; ?>

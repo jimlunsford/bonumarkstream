@@ -552,9 +552,25 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       await newer.fill('#body_markdown', 'Going on in the newer tab, still.'); await state(newer, 'Autosaved to server'); await newer.waitForTimeout(1500);
       const kept = await newer.evaluate(async () => { const key = document.querySelector('input[name=autosave_key]').value; const answer = await fetch(document.querySelector('[data-autosave-url]').getAttribute('data-autosave-url') + '?key=' + encodeURIComponent(key)); return [(await answer.json()).autosave.markdown, Object.keys(localStorage).filter((name) => name.startsWith(key)).map((name) => JSON.parse(localStorage.getItem(name)).markdown)]; });
       same(kept, ['Going on in the newer tab, still.', ['Going on in the older tab.']], name + ': the server keeps the newer tab\'s text, and the browser the older one\'s');
+      // The older one's save is refused. Its form comes back, and autosaves again.
+      await save('.publish-main-button', older);
+      await state(older, 'This ' + name + ' changed elsewhere since you opened it. Your text is kept in this browser only.');
       await older.goto('about:blank'); await newer.goto('about:blank');
-      await open(url, newer); await newer.locator('[data-autosave-restore]').waitFor(); await newer.click('[data-autosave-discard]');
-      same(await newer.evaluate(() => Object.keys(localStorage).filter((name) => name.startsWith('bonumark-autosave:'))), [], name + ': Discard takes both away');
+      const banner = async () => (await newer.textContent('[data-autosave-banner]')).replace(/\s+/g, ' ').trim();
+      const left = () => newer.evaluate(async () => { const answer = await fetch(document.querySelector('[data-autosave-url]').getAttribute('data-autosave-url') + '?key=' + encodeURIComponent(document.querySelector('input[name=autosave_key]').value)); return [((await answer.json()).autosave || {}).markdown || '', Object.keys(localStorage).filter((name) => name.startsWith('bonumark-autosave:')).length]; });
+      // Discard takes away what the banner offers, and what it doesn't comes next.
+      await open(url, newer); await newer.locator('[data-autosave-restore]').waitFor();
+      const first = [await banner(), ...await left()];
+      await newer.click('[data-autosave-discard]'); await newer.locator('[data-autosave-banner][data-autosave-source="browser"]').waitFor(); await newer.waitForTimeout(500);
+      const second = [await banner(), ...await left()];
+      await newer.click('[data-autosave-restore]');
+      const restored = await read(newer);
+      await newer.reload(); await newer.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await newer.locator('[data-autosave-restore]').waitFor(); await newer.click('[data-autosave-discard]'); await newer.waitForTimeout(500);
+      const third = [await newer.locator('[data-autosave-banner]').isVisible(), ...await left()];
+      const offers = (text, from) => text.includes(from);
+      same([offers(first[0], 'Autosave found a newer server copy.'), first[1], first[2]], [true, 'Going on in the newer tab, still.', 1], name + ': opened again, the newer text is offered first');
+      same([offers(second[0], 'It was written over an older version than the one saved now.'), second[1], second[2], restored], [true, '', 1, 'Going on in the older tab.'], name + ': discarded, the older one is offered, and can be restored');
+      same(third, [false, '', 0], name + ': discarded too, nothing is left');
       await newer.goto('about:blank');
     }
     await own.context.close();

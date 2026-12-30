@@ -475,6 +475,36 @@ bts_section('A share waits while the composer holds a text that was not posted',
     $empty = $open();
     bts_check($empty['body'] === 'Kowalski fourth share' && $empty['ready'] && !$empty['waits'], 'After a refused Post without text, the composer has the share (' . bts_show($empty['body']) . ')');
 
+    // A blank Post without a share leaves nothing to say.
+    $post($empty['html']);
+    $asPicker = $open();
+    bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($asPicker['html'], 'name="stream_body"'));
+    $blank = $open();
+    bts_check($blank['body'] === '' && !str_contains($blank['html'], 'not posted yet'), 'A blank Post is refused, and the composer opened again says nothing of it');
+    // A refused Post with a place has it back by its name.
+    $place = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(['name' => 'Kowalski Mill', 'category' => 'store', 'locality' => 'Lebanon', 'region' => 'Indiana', 'latitude' => '40.1', 'longitude' => '-86.1'])['id']);");
+    $picker = static function () use ($open): array {
+        $html = $open()['html'];
+        preg_match_all('#<(?:strong|span) data-place-selected-(?:primary|secondary)>(.*?)</#', $html, $labels);
+        $form = bts_form_fields($html, 'name="stream_body"');
+        return [html_entity_decode(implode(' / ', $labels[1])), $form['location_place_id'], $form['location_display_mode']];
+    };
+    bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'Kowalski at the mill', 'stream_schedule_enabled' => '1', 'stream_submit_action' => 'schedule', 'stream_scheduled_at' => '', 'location_place_id' => (string)$place, 'location_place_picked' => '1', 'location_display_mode' => 'city'] + bts_form_fields($blank['html'], 'name="stream_body"'));
+    $shown = $picker();
+    bts_run($site, 'bts_out($pdo->exec("DELETE FROM `{$prefix}places` WHERE id = " . (int)$arguments[0]));', [$place]);
+    bts_check_same([$shown, $picker()], [['Lebanon / Indiana', (string)$place, 'city'], [' / ', '', 'exact']], 'A refused Post with a place has it back as the post would show it, and without it once the place is deleted:');
+    $post($open()['html']);
+
+    // Ten refused texts, each of a composer of its own, and what was shared are all kept.
+    $words = static fn(int $number): string => 'Kowalski kept ' . $number;
+    foreach (range(1, 10) as $number) {
+        $fail($open('/?kept=' . $number)['html'], $words($number));
+    }
+    $send('Kowalski beside ten');
+    $beside = $open();
+    $texts = array_map(static fn(int $number): string => $open('/?kept=' . $number)['body'], range(1, 10));
+    bts_check($beside['body'] === 'Kowalski beside ten' && $texts === array_map($words, range(1, 10)), 'With ten refused texts kept, a share shown in a composer takes the place of none (' . bts_show([$beside['body'], $texts]) . ')');
+
     // Promised to come next, a share waits for it past its 15 minutes.
     $owner = bts_login($site);
     $send('Kowalski promised one');

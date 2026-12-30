@@ -506,6 +506,8 @@ bts_section('An address Navigation can\'t use is refused with the reason', stati
             && $fields[2] === ['Home, renamed', '/', 'Feed', 'feeds.example.com', 'Call', 'tel:+1-812-555-0100'] && preg_match('#name="public_navigation_account_links_enabled" value="1" checked#', $html) === 1,
             'Pressed ' . $action . ', the menu\'s form is refused as a whole and comes back as it was sent (' . $said . ')');
     }
+    [$said] = $send(['nav_action' => 'remove:1'] + $items);
+    bts_check(str_starts_with($said, 'Navigation updated.') && $menu() === ['Home, renamed' => '/', 'Call' => 'tel:+1-812-555-0100'], 'Remove on the item with that address takes it off (' . $said . ', ' . bts_show($menu()) . ')');
     // What the menu has already stays, whatever it is.
     bts_run($site, <<<'PHP'
         bms_set_setting('primary_navigation', json_encode([['label' => 'Home', 'url' => '/', 'source' => 'custom'], ['label' => 'Old', 'url' => '/example.com', 'source' => 'custom'], ['label' => 'Older', 'url' => 'xmpp:a@example.test', 'source' => 'custom'], ['label' => 'Oldest', 'url' => 'http://', 'source' => 'custom']]));

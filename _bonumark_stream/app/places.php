@@ -516,6 +516,7 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
     $more = count($places) < 250 ? 0 : bms_places_query('', '', 1)['total'] - count($places);
     $selected = bms_place_from_page($page);
     $knownPlaceIds = array_map(static fn(array $place): int => (int)($place['id'] ?? 0), $places);
+    // 0 is a place without an ID; the form sends nothing for no place (bms_place_request_fields()).
     $selectedId = (int)($selected['id'] ?? 0);
     $selectedMode = bms_place_normalize_display_mode((string)($selected['default_display_mode'] ?? 'exact'));
     $selectedLabels = $selected ? bms_place_public_labels($selected, $selectedMode) : ['primary' => '', 'secondary' => ''];
@@ -537,7 +538,7 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
     ?>
     <div id="<?= htmlspecialchars($pickerId, ENT_QUOTES, 'UTF-8') ?>" class="local-places-picker local-places-picker-<?= htmlspecialchars($context, ENT_QUOTES, 'UTF-8') ?>" data-local-places data-nearby-endpoint="<?= htmlspecialchars($nearbyEndpoint, ENT_QUOTES, 'UTF-8') ?>" data-save-endpoint="<?= htmlspecialchars($saveEndpoint, ENT_QUOTES, 'UTF-8') ?>"<?= $context === 'front' ? ' data-local-places-script="' . htmlspecialchars(bms_admin_asset_url('assets/local-places.js'), ENT_QUOTES, 'UTF-8') . '" hidden' : '' ?>>
       <input type="hidden" name="location_control_present" value="1">
-      <input type="hidden" name="location_place_id" value="<?= $selectedId ?>" data-place-id>
+      <input type="hidden" name="location_place_id" value="<?= $selected ? $selectedId : '' ?>" data-place-id>
       <input type="hidden" name="location_place_picked" value="<?= $picked ? '1' : '0' ?>" data-place-picked>
 
       <?php if ($context === 'editor'): ?>
