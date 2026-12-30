@@ -239,6 +239,20 @@ bts_section('A copy of the database that isn\'t whole says so', static function 
     $answer = bts_request($site, '/admin/export.php', $owner, $form, ['timeout' => 120]);
     $page = html_entity_decode(strip_tags(bts_request($site, '/admin/export.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
     bts_check($answer['status'] === 302 && str_contains($page, 'Export failed. No download was created. The connection to the database was lost while the export read it.'), 'An export that loses the database fails with that reason, in place of a part of it (' . bts_show([$answer['status'], $answer['location'], mb_substr(trim((string)preg_replace('/\s+/', ' ', $page)), 380, 300)]) . ')');
+
+    // The connection is lost right before the posts are listed, which would be an export without them.
+    $form = bts_form_fields(bts_request($site, '/admin/stream-composer.php', $owner)['body'], 'name="stream_body"');
+    bts_request($site, '/admin/quick-post.php', $owner, array_replace($form, ['stream_body' => 'The harbor was calm.', 'stream_submit_action' => 'publish']));
+    $at = "    \$cursor += ['ids' => [], 'done' => 0, 'total' => 0];\n";
+    $broken = str_replace($at, $at . "    try { bms_db()->exec('KILL CONNECTION_ID()'); } catch (Throwable) { }\n", $code);
+    bts_expect($broken !== $code, 'The export loses its connection there');
+    file_put_contents($file, $broken);
+    foreach (['markdown', 'static'] as $kind) {
+        $form = bts_form_fields(bts_request($site, '/admin/export.php', $owner)['body'], 'name="export_kind" value="' . $kind . '"');
+        $answer = bts_request($site, '/admin/export.php', $owner, $form, ['timeout' => 120]);
+        $page = html_entity_decode(strip_tags(bts_request($site, '/admin/export.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
+        bts_check($answer['status'] === 302 && str_contains($page, 'Export failed. No download was created. The database could not be read. Start the export again.'), 'An export that can\'t read which posts there are (' . $kind . ') fails, in place of one without posts (HTTP ' . $answer['status'] . ')');
+    }
     file_put_contents($file, $code);
     bts_site_stop($site);
 });

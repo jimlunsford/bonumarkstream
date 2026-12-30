@@ -72,7 +72,7 @@ function bms_export_run_and_respond(array $job): never
             bms_export_job_delete($job);
             unset($_SESSION[bms_export_job_session_key()]);
         }
-        $reason = bms_admin_exception_message($failure, '');
+        $reason = bms_admin_exception_message($failure, bms_database_error_in($failure) !== null ? 'The database could not be read. Start the export again.' : '');
         $message = $busy && $reason !== '' ? $reason : 'Export failed. No download was created. ' . ($reason !== '' ? $reason : 'Check available storage and the export renderer, then try again.');
         if ($json) {
             bms_admin_step_json('stopped', ['message' => $message, 'can_continue' => $busy]);

@@ -9,8 +9,8 @@
  *
  * - nothing: everything goes through, both ways;
  * - "silent": a connection is taken, and nothing is ever said on it;
- * - "one": while a connection is open, another is turned away, as by a
- *   database that has no room for more;
+ * - "take <n>": the next n connections are taken, and each after them is
+ *   turned away, as by a database at its limit of connections;
  * - "hold <seconds> <text>": the answer to a statement with that text in it
  *   comes that much later.
  *
@@ -75,12 +75,8 @@ if ($listen === false) {
     exit(1);
 }
 $pairs = [];
-// Whether the site still uses the connection $pair: it says goodbye before it closes one.
-$open = static function (array $pair): bool {
-    $read = [$pair['site']];
-    $write = $except = null;
-    return @stream_select($read, $write, $except, 0) === 0 || !in_array((string)stream_socket_recvfrom($pair['site'], 5, STREAM_PEEK), ['', "\x01\0\0\0\x01"], true);
-};
+$last = '';
+$taken = 0;
 while (true) {
     $read = [$listen];
     foreach ($pairs as $pair) {
@@ -96,13 +92,13 @@ while (true) {
     // Read now, so that what comes after a test set it finds it.
     $state = (string)@file_get_contents($file);
     $hold = preg_match('/^hold ([0-9.]+) (.+)$/sD', $state, $match) === 1 ? [(float)$match[1], $match[2]] : null;
+    $room = preg_match('/^take (\d+)$/D', $state, $match) === 1 ? (int)$match[1] : PHP_INT_MAX;
+    if ($state !== $last) {
+        [$last, $taken] = [$state, 0];
+    }
     if (in_array($listen, $read, true)) {
         $site = @stream_socket_accept($listen, 0);
-        if ($site !== false && $state === 'one') {
-            // The one of the page before is closed by then.
-            usleep(200000);
-        }
-        if ($site !== false && $state === 'one' && array_filter($pairs, $open) !== []) {
+        if ($site !== false && $taken++ >= $room) {
             fwrite($site, "\x17\0\0\0\xff\x10\x04Too many connections");
             fclose($site);
             fwrite(STDOUT, "taken\n");
