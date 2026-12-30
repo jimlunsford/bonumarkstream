@@ -282,6 +282,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_redirect(bms_admin_url('import.php'));
     }
     bms_verify_csrf();
+    bms_db_wait_for_long_work();
     $action = (string)($_POST['import_action'] ?? '');
 
     if ($action === 'clear') {

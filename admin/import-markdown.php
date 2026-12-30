@@ -8,6 +8,7 @@ $imported = null;
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
+    bms_db_wait_for_long_work();
     try {
         $force = !empty($_POST['force_import']);
         // Imported posts reach followers only when the owner asks, and only

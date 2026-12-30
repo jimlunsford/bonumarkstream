@@ -15,6 +15,7 @@ bms_answer_public_route('profile_export', static function (): void {
     }
 
     bms_verify_csrf();
+    bms_db_wait_for_long_work();
 
     try {
         $export = bms_create_current_user_profile_export_zip();

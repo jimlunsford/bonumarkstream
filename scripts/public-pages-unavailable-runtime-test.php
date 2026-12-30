@@ -35,6 +35,12 @@
  * has no Edit Profile form and says why, a save of Edit Profile changes
  * nothing and says so, and so does a Profile export.
  *
+ * A database that takes the connection and then says nothing, or stops in the
+ * middle of a page, is given up after BMS_DATABASE_ANSWER_SECONDS (Work 93),
+ * and the page is the one for a database that doesn't answer. It waits once.
+ * An export, an import, a migration and a Profile export wait as long as the
+ * database needs. scripts/fixtures/database-relay.php stands in for it.
+ *
  * The addresses are opened with PHP's display_errors on, which the site
  * turns off for a web request, and again under PHP-FPM behind Nginx with
  * the shipped server block, display_errors locked on and output_buffering
@@ -56,6 +62,7 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/fixtures/disposable-site.php';
 require __DIR__ . '/fixtures/fpm-site.php';
+require __DIR__ . '/fixtures/database-relay.php';
 bts_require_database();
 
 $source = rtrim((string)getenv('BMS_PUBLIC_UNAVAILABLE_TEST_SOURCE') ?: dirname(__DIR__), '/');
@@ -184,10 +191,10 @@ function pu_open(string $site, string $path, array $jar = []): array
     return bts_request($site, $path, $jar);
 }
 
-/** A page without what changes from one request to the next: form tokens. */
+/** A page without what changes from one request to the next: form tokens, and the key of an Edit Profile form. */
 function pu_text(string $body): string
 {
-    return (string)preg_replace('/(name="csrf_token" value|data-csrf-token|data-csrf)="[^"]*"/', '$1=""', $body);
+    return (string)preg_replace('/(name="(?:csrf_token|profile_form_key)" value|data-csrf-token|data-csrf)="[^"]*"/', '$1=""', $body);
 }
 
 /** Every address as it is while everything can be read. */
@@ -448,7 +455,7 @@ function pu_check_account(string $site, string $log, array $tables): void
         require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
         $reader = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'reader'")->fetchColumn();
         bms_profile_identity_save($reader, ['headline' => 'Harbor walker', 'about_markdown' => 'I walk the harbor.', 'location' => 'The quay', 'now_text' => 'Walking.', 'interests' => ['Boats']], ['headline']);
-        bms_password_recovery_store_token($reader, $arguments['token']);
+        bms_password_recovery_store_token($reader, $arguments['token'], 'reader@example.test');
         bms_set_setting('primary_navigation_enabled', '1');
         bms_save_navigation_items([['label' => 'Home', 'url' => '/'], ['label' => 'About', 'url' => '/pages/about-the-harbor/']]);
         bts_out($reader);
@@ -717,6 +724,107 @@ bts_section('A site whose files are ahead of its migrations shows its pages', st
     }
 });
 bts_site_stop($site);
+
+bts_section('A database that takes the connection and says nothing', static function () use ($source): void {
+    $errorLog = bts_temp_dir('public-silent') . '/php-errors.log';
+    $site = pu_site($source, ['php_ini' => ['display_errors=1', 'error_reporting=-1', 'html_errors=0', 'log_errors=1', 'opcache.enable=0', 'error_log=' . $errorLog]]);
+    $root = bts_site($site)['root'];
+    $prefix = bts_site($site)['prefix'];
+    // One second in place of thirty.
+    $file = $root . '/_bonumark_stream/app/database.php';
+    file_put_contents($file, preg_replace('/^const BMS_DATABASE_ANSWER_SECONDS = 30;$/m', 'const BMS_DATABASE_ANSWER_SECONDS = 1;', (string)file_get_contents($file)));
+    $relay = bts_relay_start($site);
+    $owner = bts_login($site);
+    $reader = bts_login($site, 'reader');
+    $normal = pu_normal($site);
+    $relay['connections']();
+    $ask = static function (string $path, array &$jar, ?array $form = null) use ($site, $relay): array {
+        try {
+            $answer = bts_request($site, $path, $jar, $form, ['timeout' => 12]);
+        } catch (RuntimeException) {
+            $answer = ['status' => 0, 'body' => '', 'headers' => [], 'location' => ''];
+        }
+        return $answer + ['tries' => $relay['connections']()];
+    };
+
+    $relay['say']('silent');
+    $guest = [];
+    bts_expect($ask('/', $guest)['status'] === 503, 'Home doesn\'t wait for it any longer than that');
+    foreach (PU_ROUTES as $name => [$path, $plain]) {
+        $guest = [];
+        $before = strlen(pu_log($errorLog));
+        $answer = $ask($path, $guest);
+        $logged = pu_logged($errorLog, $before);
+        $why = pu_not_unavailable($site, $answer, 503, $plain);
+        bts_check($why === '' && $answer['tries'] === 1 && count($logged) === 1, $path . ' tries it once, and answers HTTP 503 with the notice and one line in the log (' . bts_show([$why, $answer['tries'], count($logged)]) . ')');
+    }
+    foreach (['/admin/', '/admin/content.php', '/admin/upgrade.php', '/admin/export.php', '/admin/login.php'] as $path) {
+        $answer = $ask($path, $owner);
+        bts_check($answer['status'] === 503 && $answer['tries'] === 1 && str_contains(html_entity_decode($answer['body'], ENT_QUOTES), 'The site\'s database can\'t be read.'), $path . ' tries it once too, and says that the database can\'t be read (' . bts_show([$answer['status'], $answer['tries']]) . ')');
+    }
+    $guest = [];
+    $answer = $ask('/api/v1/status', $guest);
+    bts_check($answer['status'] === 503 && $answer['tries'] === 1 && is_array(json_decode($answer['body'], true)), 'So does the Remote API, in JSON (' . bts_show([$answer['status'], $answer['tries'], $answer['body']]) . ')');
+    $relay['say']('');
+    bts_check(bts_request($site, '/admin/', $owner)['status'] === 200, 'Once it answers again, the owner is still signed in');
+
+    // It stops at one statement of a page.
+    $relay['connections']();
+    $relay['say']('hold 6 ' . $prefix . 'comments');
+    $guest = [];
+    $answer = $ask('/stream/harbor-3/', $guest);
+    bts_check(pu_not_unavailable($site, $answer, 503, false) === '' && $answer['tries'] === 1, 'A post whose comments don\'t come is a page that can\'t be made (' . bts_show([$answer['status'], $answer['tries']]) . ')');
+    $answer = $ask('/admin/comments.php', $owner);
+    bts_check($answer['status'] === 503 && $answer['tries'] === 1, 'Comments in the Admin says so as well (' . bts_show([$answer['status'], $answer['tries']]) . ')');
+
+    // What takes long is waited for.
+    $slow = static function (string $text) use ($relay): void {
+        $relay['say']('hold 2 ' . $text);
+    };
+    $form = bts_form_fields(bts_request($site, '/admin/export.php', $owner)['body'], 'name="export_kind" value="database"');
+    $slow($prefix . 'comments');
+    $answer = $ask('/admin/export.php', $owner, $form);
+    for ($step = 0; $step < 9 && $answer['status'] === 302; $step++) {
+        $page = $ask('/admin/export.php', $owner);
+        if (!str_contains($page['body'], 'value="continue"')) {
+            break;
+        }
+        $answer = $ask('/admin/export.php', $owner, bts_form_fields($page['body'], 'value="continue"'));
+    }
+    $zip = bts_temp_file('export', '.zip');
+    file_put_contents($zip, $answer['body']);
+    $archive = new ZipArchive();
+    $dump = $archive->open($zip) === true ? (string)$archive->getFromName((string)current(array_filter(array_map(static fn(int $index): string => (string)$archive->getNameIndex($index), range(0, max(0, $archive->numFiles - 1))), static fn(string $name): bool => str_ends_with($name, '.sql')))) : '';
+    bts_check($answer['status'] === 200 && str_contains($dump, 'A comment about the harbor.'), 'A Database export waits for each table, and holds the comments (' . bts_show([$answer['status'], strlen($dump), pu_said($answer)]) . ')');
+    $relay['say']('');
+    $form = bts_form_fields(bts_request($site, '/admin/import.php', $owner)['body'], 'name="import_file"');
+    $slow($prefix . 'import_');
+    try {
+        $answer = bts_request($site, '/admin/import.php', $owner, $form, ['files' => ['import_file' => ['slow.md', 'text/markdown', "---\ntitle: Slow\n---\n\nA slow import.\n"]], 'timeout' => 90]);
+    } catch (RuntimeException) {
+        $answer = ['status' => 0, 'body' => ''];
+    }
+    $relay['say']('');
+    bts_check($answer['status'] === 200 && str_contains(bts_request($site, '/admin/import.php', $owner)['body'], 'A slow import.'), 'So does an import, whose preview is made (HTTP ' . $answer['status'] . ')');
+    is_dir($root . '/_bonumark_stream/content/drafts') || mkdir($root . '/_bonumark_stream/content/drafts', 0755, true);
+    file_put_contents($root . '/_bonumark_stream/content/drafts/slow-file.md', "---\ntitle: Slow file\nslug: slow-file\nstatus: draft\n---\n\nA slow file.\n");
+    $form = bts_form_fields(bts_request($site, '/admin/import-markdown.php', $owner)['body'], 'type="submit"');
+    $slow('INSERT INTO ' . $prefix . 'posts');
+    $answer = $ask('/admin/import-markdown.php', $owner, $form);
+    $relay['say']('');
+    bts_check($answer['status'] < 400 && (int)bts_row($site, 'posts', 'slug = ?', ['slow-file'])['id'] > 0, 'So does an import from Markdown Folders (HTTP ' . $answer['status'] . ')');
+    $form = bts_form_fields(bts_request($site, '/account.php?section=profile', $reader)['body'], 'profile-export.php');
+    $slow($prefix . 'comments');
+    $answer = $ask('/profile-export.php', $reader, $form);
+    bts_check($answer['status'] === 200 && str_starts_with($answer['body'], 'PK'), 'So does a Profile export (' . bts_show([$answer['status'], pu_said($answer)]) . ')');
+    // A migration the first Admin page after an upgrade finishes.
+    bts_pdo()->exec("DELETE FROM `{$prefix}migrations` WHERE migration = '0033_posts_stream_order_fill.php'");
+    $slow('SELECT GET_LOCK(');
+    $answer = $ask('/admin/', $owner);
+    $relay['say']('');
+    bts_check($answer['status'] === 200 && bts_run($site, 'bts_out(bms_pending_migration_names());') === [], 'So does a migration (' . bts_show([$answer['status'], $answer['tries']]) . ')');
+    bts_site_stop($site);
+});
 
 bts_section('Under PHP-FPM behind Nginx, with display_errors locked on and output_buffering 0, every public address says so as well', static function () use ($source): void {
     if (bts_fpm_missing('Public pages under PHP-FPM', (string)getenv('BMS_PUBLIC_UNAVAILABLE_TEST_REQUIRE')) !== '') {

@@ -125,6 +125,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (function_exists('set_time_limit')) {
             @set_time_limit(240);
         }
+        bms_db_wait_for_long_work();
         try {
             $result = bms_upgrade_install((string)$pending['zip_path'], [
                 'acknowledge_different_recovery_package' => !empty($_POST['acknowledge_different_package']),

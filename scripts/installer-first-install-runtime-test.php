@@ -13,6 +13,9 @@
  * - A request without a session is told of cookies and of PHP's session folder.
  * - On a PHP that is too old, install.php says so before it loads anything.
  * - The redirect from Home to the installer isn't kept by the browser.
+ * - A database host that takes the connection and never answers, such as the
+ *   port of another program, is given up after a while (Work 93). The tables
+ *   are made however long that takes.
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS, optional
  * BMS_DB_PORT, and requires BMS_DB_DANGER_RESET=1. Only random bms_t* tables
@@ -28,6 +31,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require __DIR__ . '/fixtures/disposable-site.php';
+require __DIR__ . '/fixtures/database-relay.php';
 bts_require_database();
 
 $source = rtrim((string)getenv('BMS_FIRST_INSTALL_TEST_SOURCE') ?: dirname(__DIR__), '/');
@@ -117,6 +121,30 @@ bts_section('What the installer checks before it makes anything', static functio
     $longest = max(array_map('strlen', $tables));
     bts_check($longest + 24 <= 64, 'The longest prefix leaves room for the longest table name (' . $longest . ' characters)');
     bts_check_same(bts_request($site, '/admin/', $jar)['status'], 200, 'Admin, signed in');
+    bts_site_stop($site);
+});
+
+bts_section('A port where another program listens', static function (): void {
+    $site = fi_site();
+    // One second in place of thirty.
+    $file = bts_site($site)['root'] . '/_bonumark_stream/app/database.php';
+    file_put_contents($file, preg_replace('/^const BMS_DATABASE_ANSWER_SECONDS = 30;$/m', 'const BMS_DATABASE_ANSWER_SECONDS = 1;', (string)file_get_contents($file)));
+    $relay = bts_relay_start();
+    $jar = [];
+    fi_key($site, $jar);
+    $relay['say']('silent');
+    $answer = fi_database($site, $jar, ['db_host' => $relay['address']]);
+    bts_check($answer['status'] === 200 && str_contains(fi_text($answer), 'Bonumark Stream could not connect to the database with these details.') && $relay['connections']() === 1, 'A server that takes the connection and says nothing is tried once, and the installer says that it could not connect (HTTP ' . $answer['status'] . ')');
+    $relay['say']('');
+    bts_check_same(fi_database($site, $jar, ['db_host' => $relay['address']])['status'], 302, 'The database step once it answers');
+    $fields = fi_setup_fields($site, $jar);
+    $relay['say']('silent');
+    $answer = bts_request($site, '/install.php?step=setup', $jar, $fields);
+    bts_check($answer['status'] === 200 && str_contains(fi_text($answer), 'could not connect to the database') && !is_file(fi_file($site, 'config.php')), 'So does the last step, and nothing is made (HTTP ' . $answer['status'] . ')');
+    $relay['say']('hold 3 CREATE TABLE IF NOT EXISTS `' . bts_site($site)['prefix'] . 'users`');
+    $answer = bts_request($site, '/install.php?step=setup', $jar, $fields);
+    $relay['say']('');
+    bts_check($answer['status'] === 302 && $answer['location'] === '/admin' && bts_request($site, '/admin/', $jar)['status'] === 200, 'A table that takes long is waited for (HTTP ' . $answer['status'] . ' ' . substr(fi_text($answer), 0, 200) . ')');
     bts_site_stop($site);
 });
 

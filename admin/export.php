@@ -119,6 +119,7 @@ function bms_export_run_and_respond(array $job): never
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
+    bms_db_wait_for_long_work();
     $action = (string)($_POST['export_action'] ?? 'start');
     if (!class_exists('ZipArchive')) {
         if (bms_admin_step_wants_json()) {

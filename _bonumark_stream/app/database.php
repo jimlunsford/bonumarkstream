@@ -217,15 +217,72 @@ function bms_database_name_input_error(string $name): string
     return '';
 }
 
+/** How long a web request waits for an answer of the database before it gives the database up, in seconds. */
+const BMS_DATABASE_ANSWER_SECONDS = 30;
+
+/**
+ * This request's connection, for bms_db(): pdo, once it is open; refused, the
+ * failure that is not tried again; and patient, whether each answer may take
+ * as long as it takes. It may on the command line, and in a web request once
+ * bms_db_wait_for_long_work() was called.
+ */
+function &bms_db_connection(): array
+{
+    static $connection = ['pdo' => null, 'refused' => null, 'patient' => PHP_SAPI === 'cli'];
+    return $connection;
+}
+
+/**
+ * Let this request wait for the database as long as it takes: a statement of
+ * an upgrade, a migration, an export or an import can take minutes on a large
+ * site. An open connection can't be told so, and the next bms_db() opens
+ * another one. So this is called before the work takes a database lock or
+ * begins a transaction.
+ */
+function bms_db_wait_for_long_work(): void
+{
+    $connection = &bms_db_connection();
+    if (!$connection['patient']) {
+        $connection = ['pdo' => null, 'refused' => null, 'patient' => true];
+    }
+}
+
+/**
+ * Open a connection to the database that $db describes. Unless $patient, it is
+ * lost once an answer takes BMS_DATABASE_ANSWER_SECONDS, the server's first
+ * words included: a database that takes the connection and then says nothing
+ * would hold the page for a day. PHP sets the limit as it connects, and a
+ * host's own shorter one stays.
+ */
+function bms_db_open(array $db, bool $patient): PDO
+{
+    $limit = !$patient && (int)ini_get('mysqlnd.net_read_timeout') > BMS_DATABASE_ANSWER_SECONDS
+        ? ini_set('mysqlnd.net_read_timeout', (string)BMS_DATABASE_ANSWER_SECONDS) : false;
+    // PHP also warns of some failures, such as a host it can't find. The
+    // exception says the same.
+    $reporting = error_reporting(error_reporting() & ~E_WARNING);
+    try {
+        return new PDO(bms_db_dsn($db), (string)($db['user'] ?? ''), (string)($db['password'] ?? ''), [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]);
+    } finally {
+        error_reporting($reporting);
+        if ($limit !== false) {
+            ini_set('mysqlnd.net_read_timeout', $limit);
+        }
+    }
+}
+
 function bms_db(): PDO
 {
-    static $pdo = null;
-    static $refused = null;
-    if ($pdo instanceof PDO) {
-        return $pdo;
+    $connection = &bms_db_connection();
+    if ($connection['pdo'] instanceof PDO) {
+        return $connection['pdo'];
     }
-    if ($refused !== null) {
-        throw $refused;
+    if ($connection['refused'] !== null) {
+        throw $connection['refused'];
     }
 
     $db = bms_db_config();
@@ -233,28 +290,17 @@ function bms_db(): PDO
         throw new RuntimeException('Bonumark Stream is not connected to a database yet. Run the installer.');
     }
 
-    $user = (string)($db['user'] ?? '');
-    $pass = (string)($db['password'] ?? '');
-
-    $dsn = bms_db_dsn($db);
-    // PHP also warns of some failures, such as a host it can't find. The
-    // exception says the same.
-    $reporting = error_reporting(error_reporting() & ~E_WARNING);
+    $began = microtime(true);
     try {
-        $pdo = new PDO($dsn, $user, $pass, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES => false,
-        ]);
+        $pdo = $connection['pdo'] = bms_db_open($db, $connection['patient']);
     } catch (PDOException $e) {
-        // A public page tries once (bms_answer_public_route()): a server that
-        // doesn't answer can take a minute to say so each time.
-        if (is_array($GLOBALS['bms_public_route'] ?? null)) {
-            $refused = $e;
+        // A public page tries once (bms_answer_public_route()), and so does
+        // any other that waited: a server that doesn't answer can take a
+        // minute to say so each time.
+        if (is_array($GLOBALS['bms_public_route'] ?? null) || (!$connection['patient'] && microtime(true) - $began >= 1)) {
+            $connection['refused'] = $e;
         }
         throw $e;
-    } finally {
-        error_reporting($reporting);
     }
 
     // All persisted system timestamps are canonical UTC. This removes any
@@ -273,19 +319,12 @@ function bms_db_test_connection(array $db): array
     $host = (string)($db['host'] ?? 'localhost');
     $name = (string)($db['name'] ?? '');
     $user = (string)($db['user'] ?? '');
-    $pass = (string)($db['password'] ?? '');
 
     if ($name === '' || $user === '' || $host === '') {
         throw new RuntimeException('Database host, name, and username are required.');
     }
 
-    $dsn = bms_db_dsn($db);
-    $pdo = new PDO($dsn, $user, $pass, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES => false,
-    ]);
-    return bms_database_require_supported($pdo);
+    return bms_database_require_supported(bms_db_open($db, PHP_SAPI === 'cli'));
 }
 
 function bms_db_supports_mysql(): bool
@@ -789,6 +828,7 @@ function bms_run_migrations(string $fromVersion = '', bool $steps = true): array
 
     $lockHandle = bms_migration_lock();
     try {
+        bms_db_wait_for_long_work();
         $pdo = bms_db();
         $prefix = bms_table_prefix();
         $migrationTable = $prefix . 'migrations';
