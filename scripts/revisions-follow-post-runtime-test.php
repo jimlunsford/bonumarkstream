@@ -110,7 +110,7 @@ function rf_restore_over_current(string $site, array &$owner, int $revisionId): 
     return $location !== '' ? rf_notice(bts_request($site, $location, $owner)['body']) : '(HTTP ' . $response['status'] . ')';
 }
 
-$site = bts_site_start(['source' => (string)getenv('BMS_REVISIONS_FOLLOW_TEST_SOURCE') ?: dirname(__DIR__), 'config' => ['site_name' => 'Revisions Fixture', 'site_tagline' => 'Revisions follow their post', 'timezone' => 'America/Indianapolis'], 'php_ini' => ['memory_limit=128M']]);
+$site = bts_site_start(['source' => (string)getenv('BMS_REVISIONS_FOLLOW_TEST_SOURCE') ?: dirname(__DIR__), 'config' => ['site_name' => 'Revisions Fixture', 'site_tagline' => 'Revisions follow their post', 'timezone' => 'America/Indiana/Indianapolis'], 'php_ini' => ['memory_limit=128M']]);
 bts_expect(bts_site_answers($site), 'Isolated loopback server starts');
 $owner = bts_login($site);
 
