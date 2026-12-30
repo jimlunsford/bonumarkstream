@@ -502,6 +502,26 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([count >= 150, wrong], [true, []], 'Each of ' + count + ' presses on a random selection does what it says, and is stored so');
   });
 
+  await step('A mark right after a web address', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const link = '[https://example.com/a](https://example.com/a)';
+    for (const [start, keys, expected] of [
+      ['See https://example.com/a', ['^b', 'w'], 'See ' + link + '**w**'],
+      ['See https://example.com/a', ['^i', 'w', '^i', ' x'], 'See ' + link + '*w* x'],
+      ['', ['See https://example.com/a', '^b', 'word', '^b', ' more'], 'See ' + link + '**word** more'],
+      ['See https://example.com/a.', ['^b', 'w'], 'See ' + link + '.**w**'],
+      ['See https://example.com/a', ['^b', ' w'], 'See https://example.com/a **w**'],
+      ['https://example.com/b and https://example.com/a', ['^b', 'w'], 'https://example.com/b and ' + link + '**w**'],
+      ['', ['Hi ', '^i', 'see https://example.com/a '], 'Hi *see https://example.com/a*'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) { if (/^\^/.test(one)) { await key('Control+' + one[1]); } else { await page.keyboard.type(one); } }
+      same(await read(), expected, keys.join(' ') + ' after ' + (start || 'nothing'));
+      await mode('visual');
+      same(await page.evaluate(() => [document.querySelector('#visual-editor').textContent.includes('*'), Array.from(document.querySelectorAll('#visual-editor a')).pop().getAttribute('href')]), [false, 'https://example.com/a'], 'Read again, no mark shows, and the address is the address');
+    }
+  });
+
   await step('Text a code box shows', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const boxed = 'Run:\n\n```sh\nls\ncd x\n```\n\nThen **read** it.\n\nEnd.';

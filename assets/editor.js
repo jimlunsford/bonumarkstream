@@ -1893,38 +1893,58 @@
     return marked;
   }
 
-  // nodes with each bare address in their bold and italic text as a link with
-  // the address as its label, which ends where it says and not at the next
-  // space: those that are links in the pane, and those typed since.
+  // nodes with each bare address in their bold and italic text, or right
+  // before it, as a link with the address as its label, which ends where it
+  // says and not at the next space: those that are links in the pane, and
+  // those typed since.
   function mdLabelledAddresses(nodes) {
     function labelled(link) { return mdLinkWritten(link, '[' + link.textContent + '](' + link.textContent + ')'); }
     const marks = 'strong, b, em, i';
     if (!nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.matches(marks) || node.querySelector(marks)); })) { return nodes; }
-    const linked = mdRewrittenLinks(nodes, function (link) {
-      const written = mdUnchangedSource(link);
-      return written === null || written.charAt(0) === '[' || !link.closest(marks) ? null : labelled(link);
-    });
     const holder = document.createElement('div');
-    linked.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
-    let changed = linked !== nodes;
-    holder.querySelectorAll(marks).forEach(function (mark) {
-      Array.from(mark.childNodes).forEach(function (node) {
-        if (node.nodeType !== Node.TEXT_NODE || mark.closest('a, code')) { return; }
-        const text = document.createElement('div');
-        let html = '';
-        let last = 0;
-        node.data.replace(MD_BARE_ADDRESSES, function (address, offset) {
-          html += escapeHtml(node.data.slice(last, offset)) + mdRenderInline(address);
-          last = offset + address.length;
-          return address;
-        });
-        text.innerHTML = html + escapeHtml(node.data.slice(last));
-        const links = Array.from(text.querySelectorAll('a')).map(function (link) { return [link, labelled(link)]; });
-        if (!links.length || !links.every(function (pair) { return pair[1]; }) || text.textContent !== node.data) { return; }
-        links.forEach(function (pair) { pair[0].replaceWith(pair[1]); });
-        node.replaceWith.apply(node, Array.from(text.childNodes));
-        changed = true;
+    nodes.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    // Whether node is marked, or something marked follows it without a space.
+    function meetsMark(node) {
+      if (paneElement(node).closest(marks)) { return true; }
+      for (let at = node; at !== holder; at = at.parentNode) {
+        for (let next = at.nextSibling; next; next = next.nextSibling) {
+          if (next.nodeType === Node.ELEMENT_NODE && next.matches(marks)) { return /^\S/.test(next.textContent); }
+          if (/\s/.test(next.textContent) || /^(BR|IMG|AUDIO|VIDEO|CODE)$/.test(next.nodeName)) { return false; }
+        }
+      }
+      return false;
+    }
+    let changed = false;
+    holder.querySelectorAll('a').forEach(function (link) {
+      const written = link.hasAttribute('title') || link.querySelector('img, audio, video, code') ? null : mdUnchangedSource(link);
+      const other = written === null || written.charAt(0) === '[' || !meetsMark(link) ? null : labelled(link);
+      if (!other) { return; }
+      link.replaceWith(other);
+      changed = true;
+    });
+    const texts = [];
+    const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) { texts.push(walker.currentNode); }
+    texts.forEach(function (node) {
+      if (node.parentElement.closest('a, code') || !meetsMark(node)) { return; }
+      // A space typed last is one that does not break, and no part of an address.
+      const data = node.data.replace(/\u00A0/g, ' ');
+      const marked = node.parentElement.closest(marks) !== null;
+      const text = document.createElement('div');
+      let html = '';
+      let last = 0;
+      data.replace(MD_BARE_ADDRESSES, function (address, offset) {
+        if (!marked && offset + address.length < data.length) { return address; }
+        html += escapeHtml(data.slice(last, offset)) + mdRenderInline(address);
+        last = offset + address.length;
+        return address;
       });
+      text.innerHTML = html + escapeHtml(data.slice(last));
+      const links = Array.from(text.querySelectorAll('a')).map(function (link) { return [link, labelled(link)]; });
+      if (!links.length || !links.every(function (pair) { return pair[1]; }) || text.textContent !== data) { return; }
+      links.forEach(function (pair) { pair[0].replaceWith(pair[1]); });
+      node.replaceWith.apply(node, Array.from(text.childNodes));
+      changed = true;
     });
     return changed ? Array.from(holder.childNodes) : nodes;
   }
