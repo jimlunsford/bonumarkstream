@@ -18,7 +18,9 @@
  *   picture, an account's details, and a Profile made public. It's in the
  *   next sitemap, five minutes later at most (Work 81B).
  * - Profiles listed again after they were left out start a new document, so
- *   one made private meanwhile is not in it.
+ *   one made private meanwhile is not in it, also when the save that made it
+ *   private began before they were listed (Work 93). While they are left out,
+ *   no Profile's change ends the kept document.
  * - A document made with a failed read is not kept.
  * - The kept files are private. Where none can be kept, each request has its
  *   document made, at most 30 in a minute for one network.
@@ -87,6 +89,12 @@ function sk_lists(array $answer, string $site, string $path): bool
 function sk_made(string $site): int
 {
     return (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . "throttle_hits` WHERE bucket = 'sitemap'")->fetchColumn();
+}
+
+/** The sitemap's edition, with that of the Profiles. */
+function sk_edition(string $site): string
+{
+    return (string)bts_pdo()->query('SELECT GROUP_CONCAT(setting_value ORDER BY setting_key) FROM `' . bts_site($site)['prefix'] . "settings` WHERE setting_key IN ('sitemap_edition', 'sitemap_profiles_edition')")->fetchColumn();
 }
 
 /** Start over: nothing kept, and no document counted. */
@@ -353,7 +361,7 @@ bts_section('A change ends it at once', static function () use ($site, $owner): 
 });
 
 bts_section('A Profile\'s save ends it only when it takes the Profile out', static function () use ($site, $owner): void {
-    $edition = static fn(): string => (string)(bts_row($site, 'settings', "setting_key = 'sitemap_edition'", [], 'setting_key')['setting_value'] ?? '');
+    $edition = static fn(): string => sk_edition($site);
     $reader = bts_login($site, 'reader', BTS_OWNER_PASSWORD, ['path' => '/account.php']);
     $profile = static function (array $fields) use ($site, &$reader): array {
         $form = bts_form_fields(bts_request($site, '/account.php?section=profile', $reader)['body'], 'value="profile"');
@@ -400,7 +408,7 @@ bts_section('A Profile\'s save ends it only when it takes the Profile out', stat
     sk_start_over($site);
     bts_expect(sk_lists(sk_open($site), $site, '/profile/reader'), 'Public again, it is listed');
     $form = bts_form_fields(bts_request($site, '/account.php', $reader)['body'], 'name="username"');
-    bts_request($site, '/account.php', $reader, array_merge($form, ['username' => 'rower']));
+    bts_request($site, '/account.php', $reader, array_merge($form, ['username' => 'rower', 'current_password' => BTS_OWNER_PASSWORD]));
     $gone('the member takes another username', '/profile/reader');
     // Made private in one tab at the moment another tab has made it public:
     // what counts is the Profile as the save finds it once its turn comes.
@@ -443,7 +451,7 @@ bts_section('A Profile\'s save ends it only when it takes the Profile out', stat
 });
 
 bts_section('Profiles taken back into the sitemap start a new one', static function () use ($site, $owner): void {
-    $edition = static fn(): string => (string)(bts_row($site, 'settings', "setting_key = 'sitemap_edition'", [], 'setting_key')['setting_value'] ?? '');
+    $edition = static fn(): string => sk_edition($site);
     $reading = static function (bool $profiles) use ($site, $owner): void {
         $jar = $owner;
         $form = bts_form_fields(bts_request($site, '/admin/settings-reading.php', $jar)['body'], 'name="sitemap_include_profiles"');
@@ -467,6 +475,39 @@ bts_section('Profiles taken back into the sitemap start a new one', static funct
     $answer = sk_open($site);
     bts_check($answer['status'] === 200 && !sk_lists($answer, $site, '/profile/rower'),
         'A Profile made private while Profiles were left out is not listed when they are listed again (HTTP ' . $answer['status'] . ')');
+
+    // The member's save is under way while Profiles are left out, and ends once
+    // the owner has listed them and a visitor has had the sitemap (Work 93).
+    $visibility('public');
+    $reading(false);
+    $kept = sk_open($site);
+    $jar = bts_login($site, 'rower', BTS_OWNER_PASSWORD, ['path' => '/account.php']);
+    $form = bts_form_fields(bts_request($site, '/account.php?section=profile', $jar)['body'], 'value="profile"');
+    $holder = bts_pdo();
+    $holder->beginTransaction();
+    // Its last write, of the Profile's own row, waits for this.
+    $holder->query('SELECT user_id FROM `' . bts_site($site)['prefix'] . 'user_profiles` WHERE user_id = ' . (int)bts_row($site, 'users', "username = 'rower'")['id'] . ' FOR UPDATE')->fetchAll();
+    $sent = bts_send($site, '/account.php?section=profile', $jar, array_merge($form, ['profile_visibility' => 'private']));
+    $waits = bts_wait_for_rows($site, 1, ['user_profiles']);
+    $reading(true);
+    $meanwhile = sk_open($site);
+    $holder->commit();
+    bts_answer($sent);
+    $after = sk_open($site);
+    bts_check($waits && !sk_lists($kept, $site, '/profile/rower') && sk_lists($meanwhile, $site, '/profile/rower'), 'While a member\'s save waits, the owner lists Profiles, and a sitemap with the public Profile is kept');
+    bts_check($after['status'] === 200 && !sk_lists($after, $site, '/profile/rower'), 'Once the save has made it private, the next request\'s sitemap doesn\'t list it');
+
+    // While Profiles are left out, no Profile's change ends the kept sitemap.
+    $reading(false);
+    sk_start_over($site);
+    $kept = sk_open($site);
+    sk_rename_unnoted($site, 'harbor-5', 'harbor-five');
+    foreach (['public', 'private'] as $value) {
+        $visibility($value);
+    }
+    bts_check(sk_open($site)['body'] === $kept['body'], 'While Profiles are left out, one made public and private again leaves the kept sitemap');
+    sk_rename_unnoted($site, 'harbor-five', 'harbor-5');
+    $reading(true);
 });
 
 bts_section('A change made while the sitemap is being made is in the next one', static function () use ($site): void {

@@ -8,13 +8,17 @@
  * after it: a post that was withdrawn is gone at the next request. A change
  * and its edition are stored in one transaction where the change has one.
  * Of a Profile, only what takes its address out does: one that comes in, or
- * has a new date, waits for the next sitemap.
+ * has a new date, waits for the next sitemap. Profiles have an edition of their
+ * own, which is part of the name only while the sitemap lists them.
  */
 
 require_once __DIR__ . '/database.php';
 
 /** The setting that holds the edition. */
 const BMS_SITEMAP_EDITION_SETTING = 'sitemap_edition';
+
+/** The setting that holds the edition of the Profiles. */
+const BMS_SITEMAP_PROFILES_EDITION_SETTING = 'sitemap_profiles_edition';
 
 /** The name of a kept sitemap file: what it is kept under, then its place in the sitemap, and more while it is being written. */
 const BMS_SITEMAP_KEPT_FILE = '/^([a-f0-9]{32})-[0-9]+\.xml(\.[a-f0-9]{16})?$/D';
@@ -27,12 +31,13 @@ function bms_sitemap_kept_folder(): string
 
 /**
  * Note a change to a Stream Post or a Page. Every write to a posts row notes
- * it through bms_stream_sort_key_refresh().
+ * it through bms_stream_sort_key_refresh(). $edition is another setting for a
+ * change to a Profile.
  */
-function bms_sitemap_changed(): void
+function bms_sitemap_changed(string $edition = BMS_SITEMAP_EDITION_SETTING): void
 {
     try {
-        bms_set_setting(BMS_SITEMAP_EDITION_SETTING, bin2hex(random_bytes(8)));
+        bms_set_setting($edition, bin2hex(random_bytes(8)));
     } catch (Throwable $e) {
         if (bms_db()->inTransaction()) {
             // The change is undone with it, and says that it failed.
@@ -45,17 +50,15 @@ function bms_sitemap_changed(): void
 }
 
 /**
- * What the sitemap lists the Profile of the account $userId by, its username
- * or, without one, its id, or '' when it doesn't: while the sitemap leaves
- * out Profiles, and for a private Profile or an account that isn't active.
- * The account's row is held until the transaction ends, so a change starts
- * by asking this, and then says what it was (bms_sitemap_profile_changed()).
+ * What a sitemap that lists Profiles lists the one of the account $userId by,
+ * its username or, without one, its id, or '' for a private Profile or an
+ * account that isn't active. Whether the sitemap lists Profiles now doesn't
+ * count: the owner can turn that on while the change is being made. The
+ * account's row is held until the transaction ends, so a change starts by
+ * asking this, and then says what it was (bms_sitemap_profile_changed()).
  */
 function bms_sitemap_listed_profile(int $userId): string
 {
-    if ((string)bms_setting_or_config('sitemap_include_profiles') !== '1') {
-        return '';
-    }
     $statement = bms_db()->prepare('SELECT username, status, profile_visibility FROM ' . bms_table('users') . ' WHERE id = ? FOR UPDATE');
     $statement->execute([$userId]);
     $user = $statement->fetch();
@@ -69,12 +72,13 @@ function bms_sitemap_listed_profile(int $userId): string
  * Note a change to the account $userId, in the transaction that made it.
  * $before is what bms_sitemap_listed_profile() gave as it began. Only one
  * that takes that address out of the sitemap ends the kept one, so a member
- * who saves their Profile again and again doesn't have it made each time.
+ * who saves their Profile again and again doesn't have it made each time, and
+ * none does while the sitemap leaves out Profiles.
  */
 function bms_sitemap_profile_changed(int $userId, string $before): void
 {
     if ($before !== '' && bms_sitemap_listed_profile($userId) !== $before) {
-        bms_sitemap_changed();
+        bms_sitemap_changed(BMS_SITEMAP_PROFILES_EDITION_SETTING);
     }
 }
 
