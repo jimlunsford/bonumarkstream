@@ -501,6 +501,10 @@
     hydrateLikes(scope);
   }
 
+  // How many pages one press of Load More reads while none has a post this
+  // page doesn't show yet.
+  var LOAD_MORE_PAGES = 10;
+
   function setupLoadMore() {
     var paginationContainer = document.querySelector('.pagination-load-more');
     var loadMoreLink = document.querySelector('.pagination-load-more .pagination-older a');
@@ -524,24 +528,9 @@
       setStatus(message || 'No more posts');
     }
 
-    loadMoreLink.addEventListener('click', function (event) {
-      event.preventDefault();
-
-      if (isLoading || loadMoreLink.classList.contains('is-disabled')) {
-        return;
-      }
-
-      var url = loadMoreLink.getAttribute('data-load-more-url') || loadMoreLink.getAttribute('href') || '';
-      if (!url) {
-        return;
-      }
-
-      isLoading = true;
-      feed.setAttribute('aria-busy', 'true');
-      loadMoreLink.textContent = 'Loading...';
-      setStatus('Loading...');
-
-      fetch(url, {
+    /** Add the posts of the page at url that this one doesn't show, and go on while there are none. */
+    function loadPage(url, pagesLeft) {
+      return fetch(url, {
         credentials: 'same-origin',
         headers: {
           'X-Requested-With': 'XMLHttpRequest'
@@ -556,10 +545,15 @@
         .then(function (html) {
           var parser = new DOMParser();
           var doc = parser.parseFromString(html, 'text/html');
+          if (!doc.querySelector('.stream-feed')) {
+            // Not the site's page, such as the sign-in page of a network.
+            throw new Error('The answer has no posts.');
+          }
           var newPosts = Array.prototype.slice.call(doc.querySelectorAll('.stream-feed [data-stream-card], .stream-feed .stream-card'));
 
+          // The pinned posts too, which a layout can show outside the feed.
           var existingUrls = {};
-          Array.prototype.slice.call(feed.querySelectorAll('[data-stream-card]')).forEach(function (post) {
+          Array.prototype.slice.call(document.querySelectorAll('[data-stream-card]')).forEach(function (post) {
             var url = post.getAttribute('data-stream-url') || '';
             if (url) {
               existingUrls[url] = true;
@@ -577,36 +571,55 @@
             return false;
           });
 
-          if (!newPosts.length) {
-            disableLoadMore('No more posts');
-            return;
-          }
-
           newPosts.forEach(function (post) {
             feed.appendChild(post);
           });
 
-          setupCards(feed);
-          setupOwnerTools(feed);
-          setupComments(feed);
-          setupLikes(feed);
-          setupLinkPreviewImages(feed);
-
-          var loadedMessage = newPosts.length + (newPosts.length === 1 ? ' more post loaded.' : ' more posts loaded.');
-          setStatus(loadedMessage);
+          if (newPosts.length) {
+            setupCards(feed);
+            setupOwnerTools(feed);
+            setupComments(feed);
+            setupLikes(feed);
+            setupLinkPreviewImages(feed);
+          }
 
           var newMoreLink = doc.querySelector('.pagination-load-more .pagination-older a');
+          var nextHref = newMoreLink ? newMoreLink.getAttribute('href') || '' : '';
 
-          if (newMoreLink && newMoreLink.getAttribute('href')) {
-            loadMoreLink.setAttribute('href', newMoreLink.getAttribute('href'));
-            loadMoreLink.setAttribute('data-load-more-url', newMoreLink.getAttribute('data-load-more-url') || newMoreLink.getAttribute('href'));
-            loadMoreLink.textContent = originalLabel;
-            loadMoreLink.classList.remove('is-disabled');
-            loadMoreLink.removeAttribute('aria-disabled');
-          } else {
+          if (!nextHref) {
             disableLoadMore('No more posts');
+            return;
           }
-        })
+
+          var nextUrl = newMoreLink.getAttribute('data-load-more-url') || nextHref;
+          loadMoreLink.setAttribute('href', nextHref);
+          loadMoreLink.setAttribute('data-load-more-url', nextUrl);
+          if (!newPosts.length && pagesLeft > 1) {
+            return loadPage(nextUrl, pagesLeft - 1);
+          }
+          loadMoreLink.textContent = originalLabel;
+          setStatus(!newPosts.length ? 'These posts are shown already. Load more to go on.' : newPosts.length + (newPosts.length === 1 ? ' more post loaded.' : ' more posts loaded.'));
+        });
+    }
+
+    loadMoreLink.addEventListener('click', function (event) {
+      event.preventDefault();
+
+      if (isLoading || loadMoreLink.classList.contains('is-disabled')) {
+        return;
+      }
+
+      var url = loadMoreLink.getAttribute('data-load-more-url') || loadMoreLink.getAttribute('href') || '';
+      if (!url) {
+        return;
+      }
+
+      isLoading = true;
+      feed.setAttribute('aria-busy', 'true');
+      loadMoreLink.textContent = 'Loading...';
+      setStatus('Loading...');
+
+      loadPage(url, LOAD_MORE_PAGES)
         .catch(function () {
           loadMoreLink.textContent = originalLabel;
           setStatus('Unable to load more posts right now.');

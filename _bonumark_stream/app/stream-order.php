@@ -193,15 +193,74 @@ function bms_stream_query_execute(PDOStatement $statement, string $sql, array $p
 }
 
 /**
+ * The condition of the rows after $place, [sort_time, sort_file, sort_tie,
+ * id], in the stored order, or in the reverse of it with $compare '>', and
+ * its parameters. The first comparison alone starts the index range at the
+ * place's time, which MariaDB does not derive from the second.
+ *
+ * @return array{0:string,1:array<string,mixed>}
+ */
+function bms_stream_after_place_sql(array $place, string $compare = '<'): array
+{
+    $sql = 'p.sort_time ' . $compare . '= :bms_k'
+        . ' AND (p.sort_time ' . $compare . ' :bms_k0 OR (p.sort_time = :bms_k1 AND (p.sort_file ' . $compare . ' CAST(:bms_k2 AS BINARY)'
+        . ' OR (p.sort_file = CAST(:bms_k3 AS BINARY) AND (p.sort_tie ' . $compare . ' :bms_k4 OR (p.sort_tie = :bms_k5 AND p.id ' . $compare . ' :bms_k6))))))';
+    return [$sql, ['bms_k' => $place[0], 'bms_k0' => $place[0], 'bms_k1' => $place[0], 'bms_k2' => $place[1], 'bms_k3' => $place[1], 'bms_k4' => $place[2], 'bms_k5' => $place[2], 'bms_k6' => $place[3]]];
+}
+
+/** The last of the posts $pages as Load More's address names it, "<its time in the order>-<its id>", or ''. */
+function bms_stream_after_text(array $pages): string
+{
+    $last = $pages === [] ? [] : $pages[array_key_last($pages)];
+    $id = (int)($last['post_id'] ?? 0);
+    return $id > 0 ? bms_stream_sort_timestamp($last) . '-' . $id : '';
+}
+
+/** What this request's address says it goes on after (bms_stream_after_text()): [time, id], or null. */
+function bms_stream_request_after(): ?array
+{
+    $after = $_GET['after'] ?? '';
+    return is_string($after) && preg_match('/^(-?[0-9]{1,14})-([0-9]{1,18})$/D', $after, $part) === 1 ? [(int)$part[1], (int)$part[2]] : null;
+}
+
+/**
+ * The condition of the posts that follow the post $after, [time, id], in the
+ * stored order, and its parameters. Where that post is no longer published,
+ * or has another time now, they are those of its time and earlier: some can
+ * be ones the page has, which it drops, and none is skipped.
+ *
+ * @return array{0:string,1:array<string,mixed>}
+ */
+function bms_stream_after_post_sql(array $after): array
+{
+    $statement = bms_db()->prepare('SELECT sort_time, sort_file, sort_tie, id FROM ' . bms_table('posts') . " WHERE id = ? AND sort_time = ? AND status = 'published'");
+    $statement->execute([$after[1], $after[0]]);
+    $place = $statement->fetch(PDO::FETCH_NUM);
+    return is_array($place) ? bms_stream_after_place_sql($place) : ['p.sort_time <= :bms_k', ['bms_k' => $after[0]]];
+}
+
+/**
  * Page $pageNumber of a list at $perPage posts a page, as the archive pages
- * it: a page past the last shows the last one.
+ * it: a page past the last shows the last one. With $after, a page's last
+ * post as bms_stream_request_after() reads it, the page is what follows that
+ * post, whatever was published or removed since that page was read, and
+ * total_pages says only whether another one follows.
  *
  * @return array{total:int,page:int,total_pages:int,pages:list<array>}
  */
-function bms_stream_query_paged(array $options, int $perPage, int $pageNumber): array
+function bms_stream_query_paged(array $options, int $perPage, int $pageNumber, ?array $after = null): array
 {
     $perPage = max(1, $perPage);
     $pageNumber = max(1, $pageNumber);
+    if ($after !== null && bms_stream_sort_keys_ready()) {
+        $result = bms_stream_query_page($options, $perPage + 1, 0, null, $after);
+        return [
+            'total' => $result['total'],
+            'page' => $pageNumber,
+            'total_pages' => $pageNumber + (count($result['pages']) > $perPage ? 1 : 0),
+            'pages' => array_slice($result['pages'], 0, $perPage),
+        ];
+    }
     $result = bms_stream_query_page($options, $perPage, 0, static function (int $total) use ($perPage, &$pageNumber): int {
         $pageNumber = min($pageNumber, max(1, (int)ceil($total / $perPage)));
         return ($pageNumber - 1) * $perPage;
@@ -218,10 +277,11 @@ function bms_stream_query_paged(array $options, int $perPage, int $pageNumber): 
  * One page of a Stream Post list, as content records in list order, with
  * the size of the whole list. $limit null returns every post from $offset.
  * $offsetFor, when given, receives the list size and returns the offset.
+ * With $after, the page is what follows that post (bms_stream_after_post_sql()).
  *
  * @return array{total:int,pages:list<array>}
  */
-function bms_stream_query_page(array $options, ?int $limit, int $offset = 0, ?callable $offsetFor = null): array
+function bms_stream_query_page(array $options, ?int $limit, int $offset = 0, ?callable $offsetFor = null, ?array $after = null): array
 {
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         return ['total' => 0, 'pages' => []];
@@ -242,15 +302,20 @@ function bms_stream_query_page(array $options, ?int $limit, int $offset = 0, ?ca
         if ($total === 0 || ($limit !== null && $limit < 1) || ($total !== null && $offset >= $total)) {
             return ['total' => (int)$total, 'pages' => []];
         }
-        $read = static function (int $offset) use ($pdo, $filters, $options, $limit, $searching): array {
+        [$follows, $followsParams] = $after === null ? ['', []] : bms_stream_after_post_sql($after);
+        $read = static function (int $offset) use ($pdo, $filters, $options, $limit, $searching, $follows, $followsParams): array {
+            // A search counts all its results, so those that follow a post
+            // come first in it, before the others.
             $sql = 'SELECT p.id, ' . "CASE WHEN p.status = 'draft' THEN 0 WHEN p.status = 'scheduled' THEN 1 ELSE 2 END AS bms_list"
-                . ($searching ? ', COUNT(*) OVER () AS bms_total' : '')
-                . ' FROM ' . bms_table('posts') . ' p' . bms_stream_query_index_sql($options) . ' WHERE ' . $filters['where'] . ' ORDER BY ' . bms_stream_query_order_sql($options)
+                . ($searching ? ', COUNT(*) OVER () AS bms_total' . ($follows !== '' ? ', (' . $follows . ') AS bms_follows' : '') : '')
+                . ' FROM ' . bms_table('posts') . ' p' . bms_stream_query_index_sql($options) . ' WHERE ' . $filters['where'] . ($follows !== '' && !$searching ? ' AND ' . $follows : '')
+                . ' ORDER BY ' . ($follows !== '' && $searching ? 'bms_follows DESC, ' : '') . bms_stream_query_order_sql($options)
                 . ($limit !== null ? ' LIMIT ' . max(0, $limit) . ' OFFSET ' . max(0, $offset) : ($offset > 0 ? ' LIMIT 18446744073709551615 OFFSET ' . $offset : ''));
             $statement = $pdo->prepare($sql);
-            bms_stream_query_execute($statement, $sql, $filters['params']);
+            bms_stream_query_execute($statement, $sql, $filters['params'] + $followsParams);
             $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
-            return [$searching && $rows !== [] ? (int)$rows[0]['bms_total'] : null, $rows];
+            $counted = $searching && $rows !== [] ? (int)$rows[0]['bms_total'] : null;
+            return [$counted, array_values(array_filter($rows, static fn(array $row): bool => (int)($row['bms_follows'] ?? 1) === 1))];
         };
         [$counted, $rows] = $read($offset);
         if ($searching) {
@@ -360,13 +425,9 @@ function bms_stream_query_each(array $options, array $columns, callable $callbac
         $where = $filters['where'];
         $params = $filters['params'];
         if ($cursor !== null) {
-            // The rows after the cursor in the order. The first condition alone
-            // starts the index range at the cursor's time, which MariaDB does
-            // not derive from the second.
-            $where .= ' AND p.sort_time ' . $compare . '= :bms_k'
-                . ' AND (p.sort_time ' . $compare . ' :bms_k0 OR (p.sort_time = :bms_k1 AND (p.sort_file ' . $compare . ' CAST(:bms_k2 AS BINARY)'
-                . ' OR (p.sort_file = CAST(:bms_k3 AS BINARY) AND (p.sort_tie ' . $compare . ' :bms_k4 OR (p.sort_tie = :bms_k5 AND p.id ' . $compare . ' :bms_k6))))))';
-            $params += ['bms_k' => $cursor[0], 'bms_k0' => $cursor[0], 'bms_k1' => $cursor[0], 'bms_k2' => $cursor[1], 'bms_k3' => $cursor[1], 'bms_k4' => $cursor[2], 'bms_k5' => $cursor[2], 'bms_k6' => $cursor[3]];
+            [$follows, $followsParams] = bms_stream_after_place_sql($cursor, $compare);
+            $where .= ' AND ' . $follows;
+            $params += $followsParams;
         }
         $sql = 'SELECT ' . $select . ($keyed ? ', p.sort_time AS bms_k_time, p.sort_file AS bms_k_file, p.sort_tie AS bms_k_tie, p.id AS bms_k_id' : '')
             . ' FROM ' . $table . ' p' . $index . ' WHERE ' . $where . ' ORDER BY ' . $order

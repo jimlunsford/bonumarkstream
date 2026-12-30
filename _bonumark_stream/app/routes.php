@@ -518,7 +518,7 @@ function bms_handle_stream_route(): void
     // Archive pagination must win over slug handling so /stream/page/2/
     // and the Load More query route stay archive requests, not single-post requests.
     if (bms_stream_route_is_archive_request($slug, $pageNumber)) {
-        echo bms_render_stream_index_from_database(false, $pageNumber, 'archive');
+        echo bms_render_stream_index_from_database(false, $pageNumber, 'archive', bms_stream_request_after());
         return;
     }
 

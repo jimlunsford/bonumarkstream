@@ -96,6 +96,12 @@
  *   and on a first-page card, where Escape, Cancel and Save give focus back
  *   to the card's post actions toggle; a click inside an open post actions
  *   menu stays on the page.
+ * - Load More on a site with posts five to a page (Work 93): every post
+ *   comes once, also when posts were removed or published after the page was
+ *   opened, for a page that still asks by number, with pinned posts beside
+ *   the feed, in a search, and among many posts of one second whose last
+ *   shown one was deleted. An answer that isn't the site's leaves the button,
+ *   and the next press goes on.
  * - The Profile editor's links, Featured work and photos editors: Add,
  *   Remove, limits, blank starter rows, type-dependent fields, reordering,
  *   where focus goes after a photo moves (Work 66D), and the order the
@@ -933,6 +939,95 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
     bts_check($violations === [], 'Chrome reports no Content Security Policy violation on the public pages' . ($violations === [] ? '' : ': ' . implode(' | ', array_slice($violations, 0, 3))));
     $errors = (array)($result['errors'] ?? []);
     bts_check($errors === [], 'Chrome reports no script error or failed step on the public pages' . ($errors === [] ? '' : ': ' . implode(' | ', array_slice($errors, 0, 5))));
+    bts_remove_tree($report);
+    bts_site_stop($site);
+});
+
+bts_section('Load More skips nothing (Work 93)', static function () use ($source): void {
+    if (!bts_node_module('playwright-core')) {
+        return;
+    }
+    $site = bts_site_start(['source' => $source, 'config' => ['stream_posts_per_page' => '5']]);
+    // Publishes and removes posts, by their addresses, while a page is open.
+    $change = bts_site($site)['root'] . '/bts-change.php';
+    file_put_contents($change, <<<'PHP'
+        <?php
+        if (PHP_SAPI !== 'cli') { exit; }
+        require __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $changes = json_decode($argv[1], true);
+        $pdo = bms_db();
+        $posts = bms_table('posts');
+        foreach ($changes['publish'] ?? [] as $slug => $time) {
+            // new-1 to new-10, each a little newer than the one before.
+            [$slug, $time] = is_int($slug) ? [$time, gmdate('Y-m-d H:i:s', 1790000000 + 60 * (int)substr($time, 4))] : [$slug, $time];
+            bms_upsert_database_content(['slug' => $slug, 'title' => $slug, 'description' => '', 'body' => 'By the harbor, ' . $slug . '.', 'date' => substr($time, 0, 10)], 'published', $slug . '.md', 1);
+            $id = (int)$pdo->lastInsertId() ?: (int)$pdo->query("SELECT id FROM {$posts} WHERE slug = " . $pdo->quote($slug))->fetchColumn();
+            $pinned = in_array($slug, ['more-07', 'more-12'], true) ? ", is_pinned = 1, pinned_at = '2026-06-01 10:00:00'" : '';
+            $pdo->prepare("UPDATE {$posts} SET published_at = ?, created_at = ?{$pinned} WHERE id = ?")->execute([$time, $time, $id]);
+            bms_stream_sort_key_refresh($id);
+        }
+        foreach ($changes['trash'] ?? [] as $slug) {
+            $pdo->prepare("UPDATE {$posts} SET status = 'trash', slug = CONCAT(slug, '~trash~1') WHERE slug = ?")->execute([$slug]);
+        }
+        foreach ($changes['delete'] ?? [] as $slug) {
+            $pdo->prepare("DELETE FROM {$posts} WHERE slug = ?")->execute([$slug]);
+        }
+        PHP);
+    $first = [];
+    for ($n = 1; $n <= 14; $n++) {
+        $first[sprintf('more-%02d', $n)] = gmdate('Y-m-d H:i:s', 1780000000 - $n * 600);
+    }
+    foreach (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'] as $letter) {
+        $first['same-' . $letter] = '2026-05-01 12:00:00';
+    }
+    $first += ['old-1' => '2026-04-01 12:00:00', 'old-2' => '2026-03-01 12:00:00'];
+    bts_command([PHP_BINARY, $change, (string)json_encode(['publish' => $first])], sys_get_temp_dir() . '/bms-more-seed.log');
+
+    $report = sys_get_temp_dir() . '/bms-load-more-' . bin2hex(random_bytes(4));
+    mkdir($report, 0700, true);
+    $status = bts_command(['node', __DIR__ . '/script-loading-browser-test.cjs', bts_site($site)['base'], (string)json_encode(['suite' => 'more', 'change' => $change]), $report], $report . '/browser.log')['status'];
+    $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
+    if (!bts_check($status === 0 && ($result['errors'] ?? null) === [] && ($result['violations'] ?? null) === [], 'Chrome ran the Load More checks (' . bts_show($result['errors'] ?? null) . ')')) {
+        fwrite(STDOUT, (string)@file_get_contents($report . '/browser.log'));
+    }
+    $steps = (array)($result['steps'] ?? []);
+    $last = static fn(string $step): array => (array)(($steps[$step]['pressed'] ?? []) === [] ? [] : $steps[$step]['pressed'][count($steps[$step]['pressed']) - 1]);
+    $numbers = static fn(int $from, int $to, array $without = []): array => array_values(array_diff(array_map(static fn(int $n): string => sprintf('more-%02d', $n), range($from, $to)), $without));
+    $pinned = ['more-12', 'more-07'];
+    // One second's posts stand by their file names, the last first.
+    $same = array_map(static fn(string $letter): string => 'same-' . $letter, ['l', 'k', 'j', 'i', 'h', 'g', 'f', 'e', 'd', 'c', 'b', 'a']);
+    $old = ['old-1', 'old-2'];
+    $gone = ['more-02', 'more-03', 'more-04', 'more-05'];
+
+    bts_check_same($steps['still']['opened'] ?? null, array_merge($pinned, $numbers(1, 5)), 'Home opens with the pinned posts and the newest five');
+    bts_check_same($last('still')['cards'] ?? null, array_merge($pinned, $numbers(1, 14, $pinned), $same, $old), 'Load More to the end shows every post once');
+    bts_check_same([$last('still')['label'] ?? null, $last('still')['said'] ?? null], ['No more posts', 'No more posts'], 'and then says there are no more');
+    bts_check_same($last('removed')['cards'] ?? null, array_merge($pinned, $numbers(1, 14, $pinned), $same, $old), 'With four of the shown posts removed since, none after them is skipped');
+    bts_check_same($last('published')['cards'] ?? null, array_merge($pinned, $numbers(1, 14, array_merge($pinned, $gone)), $same, $old), 'With a full page of posts published since, Load More goes on where the page ended');
+    $numbered = (array)($steps['numbered'] ?? []);
+    bts_check_same(array_slice((array)($numbered['pressed'][0]['cards'] ?? []), count((array)($numbered['opened'] ?? []))), ['more-01', 'more-06', 'more-08', 'more-09'], 'A page that asks by number, and gets only what it shows, goes on to the next page by itself');
+    $network = (array)($steps['network'] ?? []);
+    bts_check_same([$network['pressed'][0]['cards'] ?? null, $network['pressed'][0]['label'] ?? null, $network['pressed'][0]['said'] ?? null], [$network['opened'] ?? [], 'Load More', 'Unable to load more posts right now.'], 'An answer that isn\'t the site\'s adds nothing and leaves the button');
+    bts_check_same(array_slice((array)($network['pressed'][1]['cards'] ?? []), count((array)($network['opened'] ?? []))), ['new-5', 'new-4', 'new-3', 'new-2', 'new-1'], 'and pressed again it goes on');
+    $new = array_map(static fn(int $n): string => 'new-' . $n, range(10, 1));
+    bts_check_same($last('beside')['cards'] ?? null, array_merge($pinned, $new, $numbers(1, 14, array_merge($pinned, $gone)), $same, $old), 'Pinned posts that a layout shows beside the feed come once');
+    bts_check_same($last('search')['cards'] ?? null, array_merge($new, $numbers(1, 14, $gone), $same, $old), 'In a search, with two of its first results removed since, none is skipped');
+    $second = (array)($last('second')['cards'] ?? []);
+    bts_check_same(array_values(array_filter($second, static fn(string $slug): bool => str_starts_with($slug, 'same-') || str_starts_with($slug, 'old-'))), array_merge($same, $old), 'Among many posts of one second, with the last shown one deleted since, none is skipped and each comes once');
+
+    // Asked for in other ways.
+    $visitor = [];
+    $slugs = static function (string $address) use ($site, &$visitor): array {
+        $answer = bts_request($site, $address, $visitor);
+        preg_match_all('#data-stream-card data-stream-url="[^"]*/stream/([^/"]+)/"#', $answer['body'], $matches);
+        return $matches[1];
+    };
+    $second = $slugs('/index.php?__bonumark_route=stream&stream_page=2');
+    bts_check(count($second) === 5 && $slugs('/stream/page/2/') === $second && $slugs('/?stream_page=2') === $second, 'The address of a page shows the same page as before (' . implode(', ', $second) . ')');
+    bts_check($slugs('/index.php?__bonumark_route=stream&stream_page=2&after=anything') === $second && $slugs('/index.php?__bonumark_route=stream&stream_page=2&after[]=1') === $second, 'and so it does with words for the post to go on after');
+    $home = bts_request($site, '/', $visitor)['body'];
+    preg_match('#<a href="([^"]*)" data-load-more-url="([^"]*)"#', $home, $link);
+    bts_check_same(html_entity_decode($link[1] ?? ''), '/index.php?__bonumark_route=stream&stream_page=2', 'Without JavaScript the link opens the page by its number');
     bts_remove_tree($report);
     bts_site_stop($site);
 });

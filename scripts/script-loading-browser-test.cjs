@@ -5,13 +5,15 @@
 //
 //   node script-loading-browser-test.cjs <base URL> <JSON arguments> <report directory>
 //
-// Arguments: suite ("admin", the default, or "public"), password (the
+// Arguments: suite ("admin", the default, "public" or "more"), password (the
 // owner's), and files (a directory of files to choose). For the admin suite,
 // the records: media (id), revision (id), slug (the revised post), post and
 // page (the editors' file names), place (id), waiting (the path of the
 // Markdown Folders file at the Stream Post's place, which the last step
 // writes); Chrome reports the device at the saved place. For the public suite, on a public-tour site
-// (scripts/fixtures/public-tour.php), commenterPassword (Robin's). Writes
+// (scripts/fixtures/public-tour.php), commenterPassword (Robin's). For the
+// more suite, change: a PHP file that publishes and removes posts while a page
+// is open. Writes
 // results.json:
 //
 // admin suite
@@ -96,9 +98,14 @@
 //                three previewed, one removed and one moved, image sources
 //                the policy allows, and the post it published
 //
+// more suite
+//   per step, a page with Load More: the cards as it opened (opened), then
+//   after each press (pressed), with the link's label and what the page said
+//
 //   violations   Content Security Policy reports
 //   errors       page errors and failed steps
 const {chromium} = require('playwright-core');
+const {execFileSync} = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -107,9 +114,9 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER
   throw Error('A disposable loopback install is required.');
 }
 const args = JSON.parse(rawArguments || '{}');
-const suite = args.suite === 'public' ? 'public' : 'admin';
+const suite = ['public', 'more'].includes(args.suite) ? args.suite : 'admin';
 fs.mkdirSync(out, {recursive: true});
-const result = suite === 'public'
+const result = suite === 'more' ? {steps: {}, violations: [], errors: []} : suite === 'public'
   ? {visitor: {}, places: {}, feed: {}, menu: {}, profile: {}, viewer: {}, composer: {}, violations: [], errors: []}
   : {copy: {}, mediaPicker: {}, media: {}, pageUrl: {}, confirm: {}, heartbeat: {}, gallery: {}, places: {}, waitingFile: {}, tokens: {}, violations: [], errors: []};
 
@@ -187,6 +194,11 @@ const editorState = (element, selectors) => {
       await target.locator('[name=password]').fill(args.password);
       await Promise.all([target.waitForNavigation(), target.locator('button[type=submit]').click()]);
     };
+    if (suite === 'more') {
+      await moreSuite();
+      await context.close();
+      return;
+    }
     await login(page);
     if (suite === 'public') {
       await publicSuite();
@@ -713,6 +725,73 @@ const editorState = (element, selectors) => {
       await page.setViewportSize({width: 1440, height: 900});
     });
     await context.close();
+
+    async function moreSuite() {
+      const change = (changes) => execFileSync('php', [args.change, JSON.stringify(changes)]);
+      const link = page.locator('.pagination-load-more .pagination-older a');
+      // The cards in the order they are shown, a pinned one outside the feed too.
+      const cards = () => page.locator('[data-stream-card]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-stream-url').replace(/^.*\/stream\/|\/$/g, '')));
+      const press = async (into) => {
+        await link.click();
+        await page.waitForFunction(() => !document.querySelector('.stream-feed').hasAttribute('aria-busy'), null, {timeout: 10000});
+        into.pressed.push({cards: await cards(), label: (await link.textContent()).trim(), said: (await page.locator('#stream-load-status').textContent()).trim()});
+      };
+      const open = async (name, address) => {
+        await page.goto(base + address);
+        return (result.steps[name] = {opened: await cards(), pressed: []});
+      };
+      const toTheEnd = async (into) => {
+        for (let count = 0; count < 12 && await link.getAttribute('href') !== null; count++) await press(into);
+      };
+      await step('Nothing changes', async () => {
+        await toTheEnd(await open('still', '/'));
+      });
+      await step('Posts are removed', async () => {
+        const into = await open('removed', '/');
+        // The page's last post is deleted for good.
+        change({trash: ['more-02', 'more-03', 'more-04'], delete: ['more-05']});
+        await toTheEnd(into);
+      });
+      await step('Posts are published', async () => {
+        const into = await open('published', '/');
+        change({publish: ['new-1', 'new-2', 'new-3', 'new-4', 'new-5']});
+        await toTheEnd(into);
+      });
+      await step('A page that asks by number', async () => {
+        const into = await open('numbered', '/');
+        change({publish: ['new-6', 'new-7', 'new-8', 'new-9', 'new-10']});
+        await link.evaluate((element) => element.setAttribute('data-load-more-url', element.getAttribute('href')));
+        await press(into);
+      });
+      await step('A page of a network', async () => {
+        const into = await open('network', '/');
+        await page.route('**/index.php?**', (route) => route.fulfill({status: 200, contentType: 'text/html', body: '<!doctype html><title>Sign in</title><form><input name="room"></form>'}));
+        await press(into);
+        await page.unroute('**/index.php?**');
+        await press(into);
+      });
+      await step('Pinned posts beside the feed', async () => {
+        const into = await open('beside', '/');
+        // As a layout with a place of their own for them has it.
+        await page.evaluate(() => {
+          const feed = document.querySelector('.stream-feed');
+          feed.querySelectorAll('[data-stream-url$="/more-07/"], [data-stream-url$="/more-12/"]').forEach((card) => feed.parentNode.insertBefore(card, feed));
+        });
+        await toTheEnd(into);
+      });
+      await step('A search', async () => {
+        const into = await open('search', '/search.php?q=harbor');
+        change({trash: ['new-10', 'new-8']});
+        await toTheEnd(into);
+      });
+      await step('Many of the same second', async () => {
+        const into = await open('second', '/');
+        while ((await cards()).filter((slug) => slug.startsWith('same-')).length < 2) await press(into);
+        const same = (await cards()).filter((slug) => slug.startsWith('same-'));
+        change({delete: same.slice(-1)});
+        await toTheEnd(into);
+      });
+    }
 
     async function publicSuite() {
       // Home: Load More, then Quick edit and Move to trash on a card it added
