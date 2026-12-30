@@ -1148,7 +1148,8 @@ function bms_activitypub_earlier_delivery(array $delivery): ?array
  * already, and those for a server that didn't answer in this run: they wait
  * for the next. So does an action of the owner's while an earlier one about
  * the same thing waits for the same inbox: a like that was taken back and
- * made again arrives in that order. Null when there is none.
+ * made again arrives in that order. And so does an edit of a post while the
+ * post itself waits: a server gets the post first. Null when there is none.
  *
  * @param list<int> $taken
  */
@@ -1172,7 +1173,7 @@ function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliver
             if (!empty($earlier['is_due']) && !in_array((int)$earlier['id'], $taken, true)) {
                 $row = $earlier;
                 $id = (int)$row['id'];
-            } elseif ($type === 'owner_activity') {
+            } elseif ($type === 'owner_activity' || (bms_activitypub_delivery_activity_type($row) === 'Update' && bms_activitypub_delivery_activity_type($earlier) === 'Create')) {
                 $taken[] = $id;
                 continue;
             }

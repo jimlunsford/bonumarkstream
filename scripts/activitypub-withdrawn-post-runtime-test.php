@@ -364,7 +364,7 @@ bts_section('A later try after an edit', static function () use ($site, $turns, 
     $form = bts_form_fields(bts_request($site, '/admin/edit.php?id=' . $id, $browsers[1])['body'], 'name="stream_title"');
     bts_request($site, '/admin/edit.php?id=' . $id, $browsers[1], array_merge($form, ['body_markdown' => 'Tea at Kowalski\'s.']));
     aw_release($turns, $edit);
-    bts_check_same([aw_sent($site, $id), aw_queue($site, $id, 503)], [['Create', 'Update', 'Update'], ['Create Tea at Kowalski\'s.', 'Update Tea at Kowalski\'s.', 'Update Tea at Kowalski\'s.']], 'Two edits, the second one recorded first: what was recorded, and what a server that is down is sent');
+    bts_check_same([aw_sent($site, $id), aw_queue($site, $id, 503)], [['Create', 'Update', 'Update'], ['Create Tea at Kowalski\'s.']], 'Two edits, the second one recorded first: what was recorded, and what a server that is down is sent, where the edits wait for the post');
     $paused('1');
     aw_do($site, $browsers[0], $id, 'edit', 'Tea at one.');
     $paused('0');

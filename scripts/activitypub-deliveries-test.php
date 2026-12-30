@@ -12,6 +12,8 @@
  *   apart, and an inbox that is gone makes the site look at each profile of
  *   its own;
  * - a shared inbox on another host than the follower's own inbox isn't used;
+ * - a post goes to a server before its edit, which waits while the post waits
+ *   for its next try (Work 93); one that is taken down meanwhile sends neither;
  * - a delivery is tried for nearly three days, also when HTTP 429 names a
  *   short time, HTTP 401 five more times, and a server that doesn't answer is
  *   asked once in a run;
@@ -268,6 +270,53 @@ bts_section('A post that is tried again goes before its edit', static function (
     apd_run();
     $sent = apd_sent();
     bts_check($sent === ['Create https://masto.example/inbox', 'Update https://masto.example/inbox'], 'The post, then the edit (' . bts_show($sent) . ')');
+
+    // While the post waits for its next try, so does its edit, and only there (Work 93).
+    $wait = static function (int $seconds): void {
+        apd_sql("UPDATE {p}activitypub_deliveries SET available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL {$seconds} SECOND) WHERE status = 'retry'");
+    };
+    $run = static function (): array {
+        apd_sent();
+        bms_activitypub_run_publication_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher']);
+        $sent = apd_sent();
+        return count(array_unique($sent)) === count($sent) ? $sent : ['one twice', ...$sent];
+    };
+    $edit = static fn(int $post, string $body): mixed => bms_update_stream_post_body((array)bms_find_database_content_by_id($post, ['published']), $body);
+    apd_clear();
+    apd_follower('masto.example', 'ann');
+    apd_follower('other.example', 'bob');
+    $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503];
+    $post = apd_publish('Third.');
+    $run();
+    $edit($post, 'Fourth.');
+    $GLOBALS['apd_answers'] = [];
+    $wait(600);
+    $meanwhile = [$run(), $run()];
+    $wait(0);
+    $after = $run();
+    bts_check_same([$meanwhile, $after], [[['Update https://other.example/inbox'], []], ['Create https://masto.example/inbox', 'Update https://masto.example/inbox']], 'An edit waits as long as the post does, and elsewhere it goes at once:');
+    // An edit whose first try failed doesn't hold up the next one.
+    $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503];
+    $edit($post, 'Fifth.');
+    $run();
+    $GLOBALS['apd_answers'] = [];
+    $wait(600);
+    $edit($post, 'Sixth.');
+    bts_check($run() === ['Update https://masto.example/inbox', 'Update https://other.example/inbox'], 'Once the server has the post, a later edit goes though an earlier one waits');
+    // Taken down meanwhile: neither the post nor its edit goes out any more.
+    apd_clear();
+    apd_follower('masto.example', 'ann');
+    $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503];
+    $post = apd_publish('Seventh.');
+    $run();
+    $edit($post, 'Eighth.');
+    $wait(600);
+    $GLOBALS['apd_answers'] = [];
+    apd_withdraw($post);
+    $down = [$run()];
+    $wait(0);
+    $down[] = $run();
+    bts_check_same([$down, apd_deliveries()], [[['Delete https://masto.example/inbox'], []], ['Create https://masto.example/inbox superseded', 'Update https://masto.example/inbox superseded', 'Delete https://masto.example/inbox delivered']], 'Taken down while both wait, the post\'s Delete goes at once, and neither is sent:');
 
     // Deliveries waiting for 3,000 servers, among 100,000 that were sent.
     $digits = '(SELECT 0 AS n UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9)';
