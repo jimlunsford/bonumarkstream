@@ -543,6 +543,37 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await key('Control+z', 2); await key('Control+y');
     same([next, await read()], ['words', '*Monday*  \n**Soup** and bread\n\nnext words here'], 'Undo twice and Redo once give the first of two presses');
     await mode('visual');
+    // A line of a list made text, and one above a list: a triple press selects
+    // to the start of the next line. A press leaves that line alone, and so does
+    // what is typed over the selection, which has no other letters than before.
+    for (const [start, change, line, presses, expected] of [
+      ['- milk\n- monday\n- eggs', ['=monday', 'insertUnorderedList'], 'monday', ['Control+b', 'X'], '- milk\n\n**X**\n\n- eggs'],
+      ['- milk\n- monday\n- eggs', ['=monday', 'insertUnorderedList'], 'monday', ['Control+b', 'Control+i'], '- milk\n\n***monday***\n\n- eggs'],
+      ['1. milk\n2. monday\n3. eggs', ['=milk', 'insertOrderedList'], 'milk', ['Control+i', 'Backspace', 'tea'], '*tea*\n\n1. monday\n3. eggs'],
+      ['Monday soup and bread\n\nmore', ['=soup', 'Home', 'Shift+Enter', 'insertUnorderedList'], 'Monday', ['Control+b', 'Control+i'], '***Monday***\n\n- soup and bread\n\nmore'],
+      ['Monday soup and bread\n\nmore', ['=soup', 'Home', 'Shift+Enter', 'insertUnorderedList'], 'Monday', ['Control+b', 'X'], '**X**\n\n- soup and bread\n\nmore'],
+    ]) {
+      await fill(start);
+      for (const one of change) {
+        if (one === 'Home') { continue; }
+        if (/^insert/.test(one)) { await page.click('[data-command="' + one + '"]'); continue; }
+        if (one === 'Shift+Enter') { await key(one); continue; }
+        await page.evaluate((text) => { const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT); while (walker.nextNode()) { const at = walker.currentNode.data.indexOf(text); if (at >= 0) { document.querySelector('#visual-editor').focus(); window.getSelection().collapse(walker.currentNode, at); return; } } }, one.slice(1));
+      }
+      const spot = await page.evaluate((text) => { const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT); while (walker.nextNode()) { const at = walker.currentNode.data.indexOf(text); if (at >= 0) { const range = document.createRange(); range.setStart(walker.currentNode, at); range.setEnd(walker.currentNode, at + text.length); const box = range.getBoundingClientRect(); return [(box.left + box.right) / 2, (box.top + box.bottom) / 2]; } } return null; }, line);
+      await page.mouse.click(spot[0], spot[1], {clickCount: 3});
+      const before = (await selected()).replace(/\s+/g, ''); let after = before;
+      for (const one of presses) {
+        if (/^Control|^Backspace$/.test(one)) { await key(one); } else { await page.keyboard.type(one); }
+        if (/^Control/.test(one)) { after = (await selected()).replace(/\s+/g, ''); }
+      }
+      same([after, await read()], [before, expected], presses.join(' | ') + ' on the line "' + line + '", after ' + change.join(' | ') + ' in ' + start.replace(/\n+/g, ' / '));
+      await mode('visual');
+    }
+    // Code in a line that is selected in part stays selected so.
+    await fill('one `code` two'); await pick(1, 6); await key('Control+b');
+    same([await selected(), await read()], ['ne co', 'o**ne** `code` two'], 'Code selected in part stays as it is, and selected');
+    await mode('visual');
     // Where the browser doesn't give back what it was given, the pane is put in
     // whole. Undo and Redo go the same way back and forth, whatever is beside it.
     const whole = await context.newPage();
