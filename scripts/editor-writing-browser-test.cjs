@@ -828,6 +828,35 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     }
   });
 
+  // Side by side, a "!" and a link are a picture in Markdown (Work 94).
+  await step('An exclamation mark right before a link', async () => {
+    const link = '[here](' + base + '/x)';
+    // The caret right before the text of the first element selector names.
+    const before = (selector) => page.evaluate((selector) => {
+      const visual = document.querySelector('#visual-editor'); const node = visual.querySelector(selector); const range = document.createRange();
+      const text = node.nodeName === 'A' ? document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode() : null;
+      if (text) { range.setStart(text, 0); } else { range.setStartBefore(node); }
+      range.collapse(true); visual.focus(); getSelection().removeAllRanges(); getSelection().addRange(range);
+    }, selector);
+    const holds = () => page.evaluate(() => { const visual = document.querySelector('#visual-editor'); return ['a', 'img', 'audio'].map((tag) => visual.querySelectorAll(tag).length).join(' ') + ' ' + visual.innerText.replace(/\s+/g, ''); });
+    for (const [what, start, selector, expected] of [
+      ['a link', 'Look ' + link + ' now', 'a', 'Look! ' + link + ' now'],
+      ['a link in bold text', '**Look ' + link + ' now**', 'a', '**Look! ' + link + ' now**'],
+      ['a link that is bold', 'Look **' + link + '** now', 'a', 'Look!**' + link + '** now'],
+      ['a link whose text is bold', 'Look [**here**](' + base + '/x)', 'a', 'Look! [**here**](' + base + '/x)'],
+      ['a link in a list and a heading', '## Look ' + link + '\n\n- so ' + link, 'li a', '## Look ' + link + '\n\n- so! ' + link],
+      ['a link in a table', '| A |\n| --- |\n| Look ' + link + ' |', 'a', '| A |\n| --- |\n| Look! ' + link + ' |'],
+      ['a linked picture', 'Look [![Dusk](/media/none.jpg)](' + base + '/x)', 'a', 'Look! [![Dusk](/media/none.jpg)](' + base + '/x)'],
+      ['a player', 'Look now [Sound](/media/none.mp3)', 'audio', 'Look now! [Sound](/media/none.mp3)'],
+      ['a web address', 'Look ' + base + '/x now', 'a', 'Look!' + base + '/x now'],
+      ['a picture', 'Look ![Dusk](/media/none.jpg) now', 'img', 'Look!![Dusk](/media/none.jpg) now'],
+    ]) {
+      await fill(start); await before(selector); if (what !== 'a player') { await key('Backspace'); } await page.keyboard.type('!');
+      const typed = await holds(); const stored = await read(); await mode('visual');
+      same([stored, await holds()], [expected, typed], 'A "!" typed right before ' + what + ' leaves it what it is');
+    }
+  });
+
   await step('Media and rules', async () => {
     const add = async (alt, caption) => {
       await page.click('[data-editor-toolbar]:not([hidden]) [data-open-media-picker]');

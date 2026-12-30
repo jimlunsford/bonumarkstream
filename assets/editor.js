@@ -1997,6 +1997,45 @@
     return letters(mdShownOf(markdown)) === letters(shown) ? markdown : written;
   }
 
+  // nodes with a space before each link, and each player, that is right after
+  // a "!": side by side the two read as a picture, and Markdown has no other
+  // way to write them. nodes themselves where there is none. A picture has a
+  // "!" of its own, and marks between the two keep them apart.
+  function mdLinksApart(nodes) {
+    const links = 'a, audio, video';
+    if (!nodes.some(function (node) { return (node.textContent || '').indexOf('!') !== -1; })
+      || !nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.matches(links) || node.querySelector(links)); })) { return nodes; }
+    const holder = document.createElement('div');
+    nodes.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    // The last character of what is written before a node, or '' for a mark.
+    let before = '';
+    let changed = false;
+    (function walk(parent) {
+      Array.from(parent.childNodes).forEach(function (node) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          before = node.data.slice(-1) || before;
+          return;
+        }
+        const written = node.nodeType === Node.ELEMENT_NODE ? mdInline(node, true) : '';
+        if (written === '') { return; }
+        if (node.matches(links)) {
+          if (before === '!' && written.charAt(0) === '[') {
+            node.before(' ');
+            changed = true;
+          }
+          before = written.slice(-1);
+          return;
+        }
+        const tag = node.tagName.toLowerCase();
+        const apart = /^(strong|b|em|i|code|img|br)$/.test(tag) || mdIsBlockNode(node) || MD_SPACED_TAGS.indexOf(tag) !== -1;
+        before = apart ? '' : before;
+        walk(node);
+        before = apart ? '' : before;
+      });
+    })(holder);
+    return changed ? Array.from(holder.childNodes) : nodes;
+  }
+
   // The Markdown of nodes, with marks that read as they show. Bold and
   // italic text keeps the underscores it is written with while it reads with
   // them as the pane shows it, and italic text in bold text is written with
@@ -2008,6 +2047,7 @@
   // Markdown of its own, a mark inside a word is left out, so it shows as no
   // underscore. Text whose marks nobody touched stays as it was written.
   function mdMarkedText(nodes, singleLine) {
+    nodes = mdLinksApart(nodes);
     const held = mdInlineNodes(nodes, singleLine);
     if (held.search(MD_HELD_MARKS) === -1 && !mdMarksChanged(nodes)) { return held; }
     // Each mark, where it stands in the text written with underscores.
