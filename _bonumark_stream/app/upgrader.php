@@ -745,6 +745,19 @@ function bms_upgrade_reset_php_runtime_cache(): bool
     }
 }
 
+/**
+ * Have PHP drop the code it keeps compiled, once an upgrade's files are in
+ * place, so that the next request runs them. False where it goes on running
+ * the old code until it is restarted: it doesn't look whether a file has
+ * changed (opcache.validate_timestamps is off), and the host lets no site
+ * tell it (opcache.restrict_api or disable_functions).
+ */
+function bms_upgrade_drop_compiled_code(): bool
+{
+    $on = static fn(string $setting): bool => !in_array(strtolower(trim((string)ini_get($setting))), ['', '0', 'off', 'false', 'no'], true);
+    return bms_upgrade_reset_php_runtime_cache() || !$on('opcache.enable') || $on('opcache.validate_timestamps') || bms_upgrade_invalidate_php_runtime_file(__FILE__);
+}
+
 /** A file or folder named for the owner by its place in the site, never by the server folders around it. */
 function bms_upgrade_label(string $path): string
 {
@@ -1725,7 +1738,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
         // replaced. Each PHP file was invalidated as it was put in place; the
         // shared opcode cache is reset once all are there. The current request
         // continues safely; subsequent requests compile the upgraded files.
-        bms_upgrade_reset_php_runtime_cache();
+        $keepsOldCode = !bms_upgrade_drop_compiled_code();
     } catch (Throwable $e) {
         // The unpacked package goes first: putting files back needs room. The
         // marker comes before the copies go: from then on they are no longer
@@ -1791,6 +1804,7 @@ function bms_upgrade_install_package(string $zipPath, string $currentVersion, bo
             'backup' => $backupRoot,
             'migrations' => $ran,
             'removed' => $removed,
+            'keeps_old_code' => $keepsOldCode,
         ];
         $result['recorded'] = bms_upgrade_write_waiting_finish($result);
         bms_upgrade_clear_recovery_marker();

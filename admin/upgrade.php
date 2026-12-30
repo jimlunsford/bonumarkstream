@@ -55,7 +55,9 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && $c
     // code, and bms_require_login() has finished the PHP steps the upgrader
     // left; a failure is already reported.
     $migrationCount = count($completedUpgrade['migrations'] ?? []) + count(bms_finish_migration_steps()['ran']);
-    bms_flash('Upgrade complete. Bonumark Stream moved from v' . (string)($completedUpgrade['from'] ?? 'unknown') . ' to v' . (string)($completedUpgrade['to'] ?? bms_version()) . '. Software backup created and ' . $migrationCount . ' migration(s) ran. The upgrader does not back up the database. Dynamic public routes now use the upgraded code.', 'success');
+    bms_flash('Upgrade complete. Bonumark Stream moved from v' . (string)($completedUpgrade['from'] ?? 'unknown') . ' to v' . (string)($completedUpgrade['to'] ?? bms_version()) . '. Software backup created and ' . $migrationCount . ' migration(s) ran. The upgrader does not back up the database.' . (empty($completedUpgrade['keeps_old_code'])
+        ? ' Dynamic public routes now use the upgraded code.'
+        : ' PHP on this server still runs the code from before, because it keeps it in memory and lets no site tell it to read the files again. Restart PHP now, in your hosting control panel or by asking your host. Until then, the site runs old code on the new version\'s files.'), empty($completedUpgrade['keeps_old_code']) ? 'success' : 'warning');
 
     // An SMTP password saved by an earlier version without encryption is
     // encrypted now, by the upgraded code.
