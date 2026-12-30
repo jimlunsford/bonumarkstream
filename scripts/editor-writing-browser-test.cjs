@@ -833,6 +833,65 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await state(), 'Unsaved changes.', 'A photo added to the gallery is an unsaved change');
   });
 
+  // Work 94: a text longer than its pane stays where it is while it is typed
+  // in, and the line that is typed on can be seen, in the pane and in the
+  // window: after a letter, Enter, a paste, Bold, Undo and Redo, and once the
+  // window has another size.
+  await step('A long text', async () => {
+    const long = Array.from({length: 60}, (_, at) => 'Paragraph ' + (at + 1) + ' with some words in it, long enough for a line.').join('\n\n');
+    const settle = () => page.waitForTimeout(150);
+    // Whether the caret's line shows, and how far the pane is scrolled. In the
+    // Markdown field the caret is at the end of the text here.
+    const seen = (selector) => page.evaluate((selector) => {
+      const pane = document.querySelector(selector);
+      const box = pane.getBoundingClientRect();
+      let line;
+      if (pane.tagName === 'TEXTAREA') {
+        const bottom = box.top + pane.scrollHeight - pane.scrollTop - parseFloat(getComputedStyle(pane).paddingBottom);
+        line = {top: bottom - parseFloat(getComputedStyle(pane).lineHeight), bottom};
+      } else {
+        const range = getSelection().getRangeAt(0);
+        const at = range.startContainer.childNodes[range.startOffset] || range.startContainer;
+        line = Array.from(range.getClientRects()).pop() || (at.nodeType === Node.ELEMENT_NODE ? at : at.parentElement).getBoundingClientRect();
+      }
+      // The browser shows the letters, not the space a line has around them.
+      return [line.top >= Math.max(0, box.top) - 4 && line.bottom <= Math.min(innerHeight, box.bottom) + 4, Math.round(pane.scrollTop)];
+    }, selector);
+    for (const [width, height, name] of [[1440, 900, 'a desk'], [390, 844, 'a phone']]) {
+      await page.setViewportSize({width, height});
+      for (const [pane, selector, bold] of [['visual', '#visual-editor', '[data-command="bold"]'], ['markdown', '#body_markdown', '[data-markdown-command="bold"]']]) {
+        await open('/admin/edit.php?id=' + ids.code);
+        await fill(long); await mode(pane); await page.click(selector); await key('Control+End'); await settle();
+        const lost = [];
+        const look = async (what) => { await settle(); if (!(await seen(selector))[0]) { lost.push(what); } };
+        await page.keyboard.type('abc'); await look('letters');
+        await key('Enter'); await look('Enter');
+        await page.keyboard.type('More'); await look('letters after it');
+        await paste('One.\n\nTwo.\n\nThree.', '<p>One.</p><p>Two.</p><p>Three.</p>'); await look('a paste');
+        await key('Shift+Home'); await page.click(bold); await page.click(selector, {trial: true}); await key('End'); await look('Bold');
+        await key('Control+Z', 2); await look('Undo'); await key('Control+Y', 2); await key('Control+End'); await page.keyboard.type('d'); await look('Redo');
+        for (const [across, down] of [[width, height - 250], [Math.round(width * 0.7), height], [height, Math.min(width, 640)], [width, height]]) {
+          await page.setViewportSize({width: across, height: down}); await look('a window of ' + across + ' by ' + down);
+          await page.keyboard.type('e'); await look('a letter in it');
+        }
+        same(lost, [], 'The line that is typed on can be seen in the ' + (pane === 'visual' ? 'Visual pane' : 'Markdown field') + ' on ' + name);
+        // The owner scrolls away to read, and an address bar comes or goes.
+        const box = await page.locator(selector).boundingBox();
+        await page.mouse.move(box.x + 40, Math.max(box.y + 40, 200)); await page.mouse.wheel(0, -900); await page.waitForTimeout(400);
+        const away = await seen(selector);
+        await page.setViewportSize({width, height: height - 56}); await settle();
+        same([away[0], await seen(selector)], [false, away], 'and what is read elsewhere in it stays, with the window a little lower');
+        await page.setViewportSize({width, height});
+      }
+      await mode('preview');
+      await page.evaluate(() => { document.querySelector('[data-editor-preview]').scrollTop = 700; }); await settle();
+      await page.setViewportSize({width, height: height - 100}); await settle();
+      same(await page.evaluate(() => Math.round(document.querySelector('[data-editor-preview]').scrollTop)), 700, 'The Preview stays where it is on ' + name);
+      await page.setViewportSize({width, height});
+    }
+    await page.setViewportSize({width: 1440, height: 900});
+  });
+
   // A button whose save was stopped by an ended sign-in, then another.
   for (const [label, url, first, status] of [
     ['a draft: Post Now, then Save Draft', '/admin/edit.php?id=' + ids.intent, 'button[value="publish"]', 'Draft'],

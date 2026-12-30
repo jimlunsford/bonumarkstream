@@ -32,9 +32,9 @@
  * In Chrome, scripts/editor-writing-browser-test.cjs does the rest with key
  * presses, clicks and the clipboard: bold with italics inside, bold that ends
  * in a web address, typing in bold and italics, code boxes, pastes and undo,
- * Bullets and Numbers, media and rules, a button whose save was stopped, one
- * post in two editors, New Page after Back, the kept copy, Quick edit and the
- * composer.
+ * Bullets and Numbers, media and rules, a text longer than its pane, a button
+ * whose save was stopped, one post in two editors, New Page after Back, the
+ * kept copy, Quick edit and the composer.
  *
  * BMS_EDITOR_WRITING_TEST_SOURCE optionally selects the application tree to
  * test. Requires Chrome and playwright-core (NODE_PATH), and BMS_DB_* with

@@ -3032,8 +3032,11 @@
     return 1400;
   }
 
+  // The pane is measured without a height, so for that moment it holds all of
+  // its text, or the page is shorter. Both are scrolled back to where they were.
   function composerSurfaceContentHeight(surface) {
     if (!surface) { return 0; }
+    const scrolled = [surface.scrollTop, window.scrollX, window.scrollY];
     const previousHeight = surface.style.height;
     const previousMinHeight = surface.style.minHeight;
     const previousMaxHeight = surface.style.maxHeight;
@@ -3047,7 +3050,112 @@
     surface.style.minHeight = previousMinHeight;
     surface.style.maxHeight = previousMaxHeight;
     surface.style.overflowY = previousOverflow;
+    if (surface.scrollTop !== scrolled[0]) { surface.scrollTop = scrolled[0]; }
+    if (window.scrollY !== scrolled[2]) { window.scrollTo(scrolled[1], scrolled[2]); }
     return height;
+  }
+
+  // The line the caret is on in a pane, its top and bottom in the window, or
+  // null where nothing is typed. A field doesn't say where its caret is, so
+  // its text is laid out once more, as the field does, up to the word there.
+  function caretLine(surface) {
+    if (document.activeElement !== surface) { return null; }
+    if (surface.tagName !== 'TEXTAREA') {
+      const selection = window.getSelection();
+      if (!selectionInside(surface) || !selection.isCollapsed) { return null; }
+      const range = selection.getRangeAt(0);
+      const rects = range.getClientRects();
+      const line = rects.length && rects[rects.length - 1].height
+        ? rects[rects.length - 1]
+        : paneElement(range.startContainer.childNodes[range.startOffset] || range.startContainer).getBoundingClientRect();
+      return { top: line.top, bottom: line.bottom };
+    }
+    if (surface.selectionStart !== surface.selectionEnd) { return null; }
+    const style = window.getComputedStyle(surface);
+    const twin = document.createElement('div');
+    Array.from(style).forEach(function (name) { twin.style.setProperty(name, style.getPropertyValue(name)); });
+    Object.assign(twin.style, {
+      position: 'absolute', top: '0', left: '0', visibility: 'hidden', transition: 'none', overflow: 'hidden', scrollbarGutter: 'auto',
+      height: 'auto', minHeight: '0', maxHeight: 'none', boxSizing: 'border-box',
+      width: (surface.clientWidth + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth)) + 'px'
+    });
+    const word = document.createElement('span');
+    word.textContent = surface.value.slice(surface.selectionEnd).match(/^\S*/)[0] || '.';
+    twin.append(surface.value.slice(0, surface.selectionEnd), word);
+    document.body.appendChild(twin);
+    const down = word.getClientRects()[0].top - twin.getBoundingClientRect().top;
+    const high = word.getClientRects()[0].height;
+    twin.remove();
+    const top = surface.getBoundingClientRect().top + down - surface.scrollTop;
+    return { top: top, bottom: top + high };
+  }
+
+  // Whether that line can be seen, in the pane and in the window.
+  function caretLineShows(surface) {
+    const line = caretLine(surface);
+    if (!line) { return false; }
+    const pane = surface.getBoundingClientRect();
+    return line.top >= Math.max(0, pane.top) - 1 && line.bottom <= Math.min(window.innerHeight, pane.bottom) + 1;
+  }
+
+  // Brings that line into the middle, of the pane and of the window, where it
+  // can't be seen.
+  function showCaretLine(surface) {
+    if (caretLineShows(surface)) { return; }
+    const line = caretLine(surface);
+    if (!line) { return; }
+    const pane = surface.getBoundingClientRect();
+    const was = surface.scrollTop;
+    if (line.top < pane.top || line.bottom > pane.bottom) {
+      surface.scrollTop += (line.top + line.bottom - pane.top - pane.bottom) / 2;
+    }
+    const top = line.top - (surface.scrollTop - was);
+    const bottom = line.bottom - (surface.scrollTop - was);
+    if (top < 0 || bottom > window.innerHeight) {
+      window.scrollBy(0, (top + bottom - window.innerHeight) / 2);
+    }
+  }
+
+  // What is known of each editor's pane since it was last given its height: its
+  // size and the window's, how far both were scrolled, whether something was
+  // typed since, and whether the line being typed on showed. When the size
+  // changes, as on a phone that is turned, the text is laid out anew: the line
+  // comes back into view then, unless the owner had scrolled away from it.
+  const paneViews = new WeakMap();
+  const PANE_VIEW_DELAY = 200;
+
+  function paneView(root) {
+    if (!paneViews.has(root)) { paneViews.set(root, { surface: null, size: '', scrolled: 0, page: 0, typed: false, shown: false, timer: 0 }); }
+    return paneViews.get(root);
+  }
+
+  function paneSize(surface) {
+    return [surface.clientWidth, surface.clientHeight, window.innerWidth, window.innerHeight].join(' ');
+  }
+
+  function keepCaretLine(root, surface) {
+    const view = paneView(root);
+    const typedInVisual = view.typed && surface.tagName !== 'TEXTAREA';
+    const laidOutAnew = view.shown && view.surface === surface && view.size !== paneSize(surface);
+    // A field shows what is typed in it by itself. In the Visual pane the
+    // editor puts the caret in its place after some changes, as after a redo.
+    if (typedInVisual || (laidOutAnew && !view.typed)) { showCaretLine(surface); }
+    view.shown = view.typed || (view.shown && view.surface === surface);
+    view.typed = false;
+    view.surface = surface;
+    view.size = paneSize(surface);
+    view.scrolled = surface.scrollTop;
+    view.page = window.scrollY;
+  }
+
+  // A scroll of the owner's, and not one that came with another size or that
+  // keepCaretLine() made: whether the line shows is seen once it rests.
+  function notePaneScroll(root) {
+    const view = paneView(root);
+    if (!view.surface || view.size !== paneSize(view.surface) || (view.scrolled === view.surface.scrollTop && view.page === window.scrollY)) { return; }
+    view.shown = false;
+    window.clearTimeout(view.timer);
+    view.timer = window.setTimeout(function () { view.shown = caretLineShows(view.surface); }, PANE_VIEW_DELAY);
   }
 
   function activeEditorSurfaces(root) {
@@ -3081,6 +3189,7 @@
     activeEditorSurfaces(root).forEach(function (candidate) {
       candidate.classList.toggle('is-longform-scroll-surface', isLongform && candidate === surface);
     });
+    keepCaretLine(root, surface);
   }
 
   function scheduleComposerViewportFill(root) {
@@ -5932,16 +6041,15 @@
       });
     }
 
-    textarea.addEventListener('input', function () {
-      if ((root.getAttribute('data-current-mode') || 'visual') === 'markdown') {
-        // The preview and visual panes are refreshed when their tabs are opened.
-      }
-      scheduleComposerViewportFill(root);
+    // The preview and visual panes are refreshed when their tabs are opened.
+    [textarea, visual].forEach(function (surface) {
+      surface.addEventListener('input', function () {
+        paneView(root).typed = true;
+        scheduleComposerViewportFill(root);
+      });
+      surface.addEventListener('scroll', function () { notePaneScroll(root); }, { passive: true });
     });
-
-    visual.addEventListener('input', function () {
-      scheduleComposerViewportFill(root);
-    });
+    window.addEventListener('scroll', function () { notePaneScroll(root); }, { passive: true });
 
     setEditorMode(root, preferredMode, false);
     setFocusMode(preferredFocus, false);
