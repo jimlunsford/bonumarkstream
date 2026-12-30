@@ -1908,6 +1908,7 @@ body.bonumark-public .profile-file-control input[type="file"]::file-selector-but
   background: var(--ledger-accent-soft);
 }
 
+body.bonumark-public .checkbox-line,
 body.bonumark-public .profile-toggle-line {
   display: inline-flex;
   width: fit-content;
@@ -1918,6 +1919,7 @@ body.bonumark-public .profile-toggle-line {
   cursor: pointer;
 }
 
+body.bonumark-public .checkbox-line input[type="checkbox"],
 body.bonumark-public .profile-toggle-line input[type="checkbox"] {
   flex: 0 0 auto;
   width: 18px;
@@ -1927,6 +1929,7 @@ body.bonumark-public .profile-toggle-line input[type="checkbox"] {
   accent-color: var(--ledger-accent);
 }
 
+body.bonumark-public .checkbox-line span,
 body.bonumark-public .profile-toggle-line span {
   min-width: 0;
 }

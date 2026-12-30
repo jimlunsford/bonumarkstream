@@ -32,7 +32,8 @@
  * styles and boxes (scripts/layout-probe-browser.cjs). With Midnight Ledger
  * active the test checks the masthead and page widths, a short page's shell,
  * the Profile's cover, identity panel, grid, Featured items and photo
- * columns, the Profile editor's photo rows, checkbox lines and About field, a
+ * columns, the Profile editor's photo rows, checkbox lines and About field,
+ * the checkbox lines of the account page's sign-in form, a
  * Stream Post's type, comment field and link preview on small screens, Home's
  * spacing, the post options menu, pinned posts, and a Stream Post's photo
  * gallery and the classes core's markup gives it. With the theme without a
@@ -260,14 +261,17 @@ function theme_layout_pages(string $theme, array $owner, array $commenter): arra
     // The editor's checkbox lines, found by their fields rather than their
     // classes: the three optional details of Profile settings, and the
     // controls that remove the cover and the profile picture. Then the About
-    // field.
-    $fields = [];
-    foreach (['settings' => ['show_post_count', 'show_comment_count', 'show_member_since'], 'removals' => ['remove_cover_image', 'remove_avatar']] as $group => $names) {
+    // field. The sign-in form has two such lines (Work 93).
+    $checkboxLines = static function (string $group, array $names) use ($probe): array {
         $lines = static fn(string $part): string => implode(', ', array_map(static fn(string $name): string => 'label:has(> input[name="' . $name . '"])' . $part, $names));
-        $fields[$group] = $probe($lines(''), ['display', 'align-items', 'column-gap', 'padding-left', 'padding-right', 'border-left-width', 'border-right-width'], ['each' => true]);
-        $fields[$group . 'Boxes'] = $probe($lines(' > input'), ['width', 'height', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left'], ['each' => true]);
-        $fields[$group . 'Text'] = $probe($lines(' > span'), [], ['each' => true]);
-    }
+        return [
+            $group => $probe($lines(''), ['display', 'align-items', 'column-gap', 'padding-left', 'padding-right', 'border-left-width', 'border-right-width'], ['each' => true]),
+            $group . 'Boxes' => $probe($lines(' > input'), ['width', 'height', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left'], ['each' => true]),
+            $group . 'Text' => $probe($lines(' > span'), [], ['each' => true]),
+        ];
+    };
+    $fields = $checkboxLines('settings', ['show_post_count', 'show_comment_count', 'show_member_since']) + $checkboxLines('removals', ['remove_cover_image', 'remove_avatar']);
+    $signIn = $checkboxLines('signIn', ['remember_me', 'sign_out_others']);
     $fields['aboutField'] = $probe('textarea[name="about_markdown"]', ['min-height']);
     $pages = [];
     foreach (['home' => '/', 'archive' => '/stream/', 'post' => '/stream/harbor-walk/', 'search' => '/search/?q=harbor', 'profile' => '/profile/owner/'] as $name => $url) {
@@ -306,6 +310,8 @@ function theme_layout_pages(string $theme, array $owner, array $commenter): arra
     ]] + $phone;
     $pages[] = ['name' => 'editor@desktop', 'url' => '/account/?section=profile', 'cookies' => $owner, 'probes' => $editor + $fields] + $desktop;
     $pages[] = ['name' => 'editor@phone', 'url' => '/account/?section=profile', 'cookies' => $owner, 'probes' => $editor] + $phone;
+    $pages[] = ['name' => 'sign-in@desktop', 'url' => '/account/', 'probes' => $signIn] + $desktop;
+    $pages[] = ['name' => 'sign-in@phone', 'url' => '/account/', 'probes' => $signIn] + $phone;
     return $pages;
 }
 
@@ -514,14 +520,18 @@ function theme_layout_check_midnight(array $results): void
         && $box('editor@phone', 'fields', 'top') > theme_layout_box($preview, 'bottom'),
         'At 390 x 844 each photo row of the Profile editor shows its preview, at most 12rem (192px) wide, above the photo\'s fields (read ' . bts_show($row['values']['grid-template-columns'] ?? null) . ', preview ' . theme_layout_show(theme_layout_box($preview, 'width'), theme_layout_box($preview, 'height')) . ')');
 
-    // The Profile editor's checkbox lines (profile-toggle-line): the checkbox, 18px square without margins, and its
-    // label centered on one line 0.6rem (9.6px) apart, the line as wide as they are (width: fit-content). As a grid
-    // item of its group, an inline-flex line computes as flex.
-    foreach (['settings' => [3, 'each optional detail of the Profile editor\'s Profile settings is', 'the checkbox of each optional detail of Profile settings'],
-        'removals' => [2, 'the Profile editor\'s controls that remove the cover and the profile picture are each', 'the checkbox of each control that removes the cover or the profile picture']] as $group => [$count, $lines, $boxes]) {
-        $items = (array)($at('editor@desktop', $group)['items'] ?? []);
-        $checkboxes = (array)($at('editor@desktop', $group . 'Boxes')['items'] ?? []);
-        $labels = (array)($at('editor@desktop', $group . 'Text')['items'] ?? []);
+    // The Profile editor's checkbox lines (profile-toggle-line), and those of the account page's sign-in form
+    // (checkbox-line): the checkbox, 18px square without margins, and its label centered on one line 0.6rem (9.6px)
+    // apart, the line as wide as they are (width: fit-content). As a grid item of its group, an inline-flex line
+    // computes as flex.
+    foreach ([['editor@desktop', 'settings', 'profile-toggle-line', 3, 'each optional detail of the Profile editor\'s Profile settings is', 'the checkbox of each optional detail of Profile settings'],
+        ['editor@desktop', 'removals', 'profile-toggle-line', 2, 'the Profile editor\'s controls that remove the cover and the profile picture are each', 'the checkbox of each control that removes the cover or the profile picture'],
+        ['sign-in@desktop', 'signIn', 'checkbox-line', 2, 'Remember this device and Sign out every other device on the sign-in form are each', 'each checkbox of the sign-in form'],
+        ['sign-in@phone', 'signIn', 'checkbox-line', 2, 'Remember this device and Sign out every other device on the sign-in form are each', 'each checkbox of the sign-in form']] as [$page, $group, $class, $count, $lines, $boxes]) {
+        $where = str_ends_with($page, '@phone') ? 'At 390 x 844 ' : 'At 1440 x 900 ';
+        $items = (array)($at($page, $group)['items'] ?? []);
+        $checkboxes = (array)($at($page, $group . 'Boxes')['items'] ?? []);
+        $labels = (array)($at($page, $group . 'Text')['items'] ?? []);
         $aligned = count($items) === $count && count($checkboxes) === $count && count($labels) === $count;
         $square = $aligned;
         $read = [];
@@ -533,7 +543,7 @@ function theme_layout_check_midnight(array $results): void
             $offset = (theme_layout_box($checkbox, 'top') + theme_layout_box($checkbox, 'bottom') - theme_layout_box($label, 'top') - theme_layout_box($label, 'bottom')) / 2;
             $content = theme_layout_px($item, 'padding-left') + theme_layout_px($item, 'border-left-width') + theme_layout_box($checkbox, 'width') + 9.6
                 + theme_layout_box($label, 'width') + theme_layout_px($item, 'padding-right') + theme_layout_px($item, 'border-right-width');
-            $aligned = $aligned && in_array('profile-toggle-line', preg_split('/\s+/', trim((string)($item['classes'] ?? ''))), true)
+            $aligned = $aligned && in_array($class, preg_split('/\s+/', trim((string)($item['classes'] ?? ''))), true)
                 && in_array($item['values']['display'] ?? '', ['flex', 'inline-flex'], true) && ($item['values']['align-items'] ?? '') === 'center'
                 && theme_layout_near(theme_layout_px($item, 'column-gap'), 9.6, 0.01) && theme_layout_near($apart, 9.6) && theme_layout_near($offset, 0) && theme_layout_near(theme_layout_box($item, 'width'), $content);
             $read[] = (string)($item['classes'] ?? '') . ': ' . (string)($item['values']['display'] ?? '') . ', ' . (string)($item['values']['align-items'] ?? '') . ', ' . theme_layout_show($apart)
@@ -543,9 +553,9 @@ function theme_layout_check_midnight(array $results): void
                 && theme_layout_near(theme_layout_box($checkbox, 'width'), 18) && theme_layout_near(theme_layout_box($checkbox, 'height'), 18);
             $sizes[] = theme_layout_show(theme_layout_box($checkbox, 'width'), theme_layout_box($checkbox, 'height')) . ', margin ' . implode(' ', $margins);
         }
-        bts_check($aligned, 'At 1440 x 900 ' . $lines . ' a checkbox line (profile-toggle-line): the checkbox and its label centered on one line 0.6rem (9.6px) apart, the line as wide as they are'
+        bts_check($aligned, $where . $lines . ' a checkbox line (' . $class . '): the checkbox and its label centered on one line 0.6rem (9.6px) apart, the line as wide as they are'
             . ($group === 'removals' ? ' with its padding and border' : '') . ' (read ' . ($read === [] ? 'none' : implode('; ', $read)) . ')');
-        bts_check($square, 'At 1440 x 900 ' . $boxes . ' is 18px square without margins (read ' . ($sizes === [] ? 'none' : implode('; ', $sizes)) . ')');
+        bts_check($square, $where . $boxes . ' is 18px square without margins (read ' . ($sizes === [] ? 'none' : implode('; ', $sizes)) . ')');
     }
     $aboutField = $at('editor@desktop', 'aboutField');
     bts_check(in_array('profile-about-textarea', preg_split('/\s+/', trim((string)($aboutField['classes'] ?? ''))), true) && ($aboutField['values']['min-height'] ?? '') === '176px' && theme_layout_box($aboutField, 'height') >= 175.5,
