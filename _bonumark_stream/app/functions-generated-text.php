@@ -12,6 +12,7 @@ function bms_stream_clean_text_for_seo(string $text): string
 {
     $text = preg_replace('/```.*?```/s', ' ', $text) ?? $text;
     $text = preg_replace('/~~~.*?~~~/s', ' ', $text) ?? $text;
+    require_once __DIR__ . '/markdown.php';
     // The parentheses after a link's or an image's text are read as the
     // public page reads them, with their address and title, so an address
     // with parentheses, as in [Foo](https://example.com/Foo_(bar)), leaves
@@ -21,11 +22,16 @@ function bms_stream_clean_text_for_seo(string $text): string
     if (!empty($GLOBALS['bms_stream_text_before_65d'])) {
         $parentheses = '\([^\)]*\)';
     } else {
-        require_once __DIR__ . '/markdown.php';
         $parentheses = '\((?:(?:' . bms_markdown_angle_pattern() . '|' . bms_markdown_address_pattern() . ')(?:\s+"[^"]*")?|[^\)]*+)\)';
     }
+    // An underscore inside a word is text, as in max_input_vars, and stays,
+    // as the page shows it. None did before Work 93.
+    $marks = '/[`*_>#~|]+/';
+    if (empty($GLOBALS['bms_stream_text_before_65d']) && empty($GLOBALS['bms_stream_text_before_93']) && preg_match('//u', $text) === 1) {
+        $marks = '/(?:' . substr(bms_markdown_word_underscores(), 1, -2) . ')(*SKIP)(*FAIL)|[`*_>#~|]/u';
+    }
     // Code spans keep their text as written, as the public page shows it.
-    $text = bms_text_keep_code_spans($text, static function (string $text) use ($parentheses): string {
+    $text = bms_text_keep_code_spans($text, static function (string $text) use ($parentheses, $marks): string {
         // Tags come out first: the Markdown marks below take out ">", and a
         // tag left without it would take the rest of the text with it.
         // Blocks, list items, and table cells keep their text apart, and a
@@ -35,7 +41,7 @@ function bms_stream_clean_text_for_seo(string $text): string
         $text = preg_replace('/!\[[^\]]*\]' . $parentheses . '/', ' ', $text) ?? $text;
         $text = preg_replace('/\[([^\]]+)\]' . $parentheses . '/', '$1', $text) ?? $text;
         $text = preg_replace('/^[\s>*_`#~\-+=|]+/m', ' ', $text) ?? $text;
-        $text = preg_replace('/[`*_>#~|]+/', ' ', $text) ?? $text;
+        $text = preg_replace($marks, ' ', $text) ?? $text;
         return html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     });
     $text = preg_replace('/\s+/', ' ', $text) ?? $text;
@@ -61,14 +67,41 @@ function bms_stream_text_made_before_65d(callable $make): string
 }
 
 /**
+ * What $make returns while bms_stream_clean_text_for_seo() takes out every
+ * underscore, as the text helpers did before Work 93: "max input vars" for
+ * max_input_vars. An address is still made so.
+ */
+function bms_stream_text_made_before_93(callable $make): string
+{
+    $previous = !empty($GLOBALS['bms_stream_text_before_93']);
+    $GLOBALS['bms_stream_text_before_93'] = true;
+    try {
+        return (string)$make();
+    } finally {
+        $GLOBALS['bms_stream_text_before_93'] = $previous;
+    }
+}
+
+/**
+ * What $make generates from a post, now, before Work 93, and before Work 65D
+ * (bms_stream_text_made_before_93(), bms_stream_text_made_before_65d()).
+ *
+ * @return list<string>
+ */
+function bms_stream_text_made_since_v088(callable $make): array
+{
+    return [(string)$make(), bms_stream_text_made_before_93($make), bms_stream_text_made_before_65d($make)];
+}
+
+/**
  * Whether $value is the text $make generates from a post, such as its meta
- * description, as the helpers make it now or made it before Work 65D
- * (bms_stream_text_made_before_65d()). A value a save made before is still
+ * description, as the helpers make it now or made it before
+ * (bms_stream_text_made_since_v088()). A value a save made before is still
  * recognized as one the save made, so it is shown, and kept, as it is.
  */
 function bms_stream_text_is_generated(string $value, callable $make): bool
 {
-    return $value === (string)$make() || $value === bms_stream_text_made_before_65d($make);
+    return $value === (string)$make() || $value === bms_stream_text_made_before_93($make) || $value === bms_stream_text_made_before_65d($make);
 }
 
 function bms_stream_first_heading_text(string $body): string
@@ -82,7 +115,8 @@ function bms_stream_first_heading_text(string $body): string
 
 function bms_stream_slug_candidate_from_text(string $text, int $maxWords = 10, int $maxLength = 72): string
 {
-    $text = bms_stream_clean_text_for_seo($text);
+    // Words apart, so that an address stays what it was: max-input-vars.
+    $text = bms_stream_text_made_before_93(static fn(): string => bms_stream_clean_text_for_seo($text));
     if ($text === '') {
         return '';
     }
@@ -352,7 +386,7 @@ function bms_stream_values_made(array $page): array
                     $v087[$field] = ['text' => $number, 'date' => $date, 'v087' => true];
                     continue 3;
                 }
-                if (bms_text_is_spelled_through_v085($value, [$make(), bms_stream_text_made_before_65d($make)], $old)) {
+                if (bms_text_is_spelled_through_v085($value, bms_stream_text_made_since_v088($make), $old)) {
                     $earlier[$field] = ['text' => $number, 'date' => $date];
                     continue 3;
                 }
@@ -592,7 +626,7 @@ function bms_stream_title_made_before_v050(string $title, string $body): bool
         return false;
     }
     $start = strtolower(rtrim(trim($match[1]), " .\u{2026}"));
-    return $start === '' || str_starts_with(strtolower(bms_stream_clean_text_for_seo($body)), $start);
+    return $start === '' || str_starts_with(strtolower(bms_stream_text_made_before_93(static fn(): string => bms_stream_clean_text_for_seo($body))), $start);
 }
 
 /**

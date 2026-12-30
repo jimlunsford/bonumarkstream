@@ -517,6 +517,31 @@ bts_section('What an earlier version made is the site\'s too', static function (
         pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'We call it a day ' . $id . '.']);
         bts_check_same($values($id), ['We call it a day ' . $id, 'We call it a day ' . $id, 'We call it a day ' . $id . '.', 'we-call-it-a-day-' . $id], $text . ' as v0.8.3 stored it, with another text');
     }
+    // Before Work 93, without the underscores inside words, which the page
+    // shows. The address is made as it was.
+    $text = 'Set max_input_vars to 5000 for Kowalskifirm.';
+    $id = pv_compose($site, $owner, ['stream_body' => $text]);
+    bts_check_same($values($id), ['Set max_input_vars to 5000 for Kowalskifirm', 'Set max_input_vars to 5000 for Kowalskifirm', $text, 'set-max-input-vars-to-5000-for-kowalskifirm'], 'What the site makes of ' . $text);
+    $earlier = ['title' => 'Set max input vars to 5000 for Kowalskifirm', 'seo_title' => 'Set max input vars to 5000 for Kowalskifirm', 'description' => 'Set max input vars to 5000 for Kowalskifirm.'];
+    foreach (['edit' => 'body_markdown', 'quick-edit' => 'body_markdown'] as $screen => $field) {
+        $id = pv_compose($site, $owner, ['stream_body' => $text]);
+        $store($id, $earlier);
+        $slug = pv_post($site, $id)['slug'];
+        pv_save($site, $owner, $screen, $id, ['stream_robots' => 'noindex,follow']);
+        bts_check_same($values($id), [...array_values($earlier), $slug], 'As v0.8.11 stored it, after a save in ' . $screen . ' with the same text');
+        pv_save($site, $owner, $screen === 'edit' ? $screen : 'edit', $id, [$field => 'Then post_max_size, in ' . $screen . '.']);
+        bts_check_same($values($id), ['Then post_max_size, in ' . $screen, 'Then post_max_size, in ' . $screen, 'Then post_max_size, in ' . $screen . '.', 'then-post-max-size-in-' . $screen], 'And with another text');
+    }
+    $id = pv_compose($site, $owner, ['stream_body' => $text], 'publish');
+    $store($id, $earlier);
+    $slug = pv_post($site, $id)['slug'];
+    pv_quick($site, $owner, $id, 'Then upload_max_filesize.');
+    bts_check_same($values($id), ['Then upload_max_filesize', 'Then upload_max_filesize', 'Then upload_max_filesize.', $slug], 'So does one that is out, by the Stream\'s Quick edit, and its address stays');
+    $id = pv_compose($site, $owner, ['stream_body' => $text, 'stream_title' => 'Set max input vars', 'stream_seo_title' => 'max input vars', 'stream_description' => 'About max input vars.']);
+    $typed = $values($id);
+    pv_save($site, $owner, 'edit', $id, ['body_markdown' => 'Another text.']);
+    bts_check_same(array_slice($values($id), 0, 3), array_slice($typed, 0, 3), 'Any other words without underscores are the owner\'s, and stay');
+
     // A draft of such a site whose title the owner put right since: the two
     // others follow. In a post made since, one in that form is the owner's
     // beside others of theirs.

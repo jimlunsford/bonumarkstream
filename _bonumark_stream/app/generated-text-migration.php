@@ -23,7 +23,7 @@
  * the post now would make it, only when it equals exactly what the old
  * generator makes from the post's current text, on any of the dates the
  * post is known by, and the current generator makes something different,
- * also as it read links before Work 65D (bms_stream_text_made_before_65d()).
+ * also as it was before (bms_stream_text_made_since_v088()).
  * So is one that v0.8.5 and earlier spelled with a backslash before each
  * quotation mark, such as He said \"no\", in a post made while the site ran
  * such a version. A value the owner wrote, one an import brought, and one
@@ -382,10 +382,9 @@ function bms_generated_text_changes(array $row, bool $passedOver = false): array
             continue;
         }
         foreach ($dates as $date) {
-            $make = static fn(): string => $new($field, $date);
-            $current = $make();
-            $before = bms_stream_text_made_before_65d($make);
-            if ($value === $current || $value === $before) {
+            $since = bms_stream_text_made_since_v088(static fn(): string => $new($field, $date));
+            $current = $since[0];
+            if (in_array($value, $since, true)) {
                 break;
             }
             if (in_array($value, $old($field, $date), true)) {
@@ -394,7 +393,7 @@ function bms_generated_text_changes(array $row, bool $passedOver = false): array
                 }
                 break;
             }
-            if (bms_text_is_spelled_through_v085($value, [$current, $before], static fn(): array => $old($field, $date))) {
+            if (bms_text_is_spelled_through_v085($value, $since, static fn(): array => $old($field, $date))) {
                 $spelled[$field] = $current;
                 break;
             }
