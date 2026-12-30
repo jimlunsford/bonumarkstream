@@ -227,7 +227,7 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
         $params['session_version'] = bms_user_session_version($current);
     }
     $nameSql = ':username';
-    if ($ownAccount && !$renamed) {
+    if ($ownAccount && $username === (string)($existing['username'] ?? '')) {
         // As it is stored by then: another request can have changed it.
         $nameSql = 'username';
         unset($params['username']);

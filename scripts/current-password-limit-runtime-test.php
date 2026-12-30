@@ -327,6 +327,11 @@ bts_section('A new username needs the current password', static function () use 
         $send(['username' => $username, 'current_password' => $password]);
         bts_check_same($is(), $was, 'On ' . $place . ', it can be changed back, and the address');
     }
+    // A name stored in another form is put right by a save, as before.
+    $reader = bts_login($site, 'nora', CP_PASSWORD, ['request' => cp_from($here), 'path' => '/account.php']);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "users` SET username = 'Nora Four' WHERE id = ?")->execute([$commenter]);
+    bts_request($site, '/account.php', $reader, bts_form_fields(bts_request($site, '/account.php', $reader, null, cp_from($here))['body'], 'value="account_details"'), cp_from($here));
+    bts_check_same(cp_account($site, $commenter)['username'], 'nora-four', 'A name stored as “Nora Four” is the one to sign in with after a save:');
     // Another account's name, in the account editor.
     $owner = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['request' => cp_from($here)]);
     $page = bts_request($site, $editor . $commenter, $owner, null, cp_from($here))['body'];
