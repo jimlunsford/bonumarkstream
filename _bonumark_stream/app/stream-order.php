@@ -251,7 +251,8 @@ function bms_stream_after_post_sql(array $after): array
 function bms_stream_query_paged(array $options, int $perPage, int $pageNumber, ?array $after = null): array
 {
     $perPage = max(1, $perPage);
-    $pageNumber = max(1, $pageNumber);
+    // Counted on from below, so a number of any length stays a whole one.
+    $pageNumber = max(1, min(1000000000, $pageNumber));
     if ($after !== null && bms_stream_sort_keys_ready()) {
         $result = bms_stream_query_page($options, $perPage + 1, 0, null, $after);
         return [
