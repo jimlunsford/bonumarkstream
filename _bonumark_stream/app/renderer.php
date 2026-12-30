@@ -202,38 +202,34 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     $returnTo = bms_stream_safe_return_url($returnToOverride !== null ? $returnToOverride : (string)($_SERVER['REQUEST_URI'] ?? bms_url_path()));
     $replyUri = (string)($overrides['reply_object_uri'] ?? '');
     // Asked for a form token and a key alone, for a form that has a text of
-    // its own (admin/stream-composer.php), it brings no text back, and the
-    // key is no kept text's.
-    $renews = !empty($overrides['renews']);
-    $recovery = $renews ? [] : bms_composer_recovery($returnTo, $replyUri);
+    // its own (admin/stream-composer.php), it brings no text back. When what
+    // the composer keeps can't be read, it opens without that.
+    $renews = isset($overrides['renews']);
+    $kept = $renews ? null : bms_composer_kept();
+    $recovery = $kept === null ? [] : bms_composer_recovery($kept, $returnTo, $replyUri);
 
     // A share waits while this composer holds a text that wasn't posted, so
     // neither takes the other's place. A reply's composer never takes one.
-    $shares = 0;
     $justShared = false;
-    if ($replyUri === '' && !$renews) {
+    if ($replyUri === '' && $kept !== null) {
         if (trim((string)($recovery['stream_body'] ?? '')) === '') {
-            $sentSignedOut = bms_share_target_pending_sent_signed_out();
-            $payload = bms_share_target_take_pending_payload();
-            if (!bms_share_target_payload_is_empty($payload)) {
-                $recovery = bms_composer_keep_share(bms_share_target_body_from_payload($payload), $sentSignedOut, $returnTo, $recovery);
-                $justShared = true;
-            }
+            $share = bms_composer_bring_share($kept, $returnTo);
+            $justShared = $share !== [];
+            $recovery = $justShared ? $share : $recovery;
         }
-        $shares = count(bms_share_target_pending_shares());
-        if ($shares > 0) {
-            bms_share_target_promise_pending();
+        if ($justShared || array_filter(bms_share_target_waiting($kept), static fn(array $share): bool => !isset($share['promised'])) !== []) {
+            $shown = $justShared ? (string)$recovery['composer_request_key'] : '';
+            bms_when_page_is_shown(static fn() => bms_composer_note_shown($returnTo, $shown));
         }
     }
-    $keptNotice = $recovery === [] ? [] : bms_composer_kept_notice($recovery, $returnTo, $replyUri, $shares, $justShared);
+    $keptNotice = $recovery === [] ? [] : bms_composer_kept_notice($kept, $recovery, $returnTo, $replyUri, $justShared);
 
+    // A kept text goes by one key in every browser, so that it is posted once.
     $requestKey = (string)($recovery['composer_request_key'] ?? '');
-    if (!isset($_SESSION['bms_composer_requests'][$requestKey])) {
-        $requestKey = bms_composer_request_key();
-        // The kept text goes by the new key, so that posting it clears it.
-        if ($recovery !== []) {
-            bms_composer_rekey_recovery((string)($recovery['composer_request_key'] ?? ''), $requestKey);
-        }
+    if ($requestKey !== '') {
+        bms_composer_know_key($requestKey);
+    } else {
+        $requestKey = $renews ? bms_composer_renewed_key((string)$overrides['renews']) : bms_composer_request_key();
     }
     // A share sent while signed out says so above the text it fills in.
     $sharedNotice = !empty($recovery['share']['sent_signed_out']) && trim((string)($recovery['stream_body'] ?? '')) !== ''

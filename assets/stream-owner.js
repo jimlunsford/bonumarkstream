@@ -215,20 +215,33 @@
     form.insertBefore(note, form.firstChild);
   }
 
+  // The key the site knows this composer's form by. A text it keeps goes by
+  // its form's key in every browser (bms_composer_kept()), so Discard names it
+  // too.
+  function useRequestKey(form, key) {
+    var composer = form.closest('.stream-compose');
+    var fields = [form.querySelector('input[name="composer_request_key"]'), composer ? composer.querySelector('[data-stream-discard-form] input[name="composer_discard"]') : null];
+    fields.forEach(function (field) {
+      if (field && key) { field.value = key; }
+    });
+  }
+
   // Asks the composer endpoint for the composer as it opens now. Resolves to
   // 'signed-out' when the browser is signed out; to 'renewed' when the
   // browser has been signed in again since this page opened, by a
   // remembered device or in another tab, with the new sign-in's form token
-  // given to every form on the page and the form's request key replaced; and
-  // to '' otherwise. Only the token and the key are read, so it asks with
-  // renew=1: shared text and notices stay for a composer that is shown.
+  // given to every form on the page and the form's request key replaced,
+  // unless it is of a text the site keeps; and to '' otherwise. Only the
+  // token and the key are read, so it asks with renew=1: shared text and
+  // notices stay for a composer that is shown.
   function renewComposer(form) {
     var endpoint = coreEndpoint(form.getAttribute('data-stream-composer-endpoint'), ['admin/stream-composer.php']);
     var returnTo = form.querySelector('input[name="return_to"]');
+    var keyField = form.querySelector('input[name="composer_request_key"]');
     if (!endpoint || !window.fetch || !window.DOMParser) {
       return Promise.resolve('');
     }
-    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
+    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1&key=' + encodeURIComponent(keyField ? keyField.value : '') + '&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
     return fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
       if (response.status === 204 || shared.isSignInPage(response)) {
         return 'signed-out';
@@ -240,14 +253,11 @@
         var opened = new window.DOMParser().parseFromString(html, 'text/html').querySelector('[data-stream-form]');
         var token = shared.csrfToken(opened);
         var key = opened ? opened.querySelector('input[name="composer_request_key"]') : null;
-        var keyField = form.querySelector('input[name="composer_request_key"]');
         if (token === '' || token === shared.csrfToken(form)) {
           return '';
         }
         shared.useToken(token);
-        if (key && keyField) {
-          keyField.value = key.value;
-        }
+        useRequestKey(form, key ? key.value : '');
         return 'renewed';
       });
     }).catch(function () {
@@ -332,6 +342,9 @@
         throw failed;
       }
       if (!response.ok || !result || result.ok !== true) {
+        // What this page has goes by another key from here on, when the text
+        // it opened with was posted or discarded elsewhere.
+        useRequestKey(form, result && typeof result.request_key === 'string' ? result.request_key : '');
         throw new Error(result && result.message ? result.message : 'The post could not be saved. Your text is preserved.');
       }
       if (!result.redirect) { throw new Error('The save result could not be confirmed. Check your Stream and Drafts before starting another post.'); }

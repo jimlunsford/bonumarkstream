@@ -223,10 +223,13 @@ function bms_session_handed_to_device(): bool
  * Clear what belongs to this session alone before it ends: an import
  * preview and the files it staged, and an unfinished export, which can hold
  * a private database copy. Signing out never fails; the temporary file
- * sweep removes what stays behind.
+ * sweep removes what stays behind. What the composer keeps belongs to the
+ * account: a text that is still in the session is put with it first
+ * (bms_composer_take_over_session()).
  */
 function bms_clear_session_work(): void
 {
+    bms_keep_session_texts((int)($_SESSION['bms_user_id'] ?? 0));
     if (!empty($_SESSION['bms_import_preview'])) {
         try {
             require_once __DIR__ . '/importers.php';
@@ -242,6 +245,15 @@ function bms_clear_session_work(): void
         } catch (Throwable $e) {
             error_log('Bonumark Stream could not remove the unfinished export at sign-out: ' . $e->getMessage());
         }
+    }
+}
+
+/** Put the texts and shares that the composer left in this session with the account $userId, whose they are. */
+function bms_keep_session_texts(int $userId): void
+{
+    if ($userId > 0 && (!empty($_SESSION['bms_composer_recovery']) || !empty($_SESSION['bms_share_target_pending']))) {
+        require_once __DIR__ . '/composer.php';
+        bms_composer_take_over_session($userId);
     }
 }
 
@@ -320,13 +332,14 @@ function bms_user_session_version(array $user): int
  * sign-in it was remembered with (bms_restore_remembered_login()). A notice
  * that waits for the next page is for the account it was made for: when the
  * session was another's, it goes, and so do the names of that account's
- * editor copies.
+ * editor copies. Its texts go to that account.
  */
 function bms_bind_login_session(array $user, ?int $signedInAt = null): void
 {
     $before = (int)($_SESSION['bms_user_id'] ?? $_SESSION['bms_session_was_of'] ?? 0);
     if ($before > 0 && $before !== (int)$user['id']) {
-        unset($_SESSION['flash'], $_SESSION['bms_account_notice'], $_SESSION['bms_saved_editor_copies']);
+        bms_keep_session_texts($before);
+        unset($_SESSION['flash'], $_SESSION['bms_account_notice'], $_SESSION['bms_saved_editor_copies'], $_SESSION['bms_composer_recovery'], $_SESSION['bms_share_target_pending']);
     }
     unset($_SESSION['bms_session_was_of']);
     $_SESSION['bms_logged_in'] = true;

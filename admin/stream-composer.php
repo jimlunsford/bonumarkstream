@@ -24,10 +24,12 @@ $returnTo = bms_stream_safe_return_url((string)($_GET['return_to'] ?? bms_url_pa
 // A composer asked for with renew=1 is read for its form token and request
 // key alone and shown to no one, so what it took waits for one that is shown
 // (renewComposer(), assets/stream-owner.js). The key is for the text of the
-// form that asks, so it is never that of a text the composer keeps.
+// form that asks, which names its own (bms_composer_renewed_key()), so it is
+// never that of another text the composer keeps.
 $renews = bms_request_text($_GET, 'renew') === '1';
-$composer = bms_render_stream_composer($returnTo, ['renews' => $renews]);
+$composer = bms_render_stream_composer($returnTo, $renews ? ['renews' => bms_request_text($_GET, 'key')] : []);
 if ($renews || strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD') {
     bms_put_back_notices();
 }
+bms_page_is_shown();
 echo $composer;

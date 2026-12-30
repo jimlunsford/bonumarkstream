@@ -1466,6 +1466,63 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await own.close();
   });
 
+  // Work 94: what the composer keeps is with the account, in each of its
+  // browsers, and is posted once. A page that comes too late says so, and has
+  // the words still.
+  await step('A kept text in two browsers', async () => {
+    const at = async (width, height, remember) => {
+      const context = await browser.newContext({viewport: {width, height}});
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(15000);
+      tab.on('dialog', (dialog) => dialog.accept());
+      tab.on('pageerror', (error) => result.errors.push(tab.url() + ': ' + error.message));
+      await tab.goto(base + '/admin/login.php'); await tab.fill('[name=username]', 'owner'); await tab.fill('[name=password]', password);
+      if (remember) { await tab.check('[name=remember_me]'); }
+      await Promise.all([tab.waitForNavigation(), tab.locator('button[type=submit]').first().click()]);
+      const body = tab.locator('[data-stream-body]').first();
+      return {
+        context, tab, body,
+        home: async () => { await tab.goto(base + '/'); return [await body.inputValue(), await tab.locator('.stream-compose-kept-message').allTextContents()]; },
+        advanced: async (slug) => { await tab.locator('[data-stream-more-menu] summary').first().click(); await tab.locator('[data-stream-advanced-toggle]').first().click(); await tab.fill('#stream_slug_front', slug); },
+        press: async () => {
+          await tab.evaluate(() => document.querySelectorAll('[data-composer-error]').forEach((line) => { line.textContent = ''; }));
+          const posted = Promise.race([tab.waitForNavigation().then(() => 'posted'), tab.locator('[data-composer-error]:not(:empty)').first().waitFor().then(() => '')]);
+          await tab.locator('[data-stream-primary-submit]').first().click();
+          return await posted || (await tab.locator('[data-composer-error]').first().textContent());
+        },
+      };
+    };
+    const desk = await at(1440, 900, false); const phone = await at(390, 844, true);
+    const inStream = () => desk.tab.evaluate(async () => { const page = new DOMParser().parseFromString(await (await fetch('/stream/')).text(), 'text/html'); return Array.from(page.querySelectorAll('.stream-card-content, [data-stream-quick-edit-content]')).map((card) => card.textContent.trim()).filter((text) => text.startsWith('Kept')); });
+    const keep = async (words) => {
+      await desk.home(); await desk.body.fill(words); await desk.advanced('stream'); await desk.press();
+      const seen = [await desk.home(), await phone.home()];
+      await desk.advanced(''); await phone.advanced('');
+      return seen;
+    };
+    const line = ['This text was not posted yet. Post it or discard it.'];
+    same(await keep('Kept for both.'), [['Kept for both.', line], ['Kept for both.', line]], 'A refused text is in the composer of the other browser too');
+    await desk.body.fill('Kept for both, and edited.');
+    const first = [await desk.press(), await phone.press(), await phone.body.inputValue()];
+    same(first, ['posted', 'This text was saved already, from another tab or browser. What you sent now was not. It is still here. Send it again to save it too.', 'Kept for both.'], 'Posted from one, the other says so, posts nothing and keeps the words');
+    same([(await desk.home())[0], await inStream()], ['', ['Kept for both, and edited.']], 'and the text doesn\'t come back');
+    same([await phone.press(), await inStream()], ['posted', ['Kept for both.', 'Kept for both, and edited.']], 'Pressed again there, they are posted');
+    await keep('Kept, and discarded.');
+    await Promise.all([desk.tab.waitForNavigation(), desk.tab.locator('.stream-compose-discard').click()]);
+    const told = await phone.press();
+    same([told, await phone.body.inputValue(), (await desk.home())[0]], ['This text was discarded in another tab or browser, so it was not posted. It is still here. Send it again to post it.', 'Kept, and discarded.', ''], 'Discarded in one, the other says so and keeps the words');
+    await Promise.all([phone.tab.waitForNavigation(), phone.tab.locator('.stream-compose-discard').click()]);
+    same([(await phone.home())[0], (await inStream()).length], ['', 2], 'Discard there lets go of them');
+    // The phone's sign-in ends, and its remembered device signs it in again with the next press.
+    await keep('Kept past a sign-in.');
+    const cookies = await phone.context.cookies();
+    await phone.context.clearCookies({name: cookies.find((cookie) => cookie.name.startsWith('bms_session')).name});
+    const late = [await desk.press(), await phone.press()];
+    same([late, (await inStream()).filter((text) => text === 'Kept past a sign-in.').length], [['posted', 'posted'], 1], 'A page whose sign-in ended meanwhile doesn\'t post it a second time');
+    same(/This text was saved already, from another tab or browser\./.test(await phone.tab.textContent('body')), true, 'and is told that it is saved');
+    await desk.context.close(); await phone.context.close();
+  });
+
   await step('On a phone', async () => {
     const phone = await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
     const small = await phone.newPage();

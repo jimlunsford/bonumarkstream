@@ -1,23 +1,45 @@
 <?php
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/pwa.php';
 
-/** Submission receipts are session UI state, never a second content store. */
+/** The most texts that weren't posted, and beside them the most shares, that the composer keeps for an account. */
+const BMS_COMPOSER_KEPT = 10;
+
+/** The draft_key of the autosaves row that holds what the composer keeps for an account. The editor's keys are hashes. */
+const BMS_COMPOSER_RECORD = 'composer';
+
+/** A form that was sent for a text that was saved or discarded since it was opened (bms_composer_begin_request()). */
+final class BmsComposerTextGone extends InvalidArgumentException
+{
+    /** $key is the key those words go by from here on. $unchanged says that they are the ones that were saved or discarded. */
+    public function __construct(string $message, public readonly string $key, public readonly bool $unchanged)
+    {
+        parent::__construct($message);
+    }
+}
+
+/**
+ * The key of a new composer form. The session knows the forms it gave out, and
+ * what became of each: receipts of this browser's, never a second content
+ * store. A text the composer keeps goes by its form's key in every browser
+ * (bms_composer_kept()).
+ */
 function bms_composer_request_key(): string
 {
     $key = bin2hex(random_bytes(16));
     $_SESSION['bms_composer_requests'][$key] = ['state' => 'ready', 'user_id' => bms_current_user_id(), 'created' => time()];
-    // A form that nothing was saved from is forgotten after a day, unless a
-    // kept text goes by its key. What a form saved is known for as long as
-    // the session lasts, the newest 100 of them, so that the same form sent
-    // again days later isn't saved again. An uncertain request remains blocked.
-    $kept = array_column(bms_composer_recoveries(), 'composer_request_key');
+    // A form that nothing was saved from is forgotten after a day: a kept
+    // text's is known by the account's record too. What a form saved is known
+    // for as long as the session lasts, the newest 100 of them, so that the
+    // same form sent again days later isn't saved again. An uncertain request
+    // remains blocked.
     $complete = [];
     foreach ($_SESSION['bms_composer_requests'] as $id => $entry) {
         $state = $entry['state'] ?? '';
         if ($state === 'complete') {
             $complete[] = $id;
-        } elseif ($state !== 'working' && (int)($entry['created'] ?? 0) < time() - 86400 && !in_array($id, $kept, true)) {
+        } elseif ($state !== 'working' && (int)($entry['created'] ?? 0) < time() - 86400) {
             unset($_SESSION['bms_composer_requests'][$id]);
         }
     }
@@ -25,6 +47,43 @@ function bms_composer_request_key(): string
         unset($_SESSION['bms_composer_requests'][$id]);
     }
     return $key;
+}
+
+/** What this session knows of the form $key, or null when it isn't one of the signed-in account's. */
+function bms_composer_request(string $key): ?array
+{
+    $entry = $_SESSION['bms_composer_requests'][$key] ?? null;
+    return is_array($entry) && ($entry['user_id'] ?? null) === bms_current_user_id() ? $entry : null;
+}
+
+/** Have this session know the key of a kept text that a composer of its shows, as that of a form it can send. */
+function bms_composer_know_key(string $key): void
+{
+    $_SESSION['bms_composer_requests'][$key] = ['kept' => true, 'created' => time()] + (bms_composer_request($key) ?? ['state' => 'ready', 'user_id' => bms_current_user_id()]);
+}
+
+/**
+ * The key for a form that renews its token, as when its sign-in has ended
+ * (renewComposer(), assets/stream-owner.js): $asked, the one it has, while this
+ * session knows it, or when it is of a text the composer keeps, or kept until
+ * it was saved or discarded, so that the form is still known as that text's.
+ * Any other form gets a new one, and so does one that names none, as one
+ * opened before an upgrade.
+ */
+function bms_composer_renewed_key(string $asked): string
+{
+    if (bms_composer_request($asked) !== null) {
+        return $asked;
+    }
+    if (preg_match('/^[0-9a-f]{32}$/D', $asked) === 1) {
+        $kept = bms_composer_kept();
+        // Where the database can't say, its next save asks again.
+        if ($kept === null || isset($kept['gone'][$asked]) || bms_composer_find($kept, $asked) !== null) {
+            bms_composer_know_key($asked);
+            return $asked;
+        }
+    }
+    return bms_composer_request_key();
 }
 
 /** The largest request PHP takes, in bytes (post_max_size), or 0 without a limit. */
@@ -55,45 +114,134 @@ function bms_composer_sent(array $input, array $files): string
     return hash('sha256', (string)json_encode([$written, $attached], JSON_INVALID_UTF8_SUBSTITUTE));
 }
 
-/**
- * Where the save $key names led when it is done already, or null to save now.
- * A completed key answers only for what it saved ($sent, bms_composer_sent()):
- * another text under it is kept, and saved when it is sent again.
- */
-function bms_composer_begin_request(string $key, string $sent = ''): ?string
+/** What tells the words of a text from another's, whatever title, address or place stands beside them. */
+function bms_composer_words(array $input): string
 {
-    $entry = $_SESSION['bms_composer_requests'][$key] ?? null;
-    if (!is_array($entry) || ($entry['user_id'] ?? null) !== bms_current_user_id()) {
+    return hash('sha256', trim(str_replace(["\r\n", "\r"], "\n", bms_request_text($input, 'stream_body'))));
+}
+
+/**
+ * Hold the save that the form $key asks for, so that it is made once: in the
+ * session, and, for a text the composer keeps, in the account's record, for
+ * every browser that shows it. Null to save now. When what was sent ($sent,
+ * bms_composer_sent()) was saved already, where that led ('to'), and whether
+ * from another tab or browser ('elsewhere').
+ *
+ * A text that was saved or discarded since the form was opened isn't saved
+ * again by it: what was sent then is thrown back (BmsComposerTextGone), with a
+ * key of its own. The page takes that one, and sent again it is saved. A page
+ * that doesn't take it, as one opened before an upgrade, sends the same words
+ * under the old key: $key becomes the new one then.
+ *
+ * $words tells the words among it (bms_composer_words()).
+ */
+function bms_composer_begin_request(string &$key, string $sent = '', string $words = ''): ?array
+{
+    $entry = bms_composer_request($key);
+    if (isset($entry['told']) && $entry['told']['sent'] === $sent) {
+        $key = $entry['told']['key'];
+        $entry = bms_composer_request($key);
+    }
+    $kept = bms_composer_kept();
+    if ($kept === null && ($entry === null || !empty($entry['kept']))) {
+        throw new RuntimeException('It can\'t be told right now whether this text was posted already, so it was not posted. It is still here. Try again in a moment.');
+    }
+    $gone = $kept['gone'][$key] ?? null;
+    $here = ($entry['state'] ?? '') === 'complete';
+    if ($gone === null && $here) {
+        $gone = ['saved' => true, 'sent' => $entry['sent'] ?? '', 'to' => $entry['return_to'], 'words' => []];
+    }
+    $unconfirmed = 'The previous save could not be confirmed. Check your Stream and Drafts before starting another post. Your text is still here.';
+    if ($gone !== null) {
+        if (!empty($gone['unconfirmed'])) {
+            throw new InvalidArgumentException($unconfirmed);
+        }
+        if (!empty($gone['saved']) && ($sent === '' || in_array($gone['sent'] ?? '', ['', $sent], true))) {
+            return ['to' => (string)$gone['to'], 'elsewhere' => !$here];
+        }
+        $new = bms_composer_request_key();
+        $_SESSION['bms_composer_requests'][$key] = ['told' => ['sent' => $sent, 'key' => $new]] + ($entry ?? ['state' => 'gone', 'user_id' => bms_current_user_id(), 'created' => time()]);
+        throw new BmsComposerTextGone(match (true) {
+            empty($gone['saved']) => 'This text was discarded in another tab or browser, so it was not posted. It is still here. Send it again to post it.',
+            $here => 'Another text was already saved from this form, and this one was not. It is still here. Send it again to save it too.',
+            default => 'This text was saved already, from another tab or browser. What you sent now was not. It is still here. Send it again to save it too.',
+        }, $new, in_array($words, $gone['words'] ?? [], true));
+    }
+    $held = $kept === null ? null : bms_composer_find($kept, $key);
+    if ($entry === null && $held === null) {
         throw new InvalidArgumentException('This composer has expired. Copy your text, reload the page, and try again.');
     }
-    if (($entry['state'] ?? '') === 'complete') {
-        if ($sent === '' || !isset($entry['sent']) || $entry['sent'] === $sent) {
-            return (string)$entry['return_to'];
-        }
-        $_SESSION['bms_composer_requests'][$key] = ['state' => 'ready', 'user_id' => bms_current_user_id(), 'created' => time()];
-        throw new InvalidArgumentException('Another text was already saved from this form, and this one was not. It is still here. Send it again to save it too.');
+    if (($entry['state'] ?? 'ready') !== 'ready' || !empty($held['unconfirmed'])) {
+        throw new InvalidArgumentException($unconfirmed);
     }
-    if (($entry['state'] ?? '') !== 'ready') {
-        throw new InvalidArgumentException('The previous save could not be confirmed. Check your Stream and Drafts before starting another post. Your text is still here.');
+    if ($held !== null) {
+        // From here on no other browser can send it. Until its save is done,
+        // or refused, every composer says that it was not confirmed.
+        $mine = bms_composer_change(static function (array &$kept) use ($key): bool {
+            $text = bms_composer_find($kept, $key);
+            if ($text === null || !empty($text['unconfirmed'])) {
+                return false;
+            }
+            bms_composer_put($kept, ['unconfirmed' => true, 'was' => bms_composer_words($text)] + $text);
+            return true;
+        });
+        if (!$mine) {
+            // Another browser was first. It is told how that went.
+            return bms_composer_begin_request($key, $sent, $words);
+        }
+        bms_composer_know_key($key);
     }
-    $_SESSION['bms_composer_requests'][$key]['state'] = 'working';
-    $_SESSION['bms_composer_requests'][$key]['sent'] = $sent;
-    // Persist the guard before a database write. A worker failure must not enable a blind retry.
-    if (session_status() === PHP_SESSION_ACTIVE) {
-        if (!session_write_close()) {
-            throw new RuntimeException('The save guard could not be stored. Your post has not been submitted.');
+    try {
+        bms_composer_guard_request($key, $sent);
+    } catch (Throwable $e) {
+        // Nothing was begun.
+        if ($held !== null) {
+            try {
+                bms_composer_change(static fn(array &$kept) => bms_composer_put($kept, $held));
+            } catch (Throwable $failure) {
+                bms_log_admin_exception('composer', $failure);
+            }
         }
-        // The session goes on, or the save stops: without it the post would
-        // have no author, and its save could not be noted.
-        for ($try = 0; $try < 3 && session_status() !== PHP_SESSION_ACTIVE; $try++) {
-            usleep($try * 100000);
-            bms_start_secure_session();
-        }
-        if (session_status() !== PHP_SESSION_ACTIVE || ($_SESSION['bms_composer_requests'][$key]['state'] ?? '') !== 'working' || bms_current_user_id() !== $entry['user_id']) {
-            throw new RuntimeException('Your sign-in could not be read again. Your post has not been submitted.');
-        }
+        throw $e;
     }
     return null;
+}
+
+/** Note in the session that the save of the form $key begins, and store that before the database is written. A worker failure must not enable a blind retry. */
+function bms_composer_guard_request(string $key, string $sent): void
+{
+    $_SESSION['bms_composer_requests'][$key]['state'] = 'working';
+    $_SESSION['bms_composer_requests'][$key]['sent'] = $sent;
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        return;
+    }
+    $account = bms_current_user_id();
+    if (!session_write_close()) {
+        throw new RuntimeException('The save guard could not be stored. Your post has not been submitted.');
+    }
+    // The session goes on, or the save stops: without it the post would
+    // have no author, and its save could not be noted.
+    for ($try = 0; $try < 3 && session_status() !== PHP_SESSION_ACTIVE; $try++) {
+        usleep($try * 100000);
+        bms_start_secure_session();
+    }
+    if (session_status() !== PHP_SESSION_ACTIVE || ($_SESSION['bms_composer_requests'][$key]['state'] ?? '') !== 'working' || bms_current_user_id() !== $account) {
+        throw new RuntimeException('Your sign-in could not be read again. Your post has not been submitted.');
+    }
+}
+
+/**
+ * The text of the form $key, when the composer keeps it, goes with the save
+ * that was made of it: in the save's own transaction, so that every browser
+ * sees both or neither. $returnTo is where the save leads.
+ */
+function bms_composer_settle_request(string $key, string $sent, string $words, string $returnTo): void
+{
+    if (!empty(bms_composer_request($key)['kept'])) {
+        bms_composer_change(static function (array &$kept) use ($key, $sent, $words, $returnTo): void {
+            bms_composer_let_go($kept, $key, ['saved' => true, 'sent' => $sent, 'to' => $returnTo], $words);
+        });
+    }
 }
 
 function bms_composer_complete_request(string $key, string $returnTo): void
@@ -102,115 +250,375 @@ function bms_composer_complete_request(string $key, string $returnTo): void
     // The last one saved is the last one forgotten (bms_composer_request_key()).
     unset($_SESSION['bms_composer_requests'][$key]);
     $_SESSION['bms_composer_requests'][$key] = $entry;
-    bms_composer_discard($key);
 }
 
-/** Forget the text kept under $key, and only that one. False when none is, as after it was posted. */
+/** Forget the text kept under $key, and only that one, in every browser. False when none is, as after it was posted. */
 function bms_composer_discard(string $key): bool
 {
-    $kept = bms_composer_recoveries();
-    $left = array_filter($kept, static fn(array $text): bool => ($text['composer_request_key'] ?? '') !== $key);
-    bms_composer_store_recoveries($left);
-    return count($left) < count($kept);
+    $working = (bms_composer_request($key)['state'] ?? '') === 'working';
+    return bms_composer_change(static function (array &$kept) use ($key, $working): bool {
+        $text = bms_composer_find($kept, $key);
+        if ($text === null) {
+            return false;
+        }
+        bms_composer_let_go($kept, $key, ['saved' => false, 'unconfirmed' => $working || !empty($text['unconfirmed'])]);
+        return true;
+    });
 }
 
-function bms_composer_preserve_request(string $key, array $input, bool $safeToRetry): void
+/**
+ * Keep what the form $key sent, which was not saved, until it is posted or
+ * discarded. $safeToRetry says that nothing of it was stored. Where the
+ * database can't be written, the session keeps it until it can. Returns the
+ * key the text goes by from here on: another one when that of $key was saved
+ * or discarded meanwhile. When the session was lost on the way, the answer has
+ * the text, and nothing is kept (bms_composer_response()).
+ */
+function bms_composer_preserve_request(string $key, array $input, bool $safeToRetry): string
 {
-    if ($safeToRetry && isset($_SESSION['bms_composer_requests'][$key])) {
-        $_SESSION['bms_composer_requests'][$key]['state'] = 'ready';
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        return $key;
+    }
+    if (bms_composer_request($key) !== null) {
+        $_SESSION['bms_composer_requests'][$key] = ['kept' => true] + ($safeToRetry ? ['state' => 'ready'] : []) + $_SESSION['bms_composer_requests'][$key];
     }
     $fields = ['stream_body', 'stream_title', 'stream_slug', 'stream_description', 'stream_seo_title',
         'stream_robots', 'stream_scheduled_at', 'stream_submit_action', 'stream_schedule_enabled',
         'activitypub_reply_object_uri', 'location_place_id', 'location_display_mode',
         'link_preview_enabled', 'link_preview_url', 'link_preview_title', 'link_preview_description',
         'link_preview_image', 'link_preview_site_name', 'return_to'];
-    $recovery = ['composer_request_key' => $key, 'user_id' => bms_current_user_id()];
+    $recovery = ['composer_request_key' => preg_match('/^[0-9a-f]{32}$/D', $key) === 1 ? $key : bin2hex(random_bytes(16)), 'at' => time()];
     foreach ($fields as $field) {
         if (isset($input[$field]) && is_string($input[$field]) && strlen($input[$field]) <= 2 * 1024 * 1024) {
             $recovery[$field] = $input[$field];
         }
     }
-    // A text refused again keeps its place, and what it says of the share it
-    // came from; a new one waits after the others. One of this composer's
-    // whose save was never confirmed, which may be posted and can't be sent
-    // again, gives way to a new one, so that it doesn't hold the composer.
-    $kept = bms_composer_recoveries();
-    $place = array_search($key, array_column($kept, 'composer_request_key'), true);
-    if ($place === false) {
-        $kept = array_values(array_filter($kept, static fn(array $other): bool => !bms_composer_unconfirmed($other)
-            || !bms_composer_text_is_of($other, (string)($recovery['return_to'] ?? ''), (string)($recovery['activitypub_reply_object_uri'] ?? ''))));
-        $kept[] = $recovery;
-    } else {
-        $kept[$place] = $recovery + array_intersect_key($kept[$place], ['share' => 1]);
-    }
-    bms_composer_store_recoveries($kept);
+    $working = (bms_composer_request($key)['state'] ?? '') === 'working';
+    return bms_composer_change_or_hold(static function (array &$kept) use ($recovery, $safeToRetry, $working): string {
+        // One of this composer's whose save was never confirmed, which may be
+        // posted and can't be sent again, gives way to a new one, so that it
+        // doesn't hold the composer.
+        if (bms_composer_find($kept, $recovery['composer_request_key']) === null) {
+            foreach (bms_composer_recoveries_here($kept, (string)($recovery['return_to'] ?? ''), (string)($recovery['activitypub_reply_object_uri'] ?? '')) as $other) {
+                if (bms_composer_unconfirmed($other)) {
+                    bms_composer_let_go($kept, $other['composer_request_key'], ['saved' => false, 'unconfirmed' => true]);
+                }
+            }
+        }
+        return bms_composer_keep_text($kept, $recovery, $safeToRetry, $working);
+    });
 }
 
 /**
- * Keep the share that the composer at $returnTo is about to show, as a text
- * that wasn't posted is kept: it comes back in the Stream's composers until
- * it is posted or discarded, and posting it in two of them posts it once.
- * $recovery is what a refused Post without words left in that composer, or
- * []; it takes the words in. The kept text is returned. When the page isn't
- * shown, the share waits again and nothing is kept (bms_put_back_notices()).
+ * Keep $text among the texts of $kept. One that was refused again keeps its
+ * place, and what it says of the share it came from; a new one waits after the
+ * others. $safeToRetry says that no save of it can have been stored, and
+ * $working that one of this session's never ended. Returns the key it goes by.
  */
-function bms_composer_keep_share(string $body, bool $sentSignedOut, string $returnTo, array $recovery): array
+function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bool $working): string
 {
-    $GLOBALS['bms_texts_before_share'] = bms_composer_recoveries();
-    $key = (string)($recovery['composer_request_key'] ?? '');
-    $share = ['stream_body' => $body, 'share' => ['sent_signed_out' => $sentSignedOut]] + $recovery
-        + ['composer_request_key' => $key !== '' ? $key : bms_composer_request_key(), 'user_id' => bms_current_user_id(), 'return_to' => $returnTo];
-    $kept = array_filter(bms_composer_recoveries(), static fn(array $text): bool => ($text['composer_request_key'] ?? '') !== $share['composer_request_key']);
-    bms_composer_store_recoveries([...$kept, $share]);
-    return $share;
+    $key = $text['composer_request_key'];
+    if (isset($kept['gone'][$key])) {
+        // Its save was stored after all, or it was discarded meanwhile.
+        if (in_array(bms_composer_words($text), $kept['gone'][$key]['words'] ?? [], true)) {
+            return $key;
+        }
+        $text['composer_request_key'] = $key = bin2hex(random_bytes(16));
+    }
+    $before = bms_composer_find($kept, $key);
+    unset($text['unconfirmed']);
+    $text += array_intersect_key($before ?? [], ['share' => 1, 'was' => 1]);
+    if (!$safeToRetry && ($working || !empty($before['unconfirmed']))) {
+        $text['unconfirmed'] = true;
+    } else {
+        unset($text['was']);
+    }
+    bms_composer_put($kept, $text);
+    return $key;
 }
 
-/** Whether a share with the words $body, which the composer keeps already as it was shared, needs no other place. */
-function bms_composer_keeps_share(string $body, bool $sentSignedOut): bool
+/** The text of $kept that goes by $key, one that was shared and waits to be shown included, or null. */
+function bms_composer_find(array $kept, string $key): ?array
 {
-    $kept = bms_composer_recoveries();
-    foreach ($kept as $place => $text) {
-        if (isset($text['share']) && ($text['stream_body'] ?? '') === $body && ($text['user_id'] ?? null) === bms_current_user_id() && !bms_composer_unconfirmed($text)) {
-            $kept[$place]['share']['sent_signed_out'] = $sentSignedOut || !empty($text['share']['sent_signed_out']);
-            bms_composer_store_recoveries($kept);
-            return true;
+    foreach ([...$kept['texts'], ...array_map('bms_composer_share_text', $kept['shares'])] as $text) {
+        if (($text['composer_request_key'] ?? '') === $key) {
+            return $text;
         }
     }
-    return false;
+    return null;
 }
 
-/** The texts that were not posted, the oldest first. A session from an earlier version holds one, not a list. */
-function bms_composer_recoveries(): array
+/** Put $text in the place of the one with its key among the texts of $kept, or after them: the newest ten that weren't posted stay, and beside them the newest ten shares. */
+function bms_composer_put(array &$kept, array $text): void
 {
-    $kept = $_SESSION['bms_composer_recovery'] ?? [];
-    $kept = is_array($kept) ? $kept : [];
-    return isset($kept['composer_request_key']) ? [$kept] : array_values(array_filter($kept, 'is_array'));
-}
-
-/** Keep the texts $recoveries, the oldest first: the newest ten that weren't posted, and beside them the newest ten shares. */
-function bms_composer_store_recoveries(array $recoveries): void
-{
-    $left = [10, 10];
-    $recoveries = array_reverse(array_filter(array_reverse($recoveries), static function (array $text) use (&$left): bool {
+    $key = $text['composer_request_key'];
+    $kept['shares'] = array_values(array_filter($kept['shares'], static fn(array $share): bool => $share['key'] !== $key));
+    $place = array_search($key, array_column($kept['texts'], 'composer_request_key'), true);
+    $kept['texts'][$place === false ? count($kept['texts']) : $place] = $text;
+    $left = [BMS_COMPOSER_KEPT, BMS_COMPOSER_KEPT];
+    $kept['texts'] = array_values(array_reverse(array_filter(array_reverse($kept['texts']), static function (array $text) use (&$left): bool {
         return $left[isset($text['share']) ? 1 : 0]-- > 0;
-    }));
-    unset($_SESSION['bms_composer_recovery']);
-    if ($recoveries !== []) {
-        $_SESSION['bms_composer_recovery'] = array_values($recoveries);
+    })));
+}
+
+/**
+ * The text $key of $kept is saved or discarded, as $how says: from here on an
+ * older page that sends it is told (bms_composer_begin_request()). The newest
+ * 100 are known. $words are those that were saved. Where another browser sent
+ * other words for it while they were being saved, those stay, as a text.
+ */
+function bms_composer_let_go(array &$kept, string $key, array $how, string $words = ''): void
+{
+    $text = bms_composer_find($kept, $key);
+    $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $other): bool => $other['composer_request_key'] !== $key));
+    $kept['shares'] = array_values(array_filter($kept['shares'], static fn(array $share): bool => $share['key'] !== $key));
+    $there = $text === null ? '' : bms_composer_words($text);
+    $was = $text['was'] ?? $there;
+    $others = !empty($how['saved']) && !in_array($there, ['', $words, $was], true);
+    unset($kept['gone'][$key]);
+    $kept['gone'] = array_slice($kept['gone'] + [$key => array_filter($how) + ['words' => array_values(array_unique(array_filter([$words, $was, $others ? '' : $there]))), 'at' => time()]], -100, null, true);
+    if ($others) {
+        unset($text['unconfirmed'], $text['was']);
+        bms_composer_put($kept, ['composer_request_key' => bin2hex(random_bytes(16))] + $text);
     }
 }
 
-/** The kept text goes by the new key, so that posting it clears it. */
-function bms_composer_rekey_recovery(string $old, string $new): void
+/**
+ * What the composer keeps for the signed-in account, in each of its browsers:
+ *
+ * - 'texts', which weren't posted, the oldest first, by their form's key
+ *   (composer_request_key), with what stood in the form. One that was shared
+ *   says so (share). One whose save was never confirmed (unconfirmed) can't be
+ *   sent again.
+ * - 'shares', which wait to be shown (bms_share_target_store_pending()).
+ * - 'gone', by their keys, those that were saved or discarded.
+ *
+ * They are one record beside the editor's autosaves, whatever Autosave is set
+ * to, which goes with the account. Null when the database can't be asked: the
+ * composer opens without them then, and nothing changes. What a session holds
+ * is taken over (bms_composer_session_held()).
+ */
+function bms_composer_kept(): ?array
 {
-    bms_composer_store_recoveries(array_map(static fn(array $kept): array => ($kept['composer_request_key'] ?? '') === $old ? ['composer_request_key' => $new] + $kept : $kept, bms_composer_recoveries()));
+    try {
+        if (bms_composer_session_held(bms_composer_account()) !== []) {
+            bms_composer_take_over_session();
+        }
+        $record = bms_db()->prepare('SELECT fields_json FROM ' . bms_table('autosaves') . ' WHERE user_id = ? AND draft_key = ?');
+        $record->execute([bms_composer_account(), BMS_COMPOSER_RECORD]);
+        // What could not be taken over is shown all the same.
+        return bms_composer_with_held(bms_composer_record($record->fetchColumn()), bms_composer_session_held(bms_composer_account()));
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_composer_kept', $e, true);
+        return null;
+    }
+}
+
+/**
+ * Change what the composer keeps for $account, the signed-in one, and return
+ * what $change returns, which gets it by reference (bms_composer_kept()). Its
+ * record is held meanwhile, so two browsers never change it at once. Inside a
+ * transaction that is open already, it is part of that one.
+ */
+function bms_composer_change(callable $change, int $account = 0): mixed
+{
+    $account = $account > 0 ? $account : bms_composer_account();
+    if ($account < 1) {
+        throw new RuntimeException('What the composer keeps needs a signed-in account.');
+    }
+    $pdo = bms_db();
+    $inside = $pdo->inTransaction();
+    $held = $inside ? [] : bms_composer_session_held($account);
+    $work = static function () use ($pdo, $change, $account, $held): mixed {
+        $record = $pdo->prepare('SELECT fields_json FROM ' . bms_table('autosaves') . ' WHERE user_id = ? AND draft_key = ? FOR UPDATE');
+        $record->execute([$account, BMS_COMPOSER_RECORD]);
+        $stored = $record->fetchColumn();
+        $kept = bms_composer_with_held(bms_composer_record($stored), $held);
+        $result = $change($kept);
+        $json = bms_composer_record_json($kept);
+        if ($json !== $stored) {
+            $pdo->prepare('INSERT INTO ' . bms_table('autosaves') . " (user_id, draft_key, title, section, markdown, fields_json, created_at, updated_at) VALUES (?, ?, 'What the composer keeps', 'composer', '', ?, NOW(), NOW()) ON DUPLICATE KEY UPDATE fields_json = VALUES(fields_json), updated_at = NOW()")
+                ->execute([$account, BMS_COMPOSER_RECORD, $json]);
+        }
+        return $result;
+    };
+    $result = $inside ? $work() : bms_retry_after_deadlock(static fn(): mixed => bms_content_transaction($work, 'Look at the composer before you try again.'));
+    if ($held !== []) {
+        bms_composer_hold_in_session([], $account);
+    }
+    return $result;
+}
+
+/** As bms_composer_change(), and where the database can't be written, the same in the session, until it can. */
+function bms_composer_change_or_hold(callable $change): mixed
+{
+    try {
+        return bms_composer_change($change);
+    } catch (Throwable $e) {
+        bms_log_admin_exception('composer', $e);
+        $kept = bms_composer_with_held(bms_composer_record(''), bms_composer_session_held(bms_composer_account()));
+        $result = $change($kept);
+        bms_composer_hold_in_session($kept, bms_composer_account());
+        return $result;
+    }
+}
+
+/** The account whose texts these are: the signed-in one, also once this request has lost its session. */
+function bms_composer_account(): int
+{
+    static $account = 0;
+    return $account = (int)bms_current_user_id() ?: $account;
+}
+
+/** The record $json, as bms_composer_kept() gives it. Throws when it can't be read, so that nothing is written over it. */
+function bms_composer_record(mixed $json): array
+{
+    $record = is_string($json) && $json !== '' ? json_decode($json, true, 32, JSON_THROW_ON_ERROR) : [];
+    $list = static fn(mixed $of, string $key): array => array_values(array_filter(is_array($of) ? $of : [], static fn(mixed $one): bool => is_array($one) && is_string($one[$key] ?? null)));
+    return [
+        'texts' => $list($record['texts'] ?? null, 'composer_request_key'),
+        'shares' => $list($record['shares'] ?? null, 'key'),
+        'gone' => array_filter(is_array($record['gone'] ?? null) ? $record['gone'] : [], 'is_array'),
+    ];
+}
+
+/**
+ * $kept as it is stored: without the shares that waited past their time, and of
+ * very large texts the newest, up to 8 MB. Throws when the database takes no
+ * statement as large as that: it would end the connection.
+ */
+function bms_composer_record_json(array $kept): string
+{
+    $kept['shares'] = bms_share_target_waiting($kept);
+    $encode = static fn(array $kept): string => json_encode($kept, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+    $json = $encode($kept);
+    if (strlen($json) > 512 * 1024) {
+        $most = min(8 * 1024 * 1024, (int)bms_db()->query('SELECT @@max_allowed_packet')->fetchColumn() - 64 * 1024);
+        while (strlen($json) > $most) {
+            if (count($kept['texts']) < 2) {
+                throw new RuntimeException('This text is larger than the database takes in one statement.');
+            }
+            array_shift($kept['texts']);
+            $json = $encode($kept);
+        }
+    }
+    return $json;
+}
+
+/**
+ * What this session holds of $account's that belongs in its record, or []: from
+ * before an upgrade, when the session kept it all, or from a moment when the
+ * database couldn't be written. One text or one share stood there without a
+ * list in v0.8.11 and earlier.
+ */
+function bms_composer_session_held(int $account): array
+{
+    $list = static function (mixed $of, string $one) use ($account): array {
+        $of = is_array($of) ? $of : [];
+        $of = isset($of[$one]) ? [$of] : $of;
+        return array_values(array_filter($of, static fn(mixed $each): bool => is_array($each) && isset($each[$one]) && in_array((int)($each['user_id'] ?? $account), [0, $account], true)));
+    };
+    $held = ['texts' => $list($_SESSION['bms_composer_recovery'] ?? null, 'composer_request_key'), 'shares' => $list($_SESSION['bms_share_target_pending'] ?? null, 'created_at')];
+    return $account > 0 && ($held['texts'] !== [] || $held['shares'] !== []) ? $held : [];
+}
+
+/** Have this session hold $kept's texts and shares for $account, or nothing of it any more. Another account's stay. */
+function bms_composer_hold_in_session(array $kept, int $account): void
+{
+    foreach (['texts' => 'bms_composer_recovery', 'shares' => 'bms_share_target_pending'] as $list => $name) {
+        $others = array_filter(is_array($_SESSION[$name] ?? null) ? $_SESSION[$name] : [], static fn(mixed $each): bool => is_array($each) && !in_array((int)($each['user_id'] ?? $account), [0, $account], true));
+        unset($_SESSION[$name]);
+        $all = [...array_values($others), ...array_map(static fn(array $each): array => ['user_id' => $account] + $each, $kept[$list] ?? [])];
+        if ($all !== []) {
+            $_SESSION[$name] = $all;
+        }
+    }
+}
+
+/** $kept with what the session held ($held) after it. What is there by its key already stays, unless the session's is newer. */
+function bms_composer_with_held(array $kept, array $held): array
+{
+    foreach ($held['texts'] ?? [] as $text) {
+        unset($text['user_id']);
+        $key = (string)$text['composer_request_key'];
+        $working = ($_SESSION['bms_composer_requests'][$key]['state'] ?? '') === 'working';
+        $before = bms_composer_find($kept, $key);
+        if ($before === null || (int)($text['at'] ?? 0) > (int)($before['at'] ?? 0)) {
+            bms_composer_keep_text($kept, $text, !$working && empty($text['unconfirmed']), $working || !empty($text['unconfirmed']));
+        }
+    }
+    foreach ($held['shares'] ?? [] as $share) {
+        $sentSignedOut = ($share['sent_signed_out'] ?? false) === true;
+        if (isset($kept['gone'][$share['key'] ?? '']) || bms_share_target_place_again($kept, $share, $sentSignedOut)) {
+            continue;
+        }
+        $kept['shares'][] = ['key' => $share['key'] ?? bin2hex(random_bytes(16)), 'sent_signed_out' => $sentSignedOut, 'created_at' => (int)$share['created_at']]
+            + array_map('strval', array_intersect_key($share, ['title' => 1, 'text' => 1, 'url' => 1])) + (isset($share['promised']) ? ['promised' => true] : []);
+    }
+    return $kept;
+}
+
+/** Take what the session holds of $account's, the signed-in one, over into its record, as before the session ends. Where that fails, the session goes on holding it. */
+function bms_composer_take_over_session(int $account = 0): void
+{
+    try {
+        bms_composer_change(static fn(): bool => true, $account);
+    } catch (Throwable $e) {
+        bms_log_admin_exception('composer', $e);
+    }
+}
+
+/** The waiting share $share as the text a composer shows, by its key. */
+function bms_composer_share_text(array $share): array
+{
+    return ['composer_request_key' => $share['key'], 'stream_body' => bms_share_target_body_from_payload(bms_share_target_payload_from_array($share)), 'share' => ['sent_signed_out' => ($share['sent_signed_out'] ?? false) === true]];
+}
+
+/**
+ * Bring the oldest share that waits, or the one that goes by $key, to the
+ * composer at $returnTo: among the texts of $kept, as one that wasn't posted,
+ * so it comes back in each of the Stream's composers until it is posted or
+ * discarded. What a refused Post without words left in that composer goes with
+ * it. The text is returned, or [] when none waits.
+ */
+function bms_composer_bring_share(array &$kept, string $returnTo, string $key = ''): array
+{
+    foreach (bms_share_target_waiting($kept) as $share) {
+        if ($key !== '' && $share['key'] !== $key) {
+            continue;
+        }
+        $blank = bms_composer_recovery($kept, $returnTo, '');
+        if ($blank !== [] && trim((string)($blank['stream_body'] ?? '')) === '') {
+            $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $text): bool => $text['composer_request_key'] !== $blank['composer_request_key']));
+        } else {
+            $blank = [];
+        }
+        $text = bms_composer_share_text($share) + $blank + ['return_to' => $returnTo, 'at' => time()];
+        bms_composer_put($kept, $text);
+        return $text;
+    }
+    return [];
+}
+
+/**
+ * The composer at $returnTo was shown (bms_when_page_is_shown()), with the
+ * share $key when it brought one, which it keeps from here on. It said that the
+ * others come next, so they wait for that, however long it takes.
+ */
+function bms_composer_note_shown(string $returnTo, string $key): void
+{
+    bms_composer_change(static function (array &$kept) use ($returnTo, $key): void {
+        if ($key !== '') {
+            bms_composer_bring_share($kept, $returnTo, $key);
+        }
+        $kept['shares'] = array_map(static fn(array $share): array => ['promised' => true] + $share, bms_share_target_waiting($kept));
+    });
 }
 
 /** Whether the kept text $kept is of the composer at $returnTo. One that was shared is of each of the Stream's, and of no reply's. */
 function bms_composer_text_is_of(array $kept, string $returnTo, string $replyUri): bool
 {
-    return ($kept['user_id'] ?? null) === bms_current_user_id()
-        && ($kept['activitypub_reply_object_uri'] ?? '') === $replyUri
+    return ($kept['activitypub_reply_object_uri'] ?? '') === $replyUri
         && (($kept['return_to'] ?? '') === $returnTo || ($replyUri === '' && isset($kept['share'])));
 }
 
@@ -222,39 +630,39 @@ function bms_composer_kept_place(array $kept): array
     return $place !== null ? bms_place_snapshot_fields($place, (string)($kept['location_display_mode'] ?? '')) : [];
 }
 
-/** The texts kept for this composer, the oldest first. */
-function bms_composer_recoveries_here(string $returnTo, string $replyUri): array
+/** The texts of $kept (bms_composer_kept()) for this composer, the oldest first. */
+function bms_composer_recoveries_here(array $kept, string $returnTo, string $replyUri): array
 {
-    return array_values(array_filter(bms_composer_recoveries(), static fn(array $kept): bool => bms_composer_text_is_of($kept, $returnTo, $replyUri)));
+    return array_values(array_filter($kept['texts'], static fn(array $text): bool => bms_composer_text_is_of($text, $returnTo, $replyUri)));
 }
 
-/** Whether the save of the kept text $kept was never confirmed, so that it can't be sent again. */
+/** Whether the save of the kept text $kept was never confirmed, here or in another browser, so that it can't be sent again. */
 function bms_composer_unconfirmed(array $kept): bool
 {
-    return ($_SESSION['bms_composer_requests'][(string)($kept['composer_request_key'] ?? '')]['state'] ?? '') === 'working';
+    return !empty($kept['unconfirmed']) || ($_SESSION['bms_composer_requests'][(string)($kept['composer_request_key'] ?? '')]['state'] ?? '') === 'working';
 }
 
 /**
- * The oldest text of this composer's that was not posted, or, when each was
- * blank, what the oldest held beside it. One whose save was never confirmed
- * comes after those that can be sent.
+ * The oldest text of $kept (bms_composer_kept()) for this composer, or, when
+ * each was blank, what the oldest held beside it. One whose save was never
+ * confirmed comes after those that can be sent.
  */
-function bms_composer_recovery(string $returnTo, string $replyUri): array
+function bms_composer_recovery(array $kept, string $returnTo, string $replyUri): array
 {
-    $here = bms_composer_recoveries_here($returnTo, $replyUri);
-    $written = array_values(array_filter($here, static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''));
-    $sendable = array_values(array_filter($written, static fn(array $kept): bool => !bms_composer_unconfirmed($kept)));
+    $here = bms_composer_recoveries_here($kept, $returnTo, $replyUri);
+    $written = array_values(array_filter($here, static fn(array $text): bool => trim((string)($text['stream_body'] ?? '')) !== ''));
+    $sendable = array_values(array_filter($written, static fn(array $text): bool => !bms_composer_unconfirmed($text)));
     return $sendable[0] ?? $written[0] ?? $here[0] ?? [];
 }
 
 /**
- * What the composer says beside the text it brings back, $recovery, where its
- * Discard button is, and how: a message and a type. [] when there is none.
- * $shares more wait behind it; $justShared says that this is the first time
- * a share is shown.
+ * What the composer says beside the text it brings back, $recovery, one of
+ * $kept, where its Discard button is, and how: a message and a type. [] when
+ * there is none. $justShared says that this is the first time a share is shown.
  */
-function bms_composer_kept_notice(array $recovery, string $returnTo, string $replyUri, int $shares, bool $justShared): array
+function bms_composer_kept_notice(array $kept, array $recovery, string $returnTo, string $replyUri, bool $justShared): array
 {
+    $shares = $replyUri === '' ? count(bms_share_target_waiting($kept)) : 0;
     $words = trim((string)($recovery['stream_body'] ?? '')) !== '';
     $filledIn = array_filter(['stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots', 'stream_scheduled_at'], static fn(string $field): bool => trim((string)($recovery[$field] ?? '')) !== '');
     if ((int)($recovery['location_place_id'] ?? 0) > 0) {
@@ -268,8 +676,8 @@ function bms_composer_kept_notice(array $recovery, string $returnTo, string $rep
             . ($shares > 0 ? ' ' . ($shares === 1 ? 'Another share is' : $shares . ' more shares are') . ' waiting, and ' . ($shares === 1 ? 'comes' : 'come') . ' next.' : '')];
     }
     // Other texts that weren't posted come before what was shared.
-    $others = array_filter(bms_composer_recoveries_here($returnTo, $replyUri), static fn(array $kept): bool => trim((string)($kept['stream_body'] ?? '')) !== ''
-        && ($kept['composer_request_key'] ?? '') !== ($recovery['composer_request_key'] ?? ''));
+    $others = array_filter(bms_composer_recoveries_here($kept, $returnTo, $replyUri), static fn(array $text): bool => trim((string)($text['stream_body'] ?? '')) !== ''
+        && ($text['composer_request_key'] ?? '') !== ($recovery['composer_request_key'] ?? ''));
     if (bms_composer_unconfirmed($recovery)) {
         // It can't be sent again from here: it may be posted.
         return ['type' => 'warning', 'message' => 'This text may not have been posted. Check your Stream and Drafts first. If it isn\'t there, copy it before you discard it.'
@@ -291,17 +699,23 @@ function bms_composer_kept_notice(array $recovery, string $returnTo, string $rep
     return ['type' => 'warning', 'message' => $what . ' was not posted yet. Post it or discard it' . $next];
 }
 
-function bms_composer_response(bool $ok, string $returnTo, string $message = '', int $status = 422): never
+/**
+ * Answer the composer: with JSON for its script, and otherwise with the page at
+ * $returnTo, under $message. $key is the one that what was sent goes by from
+ * here on, when it is another than the form's, and $hasNoPage says that no page
+ * brings that text back, so the answer has it to copy.
+ */
+function bms_composer_response(bool $ok, string $returnTo, string $message = '', int $status = 422, string $key = '', bool $hasNoPage = false): never
 {
     if (str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
         http_response_code($ok ? 200 : $status);
         bms_json_headers('no-store', false, 'UTF-8');
-        echo json_encode(['ok' => $ok, 'redirect' => $ok ? $returnTo : null, 'message' => $message], JSON_INVALID_UTF8_SUBSTITUTE);
+        echo json_encode(['ok' => $ok, 'redirect' => $ok ? $returnTo : null, 'message' => $message] + ($key !== '' ? ['request_key' => $key] : []), JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
-    if (!$ok && session_status() !== PHP_SESSION_ACTIVE) {
+    if (!$ok && ($hasNoPage || session_status() !== PHP_SESSION_ACTIVE)) {
         // Nothing can be kept for the next page, so this one has the text.
-        bms_abort_request(trim($message . "\n\nYour text, to copy:\n\n" . bms_request_text($_POST, 'stream_body')), 503);
+        bms_abort_request(trim($message . "\n\nYour text, to copy:\n\n" . bms_request_text($_POST, 'stream_body')), $hasNoPage ? 409 : 503);
     }
     if ($message !== '') {
         bms_flash($message, $ok ? 'success' : 'error');

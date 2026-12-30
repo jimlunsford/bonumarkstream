@@ -535,6 +535,11 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
         $stmt = $pdo->prepare('UPDATE ' . bms_table('comments') . ' SET ' . ($trashComments ? "updated_at = IF(status = 'trash', updated_at, NOW()), status = 'trash', " : '') . 'user_id = :target WHERE user_id = :id');
         $stmt->execute(['target' => $reassignTargetId, 'id' => $id]);
 
+        // What the account's composer kept goes with it (bms_composer_kept()).
+        require_once __DIR__ . '/composer.php';
+        $stmt = $pdo->prepare('DELETE FROM ' . bms_table('autosaves') . ' WHERE user_id = ? AND draft_key = ?');
+        $stmt->execute([$id, BMS_COMPOSER_RECORD]);
+
         $nullUpdates = [
             ['autosaves', 'user_id'],
             ['registration_invites', 'created_by'],
