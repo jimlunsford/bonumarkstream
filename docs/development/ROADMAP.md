@@ -22,13 +22,13 @@ Other records:
 
 ## Current State
 
-As of 2026-12-29:
+As of 2026-12-30:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.11 (`7e065e4`), a development build, delivered 2026-12-20. Not a public release. It packages Works 71 to 75.
 - **`main`:** `VERSION` reads 0.8.11.
 - **Next build number:** 0.8.12.
-- **Active Work:** Work 93, the last before the build. The owner went through what was still open and chose what is fixed first. It is done in four parts, one after another: 93-1, writing, Admin's lists and comments; 93-2, accounts, public pages and ActivityPub; 93-3, imports, exports, upgrades and hosting; 93-4, the Visual editor, the titles the site makes, and Recovery. The area-by-area reviews are done, all twelve areas. The last three were the third wave's: Themes and Appearance; Content Repairs; and the Remote API. Their fixes are Works 90A (the Remote API), 90B (Recovery and title repairs) and 90C (Appearance, the account page, theme stylesheets and the editor), with Work 91 for the small things those three left. A last check of the four found that their fixes hold. Work 92 took the small things still open from it. When to build 0.8.12, and a public release, are the owner's call.
+- **Active Work:** none. Work 93 was the last before the build. The owner went through what was still open and chose what was fixed first, and it was done in four parts, one after another: 93-1, writing, Admin's lists and comments; 93-2, accounts, public pages and ActivityPub; 93-3, imports, exports, upgrades and hosting; 93-4, the Visual editor, the titles the site makes, and Recovery. The area-by-area reviews are done, all twelve areas. The last three were the third wave's: Themes and Appearance; Content Repairs; and the Remote API. Their fixes are Works 90A (the Remote API), 90B (Recovery and title repairs) and 90C (Appearance, the account page, theme stylesheets and the editor), with Work 91 for the small things those three left. A last check of the four found that their fixes hold. Work 92 took the small things still open from it. When to build 0.8.12, and a public release, are the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
