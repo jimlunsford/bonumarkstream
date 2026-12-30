@@ -41,10 +41,10 @@
  * The mobile share target (Work 62C), over HTTP: the manifest names it; a
  * share from a signed-out phone leads to sign-in, which returns to the
  * share; a signed-in owner's share opens the Stream composer with what was
- * shared, cleaned, once; a share is never published or saved as a post. A
- * commenter, a share from another site, a share with nothing in it, a
- * request that is not a share, and a share while the share target is off
- * are refused, and the share target refuses a client that shares too often.
+ * shared, cleaned, and stays there until it is posted or discarded; a share
+ * is never published or saved as a post. A commenter, a share from another
+ * site, a share with nothing in it, a request that is not a share, and a
+ * share while the share target is off are refused, and the share target refuses a client that shares too often.
  * The way back to a signed-out share carries nothing but its one-time
  * token (pending=<token>; see scripts/share-target-pending-runtime-test.php
  * for the share that waits for sign-in), and what is shared is read from a
@@ -434,37 +434,50 @@ bts_section('Mobile share target', static function () use ($source): void {
     $taken = bts_request($site, $back, $phone);
     bts_check($taken['status'] === 302 && str_ends_with($taken['location'], '/?bms-shared=1') && bsw_composer(bts_request($site, '/?bms-shared=1', $phone)['body'])['ready'], 'The share then opens the Stream composer');
 
-    // A signed-in owner's share opens the Stream composer with it, once.
+    // A signed-in owner's share opens the Stream composer with it, and stays
+    // there until it is posted or discarded (Work 93).
     $owner = bts_login($site);
+    $discard = static function () use ($site, &$owner): string {
+        $form = bts_form_fields(bts_request($site, '/', $owner)['body'], 'name="composer_discard"');
+        bts_request($site, '/admin/quick-post.php', $owner, $form);
+        return (string)bsw_composer(bts_request($site, '/', $owner)['body'])['body'];
+    };
     $share = bsw_share($site, $owner, $shared);
     bts_check($share['status'] === 302 && str_ends_with($share['location'], '/?bms-shared=1'), 'A signed-in owner\'s share opens the Stream composer (' . $share['location'] . ')');
     $composer = bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
     bts_check_same($composer['body'], $expected, 'The composer');
     bts_check($composer['ready'], 'The composer says the shared content is ready');
     $again = bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
-    bts_check($again['body'] === '' && !$again['ready'], 'The shared content fills the composer once');
+    bts_check($again['body'] === $expected && !$again['ready'], 'The shared content stays in the composer, which says once that it is ready');
+    bts_check_same($discard(), '', 'Discarded, the composer');
 
     // What a share holds is cleaned.
     bsw_share($site, $owner, ['title' => 'Low tide', 'text' => "Low tide at dawn.\x07 Read https://example.com/tide", 'url' => 'https://example.com/tide']);
     bts_check_same(bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'], 'Low tide at dawn. Read https://example.com/tide',
         'A share whose text holds its title and address, and a control character,');
+    $discard();
     bsw_share($site, $owner, ['text' => 'An address that is not a web page.', 'url' => 'ftp://example.com/tide']);
     bts_check_same(bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'], 'An address that is not a web page.', 'A share with an address that is not http or https');
+    $discard();
     // Text arrives as it was shared, and an address with letters outside
     // ASCII is written as a browser writes it (Work 78).
     bsw_share($site, $owner, ['text' => 'Use &lt;b&gt; for bold &amp; &nbsp;', 'url' => 'https://example.com/café/tide pool?q=ëtude#räk']);
     bts_check_same(bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'], 'Use &lt;b&gt; for bold &amp; &nbsp;', 'A share with a space in its address keeps its text as it was shared, without the address');
+    $discard();
     bsw_share($site, $owner, ['text' => 'Use &lt;b&gt; for bold', 'url' => 'https://example.com/café/tide?q=ëtude&r=%C3%A9#räk']);
     bts_check_same(bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'], "Use &lt;b&gt; for bold\n\nhttps://example.com/caf%C3%A9/tide?q=%C3%ABtude&r=%C3%A9#r%C3%A4k", 'A share with entities in its text and letters outside ASCII in its address');
+    $discard();
     if (function_exists('idn_to_ascii')) {
         bsw_share($site, $owner, ['url' => 'http://user@münchen.example:8080/straße']);
         bts_check_same(bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'], 'http://user@xn--mnchen-3ya.example:8080/stra%C3%9Fe', 'An address with such letters in its host');
+        $discard();
     } else {
         bts_skip('A shared address with letters outside ASCII in its host', 'PHP has no intl extension to write it with');
     }
     $sameSite = bsw_share($site, $owner, $shared, ['Origin: ' . $info['origin']]);
     bts_check($sameSite['status'] === 302 && str_ends_with($sameSite['location'], '/?bms-shared=1'), 'A share from the site itself is taken');
     bts_request($site, '/?bms-shared=1', $owner);
+    $discard();
     bts_check($posts() === 0, 'No share was published or saved as a post');
 
     // Requests the share target refuses.
