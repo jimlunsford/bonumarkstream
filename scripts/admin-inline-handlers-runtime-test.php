@@ -134,7 +134,7 @@ bts_section('Every Admin screen', static function () use ($source): void {
     bts_check_same([$result['delete_question'] ?? '', $result['delete_question_reassign'] ?? ''], ['Delete this account? Its comment moves to Trash. Its other records go to the account chosen in the form.', 'Delete this account? Its comment stays on the site under the name of the account chosen in the form, which also gets its other records.'], 'Delete Account asks with what its comments\' choice does: Trash, which is chosen for a commenter, and the other');
     bts_check(($result['delete_question'] ?? '') !== '' && str_starts_with((string)$result['delete_question'], 'Delete this account?') && !empty($result['delete_declined_kept']), "The account editor's Delete Account asks first, and declining it keeps the account");
     bts_check((string)($reader['status'] ?? '') === 'inactive' && !empty($result['deactivate_accepted']), 'Accepting the Deactivate question deactivates the account (' . ($reader['status'] ?? 'missing') . ')');
-    $stays = ' This cannot be undone. Older versions stay in Admin → Revisions.';
+    $stays = ' This cannot be undone. Older versions stay in Admin → Revisions, where you can delete them too.';
     foreach ([['trash_one', 'Permanently delete 1 post?', 'Delete permanently'], ['trash_bulk', 'Permanently delete 2 posts?', 'The bulk delete'], ['trash_empty', 'Permanently delete all 2 posts in Trash?', 'Empty Trash'],
         ['page_trash_one', 'Permanently delete 1 page?', 'A Page\'s Delete permanently'], ['page_trash_empty', 'Permanently delete 1 page in Page Trash?', 'Empty Page Trash']] as [$key, $question, $what]) {
         bts_check(($result[$key] ?? '') === $question . $stays, $what . ' asks first: ' . bts_show($result[$key] ?? null));

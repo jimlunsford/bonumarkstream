@@ -266,7 +266,7 @@ bms_admin_header('Content');
 
 
 <?php if ($status === 'trash' && $counts['trash'] > 0 && $canEmptyTrash): ?>
-  <form method="post" action="<?= htmlspecialchars(bms_admin_url('delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" class="trash-empty-form" data-confirm="Permanently delete <?= (int)$counts['trash'] === 1 ? '1 post' : 'all ' . (int)$counts['trash'] . ' posts' ?> in Trash? This cannot be undone. Older versions stay in Admin → Revisions.">
+  <form method="post" action="<?= htmlspecialchars(bms_admin_url('delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" class="trash-empty-form" data-confirm="Permanently delete <?= (int)$counts['trash'] === 1 ? '1 post' : 'all ' . (int)$counts['trash'] . ' posts' ?> in Trash? This cannot be undone. Older versions stay in Admin → Revisions, where you can delete them too.">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="empty_trash" value="1">
     <button type="submit" class="danger">Empty Trash</button>
@@ -313,7 +313,7 @@ bms_admin_header('Content');
     </div>
   <?php else: ?>
     <div class="content-list-controlbar">
-      <form id="bulk-content-form" method="post" class="bulk-content-form content-list-bulk-form" data-confirm-delete="Permanently delete {count}? This cannot be undone. Older versions stay in Admin → Revisions.">
+      <form id="bulk-content-form" method="post" class="bulk-content-form content-list-bulk-form" data-confirm-delete="Permanently delete {count}? This cannot be undone. Older versions stay in Admin → Revisions, where you can delete them too.">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <label class="content-list-select-all">
           <input type="checkbox" data-select-all data-select-scope="#stream-content-list">
@@ -424,7 +424,7 @@ bms_admin_header('Content');
                     <input type="hidden" name="trash_id" value="<?= (int)$item['trash_id'] ?>">
                     <button type="submit" class="content-action-button state-link">Restore</button>
                   </form>
-                  <form method="post" action="<?= htmlspecialchars(bms_admin_url('delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" data-confirm="Permanently delete 1 post? This cannot be undone. Older versions stay in Admin → Revisions.">
+                  <form method="post" action="<?= htmlspecialchars(bms_admin_url('delete-permanent.php'), ENT_QUOTES, 'UTF-8') ?>" data-confirm="Permanently delete 1 post? This cannot be undone. Older versions stay in Admin → Revisions, where you can delete them too.">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="trash_id" value="<?= (int)$item['trash_id'] ?>">
                     <button type="submit" class="content-action-button danger-link">Delete permanently</button>

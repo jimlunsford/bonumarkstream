@@ -311,11 +311,13 @@ function bms_revision_post_condition(int $postId, string $slug, string $alias = 
 /**
  * One page of the revisions of $postType ('stream' or 'page'), newest first:
  * those of the post with $postId when it is given
- * (bms_revision_post_condition(), with $slug, the post's slug), or those with
- * $slug when only it is given, or all. A page past the last is the last.
+ * (bms_revision_post_condition(), with $slug, the post's slug, or, for a post
+ * that is gone, only those that name it), or those with $slug when only it is
+ * given, or all. A page past the last is the last.
  *
  * No revision's text is read, only what the list shows of each: has_content
- * says whether there is something to restore (bms_revision_has_content()).
+ * says whether there is something to restore (bms_revision_has_content()),
+ * and post_gone whether its post is in neither Content, Pages nor Trash.
  *
  * @return array{items:list<array>,total:int,page:int,total_pages:int}
  */
@@ -333,7 +335,10 @@ function bms_revisions_page(?string $slug = null, string $postType = 'stream', i
         $conditions[] = 'r.post_type = :post_type';
         $params['post_type'] = $postType;
     }
-    if ($postId > 0) {
+    if ($postId > 0 && trim((string)$slug) === '') {
+        $conditions[] = 'r.post_id = :revision_post_id';
+        $params['revision_post_id'] = $postId;
+    } elseif ($postId > 0) {
         [$condition, $conditionParams] = bms_revision_post_condition($postId, (string)$slug);
         $conditions[] = $condition;
         $params += $conditionParams;
@@ -361,16 +366,117 @@ function bms_revisions_page(?string $slug = null, string $postType = 'stream', i
         $rows = $pdo->query("SELECT r.id, r.post_id, r.slug, r.title, r.status, r.original_filename, r.markdown_path, r.content_front_matter, r.author_id, r.created_at, r.content_body REGEXP '[^[:space:]]' AS has_text, CASE WHEN r.title LIKE 'bms %' THEN LEFT(r.content_body, 4000) END AS content_body, u.display_name AS author_name"
             . ' FROM ' . bms_table('revisions') . ' r LEFT JOIN ' . bms_table('users') . ' u ON u.id = r.author_id WHERE r.id IN (' . implode(', ', $ids) . ')')->fetchAll() ?: [];
         $rows = array_column($rows, null, 'id');
+        $gone = [];
         foreach ($ids as $id) {
             if (!isset($rows[$id])) {
                 continue;
             }
             $row = $rows[$id] + ['post_type' => $postType];
             $row['has_content'] = (int)$row['has_text'] === 1 || bms_revision_has_content(['content_body' => ''] + $row);
+            $post = (int)$row['post_id'] > 0 ? 'id ' . (int)$row['post_id'] : 'slug ' . $row['slug'];
+            $row['post_gone'] = $gone[$post] ??= bms_revision_post_is_gone((int)$row['post_id'], (string)$row['slug'], $postType);
             $items[] = $row;
         }
     }
     return ['items' => $items, 'total' => $total, 'page' => $page, 'total_pages' => $totalPages];
+}
+
+/**
+ * Whether the post that revisions name is gone for good: in neither Content,
+ * Pages nor Trash. They name it by its id, $postId, or, kept without one, by
+ * $slug. A Trash record from before records kept their post's id counts for
+ * the post that had its slug.
+ */
+function bms_revision_post_is_gone(int $postId, string $slug, string $postType): bool
+{
+    $postType = $postType === 'page' ? 'page' : 'stream';
+    $trash = bms_table('trash') . ' t WHERE t.original_status ' . ($postType === 'page' ? 'IN' : 'NOT IN') . " ('page_draft', 'page_published') AND ";
+    $slugs = bms_table('revisions') . ' r WHERE r.post_id = ?' . (bms_revisions_post_type_ready() ? " AND r.post_type = '" . $postType . "'" : '');
+    $checks = $postId > 0
+        ? [['SELECT 1 FROM ' . bms_table('posts') . ' WHERE id = ?', [$postId]], ['SELECT 1 FROM ' . $trash . 't.post_id = ?', [$postId]], ['SELECT 1 FROM ' . $trash . 't.post_id IS NULL AND t.slug IN (SELECT r.slug FROM ' . $slugs . ')', [$postId]]]
+        : [['SELECT 1 FROM ' . bms_table('posts') . ' WHERE slug = ? AND post_type = ?', [bms_slugify($slug), $postType]], ['SELECT 1 FROM ' . $trash . 't.slug = ?', [bms_slugify($slug)]]];
+    foreach ($checks as [$sql, $params]) {
+        $found = bms_db()->prepare($sql . ' LIMIT 1');
+        $found->execute($params);
+        if ($found->fetchColumn() !== false) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * What is left of a post or a Page that is gone (bms_revision_post_is_gone()),
+ * by its id, $postId, or, for revisions that name none, by $slug and $postType:
+ * how many revisions there are, their type, and the newest one's slug and
+ * title. Null when the post is there, or has no revisions.
+ *
+ * @return array{count:int,post_type:string,slug:string,title:string}|null
+ */
+function bms_revisions_of_gone_post(int $postId, string $slug = '', string $postType = 'stream'): ?array
+{
+    if (!bms_is_installed()) {
+        return null;
+    }
+    [$condition, $params] = bms_revisions_of_gone_post_condition($postId, $slug, $postType);
+    $newest = bms_db()->prepare('SELECT r.*, (SELECT COUNT(*) FROM ' . bms_table('revisions') . ' r WHERE ' . $condition . ') AS found FROM ' . bms_table('revisions') . ' r WHERE ' . $condition . ' ORDER BY r.created_at DESC, r.id DESC LIMIT 1');
+    $newest->execute([...$params, ...$params]);
+    $newest = $newest->fetch();
+    if (!is_array($newest)) {
+        return null;
+    }
+    $postType = bms_revision_post_type($newest);
+    if (!bms_revision_post_is_gone($postId, (string)$newest['slug'], $postType)) {
+        return null;
+    }
+    return ['count' => (int)$newest['found'], 'post_type' => $postType, 'slug' => (string)$newest['slug'], 'title' => trim(bms_stream_listed_title($newest)) ?: (string)$newest['slug']];
+}
+
+/** The SQL condition on revisions r, with its parameters, for what bms_revisions_of_gone_post() counts and bms_delete_revisions_of_gone_post() deletes. */
+function bms_revisions_of_gone_post_condition(int $postId, string $slug, string $postType): array
+{
+    if ($postId > 0) {
+        return ['r.post_id = ?', [$postId]];
+    }
+    return bms_revisions_post_type_ready()
+        ? ['r.post_id IS NULL AND r.slug = ? AND r.post_type = ?', [bms_slugify($slug), $postType === 'page' ? 'page' : 'stream']]
+        : ['r.post_id IS NULL AND r.slug = ?', [bms_slugify($slug)]];
+}
+
+/**
+ * Delete for good the revisions of a post or a Page that is gone, with the
+ * files that early versions kept their text in, and return how many there
+ * were. bms_revisions_of_gone_post() says which. While the post is there, or
+ * in Trash, nothing is deleted, and the message says so.
+ */
+function bms_delete_revisions_of_gone_post(int $postId, string $slug = '', string $postType = 'stream'): int
+{
+    [$deleted, $paths] = bms_content_transaction(static function () use ($postId, $slug, $postType): array {
+        if (bms_revisions_of_gone_post($postId, $slug, $postType) === null) {
+            throw new RuntimeException('Nothing was deleted: the ' . ($postType === 'page' ? 'Page' : 'post') . ' these revisions belong to is there, or they are gone already.');
+        }
+        [$condition, $params] = bms_revisions_of_gone_post_condition($postId, $slug, $postType);
+        $pdo = bms_db();
+        $files = $pdo->prepare('SELECT DISTINCT r.markdown_path FROM ' . bms_table('revisions') . ' r WHERE ' . $condition);
+        $files->execute($params);
+        $paths = $files->fetchAll(PDO::FETCH_COLUMN);
+        $delete = $pdo->prepare('DELETE FROM ' . bms_table('revisions') . ' WHERE ' . str_replace('r.', '', $condition));
+        $delete->execute($params);
+        return [$delete->rowCount(), $paths];
+    }, 'Check Revisions before you try again.');
+    $named = bms_db()->prepare('SELECT 1 FROM ' . bms_table('revisions') . ' WHERE markdown_path = ? LIMIT 1');
+    foreach ($paths as $path) {
+        $file = bms_revision_file_path((string)$path, PHP_INT_MAX);
+        if ($file === null) {
+            continue;
+        }
+        // Two revisions kept in the same second can name one file.
+        $named->execute([$path]);
+        if ($named->fetchColumn() === false && @unlink($file)) {
+            @rmdir(dirname($file));
+        }
+    }
+    return $deleted;
 }
 
 /**

@@ -21,7 +21,10 @@
  *   Page is in Trash is refused, and so is one whose post is gone, and
  *   nothing changes;
  * - the Revisions screen lists every revision, in pages, with their number,
- *   however long their texts are (Work 93).
+ *   however long their texts are (Work 93);
+ * - the revisions of a post or a Page that was deleted for good can be
+ *   deleted, those of one that is there or in Trash can't, and neither are
+ *   another post's.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -315,6 +318,77 @@ bts_section('Every revision is listed, in pages', static function () use ($site,
     $view = bts_request($site, '/admin/revisions.php?post_id=' . $id . '&view=' . $expected[120], $owner);
     bts_check($view['status'] === 200 && substr_count($view['body'], 'Twenty characters..') === 22000, 'An old one opens, with its whole text (HTTP ' . $view['status'] . ')');
     bts_pdo()->exec('DELETE FROM `' . $prefix . 'revisions` WHERE post_id = ' . $id);
+});
+
+bts_section('The revisions of a post that is gone can be deleted', static function () use ($site, &$owner): void {
+    $prefix = bts_site($site)['prefix'];
+    $root = bts_site($site)['root'];
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    $act = static function (string $script, array $form) use ($site, &$owner, $token): string {
+        $answer = bts_request($site, '/admin/' . $script, $owner, ['csrf_token' => $token] + $form);
+        return $answer['location'] === '' ? 'HTTP ' . $answer['status'] : rf_notice(bts_request($site, (string)parse_url($answer['location'], PHP_URL_PATH) . '?' . (string)parse_url($answer['location'], PHP_URL_QUERY), $owner)['body']);
+    };
+    $edit = static function (int $id, string $body) use ($site, &$owner): void {
+        $address = '/admin/' . (bts_row($site, 'posts', 'id = ?', [$id])['post_type'] === 'page' ? 'page-edit' : 'edit') . '.php?id=' . $id;
+        bts_request($site, $address, $owner, ['body_markdown' => $body] + bts_form_fields(bts_request($site, $address, $owner)['body'], 'name="body_markdown"'));
+    };
+    foreach (['post' => ['published', 'delete.php', 'delete-permanent.php'], 'Page' => ['pages/drafts', 'page-delete.php', 'page-delete-permanent.php']] as $noun => [$section, $trash, $delete]) {
+        $isPage = $noun === 'Page';
+        $slug = 'gone-' . strtolower($noun);
+        [$id, $other] = [rf_seed($site, $slug, $section, 'First.'), rf_seed($site, 'stays-' . strtolower($noun), $section, 'First.')];
+        foreach (['Second.', 'Third.'] as $body) {
+            $edit($id, $body);
+            $edit($other, $body);
+        }
+        $kept = rf_revisions($site, $id);
+        $others = rf_revisions($site, $other);
+        bts_expect(count($kept) === 2 && count($others) === 2, $noun . ': two revisions of each');
+        $form = ['post_id' => (string)$id, 'type' => $isPage ? 'page' : 'stream'];
+        $screen = '/admin/revisions.php?post_id=' . $id;
+        $refused = $act('revisions.php', $form);
+        bts_check(!str_contains(rf_screen($site, $owner, $screen)['html'], 'revision-gone-panel') && rf_revisions($site, $id) === $kept && str_contains($refused, 'Nothing was deleted'), $noun . ': while it is there, no button deletes them, and a request is refused (' . $refused . ')');
+        $act($trash, ['post_id' => (string)$id, 'type' => $isPage ? 'draft' : 'published']);
+        $refused = $act('revisions.php', $form);
+        $listed = rf_screen($site, $owner, $screen);
+        bts_check(!str_contains($listed['html'], 'revision-gone-panel') && rf_revisions($site, $id) === $kept && str_contains($refused, 'Nothing was deleted'), $noun . ': nor while it is in Trash (' . $refused . ')');
+        $record = bts_row($site, 'trash', 'post_id = ?', [$id]);
+        // A Trash record from an earlier version can lack its post's id.
+        bts_pdo()->prepare('UPDATE `' . $prefix . 'trash` SET post_id = NULL WHERE id = ?')->execute([$record['id']]);
+        bts_pdo()->prepare('UPDATE `' . $prefix . 'posts` SET id = id + 900000 WHERE id = ?')->execute([$id]);
+        $refused = $act('revisions.php', $form);
+        bts_check(rf_revisions($site, $id) === $kept && str_contains($refused, 'Nothing was deleted'), $noun . ': nor when its Trash record names it by its address only (' . $refused . ')');
+        bts_pdo()->prepare('UPDATE `' . $prefix . 'posts` SET id = id - 900000 WHERE id = ?')->execute([$id + 900000]);
+        bts_pdo()->prepare('UPDATE `' . $prefix . 'trash` SET post_id = ? WHERE id = ?')->execute([$id, $record['id']]);
+
+        $said = html_entity_decode(bts_request($site, '/admin/' . ($isPage ? 'pages' : 'content') . '.php?status=trash', $owner)['body'], ENT_QUOTES, 'UTF-8');
+        bts_check(substr_count($said, 'Older versions stay in Admin → Revisions, where you can delete them too.') >= 2, $noun . ': before it is deleted, the owner reads that they stay, and where to delete them');
+        $act($delete, ['trash_id' => (string)$record['id']]);
+        bts_expect(bts_row($site, 'posts', 'id = ?', [$id]) === [] && rf_revisions($site, $id) === $kept, $noun . ': deleted for good, its revisions stay');
+        $all = rf_screen($site, $owner, '/admin/revisions.php' . ($isPage ? '?type=page' : ''));
+        bts_check(str_contains($all['html'], 'This ' . $noun . ' was deleted for good. <a href="/admin/revisions.php?post_id=' . $id . '">See or delete its revisions</a>') && !str_contains($all['html'], 'post_id=' . $other . '">See'), $noun . ': the list of all of them says so, and leads to them');
+        $gone = rf_screen($site, $owner, $screen);
+        bts_check($gone['ids'] === array_reverse($kept) && preg_match('#data-confirm="Permanently delete all 2 revisions of “Title of ' . $slug . '”\? This cannot be undone#u', $gone['html']) === 1, $noun . ': they are listed, and the button asks first, with their number');
+        // The oldest has its text in a file as well, as early versions kept it.
+        $path = (string)bts_row($site, 'revisions', 'id = ?', [$kept[0]])['markdown_path'];
+        @mkdir(dirname($root . '/_bonumark_stream/' . $path), 0700, true);
+        file_put_contents($root . '/_bonumark_stream/' . $path, "---\ntitle: Old\n---\nIn a file.\n");
+        $done = $act('revisions.php', bts_form_fields($gone['html'], 'permanently</button>'));
+        bts_check(rf_revisions($site, $id) === [] && rf_revisions($site, $other) === $others && str_contains($done, 'Permanently deleted all 2 revisions of “Title of ' . $slug . '”.'), $noun . ': it deletes them, and no other\'s (' . $done . ')');
+        bts_check(!is_file($root . '/_bonumark_stream/' . $path), $noun . ': and the file an early version kept one in');
+        $again = $act('revisions.php', $form);
+        bts_check(str_contains($again, 'Nothing was deleted') && rf_screen($site, $owner, $screen)['ids'] === [], $noun . ': there is nothing left to delete (' . $again . ')');
+    }
+    // Revisions that name no post, as an import of an export can bring.
+    $stray = static fn(string $slug): bool => bts_pdo()->prepare('INSERT INTO `' . $prefix . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (NULL, 'stream', ?, 'Stray', 'draft', 'x.md', 'content/revisions/x/x.md', 'Text.', '{}', 'database', '', 1, NOW())")->execute([$slug]);
+    $stray('stays-post');
+    $stray('no-such-post');
+    $there = rf_screen($site, $owner, '/admin/revisions.php');
+    bts_check(substr_count($there['html'], 'slug=no-such-post">See or delete') === 1 && !str_contains($there['html'], 'slug=stays-post">See or delete'), 'One that names no post is of the post with its address, or of none');
+    $act('revisions.php', ['slug' => 'stays-post', 'type' => 'stream']);
+    $gone = rf_screen($site, $owner, '/admin/revisions.php?slug=no-such-post');
+    $act('revisions.php', bts_form_fields($gone['html'], 'permanently</button>'));
+    $left = bts_pdo()->query('SELECT slug FROM `' . $prefix . 'revisions` WHERE post_id IS NULL')->fetchAll(PDO::FETCH_COLUMN);
+    bts_check(in_array('stays-post', $left, true) && !in_array('no-such-post', $left, true), 'and only the ones of none can be deleted (' . bts_show($left) . ')');
 });
 
 bts_site_stop($site);
