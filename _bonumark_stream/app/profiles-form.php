@@ -140,12 +140,14 @@ function bms_profile_form_marked_now(array $form, array $account, array $identit
  * its lists is text, blank when it came in another shape. At most eight
  * links, four rows of Featured work and four photos are read, as many as the
  * form has. 'file' says that a picture came with the form, which a page
- * can't show again, 'mark' which Profile the form was opened with, and
- * 'account' whose it is.
+ * can't show again, 'mark' which Profile the form was opened with, 'account'
+ * whose it is, and 'key' which opening of the page it is of, so that a form
+ * sent twice stores a new photo once.
  */
 function bms_profile_form_from_request(array $post, array $files): array
 {
     $form = ['mark' => bms_request_text($post, 'profile_mark'), 'account' => bms_request_text($post, 'profile_account')];
+    $form['key'] = preg_match('/^[a-f0-9]{32}$/D', $key = bms_request_text($post, 'profile_form_key')) === 1 ? $key : '';
     foreach (['display_name', 'bio', 'website', 'headline', 'location', 'about_markdown', 'now_text', 'interests'] as $name) {
         $form[$name] = bms_request_text($post, $name);
     }
@@ -284,6 +286,7 @@ function bms_save_current_user_profile(array $form, array $files): array
 
     $stored = bms_profile_identity_to_use($current, 'nothing was changed');
     $values = bms_profile_values_from_form($form, $files, $userId, $stored);
+    $values['photos'] = bms_profile_photo_rows_sent_before($form['key'], $values['photos'], bms_profile_safe_photos($stored['profile_photos'], $userId));
     bms_profile_form_check_marks($form, $values, $current, $stored);
     $uploads = [];
     foreach (['avatar' => 'remove_avatar', 'cover' => 'remove_cover_image'] as $kind => $remove) {
@@ -330,7 +333,9 @@ function bms_save_current_user_profile(array $form, array $files): array
 
     // What the Profile named before and doesn't now, and an added photo it has no room for.
     bms_profile_delete_pictures(array_diff(array_merge($before['pictures'], array_values($new)), $before['now']), $userId);
-    if (!$before['photos_saved']) {
+    if ($before['photos_saved']) {
+        bms_profile_note_photos_sent($form['key'], $values['photos']);
+    } else {
         throw new BmsProfilePhotosFull('Your Profile was saved, but not its photos. A photo was added in another browser meanwhile, and a Profile has up to four. Check the photos here, then make your change again.');
     }
     return array_merge($values['left_out'], $before['left_out']);
@@ -477,6 +482,8 @@ function bms_profile_form_to_show(array $user, array $identity, ?array $form = n
         $form['photos'] = $rows;
     }
     $form['account'] = bms_profile_form_account_token($userId);
+    // The page that answers a refused save is the same opening of the form.
+    $form['key'] = (string)($form['key'] ?? '') !== '' ? $form['key'] : bin2hex(random_bytes(16));
     $form['max_bytes'] = ['avatar' => bms_profile_image_max_bytes('avatar'), 'cover' => bms_profile_image_max_bytes('cover'), 'photo' => bms_profile_image_max_bytes('photo'), 'form' => max(0, (int)bms_php_ini_bytes((string)ini_get('post_max_size')))];
     $form['link_rows'] = bms_profile_link_form_rows($form['links']);
     $form['featured_rows'] = bms_profile_featured_form_rows($form['featured_items']);

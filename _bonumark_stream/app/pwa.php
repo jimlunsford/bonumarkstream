@@ -383,13 +383,104 @@ function bms_pwa_output_fallback_icon(int $size): void
     http_response_code(404);
 }
 
-/** The site's own icon at $size, as a PNG, or null when it can't be made. */
+/** The name of a kept app icon: what it is of (bms_pwa_kept_icon_name()), its size, and more while it is being written. */
+const BMS_PWA_KEPT_ICON = '/^([a-f0-9]{16})-(?:180|192|512)\.png(\.[a-f0-9]{16})?$/D';
+
+/** How long a request waits for another one to draw an app icon, in seconds. */
+const BMS_PWA_ICON_WAIT_SECONDS = 10;
+
+/** The folder of the kept app icons, private as all of _bonumark_stream/ is. */
+function bms_pwa_kept_icon_folder(): string
+{
+    return bms_root_path('tmp/app-icons');
+}
+
+/** The name the app icons are kept under now: made from the favicon $source, the background color and the build. */
+function bms_pwa_kept_icon_name(array $source): string
+{
+    return substr(hash('sha256', bms_pwa_generated_icon_version($source) . '|' . bms_version()), 0, 16);
+}
+
+/**
+ * The site's own icon at $size, as a PNG, or null when it can't be made.
+ *
+ * Drawing one opens the whole favicon, so each size is drawn when it is first
+ * asked for and kept, until the favicon or the background color changes. What
+ * else the address holds changes nothing. One request at a time draws, under a
+ * database lock; the others wait for what it keeps. Where nothing can be kept,
+ * each draws its own, one after the other.
+ */
 function bms_pwa_site_icon_png(int $size): ?string
 {
     $source = bms_pwa_icon_source();
     if (!$source || !bms_pwa_can_render_site_icon($source) || bms_pwa_favicon_too_large($source)) {
         return null;
     }
+    $name = bms_pwa_kept_icon_name($source);
+    $path = bms_pwa_kept_icon_folder() . '/' . $name . '-' . $size . '.png';
+    $kept = static function () use ($path): ?string {
+        $png = is_file($path) ? (string)@file_get_contents($path) : '';
+        return str_starts_with($png, "\x89PNG\r\n\x1a\n") ? $png : null;
+    };
+    $icon = $kept();
+    if ($icon !== null) {
+        return $icon;
+    }
+    require_once __DIR__ . '/database.php';
+    $pdo = bms_db();
+    $lock = $pdo->quote('bms_app_icon_' . substr(hash('sha256', (string)(bms_db_config()['name'] ?? '') . '|' . bms_table_prefix()), 0, 24));
+    if ((int)$pdo->query('SELECT GET_LOCK(' . $lock . ', ' . BMS_PWA_ICON_WAIT_SECONDS . ')')->fetchColumn() !== 1) {
+        return $kept();
+    }
+    try {
+        // Another request can have kept it meanwhile.
+        $icon = $kept();
+        if ($icon === null && ($icon = bms_pwa_draw_site_icon($source, $size)) !== null) {
+            bms_pwa_keep_icon($name, $path, $icon);
+        }
+        return $icon;
+    } finally {
+        $pdo->query('SELECT RELEASE_LOCK(' . $lock . ')')->fetchAll();
+    }
+}
+
+/** Keep the app icon $icon at $path, whole or not at all, and remove those of another favicon or color than $name is of. */
+function bms_pwa_keep_icon(string $name, string $path, string $icon): void
+{
+    $folder = dirname($path);
+    if (!is_dir($folder) && !@mkdir($folder, 0700, true) && !is_dir($folder)) {
+        return;
+    }
+    $new = $path . '.' . bin2hex(random_bytes(8));
+    if (@file_put_contents($new, $icon) !== strlen($icon) || !@chmod($new, 0600) || !@rename($new, $path)) {
+        @unlink($new);
+        return;
+    }
+    bms_pwa_remove_kept_icons($name);
+}
+
+/**
+ * Remove the kept app icons but those named $except, and any a request left
+ * half written: only those older than $before, a Unix time, when it is given.
+ * Returns how many.
+ */
+function bms_pwa_remove_kept_icons(string $except, ?int $before = null): int
+{
+    $folder = bms_pwa_kept_icon_folder();
+    $removed = 0;
+    foreach (is_dir($folder) && !is_link($folder) ? (@scandir($folder) ?: []) : [] as $file) {
+        $path = $folder . '/' . $file;
+        if (preg_match(BMS_PWA_KEPT_ICON, $file, $part) === 1 && ($part[1] !== $except || isset($part[2]))
+            && !is_link($path) && ($before === null || (int)@filemtime($path) < $before) && @unlink($path)) {
+            $removed++;
+        }
+    }
+    return $removed;
+}
+
+/** The site's own icon at $size drawn from the favicon $source, as a PNG, or null when that fails. */
+function bms_pwa_draw_site_icon(array $source, int $size): ?string
+{
     foreach (['bms_pwa_render_site_icon_with_gd', 'bms_pwa_render_site_icon_with_imagick'] as $render) {
         ob_start();
         $made = false;
@@ -550,34 +641,9 @@ function bms_share_target_clean_url(string $url): string
     if (!preg_match('#^https?://#i', $url)) {
         return '';
     }
-    $url = bms_share_target_ascii_url($url);
+    $url = bms_web_address_in_ascii($url);
     // One that grows past the limit once it is encoded can't be kept whole.
     return strlen($url) <= $limit && filter_var($url, FILTER_VALIDATE_URL) ? $url : '';
-}
-
-/**
- * The web address $url written in ASCII, as a browser sends it: a host with
- * other letters in its punycode form, where PHP can write it, and every other
- * letter outside ASCII percent-encoded. An address that is ASCII already is
- * returned as it is.
- */
-function bms_share_target_ascii_url(string $url): string
-{
-    if (preg_match('/[^\x00-\x7F]/', $url) !== 1 || preg_match('~^(https?://)([^/?#]*)(.*)$~is', $url, $parts) !== 1) {
-        return $url;
-    }
-    [, $scheme, $authority, $rest] = $parts;
-    $encode = static fn(string $part): string => (string)preg_replace_callback('/[^\x00-\x7F]+/', static fn(array $match): string => rawurlencode($match[0]), $part);
-    $at = strrpos($authority, '@');
-    $user = $at === false ? '' : substr($authority, 0, $at + 1);
-    $host = $at === false ? $authority : substr($authority, $at + 1);
-    $port = preg_match('/:\d*$/D', $host, $match) === 1 ? $match[0] : '';
-    $host = substr($host, 0, strlen($host) - strlen($port));
-    if (preg_match('/[^\x00-\x7F]/', $host) === 1 && function_exists('idn_to_ascii')) {
-        $ascii = idn_to_ascii($host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
-        $host = is_string($ascii) && $ascii !== '' ? $ascii : $host;
-    }
-    return $scheme . $encode($user) . $host . $port . $encode($rest);
 }
 
 /** The most characters a share keeps of its title, its text, and its web address. */

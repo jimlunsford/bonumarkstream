@@ -20,9 +20,14 @@
  *   the site has, and a reply to one of the owner's posts, take no place;
  *   a request that caches nothing gives its places back; a note cached
  *   because the account accepted the owner's follow while its request was
- *   under way takes its places too; the account counts under any spelling
- *   of its id that the site takes for it; a Create of a note that another
+ *   under way takes its places too; another spelling of its id is another
+ *   account's, and is refused; a Create of a note that another
  *   request caches while it is under way adds no note, and takes no place;
+ * - a followed account's note that answers an http: address is kept, without
+ *   that link (Work 93);
+ * - a note that wasn't sent to the public, and that its server doesn't give
+ *   out again, can be liked by the copy the site has, and not boosted
+ *   (Work 93);
  * - a followed account's note whose link is longer than 500 bytes is kept,
  *   and links to its id instead, in the inbox and in the owner's like,
  *   boost or reply of a note the site fetches.
@@ -235,13 +240,13 @@ bts_section('One account the owner follows caches at most 200 new notes a day', 
     bts_check(($fetches[$poster] ?? 0) === $before, 'The account is not fetched for it, though the site\'s copy of it is out of date');
     $response = $send($wrap('Create', $over, 'n201-elsewhere'), '198.51.100.71');
     bts_check($response['status'] === 429 && $cached((string)$over['id']) === [], 'From another network too (' . $brief($response) . ')');
-    // The account's own server may spell its id another way that the site
-    // takes for the same account: it is still that account.
+    // Its own server may spell its id another way that the database takes for
+    // the same: that is another account, which the site can't keep beside it.
     $spelled = 'https://busy.example/users/p' . "\u{00F6}" . 'ster';
     $documents[$spelled] = apx_actor_document($spelled, $keys['public']);
     $response = $send(['actor' => $spelled] + $wrap('Create', $note($poster, 'n201-spelled'), 'n201-spelled'), $network);
-    bts_check($response['status'] === 429 && $cached($poster . '/notes/n201-spelled') === [] && ($fetches[$spelled] ?? 0) === 0,
-        'So is one sent under a spelling of its id that the site takes for the same account, before anything is fetched (' . $brief($response) . ')');
+    bts_check($response['status'] === 409 && $cached($poster . '/notes/n201-spelled') === [] && ($fetches[$spelled] ?? 0) === 0,
+        'One sent under another spelling of its id is refused before anything is fetched, so that doesn\'t get around it (' . $brief($response) . ')');
 
     $response = $send($wrap('Update', ['content' => '<p>Edited.</p>'] + $first, 'n199-1'), $network);
     bts_check($response['result'] === 'remote_note_updated', 'An Update of a note the site has is taken (' . $brief($response) . ')');
@@ -373,6 +378,70 @@ bts_section('A Create of a note that another request caches while it is under wa
     bts_check(in_array($response['result'], ['remote_note_updated', 'database error 1020'], true)
         && ($cached((string)$raced['id'])['source_activity_uri'] ?? '') === $first && $accountPlaces($racer) === 0 && $networkPlaces($network) === 0,
         'The second adds no note, and keeps no places: the note is the first\'s (' . $brief($response) . ', ' . $accountPlaces($racer) . ' and ' . $networkPlaces($network) . ' taken)');
+});
+
+bts_section('A note that answers an http: address is kept, without that link', static function () use ($follow, $send, $note, $wrap, $cached, $accountPlaces, $networkPlaces): void {
+    $account = $follow('https://answers.example/users/ana', '198.51.100.90');
+    $metadata = static fn(string $id): array => (array)json_decode((string)($cached($id)['metadata_json'] ?? ''), true);
+    $asks = ['http' => 'http://old.example/notes/1', 'HTTP, as an object' => ['type' => 'Note', 'id' => 'HTTP://old.example/notes/2'], 'https' => 'https://other.example/notes/3', 'letters past ASCII' => 'https://other.example/notes/Überfahrt', 'nothing' => null];
+    $got = [];
+    foreach ($asks as $what => $inReplyTo) {
+        $suffix = 'answer-' . count($got);
+        $answer = $send($wrap('Create', $note($account, $suffix, $inReplyTo === null ? [] : ['inReplyTo' => $inReplyTo]), $suffix), '198.51.100.90');
+        $id = $account . '/notes/' . $suffix;
+        $row = bms_activitypub_following_presentation_row($cached($id) + ['object_uri' => $id]);
+        $got[$what] = [$answer['status'], $answer['result'], $metadata($id)['inReplyTo'] ?? null, $row['in_reply_to'], $row['in_reply_to_label']];
+    }
+    bts_check_same($got, [
+        'http' => [202, 'remote_note_cached', '', '', ''],
+        'HTTP, as an object' => [202, 'remote_note_cached', '', '', ''],
+        'https' => [202, 'remote_note_cached', 'https://other.example/notes/3', 'https://other.example/notes/3', 'a post on other.example'],
+        'letters past ASCII' => [202, 'remote_note_cached', 'https://other.example/notes/Überfahrt', 'https://other.example/notes/%C3%9Cberfahrt', 'a post on other.example'],
+        'nothing' => [202, 'remote_note_cached', '', '', ''],
+    ], 'Each is taken, and says what it answers where that can be linked');
+    bts_check($accountPlaces($account) === 5, 'Each takes one of the account\'s places (' . $accountPlaces($account) . ')');
+    // An Update of one, and one from an account nobody here follows.
+    $update = $send($wrap('Update', $note($account, 'answer-0', ['inReplyTo' => 'http://old.example/notes/1', 'content' => '<p>Changed.</p>']), 'answer-0'), '198.51.100.90');
+    bts_check($update['result'] === 'remote_note_updated' && $cached($account . '/notes/answer-0')['content_text'] === 'Changed.', 'An Update of such a note changes it (' . bts_show($update) . ')');
+    $bad = $send($wrap('Create', $note($account, 'answer-bad', ['inReplyTo' => 'https://user:word@other.example/notes/4']), 'answer-bad'), '198.51.100.90');
+    bts_check($bad['status'] === 400 && $cached($account . '/notes/answer-bad') === [], 'One that names an address no ID can be is refused, as before (' . bts_show($bad) . ')');
+});
+
+bts_section('A note its server doesn\'t give out again is liked by the copy the site has', static function () use ($follow, $send, $note, $wrap, $cached, &$documents, &$fetches, $fetcher, $resolver): void {
+    $account = $follow('https://quiet.example/users/uma', '198.51.100.91');
+    $followers = ['to' => [$account . '/followers']];
+    $id = static fn(int $number): string => $account . '/notes/quiet-' . $number;
+    // Its server answers 404 for each but one, for which it says 410.
+    $asked = static fn(string $url): array => $url === $id(4) ? throw new BmsActivityPubSecurityException('The remote document is gone.', 410) : $fetcher($url);
+    /** Like or boost a note: whom the activity is for, or why not. */
+    $act = static function (string $type, string $objectUri) use ($asked, $resolver): string {
+        try {
+            $result = bms_activitypub_owner_interact($type, $objectUri, $asked, $resolver);
+        } catch (Throwable $e) {
+            return $e->getMessage();
+        }
+        $payload = bms_db()->prepare('SELECT payload_json FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = ?');
+        $payload->execute([(int)$result['delivery_id']]);
+        $sent = (array)json_decode((string)$payload->fetchColumn(), true);
+        return $result['interaction']['state'] . ', for ' . implode(' and ', array_merge((array)($sent['to'] ?? []), (array)($sent['cc'] ?? []))) . ', of ' . basename((string)($sent['object'] ?? ''));
+    };
+    $got = [];
+    foreach (['to its followers' => $followers, 'to the owner alone' => ['to' => ['https://example.test/activitypub/actor']], 'kept by an earlier version, which didn\'t say whom it was for' => $followers, 'to the public' => [], 'gone from its server' => $followers, 'deleted here' => $followers] as $what => $addresses) {
+        $number = count($got);
+        $send($wrap('Create', $note($account, 'quiet-' . $number, $addresses), 'quiet-' . $number), '198.51.100.91');
+        // The 15 minutes its copy is good for are over.
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_objects') . ' SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE)' . ($number === 2 ? ", metadata_json = '{}'" : '') . ($number === 5 ? ", lifecycle_state = 'deleted'" : '') . ' WHERE object_uri = ?')->execute([$id($number)]);
+        $got[$what] = [$act('Like', $id($number)), $act('Announce', $id($number))];
+    }
+    $missing = 'The remote document was not available.';
+    $liked = static fn(int $number): string => 'active, for ' . $account . ', of quiet-' . $number;
+    bts_check_same($got, ['to its followers' => [$liked(0), $missing], 'to the owner alone' => [$liked(1), $missing], 'kept by an earlier version, which didn\'t say whom it was for' => [$liked(2), $missing], 'to the public' => [$missing, $missing],
+        'gone from its server' => array_fill(0, 2, 'The remote document is gone.'), 'deleted here' => array_fill(0, 2, 'The remote object is permanently deleted in the local cache.')], 'A like and a boost of one that was sent');
+    bts_check(($fetches[$id(0)] ?? 0) === 2 && ($fetches[$id(5)] ?? 0) === 0, 'Its server is asked first, but for one that is deleted here');
+    // Its server gives it out: that is what counts.
+    $documents[$id(0)] = $note($account, 'quiet-0', $followers + ['content' => '<p>As it is now.</p>']);
+    $act('Like', $id(0));
+    bts_check($cached($id(0))['content_text'] === 'As it is now.', 'Given out again, it is kept as it is now');
 });
 
 bts_section('A note whose link is longer than 500 bytes is kept, and links to its id', static function () use ($follow, $send, $note, $wrap, $cached, $brief, &$documents, $fetcher, $resolver): void {

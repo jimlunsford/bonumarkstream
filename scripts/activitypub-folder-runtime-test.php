@@ -12,7 +12,8 @@
  * published, in the object stored with it, in the object as the object's
  * address serves it, and in the actor's summary. A link written without the
  * folder, a relative link, a link to a place on the page, another site's
- * address and an email link are as before.
+ * address and an email link are as before. A link to another part of the
+ * domain, such as /shop/, stays the domain's (Work 93), as in the feeds.
  *
  * The ids remote servers keep are as before: the actor's, the object's and
  * the Create's, with the folder once, as the site URL gives it. So are the
@@ -49,8 +50,10 @@ function ap_folder_addresses(string $html): array
 foreach (['' => 'at the domain\'s root', '/blog' => 'in a folder (/blog)'] as $folder => $where) {
     $site = bts_site_start(['source' => $source, 'path' => $folder, 'config' => ['activitypub_enabled' => '1', 'activitypub_paused' => '0', 'activitypub_delivery_suspended' => '0']]);
     $base = bts_site($site)['base'];
+    // The domain's root, which is the site itself where it has no folder.
+    $origin = substr($base, 0, strlen($base) - strlen($folder));
 
-    bts_section('ActivityPub addresses in a site ' . $where, static function () use ($site, $folder, $base): void {
+    bts_section('ActivityPub addresses in a site ' . $where, static function () use ($site, $folder, $base, $origin): void {
         // A Media Library image, and the owner's Profile text with links.
         bts_run($site, <<<'PHP'
             require_once __DIR__ . '/_bonumark_stream/app/profiles.php';
@@ -65,12 +68,13 @@ foreach (['' => 'at the domain\'s root', '/blog' => 'in a folder (/blog)'] as $f
             $identity = bms_profile_identity_for_user((int)$owner['id'], $owner);
             $identity['about_markdown'] = $arguments['about'];
             bms_profile_identity_save((int)$owner['id'], $identity, ['about_markdown']);
-            PHP, ['about' => 'Notes from [the About page](' . $folder . '/pages/about/) and [the search page](/search.php?q=tide).']);
+            PHP, ['about' => 'Notes from [the About page](' . $folder . '/pages/about/), [the search page](/search.php?q=tide) and [the shop](/shop/).']);
 
         // The post, published from the composer with ActivityPub on.
         $owner = bts_login($site);
         $body = 'Read [the About page](' . $folder . '/pages/about/), [the archive](' . $folder . '/stream/), [the home page](' . $folder . '/) and [its second page](' . $folder . "/?page=2).\n\n"
             . "Also [search](/search.php?q=tide), [the notes](#notes), [the colophon](pages/colophon/), [another site](https://example.org/elsewhere) and [email](mailto:owner@example.test).\n\n"
+            . "And [the shop](/shop/?a=1#top), [its page files](/pagesix/), [the domain's front page](/) and [a file there](/index.php?p=12).\n\n"
             . '![The harbor at dawn](media/uploads/2026/12/harbor.png)';
         $composer = bts_request($site, '/admin/stream-composer.php', $owner);
         $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
@@ -103,6 +107,7 @@ foreach (['' => 'at the domain\'s root', '/blog' => 'in a folder (/blog)'] as $f
         $expected = [
             $base . '/pages/about/', $base . '/stream/', $base . '/', $base . '/?page=2',
             $base . '/search.php?q=tide', '#notes', $base . '/pages/colophon/', 'https://example.org/elsewhere', 'mailto:owner@example.test',
+            $origin . '/shop/?a=1#top', $origin . '/pagesix/', $origin . '/', $origin . '/index.php?p=12',
             $base . '/media/uploads/2026/12/harbor.png',
         ];
         foreach (['the Create recorded when the post is published' => (string)($create['object']['content'] ?? ''),
@@ -110,7 +115,7 @@ foreach (['' => 'at the domain\'s root', '/blog' => 'in a folder (/blog)'] as $f
             'the object as its address serves it' => (string)($served['content'] ?? '')] as $what => $content) {
             bts_check_same(ap_folder_addresses($content), $expected, 'The addresses in the post\'s text, in ' . $what);
         }
-        bts_check_same(ap_folder_addresses((string)($actor['summary'] ?? '')), [$base . '/pages/about/', $base . '/search.php?q=tide'], 'The addresses in the actor\'s summary, the owner\'s Profile text');
+        bts_check_same(ap_folder_addresses((string)($actor['summary'] ?? '')), [$base . '/pages/about/', $base . '/search.php?q=tide', $origin . '/shop/'], 'The addresses in the actor\'s summary, the owner\'s Profile text');
 
         // The ids remote servers keep, and the other addresses, as before.
         $objectId = $base . '/activitypub/objects/' . $postId;

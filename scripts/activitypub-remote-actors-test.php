@@ -19,6 +19,10 @@
  *   bytes, and a longer one is refused as an invalid identifier is, before
  *   anything about the actor is stored; so is an activity id; its names
  *   are cut to their columns' limits in bytes, at a character boundary;
+ * - an actor is the one with exactly its id (Work 93): one whose id differs
+ *   only in letter case, accents or width, which the database takes for the
+ *   same, is refused and never written over the other, and the followed and
+ *   following accounts of a site where earlier versions did that keep theirs;
  * - one network adds at most 5,000 new actors a day; past that, 429, while
  *   actors the site knows keep working, a new key included;
  * - the scheduled task ActivityPub remote actors removes an actor nothing
@@ -392,6 +396,125 @@ function rax_stored_actor(string $actorUri, array $document, int $days, string $
         'fetched_at' => $fetched, 'expires_at' => $fetched, 'created_at' => $fetched, 'updated_at' => $fetched,
     ]);
 }
+
+bts_section('An account is the one with exactly its ID', static function () use ($actor, $flag, $stored, $keys, $now, $fetcher, $resolver, &$documents, &$fetches): void {
+    // The database takes each of these for the one before it, and has one row
+    // for all of them. Each has a key of its own.
+    $base = 'https://spelled.example/users/';
+    $poster = $base . 'Poster';
+    $alike = ['letter case' => $base . 'poster', 'an accent' => $base . 'Pöster', 'width' => $base . 'Ｐoster', 'a character without width' => $base . "Pos\u{200B}ter"];
+    $own = apx_key_pair();
+    foreach ($alike as $uri) {
+        $documents[$uri] = rax_profile($uri, $own['public']);
+        $documents[$uri]['name'] = 'Somebody else';
+    }
+    $actor($poster);
+    $send = static function (array $activity) use (&$alike, $own, $keys, $now, $fetcher, $resolver): string {
+        $answer = apx_receive(apx_request($activity, (string)$activity['actor'], (in_array($activity['actor'], $alike, true) ? $own : $keys)['private'], $now, '198.51.100.140'), $fetcher, $resolver, $now);
+        return $answer['status'] . ' ' . $answer['result'];
+    };
+    $number = 0;
+    /** An activity of $uri's: a public note, or another type about $object. */
+    $does = static function (string $uri, string $type = 'Create', mixed $object = null) use (&$number): array {
+        $number++;
+        $id = $uri . '/things/' . $number;
+        return ['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $id . '/activity', 'type' => $type, 'actor' => $uri,
+            'object' => $object ?? ['id' => $id, 'type' => 'Note', 'attributedTo' => $uri, 'to' => ['https://www.w3.org/ns/activitystreams#Public'], 'content' => '<p>Words ' . $number . '.</p>']];
+    };
+    $refused = '409 The site has another account whose ID differs from this one only in letter case, accents or width, and it can\'t keep both.';
+    $relation = static function (string $table, string $uri, int $actorId, string $state = 'accepted'): int {
+        $times = ['created_at' => gmdate('Y-m-d H:i:s'), 'updated_at' => gmdate('Y-m-d H:i:s')];
+        return rax_insert($table, ['remote_actor_id' => $actorId, 'actor_uri' => $uri, 'follow_activity_uri' => $table === 'activitypub_following' ? 'https://example.test/follows/' . md5($uri) : $uri . '/follows/1', 'state' => $state] + ($table === 'activitypub_followers' ? ['follow_receipt_id' => 0, 'followed_at' => gmdate('Y-m-d H:i:s')] : []) + $times);
+    };
+    $state = static function (string $table, int $id): array {
+        $row = bms_db()->query('SELECT actor_uri, state FROM ' . bms_table($table) . ' WHERE id = ' . $id)->fetch(PDO::FETCH_ASSOC);
+        return is_array($row) ? array_values($row) : [];
+    };
+    $outOfDate = static fn(int $id): int|false => bms_db()->exec('UPDATE ' . bms_table('activitypub_remote_actors') . " SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE, fetched_at = UTC_TIMESTAMP() - INTERVAL 2 DAY WHERE id = {$id}");
+    $notes = static fn(): int => (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_remote_objects') . " WHERE actor_uri LIKE 'https://spelled.example/%'")->fetchColumn();
+    $clear = static function (): void {
+        foreach (['activitypub_remote_objects', 'activitypub_following', 'activitypub_followers', 'activitypub_remote_actors'] as $table) {
+            bms_db()->exec('DELETE FROM ' . bms_table($table) . " WHERE actor_uri LIKE 'https://spelled.example/%'");
+        }
+    };
+
+    // The owner follows the first, and the site's copy of it is out of date.
+    $send($flag($poster, 'stored'));
+    $id = (int)$stored($poster)['id'];
+    $following = $relation('activitypub_following', $poster, $id);
+    $before = $stored($poster);
+    foreach ($alike as $what => $uri) {
+        $outOfDate($id);
+        $asked = $fetches[$uri] ?? 0;
+        $said = [$send($does($uri)), $send($does($uri, 'Follow', 'https://example.test/activitypub/actor')), $send($does($uri, 'Delete', $uri))];
+        $same = array_diff_key($stored($poster), ['expires_at' => 1, 'fetched_at' => 1]) == array_diff_key($before, ['expires_at' => 1, 'fetched_at' => 1]);
+        bts_check($said === [$refused, $refused, '202 unknown_actor_deleted'] && $same && $notes() === 0 && ($fetches[$uri] ?? 0) === $asked && (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_followers') . " WHERE actor_uri LIKE 'https://spelled.example/%'")->fetchColumn() === 0,
+            'One whose ID differs in ' . $what . ' is another account: its note and its follow are refused, its Delete is of nobody here, and the followed account\'s row stays (' . implode(' | ', $said) . ')');
+    }
+    bts_check($send($does($poster)) === '202 remote_note_cached' && $notes() === 1, 'The followed account\'s next note is taken at once');
+    $error = '';
+    try {
+        bms_activitypub_follow_remote_actor($alike['an accent'], $fetcher, $resolver);
+    } catch (Throwable $e) {
+        $error = '409 ' . $e->getMessage();
+    }
+    bts_check($error === $refused && $state('activitypub_following', $following) === [$poster, 'accepted'], 'The owner can\'t follow the other one beside it, and is told why (' . $error . ')');
+
+    // As earlier versions left them: the row has the ID of whichever came
+    // first, and the name, inbox and key of whichever came last.
+    $mixed = static function (string $named, string $last) use ($keys, $own, &$alike): int {
+        $id = rax_stored_actor($last, apx_actor_document($last, (in_array($last, $alike, true) ? $own : $keys)['public']), 0);
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_actors') . ' SET actor_uri = ?, expires_at = UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE id = ?')->execute([$named, $id]);
+        return $id;
+    };
+    $other = $alike['an accent'];
+    foreach ([[$other, $other], [$other, $poster], [$poster, $other]] as [$named, $last]) {
+        $clear();
+        $id = $mixed($named, $last);
+        $following = $relation('activitypub_following', $poster, $id);
+        $follower = $relation('activitypub_followers', $other, $id);
+        $said = [$send($does($poster)), $send($does($other)), $send($does($poster))];
+        $row = $stored($poster);
+        bts_check($said === ['202 remote_note_cached', $refused, '202 remote_note_cached'] && [(int)$row['id'], $row['actor_uri'], $row['key_owner_uri'], $row['inbox_url']] === [$id, $poster, $poster, apx_inbox($poster)]
+            && $state('activitypub_following', $following) === [$poster, 'accepted'] && $state('activitypub_followers', $follower) === [$other, 'accepted'],
+            'With a row that names ' . ($named === $poster ? 'the followed account' : 'another') . ' and holds ' . ($last === $poster ? 'the followed account\'s' : 'the other\'s') . ' key, the row is the followed account\'s from its next note on, and nobody\'s follow is lost (' . implode(' | ', $said) . ')');
+    }
+    // One who follows the site, with a row that names another.
+    $clear();
+    $id = $mixed($poster, $poster);
+    $follower = $relation('activitypub_followers', $other, $id);
+    $outOfDate($id);
+    $done = bms_activitypub_refresh_due_profiles(5, $fetcher, $resolver);
+    bts_check($done['count'] === 1 && $stored($other)['actor_uri'] === $other && $stored($other)['key_owner_uri'] === $other && $state('activitypub_followers', $follower) === [$other, 'accepted'], 'A follower\'s profile is fetched under the follower\'s own ID, and the row is the follower\'s (' . $done['message'] . ')');
+    $said = [$send($does($poster, 'Undo', $other . '/follows/1')), $send($does($other, 'Undo', $other . '/follows/1'))];
+    bts_check($said === [$refused, '202 follow_undone'] && $state('activitypub_followers', $follower) === [$other, 'removed'], 'Only the follower can take its follow back (' . implode(' | ', $said) . ')');
+    // Followers and follows that ended leave their place to the other one.
+    bms_db()->exec('DELETE FROM ' . bms_table('activitypub_remote_actors') . " WHERE actor_uri LIKE 'https://spelled.example/%'");
+    $said = [$send($does($poster, 'Follow', 'https://example.test/activitypub/actor'))];
+    bts_check($said === ['202 follow_pending'] && $state('activitypub_followers', $follower) === [$poster, 'pending'], 'Once that one follows no more and is no longer kept, the other can follow, by its own ID (' . $said[0] . ')');
+
+    // Two that are new at the same moment: the second finds no row, and the first stores its own before it does.
+    $clear();
+    $db = bms_db_config();
+    $elsewhere = new PDO(bms_db_dsn($db), (string)($db['user'] ?? ''), (string)($db['password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $results = [];
+    foreach ([$other, $poster] as $first) {
+        $new = bms_activitypub_discover_remote_actor($poster, true, $fetcher, $resolver, false);
+        bms_db()->beginTransaction();
+        bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_remote_actors'))->fetchColumn();
+        $elsewhere->prepare('INSERT INTO ' . bms_table('activitypub_remote_actors') . " (actor_uri, actor_type, preferred_username, display_name, inbox_url, public_key_id, public_key_pem, key_owner_uri, document_json, fetched_at, expires_at, created_at, updated_at) VALUES (?, 'Person', 'x', 'x', 'https://x.example/', 'x', 'x', ?, '{}', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute([$first, $first]);
+        try {
+            $results[] = bms_activitypub_store_remote_actor($new)['actor_uri'];
+            bms_db()->commit();
+        } catch (Throwable $e) {
+            bms_db()->rollBack();
+            $results[] = ($e instanceof BmsActivityPubSecurityException ? '409 ' : '') . $e->getMessage();
+        }
+        $results[] = bms_db()->query('SELECT GROUP_CONCAT(CONCAT(actor_uri, \' \', display_name)) FROM ' . bms_table('activitypub_remote_actors') . " WHERE actor_uri LIKE 'https://spelled.example/%'")->fetchColumn();
+        $clear();
+    }
+    bts_check($results === [$refused, $other . ' x', $poster, $poster . ' Fixture actor'], 'Of two that are new at the same moment the second is refused, and of two requests of one account the later is kept (' . bts_show($results) . ')');
+});
 
 bts_section('The scheduled task removes an actor nothing refers to, 30 days after its last fetch', static function () use ($keys, $stored, $runTask): void {
     $now = gmdate('Y-m-d H:i:s');

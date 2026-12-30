@@ -10,7 +10,9 @@
  * confirmation link or notice is sent. The same holds for removing the
  * address on Account and for the owner changing their own address in the
  * account editor (Admin → Users). A change that no remedy meets is stored
- * as before.
+ * as before. A new username is held to the same, and a save that changes
+ * something else, or nothing, leaves a username that was changed while it was
+ * under way (Work 93).
  *
  * Each case holds the change's request right before its write, or the
  * statement that takes the account's row for it, with a prepend file that wraps the site's database statements, while the test
@@ -39,8 +41,12 @@ const ECU_REFUSED = 'Your account could not be updated. Sign in again and retry.
 // from the statement that takes the account's row for it where there is
 // one, the removal of the address there, and the account editor's update.
 const ECU_STORE_CHANGE = '/^(SELECT status, session_version FROM \S+users WHERE id = :id FOR UPDATE|UPDATE \S+users SET pending_email = :pending_email)/';
-const ECU_REMOVE_ADDRESS = "/^UPDATE \\S+users SET username = :username, email = ''/";
-const ECU_EDITOR_UPDATE = '/^UPDATE \S+users SET username = :username, display_name = :display_name, email = :email/';
+// The last three take the account's row first, to know which address the
+// sitemap lists: a remedy waits from there on until the change is made.
+const ECU_TAKE_ACCOUNT = 'SELECT username, status, profile_visibility FROM \S+users WHERE id = \? FOR UPDATE';
+const ECU_REMOVE_ADDRESS = '/^(' . ECU_TAKE_ACCOUNT . "|UPDATE \\S+users SET username = :?username, email = '')/";
+const ECU_STORE_USERNAME = '/^(' . ECU_TAKE_ACCOUNT . '|UPDATE \S+users SET username = :?username, updated_at)/';
+const ECU_EDITOR_UPDATE = '/^(' . ECU_TAKE_ACCOUNT . '|UPDATE \S+users SET username = :?username, display_name = :display_name, email = :email)/';
 
 $work = bts_temp_dir('email-change-under-way');
 $hold = $work . '/hold';
@@ -390,6 +396,31 @@ bts_section('Sign out all other devices while the Commenter removes their addres
     $form = array_merge(ecu_form($site, $reader, '/account.php', 'account_details'), ['email' => '', 'current_password' => BTS_OWNER_PASSWORD]);
     $race = ecu_race($site, $hold, $held, '/account.php', $reader, $form, ECU_REMOVE_ADDRESS, static fn(): bool => ecu_sign_out_others($site, $other, false));
     ecu_after_remedy($site, $mail, 'Sign out all other devices on Account, removing the address', 'reader', $race, $race['answer']['status'] === 200 && str_contains($race['answer']['body'], ECU_REFUSED));
+});
+
+bts_section('Sign out all other devices while a new username is checked (Work 93)', static function () use ($site, $mail, $hold, $held): void {
+    ecu_reset($site, $mail);
+    foreach (['Account' => ['reader', '/account.php', false], 'Admin → Account' => ['owner', '/admin/user.php', true]] as $place => [$username, $path, $admin]) {
+        $browser = bts_login($site, $username, BTS_OWNER_PASSWORD, $admin ? [] : ['path' => $path]);
+        $other = bts_login($site, $username, BTS_OWNER_PASSWORD, $admin ? [] : ['path' => $path]);
+        $form = array_merge(ecu_form($site, $browser, $path, 'account_details'), ['username' => 'renamed', 'current_password' => BTS_OWNER_PASSWORD]);
+        $race = ecu_race($site, $hold, $held, $path, $browser, $form, ECU_STORE_USERNAME, static fn(): bool => ecu_sign_out_others($site, $other, $admin));
+        bts_check($race['held'] && $race['done'] && bts_row($site, 'users', 'username = ?', ['renamed']) === [] && bts_row($site, 'users', 'username = ?', [$username]) !== [],
+            $place . ': held before its write while the other browser signs it out, the change is not stored');
+    }
+});
+
+bts_section('A username that changes while another save is under way (Work 93)', static function () use ($site, $mail, $hold, $held, $ids): void {
+    $rename = static fn(string $from, string $to): bool => bts_pdo()->exec('UPDATE ' . ecu_table($site, 'users') . " SET username = '{$to}' WHERE username = '{$from}'") === 1;
+    foreach (['Account' => ['/account.php', 'account_details', 'reader', ECU_STORE_USERNAME], 'Admin → Account' => ['/admin/user.php', 'account_details', 'owner', ECU_STORE_USERNAME], 'the account editor' => ['/admin/user-edit.php?id=' . $ids['owner'], 'update_account', 'owner', ECU_EDITOR_UPDATE]] as $place => [$path, $action, $username, $statement]) {
+        ecu_reset($site, $mail);
+        $browser = bts_login($site, $username, BTS_OWNER_PASSWORD);
+        $form = ecu_form($site, $browser, $path, $action);
+        $race = ecu_race($site, $hold, $held, $path, $browser, $form, $statement, static fn(): bool => $rename($username, $username . '-new'));
+        bts_check($race['held'] && $race['done'] && $race['answer']['status'] === 302, 'On ' . $place . ', the form as it came was held before its write, and answered (HTTP ' . $race['answer']['status'] . ')');
+        bts_check_same((string)(bts_row($site, 'users', 'id = ?', [$ids[$username]])['username'] ?? ''), $username . '-new', 'The name it got from another browser meanwhile stays:');
+        $rename($username . '-new', $username);
+    }
 });
 
 bts_section('The owner deactivates the Commenter and activates the account again while the Commenter\'s change on Account is checked', static function () use ($site, $mail, $hold, $held, $ids): void {

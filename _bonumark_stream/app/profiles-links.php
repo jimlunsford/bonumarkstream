@@ -10,6 +10,11 @@ require_once __DIR__ . '/profiles.php';
 /** The most characters the address of a Profile link or of featured work has. */
 const BMS_PROFILE_LINK_LIMIT = 2048;
 
+/**
+ * The web address $url as a Profile stores it, as a browser sends it
+ * (bms_web_address_in_ascii()): with https:// when it names no scheme, and
+ * at most $limit characters. '' for none.
+ */
 function bms_profile_normalize_public_url(string $url, string $label = 'URL', int $limit = BMS_PROFILE_LINK_LIMIT): string
 {
     $url = trim($url);
@@ -19,6 +24,7 @@ function bms_profile_normalize_public_url(string $url, string $label = 'URL', in
     if (!preg_match('#^https?://#i', $url)) {
         $url = 'https://' . $url;
     }
+    $url = bms_web_address_in_ascii($url);
     if (bms_text_length($url) > $limit) {
         throw new RuntimeException(ucfirst($label) . ' is too long. Keep it under ' . $limit . ' characters.');
     }

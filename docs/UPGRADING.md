@@ -273,6 +273,25 @@ The next ones are in the upgrader itself. An upgrade is run by the version a sit
 - **Admin → Comments has pages,** 50 comments each, with the count of all. It showed the newest 200 of each kind.
 - **Admin → Comments says when a comment's post was deleted for good,** and links nothing: the link led nowhere, or to a newer post with the same address. The comment stays, and its writer's Profile no longer counts it. A comment from before the site ran v0.8.0 is shown as it was, since its post can be there under another number.
 - **Registration and Add Commenter name no setting that isn't there.** After the first comment you approve, a commenter's comments show right away.
+- **A new username needs your current password,** as a new email address does, in Admin and on the account page.
+- **A password reset link goes only to the address the account has.** While its address is being changed, or once the account is deactivated, no link is made.
+- **Forgot your password? and a new verification email answer at once.** The mail goes out after the page has answered, so a slow mail server keeps nobody waiting. Where PHP runs without PHP-FPM or LiteSpeed the mail goes first, as before.
+- **Signing in with another account in the same browser starts with no messages of the one before.** Its text already went.
+- **On a site that moved into or out of a folder, signing in leads to the Admin screen you asked for,** also before you have changed the site's address. It led to the Dashboard.
+- **Edit Profile takes web addresses with letters such as ö,** such as `https://bücher.example/`. They were refused as not valid. They are stored the way browsers send them, which needs PHP's `intl` extension for the name of a site.
+- **A Profile form sent twice stores a new photo once,** as when its answer never came and the browser sends it again.
+- **A Profile that is made private leaves the sitemap with that save,** also when you turn Profiles on in the sitemap at the same moment.
+- **The installed app's icons are made once.** Each is drawn from your favicon when a browser first asks for it, and kept until the favicon or the background color changes. They are in `_bonumark_stream/tmp/app-icons/`, not in Media or an export, and the daily cleanup removes old ones.
+- **Load More skips no post.** When posts had been removed since the page was opened, it left out as many. When a full page of them had been published, it said that there were no more. A sign-in page of a hotel's network in place of the answer ended it too. Now it goes on after the last post you see, and can be pressed again when the answer isn't the site's. A pinned post no longer comes a second time further down.
+- **On the account page in Midnight Ledger, the sign-in form's checkboxes stand beside their labels.** Each stood centered above.
+- **Replies from other servers that arrive at the same moment are all taken.** A few of many were turned away, and their servers sent them again later.
+- **Every post on Following can be liked, boosted, opened and answered.** The buttons and links of one whose address has letters such as ö did nothing.
+- **An ActivityPub ID that isn't valid text is refused with that reason,** where Admin said only that the change could not be completed.
+- **Accounts on other servers are told apart by their exact ID.** One whose ID differs from another's only in letter case, accents or width is another account. The database can keep only one of the two, so the second is refused, and Follow says so. The accounts you follow and your followers stay.
+- **A post that went only to its author's followers can be liked later too.** After 15 minutes the site asked for the post again, its server didn't give it out, and the like failed. Now the like goes by the copy the site has. Such a post still can't be boosted.
+- **A server gets your post before its edit.** While a post waits for its next try at a server that was down, its edits wait there too, listed in Admin → ActivityPub as `RETRY` with the reason.
+- **A followed account's post that answers an `http:` address shows on Following,** without that link. It was refused.
+- **On a site in a folder, followers get the right link to another part of the domain.** `/shop/` in a post on a site in `/blog` went out as `/blog/shop/`. Posts that followers have keep the wrong link until you edit them.
 
 ## v0.8.11 development build
 

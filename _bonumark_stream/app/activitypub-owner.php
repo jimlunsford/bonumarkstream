@@ -503,13 +503,14 @@ function bms_activitypub_resolve_owner_actor_reference(
     return bms_activitypub_identifier_uri($reference, false);
 }
 
-function bms_activitypub_following_row_by_actor(string $actorUri, bool $forUpdate = false): ?array
+/** The owner's follow of $actorUri, in any state, or null. With $like, also one of an account whose ID the database takes for that. */
+function bms_activitypub_following_row_by_actor(string $actorUri, bool $forUpdate = false, bool $like = false): ?array
 {
     $sql = 'SELECT f.*, a.preferred_username, a.display_name, a.inbox_url, a.shared_inbox_url, a.document_json FROM ' . bms_table('activitypub_following') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . ' a ON a.id = f.remote_actor_id WHERE f.actor_uri = :actor_uri LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : '');
     $stmt = bms_db()->prepare($sql);
     $stmt->execute(['actor_uri' => $actorUri]);
     $row = $stmt->fetch();
-    return is_array($row) ? $row : null;
+    return is_array($row) && ($like || hash_equals((string)$row['actor_uri'], $actorUri)) ? $row : null;
 }
 
 function bms_activitypub_follow_remote_actor(
@@ -538,8 +539,11 @@ function bms_activitypub_follow_remote_actor(
         $pdo->beginTransaction();
     }
     try {
-        $existing = bms_activitypub_following_row_by_actor($actorUri, true);
+        $existing = bms_activitypub_following_row_by_actor($actorUri, true, true);
         if (is_array($existing) && in_array((string)$existing['state'], ['pending', 'accepted'], true)) {
+            if (!hash_equals((string)$existing['actor_uri'], $actorUri)) {
+                throw new BmsActivityPubSecurityException(BMS_ACTIVITYPUB_LIKE_ANOTHER, 409);
+            }
             if ($owns) {
                 $pdo->commit();
             }
@@ -552,8 +556,8 @@ function bms_activitypub_follow_remote_actor(
             throw new RuntimeException('The Follow activity could not be encoded.');
         }
         if (is_array($existing)) {
-            $stmt = $pdo->prepare("UPDATE " . bms_table('activitypub_following') . " SET remote_actor_id = :remote_actor_id, follow_activity_uri = :activity_uri, response_activity_uri = NULL, state = 'pending', state_changed_at = UTC_TIMESTAMP(), removed_at = NULL, last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id");
-            $stmt->execute(['remote_actor_id' => (int)$remoteActor['id'], 'activity_uri' => $activityUri, 'id' => (int)$existing['id']]);
+            $stmt = $pdo->prepare("UPDATE " . bms_table('activitypub_following') . " SET remote_actor_id = :remote_actor_id, actor_uri = :actor_uri, follow_activity_uri = :activity_uri, response_activity_uri = NULL, state = 'pending', state_changed_at = UTC_TIMESTAMP(), removed_at = NULL, last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id");
+            $stmt->execute(['remote_actor_id' => (int)$remoteActor['id'], 'actor_uri' => $actorUri, 'activity_uri' => $activityUri, 'id' => (int)$existing['id']]);
             $followingId = (int)$existing['id'];
         } else {
             $stmt = $pdo->prepare("INSERT INTO " . bms_table('activitypub_following') . " (remote_actor_id, actor_uri, follow_activity_uri, response_activity_uri, state, state_changed_at, removed_at, last_error, created_at, updated_at) VALUES (:remote_actor_id, :actor_uri, :activity_uri, NULL, 'pending', UTC_TIMESTAMP(), NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())");
@@ -602,18 +606,19 @@ function bms_activitypub_end_taken_back_deliveries(string $activityUri): array
 }
 
 /**
- * Queue the Undo of one of the owner's actions, made from the original
- * activity and stored by $log. The owner's take-back is stored whether or not
+ * Queue the Undo of $action, a follow, a like or a boost of the owner's as it
+ * is stored, made from the original activity and stored by $log. The owner's take-back is stored whether or not
  * that can be sent: its server may be gone, or the original activity may not
  * be kept any more. Where the original was never tried, neither is sent
  * (bms_activitypub_end_taken_back_deliveries()). Returns the first delivery's
  * id, or null when nothing is sent.
  */
-function bms_activitypub_queue_owner_undo(string $actorUri, string $originalActivityUri, string $originalType, callable $log): ?int
+function bms_activitypub_queue_owner_undo(array $action, string $originalActivityUri, string $originalType, callable $log): ?int
 {
+    $actorUri = (string)$action['actor_uri'];
     try {
         $never = bms_activitypub_end_taken_back_deliveries($originalActivityUri);
-        $actor = bms_activitypub_stored_remote_actor($actorUri);
+        $actor = bms_activitypub_remote_actor_of($action);
         if ($actor === null) {
             return null;
         }
@@ -662,7 +667,7 @@ function bms_activitypub_unfollow_remote_actor(int $followingId): array
         $update = $pdo->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = UTC_TIMESTAMP(), last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id");
         $update->execute(['id' => $followingId]);
         $following['state'] = 'removed';
-        $deliveryId = bms_activitypub_queue_owner_undo((string)$following['actor_uri'], (string)$following['follow_activity_uri'], 'Follow', static function (string $activityUri, string $payload) use ($pdo, $following): void {
+        $deliveryId = bms_activitypub_queue_owner_undo($following, (string)$following['follow_activity_uri'], 'Follow', static function (string $activityUri, string $payload) use ($pdo, $following): void {
             $log = $pdo->prepare("INSERT INTO " . bms_table('activitypub_follow_log') . " (following_id, remote_actor_id, actor_uri, activity_uri, activity_type, object_activity_uri, response_activity_uri, state, payload_json, created_at, updated_at) VALUES (:following_id, :remote_actor_id, :actor_uri, :activity_uri, 'Undo', :object_activity_uri, NULL, 'queued', :payload_json, UTC_TIMESTAMP(), UTC_TIMESTAMP())");
             $log->execute(['following_id' => (int)$following['id'], 'remote_actor_id' => (int)$following['remote_actor_id'], 'actor_uri' => (string)$following['actor_uri'], 'activity_uri' => $activityUri, 'object_activity_uri' => (string)$following['follow_activity_uri'], 'payload_json' => $payload]);
         });
@@ -742,8 +747,10 @@ function bms_activitypub_remote_note_data(array $note, string $actorUri): array
     if (strlen($humanUrl) > bms_activitypub_identifier_max_bytes()) {
         $humanUrl = bms_activitypub_remote_link_url($objectUri);
     }
+    $inReplyTo = bms_activitypub_note_in_reply_to($note);
     $metadata = [
-        'inReplyTo' => bms_activitypub_remote_link_url(bms_activitypub_target_object_id($note['inReplyTo'] ?? null)),
+        // As its own server has it, so that the conversation finds that note.
+        'inReplyTo' => bms_activitypub_identifier_link_url($inReplyTo) !== '' ? $inReplyTo : '',
         'sensitive' => !empty($note['sensitive']),
         'summary' => bms_activitypub_remote_plain_text(is_string($note['summary'] ?? null) ? (string)$note['summary'] : '', 1000),
         'media' => $media,
@@ -992,6 +999,21 @@ function bms_activitypub_owner_interaction_key(string $type, string $targetUri):
     return hash('sha256', strtolower($type) . "\n" . $targetUri);
 }
 
+/**
+ * The site's copy of the note $objectUri, when the note wasn't sent to the
+ * public or an earlier version didn't keep whom it was sent to, or null. Its
+ * server may not give it out again: only a like, which tells its author and
+ * nobody else, goes by the copy then.
+ */
+function bms_activitypub_kept_private_note(string $objectUri): ?array
+{
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_remote_objects') . " WHERE object_uri = :object_uri AND lifecycle_state = 'active' LIMIT 1");
+    $stmt->execute(['object_uri' => $objectUri]);
+    $note = $stmt->fetch();
+    return is_array($note) && hash_equals((string)$note['object_uri'], $objectUri) && bms_activitypub_cached_note_visibility($note) !== 'public'
+        && !bms_activitypub_actor_is_blocked((string)$note['actor_uri']) ? $note : null;
+}
+
 function bms_activitypub_owner_interact(string $type, string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): array
 {
     if (!bms_activitypub_enabled()) {
@@ -1000,7 +1022,16 @@ function bms_activitypub_owner_interact(string $type, string $targetUri, ?callab
     if (!in_array($type, ['Like', 'Announce'], true)) {
         throw new InvalidArgumentException('Unsupported owner interaction.');
     }
-    $object = bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
+    try {
+        $object = bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
+    } catch (Throwable $e) {
+        // A server that says the note is gone is believed.
+        $gone = $e instanceof BmsActivityPubSecurityException && $e->httpStatus() === 410;
+        $object = $type === 'Like' && !$gone ? bms_activitypub_kept_private_note(trim($targetUri)) : null;
+        if ($object === null) {
+            throw $e;
+        }
+    }
     if ($type === 'Announce') {
         // An earlier version didn't keep whom a note was sent to: its server
         // is asked once more.
@@ -1084,7 +1115,7 @@ function bms_activitypub_owner_undo_interaction(int $interactionId): array
         $update = $pdo->prepare("UPDATE " . bms_table('activitypub_owner_interactions') . " SET state = 'undone', undone_at = UTC_TIMESTAMP(), last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id");
         $update->execute(['id' => $interactionId]);
         $interaction['state'] = 'undone';
-        $deliveryId = bms_activitypub_queue_owner_undo((string)$interaction['actor_uri'], (string)$interaction['current_activity_uri'], (string)$interaction['interaction_type'], static function (string $activityUri, string $payload) use ($pdo, $interaction): void {
+        $deliveryId = bms_activitypub_queue_owner_undo($interaction, (string)$interaction['current_activity_uri'], (string)$interaction['interaction_type'], static function (string $activityUri, string $payload) use ($pdo, $interaction): void {
             $log = $pdo->prepare("INSERT INTO " . bms_table('activitypub_owner_action_log') . " (owner_interaction_id, remote_actor_id, actor_uri, target_object_uri, activity_uri, activity_type, object_activity_uri, payload_json, state, created_at, updated_at) VALUES (:interaction_id, :remote_actor_id, :actor_uri, :target_uri, :activity_uri, 'Undo', :object_activity_uri, :payload_json, 'queued', UTC_TIMESTAMP(), UTC_TIMESTAMP())");
             $log->execute(['interaction_id' => (int)$interaction['id'], 'remote_actor_id' => (int)$interaction['remote_actor_id'], 'actor_uri' => (string)$interaction['actor_uri'], 'target_uri' => (string)$interaction['target_object_uri'], 'activity_uri' => $activityUri, 'object_activity_uri' => (string)$interaction['current_activity_uri'], 'payload_json' => $payload]);
         });
@@ -1207,7 +1238,7 @@ function bms_activitypub_post_reply_context(int $postId): ?array
         bms_log_lookup_failure('bms_activitypub_post_reply_context', $e, true);
         return null;
     }
-    $url = bms_activitypub_remote_link_url((string)($note['human_url'] ?? '')) ?: bms_activitypub_remote_link_url((string)$note['object_uri']);
+    $url = bms_activitypub_remote_link_url((string)($note['human_url'] ?? '')) ?: bms_activitypub_identifier_link_url((string)$note['object_uri']);
     return $url !== '' ? ['url' => $url, 'label' => bms_activitypub_actor_handle($note) ?: bms_activitypub_actor_domain((string)$note['actor_uri'])] : null;
 }
 

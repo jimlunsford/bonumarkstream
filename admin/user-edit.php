@@ -152,7 +152,7 @@ bms_admin_header('Edit Account', [
     <?php if ($isCurrentUser): ?>
     <label for="current_password">Your current password</label>
     <input id="current_password" name="current_password" type="password" autocomplete="current-password">
-    <p class="field-help">Needed only to change your own email address.</p>
+    <p class="field-help">Needed only to change your own username or email address.</p>
     <?php endif; ?>
 
     <p class="field-help"><strong>Account type:</strong> <?= htmlspecialchars(bms_role_label((string)($user['role'] ?? 'commenter')), ENT_QUOTES, 'UTF-8') ?>. Account type is fixed in Bonumark Stream: one admin, plus commenter accounts.</p>

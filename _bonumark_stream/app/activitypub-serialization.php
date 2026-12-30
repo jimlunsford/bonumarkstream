@@ -200,24 +200,27 @@ function bms_activitypub_media_type(string $url): string
     };
 }
 
+/** How the site's own addresses begin, below its folder, in a regular expression. */
+const BMS_SITE_PATHS = 'pages|stream|media|profile|search|assets|(?:account|page|profile|search)\\.php|(?:feed|sitemap)\\.xml';
+
 /**
  * The HTML of a post or a Profile's text with each local address made
- * absolute, for remote readers: an address within the site is joined to the
- * site URL. The site URL of a site in a folder ends with the folder, such as
- * https://example.com/blog, and the renderer writes a library image's address
- * with the folder, as a link within the site may be written
- * (/blog/pages/about/): such an address has the folder once.
+ * absolute, for remote readers and the feeds: an address within the site is
+ * joined to the site URL. The site URL of a site in a folder ends with the
+ * folder, such as https://example.com/blog, and the renderer writes a library
+ * image's address with the folder, as a link within the site may be written
+ * (/blog/pages/about/): such an address has the folder once. A path that names
+ * nothing of that site's (BMS_SITE_PATHS), such as /shop/, stays the domain's,
+ * as it is on the post's page.
  *
  * With $feed, as the feeds ask for it, the addresses of a picture's smaller
- * sizes are made absolute as well, which remote servers don't read. And on a
- * site in a folder, a path that names nothing of the site's, such as
- * /shop/, stays the domain's, as it is on the post's page.
+ * sizes are made absolute as well, which remote servers don't read.
  */
 function bms_activitypub_absolutize_html(string $html, ?string $baseUrl = null, bool $feed = false): string
 {
     // The site's folder, the path of its URL: /blog, or '' at the domain's root.
     $folder = rtrim((string)(parse_url(rtrim(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), '/'), PHP_URL_PATH) ?? ''), '/');
-    $full = static function (string $value) use ($baseUrl, $folder, $feed): string {
+    $full = static function (string $value) use ($baseUrl, $folder): string {
         if ($value === ''
             || str_starts_with($value, '#')
             || preg_match('#^(?:https?|mailto|tel|data):#i', $value) === 1
@@ -227,7 +230,7 @@ function bms_activitypub_absolutize_html(string $html, ?string $baseUrl = null, 
         $path = '/' . ltrim($value, '/');
         if ($folder !== '' && preg_match('#^' . preg_quote($folder, '#') . '(?=[/?\#]|$)#', $path) === 1) {
             $path = substr($path, strlen($folder));
-        } elseif ($feed && $folder !== '' && $value[0] === '/' && preg_match('#^/(?:pages|stream|media|profile|search|assets|account\.php|feed\.xml)(?:[/?\#]|$)#', $path) !== 1) {
+        } elseif ($folder !== '' && $value[0] === '/' && preg_match('~^/(?:' . BMS_SITE_PATHS . ')(?:[/?#]|$)~', $path) !== 1) {
             return preg_replace('#^(https?://[^/]+).*$#is', '$1', trim($baseUrl ?? (string)bms_setting_or_config('base_url'))) . $path;
         }
         return bms_activitypub_absolute_url($path, $baseUrl);

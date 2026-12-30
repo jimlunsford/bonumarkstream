@@ -45,6 +45,16 @@ function bms_activitypub_remote_link_url(string $value): string
     return filter_var($value, FILTER_VALIDATE_URL) ? $value : '';
 }
 
+/**
+ * The address of a link to $identifier, an ActivityPub ID as it is stored, or
+ * '' when it can't be one. An ID can hold letters past ASCII as they are, and
+ * the link has those percent-encoded. A form sends the ID itself.
+ */
+function bms_activitypub_identifier_link_url(string $identifier): string
+{
+    return bms_activitypub_remote_link_url((string)preg_replace_callback('/[^\x00-\x7f]+/', static fn(array $letters): string => rawurlencode($letters[0]), $identifier));
+}
+
 function bms_activitypub_sanitize_remote_html_node(DOMNode $node): string
 {
     if ($node instanceof DOMText) {
@@ -230,6 +240,10 @@ function bms_activitypub_actor_handle(array $actor): string
     return $username !== '' && $host !== '' ? '@' . $username . '@' . $host : '';
 }
 
+/**
+ * Whether the owner blocked $actorUri or its domain. A block counts for every
+ * ID the database takes for the blocked one, since it can store only one.
+ */
 function bms_activitypub_actor_is_blocked(string $actorUri): bool
 {
     $stmt = bms_db()->prepare("SELECT 1 FROM " . bms_table('activitypub_followers') . " WHERE actor_uri = :actor_uri AND state = 'blocked' LIMIT 1");
@@ -513,6 +527,13 @@ function bms_activitypub_reply_shows_same(array $left, array $right): bool
     return $left['warning'] === $right['warning'] && $media($left) === $media($right);
 }
 
+/**
+ * Store a reply that arrives. One that is here already is read without a lock:
+ * a locking read of one that isn't would also hold the place in the index
+ * where the next new reply goes, and of two that arrive together one would be
+ * turned away. The unique key on remote_object_uri keeps a reply from being
+ * stored twice.
+ */
 function bms_activitypub_process_reply_create(array $activity, array $remoteActor, int $receiptId): string
 {
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
@@ -525,7 +546,7 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
     }
     $objectUri = bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false);
     $inReplyTo = bms_activitypub_identifier_uri(bms_activitypub_target_object_id($note['inReplyTo'] ?? null), false);
-    $existing = bms_activitypub_remote_reply_by_uri($objectUri, true);
+    $existing = bms_activitypub_remote_reply_by_uri($objectUri);
     if (is_array($existing)) {
         return (string)$existing['lifecycle_state'] === 'deleted' ? 'reply_create_after_delete' : 'reply_duplicate_object';
     }
@@ -543,7 +564,7 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
     $content = bms_activitypub_remote_note_content($note, bms_activitypub_remote_media_items($note['attachment'] ?? []) !== []);
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
     $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_remote_replies') . ' (remote_actor_id, actor_uri, remote_object_uri, create_activity_uri, last_activity_uri, created_receipt_id, last_receipt_id, target_post_id, target_publication_generation, target_object_uri, parent_reply_id, in_reply_to_uri, content_html, content_text, content_hash, moderation_state, lifecycle_state, remote_published_at, remote_updated_at, deleted_at, moderated_at, moderator_user_id, created_at, updated_at) VALUES (:remote_actor_id, :actor_uri, :remote_object_uri, :create_activity_uri, :last_activity_uri, :created_receipt_id, :last_receipt_id, :target_post_id, :target_generation, :target_object_uri, :parent_reply_id, :in_reply_to_uri, :content_html, :content_text, :content_hash, :moderation_state, :lifecycle_state, :remote_published_at, :remote_updated_at, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
-    $stmt->execute([
+    $values = [
         'remote_actor_id' => (int)$remoteActor['id'], 'actor_uri' => $actorUri, 'remote_object_uri' => $objectUri,
         'create_activity_uri' => $activityUri, 'last_activity_uri' => $activityUri, 'created_receipt_id' => $receiptId,
         'last_receipt_id' => $receiptId, 'target_post_id' => (int)$local['post_id'],
@@ -553,7 +574,23 @@ function bms_activitypub_process_reply_create(array $activity, array $remoteActo
         'content_hash' => hash('sha256', (string)$content['html']), 'moderation_state' => $retired ? 'target_retired' : 'pending',
         'lifecycle_state' => 'active', 'remote_published_at' => bms_activitypub_remote_datetime($note['published'] ?? null),
         'remote_updated_at' => bms_activitypub_remote_datetime($note['updated'] ?? null),
-    ]);
+    ];
+    try {
+        $stmt->execute($values);
+    } catch (PDOException $e) {
+        if ((int)($e->errorInfo[1] ?? 0) !== 1062) {
+            throw $e;
+        }
+        // Another request stored it since. Every request that comes to this
+        // point holds a shared lock on its row, so none asks for more.
+        $stored = bms_db()->prepare('SELECT lifecycle_state FROM ' . bms_table('activitypub_remote_replies') . ' WHERE remote_object_uri = ? LOCK IN SHARE MODE');
+        $stored->execute([$objectUri]);
+        $state = $stored->fetchColumn();
+        if ($state === false) {
+            throw $e;
+        }
+        return (string)$state === 'deleted' ? 'reply_create_after_delete' : 'reply_duplicate_object';
+    }
     return $retired ? 'reply_target_retired' : 'reply_pending';
 }
 

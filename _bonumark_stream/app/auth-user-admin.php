@@ -188,10 +188,13 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
     }
 
     $emailChanged = bms_normalize_email((string)($existing['email'] ?? '')) !== $email;
-    if ($emailChanged && $id === $currentId) {
-        // Changing your own recovery address needs your password, wherever
-        // the change is made.
-        bms_check_current_password($existing, $currentPassword, 'Enter your current password to change your own email address.');
+    $renamed = $username !== bms_normalize_username((string)($existing['username'] ?? ''));
+    $ownAccount = $id === $currentId;
+    if ($ownAccount && ($emailChanged || $renamed)) {
+        // Changing your own recovery address, or the name you sign in with,
+        // needs your password, wherever the change is made.
+        bms_check_current_password($existing, $currentPassword, 'Enter your current password to change your own '
+            . implode(' and ', array_filter([$renamed ? 'username' : '', $emailChanged ? 'email address' : ''])) . '.');
     }
     if ($emailChanged && bms_email_in_use($email, $id)) {
         throw new RuntimeException(bms_email_in_use_message());
@@ -212,19 +215,25 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
         $claimSql = ', email_normalized = :email_normalized' . bms_users_pending_email_clear_sql();
         $params['email_normalized'] = $email !== '' ? $email : null;
     }
-    // Your own address changes only while your account is still on the
-    // credential generation this request was checked against, as on Account
+    // Your own address or username changes only while your account is still
+    // on the credential generation this request was checked against, as on Account
     // (bms_account_request_email_change()): a password change, a reset or
     // Sign out all other devices that lands while the password is checked
     // leaves the account as it was.
-    $ownAddress = $emailChanged && $id === $currentId;
+    $ownAddress = $emailChanged && $ownAccount;
     $versionSql = '';
-    if ($ownAddress && bms_users_has_column('session_version')) {
+    if ($ownAccount && ($emailChanged || $renamed) && bms_users_has_column('session_version')) {
         $versionSql = ' AND session_version = :session_version';
         $params['session_version'] = bms_user_session_version($current);
     }
+    $nameSql = ':username';
+    if ($ownAccount && $username === (string)($existing['username'] ?? '')) {
+        // As it is stored by then: another request can have changed it.
+        $nameSql = 'username';
+        unset($params['username']);
+    }
     $pdo = bms_db();
-    $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET username = :username, display_name = :display_name, email = :email' . $claimSql . ', role = :role, status = :status, profile_visibility = :profile_visibility, email_verified_at = :email_verified_at, verification_token_hash = NULL, verification_token_expires_at = NULL, updated_at = NOW() WHERE id = :id' . $versionSql);
+    $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET username = ' . $nameSql . ', display_name = :display_name, email = :email' . $claimSql . ', role = :role, status = :status, profile_visibility = :profile_visibility, email_verified_at = :email_verified_at, verification_token_hash = NULL, verification_token_expires_at = NULL, updated_at = NOW() WHERE id = :id' . $versionSql);
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
         $listed = bms_sitemap_listed_profile($id);

@@ -184,10 +184,10 @@ function pu_open(string $site, string $path, array $jar = []): array
     return bts_request($site, $path, $jar);
 }
 
-/** A page without what changes from one request to the next: form tokens. */
+/** A page without what changes from one request to the next: form tokens, and the key of an Edit Profile form. */
 function pu_text(string $body): string
 {
-    return (string)preg_replace('/(name="csrf_token" value|data-csrf-token|data-csrf)="[^"]*"/', '$1=""', $body);
+    return (string)preg_replace('/(name="(?:csrf_token|profile_form_key)" value|data-csrf-token|data-csrf)="[^"]*"/', '$1=""', $body);
 }
 
 /** Every address as it is while everything can be read. */
@@ -448,7 +448,7 @@ function pu_check_account(string $site, string $log, array $tables): void
         require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
         $reader = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'reader'")->fetchColumn();
         bms_profile_identity_save($reader, ['headline' => 'Harbor walker', 'about_markdown' => 'I walk the harbor.', 'location' => 'The quay', 'now_text' => 'Walking.', 'interests' => ['Boats']], ['headline']);
-        bms_password_recovery_store_token($reader, $arguments['token']);
+        bms_password_recovery_store_token($reader, $arguments['token'], 'reader@example.test');
         bms_set_setting('primary_navigation_enabled', '1');
         bms_save_navigation_items([['label' => 'Home', 'url' => '/'], ['label' => 'About', 'url' => '/pages/about-the-harbor/']]);
         bts_out($reader);

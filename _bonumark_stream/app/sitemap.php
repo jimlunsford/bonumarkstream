@@ -464,16 +464,16 @@ function bms_sitemap_document(int $page): array
 
 /**
  * The name the sitemap's documents are kept under now: made from its edition
- * (bms_sitemap_changed()), and from the build and each setting its text
- * comes from, all read from the database again. A document kept under
- * another name is out of date.
+ * (bms_sitemap_changed()), with that of the Profiles while it lists them, and
+ * from the build and each setting its text comes from, all read from the
+ * database again. A document kept under another name is out of date.
  */
 function bms_sitemap_kept_name(): string
 {
     bms_setting_forget();
     bms_apply_site_timezone();
     return substr(hash('sha256', implode("\n", [
-        (string)bms_setting(BMS_SITEMAP_EDITION_SETTING, ''),
+        (string)bms_setting(BMS_SITEMAP_EDITION_SETTING, '') . (bms_sitemap_include_profiles() ? ' ' . bms_setting(BMS_SITEMAP_PROFILES_EDITION_SETTING, '') : ''),
         bms_version(),
         bms_site_url(''),
         bms_site_timezone_name(),

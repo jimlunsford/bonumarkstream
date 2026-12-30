@@ -222,6 +222,10 @@ bts_section('Under PHP-FPM behind Nginx, with display_errors locked on and outpu
         $visitor = [];
         $forgot = bts_request($site, '/account.php?action=forgot', $visitor);
         bts_request($site, '/account.php?action=forgot', $visitor, array_merge(bts_form_fields($forgot['body'], 'value="forgot_password"'), ['username_or_email' => 'reader']));
+        // Under PHP-FPM the mail goes out after the answer.
+        for ($waited = 0; $waited < 200 && !str_contains(rft_last_mail($mailbox), 'action=reset'); $waited++) {
+            usleep(50000);
+        }
         bts_expect(preg_match('#account\.php\?action=reset&(?:amp;)?token=([A-Za-z0-9%]+)#', rft_last_mail($mailbox), $link) === 1, 'The forgot-password form mailed a reset link');
         $resetPath = '/account.php?action=reset&token=' . $link[1];
 

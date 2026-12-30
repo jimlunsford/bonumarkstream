@@ -31,9 +31,9 @@ function bms_set_static_site_export_rendering(bool $enabled): void
  * posts that page shows and COUNT(*) for the page links, in the stored
  * Stream order; see stream-order.php.
  */
-function bms_render_stream_index_from_database(bool $includeComposer = false, int $pageNumber = 1, string $context = 'home'): string
+function bms_render_stream_index_from_database(bool $includeComposer = false, int $pageNumber = 1, string $context = 'home', ?array $after = null): string
 {
-    $list = bms_stream_query_paged(['statuses' => ['published'], 'main_stream' => true], bms_stream_posts_per_page(), $pageNumber);
+    $list = bms_stream_query_paged(['statuses' => ['published'], 'main_stream' => true], bms_stream_posts_per_page(), $pageNumber, $after);
     return bms_render_stream_index_view($list['pages'], $list['total'], $includeComposer, $list['page'], $list['total_pages'], $context);
 }
 
@@ -46,6 +46,8 @@ function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool 
     $siteNameRaw = (string)bms_setting_or_config('site_name');
     $taglineRaw = (string)bms_setting_or_config('site_tagline');
     $isArchive = $context === 'archive';
+    // Of the page as the list has it, a pinned post included.
+    $after = bms_stream_after_text($streamPosts);
     $pinnedPosts = (!$isArchive && $pageNumber === 1) ? bms_filter_main_stream_posts(bms_list_pinned_stream_posts()) : [];
     $pinnedSlugs = [];
     foreach ($pinnedPosts as $pinnedPost) {
@@ -79,7 +81,7 @@ function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool 
     if (!$isArchive && $pageNumber === 1) {
         $composer = $includeComposer ? bms_render_stream_composer() : bms_render_stream_composer_mount();
     }
-    $pagination = bms_render_stream_pagination($pageNumber, $totalPages, $context);
+    $pagination = bms_render_stream_pagination($pageNumber, $totalPages, $context, $after);
     $titleText = $isArchive ? 'Stream | ' . $siteNameRaw : $siteNameRaw;
     if ($isArchive && $pageNumber > 1) {
         $titleText = 'Stream, Page ' . $pageNumber . ' | ' . $siteNameRaw;
@@ -119,7 +121,13 @@ function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool 
     return bms_render_public_theme_template($isArchive ? 'archive' : 'home', $view);
 }
 
-function bms_stream_pagination_view_data(int $pageNumber, int $totalPages, string $context = 'archive'): array
+/**
+ * What the pagination under a page of posts shows. older_url is the next
+ * page's address. Load More asks for older_ajax_url, which also names the
+ * page's last post, $after (bms_stream_after_text()), so it gets what follows
+ * that post, whatever was published or removed since.
+ */
+function bms_stream_pagination_view_data(int $pageNumber, int $totalPages, string $context = 'archive', string $after = ''): array
 {
     $pageNumber = max(1, $pageNumber);
     $totalPages = max(1, $totalPages);
@@ -129,7 +137,7 @@ function bms_stream_pagination_view_data(int $pageNumber, int $totalPages, strin
     // The static copy has no index.php: its older pages are files at their
     // own addresses.
     $olderPath = !$hasOlder ? '' : (bms_static_site_export_rendering() ? $olderCanonicalPath : 'index.php?__bonumark_route=stream&stream_page=' . $nextPage);
-    $olderAjaxPath = $olderPath;
+    $olderAjaxPath = $olderPath . ($after !== '' && !bms_static_site_export_rendering() ? '&after=' . $after : '');
 
     return [
         'page_number' => $pageNumber,
@@ -148,13 +156,13 @@ function bms_stream_pagination_view_data(int $pageNumber, int $totalPages, strin
     ];
 }
 
-function bms_render_stream_pagination(int $pageNumber, int $totalPages, string $context = 'archive'): string
+function bms_render_stream_pagination(int $pageNumber, int $totalPages, string $context = 'archive', string $after = ''): string
 {
     if ($totalPages <= 1) {
         return '';
     }
 
-    return bms_render_public_theme_template('pagination', bms_stream_pagination_view_data($pageNumber, $totalPages, $context));
+    return bms_render_public_theme_template('pagination', bms_stream_pagination_view_data($pageNumber, $totalPages, $context, $after));
 }
 
 function bms_render_stream_composer_mount(): string
@@ -1057,7 +1065,7 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1, bool 
     $searching = $query !== '' && !$limited;
     $results = ['total' => 0, 'page' => 1, 'total_pages' => 1, 'pages' => []];
     if ($searching) {
-        $results = bms_stream_query_paged(['statuses' => ['published'], 'search' => $query], bms_stream_posts_per_page(), $pageNumber);
+        $results = bms_stream_query_paged(['statuses' => ['published'], 'search' => $query], bms_stream_posts_per_page(), $pageNumber, bms_stream_request_after());
     }
     $matches = $results['pages'];
     $pageNumber = $results['page'];
@@ -1078,7 +1086,7 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1, bool 
         ]);
     }
     $pagination = $searching && $results['total_pages'] > 1
-        ? bms_render_public_theme_template('pagination', bms_search_pagination_view_data($query, $pageNumber, $results['total_pages']))
+        ? bms_render_public_theme_template('pagination', bms_search_pagination_view_data($query, $pageNumber, $results['total_pages'], bms_stream_after_text($matches)))
         : '';
 
     $titleText = $searching ? 'Search results for ' . $query . ($pageNumber > 1 ? ', Page ' . $pageNumber : '') . ' | ' . $siteNameRaw : 'Search | ' . $siteNameRaw;
@@ -1175,16 +1183,16 @@ function bms_render_public_notice_page(string $context, string $title, string $m
 
 /**
  * The archive's pagination for page $pageNumber of the results for $query:
- * Load More fetches search.php?q=...&page=N, and without JavaScript the
- * link opens that page.
+ * Load More fetches search.php?q=...&page=N, with the page's last post
+ * ($after), and without JavaScript the link opens that page.
  */
-function bms_search_pagination_view_data(string $query, int $pageNumber, int $totalPages): array
+function bms_search_pagination_view_data(string $query, int $pageNumber, int $totalPages, string $after = ''): array
 {
     $data = bms_stream_pagination_view_data($pageNumber, $totalPages, 'search');
     $olderUrl = $data['has_older'] ? bms_url_path('search.php?q=' . rawurlencode($query) . '&page=' . ($data['page_number'] + 1)) : '';
     return array_replace($data, [
         'older_url' => $olderUrl,
-        'older_ajax_url' => $olderUrl,
+        'older_ajax_url' => $olderUrl . ($olderUrl !== '' && $after !== '' ? '&after=' . $after : ''),
         'older_canonical_url' => $olderUrl,
         'navigation_label' => 'Search results pagination',
     ]);

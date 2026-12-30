@@ -220,8 +220,12 @@ function bms_delete_session_cookie(): void
     bms_remove_session_cookie();
 }
 
+/** End this session's sign-in. What waits in it stays, with whose session it was, for the next sign-in (bms_bind_login_session()). */
 function bms_clear_login_session(): void
 {
+    if ((int)($_SESSION['bms_user_id'] ?? 0) > 0) {
+        $_SESSION['bms_session_was_of'] = (int)$_SESSION['bms_user_id'];
+    }
     unset($_SESSION['bms_logged_in'], $_SESSION['bms_user_id'], $_SESSION['bms_session_version'], $_SESSION['bms_signed_in_at'], $_SESSION['bms_install']);
 }
 
@@ -278,10 +282,18 @@ function bms_user_session_version(array $user): int
 /**
  * Sign this session in as $user. $signedInAt is when the sign-in happened
  * (bms_session_signed_in_at()): now, unless a remembered device resumes the
- * sign-in it was remembered with (bms_restore_remembered_login()).
+ * sign-in it was remembered with (bms_restore_remembered_login()). A notice
+ * that waits for the next page is for the account it was made for: when the
+ * session was another's, it goes, and so do the names of that account's
+ * editor copies.
  */
 function bms_bind_login_session(array $user, ?int $signedInAt = null): void
 {
+    $before = (int)($_SESSION['bms_user_id'] ?? $_SESSION['bms_session_was_of'] ?? 0);
+    if ($before > 0 && $before !== (int)$user['id']) {
+        unset($_SESSION['flash'], $_SESSION['bms_account_notice'], $_SESSION['bms_saved_editor_copies']);
+    }
+    unset($_SESSION['bms_session_was_of']);
     $_SESSION['bms_logged_in'] = true;
     $_SESSION['bms_user_id'] = (int)$user['id'];
     $_SESSION['bms_session_version'] = bms_user_session_version($user);
@@ -911,12 +923,19 @@ function bms_use_open_site_address(string $confirmed): string
 /**
  * The sign-in page, asked to return to the page this request opened. Only a
  * page that can be opened again is returned to: a GET or HEAD request for a
- * path on this site. Anything else signs in to the Dashboard.
+ * path on this site. Anything else signs in to the Dashboard. Where the
+ * server runs Admin from another folder than the site's address names, as
+ * after a move or behind a proxy that changes the path, its own path may not
+ * be the browser's: the page is named as Admin's pages name each other.
  */
 function bms_login_url_for_request(): string
 {
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     $requested = (string)($_SERVER['REQUEST_URI'] ?? '');
+    if (!bms_request_at_base_path()) {
+        $query = (string)parse_url($requested, PHP_URL_QUERY);
+        $requested = bms_admin_url(basename((string)($_SERVER['SCRIPT_NAME'] ?? '')) . ($query !== '' ? '?' . $query : ''));
+    }
     $returnTo = in_array($method, ['GET', 'HEAD'], true) ? bms_stream_safe_return_url($requested, '') : '';
     $dashboard = bms_admin_url();
     if ($returnTo === '' || in_array($returnTo, [$dashboard, $dashboard . '/', bms_admin_url('index.php')], true)) {

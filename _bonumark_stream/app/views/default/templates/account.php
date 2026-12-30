@@ -91,6 +91,7 @@ $formatDate = static function ($value): string {
               <input type="hidden" name="action" value="profile">
               <input type="hidden" name="profile_account" value="<?= $h((string)($profileForm['account'] ?? '')) ?>">
               <input type="hidden" name="profile_mark" value="<?= $h((string)($profileForm['mark'] ?? '')) ?>">
+              <input type="hidden" name="profile_form_key" value="<?= $h((string)($profileForm['key'] ?? '')) ?>">
 
               <section class="stream-state-card account-card ledger-panel ledger-account-panel profile-edit-section">
                 <div class="profile-edit-section-heading">
@@ -488,7 +489,7 @@ $formatDate = static function ($value): string {
                   <p class="field-help account-profile-help">Waiting for confirmation: <?= $h((string)$data['account_pending_email']) ?>. Open the link sent to that address within 24 hours. Your account keeps its current address until then.</p>
                 <?php endif; ?>
                 <label>Current password<input name="current_password" type="password" autocomplete="current-password"></label>
-                <p class="field-help account-profile-help">Needed only to change your email address. A new address takes effect after you open the confirmation link sent to it.</p>
+                <p class="field-help account-profile-help">Needed only to change your username or your email address. A new address takes effect after you open the confirmation link sent to it.</p>
                 <button type="submit">Save account details</button>
               </form>
               <?php if ((string)($data['account_pending_email'] ?? '') !== ''): ?>

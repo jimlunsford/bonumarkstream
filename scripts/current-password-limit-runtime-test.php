@@ -20,9 +20,11 @@
  *   owner's sixth check in 15 minutes is still refused.
  * - A right current password does not count.
  * - Every place that asks for the current password is limited: changing the
- *   password or the email address on the account page and in Admin →
- *   Account, and changing your own email address or resetting your own
+ *   password, the email address or the username on the account page and in
+ *   Admin → Account, and changing your own email address or resetting your own
  *   password in the account editor.
+ * - A new username needs the current password (Work 93): the form says so,
+ *   without it nothing changes, and the form sent back as it came needs none.
  * - Before the rate limit store exists, the current password is still
  *   checked, without a limit.
  *
@@ -87,11 +89,11 @@ function cp_commenter(string $site, string $username): int
         PHP, ['username' => $username, 'password' => CP_PASSWORD]);
 }
 
-/** The stored password hash and email address of an account. */
+/** The stored password hash, email address and username of an account. */
 function cp_account(string $site, int $id): array
 {
     $row = bts_row($site, 'users', 'id = ?', [$id]);
-    return ['password_hash' => (string)($row['password_hash'] ?? ''), 'email' => (string)($row['email'] ?? '')];
+    return ['password_hash' => (string)($row['password_hash'] ?? ''), 'email' => (string)($row['email'] ?? ''), 'username' => (string)($row['username'] ?? '')];
 }
 
 /** Removes every hit, so a section starts with no limit reached. */
@@ -271,6 +273,8 @@ bts_section('Every place that asks for the current password is limited', static 
     $places = [
         'Changing the password on the account page' => [CP_WRONG, static fn(array &$jar, string $password): string => cp_account_password($site, $jar, $here, $password, 'Owner-New-Pass-66')],
         'Changing the email address on the account page' => ['Enter your current password to change your email address.', static fn(array &$jar, string $password): string => cp_account_email($site, $jar, $here, 'owner', $password, 'owner-new@example.test')],
+        'Changing the username on the account page' => ['Enter your current password to change your username.', static fn(array &$jar, string $password): string => cp_account_email($site, $jar, $here, 'renamed', $password, 'owner@example.test')],
+        'Changing the username in Admin → Account' => ['Enter your current password to change your username.', static fn(array &$jar, string $password): string => cp_admin($site, $jar, $here, '/admin/user.php', ['username' => 'renamed', 'current_password' => $password], 'value="account_details"')],
         'Changing the password in Admin → Account' => [CP_WRONG, static fn(array &$jar, string $password): string => cp_admin($site, $jar, $here, '/admin/user.php', ['action' => 'password', 'current_password' => $password, 'new_password' => 'Owner-New-Pass-66', 'confirm_password' => 'Owner-New-Pass-66'])],
         'Changing the email address in Admin → Account' => ['Enter your current password to change your email address.', static fn(array &$jar, string $password): string => cp_admin($site, $jar, $here, '/admin/user.php', ['action' => 'account_details', 'username' => 'owner', 'email' => 'owner-new@example.test', 'current_password' => $password])],
         'Changing your own email address in the account editor' => ['Enter your current password to change your own email address.', static fn(array &$jar, string $password): string => cp_admin($site, $jar, $here, $editor, ['action' => 'update_account', 'email' => 'owner-new@example.test', 'current_password' => $password], 'value="update_account"')],
@@ -289,12 +293,50 @@ bts_section('Every place that asks for the current password is limited', static 
         $refused = $submit($jar, BTS_OWNER_PASSWORD);
         bts_check(str_contains($refused, CP_LIMITED), $place . ': the sixth check, with the right password, is refused and says to wait (' . cp_excerpt($refused) . ')');
         $after = cp_account($site, $ownerId);
-        bts_check($after === $stored, $place . ': the refused check changes neither the password nor the email address');
+        bts_check($after === $stored, $place . ': the refused check changes nothing of the account');
         if ($after !== $stored) {
             // Put the owner back as they were, so the next place starts the same way.
-            bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'users` SET password_hash = ?, email = ? WHERE id = ?')->execute([$stored['password_hash'], $stored['email'], $ownerId]);
+            bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'users` SET password_hash = ?, email = ?, username = ? WHERE id = ?')->execute([$stored['password_hash'], $stored['email'], $stored['username'], $ownerId]);
         }
     }
+});
+
+bts_section('A new username needs the current password', static function () use ($site, $ownerId): void {
+    cp_clear($site);
+    $here = '198.51.100.35';
+    $commenter = cp_commenter($site, 'nora');
+    $editor = '/admin/user-edit.php?id=';
+    foreach (['the account page' => ['/account.php', $commenter, 'nora', CP_PASSWORD], 'Admin → Account' => ['/admin/user.php', $ownerId, 'owner', BTS_OWNER_PASSWORD], 'the account editor' => [$editor . $ownerId, $ownerId, 'owner', BTS_OWNER_PASSWORD]] as $place => [$path, $id, $username, $password]) {
+        [$action, $own] = $place === 'the account editor' ? ['update_account', 'your own username'] : ['account_details', 'your username'];
+        $jar = bts_login($site, $username, $password, ['request' => cp_from($here)] + ($path === '/account.php' ? ['path' => $path] : []));
+        $send = static function (array $fields) use ($site, &$jar, $here, $path, $action): string {
+            $form = bts_form_fields(bts_request($site, $path, $jar, null, cp_from($here))['body'], 'value="' . $action . '"');
+            $response = bts_request($site, $path, $jar, $fields + $form, cp_from($here));
+            return cp_text($response['status'] === 302 ? bts_request($site, $path, $jar, null, cp_from($here))['body'] : $response['body']);
+        };
+        $is = static fn(): array => array_intersect_key(cp_account($site, $id), ['username' => 1, 'email' => 1]);
+        $was = $is();
+        bts_check(preg_match('/Needed only to change (?:your|the|your own) username or (?:(?:your|the) )?email address\./', cp_text(bts_request($site, $path, $jar, null, cp_from($here))['body'])) === 1, 'On ' . $place . ', the form says what the password is needed for');
+        bts_check(preg_match('/Account (?:details|updated)/', $send([])) === 1 && $is() === $was, 'On ' . $place . ', the form sent as it came needs no password');
+        $answer = $send(['username' => $username . '-two']);
+        bts_check(str_contains($answer, 'Enter your current password to change ' . $own . '.') && $is() === $was, 'On ' . $place . ', a new username without the password is refused, and nothing changes');
+        $answer = $send(['username' => $username . '-two', 'email' => '']);
+        bts_check(str_contains($answer, 'Enter your current password to change ' . $own . ($action === 'update_account' ? ' and email address.' : ' and your email address.')) && $is() === $was, 'On ' . $place . ', a refusal of both names both');
+        $send(['username' => ucfirst($username) . '-Two', 'current_password' => $password]);
+        bts_check_same($is(), ['email' => $was['email'], 'username' => $username . '-two'], 'On ' . $place . ', with the password it is the new one, and the address');
+        $send(['username' => $username, 'current_password' => $password]);
+        bts_check_same($is(), $was, 'On ' . $place . ', it can be changed back, and the address');
+    }
+    // A name stored in another form is put right by a save, as before.
+    $reader = bts_login($site, 'nora', CP_PASSWORD, ['request' => cp_from($here), 'path' => '/account.php']);
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "users` SET username = 'Nora Four' WHERE id = ?")->execute([$commenter]);
+    bts_request($site, '/account.php', $reader, bts_form_fields(bts_request($site, '/account.php', $reader, null, cp_from($here))['body'], 'value="account_details"'), cp_from($here));
+    bts_check_same(cp_account($site, $commenter)['username'], 'nora-four', 'A name stored as “Nora Four” is the one to sign in with after a save:');
+    // Another account's name, in the account editor.
+    $owner = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['request' => cp_from($here)]);
+    $page = bts_request($site, $editor . $commenter, $owner, null, cp_from($here))['body'];
+    bts_request($site, $editor . $commenter, $owner, ['username' => 'nora-three'] + bts_form_fields($page, 'value="update_account"'), cp_from($here));
+    bts_check(!str_contains($page, 'name="current_password"') && cp_account($site, $commenter)['username'] === 'nora-three', 'The owner changes a commenter\'s in the account editor without one, as before');
 });
 
 bts_section('Before the rate limit store exists, the current password is still checked', static function () use ($site): void {
