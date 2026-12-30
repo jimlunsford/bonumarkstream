@@ -362,17 +362,18 @@ function bms_export_kinds(): array
 
 /**
  * The work of each kind of export, in the order its entries are written. The
- * pages of the Stream Posts come after all that link them, so that a post
- * which goes out while those are written has its page.
+ * pages of the Stream Posts come before all that link them, so that a post
+ * which is moved to Trash while those are written has its page there, and
+ * those of the posts that went out meanwhile come after (static_late_posts).
  */
 function bms_export_job_phases(string $kind): array
 {
     return match ($kind) {
         'markdown' => ['markdown', 'markdown_files', 'versions', 'export_txt', 'finish'],
-        'static' => ['static_archive', 'static_index', 'static_pages', 'static_posts', 'static_assets', 'static_media', 'export_txt', 'finish'],
+        'static' => ['static_posts', 'static_archive', 'static_index', 'static_pages', 'static_late_posts', 'static_assets', 'static_media', 'export_txt', 'finish'],
         'media' => ['media', 'export_txt', 'finish'],
         'database' => ['database', 'database_file', 'export_txt', 'finish'],
-        'full' => ['markdown', 'markdown_files', 'versions', 'revisions', 'revision_files', 'static_archive', 'static_index', 'static_pages', 'static_posts', 'static_assets', 'media', 'database', 'database_file', 'export_txt', 'finish'],
+        'full' => ['markdown', 'markdown_files', 'versions', 'revisions', 'revision_files', 'static_posts', 'static_archive', 'static_index', 'static_pages', 'static_late_posts', 'static_assets', 'media', 'database', 'database_file', 'export_txt', 'finish'],
         default => throw new RuntimeException('Unknown export type.'),
     };
 }
@@ -596,6 +597,7 @@ function bms_export_phase_spent_files(string $phase): array
     return match ($phase) {
         // A Full export's revisions name their post's entry by it.
         'revisions' => ['manifest-items.json'],
+        'static_late_posts' => ['static-posts.txt'],
         'versions', 'revision_files', 'static_assets', 'static_media', 'media' => [bms_export_directory_list_name($phase)],
         'database_file' => ['database.sql'],
         default => [],
@@ -679,6 +681,7 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
         case 'static_archive':
         case 'static_index':
         case 'static_pages':
+        case 'static_late_posts':
             return bms_export_static_phase($phase, $cursor, $zip, $directory, $timeUp);
         case 'static_assets':
             return bms_export_directory_phase($job, $cursor, $zip, $directory, $phase, bms_public_path('assets'), 'static/assets', false, $timeUp);
@@ -717,6 +720,7 @@ function bms_export_job_progress_text(array $job): string
         'static_archive' => 'Writing the static Stream archive and home page',
         'static_index' => 'Writing the static feeds and sitemap',
         'static_pages' => 'Writing the static copy of each Page',
+        'static_late_posts' => 'Writing the static copy of the Stream Posts published since',
         'static_assets' => 'Adding the static site\'s assets',
         'static_media' => 'Adding media files to the static copy',
         'media' => 'Adding media files',
@@ -1051,8 +1055,9 @@ function bms_export_directory_list_name(string $phase): string
 
 /**
  * The static site, rendered by the public renderer as Static Site Export
- * always did: the Stream archive a page at a time and the home page, the
- * feeds and sitemap, each Page, and the page of each published Stream Post.
+ * always did: the page of each published Stream Post, the Stream archive a
+ * page at a time and the home page, the feeds and sitemap, each Page, and the
+ * pages of the posts that went out meanwhile.
  */
 function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $zip, string $directory, callable $timeUp): bool
 {
@@ -1086,14 +1091,67 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
             }, $timeUp);
         }
 
-        // static_posts
-        return bms_export_each_post($cursor, "post_type = 'stream' AND status = 'published'", 'id', static function (array $row) use ($zip): void {
+        $write = static function (array $row) use ($zip): string {
             $page = bms_database_row_to_content_page($row);
-            $zip->addString('static/' . bms_stream_relative_directory_for_post($page) . '/index.html', bms_render_public_content_page($page));
-        }, $timeUp);
+            $address = bms_stream_relative_directory_for_post($page);
+            $zip->addString('static/' . $address . '/index.html', bms_render_public_content_page($page));
+            return $address;
+        };
+        if ($phase === 'static_late_posts') {
+            return bms_export_static_late_posts($cursor, $directory, $write, $timeUp);
+        }
+
+        // static_posts. bytes: how much of static-posts.txt, which has the
+        // address of each page, the posts written so far fill.
+        $cursor += ['bytes' => 0];
+        $list = bms_export_job_file_open($directory . '/static-posts.txt', (int)$cursor['bytes'], 'Could not write the list of static pages.');
+        try {
+            return bms_export_each_post($cursor, "post_type = 'stream' AND status = 'published'", 'id', static function (array $row) use (&$cursor, $list, $write): void {
+                $cursor['bytes'] = bms_export_job_file_write($list, $write($row) . "\n", 'Could not write the list of static pages.');
+            }, $timeUp);
+        } finally {
+            fclose($list);
+        }
     } finally {
         bms_set_static_site_export_rendering($previous);
     }
+}
+
+/**
+ * Have $write write the page of each published Stream Post whose address has
+ * none in the static copy yet: one that went out, or got another address,
+ * since its turn. $cursor['late'] holds the addresses written here.
+ *
+ * @param callable(array<string,mixed>): string $write
+ */
+function bms_export_static_late_posts(array &$cursor, string $directory, callable $write, callable $timeUp): bool
+{
+    $cursor += ['late' => []];
+    $list = @file($directory . '/static-posts.txt', FILE_IGNORE_NEW_LINES);
+    if ($list === false) {
+        throw new RuntimeException('Could not read the list of static pages.');
+    }
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return true;
+    }
+    $there = array_fill_keys(array_merge($list, (array)$cursor['late']), true);
+    $published = ' FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'published'";
+    $read = bms_db()->prepare('SELECT *' . $published . ' AND id = ?');
+    foreach (bms_db()->query('SELECT id, slug' . $published . ' ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR) as $id => $slug) {
+        if (isset($there[bms_stream_relative_directory_for_post(['slug' => bms_slug_before_trash((string)$slug)])])) {
+            continue;
+        }
+        if ($timeUp()) {
+            return false;
+        }
+        $read->execute([(int)$id]);
+        $row = $read->fetch(PDO::FETCH_ASSOC);
+        $read->closeCursor();
+        if (is_array($row)) {
+            $cursor['late'][] = $write($row);
+        }
+    }
+    return true;
 }
 
 /**
@@ -1101,7 +1159,8 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
  * home page. Which posts the older pages have is settled when the first of
  * them is written ($cursor['ids'], in the Stream's order). The first page
  * and the home page come last and have all the others, with those that went
- * out meanwhile. So each post is listed once.
+ * out meanwhile and those that were not published when their page was written
+ * ($cursor['gone']). So each post is listed once.
  */
 function bms_export_static_archive(array &$cursor, BMS_ZipWriter $zip, callable $timeUp): bool
 {
@@ -1118,7 +1177,7 @@ function bms_export_static_archive(array &$cursor, BMS_ZipWriter $zip, callable 
         $ids = $listed();
         $perPage = max(1, bms_stream_posts_per_page());
         $pages = max(1, (int)ceil(count($ids) / $perPage));
-        $cursor = ['ids' => $ids, 'per_page' => $perPage, 'page' => $pages, 'done' => 0, 'total' => $pages];
+        $cursor = ['ids' => $ids, 'gone' => [], 'per_page' => $perPage, 'page' => $pages, 'done' => 0, 'total' => $pages];
     }
     $perPage = (int)$cursor['per_page'];
     $pages = (int)$cursor['total'];
@@ -1127,7 +1186,9 @@ function bms_export_static_archive(array &$cursor, BMS_ZipWriter $zip, callable 
             return false;
         }
         $number = (int)$cursor['page'];
-        $posts = bms_export_published_posts(array_slice((array)$cursor['ids'], ($number - 1) * $perPage, $perPage));
+        $its = array_slice((array)$cursor['ids'], ($number - 1) * $perPage, $perPage);
+        $posts = bms_export_published_posts($its);
+        $cursor['gone'] = array_merge((array)$cursor['gone'], array_values(array_diff($its, array_column($posts, 'post_id'))));
         $zip->addString('static/stream/page/' . $number . '/index.html', bms_render_stream_index_view($posts, count((array)$cursor['ids']), false, $number, $pages, 'archive'));
         $cursor['page'] = $number - 1;
         $cursor['done'] = $pages - $number + 1;
@@ -1136,7 +1197,8 @@ function bms_export_static_archive(array &$cursor, BMS_ZipWriter $zip, callable 
         return false;
     }
     $ids = $listed();
-    $posts = bms_export_published_posts(array_values(array_diff($ids, array_slice((array)$cursor['ids'], $perPage))));
+    $older = array_diff(array_slice((array)$cursor['ids'], $perPage), (array)$cursor['gone']);
+    $posts = bms_export_published_posts(array_values(array_diff($ids, $older)));
     $zip->addString('static/stream/index.html', bms_render_stream_index_view($posts, count($ids), false, 1, $pages, 'archive'));
     $home = bms_render_stream_index_view($posts, count($ids), false, 1, $pages, 'home');
     // Zero posts is valid, but even an empty site must have a homepage.

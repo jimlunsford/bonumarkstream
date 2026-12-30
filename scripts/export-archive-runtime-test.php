@@ -278,7 +278,7 @@ if (!$archiveOnly) {
     };
     $faults = [
         // The renderer throws after part of the static site is written.
-        'generation throws after partial output' => ["bms_render_public_content_page(\$page));\n        }, \$timeUp);", "bms_render_public_content_page(\$page));\n            throw new RuntimeException('Injected renderer failure after partial output.');\n        }, \$timeUp);"],
+        'generation throws after partial output' => ["bms_render_public_content_page(\$page));\n            return \$address;", "bms_render_public_content_page(\$page));\n            throw new RuntimeException('Injected renderer failure after partial output.');\n            return \$address;"],
         // The renderer returns without a homepage.
         'generation returns without homepage' => ["\$home = bms_render_stream_index_view(\$posts, count(\$ids), false, 1, \$pages, 'home');", "\$home = '';"],
         // The archive cannot be opened, a listed file is gone when it is
