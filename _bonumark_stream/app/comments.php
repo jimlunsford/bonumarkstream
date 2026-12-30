@@ -371,15 +371,19 @@ function bms_delete_trashed_comments_permanently(array $ids): int
     return $stmt->rowCount();
 }
 
-function bms_list_admin_comments(string $status = 'approved', int $limit = 100, string $query = ''): array
+/**
+ * One page of the comments that Admin lists with $status, newest first: only
+ * those that $query finds, unless it is ''. A page past the last is the last.
+ *
+ * @return array{items:list<array>,total:int,page:int,total_pages:int}
+ */
+function bms_admin_comments_page(string $status, string $query = '', int $page = 1, int $perPage = 50): array
 {
-    $status = bms_comment_normalize_status($status);
-    $limit = max(1, min(200, $limit));
     $query = trim($query);
-    $where = ['c.status = :status'];
-    $params = ['status' => $status];
+    $where = 'c.status = :status';
+    $params = ['status' => bms_comment_normalize_status($status)];
     if ($query !== '') {
-        $where[] = '(c.body LIKE :query_body OR u.display_name LIKE :query_display_name OR u.username LIKE :query_username OR p.title LIKE :query_post_title OR c.post_slug LIKE :query_post_slug)';
+        $where .= ' AND (c.body LIKE :query_body OR u.display_name LIKE :query_display_name OR u.username LIKE :query_username OR p.title LIKE :query_post_title OR c.post_slug LIKE :query_post_slug)';
         $pattern = '%' . $query . '%';
         $params['query_body'] = $pattern;
         $params['query_display_name'] = $pattern;
@@ -387,15 +391,20 @@ function bms_list_admin_comments(string $status = 'approved', int $limit = 100, 
         $params['query_post_title'] = $pattern;
         $params['query_post_slug'] = $pattern;
     }
-    $sql = 'SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path, ' . bms_listed_post_columns('p') . ' '
-        . 'FROM ' . bms_table('comments') . ' c '
+    $from = ' FROM ' . bms_table('comments') . ' c '
         . 'INNER JOIN ' . bms_table('users') . ' u ON u.id = c.user_id '
         . 'LEFT JOIN ' . bms_table('posts') . ' p ON p.id = c.post_id '
-        . 'WHERE ' . implode(' AND ', $where) . ' '
-        . 'ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $limit;
-    $stmt = bms_db()->prepare($sql);
+        . 'WHERE ' . $where;
+    $count = bms_db()->prepare('SELECT COUNT(*)' . $from);
+    $count->execute($params);
+    $total = (int)$count->fetchColumn();
+    $perPage = max(1, $perPage);
+    $totalPages = max(1, (int)ceil($total / $perPage));
+    $page = max(1, min($page, $totalPages));
+    $stmt = bms_db()->prepare('SELECT c.*, u.username, u.display_name, u.role, u.profile_visibility, u.avatar_path, ' . bms_listed_post_columns('p')
+        . $from . ' ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage));
     $stmt->execute($params);
-    return array_map('bms_with_listed_post_title', $stmt->fetchAll() ?: []);
+    return ['items' => array_map('bms_with_listed_post_title', $stmt->fetchAll() ?: []), 'total' => $total, 'page' => $page, 'total_pages' => $totalPages];
 }
 
 /** UTC storage, site-local display, and an unambiguous machine datetime. */

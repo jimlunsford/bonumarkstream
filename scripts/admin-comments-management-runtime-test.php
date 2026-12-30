@@ -9,11 +9,12 @@
  * a browser submits them; deleting asks first, and confirming, for one
  * comment or two, deletes what it names without a PHP warning; a bulk action
  * with nothing selected says so. The status filters hold each count as its
- * own element. Accounts has a hidden column header row, one list of records
- * with Manage Account and one Actions menu each (Approve Account, Activate
- * Account), separate pending verification and approval counts, account
- * pictures, no table and no creation form; Add Commenter asks password
- * managers not to fill its fields.
+ * own element, and each list has pages of fifty, with the count of all.
+ * Accounts has a hidden column header row, one list of records with Manage
+ * Account and one Actions menu each (Approve Account, Activate Account),
+ * separate pending verification and approval counts, account pictures, no
+ * table and no creation form; Add Commenter asks password managers not to
+ * fill its fields.
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
@@ -521,25 +522,44 @@ foreach ([['2026-08-05 21:31:50', 'Aug 5, 2026 5:31 PM America/Indiana/Indianapo
     bts_check(html_entity_decode($time[1] ?? '', ENT_QUOTES, 'UTF-8') === $shown, 'A ' . $season . ' comment time reads on the site clock in the Comments screen (' . ($time[1] ?? 'no time shown') . ')');
 }
 
-// Existing list cap applies independently to each status and matching query.
-// Normalize the real public submission date for clock-independent ordering.
+// Fifty a page, for each status and for what a search finds, with the count of
+// all. The real public submission's date is set, so the order is known.
 $pdo->exec("UPDATE `{$prefix}comments` SET created_at='2026-01-01 12:00:00'");
 for ($n = 0; $n < 205; $n++) {
     $seed->execute(['other-post', $posts['other-post'], $commenterId, 'Limit fixture ' . $n, 'approved', '2026-04-01 12:00:00', '2026-04-01 12:00:00', '2026-04-01 12:00:00']);
 }
 $lastId = (int)$pdo->lastInsertId();
+$summary = static fn(string $html): string => bms_comments_test_text(bms_comments_test_xpath($html)->query('//p[@class="comments-list-summary"]')->item(0));
+$pages = static fn(string $html): array => array_map(static fn(DOMElement $link): string => bms_comments_test_text($link) . ' → ' . $link->getAttribute('href'), iterator_to_array(bms_comments_test_xpath($html)->query('//nav[@aria-label="Comment pages"]//a')));
 foreach (['approved', 'pending', 'trash'] as $status) {
     $pdo->prepare("UPDATE `{$prefix}comments` SET status=? WHERE body LIKE 'Limit fixture %'")->execute([$status]);
-    foreach (['', '&q=Limit%20fixture'] as $search) {
-        $response = bts_request($site, '/admin/comments.php?status=' . $status . $search, $owner);
-        $shown = bms_comments_test_ids($response['body']);
-        bts_expect($response['status'] === 200 && $shown === range($lastId, $lastId - 199), ucfirst($status) . ' preserves the 200-record cap and ID order for equal dates' . ($search === '' ? '' : ' with a matching search'));
+    $total = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}comments` WHERE status=" . $pdo->quote($status))->fetchColumn();
+    foreach (['' => $total, '&q=Limit+fixture' => 205] as $search => $found) {
+        $label = ucfirst($status) . ($search === '' ? '' : ' with a search');
+        $matching = $search === '' ? '' : ' matching your search';
+        $address = '/admin/comments.php?status=' . $status . $search;
+        $response = bts_request($site, $address, $owner);
+        bts_expect($response['status'] === 200 && bms_comments_test_ids($response['body']) === range($lastId, $lastId - 49), $label . ': the first page lists the newest 50, by ID for equal dates');
+        bts_check_same([$summary($response['body']), $pages($response['body'])], ['Comments 1 to 50 of ' . $found . $matching . ' · Newest first', ['Next → ' . $address . '&page=2']], $label . ': what the first page says of itself, and its links');
+        $response = bts_request($site, $address . '&page=2', $owner);
+        bts_check_same([bms_comments_test_ids($response['body']) === range($lastId - 50, $lastId - 99), $pages($response['body'])], [true, ['Previous → ' . $address, 'Next → ' . $address . '&page=3']], $label . ': the second page lists the next 50, and links the pages beside it');
+        foreach (['5', '99', 'x'] as $asked) {
+            $response = bts_request($site, $address . '&page=' . $asked, $owner);
+            $first = $asked === 'x' ? 1 : 201;
+            $ids205 = bms_comments_test_ids($response['body']);
+            bts_check($response['status'] === 200 && count($ids205) === ($first === 1 ? 50 : $found - 200) && $ids205[0] === $lastId - $first + 1 && str_starts_with($summary($response['body']), 'Comments ' . $first . ' to '), $label . ': page ' . $asked . ' is ' . ($first === 1 ? 'the first' : 'the last, with comment 201 and older') . ' (' . $summary($response['body']) . ')');
+        }
     }
     $filters = bts_links(bts_landmark($response['body'], 'comments-content-filter'));
     $statusLink = array_values(array_filter($filters, static fn(array $link): bool => str_contains($link['href'], 'status=' . $status)))[0];
-    $total = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}comments` WHERE status=" . $pdo->quote($status))->fetchColumn();
-    bts_expect($total > 200 && str_contains($statusLink['label'], (string)$total), ucfirst($status) . ' count includes records beyond the retrieval cap');
+    bts_expect($total > 200 && str_contains($statusLink['label'], (string)$total), ucfirst($status) . ' count is of all pages');
 }
+// An action on the second page comes back to it.
+$response = bts_request($site, '/admin/comments.php?status=trash&page=2', $owner);
+$restored = bms_comments_test_ids($response['body'])[0];
+$response = bms_comments_test_press($site, $owner, $response['body'], 'Trash comments', (string)$restored, 'Restore as approved: comment ' . $restored . ' by ' . bms_comments_test_row($pdo, $prefix, 'users', $commenterId)['display_name']);
+bts_check_same([$response['location'], bms_comments_test_row($pdo, $prefix, 'comments', $restored)['status']], ['/admin/comments.php?status=trash&page=2', 'approved'], 'An action on the second page: where it leads, and what became of the comment');
+
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Comments and account management introduce no migrations');
 
 // The two screens in the Admin shell: each loads its own stylesheet, and
