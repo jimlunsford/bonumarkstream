@@ -568,7 +568,8 @@ bms_acct_section('first-comment', 'First comment hold', static function () use (
     $page = bts_request($site, '/admin/comments.php?status=pending', $owner, null, ['bind' => '127.0.0.20']);
     bts_request($site, '/admin/comments.php?status=pending', $owner, ['csrf_token' => bts_token($page['body']), 'moderation_action' => 'approve', 'comment_id' => $commentId], ['bind' => '127.0.0.20']);
     bms_acct_comment($kate, '127.0.0.21', 'Kate third comment');
-    bts_check((bms_acct_row('comments', "body = 'Kate third comment'")['status'] ?? '') === 'approved', 'After the owner approves one, the commenter\'s comments follow the normal setting');
+    bts_check((bms_acct_row('comments', "body = 'Kate third comment'")['status'] ?? '') === 'approved', 'After the owner approves one, the commenter\'s comments show right away');
+    bts_check(str_contains(bts_request($site, '/admin/registration.php', $owner, null, ['bind' => '127.0.0.20'])['body'], 'After that, their comments show right away.'), 'The Registration screen says so too');
 });
 
 // ------------------------------------------------------------------

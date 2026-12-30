@@ -824,6 +824,7 @@ bts_section('Commenter accounts', static function () use ($site, &$owner, $pdo, 
         'Accounts has no Add commenter form; its Add Commenter action opens the Add Commenter screen');
     $new = bts_request($site, '/admin/user-new.php', $owner);
     $xpath = bms_comments_test_xpath($new['body']);
+    bts_check(str_contains($new['body'], 'Commenters can manage their profile and comment on Stream Posts.'), 'Add Commenter says what a commenter can do, and names no setting');
     $form = $xpath->query('//form[.//input[@name="new_commenter_username"]]')->item(0);
     $fields = [];
     foreach (['new_commenter_username', 'new_commenter_display_name', 'new_commenter_email', 'new_commenter_password'] as $field) {

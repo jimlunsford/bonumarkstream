@@ -194,7 +194,7 @@ bms_admin_header('Registration', [
           <input type="checkbox" name="comments_hold_first_comment" value="1" <?= $holdFirstComment ? 'checked' : '' ?>>
           <span>
             <strong>Hold a new commenter's first comment for review</strong>
-            <small>Comments wait in Comments, Pending, until you approve one from that commenter. After that, their comments follow the normal setting.</small>
+            <small>Comments wait in Comments, Pending, until you approve one from that commenter. After that, their comments show right away.</small>
           </span>
         </label>
       </div>
