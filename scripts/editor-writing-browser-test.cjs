@@ -791,6 +791,41 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await read(), '- alpha\n\nbeta', 'Bullets on a paragraph that was there makes a list');
     await fill('alpha **x**\n\nbeta\n\nc'); await select('p', 0, 'p[data-md-block="1"]', -1); await page.click('[data-command="insertOrderedList"]');
     same(await read(), '1. alpha **x**\n2. beta\n\nc', 'Numbers on two makes a list of two');
+    // On items of a list in a list, which the browser leaves in the middle of
+    // the item above: each line the pane shows is stored as one (Work 94).
+    const shown = () => page.evaluate(() => document.querySelector('#visual-editor').innerText.split('\n').map((line) => line.trim()).filter(Boolean));
+    const at = (words) => page.evaluate((words) => {
+      const visual = document.querySelector('#visual-editor'); const range = document.createRange();
+      words.forEach((word, index) => {
+        const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode() && !walker.currentNode.data.includes(word)) { /* the next text */ }
+        const start = walker.currentNode.data.indexOf(word);
+        if (index === 0) { range.setStart(walker.currentNode, start + (words.length > 1 ? 0 : word.length)); range.collapse(true); }
+        if (index === 1) { range.setEnd(walker.currentNode, start + word.length); }
+      });
+      visual.focus(); getSelection().removeAllRanges(); getSelection().addRange(range);
+    }, words);
+    const [bullets, numbers] = ['insertUnorderedList', 'insertOrderedList'];
+    const nested = '- milk\n  - monday\n  - eggs\n- bread';
+    for (const [start, steps, expected] of [
+      [nested, [['monday'], bullets], '- milk\n- monday\n  - eggs\n- bread'],
+      [nested, [['eggs'], bullets], '- milk\n  - monday\n- eggs\n- bread'],
+      [nested, [['monday', 'eggs'], bullets], '- milk\n- monday\n- eggs\n- bread'],
+      [nested, [['monday'], bullets, ['monday'], 'Enter', 'x', ['milk'], 'Enter', 'y'], '- milk\n- y\n- monday\n- x\n  - eggs\n- bread'],
+      ['1. milk\n   1. monday\n   2. eggs\n2. bread', [['monday'], numbers], '1. milk\n2. monday\n   1. eggs\n2. bread'],
+      ['- **milk** and\n  - *monday* [soup](https://example.com/)\n- bread', [['soup'], bullets], '- **milk** and\n- *monday* [soup](https://example.com/)\n- bread'],
+      ['- milk\n  - monday\n    - tea\n    - eggs\n  - jam\n- bread', [['tea'], bullets], '- milk\n  - monday\n  - tea\n    - eggs\n  - jam\n- bread'],
+      // Its text comes to stand after a list, or in one element with it.
+      ['- milk\n  - monday\n  - eggs\n    - bread\n- tea', [['bread'], bullets, ['eggs'], bullets], '- milk\n  - monday\n- eggs\n- bread\n- tea'],
+      ['- milk\n- **monday**\n  1. **eggs**\n     - bread\n  1. tea', [['monday', 'eggs'], bullets], '- milk\n- **eggs**\n     - bread\n- **monday**\n\n1. tea'],
+    ]) {
+      await fill(start);
+      for (const one of steps) {
+        if (Array.isArray(one)) { await at(one); } else if (/^insert/.test(one)) { await page.click('[data-command="' + one + '"]'); } else if (one === 'Enter') { await key(one); } else { await page.keyboard.type(one); }
+      }
+      const seen = await shown(); const stored = await read(); await mode('visual');
+      same([stored, await shown()], [expected, seen], steps.map((one) => Array.isArray(one) ? one.join(' to ') : one).join(' | ') + ' in ' + start.replace(/\n+/g, ' / '));
+    }
   });
 
   await step('Media and rules', async () => {

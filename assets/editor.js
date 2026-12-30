@@ -2296,18 +2296,40 @@
     return node.nodeType === Node.ELEMENT_NODE && /^(ul|ol)$/i.test(node.tagName);
   }
 
-  function mdListItemText(item) {
-    return mdInlineLine(Array.from(item.childNodes).filter(function (child) {
-      return !mdIsList(child);
-    }));
+  // What is in a list item, in the order it shows, each part on lines of its
+  // own: its text, as the nodes that hold it, then a list or an item, then text
+  // again, and so on. Only a list comes after an item's text as it is rendered.
+  // When Bullets or Numbers is pressed on an item of a list in a list, the
+  // browser leaves that item right in the one above, or its text after a list,
+  // or puts all of it in one element, such as a span or bold.
+  function mdItemParts(item) {
+    const parts = [[]];
+    Array.from(item.childNodes).forEach(function (node) {
+      if (mdIsList(node) || node.nodeName === 'LI') {
+        parts.push(node, []);
+      } else if (node.nodeType !== Node.ELEMENT_NODE || !node.querySelector('ul, ol, li')) {
+        parts[parts.length - 1].push(node);
+      } else {
+        mdItemParts(node).forEach(function (part) {
+          if (!Array.isArray(part)) { parts.push(part, []); return; }
+          const holder = node.cloneNode(false);
+          holder.removeAttribute('data-md');
+          part.forEach(function (inner) { holder.appendChild(inner.cloneNode(true)); });
+          if (part.length) { parts[parts.length - 1].push(holder); }
+        });
+      }
+    });
+    return parts;
   }
 
-  // A list item as it looks, without the lists nested under it.
+  function mdListItemText(item) {
+    return mdInlineLine(mdItemParts(item)[0]);
+  }
+
+  // A list item as it looks, without what comes after its own text.
   function mdItemSignature(item) {
-    const copy = item.cloneNode(true);
-    Array.from(copy.childNodes).forEach(function (child) {
-      if (mdIsList(child)) { copy.removeChild(child); }
-    });
+    const copy = item.cloneNode(false);
+    mdItemParts(item)[0].forEach(function (node) { copy.appendChild(node.cloneNode(true)); });
     return copy.outerHTML;
   }
 
@@ -2503,6 +2525,9 @@
   //   number the list starts at.
   // - An item with no text is left out, and the lists under it go under the
   //   item before it.
+  // - What comes in an item after its own text (mdItemParts()) is written after
+  //   it, in that order: another item and more text on the same level, and a
+  //   list under the item before it.
   function mdListLines(level, block, list) {
     const lines = [];
     const claimed = {};
@@ -2564,10 +2589,12 @@
 
     function walk(nodes, ordered, start, parent) {
       let previous = null;
-      nodes.forEach(function (child) {
+      function add(text) {
+        if (text !== '') { previous = write(null, false, text, ordered, start, parent); }
+      }
+      nodes.forEach(function visit(child) {
         if (child.nodeType === Node.TEXT_NODE) {
-          const text = mdTrim(mdInline(child, true));
-          if (text !== '') { previous = write(null, false, text, ordered, start, parent); }
+          add(mdTrim(mdInline(child, true)));
           return;
         }
         if (child.nodeType !== Node.ELEMENT_NODE) { return; }
@@ -2588,10 +2615,8 @@
           previous = write(original, unchanged, text, ordered, start, parent);
         }
         if (isItem) {
-          Array.from(child.childNodes).forEach(function (nested) {
-            if (mdIsList(nested)) {
-              walk(Array.from(nested.childNodes), nested.tagName.toLowerCase() === 'ol', mdListStart(nested), previous || parent);
-            }
+          mdItemParts(child).slice(1).forEach(function (part) {
+            if (Array.isArray(part)) { add(mdInlineLine(part)); } else { visit(part); }
           });
         }
       });
