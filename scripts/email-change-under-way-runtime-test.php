@@ -39,9 +39,12 @@ const ECU_REFUSED = 'Your account could not be updated. Sign in again and retry.
 // from the statement that takes the account's row for it where there is
 // one, the removal of the address there, and the account editor's update.
 const ECU_STORE_CHANGE = '/^(SELECT status, session_version FROM \S+users WHERE id = :id FOR UPDATE|UPDATE \S+users SET pending_email = :pending_email)/';
-const ECU_REMOVE_ADDRESS = "/^UPDATE \\S+users SET username = :username, email = ''/";
-const ECU_STORE_USERNAME = '/^UPDATE \S+users SET username = :username, updated_at/';
-const ECU_EDITOR_UPDATE = '/^UPDATE \S+users SET username = :username, display_name = :display_name, email = :email/';
+// The last three take the account's row first, to know which address the
+// sitemap lists: a remedy waits from there on until the change is made.
+const ECU_TAKE_ACCOUNT = 'SELECT username, status, profile_visibility FROM \S+users WHERE id = \? FOR UPDATE';
+const ECU_REMOVE_ADDRESS = '/^(' . ECU_TAKE_ACCOUNT . "|UPDATE \\S+users SET username = :username, email = '')/";
+const ECU_STORE_USERNAME = '/^(' . ECU_TAKE_ACCOUNT . '|UPDATE \S+users SET username = :username, updated_at)/';
+const ECU_EDITOR_UPDATE = '/^(' . ECU_TAKE_ACCOUNT . '|UPDATE \S+users SET username = :username, display_name = :display_name, email = :email)/';
 
 $work = bts_temp_dir('email-change-under-way');
 $hold = $work . '/hold';
