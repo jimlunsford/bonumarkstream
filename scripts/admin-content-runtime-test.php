@@ -1036,15 +1036,17 @@ bts_section('A list that can\'t be read says so', static function () use ($site,
         $pdo->exec("RENAME TABLE `{$prefix}trash_away` TO `{$prefix}trash`");
         $says = html_entity_decode(strip_tags(bts_request($site, '/admin/index.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
         bts_check(str_contains($says, 'Trash can’t be read, so nothing was deleted.') && !str_contains($says, 'emptied.') && $inTrash($kind) === $before, 'Empty Trash, while it can\'t be read, says that nothing was deleted (' . $kind . ')');
-        // The second one can't be deleted.
+        // The second one can't be deleted while a row of another table names it.
         $second = (int)$pdo->query("SELECT id FROM `{$prefix}trash` WHERE original_status " . ($kind === 'page' ? 'IN' : 'NOT IN') . " ('page_draft', 'page_published') ORDER BY deleted_at DESC, id DESC LIMIT 1 OFFSET 1")->fetchColumn();
-        $pdo->exec("CREATE TRIGGER `{$prefix}trash_stays` BEFORE DELETE ON `{$prefix}trash` FOR EACH ROW BEGIN IF OLD.id = {$second} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'It stays.'; END IF; END");
+        $type = (string)$pdo->query("SHOW COLUMNS FROM `{$prefix}trash` LIKE 'id'")->fetch(PDO::FETCH_ASSOC)['Type'];
+        $pdo->exec("CREATE TABLE `{$prefix}trash_stays` (trash_id {$type} NOT NULL, FOREIGN KEY (trash_id) REFERENCES `{$prefix}trash` (id)) ENGINE=InnoDB");
         try {
+            $pdo->exec("INSERT INTO `{$prefix}trash_stays` VALUES ({$second})");
             $says = $act($script, [$field => '1']);
         } finally {
-            $pdo->exec("DROP TRIGGER IF EXISTS `{$prefix}trash_stays`");
+            $pdo->exec("DROP TABLE IF EXISTS `{$prefix}trash_stays`");
         }
-        bts_check(str_contains($says, 'Emptying Trash stopped:') && str_contains($says, '1 of ' . $before . ' was permanently deleted before that. The others are still in Trash.') && !str_contains($says, 'It stays.') && $inTrash($kind) === $before - 1, 'When it stops half way it says how many were deleted (' . $says . ')');
+        bts_check(str_contains($says, 'Emptying Trash stopped:') && str_contains($says, '1 of ' . $before . ' was permanently deleted before that. The others are still in Trash.') && !str_contains($says, 'parent row') && $inTrash($kind) === $before - 1, 'When it stops half way it says how many were deleted (' . $says . ')');
         $says = $act($script, [$field => '1']);
         bts_check(str_contains($says, 'rash emptied. ' . ($before - 1) . ' ') && $inTrash($kind) === 0, 'The next time it empties the rest (' . $says . ')');
     }
