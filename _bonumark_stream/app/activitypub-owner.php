@@ -1002,8 +1002,8 @@ function bms_activitypub_owner_interaction_key(string $type, string $targetUri):
 /**
  * The site's copy of the note $objectUri, when the note wasn't sent to the
  * public or an earlier version didn't keep whom it was sent to, or null. Its
- * server may not give it out again: only a like, which tells its author and
- * nobody else, goes by the copy then.
+ * server may not give it out again: a like and an answer go by the copy then
+ * (bms_activitypub_note_to_like_or_answer()), and a boost doesn't.
  */
 function bms_activitypub_kept_private_note(string $objectUri): ?array
 {
@@ -1014,6 +1014,25 @@ function bms_activitypub_kept_private_note(string $objectUri): ?array
         && !bms_activitypub_actor_is_blocked((string)$note['actor_uri']) ? $note : null;
 }
 
+/**
+ * The note $targetUri for the owner to like or answer: the site's copy of
+ * the last 15 minutes, the note as its server gives it out now, or, where
+ * the server doesn't, the copy of one that wasn't sent to the public
+ * (bms_activitypub_kept_private_note()). A server that says the note is gone
+ * is believed, and a database that fails is not the server's answer.
+ */
+function bms_activitypub_note_to_like_or_answer(string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): array
+{
+    try {
+        return bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        $gone = $e instanceof BmsActivityPubSecurityException && $e->httpStatus() === 410;
+        return ($gone ? null : bms_activitypub_kept_private_note(trim($targetUri))) ?? throw $e;
+    }
+}
+
 function bms_activitypub_owner_interact(string $type, string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): array
 {
     if (!bms_activitypub_enabled()) {
@@ -1022,16 +1041,7 @@ function bms_activitypub_owner_interact(string $type, string $targetUri, ?callab
     if (!in_array($type, ['Like', 'Announce'], true)) {
         throw new InvalidArgumentException('Unsupported owner interaction.');
     }
-    try {
-        $object = bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
-    } catch (Throwable $e) {
-        // A server that says the note is gone is believed.
-        $gone = $e instanceof BmsActivityPubSecurityException && $e->httpStatus() === 410;
-        $object = $type === 'Like' && !$gone ? bms_activitypub_kept_private_note(trim($targetUri)) : null;
-        if ($object === null) {
-            throw $e;
-        }
-    }
+    $object = $type === 'Like' ? bms_activitypub_note_to_like_or_answer($targetUri, $fetcher, $resolver) : bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
     if ($type === 'Announce') {
         // An earlier version didn't keep whom a note was sent to: its server
         // is asked once more.
@@ -1123,12 +1133,12 @@ function bms_activitypub_owner_undo_interaction(int $interactionId): array
     });
 }
 
-function bms_activitypub_owner_reply_remote_object(string $targetUri): array
+function bms_activitypub_owner_reply_remote_object(string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): array
 {
     if (!bms_activitypub_enabled()) {
         throw new RuntimeException('ActivityPub is disabled.');
     }
-    $object = bms_activitypub_fetch_remote_object($targetUri, false);
+    $object = bms_activitypub_note_to_like_or_answer($targetUri, $fetcher, $resolver);
     if (bms_activitypub_actor_is_blocked((string)$object['actor_uri'])) {
         throw new BmsActivityPubSecurityException('The target actor is blocked.', 403);
     }
@@ -1165,12 +1175,12 @@ function bms_activitypub_attach_owner_reply_target(int $postId, array $object): 
     return bms_activitypub_reply_target_for_post($postId) ?? [];
 }
 
-function bms_activitypub_save_owner_reply_post(array $page, string $section, string $filename, ?int $authorId, string $targetUri): int
+function bms_activitypub_save_owner_reply_post(array $page, string $section, string $filename, ?int $authorId, string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): int
 {
     if (!in_array($section, ['drafts', 'scheduled', 'published'], true)) {
         throw new InvalidArgumentException('The reply post status is invalid.');
     }
-    $object = bms_activitypub_owner_reply_remote_object($targetUri);
+    $object = bms_activitypub_owner_reply_remote_object($targetUri, $fetcher, $resolver);
     $pdo = bms_db();
     $ownsTransaction = !$pdo->inTransaction();
     if ($ownsTransaction) {

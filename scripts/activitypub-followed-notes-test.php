@@ -27,7 +27,8 @@
  *   that link (Work 93);
  * - a note that wasn't sent to the public, and that its server doesn't give
  *   out again, can be liked by the copy the site has, and not boosted
- *   (Work 93);
+ *   (Work 93), and answered, for the same people as within the 15 minutes
+ *   the copy is good for (Work 94);
  * - a followed account's note whose link is longer than 500 bytes is kept,
  *   and links to its id instead, in the inbox and in the owner's like,
  *   boost or reply of a note the site fetches.
@@ -442,6 +443,51 @@ bts_section('A note its server doesn\'t give out again is liked by the copy the 
     $documents[$id(0)] = $note($account, 'quiet-0', $followers + ['content' => '<p>As it is now.</p>']);
     $act('Like', $id(0));
     bts_check($cached($id(0))['content_text'] === 'As it is now.', 'Given out again, it is kept as it is now');
+});
+
+bts_section('A note its server doesn\'t give out again is answered by the copy the site has', static function () use ($follow, $send, $note, $wrap, $cached, &$documents, &$fetches, $fetcher, $resolver): void {
+    $account = $follow('https://quiet.example/users/vera', '198.51.100.92');
+    $follow('https://friends.example/users/finn', '198.51.100.93');
+    $followers = ['to' => [$account . '/followers']];
+    $id = static fn(int $number): string => $account . '/notes/hushed-' . $number;
+    $asked = static fn(string $url): array => $url === $id(4) ? throw new BmsActivityPubSecurityException('The remote document is gone.', 410) : $fetcher($url);
+    /** Answer a note, as Quick Post saves it: whom the answer is for, what it answers and the servers it goes to, or why not. */
+    $answer = static function (string $objectUri, string $slug, string $section = 'published') use ($asked, $resolver): array {
+        $page = bms_parse_markdown_string(bms_build_markdown_document([
+            'title' => $slug, 'slug' => $slug, 'status' => 'published', 'content_type' => 'stream', 'date' => gmdate('Y-m-d'), 'description' => '',
+            'category' => 'Stream', 'tags' => [], 'stream_created_at' => gmdate('Y-m-d H:i:s'),
+        ], 'An answer.'));
+        try {
+            $postId = bms_activitypub_save_owner_reply_post($page, $section, $slug . '.md', 1, $objectUri, $asked, $resolver);
+        } catch (Throwable $e) {
+            return [$e->getMessage()];
+        }
+        $sent = bms_db()->prepare('SELECT e.payload_json, d.inbox_url FROM ' . bms_table('activitypub_deliveries') . ' d INNER JOIN ' . bms_table('activitypub_publication_events') . " e ON e.id = d.event_id WHERE d.delivery_type = 'publication' AND e.post_id = ? ORDER BY d.inbox_url");
+        $sent->execute([$postId]);
+        $rows = $sent->fetchAll(PDO::FETCH_ASSOC);
+        $activity = (array)json_decode((string)($rows[0]['payload_json'] ?? ''), true);
+        $object = (array)($activity['object'] ?? []);
+        return ['type' => $activity['type'] ?? '', 'to' => $object['to'] ?? null, 'cc' => $object['cc'] ?? null, 'answers' => basename((string)($object['inReplyTo'] ?? bms_activitypub_reply_target_for_post($postId)['in_reply_to_uri'] ?? '')),
+            'names' => array_column((array)($object['tag'] ?? []), 'href'), 'servers' => array_column($rows, 'inbox_url')];
+    };
+    $got = $within = [];
+    $kinds = ['to its followers' => $followers, 'to the owner alone' => ['to' => ['https://example.test/activitypub/actor']], 'kept by an earlier version, which didn\'t say whom it was for' => $followers, 'to the public' => [], 'gone from its server' => $followers, 'deleted here' => $followers];
+    foreach ($kinds as $what => $addresses) {
+        $number = count($got);
+        $response = $send($wrap('Create', $note($account, 'hushed-' . $number, $addresses), 'hushed-' . $number), '198.51.100.92');
+        bts_expect($response['result'] === 'remote_note_cached', 'The note ' . $what . ' is taken (' . bts_show($response) . ')');
+        $within[$what] = $answer($id($number), 'within-' . $number);
+        // The 15 minutes its copy is good for are over.
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_objects') . ' SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE)' . ($number === 2 ? ", metadata_json = '{}'" : '') . ($number === 5 ? ", lifecycle_state = 'deleted'" : '') . ' WHERE object_uri = ?')->execute([$id($number)]);
+        $got[$what] = $answer($id($number), 'after-' . $number);
+    }
+    bts_check($within['to its followers']['answers'] === 'hushed-0' && $within['to its followers']['names'] === [$account] && in_array($account, (array)$within['to its followers']['cc'], true) && $within['to its followers']['servers'] !== [],
+        'Within the 15 minutes, an answer names its writer, and goes to their server (' . bts_show($within['to its followers']) . ')');
+    $expected = array_replace($within, ['to the public' => ['The remote document was not available.'], 'gone from its server' => ['The remote document is gone.'], 'deleted here' => ['The remote object is permanently deleted in the local cache.']]);
+    bts_check_same($got, $expected, 'After them, an answer to one that was sent');
+    bts_check($answer($id(0), 'later-draft', 'drafts')['answers'] === 'hushed-0', 'One saved as a draft answers it too');
+    bms_activitypub_block_actor($account);
+    bts_check(count($answer($id(1), 'to-a-blocked-one')) === 1, 'Not one by an account the owner has blocked since');
 });
 
 bts_section('A note whose link is longer than 500 bytes is kept, and links to its id', static function () use ($follow, $send, $note, $wrap, $cached, $brief, &$documents, $fetcher, $resolver): void {
