@@ -498,13 +498,16 @@ function bms_import_pictures_token(string $previewToken): string
  * fetches those of the item it has come to until its time is up, and keeps
  * each as it comes, in a private folder. The next step goes on with the next
  * one, also when the server ended the step while it waited. How often in a
- * row a server didn't answer counts for the whole import: after SILENT times
- * it isn't asked again.
+ * row a server kept a step waiting and didn't answer counts for the whole
+ * import: after SILENT times it isn't asked again. One that refuses at once,
+ * as while it starts again, costs nothing, and is.
  */
 final class BMS_ImportPictures
 {
     /** How often in a row a server may not answer. */
     public const SILENT = 3;
+    /** From how many seconds on a request without an answer kept the step waiting. */
+    private const WAITED = 1.0;
 
     private string $folder;
     private bool $made;
@@ -572,16 +575,18 @@ final class BMS_ImportPictures
             $asked = true;
             $this->state['asking'] = [$key, $server];
             $keeps = $this->save();
+            $began = microtime(true);
             $image = bms_import_download_remote_images([$url => $href])[$url];
+            $waited = microtime(true) - $began >= self::WAITED;
             if ($this->made && !is_dir($this->folder)) {
                 bms_import_discard_remote_images([$image]);
                 throw new BMS_ImportPreviewGone();
             }
             $this->state['asking'] = [];
-            if ($image instanceof BMS_ImportServerSilent) {
-                $this->state['silent'][$server] = (int)($this->state['silent'][$server] ?? 0) + 1;
-            } else {
+            if (!$image instanceof BMS_ImportServerSilent) {
                 unset($this->state['silent'][$server]);
+            } elseif ($waited) {
+                $this->state['silent'][$server] = (int)($this->state['silent'][$server] ?? 0) + 1;
             }
             $images[$url] = $this->keep($key, $image);
             $keeps = $this->save() && $keeps && $this->kept($key) !== null;

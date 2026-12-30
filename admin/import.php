@@ -558,7 +558,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_import_preview_release_files($preview);
                 bms_import_step_end('done', $message, 'warning', bms_import_page_url(1, (string)array_key_first(array_filter($results))));
             }
-            bms_import_clear_preview();
+            bms_import_finish_preview($preview);
             $redirectStatus = $targetStatus === 'original' ? 'all' : ($targetStatus === 'published' ? 'published' : 'draft');
             bms_import_step_end('done', $message, 'success', bms_admin_url('content.php' . ($redirectStatus === 'all' ? '' : '?status=' . $redirectStatus)));
         } catch (BMS_ImportPreviewGone) {
