@@ -43,7 +43,7 @@ try {
             $autosave = $earlier;
         }
         if (!$autosave) {
-            echo json_encode(['ok' => true, 'autosave' => null]);
+            echo json_encode(['ok' => true, 'autosave' => null, 'now' => bms_autosave_now()]);
             exit;
         }
         $autosaveFields = is_array($autosave['fields'] ?? null) ? $autosave['fields'] : [];
@@ -60,6 +60,7 @@ try {
                 'updated_at' => (string)($autosave['updated_at'] ?? ''),
                 'fields' => is_array($autosave['fields'] ?? null) ? $autosave['fields'] : [],
             ],
+            'now' => bms_autosave_now(),
         ]);
         exit;
     }
