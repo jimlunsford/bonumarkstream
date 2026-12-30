@@ -797,7 +797,7 @@ A fresh install, rather than an upgrade, asks for a one-time setup key from `_bo
 
 ### An upgrade that was stopped
 
-A host that ends long requests, a server that restarts, or a full disk can stop an upgrade part way. **Run the same package again**, from Admin → Upgrade or with the owner-run script, whichever you like: it goes on from where the first one stopped. Until then another package is refused.
+A host that ends long requests, a server that restarts, or a full disk can stop an upgrade part way. **Run the same package again**, from Admin → Upgrade or with the owner-run script, whichever you like: it goes on from where the first one stopped. Where the disk is full, the message says so: free some space first. Until then another package is refused.
 
 - **Among the files:** the database was not changed. For up to ten minutes the pages say that the site is being updated. Open Admin → Upgrade: it puts the rest of the files in place, so that Admin runs one version, says that the upgrade was stopped, and takes the same package again. The owner-run script puts them in place too, and then asks you to run the same command a second time.
 - **While it changed the database:** the new files stay, and no older software is put back over a database that may have changed. The changes that finished are kept, and the same package goes on with the rest. If it stops there again, the reason is in PHP's error log. The usual one is that the database user in `_bonumark_stream/config.php` lacks a right: it needs `CREATE`, `ALTER`, `INDEX` and `DROP` on the site's database.

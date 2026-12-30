@@ -615,6 +615,42 @@ bts_section('A strict umask, and what is in an upgrade\'s way', static function 
 });
 bts_site_stop($site);
 
+bts_section('A disk that fills while the new files are put in place', static function () use ($same, $serverIni, $later, $rules): void {
+    // From that moment on, no other file of the site's upgrader can be written.
+    $site = bts_site_start(['source' => $same['root'], 'php_ini' => $serverIni]);
+    $root = bts_site($site)['root'];
+    file_put_contents($root . '/.htaccess', $rules);
+    $full = $root . '/_bonumark_stream/tmp/full';
+    $upgrader = $root . '/_bonumark_stream/app/upgrader.php';
+    $fill = static function () use ($upgrader): void {
+        $code = (string)file_get_contents($upgrader);
+        $is = "(is_file(bms_root_path('tmp/full')) || (preg_match('/\"step\": \"placing\"/', (string)@file_get_contents(bms_upgrade_marker_path())) === 1 && touch(bms_root_path('tmp/full'))))";
+        $code = str_replace(['return @file_put_contents($path, $contents) === strlen($contents);', '|| @file_put_contents($temporary, $contents) !== strlen($contents)'], ["return !{$is} && @file_put_contents(\$path, \$contents) === strlen(\$contents);", "|| {$is} || @file_put_contents(\$temporary, \$contents) !== strlen(\$contents)"], $code, $replaced);
+        bts_expect($replaced === 1, 'The disk can fill');
+        file_put_contents($upgrader, $code);
+    };
+    $owner = bts_sign_in($site)['cookies'];
+    $fill();
+    $package = $later('99.0.90');
+    $said = implode(' ', bui_upgrade($site, $owner, $package['zip']));
+    clearstatcache();
+    bts_check(is_file($full) && bui_pages($site) === [200, 200, 200, 200, 200] && trim((string)file_get_contents($root . '/VERSION')) === '99.0.90' && bui_marker($root) === [] && str_contains($said, 'Upgrade complete.'), 'The upgrade goes on without room for another file, and the site answers (' . bts_show([bui_pages($site), bui_marker($root)]) . ' ' . substr($said, 0, 200) . ')');
+    // The database has no room either: it stops there.
+    @unlink($full);
+    $fill();
+    $package = $later('99.0.91', "return ['DELETE FROM `{{prefix}}has_room`'];");
+    $said = implode(' ', bui_upgrade($site, $owner, $package['zip']));
+    bts_check(bui_pages($site) === [200, 200, 200, 200, 200] && (bui_marker($root)['status'] ?? '') === 'recovery_required', 'One that stops at the database leaves a site that answers, and the note that it stopped');
+    bts_check(str_contains($said, 'stopped after the database migration phase began.') && str_contains($said, 'The server\'s disk is full, or your hosting account has used all of its space. Free some first.'), 'It names the disk (' . $said . ')');
+    @unlink($full);
+    $page = bts_request($site, '/admin/upgrade.php', $owner)['body'];
+    bts_check(!str_contains($page, 'disk is full') && str_contains(html_entity_decode($page, ENT_QUOTES), 'If it stops there again, the reason is in the server\'s PHP error log.'), 'With room again, Upgrade names the disk no more');
+    bts_pdo()->exec('CREATE TABLE `' . bts_site($site)['prefix'] . 'has_room` (id INT)');
+    $said = implode(' ', bui_upgrade($site, $owner, $package['zip']));
+    bts_check(str_contains($said, 'Upgrade complete.') && bui_marker($root) === [] && bui_pages($site) === [200, 200, 200, 200, 200], 'The same package finishes the upgrade then');
+    bts_site_stop($site);
+});
+
 bts_section('Finishing an upgrade an earlier version\'s upgrader ran', static function () use ($same, $serverIni, $rules): void {
     $hook = bts_temp_file('hook', '.php');
     // Stands in for a server that can't work with what .htaccess holds.
