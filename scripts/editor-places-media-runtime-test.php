@@ -6,6 +6,8 @@
  * - A post keeps its own copy of its place. A new place gets the position of
  *   the moment it is saved, and "Show as" changes how one post shows it.
  *   A place without an ID, as from a Markdown file, stays until Remove.
+ * - Admin's Local Places lists, counts and searches every place, and the
+ *   picker's search by name reaches those its list doesn't have.
  * - The Add a Place dialog's heading has the dialog's own style.
  * - The Add Media tiles have one layout in both editors, and the Publish card
  *   covers nothing as the page scrolls, at either width.
@@ -48,6 +50,49 @@ bts_section('The Location card, the tiles and the Publish card', static function
         bms_upsert_database_content(['slug' => 'by-hand', 'title' => 'By hand', 'description' => '', 'body' => 'Flour.', 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 10:00:00', 'location_name' => 'Old Mill', 'location_locality' => 'Hope'], 'published', 'by-hand.md', $owner);
         bts_out(['hand' => (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'by-hand'")->fetchColumn(), 'post' => $post, 'refused' => $refused, 'place' => (int)$place['id'], 'page' => (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'tiles-page'")->fetchColumn()]);
         PHP);
+    // More places than one list has.
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/places.php';
+        $insert = $pdo->prepare('INSERT INTO `' . $prefix . "places` (name, category, area_label, locality, region, country, latitude, longitude, default_display_mode, created_at, updated_at) VALUES (?, ?, ?, ?, '', '', 10, 10, ?, NOW(), NOW())");
+        for ($number = 1; $number <= 600; $number++) {
+            $insert->execute([sprintf('Place %03d', $number), $number % 2 ? 'store' : 'park', $number % 3 ? '' : 'Riverside', 'Hope', $number % 5 ? 'exact' : 'city']);
+        }
+        for ($number = 1; $number <= 40; $number++) {
+            $insert->execute([sprintf('Zulu %02d', $number), 'other', '', 'Hope', 'exact']);
+        }
+        $insert->execute(['Zulu Cafe', 'cafe', '', 'Hope', 'exact']);
+        $insert->execute(['100% Pure', 'store', '', 'Tempe', 'exact']);
+        bts_out(true);
+        PHP);
+    $total = (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . 'places`')->fetchColumn();
+    /** What Local Places says and lists at $address: its count of all, its line above the list, the names, and its pages. */
+    $directory = static function (string $address) use ($site, $owner): array {
+        $html = bts_request($site, $address, $owner)['body'];
+        preg_match_all('#<h2><a href="[^"]*place-edit\.php\?id=\d+">(.*?)</a></h2>#s', $html, $names);
+        preg_match_all('#<a class="button-link secondary" rel="(prev|next)" href="([^"]*)"#', $html, $links);
+        return ['saved' => preg_match('#<span>Saved places</span><strong>(\d+)</strong>#', $html, $m) === 1 ? (int)$m[1] : 0,
+            'says' => preg_match('#<div class="places-list-summary">\s*<span>(.*?)</span>#s', $html, $m) === 1 ? $m[1] : '',
+            'names' => array_map(static fn(string $name): string => html_entity_decode($name, ENT_QUOTES, 'UTF-8'), $names[1]), 'links' => array_map('html_entity_decode', array_combine($links[1], $links[2]))];
+    };
+    $first = $directory('/admin/places.php');
+    $all = $first['names'];
+    for ($page = $first, $pages = 1; isset($page['links']['next']) && $pages < 40; $pages++) {
+        $page = $directory((string)$page['links']['next']);
+        $all = array_merge($all, $page['names']);
+    }
+    bts_check($first['saved'] === $total && $first['says'] === 'Places 1 to 50 of ' . $total && count($all) === $total && count(array_unique($all)) === $total,
+        'Local Places counts and lists every place, in pages (' . $first['saved'] . ' of ' . $total . ', ' . count($all) . ' listed on ' . $pages . ')');
+    bts_check($all[0] === '100% Pure' && end($all) === 'Zulu Cafe' && !isset($page['links']['next'], $first['links']['prev']) && isset($page['links']['prev']), 'They go by name, from the first page to the last');
+    $searches = [];
+    foreach (['q=zulu+caf%C3%A9' => ['Zulu Cafe'], 'q=100%25' => ['100% Pure'], 'q=00_' => [], 'q=ZULU+07' => ['Zulu 07'], 'q=city+only&category=store' => 60, 'category=cafe' => 2, 'q=riverside&category=park' => 100, 'q=tempe' => ['100% Pure']] as $query => $expected) {
+        $found = $directory('/admin/places.php?' . $query);
+        $seen = is_array($expected) ? $found['names'] : (int)preg_replace('/^.* of /', '', $found['says']);
+        $searches[$query] = $seen === $expected ? 'right' : $found['says'] . ' ' . bts_show($found['names']);
+    }
+    bts_check(array_unique(array_values($searches)) === ['right'], 'A search goes through every place, in each of its words, and a category too: ' . bts_show($searches));
+    $second = $directory('/admin/places.php?q=riverside&page=2');
+    bts_check(count($second['names']) === 50 && str_contains((string)($second['links']['prev'] ?? ''), 'q=riverside') && str_contains((string)($second['links']['next'] ?? ''), 'page=3'), 'The pages of a search keep it');
+
     // The place is picked again in a form whose save is refused: the post
     // changed elsewhere after the form was opened.
     $url = '/admin/edit.php?id=' . (int)$ids['refused'];
@@ -94,6 +139,11 @@ bts_section('The Location card, the tiles and the Publish card', static function
     bts_check(($saved['location_name'] ?? '') === 'Old Diner' && ($saved['location_display_mode'] ?? '') === 'city', 'Saved, the post keeps its copy and shows it the new way: ' . bts_show([$saved['location_name'] ?? null, $saved['location_display_mode'] ?? null]));
     bts_check_same([$result['hand'] ?? null, $result['hand_area'] ?? null, $result['hand_removed'] ?? null], [[['Old Mill | Hope', true], ['Old Mill | Hope', true], [' | ', false]], 'Hope | ', ' | '],
         'A place without an ID is shown by its name, with Remove, stays through a save, and goes with Remove:');
+    foreach (['editor', 'composer'] as $where) {
+        $seen = $result['found'][$where] ?? [];
+        bts_check(($seen['listed'][0] ?? null) === 0 && preg_match('/^\d+ more places: search by name$/', (string)($seen['listed'][1] ?? '')) === 1 && ($seen['many'] ?? null) === [25, 'The first 25 of 41. Type more of the name to find the others.']
+            && ($seen['stayed'] ?? false) && ($seen['shown'] ?? '') === 'Zulu Cafe | Hope' && ($seen['left'] ?? 1) === 0 && ($seen['wide'] ?? false), 'In the ' . $where . ' the search by name finds a place the list doesn\'t have, and picks it: ' . bts_show($seen));
+    }
     bts_check(($result['change_value'] ?? null) === '', 'After Change the list has no place chosen, so choosing the post\'s own place again picks it (' . bts_show($result['change_value'] ?? null) . ')');
     bts_check(($result['heading'] ?? '') === '0px 0px 0px 0px', 'The Add a Place heading has no card heading line or margins (' . ($result['heading'] ?? 'none') . ')');
     $tile = ['grid', 'rgb(13, 13, 13)', 'rgb(255, 255, 255)', true, true];

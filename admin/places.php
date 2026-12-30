@@ -6,20 +6,17 @@ bms_require_login();
 bms_require_capability('edit_content');
 
 $tableReady = bms_places_table_ready();
-$allPlaces = $tableReady ? bms_places_list(500) : [];
 $query = trim((string)($_GET['q'] ?? ''));
 $category = strtolower(trim((string)($_GET['category'] ?? '')));
 if ($category !== '' && !array_key_exists($category, bms_place_categories())) {
     $category = '';
 }
-$places = bms_places_filter($allPlaces, $query, $category);
-
-$placeCount = count($allPlaces);
-$categoriesUsed = count(array_unique(array_map(static fn(array $place): string => (string)($place['category'] ?? 'other'), $allPlaces)));
-$areaCount = count(array_filter($allPlaces, static fn(array $place): bool => trim((string)($place['area_label'] ?? '')) !== ''));
-$exactDisplayCount = count(array_filter($allPlaces, static fn(array $place): bool => (string)($place['default_display_mode'] ?? 'exact') === 'exact'));
-$resultCount = count($places);
-$resultLabel = $resultCount === 1 ? '1 place shown' : $resultCount . ' places shown';
+$list = bms_places_query($query, $category, 50, max(1, (int)(filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT) ?: 1)));
+$places = $list['items'];
+['places' => $placeCount, 'categories' => $categoriesUsed, 'areas' => $areaCount, 'exact' => $exactDisplayCount] = bms_places_summary();
+$firstShown = ($list['page'] - 1) * 50 + 1;
+$resultLabel = $list['total_pages'] > 1 ? 'Places ' . $firstShown . ' to ' . ($firstShown + count($places) - 1) . ' of ' . $list['total'] : ($list['total'] === 1 ? '1 place shown' : $list['total'] . ' places shown');
+$pageUrl = static fn(int $page): string => bms_admin_url('places.php' . bms_query_string(['q' => $query, 'category' => $category, 'page' => $page > 1 ? $page : '']));
 
 $actions = [
     ['label' => 'Add Place', 'href' => bms_admin_url('place-edit.php'), 'style' => 'primary'],
@@ -88,7 +85,7 @@ bms_admin_header('Local Places', $actions);
       </form>
     </div>
 
-    <?php if (!$allPlaces): ?>
+    <?php if ($placeCount < 1): ?>
       <div class="empty-state places-empty-state">
         <h2>No saved places yet.</h2>
         <p>Add a private location record here, or save one from the Stream composer when you are at the place.</p>
@@ -160,6 +157,7 @@ bms_admin_header('Local Places', $actions);
           </article>
         <?php endforeach; ?>
       </div>
+      <?= bms_admin_page_links($list['page'], $list['total_pages'], $pageUrl, 'Local Places pages') ?>
     <?php endif; ?>
   </section>
 <?php endif; ?>

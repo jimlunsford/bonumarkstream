@@ -465,13 +465,7 @@ bms_admin_header('Content');
         </article>
       <?php endforeach; ?>
     </div>
-    <?php if ($totalPages > 1): ?>
-      <nav class="content-pagination" aria-label="Stream post pagination">
-        <?php if ($currentPage > 1): ?><a class="button-link secondary" rel="prev" href="<?= htmlspecialchars($pageUrl($currentPage - 1), ENT_QUOTES, 'UTF-8') ?>">Previous</a><?php endif; ?>
-        <span>Page <?= $currentPage ?> of <?= $totalPages ?></span>
-        <?php if ($currentPage < $totalPages): ?><a class="button-link secondary" rel="next" href="<?= htmlspecialchars($pageUrl($currentPage + 1), ENT_QUOTES, 'UTF-8') ?>">Next</a><?php endif; ?>
-      </nav>
-    <?php endif; ?>
+    <?= bms_admin_page_links($currentPage, $totalPages, $pageUrl, 'Stream post pagination') ?>
     <p class="content-results-summary">Showing <?= $pageOffset + 1 ?> to <?= $pageOffset + count($items) ?> of <?= $totalItems ?> post<?= $totalItems === 1 ? '' : 's' ?><?= $q !== '' ? ' matching your search' : '' ?>. Selection applies to this page.</p>
   <?php endif; ?>
   <p class="content-results-summary">All excludes Trash. Pinned posts are also included in Published.</p>

@@ -899,7 +899,7 @@ body.bonumark-admin.admin-screen-content .content-list-empty-state h2 {
   font-size: 1.1875rem;
 }
 
-body.bonumark-admin.admin-screen-content .content-pagination {
+body.bonumark-admin .content-pagination {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
@@ -908,7 +908,7 @@ body.bonumark-admin.admin-screen-content .content-pagination {
   margin-top: 20px;
 }
 
-body.bonumark-admin.admin-screen-content .content-pagination a {
+body.bonumark-admin .content-pagination a {
   align-items: center;
   display: inline-flex;
   min-height: 44px;
@@ -916,7 +916,7 @@ body.bonumark-admin.admin-screen-content .content-pagination a {
   padding: 8px 12px;
 }
 
-body.bonumark-admin.admin-screen-content .content-pagination span,
+body.bonumark-admin .content-pagination span,
 body.bonumark-admin.admin-screen-content .content-results-summary {
   color: var(--admin-muted);
   font-size: .875rem;

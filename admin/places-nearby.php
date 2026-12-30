@@ -19,6 +19,12 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 try {
     bms_verify_csrf();
+    // The picker's search by name (assets/local-places.js).
+    $name = bms_place_search_text(bms_request_text($_POST, 'name'));
+    if ($name !== '') {
+        $found = bms_places_query($name, '', 25, 1, true);
+        bms_places_nearby_json(['ok' => true, 'total' => $found['total'], 'places' => $found['items']]);
+    }
     $latitude = bms_place_coordinate($_POST['latitude'] ?? null, 'latitude');
     $longitude = bms_place_coordinate($_POST['longitude'] ?? null, 'longitude');
     $accuracy = max(0, min(5000, (int)round((float)($_POST['accuracy'] ?? 0))));

@@ -129,6 +129,7 @@ function bms_place_get(int $id): ?array
     return is_array($row) ? bms_place_row($row) : null;
 }
 
+/** The first $limit saved places by name, as the picker lists them. bms_places_query() reaches the others. */
 function bms_places_list(int $limit = 250): array
 {
     if (!bms_places_table_ready()) {
@@ -145,34 +146,70 @@ function bms_place_search_text(string $value): string
     return function_exists('mb_strtolower') ? mb_strtolower($value) : strtolower($value);
 }
 
-function bms_places_filter(array $places, string $query = '', string $category = ''): array
+/**
+ * One page of the saved places, by name, read and searched in the database:
+ * those of $category, or of any, that hold $query in their name, category,
+ * area, city, region, country or public display. With $nameOnly, in their
+ * name. Letters match in either case, with or without their accents.
+ *
+ * @return array{items:list<array>,total:int,page:int,total_pages:int}
+ */
+function bms_places_query(string $query = '', string $category = '', int $perPage = 50, int $page = 1, bool $nameOnly = false): array
 {
-    $query = bms_place_search_text($query);
+    if (!bms_places_table_ready()) {
+        return ['items' => [], 'total' => 0, 'page' => 1, 'total_pages' => 1];
+    }
+    $pdo = bms_db();
+    $where = ['1 = 1'];
+    $params = [];
     $category = strtolower(trim($category));
-    $categoryFilterActive = $category !== '' && array_key_exists($category, bms_place_categories());
+    if (array_key_exists($category, bms_place_categories())) {
+        // A category this version doesn't know counts as Other (bms_place_normalize_category()).
+        $known = implode(', ', array_map([$pdo, 'quote'], array_keys(bms_place_categories())));
+        $where[] = $category === 'other' ? "(category = 'other' OR category NOT IN (" . $known . '))' : 'category = ' . $pdo->quote($category);
+    }
+    $query = bms_place_search_text($query);
+    if ($query !== '') {
+        /** The words Admin shows for the column's stored value. */
+        $words = static function (string $column, array $labels, string $other) use ($pdo): string {
+            $cases = '';
+            foreach ($labels as $key => $label) {
+                $cases .= ' WHEN ' . $pdo->quote((string)$key) . ' THEN ' . $pdo->quote((string)$label);
+            }
+            return 'CASE ' . $column . $cases . ' ELSE ' . $pdo->quote($other) . ' END';
+        };
+        $text = $nameOnly ? 'name' : "CONCAT_WS(' ', name, " . $words('category', bms_place_categories(), 'Other') . ', area_label, locality, region, country, '
+            . $words('default_display_mode', bms_place_display_modes(), 'City only') . ')';
+        $where[] = $text . " LIKE CONCAT('%', :bms_places_search, '%') ESCAPE '!'";
+        $params['bms_places_search'] = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $query);
+    }
+    $from = ' FROM ' . bms_table('places') . ' WHERE ' . implode(' AND ', $where);
+    $count = $pdo->prepare('SELECT COUNT(*)' . $from);
+    $count->execute($params);
+    $total = (int)$count->fetchColumn();
+    $perPage = max(1, $perPage);
+    $totalPages = max(1, (int)ceil($total / $perPage));
+    $page = max(1, min($page, $totalPages));
+    $rows = $pdo->prepare('SELECT *' . $from . ' ORDER BY name ASC, locality ASC, id ASC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage));
+    $rows->execute($params);
+    return ['items' => array_map('bms_place_row', $rows->fetchAll() ?: []), 'total' => $total, 'page' => $page, 'total_pages' => $totalPages];
+}
 
-    return array_values(array_filter($places, static function (array $place) use ($query, $category, $categoryFilterActive): bool {
-        if ($categoryFilterActive && (string)($place['category'] ?? 'other') !== $category) {
-            return false;
-        }
-        if ($query === '') {
-            return true;
-        }
-
-        $categoryLabel = bms_place_categories()[(string)($place['category'] ?? 'other')] ?? 'Other';
-        $displayLabel = bms_place_display_modes()[(string)($place['default_display_mode'] ?? 'exact')] ?? 'Place name and city';
-        $haystack = bms_place_search_text(implode(' ', [
-            (string)($place['name'] ?? ''),
-            $categoryLabel,
-            (string)($place['area_label'] ?? ''),
-            (string)($place['locality'] ?? ''),
-            (string)($place['region'] ?? ''),
-            (string)($place['country'] ?? ''),
-            $displayLabel,
-        ]));
-
-        return str_contains($haystack, $query);
-    }));
+/** How many places are saved, in how many categories, with an area of their own, and shown by their exact name. */
+function bms_places_summary(): array
+{
+    $summary = ['places' => 0, 'categories' => 0, 'areas' => 0, 'exact' => 0];
+    if (!bms_places_table_ready()) {
+        return $summary;
+    }
+    $categories = [];
+    foreach (bms_db()->query("SELECT category, default_display_mode, COUNT(*) AS places, SUM(TRIM(area_label) <> '') AS areas FROM " . bms_table('places') . ' GROUP BY category, default_display_mode')->fetchAll() ?: [] as $row) {
+        $categories[bms_place_normalize_category((string)$row['category'])] = true;
+        $summary['places'] += (int)$row['places'];
+        $summary['areas'] += (int)$row['areas'];
+        $summary['exact'] += bms_place_normalize_display_mode((string)$row['default_display_mode']) === 'exact' ? (int)$row['places'] : 0;
+    }
+    return ['categories' => count($categories)] + $summary;
 }
 
 function bms_place_save(array $input, int $id = 0): array
@@ -476,6 +513,7 @@ function bms_place_picker_script_tags(): void
 function bms_place_picker_markup(array $page = [], string $context = 'editor'): string
 {
     $places = bms_places_list();
+    $more = count($places) < 250 ? 0 : bms_places_query('', '', 1)['total'] - count($places);
     $selected = bms_place_from_page($page);
     $knownPlaceIds = array_map(static fn(array $place): int => (int)($place['id'] ?? 0), $places);
     $selectedId = (int)($selected['id'] ?? 0);
@@ -532,6 +570,11 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
       </div>
 
       <div class="local-places-picker-body" data-place-picker-body<?= $selected ? ' hidden' : '' ?>>
+        <?php if ($places): ?>
+          <div class="local-places-create-fields local-places-search">
+            <label><span class="field-label">Search by name</span><input type="search" maxlength="190" autocomplete="off" data-place-search></label>
+          </div>
+        <?php endif; ?>
         <div class="local-places-controls">
           <label>
             <span class="field-label">Saved place</span>
@@ -544,6 +587,7 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
                 <?php $labels = bms_place_public_labels($place, (string)$place['default_display_mode']); ?>
                 <option value="<?= (int)$place['id'] ?>" data-place-name="<?= htmlspecialchars((string)$place['name'], ENT_QUOTES, 'UTF-8') ?>" data-place-area="<?= htmlspecialchars((string)$place['area_label'], ENT_QUOTES, 'UTF-8') ?>" data-place-locality="<?= htmlspecialchars((string)$place['locality'], ENT_QUOTES, 'UTF-8') ?>" data-place-region="<?= htmlspecialchars((string)$place['region'], ENT_QUOTES, 'UTF-8') ?>" data-place-country="<?= htmlspecialchars((string)$place['country'], ENT_QUOTES, 'UTF-8') ?>" data-place-mode="<?= htmlspecialchars((string)$place['default_display_mode'], ENT_QUOTES, 'UTF-8') ?>"<?= (int)$place['id'] === $selectedId ? ' selected' : '' ?>><?= htmlspecialchars(trim((string)$labels['primary'] . ((string)$labels['secondary'] !== '' ? ' · ' . (string)$labels['secondary'] : '')), ENT_QUOTES, 'UTF-8') ?></option>
               <?php endforeach; ?>
+              <?php if ($more > 0): ?><option value="" disabled><?= $more === 1 ? '1 more place' : $more . ' more places' ?>: search by name</option><?php endif; ?>
             </select>
           </label>
           <button type="button" class="button-link secondary local-places-nearby-button" data-place-nearby>Find nearby</button>

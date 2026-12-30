@@ -243,6 +243,24 @@ function bms_admin_header(string $title, array $actions = [], string $navigation
     ob_end_flush();
 }
 
+/**
+ * The links to the pages before and after $page, under a list that has
+ * $totalPages of them, or '' for a list of one. $url gives a page's address
+ * by its number, and $label says what the pages are of.
+ */
+function bms_admin_page_links(int $page, int $totalPages, callable $url, string $label): string
+{
+    if ($totalPages < 2) {
+        return '';
+    }
+    $link = static fn(int $to, string $rel, string $text): string => '<a class="button-link secondary" rel="' . $rel . '" href="' . htmlspecialchars($url($to), ENT_QUOTES, 'UTF-8') . '">' . $text . '</a>';
+    return '<nav class="content-pagination" aria-label="' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '">'
+        . ($page > 1 ? $link($page - 1, 'prev', 'Previous') : '')
+        . '<span>Page ' . $page . ' of ' . $totalPages . '</span>'
+        . ($page < $totalPages ? $link($page + 1, 'next', 'Next') : '')
+        . '</nav>';
+}
+
 function bms_admin_footer(): void
 {
     $version = htmlspecialchars(bms_version(), ENT_QUOTES, 'UTF-8');

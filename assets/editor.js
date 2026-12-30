@@ -5051,7 +5051,7 @@
       textarea.addEventListener('input', markDirty);
       visual.addEventListener('input', markDirty);
       form.addEventListener('bonumark:gallery-changed', markDirty);
-      form.querySelectorAll('input, textarea, select').forEach(function (field) {
+      form.querySelectorAll('input:not([data-place-search]), textarea, select').forEach(function (field) {
         field.addEventListener('input', markDirty);
         field.addEventListener('change', markDirty);
       });

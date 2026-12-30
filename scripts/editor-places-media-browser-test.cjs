@@ -92,6 +92,32 @@ const result = {violations: []};
     result.hand_removed = await shown();
     await saved();
     result.hand.push(await hand());
+    // The search by name reaches a place the list doesn't have, here and in
+    // the composer, and Enter in it searches and sends nothing.
+    result.found = {};
+    for (const [kind, address, size] of [['editor', '/admin/edit.php?id=' + handId, [1440, 900]], ['composer', '/?compose=1#stream-composer', [390, 844]]]) {
+      await page.setViewportSize({width: size[0], height: size[1]});
+      await page.goto(base + address);
+      if (kind === 'editor') {
+        await hand();
+      } else {
+        await page.locator('[data-stream-body]').click();
+        await page.locator('[data-local-places-toggle]').click();
+      }
+      const listed = await page.locator('[data-place-select] option').evaluateAll((all) => [all.filter((option) => option.textContent.includes('Zulu')).length, all[all.length - 1].textContent]);
+      await page.locator('[data-place-search]').fill('ulu');
+      await page.locator('.local-places-nearby-result').first().waitFor();
+      const many = [await page.locator('.local-places-nearby-result').count(), await page.locator('[data-place-status]').textContent()];
+      const before = page.url();
+      await page.locator('[data-place-search]').fill('zulu caf\u00e9');
+      await page.locator('[data-place-search]').press('Enter');
+      await page.locator('.local-places-nearby-result:text-is("Zulu Cafe \u00b7 Hope")').click();
+      result.found[kind] = {listed, many, stayed: page.url() === before, shown: await shown(), left: await page.locator('.local-places-nearby-result').count(), wide: await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)};
+      await page.locator('[data-place-remove]').click();
+      await page.locator('[data-place-search]').fill('nowhere at all');
+      await page.locator('[data-place-status]', {hasText: 'No saved place has this in its name.'}).waitFor();
+    }
+    await page.setViewportSize({width: 1440, height: 900});
     // Both editors, at both widths: the Add Media tiles have one layout, and
     // no card stays over the others as the page scrolls.
     result.screens = {};
