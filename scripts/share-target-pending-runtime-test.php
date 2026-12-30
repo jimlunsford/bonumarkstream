@@ -477,10 +477,13 @@ bts_section('A share waits while the composer holds a text that was not posted',
 
     // A blank Post without a share leaves nothing to say.
     $post($empty['html']);
-    $asPicker = $open();
-    bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($asPicker['html'], 'name="stream_body"'));
-    $blank = $open();
-    bts_check($blank['body'] === '' && !str_contains($blank['html'], 'not posted yet'), 'A blank Post is refused, and the composer opened again says nothing of it');
+    // A form opened before an upgrade says 0 for no place.
+    foreach ([[], ['location_place_id' => '0']] as $sent) {
+        $asPicker = $open();
+        bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + $sent + bts_form_fields($asPicker['html'], 'name="stream_body"'));
+        $blank = $open();
+        bts_check($blank['body'] === '' && !str_contains($blank['html'], 'not posted yet'), 'A blank Post is refused, and the composer opened again says nothing of it' . ($sent !== [] ? ', also of one from a form opened before an upgrade' : ''));
+    }
     // A refused Post with a place has it back by its name.
     $place = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(['name' => 'Kowalski Mill', 'category' => 'store', 'locality' => 'Lebanon', 'region' => 'Indiana', 'latitude' => '40.1', 'longitude' => '-86.1'])['id']);");
     $picker = static function () use ($open): array {
