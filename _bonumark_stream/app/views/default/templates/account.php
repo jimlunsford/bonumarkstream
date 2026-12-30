@@ -488,7 +488,7 @@ $formatDate = static function ($value): string {
                   <p class="field-help account-profile-help">Waiting for confirmation: <?= $h((string)$data['account_pending_email']) ?>. Open the link sent to that address within 24 hours. Your account keeps its current address until then.</p>
                 <?php endif; ?>
                 <label>Current password<input name="current_password" type="password" autocomplete="current-password"></label>
-                <p class="field-help account-profile-help">Needed only to change your email address. A new address takes effect after you open the confirmation link sent to it.</p>
+                <p class="field-help account-profile-help">Needed only to change your username or your email address. A new address takes effect after you open the confirmation link sent to it.</p>
                 <button type="submit">Save account details</button>
               </form>
               <?php if ((string)($data['account_pending_email'] ?? '') !== ''): ?>

@@ -16,8 +16,8 @@ const BMS_CURRENT_PASSWORD_WINDOW = 900;
 
 /**
  * Check $password, typed as the current password of $user, before a change
- * that asks for it: changing your email address or your password, the
- * owner resetting their own password in Admin, turning on the Remote API,
+ * that asks for it: changing your username, your email address or your
+ * password, the owner resetting their own password in Admin, turning on the Remote API,
  * direct publishing or remote image uploads or turning off publish
  * confirmation in Admin → Remote posting, making an API token, and saving
  * a new transport, host, port, encryption or username in Admin → Mail.
@@ -128,10 +128,10 @@ function bms_profile_social_links_for_user(array $user): array
 /**
  * Save the signed-in account's username and handle an email change.
  *
- * Changing the email address needs the current password. A new address takes
- * effect only after the person opens the confirmation link sent to it; until
- * then the account keeps its current address. Removing the address applies
- * at once. Either way, the current address is told
+ * Changing the username, which the person signs in with, or the email address
+ * needs the current password. A new address takes effect only after the person
+ * opens the confirmation link sent to it; until then the account keeps its
+ * current address. Removing the address, and a new username, apply at once. Either way, the current address is told
  * (bms_account_send_email_change_notice()).
  *
  * @return array{user:array,email_change:string,pending_email:string}
@@ -162,10 +162,16 @@ function bms_update_current_user_account(string $username, string $email = '', s
         throw new RuntimeException('That username is already taken.');
     }
 
+    $renamed = $username !== bms_normalize_username((string)($current['username'] ?? ''));
+    $emailChanged = $email !== bms_normalize_email((string)($current['email'] ?? ''));
+    if ($renamed || $emailChanged) {
+        bms_check_current_password($current, $currentPassword, 'Enter your current password to change your '
+            . implode(' and your ', array_filter([$renamed ? 'username' : '', $emailChanged ? 'email address' : ''])) . '.');
+    }
+
     $emailChange = 'none';
     $emailPlaces = [];
-    if ($email !== bms_normalize_email((string)($current['email'] ?? ''))) {
-        bms_check_current_password($current, $currentPassword, 'Enter your current password to change your email address.');
+    if ($emailChanged) {
         if ($email !== '') {
             if (!bms_account_email_change_ready()) {
                 throw new RuntimeException(bms_current_user_can('manage_users')
@@ -185,10 +191,11 @@ function bms_update_current_user_account(string $username, string $email = '', s
     }
 
     // Request the confirmation first: if it cannot be sent, nothing changes.
-    // A change of address is stored only while the account is still on the
-    // credential generation this request was checked against, so a password
-    // change, a reset or Sign out all other devices that lands while the
-    // password is checked ends it too (bms_account_request_email_change()).
+    // A change that asks for the password is stored only while the account is
+    // still on the credential generation this request was checked against, so
+    // a password change, a reset or Sign out all other devices that lands
+    // while the password is checked ends it too
+    // (bms_account_request_email_change()).
     $checkedVersion = bms_user_session_version($current);
     if ($emailChange === 'pending') {
         try {
@@ -206,11 +213,11 @@ function bms_update_current_user_account(string $username, string $email = '', s
         $sql .= ", email = '', email_verified_at = NULL"
             . (bms_users_has_column('email_normalized') ? ', email_normalized = NULL' : '')
             . bms_users_pending_email_clear_sql();
-        // Removing the address holds to the same generation.
-        if (bms_users_has_column('session_version')) {
-            $where .= ' AND session_version = :session_version';
-            $params['session_version'] = $checkedVersion;
-        }
+    }
+    // Removing the address, and a new username, hold to the same generation.
+    if (($emailChange === 'removed' || $renamed) && bms_users_has_column('session_version')) {
+        $where .= ' AND session_version = :session_version';
+        $params['session_version'] = $checkedVersion;
     }
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
@@ -218,7 +225,7 @@ function bms_update_current_user_account(string $username, string $email = '', s
         $listed = bms_sitemap_listed_profile($currentId);
         $update = $pdo->prepare($sql . ', updated_at = NOW()' . $where);
         $update->execute($params);
-        if ($emailChange === 'removed' && $update->rowCount() < 1) {
+        if (($emailChange === 'removed' || $renamed) && $update->rowCount() < 1) {
             throw new RuntimeException('Your account could not be updated. Sign in again and retry.');
         }
         bms_sitemap_profile_changed($currentId, $listed);

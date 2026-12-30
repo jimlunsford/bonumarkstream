@@ -99,7 +99,7 @@ bms_admin_header('Account', [
 
     <label for="account_current_password">Current password</label>
     <input id="account_current_password" type="password" name="current_password" autocomplete="current-password">
-    <p class="field-help">Needed only to change the email address. A new address takes effect after the confirmation link sent to it is opened.</p>
+    <p class="field-help">Needed only to change the username or the email address. A new address takes effect after the confirmation link sent to it is opened.</p>
 
     <button type="submit">Save account details</button>
   </form>

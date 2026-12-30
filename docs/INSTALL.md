@@ -330,7 +330,7 @@ PHP still opens a session on every request while `session.auto_start` is on, so 
 
 ## Email address changes
 
-Changing your own email address, on Account or in Admin → Account, needs your current password. The new address takes effect only once the confirmation link sent to it is opened, within 24 hours. Until then the account keeps its current address, and the page shows the address waiting for confirmation, with a **Cancel email change** button that ends the change and stops its link. The account editor, in Admin → Comments → Commenter accounts, shows a waiting change too.
+Changing your own email address or username, on Account or in Admin → Account, needs your current password. A new username applies at once: sign in with it from then on. The new address takes effect only once the confirmation link sent to it is opened, within 24 hours. Until then the account keeps its current address, and the page shows the address waiting for confirmation, with a **Cancel email change** button that ends the change and stops its link. The account editor, in Admin → Comments → Commenter accounts, shows a waiting change too.
 
 A waiting change is also cancelled, and its link stops working, when the account's password is changed, or reset by email or in the account editor, when Sign out all other devices is used, and when the account's status changes. A status change also stops the account's unused password reset links. A change that is still being checked when one of these lands, after its current password was accepted, is not stored either: it answers that the account could not be updated, and no link or notice is sent. The same holds for removing the address.
 
