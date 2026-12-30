@@ -3347,13 +3347,14 @@
     const node = place[0];
     const inside = shown.parts.find(function (part) { return part.node === node; });
     if (node.nodeType === Node.TEXT_NODE) { return inside ? { at: inside.at + place[1], after: place[1] === 0 } : null; }
-    const beside = node.childNodes[place[1]] || node.childNodes[place[1] - 1];
-    if (!beside) {
+    if (!node.childNodes.length) {
       if (!inside) { return null; }
       return inside.length ? { at: inside.at + 1, after: false } : { at: inside.at, after: /^\n?$/.test(shown.text.charAt(inside.at - 1)) && /[^\n]/.test(shown.text.charAt(inside.at)) };
     }
-    const part = shown.parts.find(function (one) { return one.node === beside; });
-    return part ? { at: part.at + (node.childNodes[place[1]] ? 0 : part.length), after: !!node.childNodes[place[1]] } : null;
+    const next = shown.parts.find(function (one) { return one.node === node.childNodes[place[1]]; });
+    if (next) { return { at: next.at, after: true }; }
+    const last = shown.parts.find(function (one) { return one.node === node.childNodes[place[1] - 1]; });
+    return last ? { at: last.at + last.length, after: false } : null;
   }
 
   // The place in the text shown that where names, as a node and an offset.
@@ -3559,10 +3560,11 @@
   }
 
   // Puts in again what undoReplacedPane() took back, while the pane is as that
-  // left it. Says whether the browser has nothing to redo.
+  // left it: the browser would redo what came after it. Says whether the
+  // browser has nothing to do.
   function redoReplacedPane(visual) {
     const changes = paneChanges.get(visual);
-    if (!changes || !changes.stale) { return false; }
+    if (!changes) { return false; }
     const last = changes.takenBack[changes.takenBack.length - 1];
     if (last && visual.innerHTML === last.back) {
       changes.takenBack.pop();
@@ -3574,7 +3576,7 @@
       visual.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     }
-    return !last && changes.replaced !== null && visual.innerHTML === changes.replaced.html;
+    return changes.stale && !last && changes.replaced !== null && visual.innerHTML === changes.replaced.html;
   }
 
   // The last offset a range can have in node.

@@ -536,6 +536,41 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await fill('One'); await page.click('#visual-editor'); await key('Control+End'); await key('Control+b');
     const ended = [await pressed()]; await key('End'); ended.push(await pressed()); await page.keyboard.type(' more');
     same([ended, await read()], [[[true, false], [false, false]], 'One more'], 'A button that a key switched off again shows it');
+    // A line above one that begins with a mark, selected by a triple press: the
+    // selection ends beside the line break. Then a press further on.
+    await fill('Monday **Soup** and bread\n\nnext words here'); await select('strong', 0); await key('Shift+Enter');
+    await page.click('#visual-editor p', {clickCount: 3, position: {x: 8, y: 8}}); await key('Control+i'); await pick(26, 31); const next = await selected(); await key('Control+b');
+    await key('Control+z', 2); await key('Control+y');
+    same([next, await read()], ['words', '*Monday*  \n**Soup** and bread\n\nnext words here'], 'Undo twice and Redo once give the first of two presses');
+    await mode('visual');
+    // Where the browser doesn't give back what it was given, the pane is put in
+    // whole. Undo and Redo go the same way back and forth, whatever is beside it.
+    const whole = await context.newPage();
+    await whole.route('**/assets/editor.js*', async (route) => {
+      const answer = await route.fetch(); const code = await answer.text(); const at = 'const places = !done || ';
+      if (code.split(at).length !== 2) { throw new Error('The editor no longer decides there whether the pane is put in whole.'); }
+      await route.fulfill({response: answer, body: code.replace(at, 'const places = window.putInWhole || !done || ')});
+    });
+    await open('/admin/edit.php?id=' + ids.code, whole); await mode('visual', whole);
+    for (const plan of ['whole browser browser', 'browser whole browser', 'whole whole browser', 'whole typed browser', 'typed whole typed whole']) {
+      await mode('markdown', whole); await whole.fill('#body_markdown', 'Monday soup and bread\n\nnext words here\n\nlast one'); await mode('visual', whole);
+      const state = () => whole.evaluate(() => document.querySelector('#visual-editor').innerHTML.replace(/ data-md[a-z-]*="[^"]*"|<\/?p>|\n/g, ''));
+      const states = [await state()], places = [[0, 6], [26, 31], [36, 40], [16, 21]];
+      for (const [index, how] of plan.split(' ').entries()) {
+        if (how === 'typed') {
+          await whole.click('#visual-editor'); await whole.keyboard.press('Control+End'); await whole.keyboard.type('x');
+        } else {
+          await pick(...places[index], whole); await whole.evaluate((put) => { window.putInWhole = put; }, how === 'whole');
+          await whole.keyboard.press(index % 2 ? 'Control+i' : 'Control+b'); await whole.evaluate(() => { window.putInWhole = false; });
+        }
+        states.push(await state());
+      }
+      const last = states.length - 1, seen = [];
+      const path = [...Array(last).keys()].reverse().map((at) => ['z', at]).concat([...Array(last).keys()].map((at) => ['y', at + 1]), [['y', last], ['z', last - 1], ['z', last - 2], ['y', last - 1], ['z', last - 2], ['y', last - 1], ['y', last]]);
+      for (const [press, at] of path) { await whole.keyboard.press('Control+' + press); seen.push(await state() === states[at]); }
+      same([new Set(states).size, seen.filter((right) => !right).length], [states.length, 0], 'Undo and Redo after ' + plan + ', ' + path.length + ' presses, give each state as it was');
+    }
+    await whole.close();
     // Presses at random, one after another: each does what it says to what
     // is selected, and to no other letter.
     let seed = 93;
