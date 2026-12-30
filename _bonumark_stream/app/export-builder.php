@@ -743,6 +743,23 @@ function bms_export_job_progress_text(array $job): string
 }
 
 /**
+ * Whether this site keeps posts in its database, as every one does by now.
+ * Throws when the database can't say, so that no export goes out without
+ * the posts and looks whole.
+ */
+function bms_export_has_posts(): bool
+{
+    if (bms_database_content_enabled() && bms_database_content_columns_ready()) {
+        return true;
+    }
+    $columns = bms_db()->query('SHOW COLUMNS FROM ' . bms_table('posts') . " LIKE 'content_body'")->fetch() !== false;
+    if ($columns && bms_database_content_enabled()) {
+        throw new RuntimeException('The posts could not be read from the database. Start the export again.');
+    }
+    return false;
+}
+
+/**
  * Hand $write the row of each post the condition $where names, once, in the
  * order $order: false when $timeUp() stops it before it is through. Each row
  * is read when its turn comes. The list is made again when every post in it
@@ -755,7 +772,7 @@ function bms_export_job_progress_text(array $job): string
 function bms_export_each_post(array &$cursor, string $where, string $order, callable $write, callable $timeUp): bool
 {
     $cursor += ['ids' => [], 'done' => 0, 'total' => 0];
-    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+    if (!bms_export_has_posts()) {
         return true;
     }
     $posts = bms_table('posts');
@@ -1131,7 +1148,7 @@ function bms_export_static_late_posts(array &$cursor, string $directory, callabl
     if ($list === false) {
         throw new RuntimeException('Could not read the list of static pages.');
     }
-    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+    if (!bms_export_has_posts()) {
         return true;
     }
     $there = array_fill_keys(array_merge($list, (array)$cursor['late']), true);
@@ -1167,6 +1184,9 @@ function bms_export_static_archive(array &$cursor, BMS_ZipWriter $zip, callable 
     require_once __DIR__ . '/renderer.php';
     $listed = static function (): array {
         $ids = [];
+        if (!bms_export_has_posts()) {
+            return $ids;
+        }
         bms_stream_query_each(['statuses' => ['published'], 'main_stream' => true], ['id'], static function (array $row) use (&$ids): bool {
             $ids[] = (int)$row['id'];
             return true;

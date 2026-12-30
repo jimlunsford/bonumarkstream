@@ -235,15 +235,28 @@ function &bms_db_connection(): array
 /**
  * Let this request wait for the database as long as it takes: a statement of
  * an upgrade, a migration, an export or an import can take minutes on a large
- * site. An open connection can't be told so, and the next bms_db() opens
- * another one. So this is called before the work takes a database lock or
- * begins a transaction.
+ * site. An open connection can't be told so, and another takes its place, so
+ * this is called before the work takes a database lock or begins a
+ * transaction. Where the database takes no other, as at its limit of them,
+ * the open one goes on, with its limit: it isn't given up for one that may
+ * not come.
  */
 function bms_db_wait_for_long_work(): void
 {
     $connection = &bms_db_connection();
-    if (!$connection['patient']) {
-        $connection = ['pdo' => null, 'refused' => null, 'patient' => true];
+    if ($connection['patient']) {
+        return;
+    }
+    $open = $connection;
+    $connection = ['pdo' => null, 'refused' => null, 'patient' => true];
+    if (!$open['pdo'] instanceof PDO) {
+        return;
+    }
+    try {
+        bms_db();
+    } catch (PDOException $e) {
+        bms_log_lookup_failure('bms_db_wait_for_long_work', $e, true);
+        $connection = $open;
     }
 }
 
@@ -252,22 +265,13 @@ function bms_db_wait_for_long_work(): void
  * (bms_db_wait_for_long_work()). A change that a request gives up on while
  * the database confirms it can be stored all the same, and what comes after
  * it, such as telling followers, would not happen. The database has answered
- * this request before, so one that never answers doesn't hold it here. Where
- * it takes no other connection, the one that is open goes on, with its limit.
+ * this request before, so one that never answers doesn't hold it here.
  */
 function bms_db_wait_for_change(): void
 {
-    $connection = &bms_db_connection();
-    $open = $connection;
-    if ($open['patient'] || !$open['pdo'] instanceof PDO || $open['pdo']->inTransaction()) {
-        return;
-    }
-    bms_db_wait_for_long_work();
-    try {
-        bms_db();
-    } catch (PDOException $e) {
-        bms_log_lookup_failure('bms_db_wait_for_change', $e, true);
-        $connection = $open;
+    $pdo = bms_db_connection()['pdo'];
+    if ($pdo instanceof PDO && !$pdo->inTransaction()) {
+        bms_db_wait_for_long_work();
     }
 }
 

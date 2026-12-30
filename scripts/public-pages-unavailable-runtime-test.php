@@ -837,12 +837,48 @@ bts_section('A database that takes the connection and says nothing', static func
         bts_request($site, '/admin/quick-post.php', $owner, array_replace($form, ['stream_body' => $text, 'stream_submit_action' => $action], $more));
         return bts_row($site, 'posts', "post_type = 'stream'", [], 'id DESC');
     };
-    // A change goes on a second connection, or on the first where the database has no room for another.
+    // A database at its limit of connections takes no second one. What asks for one, to wait longer, goes on with the one it has.
     $relay['connections']();
-    $relay['say']('one');
+    $relay['say']('take 2');
     $post = $compose('Made on the connection that is there.', 'publish');
     $relay['say']('');
     bts_check_same([trim((string)($post['content_body'] ?? '')), $post['status'] ?? '', $relay['connections']()], ['Made on the connection that is there.', 'published', 3], 'Where the database takes no other connection, a change is made on the one that is there: the post, and how often the composer and Post tried to connect');
+    $out = (int)bts_pdo()->query("SELECT COUNT(*) FROM `{$prefix}posts` WHERE post_type = 'stream' AND status = 'published'")->fetchColumn();
+    foreach (['markdown' => '#^markdown/posts/published/[^/]+\.md$#', 'static' => '#^static/stream/(?!page/)[^/]+/index\.html$#'] as $kind => $pattern) {
+        $form = bts_form_fields(bts_request($site, '/admin/export.php', $owner)['body'], 'name="export_kind" value="' . $kind . '"');
+        for ($step = 0; $step < 9; $step++) {
+            $relay['say']('take 1');
+            $answer = bts_request($site, '/admin/export.php', $owner, $form, ['timeout' => 90]);
+            $relay['say']('');
+            $page = bts_request($site, '/admin/export.php', $owner)['body'];
+            if ($answer['status'] !== 302 || !str_contains($page, 'value="continue"')) {
+                break;
+            }
+            $form = bts_form_fields($page, 'value="continue"');
+        }
+        $zip = bts_temp_file('export', '.zip');
+        file_put_contents($zip, $answer['body']);
+        $archive = new ZipArchive();
+        $names = [];
+        if (str_starts_with($answer['body'], 'PK') && $archive->open($zip) === true) {
+            for ($index = 0; $index < $archive->numFiles; $index++) {
+                $names[] = (string)$archive->getNameIndex($index);
+            }
+            $archive->close();
+        }
+        bts_check_same(count(preg_grep($pattern, $names)), $out, 'So is an export (' . $kind . '), which holds each of the ' . $out . ' posts that are out:');
+    }
+    file_put_contents($root . '/_bonumark_stream/content/drafts/full-house.md', "---\ntitle: Full house\nslug: full-house\nstatus: draft\n---\n\nA file for a busy day.\n");
+    $form = bts_form_fields(bts_request($site, '/admin/import-markdown.php', $owner)['body'], 'type="submit"');
+    $relay['say']('take 1');
+    bts_request($site, '/admin/import-markdown.php', $owner, $form);
+    $relay['say']('');
+    bts_check((int)(bts_row($site, 'posts', 'slug = ?', ['full-house'])['id'] ?? 0) > 0, 'So is an import from Markdown Folders');
+    $form = bts_form_fields(bts_request($site, '/account.php?section=profile', $reader)['body'], 'profile-export.php');
+    $relay['say']('take 1');
+    $answer = bts_request($site, '/profile-export.php', $reader, $form);
+    $relay['say']('');
+    bts_check($answer['status'] === 200 && str_starts_with($answer['body'], 'PK'), 'So is a Profile export (HTTP ' . $answer['status'] . ')');
     $told = static fn(array $post): array => array_map('strval', array_column(bts_pdo()->query("SELECT event_type FROM `{$prefix}activitypub_publication_events` WHERE post_id = " . (int)$post['id'] . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), 'event_type'));
     $public = $compose('Goes to Trash.', 'publish');
     $due = $compose('Goes out by itself.', 'schedule', ['stream_schedule_enabled' => '1', 'stream_scheduled_at' => gmdate('Y-m-d', time() + 172800) . 'T09:30']);
