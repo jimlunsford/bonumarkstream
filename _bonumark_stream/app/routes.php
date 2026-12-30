@@ -116,8 +116,18 @@ function bms_handle_account_route(): void
     $notice = '';
     $noticeType = 'info';
     // It waits for the account it was made for, also where this browser was
-    // signed out meanwhile (bms_bind_login_session()).
-    $carried = bms_is_logged_in() ? $_SESSION['bms_account_notice'] ?? null : null;
+    // signed out meanwhile (bms_bind_login_session()). Without one, nothing
+    // is asked here: each time a page asks, a remembered device is tried.
+    $carried = $_SESSION['bms_account_notice'] ?? null;
+    if ($carried !== null) {
+        try {
+            $signedIn = bms_is_logged_in();
+        } catch (Throwable $e) {
+            // Who is signed in can't be read: this browser was.
+            $signedIn = bms_session_holds_sign_in();
+        }
+        $carried = $signedIn ? $carried : null;
+    }
     // A page that fails says it itself (bms_public_route_answers()).
     if ($carried !== null && !bms_page_is_shown_to_no_one()) {
         unset($_SESSION['bms_account_notice']);
