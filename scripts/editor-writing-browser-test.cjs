@@ -535,6 +535,12 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await newer.close();
   });
 
+  const banner = async (on) => (await on.textContent('[data-autosave-banner]')).replace(/\s+/g, ' ').trim();
+  // What is kept of the post in on: the server's text, and this browser's.
+  const left = (on) => on.evaluate(async () => {
+    const answer = await fetch(document.querySelector('[data-autosave-url]').getAttribute('data-autosave-url') + '?key=' + encodeURIComponent(document.querySelector('input[name=autosave_key]').value));
+    return [(((await answer.json()).autosave || {}).markdown || '').replace(/\r\n/g, '\n'), Object.keys(localStorage).filter((key) => key.startsWith('bonumark-autosave:')).map((key) => JSON.parse(localStorage.getItem(key)).markdown)];
+  });
   await step('Two editors that autosave', async () => {
     // An autosave each second in place of each half minute.
     const own = await newContext();
@@ -552,28 +558,137 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       await newer.fill('#body_markdown', 'Going on in the newer tab, still.'); await state(newer, 'Autosaved to server'); await newer.waitForTimeout(1500);
       const kept = await newer.evaluate(async () => { const key = document.querySelector('input[name=autosave_key]').value; const answer = await fetch(document.querySelector('[data-autosave-url]').getAttribute('data-autosave-url') + '?key=' + encodeURIComponent(key)); return [(await answer.json()).autosave.markdown, Object.keys(localStorage).filter((name) => name.startsWith(key)).map((name) => JSON.parse(localStorage.getItem(name)).markdown)]; });
       same(kept, ['Going on in the newer tab, still.', ['Going on in the older tab.']], name + ': the server keeps the newer tab\'s text, and the browser the older one\'s');
-      // The older one's save is refused. Its form comes back, and autosaves again.
+      // The older one's save is refused, a while after the other tab was
+      // closed. Its form comes back, and autosaves again.
+      await newer.goto('about:blank'); await older.waitForTimeout(2000);
       await save('.publish-main-button', older);
       await state(older, 'This ' + name + ' changed elsewhere since you opened it. Your text is kept in this browser only.');
-      await older.goto('about:blank'); await newer.goto('about:blank');
-      const banner = async () => (await newer.textContent('[data-autosave-banner]')).replace(/\s+/g, ' ').trim();
-      const left = () => newer.evaluate(async () => { const answer = await fetch(document.querySelector('[data-autosave-url]').getAttribute('data-autosave-url') + '?key=' + encodeURIComponent(document.querySelector('input[name=autosave_key]').value)); return [((await answer.json()).autosave || {}).markdown || '', Object.keys(localStorage).filter((name) => name.startsWith('bonumark-autosave:')).length]; });
-      // Discard takes away what the banner offers, and what it doesn't comes next.
+      await older.fill('#body_markdown', 'Going on in the older tab, longer.'); await older.waitForTimeout(1500);
+      await older.goto('about:blank');
+      // Discard takes away the text the banner offers, wherever it is kept,
+      // and the other editor's comes next.
       await open(url, newer); await newer.locator('[data-autosave-restore]').waitFor();
-      const first = [await banner(), ...await left()];
-      await newer.click('[data-autosave-discard]'); await newer.locator('[data-autosave-banner][data-autosave-source="browser"]').waitFor(); await newer.waitForTimeout(500);
-      const second = [await banner(), ...await left()];
+      const first = [await banner(newer), ...await left(newer)];
+      await newer.dblclick('[data-autosave-discard]'); await newer.locator('[data-autosave-banner][data-autosave-source="server"]').waitFor(); await newer.waitForTimeout(500);
+      const second = [await banner(newer), ...await left(newer)];
       await newer.click('[data-autosave-restore]');
       const restored = await read(newer);
-      await newer.reload(); await newer.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await newer.locator('[data-autosave-restore]').waitFor(); await newer.click('[data-autosave-discard]'); await newer.waitForTimeout(500);
-      const third = [await newer.locator('[data-autosave-banner]').isVisible(), ...await left()];
-      const offers = (text, from) => text.includes(from);
-      same([offers(first[0], 'Autosave found a newer server copy.'), first[1], first[2]], [true, 'Going on in the newer tab, still.', 1], name + ': opened again, the newer text is offered first');
-      same([offers(second[0], 'It was written over an older version than the one saved now.'), second[1], second[2], restored], [true, '', 1, 'Going on in the older tab.'], name + ': discarded, the older one is offered, and can be restored');
-      same(third, [false, '', 0], name + ': discarded too, nothing is left');
+      await newer.goto('about:blank'); await open(url, newer); await newer.locator('[data-autosave-restore]').waitFor(); await newer.click('[data-autosave-discard]'); await newer.waitForTimeout(500);
+      const third = [await newer.locator('[data-autosave-banner]').isVisible(), ...await left(newer)];
+      same([/^Autosave found a local browser backup\. This backup only exists in this browser\. It was written over an older version than the one saved now\. You can restore it, or discard it to see another text of this (post|Page), kept at .+\. Restore/.test(first[0]), first[1], first[2].includes('Going on in the older tab, longer.')], [true, 'Going on in the newer tab, still.', true], name + ': opened again, the newest text is offered first, and the banner says that there is another');
+      same([second[0].startsWith('Autosave found a newer server copy. This server copy follows your account. You can restore it or keep the saved version.'), second[1], second[2], restored], [true, 'Going on in the newer tab, still.', [], 'Going on in the newer tab, still.'], name + ': discarded, also with a double-click, the other one is offered, and can be restored');
+      same(third, [false, '', []], name + ': discarded too, nothing is left');
       await newer.goto('about:blank');
     }
     await own.context.close();
+  });
+
+  await step('Three editors, and a browser whose clock is slow', async () => {
+    const own = await newContext(); const other = await newContext();
+    for (const {context: at} of [own, other]) { await at.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); }); }
+    // Ten minutes behind the server's.
+    await own.context.addInitScript(() => {
+      const Clock = Date;
+      window.Date = class extends Clock {
+        constructor(...given) { if (given.length) { super(...given); } else { super(Clock.now() - 600000); } }
+        static now() { return Clock.now() - 600000; }
+      };
+    });
+    const third = await own.context.newPage();
+    for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
+      const url = '/admin/' + script + '.php?id=' + ids[name === 'post' ? 'autosaved' : 'autosavedPage'];
+      const state = (on, text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+      await open(url, own.page); await open(url, third); await open(url, other.page);
+      await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved in the other browser.'); await save('.publish-main-button', other.page);
+      await other.page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+      await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Going on there.'); await state(other.page, 'Autosaved to server');
+      for (const [on, text] of [[own.page, 'The first tab.\n\nLonger.'], [third, 'The second tab.']]) {
+        await on.bringToFront(); await mode('markdown', on); await on.fill('#body_markdown', text); await state(on, 'Your text is kept in this browser only.');
+      }
+      await own.page.waitForTimeout(1500);
+      for (const on of [own.page, third, other.page]) { await on.goto('about:blank'); }
+      await open(url, own.page);
+      const seen = [];
+      for (let number = 0; number < 4; number += 1) {
+        await own.page.waitForTimeout(500);
+        if (!await own.page.locator('[data-autosave-banner]').isVisible()) { break; }
+        const shown = await left(own.page);
+        await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(300);
+        const after = await left(own.page);
+        seen.push([shown[0], ...shown[1]].filter((text) => ![after[0], ...after[1]].includes(text)).join(' + '));
+      }
+      same([seen.slice().sort(), await left(own.page)], [['Going on there.', 'The first tab.\n\nLonger.', 'The second tab.'], ['', []]], name + ': each of three texts is offered, one after another');
+      // The last words of a text are in this browser alone.
+      await own.page.goto('about:blank'); await open(url, own.page); await open(url, other.page);
+      await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved there again, for the ' + name + '.'); await save('.publish-main-button', other.page); await other.page.goto('about:blank');
+      await mode('markdown', own.page); await own.page.fill('#body_markdown', 'First words.'); await state(own.page, 'Autosaved to server');
+      const none = (route) => route.request().method() === 'POST' ? route.abort() : route.fallback();
+      await own.context.route('**/admin/autosave.php', none);
+      await own.page.fill('#body_markdown', 'First words.\n\nLast words.'); await state(own.page, 'Local backup kept');
+      await own.page.goto('about:blank'); await own.context.unroute('**/admin/autosave.php', none);
+      await open(url, own.page); await own.page.locator('[data-autosave-restore]').waitFor(); await own.page.click('[data-autosave-restore]');
+      same(await read(own.page), 'First words.\n\nLast words.', name + ': the last words are offered, though the server has none of them');
+      await save('.publish-main-button', own.page); await own.page.waitForTimeout(1000);
+      same(await left(own.page), ['', []], name + ': saved, none of its copies is left');
+      await own.page.goto('about:blank');
+    }
+    // New Page: a save of it is refused, and the text goes on.
+    await open('/admin/page-new.php', own.page); await mode('markdown', own.page);
+    await own.page.fill('#body_markdown', 'A new Page.\n\nIts start.'); await own.page.locator('[data-editor-save-state]', {hasText: 'Autosaved to server'}).waitFor();
+    await own.page.context().route('**/admin/autosave.php', (route) => route.request().method() === 'POST' && route.request().postData().includes('Its end.') && !route.request().postData().includes('\r\ndelete\r\n') ? route.abort() : route.fallback());
+    await own.page.fill('#body_markdown', 'A new Page.\n\nIts start.\n\nIts end.'); await own.page.locator('[data-editor-save-state]', {hasText: 'Local backup kept'}).waitFor();
+    await own.page.goto('about:blank'); await open('/admin/page-new.php', own.page); await own.page.locator('[data-autosave-restore]').waitFor();
+    const [text, kept] = [await banner(own.page), await left(own.page)];
+    await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(500);
+    same([kept, text.includes('another text'), await own.page.locator('[data-autosave-banner]').isVisible(), await left(own.page)], [['A new Page.\n\nIts start.', ['A new Page.\n\nIts start.\n\nIts end.']], false, false, ['', []]], 'New Page: an earlier state of one text is no other text, and one Discard takes both');
+    await own.context.close(); await other.context.close();
+  });
+
+  await step('One editor whose post changes elsewhere', async () => {
+    const own = await newContext();
+    await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
+    const other = await newContext();
+    for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
+      const url = '/admin/' + script + '.php?id=' + ids[name === 'post' ? 'autosaved' : 'autosavedPage'];
+      const state = (text) => own.page.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+      const act = (action) => other.page.evaluate(async ([to, id]) => {
+        const data = new URLSearchParams({csrf_token: document.querySelector('input[name=csrf_token]').value, post_id: id});
+        return (await fetch(to, {method: 'POST', body: data})).ok;
+      }, ['/admin/' + (name === 'post' ? '' : 'page-') + action + '.php', String(url.split('=')[1])]);
+      for (const saves of [false, true]) {
+        // It goes out, as at its time, or another browser saves it.
+        await open(url, own.page); await open(url, other.page);
+        await mode('markdown', own.page); await own.page.fill('#body_markdown', 'First part.'); await state('Autosaved to server');
+        if (saves) {
+          await mode('markdown', other.page); await other.page.fill('#body_markdown', 'A small fix.'); await save('.publish-main-button', other.page);
+        } else {
+          await act('publish');
+        }
+        // With a line break, which a form sends as two characters.
+        const last = 'First part.\n\nSecond part.' + (saves ? '\n\nThe end.' : '');
+        await own.page.fill('#body_markdown', 'First part.\n\nSecond part.');
+        await state('This ' + name + ' changed elsewhere since you opened it.');
+        if (saves) { await save('.publish-main-button', own.page); await own.page.fill('#body_markdown', last); }
+        await own.page.waitForTimeout(2500);
+        await own.page.goto('about:blank'); await open(url, own.page); await own.page.locator('[data-autosave-restore]').waitFor();
+        const seen = await banner(own.page);
+        await own.page.click('[data-autosave-restore]');
+        same([await read(own.page), seen.startsWith('Autosave found a newer server copy.'), seen.includes('another text')], [last, true, false], name + ': ' + (saves ? 'its save refused and typed on' : 'it went out meanwhile, and typed on') + ', the last text is offered, and no other');
+        // The server has it too, for another browser.
+        same((await left(own.page))[0], last, name + ': the server keeps that text');
+        await state('Autosaved to server');
+        await own.page.goto('about:blank'); await open(url, own.page); await own.page.locator('[data-autosave-restore]').waitFor();
+        const again = await banner(own.page);
+        await own.page.click('[data-autosave-restore]');
+        same([await read(own.page), again.includes('another text')], [last, false], name + ': restored, kept and opened again, it is offered as one text');
+        await save('.publish-main-button', own.page);
+        await own.page.goto('about:blank'); await open(url, own.page); await own.page.waitForTimeout(500);
+        same([await read(own.page), await own.page.locator('[data-autosave-banner]').isVisible(), ...await left(own.page)], [last + '\n', false, '', []], name + ': saved, it is what is stored, and no copy is left');
+        await act('unpublish');
+        await own.page.goto('about:blank'); await other.page.goto(base + '/admin/');
+      }
+    }
+    await own.context.close(); await other.context.close();
   });
 
   await step('A refused save', async () => {

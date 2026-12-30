@@ -256,7 +256,10 @@ function bms_composer_recovery(string $returnTo, string $replyUri): array
 function bms_composer_kept_notice(array $recovery, string $returnTo, string $replyUri, int $shares, bool $justShared): array
 {
     $words = trim((string)($recovery['stream_body'] ?? '')) !== '';
-    $filledIn = array_filter(['stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots', 'stream_scheduled_at', 'location_place_id'], static fn(string $field): bool => trim((string)($recovery[$field] ?? '')) !== '');
+    $filledIn = array_filter(['stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots', 'stream_scheduled_at'], static fn(string $field): bool => trim((string)($recovery[$field] ?? '')) !== '');
+    if ((int)($recovery['location_place_id'] ?? 0) > 0) {
+        $filledIn[] = 'location_place_id';
+    }
     if (!$words && $filledIn === []) {
         return [];
     }

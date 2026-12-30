@@ -141,6 +141,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $items = $posted = bms_admin_navigation_posted_items();
         if (preg_match('/^remove:(\d+)$/', $action, $match) && isset($items[(int)$match[1]])) {
             array_splice($items, (int)$match[1], 1);
+            // It is off the form too that comes back for another item's address.
+            $posted = $items;
         }
         bms_admin_navigation_check_urls($items);
         if (preg_match('/^move-up:(\d+)$/', $action, $match)) {

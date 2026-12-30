@@ -257,6 +257,8 @@ function bms_editor_version_inputs(array $page): string
     // it or not: until it is, it is still the older one (admin/autosave.php).
     $behind = !empty($page['typed_over_change']) || bms_editor_typed($page, 'editor_behind', '') === '1';
     return $input('editor_key', bin2hex(random_bytes(8)))
+        // Whose autosaves this editor's are, also when its form comes back.
+        . $input('autosave_editor', bms_editor_typed($page, 'autosave_editor', bin2hex(random_bytes(8))))
         . $input('content_hash', bms_editor_typed($page, 'content_hash', bms_editor_content_hash($page)))
         . ($behind ? $input('editor_behind', '1') : '')
         . $input('autosave_saved_at', bms_editor_autosave_saved_at($page))

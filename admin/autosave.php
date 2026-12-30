@@ -24,6 +24,12 @@ function bms_autosave_post(string $key): ?array
     return preg_match('/:post:([1-9][0-9]*)$/D', $key, $match) === 1 ? bms_find_database_content_by_id((int)$match[1], ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published']) : null;
 }
 
+/** The time now, by the clock that also times a post's saves: the database's. The browser times the copies it keeps by it. */
+function bms_autosave_now(): string
+{
+    return bms_db()->query("SELECT LEFT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.%f'), 23)")->fetchColumn() . 'Z';
+}
+
 try {
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $key = (string)($_GET['key'] ?? '');
@@ -82,15 +88,19 @@ try {
     // sent the post's file. Either way the backup keeps the file's name.
     $filename = basename((string)($_POST['filename'] ?? ''));
     $postId = bms_request_content_id($_POST, 'post_id');
+    $editor = bms_request_text($_POST, 'autosave_editor');
+    $older = false;
     if ($postId > 0) {
         $post = bms_find_database_content_by_id($postId, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published']);
         $filename = $post !== null ? (string)$post['filename'] : '';
-        // An editor opened on an older version than the stored one doesn't
-        // write over what a newer one keeps here, and neither does its form
-        // once a save of it was refused for that (editor_behind). It keeps its
+        // An editor opened on an older version than the stored one, or whose
+        // save was refused for that (editor_behind), doesn't write over what
+        // another editor has kept here since the post was saved. It keeps its
         // text in the browser (assets/editor.js), and its save says what changed.
-        if ($post !== null && (bms_request_text($_POST, 'editor_behind') === '1' || !bms_editor_form_is_current($post))) {
-            echo json_encode(['ok' => false, 'changed' => true]);
+        $older = $post !== null && (bms_request_text($_POST, 'editor_behind') === '1' || !bms_editor_form_is_current($post));
+        $kept = $older ? bms_get_autosave($key) : null;
+        if ($kept !== null && (string)($kept['fields']['autosave_editor'] ?? '') !== $editor && str_replace(' ', 'T', (string)$kept['updated_at']) . 'Z' >= bms_editor_autosave_saved_at($post)) {
+            echo json_encode(['ok' => false, 'changed' => true, 'now' => bms_autosave_now()]);
             exit;
         }
     }
@@ -104,10 +114,13 @@ try {
         'description' => (string)($_POST['description'] ?? ''),
         'category' => 'Stream',
         'tags' => '',
+        // Whose text it is, and whether it was written over an older version.
+        'autosave_editor' => $editor,
+        'older' => $older,
     ];
     bms_autosave_require_existing_file_access((string)$fields['section'], (string)$fields['filename']);
     bms_save_autosave($key, $fields, $markdown);
-    echo json_encode(['ok' => true, 'saved_at' => date('c')]);
+    echo json_encode(['ok' => true, 'saved_at' => date('c'), 'older' => $older, 'now' => bms_autosave_now()]);
 } catch (Throwable $e) {
     bms_log_admin_exception('autosave', $e);
     http_response_code(400);

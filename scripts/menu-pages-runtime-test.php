@@ -506,6 +506,11 @@ bts_section('An address Navigation can\'t use is refused with the reason', stati
             && $fields[2] === ['Home, renamed', '/', 'Feed', 'feeds.example.com', 'Call', 'tel:+1-812-555-0100'] && preg_match('#name="public_navigation_account_links_enabled" value="1" checked#', $html) === 1,
             'Pressed ' . $action . ', the menu\'s form is refused as a whole and comes back as it was sent (' . $said . ')');
     }
+    // With two such addresses, Remove on one names the other, and the form
+    // comes back without the first, so that Remove on the other is enough.
+    [$said, $html] = $send(['nav_action' => 'remove:2', 'nav_url' => ['/', 'feeds.example.com', 'calls.example.com']] + $items);
+    preg_match_all('#name="nav_(label|url)\[\]" value="([^"]*)"#', $html, $fields);
+    bts_check(str_starts_with($said, 'The menu was not saved: the address of “Feed” can’t be used.') && $menu() === $before && $fields[2] === ['Home, renamed', '/', 'Feed', 'feeds.example.com'], 'Remove on one of two items with such an address names the other, and takes the one off the form (' . $said . ')');
     [$said] = $send(['nav_action' => 'remove:1'] + $items);
     bts_check(str_starts_with($said, 'Navigation updated.') && $menu() === ['Home, renamed' => '/', 'Call' => 'tel:+1-812-555-0100'], 'Remove on the item with that address takes it off (' . $said . ', ' . bts_show($menu()) . ')');
     // What the menu has already stays, whatever it is.
