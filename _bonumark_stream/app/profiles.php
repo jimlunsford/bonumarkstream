@@ -155,12 +155,16 @@ function bms_profile_post_count(int $userId): int
     }
 }
 
-/** The approved comments that $userId's Profile counts. One stays when its post is deleted for good, and no longer counts. */
+/**
+ * The approved comments that $userId's Profile counts. One stays when its
+ * post is deleted for good, and no longer counts. One from before posts kept
+ * their ids counts: its post can be here under another (bms_post_ids_last_since()).
+ */
 function bms_profile_comment_count(int $userId): int
 {
     try {
-        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('comments') . ' c INNER JOIN ' . bms_table('posts') . ' p ON p.id = c.post_id WHERE c.user_id = :user_id AND c.status = :status');
-        $stmt->execute(['user_id' => $userId, 'status' => 'approved']);
+        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('comments') . ' c LEFT JOIN ' . bms_table('posts') . ' p ON p.id = c.post_id WHERE c.user_id = :user_id AND c.status = :status AND (p.id IS NOT NULL OR c.created_at < :ids_last_since)');
+        $stmt->execute(['user_id' => $userId, 'status' => 'approved', 'ids_last_since' => bms_post_ids_last_since() ?: '9999-12-31 00:00:00']);
         return (int)$stmt->fetchColumn();
     } catch (Throwable $e) {
         bms_log_lookup_failure('bms_profile_comment_count', $e);

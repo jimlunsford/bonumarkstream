@@ -338,7 +338,7 @@ function bms_revision_post_condition(int $postId, string $slug, string $alias = 
  *
  * No revision's text is read, only what the list shows of each: has_content
  * says whether there is something to restore (bms_revision_has_content()),
- * and post_gone whether its post is in neither Content, Pages nor Trash.
+ * and post_gone whether its post is gone (bms_revision_post_is_gone()).
  *
  * @return array{items:list<array>,total:int,page:int,total_pages:int}
  */
@@ -407,6 +407,11 @@ function bms_revisions_page(?string $slug = null, string $postType = 'stream', i
  * Pages nor Trash. They name it by its id, $postId, or, kept without one, by
  * $slug. A Trash record from before records kept their post's id counts for
  * the post that had its slug.
+ *
+ * The answer is no where that can't be told: when all the revisions of an id
+ * are from before posts kept theirs (bms_post_ids_last_since()), or those
+ * without one from v0.8.7 or earlier, which kept a scheduled post's that way.
+ * Their post can be here under another id, or another address.
  */
 function bms_revision_post_is_gone(int $postId, string $slug, string $postType): bool
 {
@@ -423,16 +428,24 @@ function bms_revision_post_is_gone(int $postId, string $slug, string $postType):
             return false;
         }
     }
-    return true;
+    $since = $postId > 0 ? bms_post_ids_last_since() : bms_left_v087_at();
+    [$condition, $params] = bms_revisions_of_gone_post_condition($postId, $slug, $postType);
+    $newest = bms_db()->prepare('SELECT MAX(r.created_at) FROM ' . bms_table('revisions') . ' r WHERE ' . $condition);
+    $newest->execute($params);
+    return $since !== '' && (string)$newest->fetchColumn() >= $since;
 }
 
 /**
  * What is left of a post or a Page that is gone (bms_revision_post_is_gone()),
  * by its id, $postId, or, for revisions that name none, by $slug and $postType:
- * how many revisions there are, their type, and the newest one's slug and
- * title. Null when the post is there, or has no revisions.
+ * how many revisions there are, their type, the newest one's slug and title,
+ * and in address_of the title of a draft or a scheduled post that has its
+ * address now, as one made from a revision has, or ''. The address of that one
+ * was public, which only the revisions say, so without them it follows the
+ * post's words again (bms_post_was_public()). Null when the post is there, or
+ * has no revisions.
  *
- * @return array{count:int,post_type:string,slug:string,title:string}|null
+ * @return array{count:int,post_type:string,slug:string,title:string,address_of:string}|null
  */
 function bms_revisions_of_gone_post(int $postId, string $slug = '', string $postType = 'stream'): ?array
 {
@@ -450,7 +463,11 @@ function bms_revisions_of_gone_post(int $postId, string $slug = '', string $post
     if (!bms_revision_post_is_gone($postId, (string)$newest['slug'], $postType)) {
         return null;
     }
-    return ['count' => (int)$newest['found'], 'post_type' => $postType, 'slug' => (string)$newest['slug'], 'title' => trim(bms_stream_listed_title($newest)) ?: (string)$newest['slug']];
+    $holder = bms_db()->prepare('SELECT p.* FROM ' . bms_table('posts') . " p WHERE p.status IN ('draft', 'scheduled') AND p.post_type = ? AND p.slug IN (SELECT r.slug FROM " . bms_table('revisions') . " r WHERE r.status = 'published' AND " . $condition . ') ORDER BY p.id DESC LIMIT 1');
+    $holder->execute([$postType, ...$params]);
+    $holder = $holder->fetch();
+    return ['count' => (int)$newest['found'], 'post_type' => $postType, 'slug' => (string)$newest['slug'], 'title' => trim(bms_stream_listed_title($newest)) ?: (string)$newest['slug'],
+        'address_of' => is_array($holder) ? (trim(bms_stream_listed_title($holder)) ?: (string)$holder['slug']) : ''];
 }
 
 /** The SQL condition on revisions r, with its parameters, for what bms_revisions_of_gone_post() counts and bms_delete_revisions_of_gone_post() deletes. */

@@ -391,6 +391,52 @@ bts_section('The revisions of a post that is gone can be deleted', static functi
     $act('revisions.php', bts_form_fields($gone['html'], 'permanently</button>'));
     $left = bts_pdo()->query('SELECT slug FROM `' . $prefix . 'revisions` WHERE post_id IS NULL')->fetchAll(PDO::FETCH_COLUMN);
     bts_check(in_array('stays-post', $left, true) && !in_array('no-such-post', $left, true), 'and only the ones of none can be deleted (' . bts_show($left) . ')');
+
+    // Before v0.8.0 a post got another id when it was published from Drafts or
+    // moved there, and through v0.8.7 a scheduled post's revisions named none.
+    // Such a revision can be of a post that is still here.
+    $ran = static fn(string $migration): string => (string)bts_row($site, 'migrations', 'migration = ?', [$migration], 'migration')['ran_at'];
+    $insert = bts_pdo()->prepare('INSERT INTO `' . $prefix . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'stream', ?, 'Old', 'published', 'x.md', 'content/revisions/x/z.md', 'Text.', '{}', 'database', '', 1, ? + INTERVAL ? SECOND)");
+    $says = static fn(string $query): bool => str_contains(rf_screen($site, $owner, '/admin/revisions.php?' . $query)['html'], 'revision-gone-panel');
+    foreach ([['0021_durable_post_identity', 800001, 'post_id=800001', 'id'], ['0030_imported_posts_federation_withheld', null, 'slug=renamed-since', 'address']] as [$migration, $id, $query, $names]) {
+        $insert->execute([$id, 'renamed-since', $ran($migration), -60]);
+        $refused = $act('revisions.php', $id !== null ? ['post_id' => (string)$id, 'type' => 'stream'] : ['slug' => 'renamed-since', 'type' => 'stream']);
+        bts_check(!$says($query) && str_contains($refused, 'Nothing was deleted') && !str_contains(rf_screen($site, $owner, '/admin/revisions.php')['html'], $query . '">See or delete'), 'One from when an ' . $names . ' alone didn\'t tell its post is not said to be of a post that is gone, and can\'t be deleted (' . $refused . ')');
+        $insert->execute([$id, 'renamed-since', $ran($migration), 60]);
+        bts_check($says($query), 'With one from since then the ' . $names . ' tells it');
+    }
+    // A site first installed with v0.8.0 or later never gave a post another
+    // id, however old a revision that an import brought is.
+    $insert->execute([800002, 'brought', '2024-01-01 00:00:00', 0]);
+    $lock = $root . '/_bonumark_stream/installed.lock';
+    $was = (string)file_get_contents($lock);
+    $told = [$says('post_id=800002')];
+    foreach (['0.7.2', '0.8.12'] as $version) {
+        file_put_contents($lock, "Installed: 2024-01-01T00:00:00+00:00\nVersion: {$version}\n");
+        $told[] = $says('post_id=800002');
+    }
+    file_put_contents($lock, $was);
+    bts_check_same($told, [false, false, true], 'An old one tells it only on a site that was installed with v0.8.0 or later');
+    bts_pdo()->exec('DELETE FROM `' . $prefix . "revisions` WHERE slug IN ('renamed-since', 'brought')");
+});
+
+bts_section('A draft made from a gone post keeps its address while its revisions tell it was public', static function () use ($site, &$owner): void {
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    $act = static function (string $script, array $form) use ($site, &$owner, $token): array {
+        return bts_request($site, '/admin/' . $script, $owner, ['csrf_token' => $token] + $form);
+    };
+    $id = rf_seed($site, 'known-address', 'published', 'Words.');
+    $act('unpublish.php', ['post_id' => (string)$id]);
+    $act('delete.php', ['post_id' => (string)$id, 'type' => 'draft']);
+    $act('delete-permanent.php', ['trash_id' => (string)bts_row($site, 'trash', 'post_id = ?', [$id])['id']]);
+    $panel = '/admin/revisions.php?post_id=' . $id;
+    $said = 'Without them the address of “Title of known-address”, which was public, follows its words again until it is published.';
+    $before = html_entity_decode(rf_screen($site, $owner, $panel)['html'], ENT_QUOTES, 'UTF-8');
+    $restored = $act('restore-revision.php', ['revision_id' => (string)max(rf_revisions($site, $id)), 'restore_mode' => 'draft']);
+    $draft = bts_row($site, 'posts', 'id = ?', [(int)(preg_match('/id=(\d+)/', $restored['location'], $m) === 1 ? $m[1] : 0)]);
+    $after = html_entity_decode(rf_screen($site, $owner, $panel)['html'], ENT_QUOTES, 'UTF-8');
+    bts_check(($draft['slug'] ?? '') === 'known-address' && !str_contains($before, 'Without them') && substr_count($after, $said) === 2 && preg_match('#data-confirm="[^"]*Without them the address#', $after) === 1,
+        'Before its revisions are deleted, the owner reads what becomes of the address, on the screen and in the question');
 });
 
 bts_section('A revision says which clock its time is on', static function () use ($site, &$owner): void {
