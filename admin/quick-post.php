@@ -27,10 +27,11 @@ bms_verify_csrf();
 $discard = bms_request_text($_POST, 'composer_discard');
 if ($discard !== '') {
     try {
-        if (bms_composer_discard($discard)) {
-            bms_flash('The text was discarded.', 'success');
+        $discarded = bms_composer_discard($discard, bms_composer_from($_POST));
+        if ($discarded === null) {
+            bms_flash('That text was changed in another tab or browser since, so it was not discarded. It stands here as it is now.', 'info');
         } else {
-            bms_flash('There was nothing left to discard: that text was posted or discarded already.', 'info');
+            bms_flash($discarded ? 'The text was discarded.' : 'There was nothing left to discard: that text was posted or discarded already.', $discarded ? 'success' : 'info');
         }
     } catch (Throwable $e) {
         bms_log_admin_exception('quick-post', $e);
@@ -63,7 +64,7 @@ $transactionStarted = false;
 $commitAttempted = false;
 
 try {
-    $previousResult = bms_composer_begin_request($requestKey, $sent, $words);
+    $previousResult = bms_composer_begin_request($requestKey, $sent, $words, bms_composer_from($_POST));
     if ($previousResult !== null) {
         if ($previousResult['elsewhere'] && str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
             // The composer's script goes on to where that save led, which says so.

@@ -258,6 +258,9 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         // What stands beside the Discard button of a text that came back.
         'kept_notice' => $keptNotice,
         'request_key' => $requestKey,
+        // The words of the text that came back, as the form says them: where
+        // another page changes it meanwhile, that one's stay (bms_composer_own_key()).
+        'kept_words' => $recovery === [] ? '' : bms_composer_words($recovery),
         'recovery' => $recovery,
         'can_publish' => $canPublish,
         'submit_label' => $canPublish ? 'Post' : 'Save draft',

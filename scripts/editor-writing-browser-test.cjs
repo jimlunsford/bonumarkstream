@@ -1646,6 +1646,13 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([told, await phone.body.inputValue(), (await desk.home())[0]], ['This text was discarded in another tab or browser, so it was not posted. It is still here. Send it again to post it.', 'Kept, and discarded.', ''], 'Discarded in one, the other says so and keeps the words');
     await Promise.all([phone.tab.waitForNavigation(), phone.tab.locator('.stream-compose-discard').click()]);
     same([(await phone.home())[0], (await inStream()).length], ['', 2], 'Discard there lets go of them');
+    // Changed on both pages: refused at the desk, posted from the phone, and then the desk goes on.
+    await keep('Kept, and changed on both.');
+    const slug = (words) => desk.tab.fill('#stream_slug_front', words);
+    await slug('stream'); await desk.body.fill('Kept, and changed at the desk.'); await desk.press();
+    await phone.body.fill('Kept, and changed on the phone.'); const there = [await phone.press(), (await phone.home())[0]];
+    await desk.body.fill('Kept, and changed at the desk again.'); await desk.press(); await slug('');
+    same([there, await desk.press(), (await desk.home())[0], (await phone.home())[0], (await inStream()).filter((text) => /changed/.test(text)).sort()], [['posted', 'Kept, and changed at the desk.'], 'posted', '', '', ['Kept, and changed at the desk again.', 'Kept, and changed on the phone.']], 'Changed on both, each page keeps and posts its own');
     // The phone's sign-in ends, and its remembered device signs it in again with the next press.
     await keep('Kept past a sign-in.');
     const cookies = await phone.context.cookies();

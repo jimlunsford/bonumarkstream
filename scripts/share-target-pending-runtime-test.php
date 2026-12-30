@@ -52,11 +52,12 @@
  * - that such a text, and the shares behind it, follow the account: they are in
  *   the composer of another browser, after signing out and in again, and after
  *   the idle time, never in another account's, and go with the account; that
- *   two browsers post one once, also at the same moment, and that an older page
- *   doesn't bring back one that was posted or discarded, and keeps its words;
- *   that one whose save was never confirmed says so in each; that nothing is
- *   lost while the database can't be asked; and that what a session held before
- *   an upgrade is taken over (Work 94);
+ *   two browsers post one once, also at the same moment, that one changed on
+ *   two pages is two texts, and that an older page doesn't bring back one that
+ *   was posted or discarded, and keeps its words; that one whose save was never
+ *   confirmed says so in each; that nothing is lost while the database can't be
+ *   asked; and that what a session held before an upgrade is taken over
+ *   (Work 94);
  * - that a page no one sees, as Load More, a form's new token and a HEAD
  *   ask for, takes neither a notice nor a share;
  * - that the composer asked for its form token (renew=1) takes neither a
@@ -925,14 +926,15 @@ $browser = static function (array $cookies, string $path = '/') use ($site, $con
             $answer = bts_request($this->site, '/admin/quick-post.php', $this->cookies, $sent, ['headers' => ['Accept: application/json']]);
             return (array)json_decode($answer['body'], true) + ['status' => $answer['status']];
         }
-        /** The key the answer names is the page's from here on, as its script has it. */
+        /** The key the answer names is the page's from here on, and so are the words it was opened with, as its script has it. */
         public function takeKey(array $answer): void
         {
             $this->form['composer_request_key'] = $answer['request_key'] ?? $this->form['composer_request_key'];
+            $this->form['composer_from'] = $answer['from'] ?? $this->form['composer_from'];
         }
         public function discard(): array
         {
-            return bts_request($this->site, '/admin/quick-post.php', $this->cookies, ['csrf_token' => $this->form['csrf_token'], 'composer_discard' => $this->form['composer_request_key'], 'return_to' => $this->path]);
+            return bts_request($this->site, '/admin/quick-post.php', $this->cookies, ['csrf_token' => $this->form['csrf_token'], 'composer_discard' => $this->form['composer_request_key'], 'composer_from' => $this->form['composer_from'], 'return_to' => $this->path]);
         }
     };
 };
@@ -1111,6 +1113,77 @@ bts_section('A kept text is saved once, whichever browser sends it', static func
     $phone->discard();
     $older = $desk->send();
     bts_check(str_contains((string)($older['message'] ?? ''), 'The previous save could not be confirmed.') && $desk->open()['body'] === '' && $phone->open()['body'] === '', 'Discarded in one, it is gone from both, and an older page still can\'t send it');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+bts_section('A kept text changed on one page stays when the other goes on', static function () use ($context, $browser, $refusal): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'posted' => $posted] = $context;
+    $desk = $browser(share_owner($site));
+    $phone = $browser(bts_login($site));
+    /** What the composer keeps, by its words. */
+    $texts = static fn(): array => array_map(static fn(array $text): string => $text['stream_body'] . (empty($text['unconfirmed']) ? '' : ', unconfirmed'), share_kept($site)['texts']);
+    /** Both show $words; the desk changes them, and is refused. */
+    $change = static function (string $words) use ($site, $desk, $phone, $refusal): array {
+        share_clear($site);
+        $desk->open();
+        $desk->send($words, $refusal);
+        $desk->open();
+        $phone->open();
+        $desk->form['stream_slug'] = $phone->form['stream_slug'] = '';
+        return $desk->send($words . ', at the desk', $refusal);
+    };
+
+    $change('Kowalski apart');
+    $sent = $phone->send('Kowalski apart, on the phone');
+    $again = $phone->send('Kowalski apart, on the phone');
+    bts_check(($sent['ok'] ?? null) === true && ($again['ok'] ?? null) === true && $posted('Kowalski apart, on the phone') === 1 && $texts() === ['Kowalski apart, at the desk'] && $phone->open()['body'] === 'Kowalski apart, at the desk',
+        'Changed at the desk and posted with other words from the phone, the desk\'s stay, and the phone\'s are one post (' . bts_show($texts()) . ')');
+    $answer = $change('Kowalski refused twice');
+    $told = $phone->send('Kowalski refused twice, on the phone', $refusal);
+    bts_check_same($texts(), ['Kowalski refused twice, at the desk', 'Kowalski refused twice, on the phone'], 'Refused on both pages, both are kept:');
+    $desk->takeKey($answer);
+    $phone->takeKey($told);
+    $desk->takeKey($desk->send('Kowalski refused twice, at the desk again', $refusal));
+    $phone->send('Kowalski refused twice, on the phone again');
+    $kept = $texts();
+    $desk->send('Kowalski refused twice, at the desk at last');
+    bts_check_same([$kept, $texts(), $posted('Kowalski refused twice, on the phone again'), $posted('Kowalski refused twice, at the desk at last')], [['Kowalski refused twice, at the desk again'], [], 1, 1], 'Each page goes on with its own, and nothing is left then:');
+
+    $change('Kowalski discarded there');
+    $phone->discard();
+    bts_check($texts() === ['Kowalski discarded there, at the desk'] && str_contains(($shown = $phone->open())['says'], 'That text was changed in another tab or browser since, so it was not discarded.') && $shown['body'] === 'Kowalski discarded there, at the desk', 'Discard on a page that shows the older words leaves the newer, and shows them (' . bts_show($shown['body']) . ')');
+    $phone->discard();
+    bts_check($texts() === [] && $phone->open()['body'] === '', 'and then takes those');
+
+    $change('Kowalski the same');
+    $phone->send('Kowalski the same, at the desk');
+    bts_check($texts() === [] && $posted('Kowalski the same, at the desk') === 1, 'The same words posted from the other page are the same text');
+    // Kept once: the desk sends words while the phone's save of the text is under way, and then again.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski under way', $refusal);
+    $desk->open();
+    $desk->form['stream_slug'] = '';
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true, 'was' => hash('sha256', 'Kowalski under way')] + $kept['texts'][0]]] + $kept);
+    $key = $desk->form['composer_request_key'];
+    $desk->takeKey($desk->send('Kowalski under way, at the desk'));
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/auth.php'; require_once __DIR__ . '/_bonumark_stream/app/composer.php';
+        $_SESSION['bms_logged_in'] = true; $_SESSION['bms_user_id'] = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn(); $_SESSION['bms_install'] = bms_session_install_fingerprint();
+        bms_composer_change(static fn(array &$kept) => bms_composer_let_go($kept, $arguments[0], ['saved' => true, 'sent' => 'x', 'to' => '/'], hash('sha256', 'Kowalski under way')));
+        bts_out(true);
+        PHP, [$key]);
+    $left = $texts();
+    $desk->takeKey($desk->send('Kowalski under way, at the desk'));
+    $still = $texts();
+    $sent = $desk->send('Kowalski under way, at the desk');
+    bts_check_same([$left, $still, $sent['ok'] ?? null, $texts(), $posted('Kowalski under way, at the desk')], [['Kowalski under way, at the desk'], ['Kowalski under way, at the desk'], true, [], 1], 'Words sent while the other page\'s save is under way are kept once, and posted once:');
+
+    // A page from before an upgrade says nothing of the words it was opened with.
+    $change('Kowalski from before');
+    $phone->form['composer_from'] = '';
+    $phone->send('Kowalski from before, on the phone');
+    bts_check($posted('Kowalski from before, on the phone') === 1 && $texts() === [], 'A page opened before an upgrade posts the text in place of what is kept of it, as before');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 
