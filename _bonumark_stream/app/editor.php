@@ -96,11 +96,12 @@ function bms_editor_note_saved(int $postId = 0): void
  * The Page that New Page's form being sent made already, the first time it was
  * sent, or 0: a browser can send the same form again when the first answer
  * never came. Another text, title or other field makes another Page, and so
- * does New Page opened again, whose form has a key of its own (editor_key).
+ * does New Page opened again, whose form has a key of its own (editor_key). A
+ * form without one, as from before an upgrade, is taken as it comes.
  */
 function bms_editor_page_made_already(): int
 {
-    $made = (int)($_SESSION['bms_editor_new_pages'][bms_editor_new_page_sent()] ?? 0);
+    $made = bms_request_text($_POST, 'editor_key') !== '' ? (int)($_SESSION['bms_editor_new_pages'][bms_editor_new_page_sent()] ?? 0) : 0;
     return $made > 0 && bms_find_database_content_by_id($made, ['pages/drafts', 'pages/published']) !== null ? $made : 0;
 }
 
