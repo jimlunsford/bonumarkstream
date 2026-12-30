@@ -644,6 +644,44 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await own.context.close(); await other.context.close();
   });
 
+  await step('A browser whose clock is fast', async () => {
+    const own = await newContext(); const other = await newContext();
+    for (const {context: at} of [own, other]) { await at.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); }); }
+    await own.context.addInitScript(() => {
+      const Clock = Date;
+      window.Date = class extends Clock {
+        constructor(...given) { if (given.length) { super(...given); } else { super(Clock.now() + 60000); } }
+        static now() { return Clock.now() + 60000; }
+      };
+    });
+    const state = (on, text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+    const none = (route) => route.request().method() === 'POST' && !route.request().postData().includes('\r\ncheck\r\n') ? route.abort() : route.fallback();
+    for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
+      const url = '/admin/' + script + '.php?id=' + ids[name === 'post' ? 'autosaved' : 'autosavedPage'];
+      for (const refused of [false, true]) {
+        await open(url, own.page); await open(url, other.page);
+        await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved there, ' + name + ', ' + refused + '.'); await save('.publish-main-button', other.page);
+        await other.page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+        await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Going on there.'); await state(other.page, 'Autosaved to server');
+        await own.context.route('**/admin/autosave.php', none);
+        await mode('markdown', own.page);
+        if (refused) {
+          // Its form comes back.
+          await own.page.fill('#body_markdown', 'First words here.'); await save('.publish-main-button', own.page);
+          await own.page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await own.page.waitForTimeout(500);
+        }
+        await own.page.fill('#body_markdown', 'First words here. More.'); await state(own.page, 'Local backup kept');
+        await own.context.unroute('**/admin/autosave.php', none);
+        await own.page.fill('#body_markdown', 'First words here. More. The last.'); await state(own.page, 'Your text is kept in this browser only.');
+        for (const on of [own.page, other.page]) { await on.goto('about:blank'); }
+        await open(url, own.page); await own.page.locator('[data-autosave-restore]').waitFor(); await own.page.click('[data-autosave-restore]');
+        same(await read(own.page), 'First words here. More. The last.', name + ': the last words come first' + (refused ? ', also after a refused save' : ''));
+        await save('.publish-main-button', own.page); await own.page.waitForTimeout(1000); await own.page.goto('about:blank');
+      }
+    }
+    await own.context.close(); await other.context.close();
+  });
+
   await step('One editor whose post changes elsewhere', async () => {
     const own = await newContext();
     await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
