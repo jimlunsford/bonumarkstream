@@ -507,12 +507,15 @@ function bms_import_preview_touch(int $previewId): void
     bms_db()->prepare('UPDATE ' . bms_table('import_previews') . ' SET updated_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$previewId]);
 }
 
-/** The staging folders a preview uses: its staged media and the export it restores media from. @return list<string> */
+/** The staging folders a preview uses: its staged media, the export it restores media from, and the remote images it has fetched. @return list<string> */
 function bms_import_preview_staging_tokens(array $preview): array
 {
     $details = is_array($preview['details'] ?? null) ? $preview['details'] : [];
     $tokens = array_map('strval', is_array($details['staging_tokens'] ?? null) ? $details['staging_tokens'] : []);
     $tokens[] = (string)($details['media_library']['token'] ?? '');
+    if (($preview['token'] ?? '') !== '' && is_dir(bms_import_staging_root(bms_import_pictures_token((string)$preview['token'])))) {
+        $tokens[] = bms_import_pictures_token((string)$preview['token']);
+    }
     return array_values(array_unique(array_filter(array_map('strtolower', $tokens), static fn(string $token): bool => preg_match('/^[a-f0-9]{24}$/', $token) === 1)));
 }
 
@@ -796,9 +799,9 @@ function bms_import_preview_sweep(int $cutoff): array
         bms_import_preview_delete(bms_import_preview_decode($row));
         $result['removed']++;
     }
-    foreach (bms_db()->query('SELECT details_json FROM ' . bms_table('import_previews'))->fetchAll(PDO::FETCH_COLUMN) as $details) {
+    foreach (bms_db()->query('SELECT token, details_json FROM ' . bms_table('import_previews'))->fetchAll(PDO::FETCH_KEY_PAIR) as $preview => $details) {
         $decoded = json_decode((string)$details, true);
-        foreach (bms_import_preview_staging_tokens(['details' => is_array($decoded) ? $decoded : []]) as $token) {
+        foreach (bms_import_preview_staging_tokens(['token' => (string)$preview, 'details' => is_array($decoded) ? $decoded : []]) as $token) {
             $result['in_use'][$token] = true;
         }
     }

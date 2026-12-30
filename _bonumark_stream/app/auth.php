@@ -112,6 +112,41 @@ function bms_discard_new_session(): void
 }
 
 /**
+ * Do $work with the session let go, so that the browser's other requests
+ * don't wait for it, take the session up again, and return what $work
+ * returned. $work can read the session as it was, and changes nothing in it.
+ * When the browser signed out meanwhile, or in as another account, this
+ * request ends as one sent after that does.
+ */
+function bms_without_session(callable $work): mixed
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        return $work();
+    }
+    $user = bms_current_user_id();
+    session_write_close();
+    try {
+        return $work();
+    } finally {
+        $started = '';
+        for ($try = 0; $try < 3 && $started === ''; $try++) {
+            usleep($try * 100000);
+            $started = bms_start_secure_session();
+        }
+        if ($started === 'new') {
+            // The session ended meanwhile. The browser has another cookie by
+            // now, or none, and keeps it.
+            $_SESSION = [];
+            session_destroy();
+            bms_take_back_session_cookies();
+        }
+        if ($started === 'new' || ($started !== '' && bms_current_user_id() !== $user)) {
+            bms_redirect(bms_login_url_for_request());
+        }
+    }
+}
+
+/**
  * How long a sign-in lasts without a request, in seconds: PHP's
  * session.gc_maxlifetime as the host sets it, read on every request, 1440
  * seconds (24 minutes) unless the host changes it. A value below 1 reads as

@@ -103,11 +103,17 @@ function bms_import_remote_image_url_is_safe(string $url): bool
     return bms_import_remote_image_fetch_target($url) !== null;
 }
 
+/** A remote image whose server didn't answer: it can't be found or reached, or it takes too long. */
+final class BMS_ImportServerSilent extends RuntimeException
+{
+}
+
 /**
  * Download the image at $url into a temporary file. The request and its
  * redirects end together by $deadline, a microtime(true), or after
  * BMS_IMPORT_REMOTE_IMAGE_SECONDS. $transport and $resolver stand in for
- * cURL and DNS, as bms_outbound_request() describes.
+ * cURL and DNS, as bms_outbound_request() describes. Throws
+ * BMS_ImportServerSilent when the server didn't answer.
  *
  * @return array{path:string,mime:string,size:int,filename:string}
  */
@@ -120,7 +126,7 @@ function bms_import_download_remote_image(string $url, ?callable $transport = nu
         $response = bms_outbound_request($url, ['transport' => $transport, 'resolver' => $resolver, 'deadline' => $deadline ?? microtime(true) + BMS_IMPORT_REMOTE_IMAGE_SECONDS] + bms_import_remote_image_request_options());
     } catch (BmsOutboundRequestException $e) {
         $reason = $e->curlReason();
-        throw new RuntimeException(match ($e->reason()) {
+        $message = match ($e->reason()) {
             'url', 'scheme', 'host', 'credentials', 'fragment', 'port', 'local_name', 'unresolved', 'not_public' => $e->redirects() > 0
                 ? 'Remote image redirect target was rejected for safety.'
                 : 'Remote image URL was rejected for safety.',
@@ -133,7 +139,10 @@ function bms_import_download_remote_image(string $url, ?callable $transport = nu
             'connected_address' => 'Remote image request connected to an unsafe address.',
             'too_large' => 'Remote image exceeds the import size limit.',
             default => $reason !== '' ? 'Remote image download failed: ' . $reason . '.' : 'Remote image download failed.',
-        }, 0, $e->getPrevious() ?? $e);
+        };
+        throw in_array($e->reason(), ['unresolved', 'transfer'], true)
+            ? new BMS_ImportServerSilent($message, 0, $e->getPrevious() ?? $e)
+            : new RuntimeException($message, 0, $e->getPrevious() ?? $e);
     }
 
     $status = (int)($response['status'] ?? 0);
@@ -465,6 +474,191 @@ function bms_import_remote_image_fetches(string $body, array $cache): array
         return null;
     }, '[^)\r\n]+?');
     return $fetches;
+}
+
+/** The preview an import step works on is gone: it was cleared, or its owner signed out, meanwhile. */
+final class BMS_ImportPreviewGone extends RuntimeException
+{
+    public function __construct()
+    {
+        parent::__construct('The import stopped, since its preview was cleared while it ran. The items it had written by then are here.');
+    }
+}
+
+/** The staging folder that keeps the remote images an import has fetched for an item it hasn't written yet (BMS_ImportPictures). */
+function bms_import_pictures_token(string $previewToken): string
+{
+    return substr(hash('sha256', 'pictures:' . $previewToken), 0, 24);
+}
+
+/**
+ * The remote images an import copies into Media, fetched in steps. A step
+ * fetches those of the item it has come to until its time is up, and keeps
+ * each as it comes, in a private folder. The next step goes on with the next
+ * one, also when the server ended the step while it waited. How often in a
+ * row a server didn't answer counts for the whole import: after SILENT times
+ * it isn't asked again.
+ */
+final class BMS_ImportPictures
+{
+    /** How often in a row a server may not answer. */
+    public const SILENT = 3;
+
+    private string $folder;
+    private bool $made;
+    /** @var array{position:int,pictures:array<string,array<string,mixed>>,silent:array<string,int>,asking:array{0?:string,1?:string},ended:array<string,int>} */
+    private array $state;
+    /** @var array{position:int,done:int,total:int} */
+    private array $waiting = ['position' => 0, 'done' => 0, 'total' => 0];
+
+    public function __construct(string $previewToken)
+    {
+        $this->folder = bms_import_staging_root(bms_import_pictures_token($previewToken));
+        $this->made = is_dir($this->folder);
+        $kept = is_file($this->folder . '/pictures.json') ? json_decode((string)@file_get_contents($this->folder . '/pictures.json'), true) : null;
+        $this->state = (is_array($kept) ? $kept : []) + ['position' => 0, 'pictures' => [], 'silent' => [], 'asking' => [], 'ended' => []];
+    }
+
+    /**
+     * The images $fetches names (bms_import_item_remote_image_fetches()) for
+     * the item at $position, each as bms_import_download_remote_images()
+     * gives it, or null when $deadline (a microtime) came first and there are
+     * more to fetch. One is fetched in any case, so every step gets on. Throws
+     * BMS_ImportPreviewGone when the preview was cleared meanwhile, and what
+     * is kept with it.
+     *
+     * @param array<string,string> $fetches address => address to fetch
+     * @return array<string,array{path:string,mime:string,size:int,filename:string}|Throwable>|null
+     */
+    public function fetch(int $position, array $fetches, float $deadline): ?array
+    {
+        if ($this->state['asking'] !== []) {
+            // The server ended the request that waited for this one.
+            [$asked, $server] = $this->state['asking'];
+            $this->state['silent'][$server] = (int)($this->state['silent'][$server] ?? 0) + 1;
+            $this->state['ended'][$asked] = (int)($this->state['ended'][$asked] ?? 0) + 1;
+            if ($this->state['ended'][$asked] > 1) {
+                $this->state['pictures'][$asked] = ['error' => 'Its server takes longer to send it than this one lets a request run.'];
+            }
+            $this->state['asking'] = [];
+        }
+        if ($this->state['position'] !== $position) {
+            $this->forget();
+            $this->state['position'] = $position;
+        }
+        $images = [];
+        $asked = false;
+        $keeps = true;
+        foreach ($fetches as $url => $href) {
+            $key = hash('sha256', (string)$url);
+            $kept = $this->kept($key);
+            if ($kept !== null) {
+                $images[$url] = $kept;
+                continue;
+            }
+            $server = strtolower((string)parse_url((string)$href, PHP_URL_HOST));
+            if ((int)($this->state['silent'][$server] ?? 0) >= self::SILENT) {
+                $images[$url] = new RuntimeException($server . ' did not answer ' . self::SILENT . ' times in a row, so this import asks it no more.');
+                continue;
+            }
+            // What can't be kept is fetched in one go, as the next step would
+            // start again.
+            if ($asked && $keeps && microtime(true) >= $deadline) {
+                $this->waiting = ['position' => $position, 'done' => count($images), 'total' => count($fetches)];
+                return null;
+            }
+            $asked = true;
+            $this->state['asking'] = [$key, $server];
+            $keeps = $this->save();
+            $image = bms_import_download_remote_images([$url => $href])[$url];
+            if ($this->made && !is_dir($this->folder)) {
+                bms_import_discard_remote_images([$image]);
+                throw new BMS_ImportPreviewGone();
+            }
+            $this->state['asking'] = [];
+            if ($image instanceof BMS_ImportServerSilent) {
+                $this->state['silent'][$server] = (int)($this->state['silent'][$server] ?? 0) + 1;
+            } else {
+                unset($this->state['silent'][$server]);
+            }
+            $images[$url] = $this->keep($key, $image);
+            $keeps = $this->save() && $keeps && $this->kept($key) !== null;
+        }
+        return $images;
+    }
+
+    /** The item fetch() returned null for, how many of its images are there, and how many it has. @return array{position:int,done:int,total:int} */
+    public function waiting(): array
+    {
+        return $this->waiting;
+    }
+
+    /** The item is written, or can't be: what was kept for it goes. */
+    public function done(): void
+    {
+        if ($this->state['pictures'] !== [] || $this->state['ended'] !== []) {
+            $this->forget();
+            $this->save();
+        }
+    }
+
+    private function forget(): void
+    {
+        foreach ($this->state['pictures'] as $key => $kept) {
+            if (!isset($kept['error'])) {
+                @unlink($this->folder . '/' . $key);
+            }
+        }
+        $this->state['pictures'] = [];
+        $this->state['ended'] = [];
+    }
+
+    /** What was kept under $key, as bms_import_download_remote_images() gives it, or null. @return array{path:string,mime:string,size:int,filename:string}|RuntimeException|null */
+    private function kept(string $key): array|RuntimeException|null
+    {
+        $kept = $this->state['pictures'][$key] ?? null;
+        if (isset($kept['error'])) {
+            return new RuntimeException((string)$kept['error']);
+        }
+        return is_array($kept) && is_file($this->folder . '/' . $key)
+            ? ['path' => $this->folder . '/' . $key, 'mime' => (string)$kept['mime'], 'size' => (int)$kept['size'], 'filename' => (string)$kept['filename']]
+            : null;
+    }
+
+    /** Keep $image, a downloaded one or what stopped its download, and return it as it is kept, or as it is where it can't be. */
+    private function keep(string $key, array|Throwable $image): array|Throwable
+    {
+        if ($image instanceof Throwable) {
+            $this->state['pictures'][$key] = ['error' => bms_failure_message($image, 'An error on this site stopped the copy. The server error log has the detail.', 'import-media')];
+            return $image;
+        }
+        $path = $this->folder . '/' . $key;
+        if (!is_dir($this->folder) || !@rename($image['path'], $path)) {
+            return $image;
+        }
+        @chmod($path, 0600);
+        $this->state['pictures'][$key] = ['mime' => $image['mime'], 'size' => $image['size'], 'filename' => $image['filename']];
+        return ['path' => $path] + $image;
+    }
+
+    /** Write the state down, replacing the earlier one in one rename. False when that can't be done. */
+    private function save(): bool
+    {
+        if (!is_dir($this->folder)) {
+            if ($this->made || (!@mkdir($this->folder, 0755, true) && !is_dir($this->folder))) {
+                return false;
+            }
+            $this->made = true;
+        }
+        $json = (string)json_encode($this->state, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $file = $this->folder . '/pictures.json';
+        if (@file_put_contents($file . '.new', $json) !== strlen($json) || !@rename($file . '.new', $file)) {
+            @unlink($file . '.new');
+            return false;
+        }
+        @chmod($file, 0600);
+        return true;
+    }
 }
 
 /**
