@@ -289,13 +289,35 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       }
       same(await read(), expected, keys.join(' ') + ' after ' + start);
     }
-    // A blank line before or after bold text stays.
-    for (const [selector, at, expected] of [['strong', 0, 'One  \n**  \ntwo** three'], ['strong', -1, 'One **two  \n**  \nthree'], ['em', 0, 'One  \n*  \ntwo* three']]) {
+    // Two after each other show an empty line, and a new paragraph has one
+    // when the text is opened again (Work 93).
+    for (const [selector, at, expected] of [['strong', 0, 'One\n\n**two** three'], ['strong', -1, 'One **two**\n\nthree'], ['em', 0, 'One\n\n*two* three']]) {
       await fill(selector === 'em' ? 'One *two* three' : 'One **two** three'); await select(selector, at); await key('Shift+Enter', 2);
       same((await read()).replace(/\n +/g, '\n'), expected, 'Two line breaks ' + (at ? 'after' : 'before') + ' a word in ' + selector);
       await mode('visual');
-      same(await page.evaluate(() => [document.querySelectorAll('#visual-editor br').length, document.querySelector('#visual-editor').textContent.includes('*')]), [2, false], 'Read again, both are there, and no mark shows');
+      same(await page.evaluate(() => [document.querySelectorAll('#visual-editor p').length, document.querySelector('#visual-editor').textContent.includes('*')]), [2, false], 'Read again, there are two paragraphs, and no mark shows');
     }
+    for (const [start, keys, expected] of [
+      ['One', ['Shift+Enter', 'Shift+Enter', 'two'], 'One\n\ntwo'],
+      ['One', ['Shift+Enter', 'Shift+Enter', 'Shift+Enter', 'two', 'Shift+Enter', 'three'], 'One\n\ntwo  \nthree'],
+      ['One', ['^b', 'Shift+Enter', 'Shift+Enter', 'two'], 'One\n\n**two**'],
+      ['One **bold**', ['Shift+Enter', 'Shift+Enter', 'two'], 'One **bold**\n\n**two**'],
+      ['One', ['Shift+Enter', 'Shift+Enter'], 'One'],
+      ['> One', ['Shift+Enter', 'Shift+Enter', 'two'], '> One\n>\n> two'],
+      ['- One', ['Shift+Enter', 'Shift+Enter', 'two'], '- One  two'],
+      ['Before.\n\nOne', ['Shift+Enter', 'Shift+Enter', 'two', '^z', '^z', '^z', '^z', '^z', '^z'], 'Before.\n\nOne'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await key('Control+End');
+      for (const one of keys) {
+        if (/^\^/.test(one)) { await key('Control+' + one[1]); } else if (one === 'Shift+Enter') { await key(one); } else { await page.keyboard.type(one); }
+      }
+      same(await read(), expected, keys.join(' ') + ' after ' + start);
+    }
+    // One in the middle of a text that is opened again and typed in.
+    await fill('Before.\n\nOne\n\nAfter.'); await select('p[data-md-block="1"]', -1); await key('Shift+Enter', 2); await page.keyboard.type('two');
+    same(await read(), 'Before.\n\nOne\n\ntwo\n\nAfter.', 'Two line breaks in the middle of a text leave the paragraphs beside them');
+    await mode('visual'); await select('p[data-md-block="2"]', -1); await page.keyboard.type(' more');
+    same(await read(), 'Before.\n\nOne\n\ntwo more\n\nAfter.', 'and the space is there when it is opened again');
     // In the middle of a text.
     await fill('One two'); await select('p', 3); await key('Control+b'); await key('Shift+Enter'); await page.keyboard.type('new');
     same((await read()).replace(/ +\n/, '\n'), 'One\n**new** two', 'A line break and a word in bold typed in the middle of a text');

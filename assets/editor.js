@@ -1804,21 +1804,15 @@
 
   // The Markdown of nodes read in a row, with a space between the text of
   // an element of MD_SPACED_TAGS and the text beside it where nothing else
-  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text". A blank
-  // line right before or after bold or italic text stays, by the marks that
-  // stand on it: where two line breaks meet there, one of them is in the text.
+  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text".
   function mdInlineNodes(nodes, singleLine) {
     let markdown = '';
     let apart = false;
-    let marked = false;
     nodes.forEach(function (node) {
-      let value = mdInline(node, singleLine);
+      const value = mdInline(node, singleLine);
       if (value === '') { return; }
       const spaced = node.nodeType === Node.ELEMENT_NODE && MD_SPACED_TAGS.indexOf(node.tagName.toLowerCase()) !== -1;
       if ((apart || spaced) && /[^\s\u0000]$/.test(markdown) && /^[^\s\u0000]/.test(value)) { markdown += ' '; }
-      if (marked && /^\u0000\n/.test(value)) { markdown = markdown.replace(/([^\s\u0000*])(\*{1,3}|[\uFDD1\uFDD3]{1,2})\u0000\n$/, '$1\u0000\n$2'); }
-      marked = /^(STRONG|B|EM|I)$/.test(node.nodeName);
-      if (marked && /\u0000\n$/.test(markdown)) { value = value.replace(/^\u0000\n(\*{1,3}|[\uFDD0\uFDD2]{1,2})(?=[^\s\u0000*])/, '$1\u0000\n'); }
       markdown += value;
       apart = spaced;
     });
@@ -2232,10 +2226,43 @@
     return mdTrim(mdInlineText(nodes, true));
   }
 
+  // nodes of a paragraph, in a list for each paragraph they make in Markdown.
+  // Two line breaks after each other show an empty line, and only a new
+  // paragraph has one there.
+  function mdParagraphs(nodes) {
+    if (!nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.tagName === 'BR' || node.querySelector('br')); })) { return [nodes]; }
+    const holder = document.createElement('div');
+    nodes.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    // The first and the last line break of each empty line between texts.
+    const between = [];
+    let breaks = null;
+    paneLeaves(Array.from(holder.childNodes)).forEach(function (leaf) {
+      if (leaf.nodeName === 'BR') {
+        if (breaks) { breaks.push(leaf); }
+        return;
+      }
+      if (leaf.nodeType === Node.TEXT_NODE && mdNodeIsEmpty(leaf)) { return; }
+      if (breaks && breaks.length > 1) { between.push([breaks[0], breaks[breaks.length - 1]]); }
+      breaks = [];
+    });
+    if (!between.length) { return [nodes]; }
+    const range = document.createRange();
+    return between.concat([null]).map(function (gap, index) {
+      range.selectNodeContents(holder);
+      if (index > 0) { range.setStartAfter(between[index - 1][1]); }
+      if (gap) { range.setEndBefore(gap[0]); }
+      return Array.from(range.cloneContents().childNodes);
+    });
+  }
+
   // A paragraph keeps its lines where no line after the first can start
   // another block, and is one line otherwise. A line break typed in the pane
   // is written as a hard break, two spaces at the end of the line.
   function mdParagraphLines(nodes) {
+    const paragraphs = mdParagraphs(nodes);
+    if (paragraphs.length > 1) {
+      return paragraphs.map(mdParagraphLines).reduce(function (lines, more) { return lines.concat(lines.length && more.length ? [''] : [], more); }, []);
+    }
     const parts = [];
     mdInlineText(nodes, false).split('\n').forEach(function (part) {
       const text = mdTrimSpaces(part.replace(/\u0000/g, ''));
