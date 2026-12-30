@@ -1694,8 +1694,11 @@
   // the text, as in "5 * 3 and 4 * 2".
   function mdWrapMarker(content, marker, written) {
     const blank = /[\s\u0000]/;
-    const before = /^(\*{1,2}|_{1,2})[ \t][^]*\S/.test(written || '') && /^[ \t]/.test(content);
-    const after = /\S[^]*[ \t](\*{1,2}|_{1,2})$/.test(written || '') && /[ \t]$/.test(content);
+    const source = written || '';
+    const inside = source.replace(/^(\*{1,2}|_{1,2})([^]*)\1$/, '$2');
+    const keeps = inside !== source && /\S/.test(inside);
+    const before = keeps && /^[ \t]/.test(inside) && /^[ \t]/.test(content);
+    const after = keeps && /^[ \t]/.test(inside.slice(-1)) && /^[ \t]/.test(content.slice(-1));
     let start = 0;
     let end = content.length;
     while (start < end && blank.test(content.charAt(start))) { start += 1; }

@@ -1479,7 +1479,7 @@ function renderer_editor_spaces(string $editor, array $inputs, array $images): a
         const from = lines.findIndex((line) => line.startsWith('  const MD_SPACE = '));
         const to = lines.findIndex((line) => line.startsWith('  function markdownToHtml('));
         const escape = source.match(/\n  function escapeHtml\(value\) \{\n[\s\S]*?\n  \}\n/);
-        const wrap = source.match(/\n  function mdWrapMarker\(content, marker\) \{\n[\s\S]*?\n  \}\n/);
+        const wrap = source.match(/\n  function mdWrapMarker\(content, marker, written\) \{\n[\s\S]*?\n  \}\n/);
         if (from < 0 || to < from || !escape || !wrap) { throw new Error('The Markdown helpers, escapeHtml() or mdWrapMarker() are missing from ' + input.editor); }
         const names = ['MD_SPACE', 'MD_ANGLE', 'MD_ADDRESS', 'MD_IMAGE', 'MD_TABLE_DIVIDER', 'mdTrim', 'mdRtrim', 'mdTrimSpaces', 'mdWhiteSpaceEnd', 'mdTrimPasted', 'mdLineBreakSpaces', 'mdHardBreakSpaces', 'mdOneLine', 'mdWithoutDescriptor', 'mdWrapMarker', 'mdRenderMarkdown'];
         const context = {};
@@ -1529,6 +1529,7 @@ function renderer_editor_spaces(string $editor, array $inputs, array $images): a
             mdOneLine: (spaces) => md.mdOneLine('x' + spaces + 'y\nz'),
             mdWithoutDescriptor: (spaces) => md.mdWithoutDescriptor('/a.jpg' + spaces + 'x'),
             mdWrapMarker: (spaces) => md.mdWrapMarker('a' + spaces + 'b', '**'),
+            'mdWrapMarker, a long text as it was written': (spaces) => { const long = 'a' + spaces.replace(/ /g, 'b') + 'c'; return md.mdWrapMarker(long, '**', '**' + long + '**'); },
             MD_TABLE_DIVIDER: (spaces) => md.MD_TABLE_DIVIDER.test(spaces + 'x'),
             MD_IMAGE: (spaces) => [('![a](/x' + spaces + 'y)').match(image), ('![a](/x' + spaces + 'y').match(image)],
             'mdRenderMarkdown, text': (spaces) => md.mdRenderMarkdown('x' + spaces + 'y'),
