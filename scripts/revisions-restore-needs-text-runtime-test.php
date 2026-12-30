@@ -12,7 +12,9 @@
  *   post keeps its text and no draft is made;
  * - a revision with text, one whose text is only in its file, and a
  *   check-in's revision with a Local Place and no text are still offered
- *   both, and the check-in is restored with its place, not the placeholder.
+ *   both, and the check-in is restored with its place, not the placeholder;
+ * - so is one whose place has no ID, only a name or a town, as an import
+ *   can bring it (Work 94).
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -110,7 +112,9 @@ $fixture = (array)bts_run($site, <<<'PHP'
         'text in its file' => ['stream', '20260103-000000-published.md', '', ''],
         'text' => ['stream', '20260104-000000-published.md', 'The post as it was.', '{"title":"Kept"}'],
         'check-in' => ['stream', '20260105-000000-published.md', '', json_encode(['title' => 'At Corner Café', 'location_place_id' => (string)$placeId, 'location_name' => 'Corner Café', 'location_category' => 'coffee', 'location_display_mode' => 'exact'])],
-        'Page without text' => ['page', '20260106-000000-published.md', '', '{"title":"Kept Page"}'],
+        'check-in by name' => ['stream', '20260107-000000-published.md', '', json_encode(['title' => 'At Old Mill', 'location_name' => 'Old Mill', 'location_category' => 'cafe', 'location_locality' => 'Lebanon', 'location_display_mode' => 'exact'])],
+        'check-in by town' => ['stream', '20260108-000000-published.md', '', json_encode(['title' => 'In Lebanon', 'location_place_id' => '0', 'location_name' => '', 'location_locality' => 'Lebanon', 'location_display_mode' => 'city'])],
+        'Page without text' => ['page', '20260106-000000-published.md', '', '{"title":"Kept Page","location_name":"Old Mill"}'],
     ] as $name => [$type, $file, $body, $frontMatter]) {
         $slug = $type === 'page' ? 'kept-page' : 'kept-post';
         $insert->execute([$ids[$type], $type, $slug, 'Kept ' . $name, $slug . '.md', 'content/revisions/' . $slug . '/' . $file, $body, $frontMatter, hash('sha256', $body), $owner]);
@@ -120,9 +124,9 @@ $fixture = (array)bts_run($site, <<<'PHP'
     PHP);
 $postIds = (array)$fixture['ids'];
 $revisions = (array)$fixture['revisions'];
-bts_expect(count($revisions) === 6 && (int)$fixture['place'] > 0, 'The posts, a Local Place and six revisions are in place');
+bts_expect(count($revisions) === 8 && (int)$fixture['place'] > 0, 'The posts, a Local Place and eight revisions are in place');
 
-$offered = ['no text' => false, 'file without text' => false, 'text in its file' => true, 'text' => true, 'check-in' => true, 'Page without text' => false];
+$offered = ['no text' => false, 'file without text' => false, 'text in its file' => true, 'text' => true, 'check-in' => true, 'check-in by name' => true, 'check-in by town' => true, 'Page without text' => false];
 bts_section('Restore is offered only for a revision with something to restore', static function () use ($site, &$owner, $postIds, $revisions, $offered): void {
     $lists = [];
     foreach ($offered as $name => $expected) {
@@ -156,17 +160,26 @@ bts_section('Both restores refuse a revision with nothing to restore', static fu
         'The post and the Page still show their own text, not the placeholder');
 });
 
-bts_section('A check-in without text is restored with its place', static function () use ($site, &$owner, $revisions, $fixture): void {
-    $before = rt_posts($site, 'stream');
-    $notice = rt_restore($site, $owner, (int)$revisions['check-in'], 'draft');
-    $draft = (array)bts_run($site, <<<'PHP'
-        $statement = $pdo->prepare('SELECT content_body, content_front_matter FROM `' . $prefix . "posts` WHERE post_type = 'stream' AND status = 'draft' ORDER BY id DESC LIMIT 1");
-        $statement->execute();
+bts_section('A check-in without text is restored with its place', static function () use ($site, &$owner, $postIds, $revisions, $fixture): void {
+    /** The Stream Post $id, or the newest draft: its text and its place. */
+    $kept = static fn(int $id = 0): array => (array)bts_run($site, <<<'PHP'
+        $statement = $pdo->prepare('SELECT content_body, content_front_matter FROM `' . $prefix . "posts` WHERE post_type = 'stream' AND " . ($arguments['id'] > 0 ? 'id = ?' : "status = 'draft' AND id > ?") . ' ORDER BY id DESC LIMIT 1');
+        $statement->execute([$arguments['id']]);
         $row = $statement->fetch() ?: [];
-        bts_out(['body' => trim((string)($row['content_body'] ?? '')), 'front_matter' => json_decode((string)($row['content_front_matter'] ?? ''), true) ?: []]);
-        PHP);
-    bts_check(count(rt_posts($site, 'stream')) === count($before) + 1 && $draft['body'] === '' && (string)($draft['front_matter']['location_place_id'] ?? '') === (string)$fixture['place'],
-        'Restore as Draft makes a draft check-in with its place and no text (' . json_encode($draft['body']) . ', place ' . (string)($draft['front_matter']['location_place_id'] ?? '') . '; ' . $notice . ')');
+        $fields = json_decode((string)($row['content_front_matter'] ?? ''), true) ?: [];
+        bts_out(['text' => trim((string)($row['content_body'] ?? '')), 'place' => [(int)($fields['location_place_id'] ?? 0), (string)($fields['location_name'] ?? ''), (string)($fields['location_locality'] ?? '')]]);
+        PHP, ['id' => $id]);
+    $places = ['check-in' => [(int)$fixture['place'], 'Corner Café', ''], 'check-in by name' => [0, 'Old Mill', 'Lebanon'], 'check-in by town' => [0, '', 'Lebanon']];
+    foreach ($places as $name => $place) {
+        $before = rt_posts($site, 'stream');
+        $notice = rt_restore($site, $owner, (int)$revisions[$name], 'draft');
+        $draft = $kept();
+        bts_check(count(rt_posts($site, 'stream')) === count($before) + 1 && $draft === ['text' => '', 'place' => $place],
+            'Restore as Draft of the ' . $name . ' makes a draft check-in with its place and no text (' . bts_show($draft) . '; ' . $notice . ')');
+        $notice = rt_restore($site, $owner, (int)$revisions[$name], 'current');
+        $now = $kept((int)$postIds['stream']);
+        bts_check($now === ['text' => '', 'place' => $place], 'Restore Over Current makes the post that check-in (' . bts_show($now) . '; ' . $notice . ')');
+    }
 });
 
 bts_site_stop($site);
