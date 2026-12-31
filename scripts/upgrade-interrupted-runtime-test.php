@@ -36,7 +36,8 @@
  *
  * Then: the finishing step with the backup an earlier version's upgrader
  * made, for each main .htaccess a release shipped; a site that stops
- * answering with the owner's lines, and with the new rules; the rights of new
+ * answering with the owner's lines, and with the new rules; the same answers
+ * with PHP's JIT in each mode as without it; the rights of new
  * files under a strict umask; the row Package integrity in System Check; a
  * server whose upload limit is too small; and that the files the owner-run
  * helper loads next to an older site's functions call only functions v0.6.0
@@ -737,6 +738,107 @@ bts_section('Finishing an upgrade an earlier version\'s upgrader ran', static fu
     bts_run($site, "require_once bms_root_path('app/upgrader.php'); bms_upgrade_prune_backups();");
     bts_check(array_map(static fn(string $folder): string => basename(dirname($folder)), glob($upgrades . '/*/UPGRADE.txt') ?: []) === array_slice($whole, -3), 'A backup that was never finished does not count as one of the three that are kept');
     bts_site_stop($site);
+});
+
+bts_section('The owner\'s lines where PHP\'s JIT is on', static function () use ($source): void {
+    // With opcache.jit=1235, PHP 8.1 to 8.3 ran the loop that finds a
+    // release's rules in the file with its counter at 0 for one pass, where
+    // they compiled it while it ran (docs/COMPATIBILITY.md). It could answer
+    // that the whole file was the owner's. Here each text has functions of its
+    // own, which the JIT compiles anew, and small texts before it, so that the
+    // JIT begins at another place in the loops each time.
+    $script = bts_temp_file('jit', '.php');
+    file_put_contents($script, <<<'PHP'
+<?php
+error_reporting(E_ALL);
+$said = [];
+set_error_handler(static function (int $level, string $message) use (&$said): bool { $said[$message] = true; return true; });
+function bms_root_path(string $path = ''): string { return $path; }
+function bms_public_path(string $path = ''): string { return $path; }
+[, $source, $folder, $texts] = $argv;
+$code = (string)file_get_contents($source . '/_bonumark_stream/app/server-rules.php');
+$releases = array_map('file_get_contents', glob($source . '/_bonumark_stream/app/server-rules/{earlier/root-v*,root}.htaccess', GLOB_BRACE));
+$words = ["RewriteEngine On\n", "\n", "# mine\n", "<IfModule mod_rewrite.c>\n", "</IfModule>\n", "  RewriteRule ^x$ /y [L]\r\n", "Options -Indexes\n", "a\n", "b\n", "0\n", "AddHandler x\n"];
+$some = static function (int $most) use ($words): string {
+    $text = '';
+    for ($count = mt_rand(0, $most); $count > 0; $count--) {
+        $text .= $words[array_rand($words)];
+    }
+    return $text;
+};
+$changed = static function (string $rules, int $most) use ($words): string {
+    $lines = preg_split('/(?<=\n)/', $rules, -1, PREG_SPLIT_NO_EMPTY);
+    for ($count = mt_rand(0, $most); $count > 0 && $lines !== []; $count--) {
+        array_splice($lines, mt_rand(0, count($lines) - 1), mt_rand(0, 1), mt_rand(0, 1) ? [$words[array_rand($words)]] : []);
+    }
+    return implode('', $lines);
+};
+for ($text = 0; $text < (int)$texts; $text++) {
+    mt_srand($text);
+    $said = [];
+    $file = $folder . '/' . getmypid() . '-' . $text . '.php';
+    file_put_contents($file, str_replace('bms_server_rules_', 'text_' . $text . '_', $code));
+    require $file;
+    unlink($file);
+    $find = 'text_' . $text . '_find';
+    $found = [];
+    for ($small = mt_rand(0, 12); $small > 0; $small--) {
+        $rules = $some(14);
+        $found[] = $find($some(5) . $changed($rules, 2) . $some(5), $rules);
+    }
+    $rules = $releases[array_rand($releases)];
+    $found[] = $find($some(9) . $changed(mt_rand(0, 3) > 0 ? $rules : $releases[array_rand($releases)], 14) . $some(9), $rules);
+    echo md5(json_encode($found)), $said === [] ? '' : ' ' . implode(', ', array_keys($said)), ' ', count(array_filter($found)), "\n";
+}
+$jit = function_exists('opcache_get_status') ? (opcache_get_status(false) ?: [])['jit'] ?? [] : [];
+echo json_encode(['on' => !empty($jit['on']), 'compiled' => (int)($jit['buffer_size'] ?? 0) - (int)($jit['buffer_free'] ?? 0)]), "\n";
+PHP);
+    $folder = bts_temp_dir('jit');
+    $answers = static function (string $jit) use ($script, $source, $folder): array {
+        $settings = ['memory_limit=-1', 'opcache.enable=1', 'opcache.enable_cli=1', 'opcache.file_update_protection=0', 'opcache.memory_consumption=256', 'opcache.max_accelerated_files=4000', 'opcache.jit=' . $jit, 'opcache.jit_buffer_size=' . ($jit === 'disable' ? '0' : '64M')];
+        $run = bts_capture(array_merge([PHP_BINARY], ...array_map(static fn(string $setting): array => ['-d', $setting], $settings), ...[[$script, $source, $folder, '400']]));
+        $lines = explode("\n", trim($run['stdout']));
+        return [json_decode((string)array_pop($lines), true), $lines];
+    };
+    [$state, $right] = $answers('disable');
+    bts_check(count($right) === 400 && preg_grep('/^[0-9a-f]{32} \d+$/D', $right) === $right && empty($state['on']), 'With the JIT off, the rules are looked for in 400 texts, each after some small ones, without a warning');
+    foreach (['1235', 'function', 'tracing'] as $jit) {
+        [$state, $lines] = $answers($jit);
+        if (count($lines) === 400 && empty($state['on'])) {
+            bts_skip('With opcache.jit=' . $jit, 'this PHP did not turn the JIT on');
+            continue;
+        }
+        $other = array_keys(array_diff_assoc($right, $lines));
+        bts_check(count($lines) === 400 && $other === [] && ($state['compiled'] ?? 0) > 0, 'With opcache.jit=' . $jit . ' each answer is the same, without a warning'
+            . ($other === [] ? '' : ' (not for ' . count($other) . ', such as ' . $other[0] . ': ' . ($lines[$other[0]] ?? 'nothing') . ')'));
+    }
+
+    // Whatever a loop did: what doesn't add up is no answer.
+    $script = bts_temp_file('adds-up', '.php');
+    file_put_contents($script, <<<'PHP'
+<?php
+function bms_root_path(string $path = ''): string { return $path; }
+require $argv[1] . '/_bonumark_stream/app/server-rules.php';
+$lines = ["mine\n", "one\n", "two\n", "new\n", "three\n", "mine too\n"];
+$adds = static fn(int $start, int $end, array $added, array $removed): bool => bms_server_rules_adds_up(implode('', $lines), $lines, ['one', 'gone', 'two', 'three'], $start, $end, $added, $removed);
+echo json_encode([
+    $adds(1, 5, [3 => 'new'], [1 => 'gone']),
+    [
+        'a line of the owner\'s taken for the rules\'' => $adds(0, 5, [3 => 'new'], [1 => 'gone']),
+        'one of the rules\' taken for the owner\'s' => $adds(1, 4, [3 => 'new'], [1 => 'gone']),
+        'the whole file taken for the owner\'s' => $adds(0, 0, [], []),
+        'an end before the start' => $adds(5, 1, [], [0 => 'one', 1 => 'gone', 2 => 'two', 3 => 'three']),
+        'an end past the file' => $adds(1, 9, [3 => 'new', 5 => 'mine too'], [1 => 'gone']),
+        'a start before the file' => $adds(-1, 5, [3 => 'new'], [1 => 'gone']),
+        'a changed line that isn\'t named' => $adds(1, 5, [], [1 => 'gone']),
+        'one that is named and isn\'t there' => $adds(1, 5, [3 => 'new', 5 => 'mine too'], [1 => 'gone']),
+        'a line taken out that isn\'t named' => $adds(1, 5, [3 => 'new'], []),
+        'another one named for it' => $adds(1, 5, [3 => 'new'], [2 => 'two']),
+    ],
+]);
+PHP);
+    [$adds, $wrong] = json_decode(bts_capture([PHP_BINARY, $script, $source])['stdout'], true) ?: [false, ['nothing' => true]];
+    bts_check($adds === true && array_filter($wrong) === [], 'An answer that adds up to the file and the rules is taken, and no other' . (array_filter($wrong) === [] ? '' : ' (taken: ' . implode('; ', array_keys(array_filter($wrong))) . ')'));
 });
 
 bts_section('A server whose upload limit is too small', static function () use ($same): void {

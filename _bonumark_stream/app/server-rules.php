@@ -274,7 +274,13 @@ function bms_server_rules_earlier_root_copies(): array
  * line and line endings don't count. Null when more than a quarter of the
  * rules is changed, or when what is left above and below them opens a
  * section it doesn't close: nothing in the file can be called above or below
- * the rules then.
+ * the rules then. Null too when what was found doesn't add up to the file and
+ * the rules, however it was computed (bms_server_rules_adds_up()).
+ *
+ * No loop looks at the line before by its own counter less one, or counts
+ * down: with opcache.jit=1235, PHP 8.1 to 8.3 ran such a loop with the
+ * counter at 0 for one pass, where they compiled it while it ran (a PHP bug;
+ * see docs/COMPATIBILITY.md).
  *
  * @return array{above:string, below:string, added:list<string>, removed:list<string>}|null
  *   above and below hold the bytes of the file outside that stretch; added
@@ -293,42 +299,49 @@ function bms_server_rules_find(string $file, string $rules): ?array
     }
     // $cost[$i][$j]: the fewest lines added or removed to make the first $j
     // lines of the rules out of lines that end at line $i of the file,
-    // wherever they start.
-    $cost = [range(0, $columns)];
-    for ($i = 1; $i <= $rows; $i++) {
-        $cost[$i] = [0];
-        for ($j = 1; $j <= $columns; $j++) {
-            $cost[$i][$j] = min(
-                $cost[$i - 1][$j] + 1,
-                $cost[$i][$j - 1] + 1,
-                $have[$i - 1] === $want[$j - 1] ? $cost[$i - 1][$j - 1] : PHP_INT_MAX
-            );
+    // wherever they start. Each row is made from the one before it.
+    $before = range(0, $columns);
+    $cost = [$before];
+    foreach ($have as $line) {
+        $row = [0];
+        foreach ($want as $j => $rule) {
+            $row[] = min((int)$before[$j + 1] + 1, (int)$row[$j] + 1, $line === $rule ? (int)$before[$j] : PHP_INT_MAX);
         }
+        $cost[] = $row;
+        $before = $row;
     }
-    $end = 0;
-    for ($i = 1; $i <= $rows; $i++) {
-        if ($cost[$i][$columns] < $cost[$end][$columns]) {
-            $end = $i;
-        }
-    }
-    if ($cost[$end][$columns] * 4 > $columns) {
+    // The end of the stretch: the first line of the file with the least cost.
+    $ends = array_column($cost, $columns);
+    $changes = min($ends);
+    $end = (int)array_search($changes, $ends, true);
+    if ($changes * 4 > $columns) {
         return null;
     }
+    // Back over the stretch from its end, to where it starts: $fromEnd lines
+    // of the file, and $fromRight of the rules.
     $added = [];
     $removed = [];
-    for ($i = $end, $j = $columns; $j > 0;) {
+    $fromEnd = 0;
+    $fromRight = 0;
+    while ($fromRight < $columns) {
+        $i = $end - $fromEnd;
+        $j = $columns - $fromRight;
         if ($i > 0 && $have[$i - 1] === $want[$j - 1] && $cost[$i][$j] === $cost[$i - 1][$j - 1]) {
-            $i--;
-            $j--;
+            $fromEnd++;
+            $fromRight++;
         } elseif ($i > 0 && $cost[$i][$j] === $cost[$i - 1][$j] + 1) {
-            $i--;
-            $added[] = $have[$i];
+            $fromEnd++;
+            $added[$i - 1] = $have[$i - 1];
         } else {
-            $j--;
-            $removed[] = $want[$j];
+            $fromRight++;
+            $removed[$j - 1] = $want[$j - 1];
         }
     }
-    $above = implode('', array_slice($lines, 0, $i));
+    $start = $end - $fromEnd;
+    if (count($added) + count($removed) !== $changes || !bms_server_rules_adds_up($file, $lines, $want, $start, $end, $added, $removed)) {
+        return null;
+    }
+    $above = implode('', array_slice($lines, 0, $start));
     $below = implode('', array_slice($lines, $end));
     if (!bms_server_rules_sections_closed($above . "\n" . $below)) {
         return null;
@@ -340,6 +353,32 @@ function bms_server_rules_find(string $file, string $rules): ?array
         'added' => $said($added),
         'removed' => $said($removed),
     ];
+}
+
+/**
+ * Whether what bms_server_rules_find() found adds up, so that nothing is put
+ * back where it was not: the lines of the file above $start, those from there
+ * to $end and those below are the file, and the lines between, without the
+ * $added ones, are those of the rules, $want, without the $removed ones. Both
+ * lists have the number of each line in its text as their keys.
+ *
+ * @param list<string> $lines
+ * @param list<string> $want
+ * @param array<int,string> $added
+ * @param array<int,string> $removed
+ */
+function bms_server_rules_adds_up(string $file, array $lines, array $want, int $start, int $end, array $added, array $removed): bool
+{
+    if ($start < 0 || $start > $end || $end > count($lines)) {
+        return false;
+    }
+    $between = array_slice($lines, $start, $end - $start, true);
+    $kept = array_diff_key(array_map('trim', $between), $added);
+    $left = array_diff_key($want, $removed);
+    return implode('', array_slice($lines, 0, $start)) . implode('', $between) . implode('', array_slice($lines, $end)) === $file
+        && count($kept) + count($added) === count($between)
+        && count($left) + count($removed) === count($want)
+        && array_values($kept) === array_values($left);
 }
 
 /** Whether every section $rules opens, such as <IfModule>, is closed in it, in order. */
