@@ -2,6 +2,12 @@
 
 This file lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased. Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up.
 
+## 0.8.12 - Reliable Writing, ActivityPub, and Upgrades Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Includes everything in the unreleased v0.8.11 build.
+
+Packages Works 76 to 94. What you type in the full editor, the composer, Quick edit and Edit Profile is kept when a save is refused, a sign-in ends or another browser saved first, and what the composer keeps stays with your account; titles, descriptions and addresses follow the text while they are the site's own; the Visual editor saves what it shows, and published pages show underscores, brackets and web addresses as typed; with ActivityPub on, a delivery is tried for nearly three days with the post as it is by then, blocks can be lifted, and changes made in a pause are sent after it; WordPress, X, Bluesky and Markdown imports come in whole, and drafts stay drafts; a theme's stylesheets load nothing from another server; a site that moved can take its new address; public pages and Admin say when the database can't be read; and from the next upgrade on, the same package finishes an upgrade that was stopped. Adds one database migration, `0045_generated_text_again`, which makes some titles and descriptions of earlier versions right. Read the owner actions in the [v0.8.12 development build notes](docs/releases/v0.8.12.md) before upgrading.
+
 ## 0.8.11 - Accounts and Sessions Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Includes everything in the unreleased v0.8.10 build.

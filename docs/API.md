@@ -122,7 +122,7 @@ A request with a bearer token gets that full response or an error, never the sho
 {
   "ok": true,
   "api": "bonumark-stream",
-  "version": "0.8.11",
+  "version": "0.8.12",
   "remote_posting_enabled": true,
   "authenticated": true,
   "direct_publish_enabled": true,
