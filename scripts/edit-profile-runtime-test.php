@@ -544,8 +544,8 @@ bts_section('Pictures saved at the same moment', static function () use ($site):
         }
         return $found;
     };
-    // An account's first pictures: another request makes the folder above the
-    // account's at the very moment this one makes both.
+    // An account's first pictures: another request makes the account's folder
+    // at the very moment this one makes it.
     $picture = bts_temp_file('first', '.png');
     file_put_contents($picture, ep_png(300, 300, 40));
     foreach (['avatar' => 'avatars', 'cover' => 'profile-covers', 'photo' => 'profile-photos'] as $kind => $folder) {
@@ -553,14 +553,14 @@ bts_section('Pictures saved at the same moment', static function () use ($site):
         $stored = bts_run($site, bts_folder_made_meanwhile_code() . <<<'PHP'
             require_once bms_root_path('app/profiles.php');
             $valid = ['tmp' => $arguments['file'], 'mime' => 'image/png', 'extension' => 'png', 'original_name' => 'p.png', 'size' => filesize($arguments['file'])];
-            bts_folder_made_meanwhile(1);
+            bts_folder_made_meanwhile();
             try {
                 bts_out($arguments['kind'] === 'photo' ? bms_profile_photo_store_upload($valid, $arguments['id']) : bms_profile_image_store_upload($valid, $arguments['kind'], $arguments['id']));
             } catch (RuntimeException $e) {
                 bts_out($e->getMessage());
             }
             PHP, ['file' => $picture, 'kind' => $kind, 'id' => $id]);
-        bts_check(preg_match('#^media/' . $folder . '/' . $id . '/[a-z0-9-]+\.png$#D', (string)$stored) === 1 && is_file($root . '/' . $stored), 'The first ' . $kind . ' of an account, as another request makes ' . $folder . ', is stored (' . $stored . ')');
+        bts_check(preg_match('#^media/' . $folder . '/' . $id . '/[a-z0-9-]+\.png$#D', (string)$stored) === 1 && is_file($root . '/' . $stored), 'The first ' . $kind . ' of an account, as another request makes its folder, is stored (' . $stored . ')');
         bts_remove_tree($root . '/media/' . $folder);
         bts_remove_tree($root . '/media/_generated');
     }

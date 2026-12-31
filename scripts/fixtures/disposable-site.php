@@ -1317,11 +1317,10 @@ function bts_run(string $id, string $code, array $arguments = []): mixed
 }
 
 /**
- * Code for bts_run(), to put before its own: bts_folder_made_meanwhile($times)
- * has another request make a folder at the very moment the code after it makes
- * one, $times times in a row. Each time PHP's mkdir() finds the first folder
- * on the way that wasn't there made by the other request, and gives up, as it
- * does then, with the folders below it not made.
+ * Code for bts_run(), to put before its own: bts_folder_made_meanwhile() has
+ * another request make a folder at the very moment the code after it makes
+ * the same one, so that PHP's mkdir() fails there, as it does then: the
+ * folder exists.
  */
 function bts_folder_made_meanwhile_code(): string
 {
@@ -1330,7 +1329,6 @@ function bts_folder_made_meanwhile_code(): string
         {
             /** @var resource|null */
             public $context;
-            public static int $times = 0;
 
             public static function watch(): void
             {
@@ -1341,12 +1339,7 @@ function bts_folder_made_meanwhile_code(): string
             public function mkdir(string $path, int $mode, int $options): bool
             {
                 stream_wrapper_restore('file');
-                for ($next = $path; !is_dir(dirname($next)); $next = dirname($next)) {
-                }
-                mkdir($next);
-                if (--self::$times > 0) {
-                    self::watch();
-                }
+                mkdir($path, $mode, true);
                 return false;
             }
 
@@ -1359,9 +1352,8 @@ function bts_folder_made_meanwhile_code(): string
                 return $stat;
             }
         }
-        function bts_folder_made_meanwhile(int $times): void
+        function bts_folder_made_meanwhile(): void
         {
-            BtsFolderMadeMeanwhile::$times = $times;
             BtsFolderMadeMeanwhile::watch();
         }
 

@@ -6,8 +6,8 @@ The current public release is v0.8.3, published November 4, 2026, superseding v0
 
 These changes are in the source after v0.8.12 and will ship in the next development build. They add no database migration, and the upgrade changes nothing that is stored.
 
-- **Your own lines in the main `.htaccess` come back right with PHP's JIT on.** On PHP 8.1 to 8.3 with `opcache.jit=1235`, the step of an upgrade that puts them back could miscount, because of a fault in PHP, and put the whole earlier file below the new rules. The JIT is off unless a host turns it on. The step no longer depends on it, and checks what it found against the file: where that doesn't add up, this release's rules go in, the file as it was is in the upgrade's backup, and Upgrade says so. See [Compatibility](COMPATIBILITY.md#documented-floors).
-- **Two saves that need the same new folder are both stored.** An account's first profile picture, sent from two browsers at the same moment, could be refused in one of them with "Could not create the profile picture upload folder." The same held for the first cover or photo, the files of an import, and a theme.
+- **Your own lines in the main `.htaccess` come back right with PHP's JIT on.** On PHP 8.1 to 8.3 with `opcache.jit` at 1233, 1234 or 1235, the step of an upgrade that puts them back could miscount, because of a fault in PHP, and put the whole earlier file below the new rules. The JIT is off unless a host turns it on. The step no longer depends on it, and checks what it found against the file: where that doesn't add up, this release's rules go in, the file as it was is in the upgrade's backup, and Upgrade says so. See [Compatibility](COMPATIBILITY.md#documented-floors).
+- **Two saves that need the same new folder are both stored.** An account's first profile picture, sent from two browsers at the same moment, could be refused in one of them with "Could not create the profile picture upload folder." The same held for the first cover, the files of an import, and a theme.
 
 ## v0.8.12 development build
 

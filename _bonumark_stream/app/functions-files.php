@@ -129,18 +129,16 @@ function bms_runtime_directory_status(): array
 /**
  * Make the folder $folder, and those above it, where they aren't there yet;
  * whether it is there afterwards. Two requests can need one at the same
- * moment, and mkdir() then fails in the one that comes second, also when the
- * other has only made a folder above, and the last one isn't there yet. So it
- * is tried again, once for each folder on the way. The last try says in PHP's
- * log why it failed, unless the caller has put an @ before this function.
+ * moment: mkdir() then fails in the one that comes second, though the folder
+ * is there. Where it isn't, the folder is tried once more, and PHP's log says
+ * why it couldn't be made, unless the caller has put an @ before this
+ * function.
  */
 function bms_make_folder(string $folder, int $mode = 0755): bool
 {
-    for ($tries = substr_count(str_replace('\\', '/', $folder), '/'); $tries > 0; $tries--) {
-        clearstatcache(true, $folder);
-        if (is_dir($folder) || @mkdir($folder, $mode, true)) {
-            return true;
-        }
+    clearstatcache(true, $folder);
+    if (is_dir($folder) || @mkdir($folder, $mode, true)) {
+        return true;
     }
     clearstatcache(true, $folder);
     return is_dir($folder) || mkdir($folder, $mode, true) || is_dir($folder);

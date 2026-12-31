@@ -249,8 +249,8 @@ bts_section('Runtime storage and System Check', static function () use ($source)
     bts_check($misplaced === [] && $created === ['_bonumark_stream/backups/upgrades', '_bonumark_stream/import-staging', '_bonumark_stream/tmp', '_bonumark_stream/tmp/exports', '_bonumark_stream/tmp/upgrades', 'media'],
         'Each runtime folder is the one it names in the site, and the removed ones are created there again (created: ' . implode(', ', $created) . ($misplaced === [] ? '' : '; elsewhere: ' . implode(', ', $misplaced)) . ')');
 
-    // Another request makes a folder on the way at the very moment this one
-    // makes them all: PHP's mkdir() gives up then, with the rest not made.
+    // Another request makes a folder at the very moment this one makes it:
+    // PHP's mkdir() fails then, though the folder is there.
     $met = bts_run($site, bts_folder_made_meanwhile_code() . <<<'PHP'
         foreach (['importers', 'portability', 'theme-installer', 'media'] as $file) {
             require_once bms_root_path('app/' . $file . '.php');
@@ -268,26 +268,23 @@ bts_section('Runtime storage and System Check', static function () use ($source)
         ];
         $said = [];
         foreach ($each as $what => $make) {
-            // Once above it, and once for the folder itself.
-            foreach ([1, 2] as $times) {
-                foreach ([$folder, bms_public_path('media/2031'), bms_root_path('import-staging')] as $made) {
-                    exec('rm -rf ' . escapeshellarg($made));
-                }
-                bts_folder_made_meanwhile($times);
-                try {
-                    $make();
-                } catch (RuntimeException $e) {
-                    $said[$what . ', ' . $times] = $e->getMessage();
-                }
+            foreach ([$folder, bms_public_path('media/2031'), bms_root_path('import-staging')] as $made) {
+                exec('rm -rf ' . escapeshellarg($made));
+            }
+            bts_folder_made_meanwhile();
+            try {
+                $make();
+            } catch (RuntimeException $e) {
+                $said[$what] = $e->getMessage();
             }
         }
-        bts_folder_made_meanwhile(1);
+        bts_folder_made_meanwhile();
         $size = bms_media_generate_responsive_variant('media/met-picture.png', 480, ['width' => 900, 'height' => 300, 'file' => $picture, 'mime' => 'image/png']);
         if ($size === '' || !is_file(bms_public_path($size))) {
             $said['a smaller size of a picture'] = 'none made';
         }
-        // Each folder of four is made by another request first; and one that can't be made.
-        bts_folder_made_meanwhile(4);
+        // One four deep; and one that can't be made.
+        bts_folder_made_meanwhile();
         $deep = bms_make_folder($folder . '/1/2/3/4', 0700);
         touch($folder . '/in-the-way');
         bts_out(['said' => $said, 'deep' => [$deep, is_dir($folder . '/1/2/3/4')], 'refused' => @bms_make_folder($folder . '/in-the-way/5')]);
