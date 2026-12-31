@@ -895,7 +895,11 @@ bts_section('Texts that were not posted are kept until they are', static functio
 
     $pair('unconfirmed first', 0);
     bts_check_same($held($home()), 'Kowalski unconfirmed first 2', 'A text refused after an unconfirmed one is shown');
-    bts_check_same($next(), 'Kowalski shared, unconfirmed first', 'Posted, it leaves the composer to the share');
+    $unsure = $next();
+    $page = $home();
+    bts_check($unsure === 'Kowalski unconfirmed first 1' && str_contains($page, 'This text may not have been posted.') && str_contains($page, 'What you just shared comes next.'), 'Posted, it leaves the composer to the unconfirmed one, which stays, to be checked (' . bts_show($unsure) . ')');
+    bts_request($site, '/admin/quick-post.php', $owner, bts_form_fields($page, 'name="composer_discard"'));
+    bts_check_same($held($home()), 'Kowalski shared, unconfirmed first', 'and, once that is discarded, to the share');
 
     $pair('unconfirmed second', 1);
     $page = $home();
@@ -1210,6 +1214,29 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $phone->takeKey($told);
     bts_check(str_contains((string)($told['message'] ?? ''), 'The previous save could not be confirmed.') && $texts() === ['Kowalski not confirmed, at the desk, unconfirmed', 'Kowalski not confirmed, on the phone'] && ($phone->send('Kowalski not confirmed, on the phone')['ok'] ?? null) === true
         && $posted('Kowalski not confirmed, on the phone') === 1 && $texts() === ['Kowalski not confirmed, at the desk, unconfirmed'], 'Where the other page\'s save was never confirmed, the phone is told, and both are kept (' . bts_show($texts()) . ')');
+
+    // One whose save is under way, or was never confirmed, stays when another text is refused in another browser.
+    share_clear($site);
+    $phone->open();
+    $desk->open();
+    $desk->send('Kowalski under way elsewhere', $refusal);
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
+    $phone->send('Kowalski refused meanwhile', $refusal);
+    bts_check_same($texts(), ['Kowalski under way elsewhere, unconfirmed', 'Kowalski refused meanwhile'], 'A text whose save is under way stays when another is refused in another browser:');
+    // Discarded there while it was being saved, and then refused.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski let go of', $refusal);
+    $desk->open();
+    $file = bts_site($site)['root'] . '/admin/quick-post.php';
+    $code = (string)file_get_contents($file);
+    file_put_contents($file, str_replace('$requestStarted = true;', '$requestStarted = true; bms_composer_change(static fn(array &$kept) => bms_composer_let_go($kept, $requestKey, ["saved" => false, "unconfirmed" => true])); throw new RuntimeException("Refused meanwhile.");', $code));
+    try {
+        $told = $desk->send('Kowalski let go of');
+    } finally {
+        file_put_contents($file, $code);
+    }
+    bts_check(($told['message'] ?? '') === 'Refused meanwhile.' && ($told['kept'] ?? null) === false && $texts() === [], 'One discarded elsewhere while it was being saved doesn\'t come back, and the answer doesn\'t say that it is kept (' . bts_show([$told['kept'] ?? null, $texts()]) . ')');
 
     // A page from before an upgrade doesn't say what it was opened with.
     $change('Kowalski from before');

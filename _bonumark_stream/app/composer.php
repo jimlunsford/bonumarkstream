@@ -325,11 +325,12 @@ function bms_composer_discard(string $key, ?string $from = null): ?bool
 /**
  * Keep what the form $key sent, which was not saved, until it is posted or
  * discarded. $safeToRetry says that nothing of it was stored. Where the
- * database can't be written, the session keeps it until it can. Returns the
- * key the text goes by from here on: another one when that of $key was saved
- * or discarded meanwhile.
+ * database can't be written, the session keeps it until it can. False when it
+ * isn't kept, as the same words were saved after all, or discarded meanwhile.
+ * $key becomes the key the text goes by from here on: another one when that
+ * of $key was saved or discarded, or holds what another page made of it.
  */
-function bms_composer_preserve_request(string $key, array $input, bool $safeToRetry): string
+function bms_composer_preserve_request(string &$key, array $input, bool $safeToRetry): bool
 {
     if (bms_composer_request($key) !== null) {
         $_SESSION['bms_composer_requests'][$key] = ['kept' => true] + ($safeToRetry ? ['state' => 'ready'] : []) + $_SESSION['bms_composer_requests'][$key];
@@ -346,21 +347,9 @@ function bms_composer_preserve_request(string $key, array $input, bool $safeToRe
         }
     }
     $working = (bms_composer_request($key)['state'] ?? '') === 'working';
-    return bms_composer_change_or_hold(static function (array &$kept) use ($recovery, $safeToRetry, $working): string {
-        $asked = $recovery['composer_request_key'];
-        $recovery['composer_request_key'] = bms_composer_own_key($kept, $asked, $recovery['from'], bms_composer_words($recovery));
-        // One of this composer's whose save was never confirmed, which may be
-        // posted and can't be sent again, gives way to a new one, so that it
-        // doesn't hold the composer. What another page made of the same text
-        // is no new one.
-        if ($recovery['composer_request_key'] === $asked && bms_composer_find($kept, $asked) === null) {
-            foreach (bms_composer_recoveries_here($kept, (string)($recovery['return_to'] ?? ''), (string)($recovery['activitypub_reply_object_uri'] ?? '')) as $other) {
-                if (bms_composer_unconfirmed($other)) {
-                    bms_composer_let_go($kept, $other['composer_request_key'], ['saved' => false, 'unconfirmed' => true]);
-                }
-            }
-        }
-        return bms_composer_keep_text($kept, $recovery, $safeToRetry, $working);
+    return bms_composer_change_or_hold(static function (array &$kept) use (&$key, $recovery, $safeToRetry, $working): bool {
+        $key = bms_composer_keep_text($kept, $recovery, $safeToRetry, $working);
+        return bms_composer_find($kept, $key) !== null;
     });
 }
 

@@ -233,10 +233,8 @@ try {
     // Words that were saved or discarded elsewhere don't come back: the page
     // that has them keeps them. Others are kept, under the key they go by now.
     $requestKey = $e instanceof BmsComposerTextGone ? $e->key : $requestKey;
-    $kept = session_status() === PHP_SESSION_ACTIVE && !($e instanceof BmsComposerTextGone && $e->unchanged);
-    if ($kept) {
-        $requestKey = bms_composer_preserve_request($requestKey, $_POST, $safeToRetry);
-    }
+    $kept = session_status() === PHP_SESSION_ACTIVE && !($e instanceof BmsComposerTextGone && $e->unchanged)
+        && bms_composer_preserve_request($requestKey, $_POST, $safeToRetry);
     foreach (array_reverse($uploadedMedia) as $uploadedItem) {
         if ($safeToRetry) {
             bms_media_discard_new_upload($uploadedItem);
