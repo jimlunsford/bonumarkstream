@@ -766,7 +766,7 @@ $silentOrigin = static function (string $label, int $silences) use ($source, $la
     chmod($folder . '/upload-pack', 0755);
     rtt_git($checkout, ['remote', 'add', 'origin', $source !== '' ? $source : bmr_root()]);
     rtt_git($checkout, ['config', 'remote.origin.uploadpack', $folder . '/upload-pack']);
-    [$code, $output] = rtt_tool('test-tree.php', ['--tree', $checkout, '--fetch', $folder . '/package', $folder . '/tree']);
+    [$code, $output] = rtt_tool('test-tree.php', ['--tree', $checkout, '--fetch', '--github-env', $folder . '/environment', $folder . '/package', $folder . '/tree']);
     [$held] = bmr_run(['git', '-C', $checkout, 'cat-file', '-e', ($lastDelivered['build_commit'] ?? '') . '^{commit}']);
     return [$code, $output, count(file($folder . '/asked') ?: []), $held === 0, is_file($folder . '/tree/index.php')];
 };
