@@ -1304,6 +1304,7 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $laptop->send('Kowalski at two times', ['stream_scheduled_at' => '2099-01-01T09:00'] + $refusal);
     $second->send('Kowalski at two times', ['stream_scheduled_at' => '2099-01-02T09:00'] + $refusal);
     bts_check_same(array_column(share_kept($site)['texts'], 'stream_scheduled_at'), ['2099-01-01T09:00', '2099-01-02T09:00'], 'The same words for two times are two texts:');
+    bts_check_same([$laptop->send('Kowalski at two times')['ok'] ?? null, $second->send('Kowalski at two times')['ok'] ?? null, $posted('Kowalski at two times')], [true, true, 2], 'and are posted one after the other, with no word of another page:');
 
     // Two pages have the same words, and a third has changed them.
     share_clear($site);
@@ -1329,6 +1330,90 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0], ...array_slice($kept['texts'], 1)]] + $kept);
     $third->send('Kowalski once more', $refusal);
     bts_check_same($texts(), ['Kowalski once more, at the desk, unconfirmed', 'Kowalski once more, on the phone', 'Kowalski once more'], 'Three pages with one text each keep what they sent last:');
+
+    /** Both show $words, which weren't posted. The phone empties its box, with $left in the form, and presses Post. */
+    $emptied = static function (string $words, array $left = []) use ($site, $desk, $phone, $refusal): void {
+        share_clear($site);
+        $desk->open();
+        $desk->takeKey($desk->send($words, $refusal));
+        $phone->open();
+        $phone->form['stream_slug'] = '';
+        $phone->takeKey($phone->send('', $left));
+    };
+    // The desk tries it again, and the phone writes something else.
+    $emptied('Kowalski let go');
+    $desk->send('Kowalski let go', $refusal);
+    $phone->send('Kowalski writes something else', $refusal);
+    $kept = $texts();
+    $phone->send('Kowalski writes something else');
+    bts_check_same([$kept, $texts(), $posted('Kowalski writes something else')], [['Kowalski let go', 'Kowalski writes something else'], ['Kowalski let go'], 1], 'What a page writes after its box was emptied is a text of its own, beside what another page still has:');
+    // A changed text is changed back on the phone, and the desk, which changed it, goes on.
+    $change('Kowalski at six');
+    $phone->open();
+    $phone->send('Kowalski at six', $refusal);
+    $desk->send('Kowalski at six, at the pier', $refusal);
+    bts_check_same($texts(), ['Kowalski at six', 'Kowalski at six, at the pier'], 'Words that are changed back to those a page was opened with aren\'t that page\'s:');
+    // The phone's next words are being saved when the desk sends its own, and then that save ends.
+    $emptied('Kowalski slow');
+    $desk->send('Kowalski slow, at the desk', $refusal);
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/auth.php'; require_once __DIR__ . '/_bonumark_stream/app/composer.php';
+        $_SESSION['bms_logged_in'] = true; $_SESSION['bms_user_id'] = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn(); $_SESSION['bms_install'] = bms_session_install_fingerprint();
+        bms_composer_change(static fn(array &$kept) => bms_composer_let_go($kept, $arguments[0], ['saved' => true, 'sent' => 'x', 'to' => '/'], hash('sha256', 'Kowalski slow, on the phone')));
+        bts_out(true);
+        PHP, [$phone->form['composer_request_key']]);
+    bts_check_same($texts(), ['Kowalski slow, at the desk'], 'A save that ends takes only its own words along:');
+    // The phone types the same words again beside a title, and posts them; the desk still shows them.
+    $emptied('Kowalski twice', ['stream_title' => 'A title of it']);
+    $first = $phone->send('Kowalski twice', ['stream_title' => 'A title of it']);
+    $told = $desk->send('Kowalski twice');
+    $once = $posted('Kowalski twice');
+    $desk->takeKey($told);
+    $again = $desk->send('Kowalski twice');
+    bts_check(($first['ok'] ?? null) === true && ($told['ok'] ?? null) === false && str_contains((string)($told['message'] ?? ''), 'This text was saved already, from another tab or browser.') && $once === 1 && ($again['ok'] ?? null) === true && $posted('Kowalski twice') === 2 && $texts() === [],
+        'What a page shows and another posted meanwhile, in a form of its own, isn\'t posted again untold (' . bts_show([$told, $once, $again, $texts()]) . ')');
+    $emptied('Kowalski twice too', ['stream_title' => 'A title of it']);
+    $desk->send('Kowalski twice too');
+    $told = $phone->send('Kowalski twice too');
+    bts_check(($told['ok'] ?? null) === false && $posted('Kowalski twice too') === 1, 'nor what a page types again after another posted it (' . bts_show($told) . ')');
+    // The desk's sign-in ends meanwhile.
+    $emptied('Kowalski signed out meanwhile', ['stream_title' => 'A title of it']);
+    $phone->send('Kowalski signed out meanwhile', ['stream_title' => 'A title of it']);
+    $back = $browser(bts_login($site));
+    $renewed = bts_form_fields(bts_request($site, '/admin/stream-composer.php?renew=1&key=' . $desk->form['composer_request_key'] . '&return_to=%2F', $back->cookies)['body'], 'name="stream_body"');
+    $back->form = array_intersect_key($renewed, ['csrf_token' => 1, 'composer_request_key' => 1]) + $desk->form;
+    $told = $back->send('Kowalski signed out meanwhile');
+    bts_check(($told['ok'] ?? null) === false && $posted('Kowalski signed out meanwhile') === 1, 'also once that page is signed in again (' . bts_show($told) . ')');
+    // The desk has changed the text, the phone posts the older words, and the desk changes its own back to them.
+    $change('Kowalski back');
+    $phone->send('Kowalski back');
+    $told = $desk->send('Kowalski back');
+    $once = $posted('Kowalski back');
+    $desk->takeKey($told);
+    $desk->send('Kowalski back');
+    bts_check(($told['ok'] ?? null) === false && $once === 1 && $posted('Kowalski back') === 2 && $texts() === [], 'nor what it is changed back to (' . bts_show([$told, $once, $texts()]) . ')');
+    // A save that was never confirmed, and its page is emptied but for a title.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski cut off', $refusal));
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
+    $desk->send('', ['stream_title' => 'A title of its own']);
+    $kept = $texts();
+    $desk->open();
+    $desk->discard();
+    $desk->open();
+    bts_check_same([$kept, $texts(), $desk->form['stream_title']], [['Kowalski cut off, unconfirmed'], [], 'A title of its own'], 'A form without words takes no text\'s place, also not of one that may be posted:');
+    $desk->discard();
+    // The phone tries that text, the desk empties its box and writes something new.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski cut off too', $refusal));
+    $phone->open();
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
+    $desk->send('');
+    $phone->send('Kowalski cut off too', $refusal);
+    $desk->send('Kowalski new after it', $refusal);
+    bts_check_same($texts(), ['Kowalski cut off too, unconfirmed', 'Kowalski new after it'], 'and what is written next is beside it, not in its place:');
 
     // Two tabs with the same copy of this browser's have one key, and were opened with no kept text.
     share_clear($site);
