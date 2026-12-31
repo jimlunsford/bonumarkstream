@@ -1107,6 +1107,26 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         same([away[0], (await seen(selector)).slice(0, 2)], [false, away], 'and what is read elsewhere in it stays, with the window a little lower');
         await page.setViewportSize({width, height});
       }
+      // The bar at the top of Admin covers neither the line that is typed on,
+      // once the owner has scrolled down to the Publish card, nor a control that
+      // Shift+Tab stops at.
+      const bar = () => page.evaluate(() => Array.from(document.querySelectorAll('.admin-mobile-bar, .admin-topbar')).find((one) => one.offsetHeight > 0).getBoundingClientRect().bottom);
+      await mode('markdown'); await page.click('#body_markdown'); await key('Control+Home');
+      await page.evaluate(() => window.scrollBy(0, document.querySelector('.editor-publish-card').getBoundingClientRect().top - 60)); await settle();
+      await page.keyboard.type('a'); await page.waitForTimeout(300);
+      const first = await page.evaluate(() => { const pane = document.querySelector('#body_markdown'); return pane.getBoundingClientRect().top + parseFloat(getComputedStyle(pane).paddingTop) - pane.scrollTop; });
+      same([first >= await bar() - 4, first < height - 100], [true, true], 'A letter typed after scrolling down to the Publish card is seen on ' + name);
+      await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); const all = Array.from(document.querySelectorAll('.editor-sidebar-column :is(a[href], button, input, select, textarea, summary)')).filter((one) => one.offsetWidth && !one.disabled && one.type !== 'hidden'); all[all.length - 1].focus(); });
+      const behind = []; let stops = 0;
+      while (stops < 60) {
+        await key('Shift+Tab'); await page.waitForTimeout(30);
+        const stop = await page.evaluate(() => { const one = document.activeElement; const box = one.getBoundingClientRect(); return one.closest('.admin-content') ? [box.top, box.height, (one.id || one.textContent).trim().slice(0, 30)] : null; });
+        if (!stop) { break; }
+        stops += 1;
+        // A field that is taller shows the line of its caret.
+        if (stop[1] < 300 && stop[0] < await bar() - 1) { behind.push(stop[2]); }
+      }
+      same([behind, stops > 15 || stops], [[], true], 'and so is each control that Shift+Tab stops at');
       await mode('preview');
       await page.evaluate(() => { document.querySelector('[data-editor-preview]').scrollTop = 700; }); await settle();
       await page.setViewportSize({width, height: height - 100}); await settle();

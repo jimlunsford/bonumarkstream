@@ -289,8 +289,10 @@ body.bonumark-admin .admin-nav-link > span {
   overflow-wrap: anywhere;
 }
 
-body.bonumark-admin #admin-main-content {
-  scroll-margin-top: 76px;
+/* The window keeps the place of the bar at its top free: above the line that is
+   typed on, and above a control that scrolls into view. */
+html:has(> body.bonumark-admin) {
+  scroll-padding-top: 76px;
 }
 
 body.bonumark-admin .admin-sidebar-nav .admin-nav-link.is-active::before {

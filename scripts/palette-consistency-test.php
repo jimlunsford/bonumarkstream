@@ -166,9 +166,10 @@ foreach (['assets/icons/bonumark-icon-192.png' => 192, 'assets/icons/bonumark-ic
 }
 
 // 2. An Admin preview loads admin-shell.css and admin-preview-bar.css on a
-// public theme page, so neither may hold a rule that reaches theme markup.
+// public theme page, so neither may hold a rule that reaches theme markup. One
+// for the window of an Admin page names the page's body in it.
 $scopes = [
-    'assets/admin-shell.css' => '/^(?:html(?:\.[\w-]+|:not\(\.[\w-]+\))* )?(?:body\.bonumark-admin(?:-login)?|\.bonumark-preview-bar)(?![\w-])/',
+    'assets/admin-shell.css' => '/^(?:html:has\(> body\.bonumark-admin\)$|(?:html(?:\.[\w-]+|:not\(\.[\w-]+\))* )?(?:body\.bonumark-admin(?:-login)?|\.bonumark-preview-bar)(?![\w-]))/',
     'assets/admin-preview-bar.css' => '/^(?:html body )?\.bonumark-preview-bar(?![\w-])/',
 ];
 foreach ($scopes as $relative => $scope) {
