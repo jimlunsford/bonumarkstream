@@ -58,6 +58,8 @@
  *   confirmed says so in each; that nothing is lost while the database can't be
  *   asked; and that what a session held before an upgrade is taken over
  *   (Work 94);
+ * - that a share sent at the moment another page of its browser signs it back
+ *   in, as the open app does, reaches the composer (Work 94);
  * - that a page no one sees, as Load More, a form's new token and a HEAD
  *   ask for, takes neither a notice nor a share;
  * - that the composer asked for its form token (renew=1) takes neither a
@@ -1553,6 +1555,42 @@ bts_section('A signed-in owner\'s share', static function () use ($context, $pos
     $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
     bts_check($filled['body'] === "Field notes\n\nLow tide at dawn.\n\nhttps://example.com/tide" && $filled['ready'] && !$filled['any_notice'], 'The composer holds what was shared, with no notice of a share sent while signed out');
     bts_check($posts() === $postsBefore, 'No share was published or saved as a post');
+});
+
+bts_section('A share sent as another page signs the browser back in', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer] = $context;
+    // The app is open in a remembered browser whose sign-in has ended. Its page asks the site by itself, and at the
+    // same moment something is shared: the page's request comes first and has the device's new cookies.
+    foreach (['whose session PHP has cleaned up' => null, 'whose session is idle' => 90000] as $which => $idle) {
+        share_clear($site);
+        $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+        $browser = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);
+        $pdo->exec("UPDATE `{$prefix}remember_tokens` SET created_at = created_at - INTERVAL 1 HOUR, last_used_at = last_used_at - INTERVAL 1 HOUR");
+        if ($idle === null) {
+            array_map('unlink', glob(bts_site($site)['root'] . '/sessions/sess_*') ?: []);
+        } else {
+            share_session_edit($site, $browser, static fn(string $data): string => (string)preg_replace('/bms_active_at\|i:\d+/', 'bms_active_at|i:' . (time() - $idle), $data));
+        }
+        $shared = $browser;
+        $waiting = count($context['rows']());
+        bts_request($site, '/', $browser);
+        $answer = $share($shared, ['title' => '', 'text' => 'Kowalski shared meanwhile', 'url' => '']);
+        $path = [];
+        for ($at = $answer['location']; $at !== '' && count($path) < 6; $at = $answer['location']) {
+            $path[] = (string)parse_url($at, PHP_URL_PATH);
+            $answer = bts_request($site, $at, $browser);
+        }
+        $shown = $composer($answer['body']);
+        bts_check($shown['body'] === 'Kowalski shared meanwhile' && count(share_kept($site)['texts']) === 1 && count($context['rows']()) === $waiting, 'In a browser ' . $which . ', what is shared at that moment is in the composer (' . bts_show([$path, $shown['body']]) . ')');
+        bts_check(str_contains($answer['body'], 'This text came from a share sent while signed out. Check it before you post.'), 'and it says that it was sent while signed out');
+    }
+    // Another browser that is signed in gets nothing from the way back to it.
+    share_clear($site);
+    $signedOut = [];
+    $token = [];
+    parse_str((string)parse_url($share($signedOut, ['title' => '', 'text' => 'Kowalski of nobody', 'url' => ''])['location'], PHP_URL_QUERY), $token);
+    $other = bts_request($site, (string)($token['return_to'] ?? ''), $browser);
+    bts_check($other['status'] === 302 && share_kept($site)['texts'] === [] && share_kept($site)['shares'] === [], 'A share sent signed out by itself still doesn\'t open in a session that signed in before it');
 });
 
 bts_section('A page no one sees takes nothing', static function () use ($context): void {

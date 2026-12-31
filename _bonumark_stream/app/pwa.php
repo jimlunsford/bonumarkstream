@@ -794,7 +794,9 @@ function bms_share_target_wait_limit(): int
  * sender has signed in, bms_share_target_take_held() takes the share and
  * deletes it. A share waits bms_share_target_wait_seconds() and is taken
  * once, and it reaches the composer only in a session that signed in after
- * it was sent. At most bms_share_target_wait_limit() shares wait at once;
+ * it was sent, or with the sign-in another page of its sender's browser got
+ * at the same moment (bms_sign_in_of_another_page_at()). At most
+ * bms_share_target_wait_limit() shares wait at once;
  * a share sent while that many wait is not kept, and its sender is asked to
  * sign in first. A row holds only what the share target accepts, cleaned by
  * bms_share_target_payload_from_array(): a title of up to 300 characters,
@@ -809,13 +811,15 @@ function bms_share_target_wait_limit(): int
 /**
  * Keep $payload, a share bms_share_target_payload_from_array() cleaned, for
  * a sender who is signed out, and return the token that takes it back after
- * sign-in: 64 hexadecimal characters. Returns '' when the share is not
+ * sign-in: 64 hexadecimal characters. $signInAt is when the sign-in was made
+ * that the sender's browser has by now, if any: it may take the share, as one
+ * made later may. Returns '' when the share is not
  * kept because bms_share_target_wait_limit() shares already wait. Throws
  * when a value is not text or is longer than bms_share_target_limits(), and
  * when the share cannot be kept, such as before migration 0040 has created
  * its table.
  */
-function bms_share_target_hold(array $payload): string
+function bms_share_target_hold(array $payload, int $signInAt = 0): string
 {
     require_once __DIR__ . '/database.php';
     foreach (bms_share_target_limits() as $field => $limit) {
@@ -838,7 +842,7 @@ function bms_share_target_hold(array $payload): string
         'title' => $payload['title'],
         'body_text' => $payload['text'],
         'url' => $payload['url'],
-        'created_at' => gmdate('Y-m-d H:i:s', $sent),
+        'created_at' => gmdate('Y-m-d H:i:s', $signInAt > 0 ? min($signInAt, $sent) : $sent),
         'expires_at' => gmdate('Y-m-d H:i:s', $sent + bms_share_target_wait_seconds()),
     ]);
     $id = (int)$pdo->lastInsertId();
@@ -864,8 +868,8 @@ function bms_share_target_is_hold_token(string $token): bool
  * a Unix time (bms_session_signed_in_at()). A share is taken once, whatever
  * comes of it: it is deleted as it is read. It reaches the composer only
  * when the session signed in after the share was sent, as the sign-in the
- * share waited for does. A session that was already signed in gets nothing
- * from it.
+ * share waited for does, or with the sign-in it was held for. A session that
+ * was already signed in otherwise gets nothing from it.
  *
  * Returns ['share' => the title, text and web address, 'signed_in_before'
  * => false] when the share is taken; ['share' => [], 'signed_in_before' =>

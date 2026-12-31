@@ -19,7 +19,8 @@ $pendingToken = $method === 'GET' && is_string($_GET['pending'] ?? null) ? $_GET
 // with their account. A signed-out sender has no session, and none is started:
 // their share waits in pending_shares behind a one-time token, which the
 // sign-in page carries back here (see bms_share_target_hold()), and it
-// opens only in a session that signed in after it was sent. A refused
+// opens only in a session that signed in after it was sent, or with the
+// sign-in another page of the same browser got at that moment. A refused
 // sender is told why, on a page of its own when signed out.
 if ($method === 'POST') {
     // A share another website's page sends is refused. One from a phone's
@@ -43,7 +44,7 @@ if ($method === 'POST') {
 
     if (!$signedIn) {
         try {
-            $token = bms_share_target_hold($incoming);
+            $token = bms_share_target_hold($incoming, bms_sign_in_of_another_page_at());
         } catch (Throwable $e) {
             bms_log_sanitized_exception('share-target', $e);
             $token = '';

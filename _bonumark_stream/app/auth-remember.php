@@ -216,6 +216,30 @@ function bms_remembered_device_went_to_another(?bool $set = null): bool
 }
 
 /**
+ * When the sign-in was made that another page of this browser has by now, and
+ * that this request, sent at the same moment, came too late for: the other one
+ * renewed the remembered device (bms_remembered_device_went_to_another()), or
+ * ended the idle session that both were sent on (bms_session_handed_to_device()).
+ * A Unix time, as bms_session_signed_in_at() gives it there, or 0 when there is
+ * no such sign-in.
+ */
+function bms_sign_in_of_another_page_at(): int
+{
+    $selector = explode(':', bms_cookie_text(bms_remember_cookie_name()), 2)[0];
+    if (!preg_match('/^[a-f0-9]{24}$/', $selector) || (!bms_remembered_device_went_to_another() && !bms_session_handed_to_device())) {
+        return 0;
+    }
+    try {
+        $device = bms_db()->prepare('SELECT created_at FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector AND expires_at >= NOW()');
+        $device->execute(['selector' => $selector]);
+        return bms_remembered_signed_in_at(['created_at' => $device->fetchColumn()]);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_sign_in_of_another_page_at', $e);
+        return 0;
+    }
+}
+
+/**
  * Forget every remembered device of an account. Run it in the transaction
  * that changes the account's credentials or status: when the devices
  * cannot be removed, the error stops that change, so no change completes
