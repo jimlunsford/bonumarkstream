@@ -38,8 +38,9 @@ const BMR_CI_NEEDS = ['chrome', 'earlier sources', 'release ZIPs'];
 const BMR_CI_SETUP_FIELDS = ['php' => true, 'database_image' => true, 'database_label' => true, 'database_time_zone' => false, 'opcache_jit' => false, 'parts' => true, 'pull_request_parts' => false, 'release_candidate' => false, 'note' => false];
 const BMR_CI_FILES_FIELDS = ['what', 'paths'];
 const BMR_CI_FIELDS = ['name', 'seconds', 'setups', 'pull_request_setups', 'when', 'strict', 'instead of', 'needs', 'directory', 'env', 'artifact', 'note', 'run'];
-/** The group of files that runs the two JIT jobs in a pull request, and their names. */
+/** The group of files that runs the two JIT jobs in a pull request, the tests they run, and their names. */
 const BMR_CI_JIT_FILES = 'editor-recovery';
+const BMR_CI_JIT_TESTS = ['Run editor recovery HTTP regression test', 'Run editor recovery differential browser test'];
 const BMR_CI_JIT_JOBS = ['PHP 8.4 / Editor Recovery with the JIT in function mode', 'PHP 8.5 / Editor Recovery with the JIT in function mode'];
 
 /** Whether $list is a list, not empty, of texts that $matches. */
@@ -301,7 +302,8 @@ function bmr_ci_groups_of(array $list, array $paths): array
 /**
  * The list's groups of files that a change from $before to $now, the texts of
  * the list as it was and as it is, says otherwise: which files they are, or
- * the tests that are only for them, whose times don't count. All of them
+ * the tests that are only for them, or that a job for them runs, whose times
+ * don't count. All of them
  * where a setup has another PHP or database server now, or where $before
  * can't be read.
  *
@@ -313,7 +315,7 @@ function bmr_ci_groups_changed(array $list, string $before, string $now): array
     $setups = static fn(mixed $in): array => array_map(static fn(mixed $setup): array => array_diff_key((array)$setup, ['parts' => true, 'pull_request_parts' => true, 'note' => true]), (array)($in['setups'] ?? []));
     $about = static fn(mixed $in, string $key): array => [$setups($in), $in['files'][$key] ?? null, array_values(array_map(
         static fn(array $test): array => array_diff_key($test, ['seconds' => true]),
-        array_filter((array)($in['tests'] ?? []), static fn(mixed $test): bool => is_array($test) && ($test['when'] ?? null) === $key)
+        array_filter((array)($in['tests'] ?? []), static fn(mixed $test): bool => is_array($test) && (($test['when'] ?? null) === $key || $key === BMR_CI_JIT_FILES && in_array($test['name'] ?? null, BMR_CI_JIT_TESTS, true)))
     ))];
     return array_values(array_filter(array_keys($list['files']), static fn(string $key): bool => $about($now, $key) !== $about($before, $key)));
 }

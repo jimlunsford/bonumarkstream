@@ -35,8 +35,8 @@
  *   .gitattributes export-ignores, as scripts/fixtures/export-ignore.php
  *   reads it, such as CLAUDE.md or the roadmap. No release package holds one,
  *   and only the lint jobs read one, to check its links. A renamed file
- *   counts by both of its paths. On main it runs all where the run before it
- *   failed.
+ *   counts by both of its paths. On main the run before it must have passed
+ *   here too.
  *
  * Whatever can't be told runs all: a base that names no commit here, even
  * after --fetch, a change that touches no path, or GitHub's answers about
@@ -292,10 +292,10 @@ if ($event === 'workflow_dispatch') {
     [$run, $reason] = $repeats ? ['none', $how] : ['all', 'this isn\'t known to repeat a run that passed: ' . $how];
 }
 if ($run === 'none' && $event === 'push') {
-    // What failed on main runs again with the next push. Documents don't wait
-    // for a run that is still going.
+    // What failed on main runs again with the next push, and what may yet
+    // fail there runs too: a short run after it would say that all is well.
     [$ended, $why] = bmr_runs_on($base, '&event=push&branch=' . rawurlencode($branch));
-    if ($ended === 'failed' || $ended !== 'success' && $documents !== $changed) {
+    if ($ended !== 'success') {
         [$run, $reason] = ['all', 'the run before it isn\'t known to have passed: ' . $why];
     }
 }

@@ -891,6 +891,7 @@ $conditional = static fn(string $group, callable $change): callable => $listed(s
 $filters($listed(static fn(array $list): array => ['tests' => array_merge($list['tests'], [['name' => 'A new one', 'seconds' => array_map(static fn(): int => 9, $list['setups']), 'run' => ['true']]])] + $list), 'pull-request', $pullRequest,
     'a test added to the list of CI\'s tests runs none of those that are only for some files');
 $filters($conditional('pages', static fn(array $test): array => ['seconds' => array_map(static fn(int $seconds): int => $seconds + 1, $test['seconds'])] + $test), 'pull-request', $pullRequest, 'nor do other times for one of them');
+$filters($listed(static fn(array $list): array => ['tests' => array_map(static fn(array $test): array => ($test['name'] === 'Run editor recovery HTTP regression test' ? ['env' => ['BMS_A' => 'b']] : []) + $test, $list['tests'])] + $list), 'pull-request+editor-recovery', $pullRequest, 'the list that says otherwise how to run a test of the JIT jobs runs those');
 $filters($conditional('pages', static fn(array $test): array => ['run' => array_merge($test['run'], ['true'])] + $test), 'pull-request+pages', $pullRequest, 'the list that runs one of them otherwise runs those of its files');
 $filters($listed(static function (array $list): array { $list['files']['editor-recovery']['paths'][] = 'index.php'; return $list; }), 'pull-request+editor-recovery', $pullRequest, 'and so does one that names other files for them');
 $filters($listed(static function (array $list): array { $list['setups']['php83-mariadb']['database_image'] = 'mariadb:99'; return $list; }), 'pull-request+editor-recovery+pages', $pullRequest, 'and one with another database server runs them all');
@@ -1016,8 +1017,9 @@ $git(['checkout', '-q', '-b', 'work/95-notes', $base]);
 $append('CLAUDE.md')($repository);
 $git(['commit', '-q', '-am', 'A change to a document']);
 $document = $git(['rev-parse', 'HEAD']);
-$repeats($document, [], true, 'a repository-only document', 'a change to a document alone is cut short, also while the run before it goes on', [], null);
-$repeats($document, [], false, 'run 6 (push) on ' . $base . ' ended with failure', 'but not after one that failed', [], 'failure');
+$repeats($document, [], true, 'a repository-only document', 'a change to a document alone is cut short');
+$repeats($document, [], false, 'run 6 (push) on ' . $base . ' has not ended', 'but not while the run before it goes on, whose failure it would hide', [], null);
+$repeats($document, [], false, 'run 6 (push) on ' . $base . ' ended with failure', 'nor after one that failed', [], 'failure');
 // A merge that prepares a package.
 $git(['checkout', '-q', '-b', 'work/95-version', $base]);
 $append('VERSION')($repository);
@@ -1403,14 +1405,15 @@ $checkWorkflow = static function (callable $change) use ($ci, $work): array {
         . "        run: php scripts/release/ci-tests.php run --setup x --run \"\$BMS_CI_RUN\" --part 1\n"
         . "  php-database-matrix:\n    strategy:\n      matrix: \${{ fromJSON(needs.path-filter.outputs.setups) }}\n    steps:\n"
         . "        run: php scripts/release/ci-tests.php verify --setup x --run \"\$BMS_CI_RUN\" --name y\n"
-        . "  php-jit:\n    steps:\n        run: php scripts/release/ci-tests.php run --setup x --test y\n"));
-    return $ci(['check', '--workflow', $file]);
+        . "  php-jit:\n    steps:\n        run: php scripts/release/ci-tests.php run --setup x --test 'Run editor recovery HTTP regression test' --test 'Run editor recovery differential browser test'\n"));
+    return $ci(['check', '--workflow', $file, '--list', bmr_root() . '/scripts/release/ci-tests.json']);
 };
 [$code, $output] = $checkWorkflow(static fn(string $text): string => $text);
 rtt_check($code === 0 && str_contains($output, 'and the workflow runs the setups and parts the path filter gives it'), 'ci-tests.php check passes a workflow whose jobs are those the path filter gives', $output);
 foreach ([
     ['matrix: ${{ fromJSON(needs.path-filter.outputs.parts) }}', "matrix:\n        setup: [a]", 'the workflow has 0 jobs whose matrix is the parts the path filter gives, not one', 'its own parts'],
     ['matrix: ${{ fromJSON(needs.path-filter.outputs.setups) }}', "matrix:\n        setup: [a]", 'the workflow has 0 jobs whose matrix is the setups the path filter gives, not one', 'its own setups\' checks'],
+    ["--test 'Run editor recovery HTTP regression test'", "--test 'Run Editor Recovery'", 'the workflow\'s JIT jobs have to run Run editor recovery HTTP regression test and Run editor recovery differential browser test, by the names the list gives them', 'a JIT job that names a test the list doesn\'t have'],
     ['verify --setup x --run "$BMS_CI_RUN"', 'verify --setup x', 'the workflow does not run ci-tests.php verify once, with --run "$BMS_CI_RUN"', 'a check that isn\'t told what the run holds'],
 ] as [$from, $to, $says, $what]) {
     [$code, $output] = $checkWorkflow(static fn(string $text): string => str_replace($from, $to, $text));
@@ -1465,9 +1468,10 @@ rtt_check($code === 1 && str_contains($output, 'and this check is of the run all
 [$code, $output] = $passing('pull-request+more', static fn(array $record): array => ['parts' => 3] + $record);
 rtt_check($code === 1 && str_contains($output, 'The parts say that PHP 9.1 / Setup A has 3, and the list gives it 2 in the run pull-request+more.'), 'ci-tests.php verify fails when a setup was cut into another number of parts than the list gives it', $output);
 foreach ([
-    'a group that names a folder without its slash' => [static function (array $list): array { $list['files']['more']['paths'][0] = 'admin'; return $list; }, 'files more names admin, and no such file is there. A folder\'s name ends with a slash'],
+    'a group that names a folder without its slash' => [static function (array $list): array { $list['files']['more']['paths'][0] = 'admin'; return $list; }, 'files more names admin, and no path that a change could name matches it. A folder is named from the top one, with a slash at its end'],
+    'a group that names a folder otherwise than Git does' => [static function (array $list): array { $list['files']['more']['paths'][0] = './admin/'; return $list; }, 'files more names ./admin/, and no path that a change could name matches it'],
     'a group without the script of a test that is for it' => [static function (array $list): array { $list['tests'][7]['run'] = ['php scripts/release/ci-tests.php check', 'php scripts/layout-test.php']; return $list; }, 'Eighth, for the tools runs scripts/layout-test.php, and files tools, which it is for, does not name that'],
-    'a group whose pattern names no file' => [static function (array $list): array { $list['files']['more']['paths'][] = 'scripts/no-such-*'; return $list; }, 'files more names scripts/no-such-*, and no such file is there'],
+    'a group whose pattern names no file' => [static function (array $list): array { $list['files']['more']['paths'][] = 'scripts/no-such-*'; return $list; }, 'files more names scripts/no-such-*, and no path that a change could name matches it'],
     'a test no pull request runs' => [static function (array $list): array { unset($list['tests'][8]['pull_request_setups']); $list['tests'][8]['seconds'] = ['b' => 70]; return $list; }, 'no setup of a pull request runs Ninth, in B, and in a pull request in A, whatever the pull request changes'],
     'a test for files the list doesn\'t name' => [static function (array $list): array { $list['tests'][7]['when'] = 'others'; return $list; }, 'test 8 (Eighth, for the tools): when names a group of files the list does not have'],
     'a pull request\'s setup that no pull request has' => [static function (array $list): array { $list['tests'][7]['pull_request_setups'] = ['b']; return $list; }, 'test 8 (Eighth, for the tools): no pull request runs b'],

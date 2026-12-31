@@ -494,8 +494,10 @@ if ($command === 'check') {
     }
     foreach ($list['files'] as $key => $group) {
         foreach ($group['paths'] as $pattern) {
-            if (array_filter(glob(bmr_root() . '/' . $pattern) ?: [], str_ends_with($pattern, '/') ? 'is_dir' : 'is_file') === []) {
-                $problems[] = 'files ' . $key . ' names ' . $pattern . ', and no such ' . (str_ends_with($pattern, '/') ? 'folder' : 'file') . ' is there. A folder\'s name ends with a slash';
+            $folder = str_ends_with($pattern, '/');
+            $found = array_filter(glob(bmr_root() . '/' . $pattern . ($folder ? '*' : '')) ?: [], static fn(string $there): bool => ($folder || is_file($there)) && bmr_ci_path_matches($pattern, substr((string)realpath($there), strlen(bmr_root()) + 1)));
+            if ($found === []) {
+                $problems[] = 'files ' . $key . ' names ' . $pattern . ', and no path that a change could name matches it. A folder is named from the top one, with a slash at its end';
             }
         }
     }
@@ -518,6 +520,10 @@ if ($command === 'check') {
             if ($count !== 1) {
                 $problems[] = 'the workflow has ' . $count . ' jobs whose matrix is the ' . $output . ' the path filter gives, not one';
             }
+        }
+        preg_match_all("/ --test '([^']+)'/", $workflow, $named);
+        if (array_diff($named[1], array_column($list['tests'], 'name')) !== [] || array_diff(BMR_CI_JIT_TESTS, $named[1]) !== []) {
+            $problems[] = 'the workflow\'s JIT jobs have to run ' . implode(' and ', BMR_CI_JIT_TESTS) . ', by the names the list gives them, and it names ' . (implode(' and ', $named[1]) ?: 'none');
         }
         foreach (['plan', 'run', 'verify'] as $each) {
             preg_match_all('/^ +run: php scripts\/release\/ci-tests\.php ' . $each . ' [^\n]*/m', $workflow, $steps);
