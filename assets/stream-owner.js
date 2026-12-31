@@ -493,7 +493,8 @@
     if (!endpoint || !window.fetch || !window.DOMParser) {
       return Promise.resolve(null);
     }
-    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1' + (key ? '&key=' + encodeURIComponent(key) : '') + '&form_account=' + encodeURIComponent(composerField(form, 'form_account')) + '&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
+    var account = composerField(form, 'form_account');
+    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1' + (key ? '&key=' + encodeURIComponent(key) : '') + (account ? '&form_account=' + encodeURIComponent(account) : '') + '&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
     return fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
       if (response.status === 204 || shared.isSignInPage(response)) {
         return { signedOut: true };
@@ -1413,8 +1414,11 @@
       if (textarea) {
         forgetSavedCopies(form, function (unknown) {
           restoreComposerCopy(form, textarea, fillBeside, unknown);
-          autoGrow();
-          scheduleLinkPreview();
+          // Once the site has answered; what is here before that is seen to below.
+          if (unknown) {
+            autoGrow();
+            scheduleLinkPreview();
+          }
         });
         // Another tab has restored the copy of this one, and goes by its key.
         window.addEventListener('storage', function (event) {
