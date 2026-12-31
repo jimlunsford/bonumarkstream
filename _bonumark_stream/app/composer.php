@@ -245,7 +245,7 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
         // Nothing was begun.
         if ($held !== null) {
             try {
-                bms_composer_change(static fn(array &$kept) => bms_composer_put($kept, $held));
+                bms_composer_change(static fn(array &$kept) => bms_composer_save_is_over($kept, $key));
             } catch (Throwable $failure) {
                 bms_log_admin_exception('composer', $failure);
             }
@@ -348,9 +348,22 @@ function bms_composer_preserve_request(string &$key, array $input, bool $safeToR
     }
     $working = (bms_composer_request($key)['state'] ?? '') === 'working';
     return bms_composer_change_or_hold(static function (array &$kept) use (&$key, $recovery, $safeToRetry, $working): bool {
+        if ($safeToRetry) {
+            bms_composer_save_is_over($kept, $recovery['composer_request_key']);
+        }
         $key = bms_composer_keep_text($kept, $recovery, $safeToRetry, $working);
         return bms_composer_find($kept, $key) !== null;
     });
+}
+
+/** The save of the text $key, which this request began, is over, and nothing of it was stored: what $kept has under that key now, which another page can have sent meanwhile, can be sent again. */
+function bms_composer_save_is_over(array &$kept, string $key): void
+{
+    $text = bms_composer_find($kept, $key);
+    if (!empty($text['unconfirmed'])) {
+        unset($text['unconfirmed'], $text['was']);
+        bms_composer_put($kept, $text);
+    }
 }
 
 /**
@@ -363,7 +376,10 @@ function bms_composer_preserve_request(string &$key, array $input, bool $safeToR
  */
 function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bool $working): string
 {
-    $text['composer_request_key'] = $key = bms_composer_own_key($kept, $text['composer_request_key'], $text['from'] ?? null, bms_composer_words($text));
+    $asked = $text['composer_request_key'];
+    $text['composer_request_key'] = $key = bms_composer_own_key($kept, $asked, $text['from'] ?? null, bms_composer_words($text));
+    // A save of what another page made of it says nothing of this one.
+    $working = $working && $key === $asked;
     if (isset($kept['gone'][$key])) {
         // Its save was stored after all, or it was discarded meanwhile.
         if (in_array(bms_composer_words($text), $kept['gone'][$key]['words'] ?? [], true)) {

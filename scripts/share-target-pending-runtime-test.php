@@ -1223,13 +1223,47 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
     $phone->send('Kowalski refused meanwhile', $refusal);
     bts_check_same($texts(), ['Kowalski under way elsewhere, unconfirmed', 'Kowalski refused meanwhile'], 'A text whose save is under way stays when another is refused in another browser:');
+    // Other words of the same text, sent while it was being saved: that save is refused in the end.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski sent by both', $refusal);
+    $desk->open();
+    $phone->open();
+    $file = bts_site($site)['root'] . '/admin/quick-post.php';
+    $code = (string)file_get_contents($file);
+    $wait = bts_site($site)['root'] . '/wait';
+    file_put_contents($file, str_replace('$requestStarted = true;', '$requestStarted = true; if (bms_request_text($_POST, "stream_body") === "Kowalski sent by both, at the desk") { touch(' . var_export($wait, true) . '); for ($i = 0; $i < 200 && is_file(' . var_export($wait, true) . '); $i++) { usleep(50000); clearstatcache(); } }', $code));
+    try {
+        $socket = bts_send($site, '/admin/quick-post.php', $desk->cookies, ['stream_submit_action' => 'publish', 'stream_body' => 'Kowalski sent by both, at the desk'] + $refusal + $desk->form);
+        for ($i = 0; $i < 200 && !is_file($wait); $i++) {
+            usleep(50000);
+            clearstatcache();
+        }
+        $told = $phone->send('Kowalski sent by both, on the phone', ['stream_slug' => '']);
+        $during = $texts();
+        unlink($wait);
+        bts_answer($socket);
+    } finally {
+        file_put_contents($file, $code);
+    }
+    $phone->takeKey($told);
+    bts_check_same([str_contains((string)($told['message'] ?? ''), 'The previous save could not be confirmed.'), $during, $texts(), $phone->send('Kowalski sent by both, on the phone', ['stream_slug' => ''])['ok'] ?? null, $texts()],
+        [true, ['Kowalski sent by both, on the phone, unconfirmed'], ['Kowalski sent by both, on the phone', 'Kowalski sent by both, at the desk'], true, ['Kowalski sent by both, at the desk']], 'Other words sent while a save is under way can be sent again once that one is refused, and both are kept:');
+
+    // So can another tab of the same browser, whose session knows of the save.
+    $change('Kowalski in one browser');
+    $tab = $browser($desk->cookies);
+    $tab->form = ['composer_from' => $phone->form['composer_from']] + $desk->form;
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true, 'was' => $phone->form['composer_from']] + $kept['texts'][0]]] + $kept);
+    share_session_edit($site, $desk->cookies, static fn(string $data): string => (string)preg_replace('/(s:32:"' . $desk->form['composer_request_key'] . '";a:\d+:\{[^}]*s:5:"state";)s:5:"ready"/', '$1s:7:"working"', $data, 1, $edits) . ($edits === 1 ? '' : throw new RuntimeException('The session has no such form.')));
+    $tab->takeKey($tab->send('Kowalski in one browser, in the other tab'));
+    bts_check_same([$texts(), $tab->send('Kowalski in one browser, in the other tab')['ok'] ?? null], [['Kowalski in one browser, at the desk, unconfirmed', 'Kowalski in one browser, in the other tab'], true], 'Other words sent from another tab while a save is under way can be sent again too:');
+
     // Discarded there while it was being saved, and then refused.
     share_clear($site);
     $desk->open();
     $desk->send('Kowalski let go of', $refusal);
     $desk->open();
-    $file = bts_site($site)['root'] . '/admin/quick-post.php';
-    $code = (string)file_get_contents($file);
     file_put_contents($file, str_replace('$requestStarted = true;', '$requestStarted = true; bms_composer_change(static fn(array &$kept) => bms_composer_let_go($kept, $requestKey, ["saved" => false, "unconfirmed" => true])); throw new RuntimeException("Refused meanwhile.");', $code));
     try {
         $told = $desk->send('Kowalski let go of');
