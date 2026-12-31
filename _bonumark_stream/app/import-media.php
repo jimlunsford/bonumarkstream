@@ -503,7 +503,8 @@ function bms_import_pictures_token(string $previewToken): string
  * meanwhile. How often in a row a server kept a step waiting and didn't
  * answer counts for the whole import: after SILENT times it isn't asked
  * again. One that refuses at once, as while it starts again, costs nothing,
- * and is.
+ * and is. Where each was copied to is kept for the whole import, so one that
+ * a later item uses too isn't fetched again.
  */
 final class BMS_ImportPictures
 {
@@ -640,6 +641,41 @@ final class BMS_ImportPictures
         $this->save();
         @unlink($image['path']);
         return $read instanceof Throwable ? $read : ['path' => $path, 'read' => $read] + $image;
+    }
+
+    /**
+     * Where this import has copied images to already, by the address each came
+     * from: those the Media Library still has.
+     *
+     * @return array<string,string>
+     */
+    public function copied(): array
+    {
+        $copied = [];
+        foreach (is_file($this->folder . '/copied') ? (array)@file($this->folder . '/copied', FILE_IGNORE_NEW_LINES) : [] as $line) {
+            $line = json_decode((string)$line, true);
+            if (is_array($line) && is_string($line[0] ?? null) && is_string($line[1] ?? null)) {
+                $copied[$line[0]] = $line[1];
+            }
+        }
+        $paths = array_map('bms_import_local_url_to_media_path', $copied);
+        $there = [];
+        foreach (array_chunk(array_values(array_unique($paths)), 500) as $chunk) {
+            $media = bms_db()->prepare('SELECT public_path FROM ' . bms_table('media') . " WHERE trashed_at IS NULL AND public_path IN (" . implode(', ', array_fill(0, count($chunk), '?')) . ')');
+            $media->execute($chunk);
+            $there += array_fill_keys($media->fetchAll(PDO::FETCH_COLUMN), true);
+        }
+        return array_filter($copied, static fn(string $url): bool => isset($there[$paths[$url]]) && bms_media_file_exists($paths[$url]), ARRAY_FILTER_USE_KEY);
+    }
+
+    /** Note where images are copied to, for copied(), as their item is written. @param array<string,string> $copied */
+    public function note(array $copied): void
+    {
+        $lines = implode('', array_map(static fn(string $url, string $local): string => json_encode([$url, $local], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n", array_keys($copied), $copied));
+        if ($lines !== '' && is_dir($this->folder)) {
+            @file_put_contents($this->folder . '/copied', $lines, FILE_APPEND);
+            @chmod($this->folder . '/copied', 0600);
+        }
     }
 
     /** The item fetch() returned null for, how many of its images are there, and how many it has. @return array{position:int,done:int,total:int} */

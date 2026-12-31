@@ -1107,7 +1107,7 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
         $context['media_downloads'] = $images;
         // The media files the item copies are held until it is saved, so a
         // request stopped before then leaves none in media/.
-        $written = bms_media_hold(static function () use ($pdo, $items, $previewId, $position, $item, $record, $advance, &$context, &$itemSummary): bool {
+        $written = bms_media_hold(static function () use ($pdo, $items, $previewId, $position, $item, $record, $advance, $cacheBefore, &$context, &$itemSummary): bool {
             $pdo->beginTransaction();
             // The row is locked, so two requests never write the same item.
             $lock = $pdo->prepare('SELECT status FROM ' . $items . ' WHERE preview_id = ? AND position = ? FOR UPDATE');
@@ -1124,6 +1124,9 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
             $outcome = bms_import_commit_item($item, $context, $itemSummary);
             $record->execute([$outcome['status'], $outcome['post_id'] > 0 ? $outcome['post_id'] : null, $outcome['message'], $previewId, $position]);
             $advance->execute([$position + 1, $previewId]);
+            // Noted before it is stored, so a request that is stopped in between
+            // leaves none out. What isn't stored then doesn't count.
+            $context['pictures']->note(array_diff_key($context['media_cache'], array_fill_keys($cacheBefore, true)));
             $pdo->commit();
             return true;
         });
@@ -1181,6 +1184,7 @@ function bms_import_commit_step(array $preview, array $context, int $start, int 
     $last = $start - 1;
     $cursor = max(1, $start);
     $context['pictures'] = new BMS_ImportPictures((string)$preview['token']);
+    $context['media_cache'] = $context['pictures']->copied();
     $context['deadline'] = $deadline;
     try {
         $select = $pdo->prepare('SELECT position, label, item_json, problems, status FROM ' . bms_table('import_preview_items') . ' WHERE preview_id = ? AND position >= ? ORDER BY position LIMIT 50');

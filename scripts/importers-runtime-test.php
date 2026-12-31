@@ -2628,7 +2628,7 @@ bts_section('Images of a slow server (Work 93)', static function () use ($source
     bts_site_stop($site);
 });
 
-bts_section('Large images (Work 95)', static function () use ($source): void {
+bts_section('Large images, and one that two posts use (Work 95)', static function () use ($source): void {
     // A step takes two seconds, and reading an image 0.7. One named breaks ends the request that reads it, as a server does that is out of memory.
     $site = bts_site_start(['source' => $source, 'php_ini' => ['max_execution_time=5']]);
     ['root' => $root, 'prefix' => $prefix] = bts_site($site);
@@ -2670,6 +2670,34 @@ bts_section('Large images (Work 95)', static function () use ($source): void {
     $page = importers_text(bts_request($site, '/admin/import.php', $owner));
     bts_check(end($steps)['state'] === 'done' && array_keys($photos('broken')) === ['before', 'behind'] && array_keys($photos('next')) === ['next-1'], 'An image that ends each request that reads it is left at its address, and the import goes on (' . count($steps) . ' steps)');
     bts_check(str_contains($page, 'Reading it takes more time or memory than this server lets a request have.'), 'Import says why');
+    $read();
+
+    // The same image in posts of different steps, and in one that can't be written.
+    bts_pdo()->exec("ALTER TABLE `{$prefix}posts` ADD CONSTRAINT `{$prefix}refused` CHECK (slug <> 'refused')");
+    [$before, $rows] = [count($asked()), $media()];
+    $steps = importers_steps($site, $owner, [$post('first', ['shared', 'a', 'b', 'c']), $post('second', ['d', 'e', 'f', 'shared']), $post('refused', ['only']), $post('third', ['only', 'shared', 'g'])]);
+    $requested = array_count_values(array_map(static fn(string $url): string => basename($url, '.png'), array_slice($asked(), $before)));
+    ksort($requested);
+    bts_check(end($steps)['state'] === 'done' && count($steps) > 2 && count($read()) > 2, 'Three posts with one image in common come in over ' . count($steps) . ' steps, and one is refused');
+    bts_check_same($requested, ['a' => 1, 'b' => 1, 'c' => 1, 'd' => 1, 'e' => 1, 'f' => 1, 'g' => 1, 'only' => 2, 'shared' => 1], 'It is fetched once, and the one of the refused post again: how often each is asked for');
+    $shared = array_map(static fn(string $slug): string => $photos($slug)['shared'] ?? '', ['first', 'second', 'third']);
+    bts_check($shared[0] !== '' && count(array_unique($shared)) === 1 && $media() === $rows + 9 && isset($photos('third')['only']) && is_file($root . $photos('third')['only']), 'All three show the one file in Media, and nothing is there twice (' . bts_show([$shared, $media() - $rows]) . ')');
+
+    // Deleted from Media between two steps, it is fetched again.
+    $form = importers_step_fields(importers_preview($site, $owner, 'steps.json', 'application/json', (string)json_encode(['posts' => [$post('fourth', ['again', 'h', 'i', 'j']), $post('fifth', ['k', 'l', 'm', 'again'])]])));
+    $before = count($asked());
+    for ($step = 0, $deleted = false; $step < 12; $step++) {
+        $answer = (array)json_decode(bts_request($site, '/admin/import.php', $owner, $form, ['headers' => ['Accept: application/json'], 'timeout' => 120])['body'], true);
+        if (in_array($answer['state'] ?? '', ['done', 'stopped'], true)) {
+            break;
+        }
+        $form['range_start'] = (string)($answer['next'] ?? $form['range_start']);
+        if (!$deleted && $photos('fourth') !== []) {
+            $deleted = importers_bodies($site, ['fifth']) === [];
+            bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/media.php'; \$media = bms_media_find_by_public_path(\$arguments['path']); \$pdo->prepare('DELETE FROM `' . \$prefix . 'media` WHERE id = ?')->execute([\$media['id']]); unlink(__DIR__ . '/' . \$arguments['path']);", ['path' => ltrim($photos('fourth')['again'], '/')]);
+        }
+    }
+    bts_check($deleted && count(array_filter(array_slice($asked(), $before), static fn(string $url): bool => str_ends_with($url, '/again.png'))) === 2 && is_file($root . ($photos('fifth')['again'] ?? '/none')), 'One that is gone from Media by the next step is fetched again');
     bts_check_same(glob($root . '/_bonumark_stream/import-staging/*/pictures.json'), [], 'What is left of these imports');
     bts_site_stop($site);
 });
