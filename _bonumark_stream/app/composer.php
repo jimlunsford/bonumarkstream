@@ -380,17 +380,29 @@ function bms_composer_guard_request(string $key, string $sent, string $words): v
 }
 
 /**
- * The text of the form $key, when the composer keeps it, goes with the save
- * that was made of it: in the save's own transaction, so that every browser
- * sees both or neither. $returnTo is where the save leads, and $page the name
- * of the page that asked for it.
+ * The form $key is saved: the account's record knows it from here on, in the
+ * save's own transaction, so that every browser sees both or neither, and a
+ * form whose answer was lost isn't saved again once its browser has another
+ * sign-in. A text the composer keeps goes with it. $returnTo is where the save
+ * leads, and $page the name of the page that asked for it.
  */
 function bms_composer_settle_request(string $key, string $sent, string $words, string $returnTo, string $page = ''): void
 {
+    $settle = static fn(): mixed => bms_composer_change(static function (array &$kept) use ($key, $sent, $words, $returnTo, $page): void {
+        bms_composer_let_go($kept, $key, ['saved' => true, 'sent' => $sent, 'to' => $returnTo, 'page' => $page], $words);
+    });
     if (!empty(bms_composer_request($key)['kept'])) {
-        bms_composer_change(static function (array &$kept) use ($key, $sent, $words, $returnTo, $page): void {
-            bms_composer_let_go($kept, $key, ['saved' => true, 'sent' => $sent, 'to' => $returnTo, 'page' => $page], $words);
-        });
+        $settle();
+        return;
+    }
+    // A new text is saved also where the record can't be written.
+    bms_db()->exec('SAVEPOINT bms_composer_record');
+    try {
+        $settle();
+    } catch (Throwable $e) {
+        // Where the save's transaction went with it, this fails, and the save.
+        bms_db()->exec('ROLLBACK TO SAVEPOINT bms_composer_record');
+        bms_log_admin_exception('composer', $e);
     }
 }
 

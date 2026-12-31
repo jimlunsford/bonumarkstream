@@ -10,6 +10,7 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **Two saves that need the same new folder are both stored.** An account's first profile picture, sent from two browsers at the same moment, could be refused in one of them with "Could not create the profile picture upload folder." The same held for the first cover, the files of an import, and a theme.
 - **A post that is open on two devices keeps both texts.** With changes in both that weren't saved, the one you had left wrote its older text over the newer one on the server within 30 seconds, though nobody touched it. Now an editor you haven't typed in since its last autosave sends nothing, and none writes over a text that was kept elsewhere since. It offers you that one, also when you come back to the page, and keeps its own in that browser until you restore or discard the other.
 - **Back to the full editor shows what you had typed.** When you left the editor for another page and pressed Back, the Visual pane showed the stored text and offered nothing, and what you typed next was autosaved over the rest. Now it is there again as you left it, also after a save that was refused. After a reload it is offered, and so it is where the post was saved elsewhere since.
+- **A new text whose answer was lost is posted once.** When you pressed Post, no answer came, and your sign-in ended before you pressed again, a remembered device signed you back in and the text was posted twice. The site knows it now.
 
 ## v0.8.12 development build
 

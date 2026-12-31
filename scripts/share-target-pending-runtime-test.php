@@ -979,6 +979,12 @@ $browser = static function (array $cookies, string $path = '/') use ($site, $con
             $this->form['composer_request_key'] = $answer['request_key'] ?? $this->form['composer_request_key'];
             $this->form['composer_from'] = $answer['from'] ?? $this->form['composer_from'];
         }
+        /** The token and the key that the composer gives this form once the browser is signed in again, as its script takes them (renewComposer()). */
+        public function renew(): void
+        {
+            $fields = bts_form_fields(bts_request($this->site, '/admin/stream-composer.php?renew=1&key=' . $this->form['composer_request_key'] . '&return_to=' . rawurlencode($this->path), $this->cookies)['body'], 'name="stream_body"');
+            $this->form = array_intersect_key($fields, ['csrf_token' => 1, 'composer_request_key' => 1]) + $this->form;
+        }
         public function discard(): array
         {
             return bts_request($this->site, '/admin/quick-post.php', $this->cookies, ['composer_discard' => $this->form['composer_request_key'], 'return_to' => $this->path] + array_intersect_key($this->form, ['csrf_token' => 1, 'composer_page' => 1, 'composer_from' => 1]));
@@ -1787,6 +1793,32 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $desk->send('Kowalski of an old page, corrected', ['stream_slug' => '']);
     bts_check($posted('Kowalski of an old page, corrected') === 1 && $texts() === [], 'and what it posts after a refusal takes the place of its own (' . bts_show($texts()) . ')');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+// Work 95.
+bts_section('A new text is posted once, and kept where it was not', static function () use ($context, $browser, $refusal): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'posted' => $posted] = $context;
+    share_clear($site);
+    // The answer to each is lost, and its page sends the same again once the
+    // sign-in has ended: a remembered device has signed the browser in, or the
+    // owner has, in another tab.
+    foreach (['publish', 'draft'] as $button) {
+        foreach (['a remembered device' => true, 'a sign-in in another tab' => false] as $how => $remembered) {
+            $phone = $browser(bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => $remembered]));
+            $phone->open();
+            $words = 'Kowalski, ' . $button . ', then ' . $how;
+            $phone->send($words, ['stream_submit_action' => $button]);
+            share_session_edit($site, $phone->cookies, static fn(string $data): string => (string)preg_replace('/bms_active_at\|i:\d+/', 'bms_active_at|i:' . (time() - 90000), $data));
+            $stale = $phone->send($words, ['stream_submit_action' => $button]);
+            if (!$remembered) {
+                $phone->cookies = bts_login($site);
+            }
+            $phone->renew();
+            $again = $phone->send($words, ['stream_submit_action' => $button]);
+            bts_check($stale['status'] !== 200 && ($again['ok'] ?? null) === true && $posted($words) === 1 && $phone->open()['body'] === '', 'A new text whose answer was lost is one post, sent again after ' . $how . ' (' . $button . ', ' . bts_show([$stale['status'], $again]) . ')');
+        }
+    }
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski%'");
 });
 
 bts_section('What the composer keeps when the database can\'t be asked', static function () use ($context, $browser, $refusal): void {
