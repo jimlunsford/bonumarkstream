@@ -1290,6 +1290,20 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $sent = [$desk->send('Kowalski of three pages', ['stream_slug' => ''])['ok'] ?? null, $phone->send('Kowalski of three pages', ['stream_slug' => ''])['ok'] ?? null];
     bts_check_same([$sent, $posted('Kowalski of three pages'), $texts()], [[true, true], 1, ['Kowalski of three pages, changed']], 'The same words posted from two pages, beside what a third made of them, are one post:');
 
+    // One of three pages changes the text, the second sends it as it was and then writes on, and the third sends it as it was while the first one is saving.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski once more', $refusal);
+    $phone->open();
+    $third->open();
+    $desk->open();
+    $desk->send('Kowalski once more, at the desk', $refusal);
+    $phone->send('Kowalski once more', $refusal);
+    $phone->send('Kowalski once more, on the phone', $refusal);
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0], ...array_slice($kept['texts'], 1)]] + $kept);
+    $third->send('Kowalski once more', $refusal);
+    bts_check_same($texts(), ['Kowalski once more, at the desk, unconfirmed', 'Kowalski once more, on the phone', 'Kowalski once more'], 'Three pages with one text each keep what they sent last:');
+
     // Two tabs with the same copy of this browser's have one key, and were opened with no kept text.
     share_clear($site);
     $desk->open();

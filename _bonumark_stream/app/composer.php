@@ -161,12 +161,23 @@ function bms_composer_own_key(array $kept, string $key, array $page, string $wor
     };
     $sent = static fn(array $text): bool => $page['page'] !== '' && in_array($page['page'], $text['pages'] ?? [], true);
     $own = preg_match('/^[0-9a-f]{32}$/D', $page['page']) !== 1 ? '' : $first($sent);
-    $text = bms_composer_find($kept, $key);
-    if ($own !== '' || $text === null || $sent($text) || in_array(bms_composer_words($text), [$page['from'], $words, bms_composer_words([])], true)) {
-        return $own !== '' ? $own : $key;
+    if ($own !== '') {
+        return $own;
     }
-    return $first(static fn(array $other): bool => bms_composer_words($other) === $words
-        && ($other['activitypub_reply_object_uri'] ?? '') === ($text['activitypub_reply_object_uri'] ?? '')) ?: bms_composer_key_beside($key, $words);
+    $anothers = static function (string $key) use ($kept, $sent, $page, $words): bool {
+        $text = bms_composer_find($kept, $key);
+        return $text !== null && !$sent($text) && !in_array(bms_composer_words($text), [$page['from'], $words, bms_composer_words([])], true);
+    };
+    if (!$anothers($key)) {
+        return $key;
+    }
+    $reply = bms_composer_find($kept, $key)['activitypub_reply_object_uri'] ?? '';
+    $same = $first(static fn(array $other): bool => bms_composer_words($other) === $words && ($other['activitypub_reply_object_uri'] ?? '') === $reply);
+    // The page that made a text by such a key can have written on in it.
+    for ($free = $key; $same === '' && $anothers($free);) {
+        $free = bms_composer_key_beside($free, $words);
+    }
+    return $same !== '' ? $same : $free;
 }
 
 /** The key of the text $words that a page made beside the one kept under $key. */
