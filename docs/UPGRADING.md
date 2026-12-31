@@ -28,6 +28,7 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **The boxes that say a list is empty have space at their sides again,** on Content, Pages, Comments and Media.
 - **A post that is only a link card can be restored from Revisions.** View, Compare and the list offered no Restore for it, as if it held nothing.
 - **Comments from before v0.8.0 show again on a post that had moved.** A post got another id then each time you moved it to Drafts or published it from there. Its comments are found by that id today, so those from before the move were gone from its page after an upgrade, and from its count, though Admin still listed them. They show under the post that had their address when you upgraded, also once it has another one, and never under a post that gets the address since. Nothing stored is changed for it.
+- **A revision keeps its post's time on a site in another time zone.** A Full export says when a revision's post was made with the site's UTC offset now, as it does for the post itself. Restored on a site in another time zone, it had the time the old site's clock showed, hours off. An export made by v0.8.12 or earlier doesn't say the offset and is read as before.
 
 ## v0.8.12 development build
 

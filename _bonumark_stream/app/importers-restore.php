@@ -383,12 +383,17 @@ function bms_import_restore_revision_entry(ZipArchive $zip, string $entry, array
     $typed = (bool)$state['typed'];
     $table = bms_table('revisions');
     if ($postId === null) {
-        $state['statements']['same'] ??= $pdo->prepare('SELECT 1 FROM ' . $table . ' WHERE post_id IS NULL AND slug = ? AND status = ? AND created_at = ? AND content_hash <=> ?' . ($typed ? ' AND post_type = ?' : '') . ' LIMIT 1');
-        $state['statements']['same']->execute(array_merge([$slug, $revision['status'], $revision['created_at'], $hash], $typed ? [$revision['post_type']] : []));
-        $same = $state['statements']['same']->fetchColumn() !== false;
-        $state['statements']['same']->closeCursor();
-        if ($same) {
-            return 'present';
+        // One that is here already has the same text and the same values. Only
+        // the time its post was made can be another: as it was on the site it
+        // came from, which is how an earlier version stored it, or as it was
+        // here when this site had another time zone.
+        $state['statements']['same'] ??= $pdo->prepare('SELECT content_hash, content_body, content_front_matter FROM ' . $table . ' WHERE post_id IS NULL AND slug = ? AND status = ? AND created_at = ?' . ($typed ? ' AND post_type = ?' : ''));
+        $state['statements']['same']->execute(array_merge([$slug, $revision['status'], $revision['created_at']], $typed ? [$revision['post_type']] : []));
+        $others = static fn(string $json): array => array_diff_key((array)json_decode($json, true), ['stream_created_at' => true]);
+        foreach ($state['statements']['same']->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+            if (($hash !== null && $row['content_hash'] === $hash) || ($row['content_body'] === $body && $others((string)$row['content_front_matter']) === $others($frontMatter))) {
+                return 'present';
+            }
         }
     }
     $state['statements']['insert'] ??= $pdo->prepare('INSERT INTO ' . $table . ' (post_id, ' . ($typed ? 'post_type, ' : '') . 'slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, ' . ($typed ? '?, ' : '') . '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
