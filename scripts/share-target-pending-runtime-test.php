@@ -1607,7 +1607,39 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $told = $phone->send();
     $phone->takeKey($told);
     bts_check_same([str_starts_with((string)($told['message'] ?? ''), 'This text was discarded in another tab or browser'), $phone->send()['ok'] ?? null], [true, true], 'The page that still shows such a text isn\'t told that it was saved:');
+    // Its own page can still have the form, as when the answer was lost.
+    $beside = $desk->send('Kowalski beside the photo', ['stream_slug' => '']);
+    bts_check(str_starts_with((string)($beside['message'] ?? ''), 'Another text was already saved from this form'), 'and the page that posted the photo is told that its form was saved already (' . bts_show($beside) . ')');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE title LIKE 'Media post from %'");
+    // A text is discarded while it is being saved. A page that still shows it is told that it may be posted, and then it is.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski in a slow save', $refusal));
+    $phone->open();
+    $phone->form['stream_slug'] = '';
+    $slow = bts_site($site)['root'] . '/slow';
+    $form = bts_site($site)['root'] . '/admin/quick-post.php';
+    $whole = (string)file_get_contents($form);
+    file_put_contents($form, str_replace('$requestStarted = true;', '$requestStarted = true; if (bms_request_text($_POST, "stream_title") === "Slow") { touch(' . var_export($slow, true) . '); for ($i = 0; $i < 200 && is_file(' . var_export($slow, true) . '); $i++) { usleep(50000); clearstatcache(); } }', $whole));
+    try {
+        $socket = bts_send($site, '/admin/quick-post.php', $desk->cookies, ['stream_submit_action' => 'publish', 'stream_title' => 'Slow', 'stream_slug' => '', 'stream_body' => 'Kowalski in a slow save'] + $desk->form);
+        for ($i = 0; $i < 200 && !is_file($slow); $i++) {
+            usleep(50000);
+            clearstatcache();
+        }
+        $third->open();
+        $third->discard();
+        $said = [$phone->send()];
+        $phone->takeKey($said[0]);
+        unlink($slow);
+        bts_answer($socket);
+        $said[] = $phone->send();
+        $phone->takeKey($said[1]);
+    } finally {
+        file_put_contents($form, $whole);
+    }
+    $once = $posted('Kowalski in a slow save');
+    bts_check(str_starts_with((string)($said[0]['message'] ?? ''), 'The previous save could not be confirmed.') && str_starts_with((string)($said[1]['message'] ?? ''), 'This text was saved already') && $once === 1 && ($phone->send()['ok'] ?? null) === true, 'A page that was told that a text may be posted is told once it is (' . bts_show([$said, $once]) . ')');
     // The desk changed a text and goes back to the words that the phone still has: that save never ends.
     share_clear($site);
     $desk->open();
