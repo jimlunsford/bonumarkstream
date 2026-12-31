@@ -346,7 +346,7 @@
     if (!endpoint || !window.fetch || !window.DOMParser) {
       return Promise.resolve(null);
     }
-    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1&key=' + encodeURIComponent(key) + '&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
+    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1' + (key ? '&key=' + encodeURIComponent(key) : '') + '&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
     return fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
       if (response.status === 204 || shared.isSignInPage(response)) {
         return { signedOut: true };

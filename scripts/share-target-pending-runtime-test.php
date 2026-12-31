@@ -1179,9 +1179,41 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $sent = $desk->send('Kowalski under way, at the desk');
     bts_check_same([$left, $still, $sent['ok'] ?? null, $texts(), $posted('Kowalski under way, at the desk')], [['Kowalski under way, at the desk'], ['Kowalski under way, at the desk'], true, [], 1], 'Words sent while the other page\'s save is under way are kept once, and posted once:');
 
-    // A page from before an upgrade says nothing of the words it was opened with.
+    // Sent once more after the desk's was posted too, it is the same post.
+    $change('Kowalski sent late');
+    $phone->send('Kowalski sent late, on the phone');
+    $desk->form['composer_from'] = hash('sha256', 'Kowalski sent late, at the desk');
+    $desk->send('Kowalski sent late, at the desk');
+    $late = $phone->send('Kowalski sent late, on the phone');
+    bts_check_same([$late['ok'] ?? null, $posted('Kowalski sent late, on the phone'), $posted('Kowalski sent late, at the desk'), $texts()], [true, 1, 1, []], 'Sent a second time when both are posted, neither is posted twice:');
+
+    // Two tabs with the same copy of this browser's have one key, and were opened with no kept text.
+    share_clear($site);
+    $desk->open();
+    $tab = $browser($desk->cookies);
+    $tab->form = $desk->form;
+    $desk->send('Kowalski in this tab', $refusal);
+    $tab->send('Kowalski in the other tab');
+    bts_check($texts() === ['Kowalski in this tab'] && $posted('Kowalski in the other tab') === 1, 'Two tabs that show the same copy of this browser\'s, changed in both, are two texts too (' . bts_show($texts()) . ')');
+
+    // Refused on the phone while the database can't be written: its session holds it until it can.
+    $change('Kowalski held');
+    $held = ['user_id' => (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn(), 'composer_request_key' => $phone->form['composer_request_key'], 'at' => time() - 60, 'from' => $phone->form['composer_from'], 'stream_body' => 'Kowalski held, on the phone', 'return_to' => '/'];
+    share_session_edit($site, $phone->cookies, static fn(string $data): string => $data . 'bms_composer_recovery|' . serialize([$held]));
+    $phone->open();
+    bts_check_same($texts(), ['Kowalski held, at the desk', 'Kowalski held, on the phone'], 'What a session held of it meanwhile is kept beside it, though it is older:');
+
+    // One whose save was never confirmed is told apart too, and stays.
+    $change('Kowalski not confirmed');
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
+    $told = $phone->send('Kowalski not confirmed, on the phone');
+    $phone->takeKey($told);
+    bts_check(str_contains((string)($told['message'] ?? ''), 'The previous save could not be confirmed.') && $texts() === ['Kowalski not confirmed, at the desk, unconfirmed', 'Kowalski not confirmed, on the phone'] && ($phone->send('Kowalski not confirmed, on the phone')['ok'] ?? null) === true
+        && $posted('Kowalski not confirmed, on the phone') === 1 && $texts() === ['Kowalski not confirmed, at the desk, unconfirmed'], 'Where the other page\'s save was never confirmed, the phone is told, and both are kept (' . bts_show($texts()) . ')');
+
+    // A page from before an upgrade doesn't say what it was opened with.
     $change('Kowalski from before');
-    $phone->form['composer_from'] = '';
+    unset($phone->form['composer_from']);
     $phone->send('Kowalski from before, on the phone');
     bts_check($posted('Kowalski from before, on the phone') === 1 && $texts() === [], 'A page opened before an upgrade posts the text in place of what is kept of it, as before');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
