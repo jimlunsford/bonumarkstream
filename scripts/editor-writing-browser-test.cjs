@@ -786,6 +786,25 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     }
   });
 
+  // A part of a heading is text where it is pasted, and a whole one a heading.
+  await step('Cut from a heading', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const u = 'https://example.com/a';
+    const walk = '## A fine **morning** walk\n\nWe went out.';
+    for (const [start, cut, to, expected] of [
+      [walk, ['fine', 0, 4], ['out', 0], '## A **morning** walk\n\nWe went fineout.'],
+      [walk, ['morning', 0, 7], ['out', 0], '## A fine  walk\n\nWe went **morning**out.'],
+      ['## See [the docs](' + u + ') now\n\n- item', ['docs', 0, 4], ['item', 4], '## See [the](' + u + ') now\n\n- item[docs](' + u + ')'],
+      ['## One\n\n## Two words', ['words', 0, 5], ['One', 3], '## Onewords\n\n## Two'],
+      ['## A fine walk\n\nWe went out.', ['A fine walk', 0, 11], ['out', 0], 'We went\n\n## A fine walk\n\nout.'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await putCaret(...cut); await key('Control+x'); await putCaret(...to); await key('Control+v'); await page.waitForTimeout(100);
+      same((await read()).replace(/  +(?=\S)/g, (spaces) => (expected.includes('fine  walk') ? '  ' : ' ')), expected, 'Cut from a heading, "' + cut[0] + '" is ' + (cut[2] === 11 ? 'the heading still' : 'text') + ' where it is pasted');
+    }
+    await fill(walk); await page.click('#visual-editor'); await putCaret('fine', 0, 4); await key('Control+x'); await key('Control+z');
+    same(await read(), walk, 'Ctrl+Z after the cut brings the word back');
+  });
+
   await step('A mark right after a web address, and loose stars', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const link = '[https://example.com/a](https://example.com/a)';

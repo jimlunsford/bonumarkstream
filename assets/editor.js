@@ -4494,6 +4494,24 @@
     range.collapse(true);
   }
 
+  // A part of a heading's text that is selected in the pane, as HTML of a
+  // line, or '' where the selection is not one. The browser copies it as a
+  // heading, which it would be wherever it is pasted. A whole one stays one.
+  function partOfHeading(pane, range) {
+    const heading = paneElement(range.startContainer).closest('h1, h2, h3, h4, h5, h6');
+    if (range.collapsed || !heading || !pane.contains(heading) || !heading.contains(range.endContainer)
+      || range.toString().trim() === '' || range.toString().trim() === heading.textContent.trim()) { return ''; }
+    let part = range.cloneContents();
+    for (let at = paneElement(range.commonAncestorContainer); at !== heading; at = at.parentElement) {
+      const around = at.cloneNode(false);
+      around.appendChild(part);
+      part = around;
+    }
+    const holder = document.createElement('div');
+    holder.appendChild(part);
+    return holder.innerHTML;
+  }
+
   // The blocks the Visual pane splits to take pasted blocks: the paragraph
   // or heading the caret is in.
   const PASTE_SPLIT_TAGS = /^(p|h[1-6])$/i;
@@ -5649,6 +5667,17 @@
         });
       }
     }
+
+    ['copy', 'cut'].forEach(function (name) {
+      visual.addEventListener(name, function (event) {
+        const html = event.clipboardData && selectionInside(visual) ? partOfHeading(visual, rangeInside(visual)) : '';
+        if (html === '') { return; }
+        event.preventDefault();
+        event.clipboardData.setData('text/html', html);
+        event.clipboardData.setData('text/plain', window.getSelection().toString());
+        if (name === 'cut') { document.execCommand('delete'); }
+      });
+    });
 
     // In a code box or a code span, the clipboard's text goes in as it is.
     // Elsewhere the clipboard's HTML, or else its text read as Markdown,
