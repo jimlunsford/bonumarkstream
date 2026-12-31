@@ -763,6 +763,29 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(stored, ['See ' + u + ' now', 'See ' + u + ' now'], 'The address is as it was typed after one undo, and after a second press');
   });
 
+  await step('Bullets and Numbers after a line break in bold or italics', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const [bullets, numbers] = ['insertUnorderedList', 'insertOrderedList'];
+    for (const [start, keys, expected] of [
+      ['', ['^b', 'Before', 'Shift+Enter', '^b', 'after', bullets], '**Before**\n\n- after'],
+      ['', ['One ', '^i', 'two', 'Shift+Enter', '^i', 'three', numbers], 'One *two*\n\n1. three'],
+      ['Some **bold  \nafter** words  \nand more', [['after', 2], bullets], 'Some **bold**\n\n- **after** words\n\nand more'],
+      ['**_One  \ntwo_ three**', [['two', 1], numbers], '**_One_**\n\n1. **_two_ three**'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await pressAll(keys.slice(0, -1));
+      const was = [await markedLetters(), await page.textContent('#visual-editor')];
+      await pressAll(keys.slice(-1));
+      const seen = [await markedLetters(), await page.locator('#visual-editor > ul, #visual-editor > ol').count()];
+      await page.keyboard.type('!');
+      const stored = await read(); await mode('visual');
+      same([seen, stored.replace('!', ''), stored.includes('!'), (await markedLetters()).replace(/ ?![bih]*/, '')], [[was[0], 1], expected, true, seen[0]], keys.map(String).join(' ') + (start === '' ? '' : ' in ' + start.replace(/\n/g, ' / ')) + ': each letter keeps what it had');
+      await fill(start); await page.click('#visual-editor'); await pressAll(keys); await key('Control+z');
+      same([await markedLetters(), await page.textContent('#visual-editor'), await page.locator('#visual-editor ul, #visual-editor ol').count()], was.concat([0]), 'and one Ctrl+Z takes the list back');
+      await key('Control+y');
+      same([await markedLetters(), await page.locator('#visual-editor > ul, #visual-editor > ol').count()], seen, 'and Ctrl+Y brings it again');
+    }
+  });
+
   await step('A mark right after a web address, and loose stars', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const link = '[https://example.com/a](https://example.com/a)';

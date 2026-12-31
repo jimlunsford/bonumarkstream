@@ -4272,6 +4272,46 @@
     });
   }
 
+  // Bullets or Numbers. Where the line begins after a line break that stands in
+  // bold or italics, the browser puts the list in there with it, and all of the
+  // list would show, and be stored, in them. There the list comes out of them,
+  // in one step with the command, so that every letter keeps what it had.
+  function toggleList(root, visual, command) {
+    const was = mdShown(Array.from(visual.childNodes));
+    const marks = 'strong, b, em, i, span';
+    document.execCommand(command, false, null);
+    if (mdShown(Array.from(visual.childNodes)) === was || !selectionInside(visual)) {
+      visual.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    const made = visual.cloneNode(true);
+    const selected = rangeInside(visual);
+    const ends = [[selected.startContainer, selected.startOffset], [selected.endContainer, selected.endOffset]].map(function (end) {
+      return [nodeAtPath(made, nodePath(visual, end[0])), end[1]];
+    });
+    made.querySelectorAll('ul, ol').forEach(function (list) {
+      while (list.parentElement !== made && list.parentElement.matches(marks)) {
+        const around = list.parentElement;
+        const rest = around.cloneNode(false);
+        while (list.nextSibling) { rest.appendChild(list.nextSibling); }
+        around.after(list);
+        if (rest.firstChild) { list.after(rest); }
+        if (!around.firstChild) { around.remove(); }
+      }
+    });
+    if (mdShown(Array.from(made.childNodes)) !== was || ends.some(function (end) { return end[0] === made; })) {
+      visual.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    document.execCommand('undo');
+    editPane(root, visual, function (pane, place) {
+      pane.replaceChildren.apply(pane, Array.from(made.childNodes));
+      place.setStart(ends[0][0], ends[0][1]);
+      place.setEnd(ends[1][0], ends[1][1]);
+      return !place.collapsed;
+    });
+  }
+
   // Where Bold or Italic was pressed last at a caret, a node and an offset.
   const switchedAt = new WeakMap();
 
@@ -5260,6 +5300,11 @@
     if (PANE_MARKS[command]) {
       toggleMark(root, visual, command);
       showPaneMarks(root, visual);
+      return;
+    }
+
+    if (command === 'insertUnorderedList' || command === 'insertOrderedList') {
+      toggleList(root, visual, command);
       return;
     }
 
