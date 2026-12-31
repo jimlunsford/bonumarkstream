@@ -30,10 +30,7 @@ function bms_scheduled_deliveries_lock_path(): string
  */
 function bms_scheduled_open_lock(string $path): mixed
 {
-    $directory = dirname($path);
-    if (!is_dir($directory)) {
-        @mkdir($directory, 0755, true);
-    }
+    @bms_make_folder(dirname($path));
     $handle = @fopen($path, 'c');
     return $handle !== false || !is_file($path) ? $handle : @fopen($path, 'r');
 }

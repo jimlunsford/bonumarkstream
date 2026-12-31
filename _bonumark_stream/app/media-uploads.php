@@ -130,7 +130,7 @@ function bms_media_write_target(string $publicPath): string
     }
     $file = $folder . '/' . $path;
     $directory = dirname($file);
-    if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
+    if (!@bms_make_folder($directory, 0700)) {
         throw new RuntimeException('Could not create the private folder that holds imported media until it is saved: _bonumark_stream/import-staging/media-hold.');
     }
     return $file;
@@ -197,9 +197,7 @@ function bms_media_hold_place(string $folder): bool
             @unlink($file);
             continue;
         }
-        $directory = dirname($destination);
-        $ready = is_dir($directory) || @mkdir($directory, 0755, true) || is_dir($directory);
-        if ((!$ready || !@rename($file, $destination)) && !file_exists($destination)) {
+        if ((!@bms_make_folder(dirname($destination)) || !@rename($file, $destination)) && !file_exists($destination)) {
             $placed = false;
             error_log('Bonumark Stream could not move a held media file into place: ' . $path);
         }
@@ -268,8 +266,7 @@ function bms_media_upload(array $file, string $altText = '', string $caption = '
     // Inside a hold, the file waits in the hold's folder until its record is saved.
     $destination = bms_media_write_target('media/' . $relative);
     $dir = dirname($destination);
-    // Another upload can make the month's folder at the same moment.
-    if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+    if (!@bms_make_folder($dir)) {
         throw new RuntimeException('Could not create the media upload folder.');
     }
 

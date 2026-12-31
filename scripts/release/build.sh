@@ -8,7 +8,8 @@
 # commit's VERSION file. .gitattributes leaves the repository-only paths out.
 # The ZIP's bytes depend only on the commit: git archive stamps every file
 # with the commit's time and writes the commit id as the ZIP comment, and
-# the builder's git settings cannot change a file. git runs with no system
+# the builder's git settings cannot change a file. A ZIP holds local times,
+# so git runs in UTC, whatever the machine's time zone. It runs with no system
 # or global configuration (GIT_CONFIG_NOSYSTEM, and GIT_CONFIG_GLOBAL, which
 # Git 2.32 and later read), no system or personal attributes file, and no
 # line-ending conversion, so only the commit's own .gitattributes applies.
@@ -67,7 +68,7 @@ fail() {
 }
 
 git_in() {
-  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 \
+  TZ=UTC GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 \
     git -C "$repository" -c core.autocrlf=false -c core.eol=lf -c core.attributesFile=/dev/null "$@"
 }
 

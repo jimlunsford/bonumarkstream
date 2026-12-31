@@ -16,7 +16,8 @@
  *   shown to be unchanged.
  *
  * The base is what the change is compared with: in CI, the pull request's
- * base, the branch's previous head for a push, or the default branch.
+ * base, main's previous head for a push to main, or main for a release
+ * branch and a run started by hand.
  * --fetch fetches it from origin, alone, when it is not here.
  *
  * It prints the decision and its reason. With --github-env, or in GitHub
@@ -37,8 +38,6 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require __DIR__ . '/lib.php';
-
-const BMR_STRICT_FILES = ['VERSION', BMR_MANIFEST];
 
 $usage = 'Usage: php scripts/release/strict-path.php --branch NAME [--base REVISION] [--fetch] [--tree TREE] [--github-env FILE]';
 $arguments = array_slice($argv, 1);

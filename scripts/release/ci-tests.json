@@ -1,19 +1,109 @@
 {
   "about": [
     "The tests of each database setup of .github/workflows/compatibility.yml, in the order one job ran them before Work 65B.",
-    "scripts/release/ci-tests.php cuts each setup's list into parts, balanced by seconds, and runs a part's tests one at a time; each test runs in exactly one part.",
-    "A test runs in every setup unless setups names some; strict true runs it only on the strict release path, and strict false only off it.",
-    "instead of names the tests it takes the place of on the strict path: they are kept in one part. needs names what the part prepares: chrome, earlier sources, release ZIPs.",
+    "scripts/release/ci-tests.php cuts each setup's list into parts, balanced by seconds, and runs a part's tests one at a time; each test of a run's list runs in exactly one part.",
+    "setups: what the workflow gives each setup's jobs. note says what the setup is there for. parts is how many parts it has in a run of every setup, and pull_request_parts in a pull request's; a setup without the second runs in no pull request. The six give a run with the most jobs at once GitHub allows, 20, the shortest time.",
+    "files: groups of files. A path that ends with / is a folder with everything below it, and * stands for any part of one name.",
+    "A test runs in every setup unless setups names some. pull_request_setups names those that run it in a pull request instead. when names a group of files: a pull request runs the test only when it changes one of them; every other run has it.",
+    "strict true runs a test only on the strict release path, and strict false only off it. instead of names the tests it takes the place of on the strict path: they are kept in one part. needs names what the part prepares: chrome, earlier sources, release ZIPs.",
     "directory checkout runs it in the repository checkout, not the test tree. env sets variables for it; ${RUNNER_TEMP} is the runner's temporary folder. artifact names the evidence the part uploads after it.",
-    "seconds: for each setup the test runs in, the mean time of its step in that setup's database job in eight runs on 2026-12-11 and 2026-12-12, and, for the strict release path, in the rehearsal of 2026-12-10."
+    "seconds: for each setup the test runs in, its time in run 52958379496 on 2026-12-31, and, for the strict release path, in run 52985108750 of the same day."
   ],
   "setups": {
-    "php81-mysql": "PHP 8.1 / MySQL 8.0 floor",
-    "php81-mariadb": "PHP 8.1 / MariaDB 10.6 floor",
-    "php83-mysql": "PHP 8.3 / MySQL current LTS",
-    "php83-mariadb": "PHP 8.3 / MariaDB current LTS",
-    "php84-mariadb": "PHP 8.4 / MariaDB 11.4 LTS, server at UTC+05:45",
-    "php85-mysql": "PHP 8.5 / MySQL current LTS"
+    "php81-mysql": {
+      "php": "8.1",
+      "database_image": "mysql:8.0",
+      "database_label": "MySQL 8.0 floor",
+      "parts": 6,
+      "pull_request_parts": 6,
+      "note": "The oldest PHP and MySQL that are supported."
+    },
+    "php81-mariadb": {
+      "php": "8.1",
+      "database_image": "mariadb:10.6",
+      "database_label": "MariaDB 10.6 floor",
+      "parts": 5,
+      "note": "The oldest PHP and MariaDB that are supported."
+    },
+    "php83-mysql": {
+      "php": "8.3",
+      "database_image": "mysql:8.4",
+      "database_label": "MySQL current LTS",
+      "parts": 7,
+      "release_candidate": true,
+      "note": "Its check uploads the release-candidate package on the strict release path."
+    },
+    "php83-mariadb": {
+      "php": "8.3",
+      "database_image": "mariadb:12.3",
+      "database_label": "MariaDB current LTS",
+      "parts": 5,
+      "pull_request_parts": 6,
+      "note": "The newest MariaDB LTS, with innodb_snapshot_isolation on, its default."
+    },
+    "php84-mariadb": {
+      "php": "8.4",
+      "database_image": "mariadb:11.4",
+      "database_label": "MariaDB 11.4 LTS, server at UTC+05:45",
+      "database_time_zone": "<+0545>-5:45",
+      "opcache_jit": "tracing",
+      "parts": 6,
+      "note": "The last MariaDB LTS with innodb_snapshot_isolation off by default. Its own time zone is one no test site uses, so a time written in the server's zone instead of UTC shows; BMS_TEST_DATABASE_OFF_UTC=1 makes a test that needs it fail if the server is on UTC after all. Opcache's JIT is on in tracing mode."
+    },
+    "php85-mysql": {
+      "php": "8.5",
+      "database_image": "mysql:8.4",
+      "database_label": "MySQL current LTS",
+      "opcache_jit": "function",
+      "parts": 7,
+      "pull_request_parts": 6,
+      "note": "The newest PHP, with opcache's JIT in function mode. PHP 8.4 and 8.5 computed some loops wrongly in both modes: see docs/COMPATIBILITY.md."
+    }
+  },
+  "files": {
+    "editor-recovery": {
+      "what": "Editor Recovery, its tests and their fixtures, and the workflow",
+      "paths": [
+        "_bonumark_stream/app/editor-recovery.php",
+        "_bonumark_stream/app/editor-v087.php",
+        "_bonumark_stream/app/link-recovery.php",
+        "admin/editor-recovery.php",
+        "scripts/editor-recovery-*",
+        "scripts/fixtures/editor-recovery-*",
+        "scripts/fixtures/disposable-site.php",
+        "scripts/release/ci-runs.php",
+        "scripts/release/ci-tests.php",
+        "scripts/release/path-filter.php",
+        ".github/workflows/compatibility.yml"
+      ]
+    },
+    "pages": {
+      "what": "what the site's pages are made from, the tests that look at them all in Chrome and their fixtures, and the workflow",
+      "paths": [
+        "*.php",
+        "*.js",
+        "_bonumark_stream/app/",
+        "_bonumark_stream/themes/",
+        "admin/",
+        "assets/",
+        "scripts/admin-css-runtime-test.php",
+        "scripts/admin-tour-browser.cjs",
+        "scripts/layout-probe-browser.cjs",
+        "scripts/public-tour-browser.cjs",
+        "scripts/theme-css-runtime-test.php",
+        "scripts/theme-focus-runtime-test.php",
+        "scripts/fixtures/admin-css*",
+        "scripts/fixtures/admin-tour.php",
+        "scripts/fixtures/public-tour.php",
+        "scripts/fixtures/theme-css.php",
+        "scripts/fixtures/disposable-site.php",
+        "scripts/fixtures/export-ignore.php",
+        "scripts/release/ci-runs.php",
+        "scripts/release/ci-tests.php",
+        "scripts/release/path-filter.php",
+        ".github/workflows/compatibility.yml"
+      ]
+    }
   },
   "tests": [
     {
@@ -45,7 +135,7 @@
     },
     {
       "name": "Lint PHP",
-      "seconds": {"php81-mysql": 17, "php81-mariadb": 15, "php83-mysql": 16, "php83-mariadb": 17, "php84-mariadb": 18, "php85-mysql": 19},
+      "seconds": {"php81-mysql": 15, "php81-mariadb": 23, "php83-mysql": 29, "php83-mariadb": 28, "php84-mariadb": 25, "php85-mysql": 20},
       "run": [
         "while IFS= read -r -d '' file; do",
         "  php -l \"$file\" >/dev/null",
@@ -54,7 +144,7 @@
     },
     {
       "name": "Check JavaScript syntax and JSON",
-      "seconds": {"php81-mysql": 49, "php81-mariadb": 46, "php83-mysql": 44, "php83-mariadb": 44, "php84-mariadb": 46, "php85-mysql": 46},
+      "seconds": {"php81-mysql": 101, "php81-mariadb": 102, "php83-mysql": 111, "php83-mariadb": 102, "php84-mariadb": 100, "php85-mysql": 132},
       "run": [
         "while IFS= read -r -d '' file; do",
         "  node --check \"$file\" >/dev/null",
@@ -173,7 +263,7 @@
     },
     {
       "name": "Run ActivityPub cache cleanup regression and negative controls",
-      "seconds": {"php81-mysql": 14, "php81-mariadb": 8, "php83-mysql": 11, "php83-mariadb": 9, "php84-mariadb": 11, "php85-mysql": 12},
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 9, "php83-mysql": 12, "php83-mariadb": 9, "php84-mariadb": 10, "php85-mysql": 10},
       "run": [
         "php scripts/activitypub-cache-cleanup-test.php --negative-control",
         "php scripts/activitypub-cache-cleanup-test.php --retention-negative-control",
@@ -189,91 +279,91 @@
     },
     {
       "name": "Run security hardening HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 7, "php84-mariadb": 8, "php85-mysql": 10},
       "run": [
         "php scripts/security-hardening-runtime-test.php"
       ]
     },
     {
       "name": "Run ZIP entries regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 1, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 4},
       "run": [
         "php scripts/zip-entries-runtime-test.php"
       ]
     },
     {
       "name": "Run script names HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 5, "php83-mysql": 7, "php83-mariadb": 5, "php84-mariadb": 5, "php85-mysql": 7},
       "run": [
         "php scripts/script-names-runtime-test.php"
       ]
     },
     {
       "name": "Run accounts, sessions, and abuse limits HTTP regression test",
-      "seconds": {"php81-mysql": 31, "php81-mariadb": 28, "php83-mysql": 29, "php83-mariadb": 28, "php84-mariadb": 47, "php85-mysql": 47},
+      "seconds": {"php81-mysql": 33, "php81-mariadb": 29, "php83-mysql": 32, "php83-mariadb": 31, "php84-mariadb": 53, "php85-mysql": 46},
       "run": [
         "php scripts/account-security-runtime-test.php"
       ]
     },
     {
       "name": "Run account status and sessions HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 2, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 6},
       "run": [
         "php scripts/account-status-sessions-runtime-test.php"
       ]
     },
     {
       "name": "Run remembered devices HTTP regression test",
-      "seconds": {"php81-mysql": 21, "php81-mariadb": 13, "php83-mysql": 19, "php83-mariadb": 14, "php84-mariadb": 20, "php85-mysql": 25},
+      "seconds": {"php81-mysql": 30, "php81-mariadb": 20, "php83-mysql": 28, "php83-mariadb": 21, "php84-mariadb": 22, "php85-mysql": 35},
       "run": [
         "php scripts/remember-me-runtime-test.php"
       ]
     },
     {
       "name": "Run credential changes under way HTTP regression test",
-      "seconds": {"php81-mysql": 27, "php81-mariadb": 24, "php83-mysql": 27, "php83-mariadb": 24, "php84-mariadb": 28, "php85-mysql": 31},
+      "seconds": {"php81-mysql": 37, "php81-mariadb": 29, "php83-mysql": 37, "php83-mariadb": 33, "php84-mariadb": 29, "php85-mysql": 41},
       "run": [
         "php scripts/credential-change-under-way-runtime-test.php"
       ]
     },
     {
       "name": "Run attempt pruning HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [
         "php scripts/attempt-pruning-runtime-test.php"
       ]
     },
     {
       "name": "Run rate limits HTTP regression test",
-      "seconds": {"php81-mysql": 71, "php81-mariadb": 67, "php83-mysql": 69, "php83-mariadb": 67, "php84-mariadb": 73, "php85-mysql": 73},
+      "seconds": {"php81-mysql": 72, "php81-mariadb": 67, "php83-mysql": 69, "php83-mariadb": 69, "php84-mariadb": 72, "php85-mysql": 77},
       "run": [
         "php scripts/throttle-runtime-test.php"
       ]
     },
     {
       "name": "Run account mail limits HTTP regression test",
-      "seconds": {"php81-mysql": 11, "php81-mariadb": 9, "php83-mysql": 10, "php83-mariadb": 9, "php84-mariadb": 12, "php85-mysql": 13},
+      "seconds": {"php81-mysql": 17, "php81-mariadb": 11, "php83-mysql": 18, "php83-mariadb": 14, "php84-mariadb": 25, "php85-mysql": 35},
       "run": [
         "php scripts/account-mail-limits-runtime-test.php"
       ]
     },
     {
       "name": "Run display names HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 10},
       "run": [
         "php scripts/display-names-runtime-test.php"
       ]
     },
     {
       "name": "Run network limits for likes, shares and registration HTTP regression test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 7},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 2, "php85-mysql": 3},
       "run": [
         "php scripts/network-limits-runtime-test.php"
       ]
     },
     {
       "name": "Run password reset links HTTP regression test",
-      "seconds": {"php81-mysql": 13, "php81-mariadb": 12, "php83-mysql": 12, "php83-mariadb": 12, "php84-mariadb": 13, "php85-mysql": 14},
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 9, "php83-mysql": 13, "php83-mariadb": 11, "php84-mariadb": 15, "php85-mysql": 14},
       "env": {
         "BMS_RESET_LINKS_TEST_REQUIRE": "1"
       },
@@ -284,28 +374,28 @@
     },
     {
       "name": "Run pending email change HTTP regression test",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 11},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 10, "php83-mysql": 11, "php83-mariadb": 11, "php84-mariadb": 18, "php85-mysql": 26},
       "run": [
         "php scripts/pending-email-change-runtime-test.php"
       ]
     },
     {
       "name": "Run session cache headers HTTP regression test",
-      "seconds": {"php81-mysql": 13, "php81-mariadb": 12, "php83-mysql": 13, "php83-mariadb": 12, "php84-mariadb": 15, "php85-mysql": 17},
+      "seconds": {"php81-mysql": 20, "php81-mariadb": 8, "php83-mysql": 16, "php83-mariadb": 13, "php84-mariadb": 11, "php85-mysql": 18},
       "run": [
         "php scripts/session-cache-headers-runtime-test.php"
       ]
     },
     {
       "name": "Run session auto start HTTP regression test",
-      "seconds": {"php81-mysql": 16, "php81-mariadb": 15, "php83-mysql": 16, "php83-mariadb": 15, "php84-mariadb": 19, "php85-mysql": 21},
+      "seconds": {"php81-mysql": 35, "php81-mariadb": 10, "php83-mysql": 27, "php83-mariadb": 16, "php84-mariadb": 13, "php85-mysql": 44},
       "run": [
         "php scripts/session-auto-start-runtime-test.php"
       ]
     },
     {
       "name": "Run session cookie HTTP regression test",
-      "seconds": {"php81-mysql": 38, "php81-mariadb": 34, "php83-mysql": 36, "php83-mariadb": 34, "php84-mariadb": 42, "php85-mysql": 46},
+      "seconds": {"php81-mysql": 91, "php81-mariadb": 42, "php83-mysql": 62, "php83-mariadb": 43, "php84-mariadb": 44, "php85-mysql": 76},
       "env": {
         "BMS_SESSION_COOKIE_TEST_REQUIRE": "1"
       },
@@ -316,7 +406,7 @@
     },
     {
       "name": "Run session upload progress HTTP regression test",
-      "seconds": {"php81-mysql": 20, "php81-mariadb": 18, "php83-mysql": 19, "php83-mariadb": 18, "php84-mariadb": 23, "php85-mysql": 25},
+      "seconds": {"php81-mysql": 62, "php81-mariadb": 24, "php83-mysql": 31, "php83-mariadb": 23, "php84-mariadb": 22, "php85-mysql": 56},
       "env": {
         "BMS_SESSION_UPLOAD_PROGRESS_TEST_REQUIRE": "1"
       },
@@ -327,28 +417,28 @@
     },
     {
       "name": "Run sign-in signs out others HTTP regression test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 8},
       "run": [
         "php scripts/sign-in-signs-out-others-runtime-test.php"
       ]
     },
     {
       "name": "Run verification resend meets a change HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 5},
       "run": [
         "php scripts/verification-resend-meets-change-runtime-test.php"
       ]
     },
     {
       "name": "Run credential changes meet HTTP regression test",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 11, "php83-mysql": 12, "php83-mariadb": 11, "php84-mariadb": 14, "php85-mysql": 15},
+      "seconds": {"php81-mysql": 14, "php81-mariadb": 11, "php83-mysql": 13, "php83-mariadb": 13, "php84-mariadb": 41, "php85-mysql": 40},
       "run": [
         "php scripts/credential-changes-meet-runtime-test.php"
       ]
     },
     {
       "name": "Run session new ID HTTP regression test",
-      "seconds": {"php81-mysql": 14, "php81-mariadb": 12, "php83-mysql": 14, "php83-mariadb": 12, "php84-mariadb": 15, "php85-mysql": 17},
+      "seconds": {"php81-mysql": 14, "php81-mariadb": 11, "php83-mysql": 12, "php83-mariadb": 12, "php84-mariadb": 31, "php85-mysql": 32},
       "env": {
         "BMS_SESSION_NEW_ID_TEST_REQUIRE": "1"
       },
@@ -359,7 +449,7 @@
     },
     {
       "name": "Run request fields as text HTTP regression test",
-      "seconds": {"php81-mysql": 11, "php81-mariadb": 10, "php83-mysql": 11, "php83-mariadb": 10, "php84-mariadb": 12, "php85-mysql": 14},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 12, "php83-mysql": 16, "php83-mariadb": 15, "php84-mariadb": 24, "php85-mysql": 33},
       "env": {
         "BMS_REQUEST_FIELDS_TEST_REQUIRE": "1"
       },
@@ -370,147 +460,147 @@
     },
     {
       "name": "Run current password for wider access HTTP regression test",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 13, "php85-mysql": 14},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 7, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 17, "php85-mysql": 24},
       "run": [
         "php scripts/current-password-wider-access-runtime-test.php"
       ]
     },
     {
       "name": "Run email change under way HTTP regression test",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 16, "php85-mysql": 20},
       "run": [
         "php scripts/email-change-under-way-runtime-test.php"
       ]
     },
     {
       "name": "Run email change stops reset links HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 7},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 9, "php85-mysql": 11},
       "run": [
         "php scripts/email-change-stops-reset-links-runtime-test.php"
       ]
     },
     {
       "name": "Run password reset under way HTTP regression test",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 5, "php83-mysql": 7, "php83-mariadb": 5, "php84-mariadb": 11, "php85-mysql": 16},
       "run": [
         "php scripts/password-reset-under-way-runtime-test.php"
       ]
     },
     {
       "name": "Run status change meets reset HTTP regression test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 9, "php85-mysql": 10},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 7, "php85-mysql": 10},
       "run": [
         "php scripts/status-change-meets-reset-runtime-test.php"
       ]
     },
     {
       "name": "Run signed-in session binding HTTP regression test",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 10, "php85-mysql": 11},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 5, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 12, "php85-mysql": 15},
       "run": [
         "php scripts/session-binding-runtime-test.php"
       ]
     },
     {
       "name": "Run sign-in lifetime HTTP regression test",
-      "seconds": {"php81-mysql": 50, "php81-mariadb": 50, "php83-mysql": 50, "php83-mariadb": 50, "php84-mariadb": 50, "php85-mysql": 50},
+      "seconds": {"php81-mysql": 50, "php81-mariadb": 50, "php83-mysql": 51, "php83-mariadb": 50, "php84-mariadb": 51, "php85-mysql": 54},
       "run": [
         "php scripts/sign-in-lifetime-runtime-test.php"
       ]
     },
     {
       "name": "Run sign-in and new password HTTP regression test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 20, "php85-mysql": 21},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 7, "php84-mariadb": 18, "php85-mysql": 24},
       "run": [
         "php scripts/sign-in-runtime-test.php"
       ]
     },
     {
       "name": "Run current password limit HTTP regression test",
-      "seconds": {"php81-mysql": 10, "php81-mariadb": 9, "php83-mysql": 10, "php83-mariadb": 9, "php84-mariadb": 22, "php85-mysql": 23},
+      "seconds": {"php81-mysql": 17, "php81-mariadb": 15, "php83-mysql": 18, "php83-mariadb": 18, "php84-mariadb": 44, "php85-mysql": 35},
       "run": [
         "php scripts/current-password-limit-runtime-test.php"
       ]
     },
     {
       "name": "Run registration invite HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 5, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 5},
       "run": [
         "php scripts/registration-invite-runtime-test.php"
       ]
     },
     {
       "name": "Run Admin route map HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 7},
       "run": [
         "php scripts/admin-route-map-runtime-test.php"
       ]
     },
     {
       "name": "Run sign-in return HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 7, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
       "run": [
         "php scripts/login-return-runtime-test.php"
       ]
     },
     {
       "name": "Run trusted proxy client address regression test",
-      "seconds": {"php81-mysql": 10, "php81-mariadb": 4, "php83-mysql": 8, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 3, "php83-mysql": 10, "php83-mariadb": 6, "php84-mariadb": 6, "php85-mysql": 12},
       "run": [
         "php scripts/trusted-proxy-runtime-test.php"
       ]
     },
     {
       "name": "Run forwarded HTTPS HTTP regression test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 4, "php83-mysql": 7, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 5, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 5, "php85-mysql": 13},
       "run": [
         "php scripts/forwarded-https-runtime-test.php"
       ]
     },
     {
       "name": "Run site over HTTPS HTTP regression test",
-      "seconds": {"php81-mysql": 22, "php81-mariadb": 12, "php83-mysql": 22, "php83-mariadb": 12, "php84-mariadb": 12, "php85-mysql": 22},
+      "seconds": {"php81-mysql": 15, "php81-mariadb": 10, "php83-mysql": 13, "php83-mariadb": 9, "php84-mariadb": 15, "php85-mysql": 21},
       "run": [
         "php scripts/site-https-runtime-test.php"
       ]
     },
     {
       "name": "Run moved site HTTP regression test",
-      "seconds": {"php81-mysql": 10, "php81-mariadb": 7, "php83-mysql": 10, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 10},
+      "seconds": {"php81-mysql": 37, "php81-mariadb": 14, "php83-mysql": 30, "php83-mariadb": 22, "php84-mariadb": 21, "php85-mysql": 35},
       "run": [
         "php scripts/site-moved-runtime-test.php"
       ]
     },
     {
       "name": "Run accounts migration upgrade test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
       "run": [
         "php scripts/account-upgrade-test.php"
       ]
     },
     {
       "name": "Run upgrade finish HTTP regression test",
-      "seconds": {"php81-mysql": 17, "php81-mariadb": 12, "php83-mysql": 14, "php83-mariadb": 12, "php84-mariadb": 12, "php85-mysql": 14},
+      "seconds": {"php81-mysql": 35, "php81-mariadb": 18, "php83-mysql": 30, "php83-mariadb": 25, "php84-mariadb": 17, "php85-mysql": 25},
       "run": [
         "php scripts/upgrade-finish-runtime-test.php"
       ]
     },
     {
       "name": "Run interrupted upgrade regression test",
-      "seconds": {"php81-mysql": 40, "php81-mariadb": 30, "php83-mysql": 35, "php83-mariadb": 30, "php84-mariadb": 30, "php85-mysql": 35},
+      "seconds": {"php81-mysql": 54, "php81-mariadb": 60, "php83-mysql": 69, "php83-mariadb": 62, "php84-mariadb": 49, "php85-mysql": 52},
       "run": [
         "php scripts/upgrade-interrupted-runtime-test.php"
       ]
     },
     {
       "name": "Run upgrade backup retention regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
         "php scripts/upgrade-backup-retention-test.php"
       ]
     },
     {
       "name": "Run after-upgrade HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 1, "php85-mysql": 5},
       "run": [
         "# Runs PHP's built-in server with the opcode cache.",
         "php scripts/after-upgrade-runtime-test.php"
@@ -518,154 +608,154 @@
     },
     {
       "name": "Run installer setup key HTTP regression test",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 8, "php85-mysql": 9},
       "run": [
         "php scripts/installer-setup-key-runtime-test.php"
       ]
     },
     {
       "name": "Run installer existing tables HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [
         "php scripts/installer-existing-tables-runtime-test.php"
       ]
     },
     {
       "name": "Run first install HTTP regression test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 5, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 17, "php81-mariadb": 17, "php83-mysql": 18, "php83-mariadb": 16, "php84-mariadb": 17, "php85-mysql": 18},
       "run": [
         "php scripts/installer-first-install-runtime-test.php"
       ]
     },
     {
       "name": "Run ActivityPub inbox lookup limits test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [
         "php scripts/activitypub-inbox-limits-test.php"
       ]
     },
     {
       "name": "Run ActivityPub inbox growth test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 3, "php83-mysql": 7, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 8},
       "run": [
         "php scripts/activitypub-inbox-growth-test.php"
       ]
     },
     {
       "name": "Run ActivityPub remote actors test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 8, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 19, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 6},
       "run": [
         "php scripts/activitypub-remote-actors-test.php"
       ]
     },
     {
       "name": "Run ActivityPub stored identifiers test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 8, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 6},
       "run": [
         "php scripts/activitypub-stored-identifiers-test.php"
       ]
     },
     {
       "name": "Run ActivityPub inbox receipts test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 1, "php85-mysql": 3},
       "run": [
         "php scripts/activitypub-inbox-receipts-test.php"
       ]
     },
     {
       "name": "Run ActivityPub addresses and ids test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 1, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [
         "php scripts/activitypub-origins-test.php"
       ]
     },
     {
       "name": "Run ActivityPub followed notes test",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 7},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 1, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 2},
       "run": [
         "php scripts/activitypub-followed-notes-test.php"
       ]
     },
     {
       "name": "Run ActivityPub deliveries test",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 7},
+      "seconds": {"php81-mysql": 18, "php81-mariadb": 17, "php83-mysql": 25, "php83-mariadb": 17, "php84-mariadb": 16, "php85-mysql": 25},
       "run": [
         "php scripts/activitypub-deliveries-test.php"
       ]
     },
     {
       "name": "Run ActivityPub blocks test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
         "php scripts/activitypub-blocks-test.php"
       ]
     },
     {
       "name": "Run ActivityPub pause test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 1, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 4},
       "run": [
         "php scripts/activitypub-pause-test.php"
       ]
     },
     {
       "name": "Run ActivityPub content test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 2, "php85-mysql": 5},
       "run": [
         "php scripts/activitypub-content-test.php"
       ]
     },
     {
       "name": "Run ActivityPub content over HTTP test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 12, "php81-mariadb": 8, "php83-mysql": 10, "php83-mariadb": 6, "php84-mariadb": 5, "php85-mysql": 13},
       "run": [
         "php scripts/activitypub-content-runtime-test.php"
       ]
     },
     {
       "name": "Run migration/schema smoke test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 1, "php83-mysql": 3, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 3},
       "run": [
         "php scripts/database-smoke-test.php"
       ]
     },
     {
       "name": "Run migration recovery smoke test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [
         "php scripts/migration-recovery-smoke-test.php"
       ]
     },
     {
       "name": "Run General Settings HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 5, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 6, "php85-mysql": 10},
       "run": [
         "php scripts/admin-settings-runtime-test.php"
       ]
     },
     {
       "name": "Run Settings detail HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 4, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 9},
       "run": [
         "php scripts/admin-settings-detail-runtime-test.php"
       ]
     },
     {
       "name": "Run Mail login warning HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 6},
       "run": [
         "php scripts/mail-login-warning-runtime-test.php"
       ]
     },
     {
       "name": "Run Mail stored password HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 7, "php84-mariadb": 8, "php85-mysql": 10},
       "run": [
         "php scripts/mail-stored-password-runtime-test.php"
       ]
     },
     {
       "name": "Run Theme Settings test",
-      "seconds": {"php81-mysql": 22, "php81-mariadb": 18, "php83-mysql": 22, "php83-mariadb": 18, "php84-mariadb": 18, "php85-mysql": 22},
+      "seconds": {"php81-mysql": 20, "php81-mariadb": 17, "php83-mysql": 19, "php83-mariadb": 17, "php84-mariadb": 20, "php85-mysql": 27},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/theme-settings-browser-test.cjs",
@@ -674,21 +764,21 @@
     },
     {
       "name": "Run refused Admin actions HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 2, "php85-mysql": 5},
       "run": [
         "php scripts/admin-refused-actions-runtime-test.php"
       ]
     },
     {
       "name": "Run Admin times HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 4},
       "run": [
         "php scripts/admin-site-times-runtime-test.php"
       ]
     },
     {
       "name": "Run revocation confirmation browser regression",
-      "seconds": {"php81-mysql": 35, "php81-mariadb": 31, "php83-mysql": 32, "php83-mariadb": 29, "php84-mariadb": 31, "php85-mysql": 32},
+      "seconds": {"php81-mysql": 20, "php81-mariadb": 23, "php83-mysql": 26, "php83-mariadb": 25, "php84-mariadb": 34, "php85-mysql": 40},
       "needs": ["chrome"],
       "env": {
         "BMS_REVOCATION_BROWSER_REPORT": "${RUNNER_TEMP}/bms-revocation-browser"
@@ -701,7 +791,7 @@
     },
     {
       "name": "Run System interface HTTP regression test, with Chrome acceptance",
-      "seconds": {"php83-mysql": 28, "php83-mariadb": 28},
+      "seconds": {"php83-mysql": 40, "php83-mariadb": 40},
       "setups": ["php83-mysql", "php83-mariadb"],
       "needs": ["chrome"],
       "env": {
@@ -709,19 +799,19 @@
         "BMS_SYSTEM_BROWSER_ELSEWHERE": ""
       },
       "artifact": "system-browser-evidence",
-      "note": "System's Chrome acceptance runs in the two PHP 8.3 setups, one for each server.",
+      "note": "System's Chrome acceptance runs in the two PHP 8.3 setups, one for each server; a pull request has the one with MariaDB.",
       "run": [
         "php scripts/admin-system-runtime-test.php"
       ]
     },
     {
       "name": "Run System interface HTTP regression test; Chrome acceptance runs in the PHP 8.3 jobs",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 9, "php84-mariadb": 11, "php85-mysql": 11},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 17},
       "setups": ["php81-mysql", "php81-mariadb", "php84-mariadb", "php85-mysql"],
       "needs": ["chrome"],
       "env": {
         "BMS_SYSTEM_BROWSER_REPORT": "",
-        "BMS_SYSTEM_BROWSER_ELSEWHERE": "it runs in the PHP 8.3 jobs, MySQL current LTS and MariaDB current LTS, not in this one"
+        "BMS_SYSTEM_BROWSER_ELSEWHERE": "it runs in the PHP 8.3 jobs, not in this one"
       },
       "note": "The four setups that do not run System's Chrome acceptance; the test names the setups that do.",
       "run": [
@@ -730,7 +820,7 @@
     },
     {
       "name": "Run Admin navigation HTTP and browser regression test",
-      "seconds": {"php81-mysql": 10, "php81-mariadb": 8, "php83-mysql": 8, "php83-mariadb": 8, "php84-mariadb": 9, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 9, "php84-mariadb": 7, "php85-mysql": 9},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/admin-navigation-browser-test.cjs",
@@ -739,49 +829,49 @@
     },
     {
       "name": "Run Content management HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 8, "php83-mysql": 11, "php83-mariadb": 9, "php84-mariadb": 6, "php85-mysql": 8},
       "run": [
         "php scripts/admin-content-runtime-test.php"
       ]
     },
     {
       "name": "Run Admin content by id HTTP regression test",
-      "seconds": {"php81-mysql": 16, "php81-mariadb": 13, "php83-mysql": 16, "php83-mariadb": 13, "php84-mariadb": 16, "php85-mysql": 16},
+      "seconds": {"php81-mysql": 19, "php81-mariadb": 21, "php83-mysql": 22, "php83-mariadb": 21, "php84-mariadb": 23, "php85-mysql": 26},
       "run": [
         "php scripts/admin-content-id-runtime-test.php"
       ]
     },
     {
       "name": "Run content actions keep values HTTP regression test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 6, "php83-mysql": 6, "php83-mariadb": 6, "php84-mariadb": 6, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 5, "php83-mysql": 9, "php83-mariadb": 9, "php84-mariadb": 8, "php85-mysql": 8},
       "run": [
         "php scripts/content-actions-keep-values-runtime-test.php"
       ]
     },
     {
       "name": "Run posts changed together HTTP regression test",
-      "seconds": {"php81-mysql": 14, "php81-mariadb": 9, "php83-mysql": 14, "php83-mariadb": 9, "php84-mariadb": 9, "php85-mysql": 14},
+      "seconds": {"php81-mysql": 18, "php81-mariadb": 20, "php83-mysql": 24, "php83-mariadb": 20, "php84-mariadb": 21, "php85-mysql": 26},
       "run": [
         "php scripts/posts-changed-together-runtime-test.php"
       ]
     },
     {
       "name": "Run post values follow the post HTTP regression test",
-      "seconds": {"php81-mysql": 15, "php81-mariadb": 12, "php83-mysql": 15, "php83-mariadb": 12, "php84-mariadb": 12, "php85-mysql": 15},
+      "seconds": {"php81-mysql": 31, "php81-mariadb": 25, "php83-mysql": 29, "php83-mariadb": 26, "php84-mariadb": 26, "php85-mysql": 21},
       "run": [
         "php scripts/post-values-follow-runtime-test.php"
       ]
     },
     {
       "name": "Run post card and place HTTP regression test",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 6, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 9, "php83-mysql": 10, "php83-mariadb": 9, "php84-mariadb": 9, "php85-mysql": 12},
       "run": [
         "php scripts/post-card-place-runtime-test.php"
       ]
     },
     {
       "name": "Run editor places and media browser regression test",
-      "seconds": {"php81-mysql": 30, "php81-mariadb": 25, "php83-mysql": 30, "php83-mariadb": 25, "php84-mariadb": 28, "php85-mysql": 30},
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 10, "php83-mysql": 37, "php83-mariadb": 10, "php84-mariadb": 9, "php85-mysql": 9},
       "needs": ["chrome"],
       "run": [
         "php scripts/editor-places-media-runtime-test.php"
@@ -789,49 +879,49 @@
     },
     {
       "name": "Run Trash address HTTP regression test",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 5, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 6, "php85-mysql": 10},
       "run": [
         "php scripts/trash-address-runtime-test.php"
       ]
     },
     {
       "name": "Run revisions follow their post HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 10, "php83-mysql": 13, "php83-mariadb": 12, "php84-mariadb": 7, "php85-mysql": 15},
       "run": [
         "php scripts/revisions-follow-post-runtime-test.php"
       ]
     },
     {
       "name": "Run restore needs text HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
       "run": [
         "php scripts/revisions-restore-needs-text-runtime-test.php"
       ]
     },
     {
       "name": "Run Post metadata sync regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 1, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [
         "php scripts/post-metadata-sync-runtime-test.php"
       ]
     },
     {
       "name": "Run JSON answers HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 4},
       "run": [
         "php scripts/json-answers-runtime-test.php"
       ]
     },
     {
       "name": "Run Pages management and editor HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 5},
       "run": [
         "php scripts/admin-pages-runtime-test.php"
       ]
     },
     {
       "name": "Run Page lifecycle HTTP regression test",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 9},
       "run": [
         "php scripts/page-lifecycle-runtime-test.php",
         "php scripts/page-restore-runtime-test.php"
@@ -839,7 +929,7 @@
     },
     {
       "name": "Run Page values follow the Page HTTP regression test",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 9, "php84-mariadb": 10, "php85-mysql": 12},
+      "seconds": {"php81-mysql": 21, "php81-mariadb": 18, "php83-mysql": 29, "php83-mariadb": 16, "php84-mariadb": 22, "php85-mysql": 14},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/page-values-follow-browser-test.cjs",
@@ -848,14 +938,14 @@
     },
     {
       "name": "Run menu Pages HTTP regression test",
-      "seconds": {"php81-mysql": 24, "php81-mariadb": 19, "php83-mysql": 24, "php83-mariadb": 19, "php84-mariadb": 20, "php85-mysql": 25},
+      "seconds": {"php81-mysql": 44, "php81-mariadb": 35, "php83-mysql": 45, "php83-mariadb": 30, "php84-mariadb": 43, "php85-mysql": 32},
       "run": [
         "php scripts/menu-pages-runtime-test.php"
       ]
     },
     {
       "name": "Run atomic Page creation runtime and browser regression",
-      "seconds": {"php81-mysql": 14, "php81-mariadb": 12, "php83-mysql": 12, "php83-mariadb": 12, "php84-mariadb": 12, "php85-mysql": 13},
+      "seconds": {"php81-mysql": 19, "php81-mariadb": 18, "php83-mysql": 18, "php83-mariadb": 17, "php84-mariadb": 16, "php85-mysql": 22},
       "needs": ["chrome"],
       "env": {
         "BMS_CREATION_BROWSER_REPORT": "${RUNNER_TEMP}/bms-creation-browser"
@@ -868,7 +958,7 @@
     },
     {
       "name": "Run Admin inline handler HTTP and browser regression",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 10, "php83-mysql": 11, "php83-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 13},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/admin-inline-handlers-browser-test.cjs",
@@ -877,7 +967,7 @@
     },
     {
       "name": "Run script loading regression",
-      "seconds": {"php81-mysql": 29, "php81-mariadb": 25, "php83-mysql": 27, "php83-mariadb": 25, "php84-mariadb": 27, "php85-mysql": 27},
+      "seconds": {"php81-mysql": 74, "php81-mariadb": 66, "php83-mysql": 71, "php83-mariadb": 72, "php84-mariadb": 61, "php85-mysql": 67},
       "needs": ["chrome"],
       "run": [
         "php scripts/script-loading-runtime-test.php"
@@ -885,7 +975,7 @@
     },
     {
       "name": "Run public drawing browser regression",
-      "seconds": {"php81-mysql": 15, "php81-mariadb": 12, "php83-mysql": 14, "php83-mariadb": 12, "php84-mariadb": 14, "php85-mysql": 14},
+      "seconds": {"php81-mysql": 26, "php81-mariadb": 18, "php83-mysql": 22, "php83-mariadb": 21, "php84-mariadb": 18, "php85-mysql": 26},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/public-drawing-browser-test.cjs",
@@ -894,7 +984,7 @@
     },
     {
       "name": "Run stepped export and import browser regression",
-      "seconds": {"php81-mysql": 81, "php81-mariadb": 78, "php83-mysql": 78, "php83-mariadb": 78, "php84-mariadb": 79, "php85-mysql": 79},
+      "seconds": {"php81-mysql": 80, "php81-mariadb": 79, "php83-mysql": 80, "php83-mariadb": 80, "php84-mariadb": 80, "php85-mysql": 82},
       "needs": ["chrome"],
       "env": {
         "BMS_STEPPED_OPERATIONS_EVIDENCE": "${RUNNER_TEMP}/bms-stepped-operations"
@@ -907,7 +997,7 @@
     },
     {
       "name": "Run editor round-trip browser regression",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 8},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/editor-roundtrip-browser-test.cjs",
@@ -916,7 +1006,7 @@
     },
     {
       "name": "Run editor Markdown corpus browser regression",
-      "seconds": {"php81-mysql": 73, "php81-mariadb": 66, "php83-mysql": 66, "php83-mariadb": 67, "php84-mariadb": 69, "php85-mysql": 68},
+      "seconds": {"php81-mysql": 96, "php81-mariadb": 91, "php83-mysql": 104, "php83-mariadb": 99, "php84-mariadb": 107, "php85-mysql": 89},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/editor-markdown-corpus-browser-test.cjs",
@@ -925,7 +1015,7 @@
     },
     {
       "name": "Run editor browser copies regression",
-      "seconds": {"php81-mysql": 18, "php81-mariadb": 17, "php83-mysql": 18, "php83-mariadb": 17, "php84-mariadb": 18, "php85-mysql": 18},
+      "seconds": {"php81-mysql": 17, "php81-mariadb": 17, "php83-mysql": 19, "php83-mariadb": 18, "php84-mariadb": 18, "php85-mysql": 20},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/editor-autosave-copies-browser-test.cjs",
@@ -934,7 +1024,7 @@
     },
     {
       "name": "Run editor writing HTTP and browser regression",
-      "seconds": {"php81-mysql": 55, "php81-mariadb": 50, "php83-mysql": 55, "php83-mariadb": 50, "php84-mariadb": 55, "php85-mysql": 55},
+      "seconds": {"php81-mysql": 351, "php81-mariadb": 369, "php83-mysql": 391, "php83-mariadb": 388, "php84-mariadb": 389, "php85-mysql": 397},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/editor-writing-browser-test.cjs",
@@ -943,7 +1033,7 @@
     },
     {
       "name": "Run browser copies of two installs regression",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 9, "php83-mysql": 9, "php83-mariadb": 9, "php84-mariadb": 9, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 35, "php81-mariadb": 32, "php83-mysql": 33, "php83-mariadb": 30, "php84-mariadb": 31, "php85-mysql": 32},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/browser-copies-installs-browser-test.cjs",
@@ -952,7 +1042,7 @@
     },
     {
       "name": "Run editor server autosave browser regression",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 11, "php83-mysql": 11, "php83-mariadb": 10, "php84-mariadb": 11, "php85-mysql": 11},
+      "seconds": {"php81-mysql": 22, "php81-mariadb": 20, "php83-mysql": 20, "php83-mariadb": 18, "php84-mariadb": 21, "php85-mysql": 22},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/editor-server-autosave-browser-test.cjs",
@@ -961,7 +1051,7 @@
     },
     {
       "name": "Run sign-in lifetime text browser regression",
-      "seconds": {"php81-mysql": 70, "php81-mariadb": 70, "php83-mysql": 70, "php83-mariadb": 70, "php84-mariadb": 70, "php85-mysql": 70},
+      "seconds": {"php81-mysql": 95, "php81-mariadb": 98, "php83-mysql": 102, "php83-mariadb": 101, "php84-mariadb": 98, "php85-mysql": 100},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/sign-in-lifetime-text-browser-test.cjs",
@@ -970,7 +1060,7 @@
     },
     {
       "name": "Run install folder with a space browser regression",
-      "seconds": {"php81-mysql": 20, "php81-mariadb": 20, "php83-mysql": 20, "php83-mariadb": 20, "php84-mariadb": 20, "php85-mysql": 20},
+      "seconds": {"php81-mysql": 17, "php81-mariadb": 9, "php83-mysql": 12, "php83-mariadb": 11, "php84-mariadb": 9, "php85-mysql": 15},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/folder-with-space-browser-test.cjs",
@@ -979,7 +1069,7 @@
     },
     {
       "name": "Run pages over HTTPS browser regression",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 12},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 3, "php85-mysql": 6},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/https-pages-browser-test.cjs",
@@ -988,7 +1078,7 @@
     },
     {
       "name": "Run character set browser regression",
-      "seconds": {"php81-mysql": 16, "php81-mariadb": 13, "php83-mysql": 16, "php83-mariadb": 13, "php84-mariadb": 13, "php85-mysql": 16},
+      "seconds": {"php81-mysql": 15, "php81-mariadb": 10, "php83-mysql": 15, "php83-mariadb": 11, "php84-mariadb": 14, "php85-mysql": 17},
       "needs": ["chrome"],
       "env": {
         "BMS_CHARACTER_SET_TEST_REQUIRE": "1"
@@ -1001,7 +1091,7 @@
     },
     {
       "name": "Run refused comment and another account browser regression",
-      "seconds": {"php81-mysql": 22, "php81-mariadb": 22, "php83-mysql": 22, "php83-mariadb": 22, "php84-mariadb": 22, "php85-mysql": 22},
+      "seconds": {"php81-mysql": 26, "php81-mariadb": 24, "php83-mysql": 26, "php83-mariadb": 25, "php84-mariadb": 27, "php85-mysql": 29},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/comment-account-change-browser-test.cjs",
@@ -1010,7 +1100,7 @@
     },
     {
       "name": "Run palette consistency browser regression",
-      "seconds": {"php81-mysql": 41, "php81-mariadb": 29, "php83-mysql": 36, "php83-mariadb": 30, "php84-mariadb": 34, "php85-mysql": 37},
+      "seconds": {"php81-mysql": 58, "php81-mariadb": 31, "php83-mysql": 37, "php83-mariadb": 35, "php84-mariadb": 37, "php85-mysql": 37},
       "needs": ["chrome"],
       "env": {
         "BMS_PALETTE_REPORT": "${RUNNER_TEMP}/bms-palette-browser"
@@ -1022,39 +1112,45 @@
       ]
     },
     {
-      "name": "Run dead Admin CSS browser regression (PHP 8.3 / MySQL current LTS job only)",
-      "seconds": {"php83-mysql": 552},
+      "name": "Run dead Admin CSS browser regression",
+      "seconds": {"php83-mysql": 568, "php83-mariadb": 568},
       "setups": ["php83-mysql"],
+      "pull_request_setups": ["php83-mariadb"],
+      "when": "pages",
       "needs": ["chrome"],
       "env": {
         "BMS_ADMIN_CSS_REPORT": "${RUNNER_TEMP}/bms-admin-css"
       },
       "artifact": "admin-css-browser",
-      "note": "The dead CSS browser regressions, which take about ten minutes together, run in the PHP 8.3 / MySQL setup only.",
+      "note": "The dead CSS browser regressions take over ten minutes together, and Chrome draws the same with every server, so they run in one setup.",
       "run": [
         "node --check scripts/admin-tour-browser.cjs",
         "php scripts/admin-css-runtime-test.php"
       ]
     },
     {
-      "name": "Run dead theme CSS browser regression (PHP 8.3 / MySQL current LTS job only)",
-      "seconds": {"php83-mysql": 155},
+      "name": "Run dead theme CSS browser regression",
+      "seconds": {"php83-mysql": 178, "php83-mariadb": 178},
       "setups": ["php83-mysql"],
+      "pull_request_setups": ["php83-mariadb"],
+      "when": "pages",
       "needs": ["chrome"],
       "env": {
         "BMS_THEME_CSS_REPORT": "${RUNNER_TEMP}/bms-theme-css"
       },
       "artifact": "theme-css-browser",
-      "note": "The dead CSS browser regressions, which take about ten minutes together, run in the PHP 8.3 / MySQL setup only.",
+      "note": "The dead CSS browser regressions take over ten minutes together, and Chrome draws the same with every server, so they run in one setup.",
       "run": [
         "node --check scripts/public-tour-browser.cjs",
         "php scripts/theme-css-runtime-test.php"
       ]
     },
     {
-      "name": "Run theme focus browser regression (PHP 8.3 / MySQL current LTS job only)",
-      "seconds": {"php83-mysql": 150},
+      "name": "Run theme focus browser regression",
+      "seconds": {"php83-mysql": 113, "php83-mariadb": 113},
       "setups": ["php83-mysql"],
+      "pull_request_setups": ["php83-mariadb"],
+      "when": "pages",
       "needs": ["chrome"],
       "note": "Midnight Ledger's focus outline is the same in every setup, so its browser regression runs in one.",
       "run": [
@@ -1063,7 +1159,7 @@
     },
     {
       "name": "Run service worker browser regression",
-      "seconds": {"php81-mysql": 37, "php81-mariadb": 30, "php83-mysql": 33, "php83-mariadb": 30, "php84-mariadb": 32, "php85-mysql": 35},
+      "seconds": {"php81-mysql": 30, "php81-mariadb": 34, "php83-mysql": 39, "php83-mariadb": 31, "php84-mariadb": 26, "php85-mysql": 47},
       "needs": ["chrome"],
       "env": {
         "BMS_SERVICE_WORKER_REPORT": "${RUNNER_TEMP}/bms-service-worker"
@@ -1076,84 +1172,84 @@
     },
     {
       "name": "Run pending share test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 7},
+      "seconds": {"php81-mysql": 66, "php81-mariadb": 62, "php83-mysql": 98, "php83-mariadb": 97, "php84-mariadb": 71, "php85-mysql": 108},
       "run": [
         "php scripts/share-target-pending-runtime-test.php"
       ]
     },
     {
       "name": "Run Media library HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 6},
       "run": [
         "php scripts/admin-media-runtime-test.php"
       ]
     },
     {
       "name": "Run Media library names HTTP regression test",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 7},
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 4, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 5, "php85-mysql": 7},
       "run": [
         "php scripts/media-library-names-runtime-test.php"
       ]
     },
     {
       "name": "Run comments on Stream Posts HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
       "run": [
         "php scripts/comments-stream-posts-runtime-test.php"
       ]
     },
     {
       "name": "Run remote Likes runtime test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
         "php scripts/remote-likes-runtime-test.php"
       ]
     },
     {
       "name": "Run member post names HTTP regression test",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 6},
       "run": [
         "php scripts/member-post-names-runtime-test.php"
       ]
     },
     {
       "name": "Run Comments and accounts HTTP regression test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 8, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 11, "php85-mysql": 13},
       "run": [
         "php scripts/admin-comments-management-runtime-test.php"
       ]
     },
     {
       "name": "Run Dashboard HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 5},
       "run": [
         "php scripts/admin-dashboard-runtime-test.php"
       ]
     },
     {
       "name": "Run export archive HTTP regression test",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 7},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 9, "php85-mysql": 10},
       "run": [
         "php scripts/export-archive-runtime-test.php"
       ]
     },
     {
       "name": "Run export and import round trip HTTP regression test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 6, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 7},
       "run": [
         "php scripts/export-import-roundtrip-runtime-test.php"
       ]
     },
     {
       "name": "Run revisions in the Full export HTTP regression test",
-      "seconds": {"php81-mysql": 70, "php81-mariadb": 55, "php83-mysql": 65, "php83-mariadb": 55, "php84-mariadb": 60, "php85-mysql": 65},
+      "seconds": {"php81-mysql": 80, "php81-mariadb": 56, "php83-mysql": 68, "php83-mariadb": 60, "php84-mariadb": 38, "php85-mysql": 49},
       "run": [
         "php scripts/revisions-export-import-runtime-test.php"
       ]
     },
     {
       "name": "Run web server URL and routing HTTP regression test",
-      "seconds": {"php81-mysql": 27, "php81-mariadb": 20, "php83-mysql": 23, "php83-mariadb": 21, "php84-mariadb": 30, "php85-mysql": 33},
+      "seconds": {"php81-mysql": 50, "php81-mariadb": 33, "php83-mysql": 42, "php83-mariadb": 35, "php84-mariadb": 47, "php85-mysql": 50},
       "env": {
         "BMS_WEB_SERVER_TEST_REQUIRE": "builtin,apache,nginx"
       },
@@ -1164,56 +1260,56 @@
     },
     {
       "name": "Run import federation safety HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 3, "php85-mysql": 6},
       "run": [
         "php scripts/import-federation-runtime-test.php"
       ]
     },
     {
       "name": "Run scheduled-post federation HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 4},
       "run": [
         "php scripts/scheduled-federation-runtime-test.php"
       ]
     },
     {
       "name": "Run scheduled publishing HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 9, "php83-mysql": 11, "php83-mariadb": 9, "php84-mariadb": 8, "php85-mysql": 13},
       "run": [
         "php scripts/scheduled-publishing-runtime-test.php"
       ]
     },
     {
       "name": "Run web cron key HTTP regression test",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 5},
       "run": [
         "php scripts/web-cron-key-runtime-test.php"
       ]
     },
     {
       "name": "Run migration 0030 upgrade test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 1},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 1, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 1},
       "run": [
         "php scripts/federation-withheld-upgrade-test.php"
       ]
     },
     {
       "name": "Run pre-ActivityPub post federation HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 2, "php85-mysql": 4},
       "run": [
         "php scripts/preap-federation-runtime-test.php"
       ]
     },
     {
       "name": "Run migration 0031 upgrade test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
         "php scripts/federation-history-upgrade-test.php"
       ]
     },
     {
       "name": "Run large export and import HTTP regression test",
-      "seconds": {"php81-mysql": 22, "php81-mariadb": 18, "php83-mysql": 18, "php83-mariadb": 17, "php84-mariadb": 9, "php85-mysql": 10},
+      "seconds": {"php81-mysql": 24, "php81-mariadb": 20, "php83-mysql": 20, "php83-mariadb": 17, "php84-mariadb": 7, "php85-mysql": 14},
       "run": [
         "df -h \"${TMPDIR:-/tmp}\"",
         "php scripts/large-import-runtime-test.php"
@@ -1221,14 +1317,14 @@
     },
     {
       "name": "Run importer HTTP regression test",
-      "seconds": {"php81-mysql": 32, "php81-mariadb": 18, "php83-mysql": 27, "php83-mariadb": 18, "php84-mariadb": 23, "php85-mysql": 29},
+      "seconds": {"php81-mysql": 167, "php81-mariadb": 100, "php83-mysql": 123, "php83-mariadb": 102, "php84-mariadb": 82, "php85-mysql": 175},
       "run": [
         "php scripts/importers-runtime-test.php"
       ]
     },
     {
       "name": "Run plain text from HTML regression test",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 7, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 7, "php85-mysql": 10},
       "needs": ["chrome"],
       "run": [
         "php scripts/plain-text-blocks-runtime-test.php"
@@ -1236,21 +1332,22 @@
     },
     {
       "name": "Run link recovery HTTP regression test",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 6, "php83-mysql": 10, "php83-mariadb": 7, "php84-mariadb": 8, "php85-mysql": 11},
+      "seconds": {"php81-mysql": 18, "php81-mariadb": 7, "php83-mysql": 16, "php83-mariadb": 10, "php84-mariadb": 8, "php85-mysql": 14},
       "run": [
         "php scripts/link-recovery-runtime-test.php"
       ]
     },
     {
       "name": "Run editor recovery HTTP regression test",
-      "seconds": {"php81-mysql": 32, "php81-mariadb": 20, "php83-mysql": 27, "php83-mariadb": 21, "php84-mariadb": 24, "php85-mysql": 29},
+      "seconds": {"php81-mysql": 25, "php81-mariadb": 19, "php83-mysql": 39, "php83-mariadb": 28, "php84-mariadb": 32, "php85-mysql": 48},
       "run": [
         "php scripts/editor-recovery-runtime-test.php"
       ]
     },
     {
       "name": "Run editor recovery differential browser test",
-      "seconds": {"php81-mysql": 870, "php81-mariadb": 740, "php83-mysql": 752, "php83-mariadb": 767, "php84-mariadb": 1082, "php85-mysql": 994},
+      "seconds": {"php81-mysql": 819, "php81-mariadb": 617, "php83-mysql": 875, "php83-mariadb": 615, "php84-mariadb": 881, "php85-mysql": 1123},
+      "when": "editor-recovery",
       "needs": ["chrome", "earlier sources"],
       "run": [
         "node --check scripts/editor-recovery-differential-browser-test.cjs",
@@ -1259,7 +1356,7 @@
     },
     {
       "name": "Run editor fidelity browser regression",
-      "seconds": {"php81-mysql": 14, "php81-mariadb": 12, "php83-mysql": 13, "php83-mariadb": 13, "php84-mariadb": 13, "php85-mysql": 13},
+      "seconds": {"php81-mysql": 16, "php81-mariadb": 13, "php83-mysql": 15, "php83-mariadb": 15, "php84-mariadb": 12, "php85-mysql": 17},
       "needs": ["chrome"],
       "run": [
         "php scripts/editor-fidelity-runtime-test.php"
@@ -1267,147 +1364,147 @@
     },
     {
       "name": "Run text for titles, descriptions, and feeds HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 3, "php85-mysql": 5},
       "run": [
         "php scripts/seo-text-runtime-test.php"
       ]
     },
     {
       "name": "Run text in the page head HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 3},
       "run": [
         "php scripts/head-text-runtime-test.php"
       ]
     },
     {
       "name": "Run first image priority HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 3},
       "run": [
         "php scripts/first-image-priority-runtime-test.php"
       ]
     },
     {
       "name": "Run featured media HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
       "run": [
         "php scripts/featured-media-runtime-test.php"
       ]
     },
     {
       "name": "Run share tags HTTP regression test",
-      "seconds": {"php81-mysql": 10, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 8, "php85-mysql": 9},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 7, "php83-mysql": 10, "php83-mariadb": 8, "php84-mariadb": 9, "php85-mysql": 15},
       "run": [
         "php scripts/share-tags-runtime-test.php"
       ]
     },
     {
       "name": "Run ActivityPub folder addresses HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 2, "php84-mariadb": 4, "php85-mysql": 7},
       "run": [
         "php scripts/activitypub-folder-runtime-test.php"
       ]
     },
     {
       "name": "Run ActivityPub stored activities HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 2, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 2, "php85-mysql": 5},
       "run": [
         "php scripts/activitypub-stored-activities-runtime-test.php"
       ]
     },
     {
       "name": "Run ActivityPub withdrawn post HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 25, "php81-mariadb": 12, "php83-mysql": 18, "php83-mariadb": 19, "php84-mariadb": 18, "php85-mysql": 23},
       "run": [
         "php scripts/activitypub-withdrawn-post-runtime-test.php"
       ]
     },
     {
       "name": "Run remote reply text HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 3},
       "run": [
         "php scripts/activitypub-reply-lines-runtime-test.php"
       ]
     },
     {
       "name": "Run abandoned temporary files HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 8},
       "run": [
         "php scripts/temporary-files-runtime-test.php"
       ]
     },
     {
       "name": "Run public header post count HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 4},
       "run": [
         "php scripts/public-header-count-runtime-test.php"
       ]
     },
     {
       "name": "Run page dependencies HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [
         "php scripts/page-dependencies-runtime-test.php"
       ]
     },
     {
       "name": "Run feed, sitemap, and robots.txt HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 4, "php85-mysql": 4},
       "run": [
         "php scripts/protocol-responses-runtime-test.php"
       ]
     },
     {
       "name": "Run Stream order equivalence HTTP regression test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 6, "php83-mysql": 6, "php83-mariadb": 6, "php84-mariadb": 6, "php85-mysql": 7},
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 6, "php85-mysql": 11},
       "run": [
         "php scripts/stream-order-equivalence-runtime-test.php"
       ]
     },
     {
       "name": "Run large archive HTTP regression test",
-      "seconds": {"php81-mysql": 19, "php81-mariadb": 12, "php83-mysql": 16, "php83-mariadb": 12, "php84-mariadb": 14, "php85-mysql": 15},
+      "seconds": {"php81-mysql": 22, "php81-mariadb": 15, "php83-mysql": 20, "php83-mariadb": 14, "php84-mariadb": 15, "php85-mysql": 22},
       "run": [
         "php scripts/large-archive-runtime-test.php"
       ]
     },
     {
       "name": "Run migration 0032 upgrade test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 1, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 1, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [
         "php scripts/markdown-path-index-upgrade-test.php"
       ]
     },
     {
       "name": "Run migration 0033 upgrade test",
-      "seconds": {"php81-mysql": 10, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 9, "php83-mysql": 10, "php83-mariadb": 7, "php84-mariadb": 6, "php85-mysql": 10},
       "run": [
         "php scripts/stream-order-upgrade-test.php"
       ]
     },
     {
       "name": "Run Stream order keys HTTP regression test",
-      "seconds": {"php81-mysql": 14, "php81-mariadb": 10, "php83-mysql": 12, "php83-mariadb": 11, "php84-mariadb": 12, "php85-mysql": 13},
+      "seconds": {"php81-mysql": 12, "php81-mariadb": 13, "php83-mysql": 17, "php83-mariadb": 13, "php84-mariadb": 15, "php85-mysql": 15},
       "run": [
         "php scripts/stream-sort-key-runtime-test.php"
       ]
     },
     {
       "name": "Run migration 0034 upgrade test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 1},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [
         "php scripts/import-previews-upgrade-test.php"
       ]
     },
     {
       "name": "Run migration 0035 upgrade test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
         "php scripts/pwa-colors-upgrade-test.php"
       ]
     },
     {
       "name": "Run migration 0036 upgrade test",
-      "seconds": {"php81-mysql": 14, "php81-mariadb": 8, "php83-mysql": 12, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 11},
+      "seconds": {"php81-mysql": 17, "php81-mariadb": 13, "php83-mysql": 12, "php83-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 16},
       "needs": ["earlier sources"],
       "run": [
         "php scripts/generated-text-upgrade-test.php"
@@ -1415,7 +1512,7 @@
     },
     {
       "name": "Run migration 0037 upgrade test",
-      "seconds": {"php81-mysql": 21, "php81-mariadb": 13, "php83-mysql": 17, "php83-mariadb": 13, "php84-mariadb": 16, "php85-mysql": 17},
+      "seconds": {"php81-mysql": 25, "php81-mariadb": 15, "php83-mysql": 19, "php83-mariadb": 16, "php84-mariadb": 17, "php85-mysql": 25},
       "needs": ["earlier sources"],
       "run": [
         "php scripts/trash-generated-text-upgrade-test.php"
@@ -1423,21 +1520,21 @@
     },
     {
       "name": "Run migration 0045 upgrade test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 4, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
         "php scripts/generated-text-again-upgrade-test.php"
       ]
     },
     {
       "name": "Run migration 0044 upgrade test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 1, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [
         "php scripts/version-setting-upgrade-test.php"
       ]
     },
     {
       "name": "Run entry points test on a fresh and an upgraded site",
-      "seconds": {"php81-mysql": 37, "php81-mariadb": 29, "php83-mysql": 30, "php83-mariadb": 30, "php84-mariadb": 33, "php85-mysql": 31},
+      "seconds": {"php81-mysql": 42, "php81-mariadb": 33, "php83-mysql": 43, "php83-mariadb": 42, "php84-mariadb": 36, "php85-mysql": 47},
       "needs": ["earlier sources"],
       "run": [
         "# v0.8.7 (2e25085), fetched above for the Editor Recovery",
@@ -1451,7 +1548,7 @@
     },
     {
       "name": "Run upgrades from v0.8.3 and v0.8.9",
-      "seconds": {"php81-mysql": 80, "php81-mariadb": 64, "php83-mysql": 66, "php83-mariadb": 67, "php84-mariadb": 72, "php85-mysql": 68},
+      "seconds": {"php81-mysql": 60, "php81-mariadb": 76, "php83-mysql": 97, "php83-mariadb": 94, "php84-mariadb": 83, "php85-mysql": 106},
       "strict": false,
       "directory": "checkout",
       "run": [
@@ -1467,7 +1564,7 @@
     },
     {
       "name": "Run upgrade records test",
-      "seconds": {"php81-mysql": 15, "php81-mariadb": 12, "php83-mysql": 15, "php83-mariadb": 12, "php84-mariadb": 13, "php85-mysql": 15},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 5},
       "run": [
         "# The records scripts/release/upgrade-from.php compares before and",
         "# after each upgrade: each kind of change to them is named.",
@@ -1476,42 +1573,42 @@
     },
     {
       "name": "Run default settings test on a fresh install",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 4, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 1, "php83-mysql": 4, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 5},
       "run": [
         "php scripts/default-settings-runtime-test.php"
       ]
     },
     {
       "name": "Run content folders test",
-      "seconds": {"php81-mysql": 11, "php81-mariadb": 5, "php83-mysql": 9, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 10},
+      "seconds": {"php81-mysql": 13, "php81-mariadb": 6, "php83-mysql": 11, "php83-mariadb": 7, "php84-mariadb": 5, "php85-mysql": 9},
       "run": [
         "php scripts/content-folders-runtime-test.php"
       ]
     },
     {
       "name": "Run imports in steps HTTP regression test",
-      "seconds": {"php81-mysql": 259, "php81-mariadb": 164, "php83-mysql": 208, "php83-mariadb": 168, "php84-mariadb": 195, "php85-mysql": 199},
+      "seconds": {"php81-mysql": 393, "php81-mariadb": 217, "php83-mysql": 301, "php83-mariadb": 204, "php84-mariadb": 215, "php85-mysql": 310},
       "run": [
         "php scripts/import-steps-runtime-test.php"
       ]
     },
     {
       "name": "Run exports in steps HTTP regression test",
-      "seconds": {"php81-mysql": 184, "php81-mariadb": 167, "php83-mysql": 160, "php83-mariadb": 164, "php84-mariadb": 177, "php85-mysql": 159},
+      "seconds": {"php81-mysql": 118, "php81-mariadb": 136, "php83-mysql": 162, "php83-mariadb": 140, "php84-mariadb": 112, "php85-mysql": 115},
       "run": [
         "php scripts/export-steps-runtime-test.php"
       ]
     },
     {
       "name": "Run exports continued after a stopped step regression test",
-      "seconds": {"php81-mysql": 10, "php81-mariadb": 10, "php83-mysql": 10, "php83-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 10},
+      "seconds": {"php81-mysql": 37, "php81-mariadb": 39, "php83-mysql": 29, "php83-mariadb": 29, "php84-mariadb": 25, "php85-mysql": 35},
       "run": [
         "php scripts/export-resume-runtime-test.php"
       ]
     },
     {
       "name": "Run export and import between sites HTTP regression test",
-      "seconds": {"php81-mysql": 15, "php81-mariadb": 8, "php83-mysql": 13, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 13},
+      "seconds": {"php81-mysql": 21, "php81-mariadb": 7, "php83-mysql": 16, "php83-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 28},
       "needs": ["earlier sources"],
       "run": [
         "php scripts/export-import-sites-runtime-test.php"
@@ -1519,7 +1616,7 @@
     },
     {
       "name": "Run deterministic Remote API server startup regression",
-      "seconds": {"php81-mysql": 15, "php81-mariadb": 14, "php83-mysql": 14, "php83-mariadb": 14, "php84-mariadb": 14, "php85-mysql": 14},
+      "seconds": {"php81-mysql": 14, "php81-mariadb": 14, "php83-mysql": 15, "php83-mariadb": 14, "php84-mariadb": 14, "php85-mysql": 14},
       "run": [
         "php scripts/api-test-server-test.php",
         "php scripts/api-test-server-negative-test.php"
@@ -1527,7 +1624,7 @@
     },
     {
       "name": "Run Remote API database smoke test",
-      "seconds": {"php81-mysql": 89, "php81-mariadb": 37, "php83-mysql": 72, "php83-mariadb": 36, "php84-mariadb": 46, "php85-mysql": 72},
+      "seconds": {"php81-mysql": 116, "php81-mariadb": 54, "php83-mysql": 84, "php83-mariadb": 48, "php84-mariadb": 58, "php85-mysql": 96},
       "run": [
         "php scripts/api-database-smoke-test.php",
         "php scripts/api-test-server-integration-test.php"
@@ -1535,91 +1632,91 @@
     },
     {
       "name": "Run Remote API error messages HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 4},
       "run": [
         "php scripts/api-error-messages-runtime-test.php"
       ]
     },
     {
       "name": "Run API Allow header HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
         "php scripts/api-allow-header-runtime-test.php"
       ]
     },
     {
       "name": "Run API media temporary files test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 5, "php85-mysql": 7},
       "run": [
         "php scripts/api-media-temp-runtime-test.php"
       ]
     },
     {
       "name": "Run API idempotency test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 3},
       "run": [
         "php scripts/api-idempotency-runtime-test.php"
       ]
     },
     {
       "name": "Run API new posts test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 5, "php83-mysql": 5, "php83-mariadb": 5, "php84-mariadb": 5, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 6, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
       "run": [
         "php scripts/api-new-posts-runtime-test.php"
       ]
     },
     {
       "name": "Run API request handling test",
-      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 7},
+      "seconds": {"php81-mysql": 14, "php81-mariadb": 7, "php83-mysql": 10, "php83-mariadb": 9, "php84-mariadb": 10, "php85-mysql": 8},
       "run": [
         "php scripts/api-request-handling-runtime-test.php"
       ]
     },
     {
       "name": "Run API limits and fields test",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 9, "php83-mysql": 12, "php83-mariadb": 9, "php84-mariadb": 9, "php85-mysql": 12},
+      "seconds": {"php81-mysql": 30, "php81-mariadb": 7, "php83-mysql": 15, "php83-mariadb": 10, "php84-mariadb": 12, "php85-mysql": 17},
       "run": [
         "php scripts/api-limits-and-fields-runtime-test.php"
       ]
     },
     {
       "name": "Run pending account counts test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 4},
       "run": [
         "php scripts/user-pending-counts-runtime-test.php"
       ]
     },
     {
       "name": "Run public notices HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 1, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 3},
       "run": [
         "php scripts/public-notices-runtime-test.php"
       ]
     },
     {
       "name": "Run public action notices HTTP regression test",
-      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 4},
       "run": [
         "php scripts/public-action-notices-runtime-test.php"
       ]
     },
     {
       "name": "Run like cookie HTTP regression test",
-      "seconds": {"php81-mysql": 6, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 13, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 8},
       "run": [
         "php scripts/like-cookie-runtime-test.php"
       ]
     },
     {
       "name": "Run analytics collector HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 4},
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 3},
       "run": [
         "php scripts/analytics-collector-runtime-test.php"
       ]
     },
     {
       "name": "Run Analytics screen HTTP regression test",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 11, "php83-mysql": 12, "php83-mariadb": 11, "php84-mariadb": 11, "php85-mysql": 12},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/analytics-screen-browser-test.cjs",
@@ -1628,7 +1725,7 @@
     },
     {
       "name": "Run likes table test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 3, "php83-mysql": 6, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 2, "php83-mysql": 7, "php83-mariadb": 3, "php84-mariadb": 2, "php85-mysql": 5},
       "needs": ["earlier sources"],
       "run": [
         "php scripts/likes-table-runtime-test.php"
@@ -1636,7 +1733,7 @@
     },
     {
       "name": "Run mail relay upgrade test",
-      "seconds": {"php81-mysql": 9, "php81-mariadb": 5, "php83-mysql": 7, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 4, "php83-mysql": 9, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 8},
       "needs": ["earlier sources"],
       "run": [
         "php scripts/mail-relay-upgrade-test.php"
@@ -1644,21 +1741,21 @@
     },
     {
       "name": "Run public sessions HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 6, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 5, "php84-mariadb": 8, "php85-mysql": 9},
       "run": [
         "php scripts/public-sessions-runtime-test.php"
       ]
     },
     {
       "name": "Run visitor errors HTTP regression test",
-      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 1, "php85-mysql": 3},
       "run": [
         "php scripts/visitor-errors-runtime-test.php"
       ]
     },
     {
       "name": "Run public pages unavailable HTTP regression test",
-      "seconds": {"php81-mysql": 22, "php81-mariadb": 18, "php83-mysql": 22, "php83-mariadb": 18, "php84-mariadb": 18, "php85-mysql": 22},
+      "seconds": {"php81-mysql": 218, "php81-mariadb": 201, "php83-mysql": 246, "php83-mariadb": 232, "php84-mariadb": 192, "php85-mysql": 218},
       "env": {
         "BMS_PUBLIC_UNAVAILABLE_TEST_REQUIRE": "1"
       },
@@ -1669,7 +1766,7 @@
     },
     {
       "name": "Run plain failures HTTP regression test",
-      "seconds": {"php81-mysql": 45, "php81-mariadb": 40, "php83-mysql": 45, "php83-mariadb": 40, "php84-mariadb": 40, "php85-mysql": 45},
+      "seconds": {"php81-mysql": 30, "php81-mariadb": 30, "php83-mysql": 37, "php83-mariadb": 33, "php84-mariadb": 22, "php85-mysql": 45},
       "env": {
         "BMS_PLAIN_FAILURES_TEST_REQUIRE": "1"
       },
@@ -1680,14 +1777,14 @@
     },
     {
       "name": "Run kept sitemap HTTP regression test",
-      "seconds": {"php81-mysql": 10, "php81-mariadb": 7, "php83-mysql": 10, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 10},
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 12, "php83-mariadb": 9, "php84-mariadb": 8, "php85-mysql": 15},
       "run": [
         "php scripts/sitemap-kept-runtime-test.php"
       ]
     },
     {
       "name": "Run export files HTTP regression test, with Chrome",
-      "seconds": {"php81-mysql": 14, "php81-mariadb": 9, "php83-mysql": 13, "php83-mariadb": 9, "php84-mariadb": 10, "php85-mysql": 13},
+      "seconds": {"php81-mysql": 34, "php81-mariadb": 14, "php83-mysql": 23, "php83-mariadb": 14, "php84-mariadb": 20, "php85-mysql": 30},
       "needs": ["chrome"],
       "run": [
         "php scripts/export-files-runtime-test.php"
@@ -1695,70 +1792,70 @@
     },
     {
       "name": "Run disposable site regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 2, "php83-mysql": 4, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 5},
       "run": [
         "php scripts/disposable-site-runtime-test.php"
       ]
     },
     {
       "name": "Run Markdown import HTTP regression test",
-      "seconds": {"php81-mysql": 10, "php81-mariadb": 6, "php83-mysql": 10, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 49, "php81-mariadb": 22, "php83-mysql": 42, "php83-mariadb": 33, "php84-mariadb": 38, "php85-mysql": 66},
       "run": [
         "php scripts/markdown-folders-runtime-test.php"
       ]
     },
     {
       "name": "Run import memory HTTP regression test",
-      "seconds": {"php81-mysql": 240, "php81-mariadb": 182, "php83-mysql": 211, "php83-mariadb": 181, "php84-mariadb": 190, "php85-mysql": 193},
+      "seconds": {"php81-mysql": 178, "php81-mariadb": 234, "php83-mysql": 273, "php83-mariadb": 239, "php84-mariadb": 133, "php85-mysql": 163},
       "run": [
         "php scripts/import-memory-runtime-test.php"
       ]
     },
     {
       "name": "Run imported media hold HTTP regression test",
-      "seconds": {"php81-mysql": 21, "php81-mariadb": 13, "php83-mysql": 18, "php83-mariadb": 13, "php84-mariadb": 15, "php85-mysql": 19},
+      "seconds": {"php81-mysql": 16, "php81-mariadb": 17, "php83-mysql": 20, "php83-mariadb": 14, "php84-mariadb": 13, "php85-mysql": 30},
       "run": [
         "php scripts/import-media-hold-runtime-test.php"
       ]
     },
     {
       "name": "Run Profile export HTTP regression test",
-      "seconds": {"php81-mysql": 12, "php81-mariadb": 6, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 10},
+      "seconds": {"php81-mysql": 39, "php81-mariadb": 25, "php83-mysql": 33, "php83-mariadb": 23, "php84-mariadb": 30, "php85-mysql": 34},
       "run": [
         "php scripts/profile-export-runtime-test.php"
       ]
     },
     {
       "name": "Run Edit Profile HTTP regression test",
-      "seconds": {"php81-mysql": 25, "php81-mariadb": 18, "php83-mysql": 25, "php83-mariadb": 18, "php84-mariadb": 20, "php85-mysql": 25},
+      "seconds": {"php81-mysql": 21, "php81-mariadb": 20, "php83-mysql": 27, "php83-mariadb": 19, "php84-mariadb": 31, "php85-mysql": 34},
       "run": [
         "php scripts/edit-profile-runtime-test.php"
       ]
     },
     {
       "name": "Run profile image privacy HTTP regression test",
-      "seconds": {"php81-mysql": 8, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 8},
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 11},
       "run": [
         "php scripts/profile-image-privacy-runtime-test.php"
       ]
     },
     {
       "name": "Run image memory limit HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 6, "php85-mysql": 8},
       "run": [
         "php scripts/image-memory-limit-runtime-test.php"
       ]
     },
     {
       "name": "Run restored image privacy HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 3, "php83-mysql": 7, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 8},
       "run": [
         "php scripts/restore-image-privacy-runtime-test.php"
       ]
     },
     {
       "name": "Run upgrades from every public release to the release package",
-      "seconds": {"php81-mysql": 213, "php81-mariadb": 182, "php83-mysql": 318, "php83-mariadb": 319, "php84-mariadb": 200, "php85-mysql": 258},
+      "seconds": {"php81-mysql": 276, "php81-mariadb": 249, "php83-mysql": 299, "php83-mariadb": 339, "php84-mariadb": 351, "php85-mysql": 300},
       "strict": true,
       "instead of": ["Run upgrades from v0.8.3 and v0.8.9"],
       "needs": ["release ZIPs"],

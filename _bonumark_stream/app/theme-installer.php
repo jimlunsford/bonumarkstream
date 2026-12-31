@@ -182,7 +182,7 @@ function bms_theme_installer_copy_file(string $source, string $destination): voi
         throw new RuntimeException('Theme package is missing a required file: ' . basename($destination));
     }
     $dir = dirname($destination);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
+    if (!bms_make_folder($dir)) {
         throw new RuntimeException('Could not create a theme install directory for ' . basename($destination) . '.');
     }
     if (!copy($source, $destination)) {
@@ -277,10 +277,10 @@ function bms_theme_installer_install_candidate(array $candidate, bool $replaceEx
             throw new RuntimeException('Theme layout did not pass validation: ' . implode(' ', $layoutErrors));
         }
 
-        if (!is_dir($privateStage) && !mkdir($privateStage, 0755, true)) {
+        if (!bms_make_folder($privateStage)) {
             throw new RuntimeException('Could not prepare theme install staging area.');
         }
-        if (!is_dir($assetStage) && !mkdir($assetStage, 0755, true)) {
+        if (!bms_make_folder($assetStage)) {
             throw new RuntimeException('Could not prepare theme asset staging area.');
         }
 
@@ -330,10 +330,10 @@ function bms_theme_installer_install_candidate(array $candidate, bool $replaceEx
             }
         }
 
-        if (!is_dir(dirname($targetPrivate)) && !mkdir(dirname($targetPrivate), 0755, true)) {
+        if (!bms_make_folder(dirname($targetPrivate))) {
             throw new RuntimeException('Could not create theme directory.');
         }
-        if (!is_dir(dirname($targetAssets)) && !mkdir(dirname($targetAssets), 0755, true)) {
+        if (!bms_make_folder(dirname($targetAssets))) {
             throw new RuntimeException('Could not create public theme asset directory.');
         }
 
@@ -408,7 +408,7 @@ function bms_install_public_theme_zip(array $file, bool $replaceExisting = false
     }
 
     $extractRoot = bms_root_path('tmp/theme-upload-' . bin2hex(random_bytes(6)));
-    if (!mkdir($extractRoot, 0755, true)) {
+    if (!bms_make_folder($extractRoot)) {
         throw new RuntimeException('Could not prepare theme upload directory.');
     }
 

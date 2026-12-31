@@ -182,7 +182,7 @@ function bms_profile_image_full_copy(string $relative, bool $ensureMissing = tru
     }
 
     $dir = dirname($file);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+    if (!bms_make_folder($dir)) {
         return '';
     }
     $mime = strtolower((string)($dimensions['mime'] ?? ''));
@@ -464,7 +464,7 @@ function bms_profile_image_store_upload(array $valid, string $kind, int $userId)
     $relative = $settings['folder'] . '/' . $userId . '/' . $settings['file_prefix'] . '-' . date('YmdHis') . '-' . bin2hex(random_bytes(4)) . '.' . (string)$valid['extension'];
     $destination = bms_media_public_root($relative);
     $dir = dirname($destination);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
+    if (!bms_make_folder($dir)) {
         throw new RuntimeException($settings['messages']['folder']);
     }
 

@@ -1316,6 +1316,50 @@ function bts_run(string $id, string $code, array $arguments = []): mixed
     return $output === '' ? null : json_decode($output, true);
 }
 
+/**
+ * Code for bts_run(), to put before its own: bts_folder_made_meanwhile() has
+ * another request make a folder at the very moment the code after it makes
+ * the same one, so that PHP's mkdir() fails there, as it does then: the
+ * folder exists.
+ */
+function bts_folder_made_meanwhile_code(): string
+{
+    return <<<'PHP'
+        final class BtsFolderMadeMeanwhile
+        {
+            /** @var resource|null */
+            public $context;
+
+            public static function watch(): void
+            {
+                stream_wrapper_unregister('file');
+                stream_wrapper_register('file', self::class);
+            }
+
+            public function mkdir(string $path, int $mode, int $options): bool
+            {
+                stream_wrapper_restore('file');
+                mkdir($path, $mode, true);
+                return false;
+            }
+
+            public function url_stat(string $path, int $flags): array|false
+            {
+                stream_wrapper_restore('file');
+                clearstatcache(true, $path);
+                $stat = @stat($path);
+                self::watch();
+                return $stat;
+            }
+        }
+        function bts_folder_made_meanwhile(): void
+        {
+            BtsFolderMadeMeanwhile::watch();
+        }
+
+        PHP;
+}
+
 /** One row of a site's table, the first in $order, or [] when none matches. */
 function bts_row(string $id, string $table, string $where, array $parameters = [], string $order = 'id ASC'): array
 {

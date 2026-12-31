@@ -451,7 +451,7 @@ function bms_open_profile_export_zip(array $user): array
     $payload = bms_profile_portability_payload($user, $identity, $media);
 
     $tmpDir = bms_root_path('tmp/profile-exports');
-    if (!is_dir($tmpDir) && !@mkdir($tmpDir, 0755, true) && !is_dir($tmpDir)) {
+    if (!@bms_make_folder($tmpDir)) {
         throw new RuntimeException('Could not prepare the Profile export folder.');
     }
 

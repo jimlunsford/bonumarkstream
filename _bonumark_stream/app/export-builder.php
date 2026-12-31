@@ -442,7 +442,7 @@ function bms_export_job_start(string $kind): array
     bms_export_job_phases($kind);
     $token = bin2hex(random_bytes(12));
     $directory = bms_export_job_directory($token);
-    if (!is_dir($directory) && !mkdir($directory, 0700, true)) {
+    if (!bms_make_folder($directory, 0700)) {
         throw new RuntimeException('Could not create export directory.');
     }
     $job = [

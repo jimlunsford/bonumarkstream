@@ -2,6 +2,13 @@
 
 The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained upgrade line, which supports upgrades from v0.5.0 and newer, and supports both managed application trees and intentionally locked-down deployments.
 
+## Changes after v0.8.12 (not yet in a build)
+
+These changes are in the source after v0.8.12 and will ship in the next development build. They add no database migration, and the upgrade changes nothing that is stored.
+
+- **Your own lines in the main `.htaccess` come back right with PHP's JIT on.** On PHP 8.1 to 8.3 with `opcache.jit` at 1233, 1234 or 1235, the step of an upgrade that puts them back could miscount, because of a fault in PHP, and put the whole earlier file below the new rules. The JIT is off unless a host turns it on. The step no longer depends on it, and checks what it found against the file: where that doesn't add up, this release's rules go in, the file as it was is in the upgrade's backup, and Upgrade says so. See [Compatibility](COMPATIBILITY.md#documented-floors).
+- **Two saves that need the same new folder are both stored.** An account's first profile picture, sent from two browsers at the same moment, could be refused in one of them with "Could not create the profile picture upload folder." The same held for the first cover, the files of an import, and a theme.
+
 ## v0.8.12 development build
 
 Bonumark Stream v0.8.12 is an unreleased development build only. It packages the work merged since the v0.8.11 development build, Works 76 to 94, and includes everything in v0.8.11. It uses the existing upgrade methods below with `bonumark-stream-v0.8.12.zip`, from public v0.8.3, from the v0.8.11 development build, or from any other version from v0.5.0 on. It adds one database migration, `0045_generated_text_again`: an installation whose ledger is complete through 0044, as v0.8.11's is, has exactly that one pending. A site on a version before v0.8.11 also gets the changes of v0.8.11, one before v0.8.10 those of v0.8.10 and its migration, one before v0.8.9 those of v0.8.9, and one before v0.8.8 those of v0.8.8 and its migrations, which [v0.8.11 development build](#v0811-development-build), [v0.8.10 development build](#v0810-development-build), [v0.8.9 development build](#v089-development-build) and [v0.8.8 development build](#v088-development-build) below, and the [v0.8.11](releases/v0.8.11.md), [v0.8.10](releases/v0.8.10.md), [v0.8.9](releases/v0.8.9.md) and [v0.8.8 development build notes](releases/v0.8.8.md), describe. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.12.md).

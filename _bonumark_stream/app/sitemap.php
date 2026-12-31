@@ -553,7 +553,7 @@ function bms_sitemap_make_document(string $name, int $page): array
 function bms_sitemap_keep(string $name, int $page, array $plan, int $begun): mixed
 {
     $folder = bms_sitemap_kept_folder();
-    if (!is_dir($folder) && !@mkdir($folder, 0700, true) && !is_dir($folder)) {
+    if (!@bms_make_folder($folder, 0700)) {
         return null;
     }
     $path = $folder . '/' . $name . '-' . $page . '.xml';

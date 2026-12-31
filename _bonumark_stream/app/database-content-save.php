@@ -172,7 +172,7 @@ function bms_markdown_folder_set_aside(string $path): string
     for ($number = 2; file_exists($target); $number++) {
         $target = $folder . '/' . $name . '-' . $number . '.md';
     }
-    return (is_dir($folder) || @mkdir($folder, 0755, true)) && @rename($path, $target) ? $target : '';
+    return @bms_make_folder($folder) && @rename($path, $target) ? $target : '';
 }
 
 /**

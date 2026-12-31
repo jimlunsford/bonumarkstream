@@ -249,6 +249,51 @@ bts_section('Runtime storage and System Check', static function () use ($source)
     bts_check($misplaced === [] && $created === ['_bonumark_stream/backups/upgrades', '_bonumark_stream/import-staging', '_bonumark_stream/tmp', '_bonumark_stream/tmp/exports', '_bonumark_stream/tmp/upgrades', 'media'],
         'Each runtime folder is the one it names in the site, and the removed ones are created there again (created: ' . implode(', ', $created) . ($misplaced === [] ? '' : '; elsewhere: ' . implode(', ', $misplaced)) . ')');
 
+    // Another request makes a folder at the very moment this one makes it:
+    // PHP's mkdir() fails then, though the folder is there.
+    $met = bts_run($site, bts_folder_made_meanwhile_code() . <<<'PHP'
+        foreach (['importers', 'portability', 'theme-installer', 'media'] as $file) {
+            require_once bms_root_path('app/' . $file . '.php');
+        }
+        $of = bms_root_path('VERSION');
+        $folder = bms_root_path('tmp/met');
+        $picture = bms_public_path('media/met-picture.png');
+        imagepng(imagecreatetruecolor(900, 300), $picture);
+        $each = [
+            'a file' => static fn() => bms_write_file($folder . '/a/b/file.txt', 'x'),
+            'a private file' => static fn() => bms_write_private_file($folder . '/c/d/file.txt', 'x', 0600),
+            'the folder of a restored media file' => static fn() => bms_portability_prepare_media_directory(bms_public_path('media/2031/01/restored.png')),
+            'an export that is kept' => static fn() => bms_import_keep_archive(['tmp_name' => $of], str_repeat('ab', 12)),
+            'a file of a theme' => static fn() => bms_theme_installer_copy_file($of, $folder . '/e/f/theme.css'),
+        ];
+        $said = [];
+        foreach ($each as $what => $make) {
+            foreach ([$folder, bms_public_path('media/2031'), bms_root_path('import-staging')] as $made) {
+                exec('rm -rf ' . escapeshellarg($made));
+            }
+            bts_folder_made_meanwhile();
+            try {
+                $make();
+            } catch (RuntimeException $e) {
+                $said[$what] = $e->getMessage();
+            }
+        }
+        bts_folder_made_meanwhile();
+        $size = bms_media_generate_responsive_variant('media/met-picture.png', 480, ['width' => 900, 'height' => 300, 'file' => $picture, 'mime' => 'image/png']);
+        if ($size === '' || !is_file(bms_public_path($size))) {
+            $said['a smaller size of a picture'] = 'none made';
+        }
+        // One four deep; and one that can't be made.
+        bts_folder_made_meanwhile();
+        $deep = bms_make_folder($folder . '/1/2/3/4', 0700);
+        touch($folder . '/in-the-way');
+        bts_out(['said' => $said, 'deep' => [$deep, is_dir($folder . '/1/2/3/4')], 'refused' => @bms_make_folder($folder . '/in-the-way/5')]);
+        PHP);
+    bts_check_same($met, ['said' => [], 'deep' => [true, true], 'refused' => false], 'Folders two requests make at the same moment: what each place says, a folder four deep, and one a file is in the way of');
+    bts_remove_tree($private . '/tmp/met');
+    bts_remove_tree($root . '/media/2031');
+    bts_remove_tree($root . '/media/_generated');
+
     // System Check reports the folders and creates none.
     bts_remove_tree($private . '/import-staging');
     $page = bts_request($site, '/admin/system-check.php', $owner);

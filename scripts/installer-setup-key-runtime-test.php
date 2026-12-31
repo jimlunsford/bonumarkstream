@@ -485,7 +485,7 @@ try {
         if ((string)getenv('BMS_TEST_DATABASE_OFF_UTC') === '1') {
             bts_check($serverOffset !== 0, $tag . 'This job\'s database server is not on UTC (BMS_TEST_DATABASE_OFF_UTC=1), so the check above can tell a UTC session from the server\'s own: it is at ' . bms_installer_offset_label($serverOffset));
         } elseif ($serverOffset === 0) {
-            fwrite(STDOUT, 'NOTE ' . $tag . 'This database server is on UTC, where a session left in the server\'s time zone writes UTC too, so the check above cannot tell them apart. CI\'s database job whose server is not on UTC runs it with BMS_TEST_DATABASE_OFF_UTC=1.' . "\n");
+            fwrite(STDOUT, 'NOTE ' . $tag . 'This database server is on UTC, where a session left in the server\'s time zone writes UTC too, so the check above cannot tell them apart. CI\'s PHP 8.4 setup, on release branches and by hand, has a server that is not, and runs it with BMS_TEST_DATABASE_OFF_UTC=1.' . "\n");
         }
         bts_check(!is_file($appDir . '/_bonumark_stream/setup-key.php') && !is_file($attemptsPath), $tag . 'Installation deletes the setup key and its attempt record');
         bts_check(bts_http($base . $p . '/admin/', $visitor)['status'] === 200, $tag . 'The new owner is signed in to Admin');

@@ -23,6 +23,8 @@ require_once dirname(__DIR__) . '/fixtures/export-ignore.php';
 
 const BMR_PACKAGE_NAME = 'bonumark-stream';
 const BMR_MANIFEST = '_bonumark_stream/RELEASE-MANIFEST.json';
+/** The files whose change prepares a package: CI runs the strict release steps for it. */
+const BMR_STRICT_FILES = ['VERSION', BMR_MANIFEST];
 const BMR_LEDGER = 'BUILDS.json';
 
 /** The repository these tools belong to. */

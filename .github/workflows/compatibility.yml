@@ -1,5 +1,22 @@
 name: Compatibility
 
+# What runs, decided by the first job, the path filter:
+#
+# - A pull request runs three database setups, in six parts each: PHP 8.1 with
+#   MySQL 8.0, PHP 8.3 with the current MariaDB LTS, and PHP 8.5 with MySQL
+#   8.4 and the JIT in function mode. The tests that are only for some files,
+#   and the two JIT jobs, run when it changes one of them.
+# - A push to a release/ branch, and a run started by hand, run all six setups
+#   with every test, and the JIT jobs. A release branch's pull request runs the
+#   path filter and the lint jobs only: the push of the same commit counts.
+# - A push to main runs the path filter and the lint jobs only when it is a
+#   merge that repeats what its pull request's run passed, with the same
+#   files, and the run before it on main passed; otherwise all.
+# - A change to repository-only documents alone runs the path filter and the
+#   lint jobs; on main, only when the run before it passed.
+#
+# A job that is skipped has not passed. The path filter's log and the run's
+# summary say what a run left out, and why.
 on:
   push:
     branches:
@@ -21,32 +38,40 @@ on:
 permissions:
   contents: read
 
-# A newer push of a pull request stops the pull request's older run, which
-# would otherwise hold runners for a result nobody reads. Every other run has
-# a group of its own, by its run ID, and is never stopped: a push to main or
-# to a release branch, a manual run, and a pull request whose branch is a
-# release branch.
+# A newer push of a pull request, or to a release branch, stops the older run
+# of the same, which would otherwise hold runners for a result nobody reads.
+# Every other run has a group of its own, by its run ID, and is never stopped:
+# a push to main, and a run started by hand.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && format('compatibility-pr-{0}', github.event.pull_request.number) || format('compatibility-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('compatibility-pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && format('compatibility-push-{0}', github.ref) || format('compatibility-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') }}
 
 env:
-  # What a change is compared with: the pull request's base, the branch's
-  # previous head for a push, or the default branch for a push that creates
-  # a branch and for a manual run.
-  BMS_BASE_REVISION: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.event.repository.default_branch }}
+  # What a change is compared with: the pull request's base, main's previous
+  # head for a push to main, or main for a push to a release branch and a run
+  # started by hand. A release branch is compared with main at each push, not
+  # with its own last head: its last run is the one that counts, and has to
+  # see everything the branch changes.
+  BMS_BASE_REVISION: ${{ github.event.pull_request.base.sha || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.event.repository.default_branch }}
   BMS_BRANCH: ${{ github.head_ref || github.ref_name }}
 
 jobs:
-  # Whether the database jobs run. They are skipped for a change that
-  # touches only repository-only documents, Markdown files .gitattributes
-  # export-ignores, such as the roadmap; everything else runs them, the
-  # workflow included. See scripts/release/path-filter.php.
+  # What this run holds: all, a pull request's setups with the tests for the
+  # files it changes, or none of the database, setup and JIT jobs. See
+  # scripts/release/path-filter.php. For a push to main it asks GitHub for the
+  # runs of the pull request's head, which takes read access to actions.
   path-filter:
     name: Path filter
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      run: ${{ steps.filter.outputs.run }}
       database: ${{ steps.filter.outputs.database }}
+      jit: ${{ steps.filter.outputs.jit }}
+      parts: ${{ steps.filter.outputs.parts }}
+      setups: ${{ steps.filter.outputs.setups }}
     steps:
       - name: Check out source
         uses: actions/checkout@v5
@@ -57,16 +82,26 @@ jobs:
           php-version: '8.3'
           coverage: none
 
-      - name: Decide whether the database jobs run
+      - name: Decide what this run holds
         id: filter
-        run: php scripts/release/path-filter.php --fetch --event "$GITHUB_EVENT_NAME" --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BMS_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: php scripts/release/path-filter.php --fetch --event "$GITHUB_EVENT_NAME" --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH" --head-repository "$BMS_HEAD_REPOSITORY"
+
+      # A later push to main reads this step's name, to know what this run
+      # held, and with which files.
+      - name: "This run: ${{ steps.filter.outputs.says }}"
+        run: test -n "$BMS_CI_RUN"
+        env:
+          BMS_CI_RUN: ${{ steps.filter.outputs.run }}
 
   # PHP 8.4 and 8.5: every PHP file must lint without a deprecation, every
   # link in a Markdown file must lead to a file that is there, and the tests
   # that need no database must pass without printing a deprecation. These
-  # jobs answer in about a minute, and they are the only jobs that run for a
-  # change to repository-only documents. The database jobs below run the
-  # full suite on these versions too.
+  # jobs answer in about two minutes, and they run in every run, also in one
+  # that the path filter cut short. The database jobs below run the full suite
+  # on these versions too.
   php-next-lint:
     name: PHP ${{ matrix.php }} / lint and database-free tests
     runs-on: ubuntu-latest
@@ -184,13 +219,17 @@ jobs:
           exit "$failed"
 
   # The database tests, in parts. scripts/release/ci-tests.json is the one
-  # list of the tests each database setup runs, and scripts/release/
+  # list of the setups and of the tests each runs, and scripts/release/
   # ci-tests.php cuts a setup's list into parts of about equal time, by the
   # time each test took in that setup. Each part is a job with its own
   # database service and test tree, and, where its tests need them, earlier
   # sources, Chrome and earlier release ZIPs. It runs its tests one at a
   # time, and a test that fails does not stop the others. Each setup's check
   # below passes only when every one of its parts passed.
+  #
+  # The path filter names the parts, from the list: which setups this run has,
+  # with what PHP and database server, and how many parts each. The list says
+  # why each setup is there.
   php-database-parts:
     name: PHP ${{ matrix.php }} / ${{ matrix.database_label }} / part ${{ matrix.part }} of ${{ matrix.parts }}
     needs: path-filter
@@ -198,63 +237,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        # The setups, by their names in scripts/release/ci-tests.json, each
-        # in parts 1 to parts. ci-tests.php check reads these three lines.
-        setup: [php81-mysql, php81-mariadb, php83-mysql, php83-mariadb, php84-mariadb, php85-mysql]
-        part: [1, 2, 3]
-        parts: [3]
-        # job_index numbers the setups in this order, for the names of the
-        # browser evidence their parts upload.
-        include:
-          - setup: php81-mysql
-            php: '8.1'
-            database_image: 'mysql:8.0'
-            database_label: 'MySQL 8.0 floor'
-            job_index: 0
-          - setup: php81-mariadb
-            php: '8.1'
-            database_image: 'mariadb:10.6'
-            database_label: 'MariaDB 10.6 floor'
-            job_index: 1
-          # System's Chrome acceptance runs in the two PHP 8.3 setups, one for
-          # each server. The dead CSS browser regressions, which take about
-          # ten minutes, run in the MySQL one only, and its check uploads a
-          # release-candidate package on the strict path. The list says
-          # which setups run each test.
-          - setup: php83-mysql
-            php: '8.3'
-            database_image: 'mysql:8.4'
-            database_label: 'MySQL current LTS'
-            job_index: 2
-          - setup: php83-mariadb
-            php: '8.3'
-            database_image: 'mariadb:12.3'
-            database_label: 'MariaDB current LTS'
-            job_index: 3
-          # The newest PHP versions, each with one of the two servers. MariaDB
-          # 11.4 is the last LTS with innodb_snapshot_isolation off by
-          # default; the current LTS above has it on. This MariaDB server's
-          # own time zone is UTC+05:45, used by no test site, so a time
-          # written in the server's zone instead of UTC shows;
-          # BMS_TEST_DATABASE_OFF_UTC=1 makes a test that needs it fail if the
-          # server is on UTC after all. Both run with opcache's JIT on, PHP
-          # 8.4 in tracing mode and PHP 8.5 in function mode, so the whole
-          # list runs with the JIT in each mode: PHP 8.4 and 8.5 computed some
-          # loops wrongly in both (a PHP bug; see docs/COMPATIBILITY.md).
-          - setup: php84-mariadb
-            php: '8.4'
-            database_image: 'mariadb:11.4'
-            database_label: 'MariaDB 11.4 LTS, server at UTC+05:45'
-            database_time_zone: '<+0545>-5:45'
-            opcache_jit: tracing
-            job_index: 4
-          - setup: php85-mysql
-            php: '8.5'
-            database_image: 'mysql:8.4'
-            database_label: 'MySQL current LTS'
-            opcache_jit: function
-            job_index: 5
+      matrix: ${{ fromJSON(needs.path-filter.outputs.parts) }}
 
     services:
       database:
@@ -282,8 +265,11 @@ jobs:
     # The test database, for every step. The tests create and remove only
     # random bms_t* tables, and refuse to run without BMS_DB_DANGER_RESET=1.
     # BMS_PLAYWRIGHT_CORE_VERSION is the playwright-core the browser tests
-    # drive Chrome with; npm's cache below is kept for each version.
+    # drive Chrome with; npm's cache below is kept for each version. BMS_CI_RUN
+    # is what the path filter says this run holds: with it, every part and its
+    # setup's check cut the same list.
     env:
+      BMS_CI_RUN: ${{ needs.path-filter.outputs.run }}
       BMS_DB_HOST: 127.0.0.1
       BMS_DB_NAME: bonumark_ci
       BMS_DB_USER: bonumark
@@ -308,6 +294,11 @@ jobs:
           php-version: ${{ matrix.php }}
           extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml, opcache
           coverage: none
+          # A setup that names no JIT mode still has opcache's JIT on: on PHP
+          # 8.1 and 8.3 setup-php sets opcache.jit=1235 and a buffer of 256 MB,
+          # though PHP itself leaves the JIT off there. That stays so, since it
+          # is how a fault of the JIT on those versions was found (see
+          # docs/COMPATIBILITY.md). The step below prints what PHP has.
           ini-values: ${{ matrix.opcache_jit && format('opcache.jit={0}, opcache.jit_buffer_size=256M', matrix.opcache_jit) || '' }}
 
       - name: Show the PHP version and its opcache JIT setting
@@ -327,9 +318,9 @@ jobs:
       - name: Choose this part's tests
         id: part
         working-directory: ${{ github.workspace }}
-        # Prints the tests the cut gives this part, and tells the steps below
-        # what to prepare for them.
-        run: php scripts/release/ci-tests.php plan --setup ${{ matrix.setup }} --part ${{ matrix.part }} --parts ${{ matrix.parts }}
+        # Prints the tests the cut gives this part, and those the path filter
+        # left out of this run, and tells the steps below what to prepare.
+        run: php scripts/release/ci-tests.php plan --setup ${{ matrix.setup }} --run "$BMS_CI_RUN" --part ${{ matrix.part }} --parts ${{ matrix.parts }}
 
       - name: Rehearse a release with a test version, in this runner only
         if: ${{ inputs.rehearse_strict }}
@@ -445,7 +436,7 @@ jobs:
         # each failed test's output.
         if: ${{ !cancelled() }}
         working-directory: ${{ github.workspace }}
-        run: php scripts/release/ci-tests.php run --setup ${{ matrix.setup }} --part ${{ matrix.part }} --parts ${{ matrix.parts }} --results "$RUNNER_TEMP/bms-part-results"
+        run: php scripts/release/ci-tests.php run --setup ${{ matrix.setup }} --run "$BMS_CI_RUN" --part ${{ matrix.part }} --parts ${{ matrix.parts }} --results "$RUNNER_TEMP/bms-part-results"
 
       # The evidence of the browser tests, uploaded by the part that ran the
       # test, under the name it had before the tests ran in parts.
@@ -563,9 +554,10 @@ jobs:
   # Each setup's check, with the name the setup's one database job had
   # before its tests ran in parts. scripts/release/ci-tests.php verify reads
   # the results every part uploaded: the check passes only when every part
-  # of the setup passed and every test of the setup's list ran in exactly
-  # one part. On the strict path, PHP 8.3 / MySQL current LTS then uploads
-  # the release-candidate package, with the bytes its parts tested.
+  # of the setup passed and every test of the setup's list in this run ran in
+  # exactly one part; a part that was skipped left no results, and fails it.
+  # On the strict path, PHP 8.3 / MySQL current LTS then uploads the
+  # release-candidate package, with the bytes its parts tested.
   php-database-matrix:
     name: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
     needs: [path-filter, php-database-parts]
@@ -573,27 +565,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - setup: php81-mysql
-            php: '8.1'
-            database_label: 'MySQL 8.0 floor'
-          - setup: php81-mariadb
-            php: '8.1'
-            database_label: 'MariaDB 10.6 floor'
-          - setup: php83-mysql
-            php: '8.3'
-            database_label: 'MySQL current LTS'
-            release_candidate: true
-          - setup: php83-mariadb
-            php: '8.3'
-            database_label: 'MariaDB current LTS'
-          - setup: php84-mariadb
-            php: '8.4'
-            database_label: 'MariaDB 11.4 LTS, server at UTC+05:45'
-          - setup: php85-mysql
-            php: '8.5'
-            database_label: 'MySQL current LTS'
+      matrix: ${{ fromJSON(needs.path-filter.outputs.setups) }}
     defaults:
       run:
         shell: bash --noprofile --norc -euo pipefail {0}
@@ -621,7 +593,8 @@ jobs:
         # every part ran on the strict release path.
         env:
           BMS_CHECK_NAME: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
-        run: php scripts/release/ci-tests.php verify --setup ${{ matrix.setup }} --name "$BMS_CHECK_NAME" ${{ inputs.rehearse_strict && '--expect-strict' || '' }} "$RUNNER_TEMP/bms-part-results"
+          BMS_CI_RUN: ${{ needs.path-filter.outputs.run }}
+        run: php scripts/release/ci-tests.php verify --setup ${{ matrix.setup }} --run "$BMS_CI_RUN" --name "$BMS_CHECK_NAME" ${{ inputs.rehearse_strict && '--expect-strict' || '' }} "$RUNNER_TEMP/bms-part-results"
 
       - name: Build the release-candidate package
         if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}
@@ -657,11 +630,13 @@ jobs:
   # It runs the two Editor Recovery tests as scripts/release/ci-tests.json
   # gives them for the database setup of the same PHP version, with a
   # database server of that setup, Chrome, and the earlier builds the
-  # differential test runs.
+  # differential test runs. A pull request runs them when it changes a file of
+  # Editor Recovery, its tests or their fixtures, or the workflow: the list
+  # names the files.
   php-jit:
     name: PHP ${{ matrix.php }} / Editor Recovery with the JIT in function mode
     needs: path-filter
-    if: needs.path-filter.outputs.database == 'true'
+    if: needs.path-filter.outputs.jit == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
