@@ -1344,11 +1344,11 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       await open(url, phone); await offers(phone); await phone.click('[data-autosave-restore]'); await mode('markdown', phone);
       await phone.fill('#body_markdown', 'A whole evening on the phone.'); await phone.waitForTimeout(1800);
       const before = sent; await desk.waitForTimeout(3500);
-      same([sent - before, (await left(desk))[0]], [0, 'A whole evening on the phone.'], name + ': the editor that was left sends nothing, and the text of the phone stays on the server');
+      same([sent - before, await left(desk)], [0, ['A whole evening on the phone.', ['A few words from the desk.']]], name + ': the editor that was left sends nothing, the text of the phone stays on the server, and its own in its browser');
       await back(desk);
       same([(await banner(desk)).startsWith('Autosave found a newer server copy. This server copy follows your account. You can restore it, or discard it and keep the text shown here.'), await field('#body_markdown', desk)], [true, 'A few words from the desk.'], name + ': back at the desk, that text is offered, and its own is there still');
       // Typed on without a choice.
-      await desk.fill('#body_markdown', 'More words from the desk.'); await state(desk, 'A text of this ' + name + ' was kept elsewhere since you opened it. Yours is kept in this browser only, until you restore or discard that one.');
+      await desk.fill('#body_markdown', 'More words from the desk.'); await state(desk, 'A text of this ' + name + ' was kept elsewhere since you opened it. Your text is kept in this browser only, until you restore or discard that one.');
       same(await left(desk), ['A whole evening on the phone.', ['More words from the desk.']], name + ': typed on, it doesn\'t write over it, and this browser keeps what was typed');
       await desk.click('[data-autosave-restore]');
       same([await field('#body_markdown', desk), /^Restored server autosave from [^.]+M\. What was here is kept in this browser\.$/.test(await desk.textContent('[data-editor-save-state]'))], ['A whole evening on the phone.', true], name + ': restored, it takes the place of what was typed, which this browser keeps');
@@ -1378,8 +1378,25 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       const seen = [];
       for (let number = 0; number < 3 && await desk.locator('[data-autosave-banner]').isVisible(); number += 1) { await desk.click('[data-autosave-restore]'); seen.push(await field('#body_markdown', desk)); await desk.reload(); await desk.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await desk.waitForTimeout(700); if (number === 0) { await desk.click('[data-autosave-discard]'); await desk.waitForTimeout(500); } }
       same([...new Set(seen)].sort(), ['The desk again.', 'The last from the phone.'], name + ': after a reload the desk offers both, one after the other');
+      const empty = async () => { for (const on of [desk, phone]) { await on.goto(base + '/admin/tools.php'); await on.evaluate(() => localStorage.clear()); await open(url, on); await on.waitForTimeout(500); if (await on.locator('[data-autosave-banner]').isVisible()) { await on.click('[data-autosave-discard]'); await on.waitForTimeout(500); } await on.goto('about:blank'); } };
+      // The phone is offered the text of the desk, goes on without it and saves.
+      await empty(); await open(url, desk); await mode('markdown', desk); await desk.fill('#body_markdown', 'Left at the desk.'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200);
+      await open(url, phone); await offers(phone); await mode('markdown', phone); await phone.fill('#body_markdown', 'Written on the phone instead.'); await saved(phone); await phone.goto('about:blank');
+      await state(desk, 'The server does not have your last autosave any more: it was saved over or discarded elsewhere. Your text is kept in this browser only.');
+      const still = await left(desk); await desk.goto('about:blank'); await open(url, desk); await offers(desk); const again = await banner(desk); await desk.click('[data-autosave-restore]');
+      same([still, again.startsWith('Autosave found a local browser backup.'), await field('#body_markdown', desk)], [['', ['Left at the desk.']], true, 'Left at the desk.'], name + ': saved over on the phone, the text of the desk is kept in its browser, which says so and offers it');
+      await saved(desk); await open(url, desk); await desk.waitForTimeout(600);
+      same([await desk.locator('[data-autosave-banner]').isVisible(), (await left(desk))[1]], [false, []], name + ': and once it is saved, nothing of it is left');
+      // Typed on the phone last, and not autosaved before the desk's was.
+      await open(url, phone); await mode('markdown', phone); await mode('markdown', desk); const none = (route) => route.request().method() === 'POST' ? route.abort() : route.fallback();
+      await phone.route('**/admin/autosave.php', none); await desk.fill('#body_markdown', 'Typed at the desk.'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200); await desk.goto('about:blank');
+      await phone.fill('#body_markdown', 'Typed on the phone, later.'); await state(phone, 'Autosave failed'); await phone.unroute('**/admin/autosave.php', none); await state(phone, 'was kept elsewhere since you opened it'); await phone.goto('about:blank');
+      await open(url, phone); await offers(phone); const first2 = await banner(phone); await phone.click('[data-autosave-restore]'); await mode('markdown', phone); const restored = await field('#body_markdown', phone);
+      await phone.fill('#body_markdown', 'Typed on the phone, and on.'); await state(phone, 'was kept elsewhere since you opened it');
+      const both = await left(phone);
+      same([first2.includes('discard it to see another text of this ' + name), restored, both[0], both[1].includes('Typed on the phone, and on.'), (await banner(phone)).startsWith('Autosave found a newer server copy.')], [true, 'Typed on the phone, later.', 'Typed at the desk.', true, true], name + ': of two texts the one typed last is offered first, and what is typed on in it doesn\'t write over the other one');
       // What is offered until the owner chooses doesn't go on to the Page.
-      for (const on of [desk, phone]) { await on.goto(base + '/admin/tools.php'); await on.evaluate(() => localStorage.clear()); await on.goto('about:blank'); }
+      await empty();
     }
     await own.context.close(); await other.context.close();
   });
@@ -1905,8 +1922,11 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         same([await back()], [stored.trim()], 'Back to an editor the owner left shows ' + name + ' the stored text');
         await theirs.waitForTimeout(400); shown.push(await box(theirs).inputValue()); await theirs.goto(base + url); await theirs.waitForTimeout(900);
         shown.push(await theirs.locator('[data-autosave-banner]').isVisible(), (await theirs.inputValue('#body_markdown')).trim() === stored.trim());
+        // An autosave of theirs deletes no copy of the owner's.
+        await theirs.click('#editor-tab-markdown'); await theirs.fill('#body_markdown', 'Typed by second.'); await theirs.locator('[data-editor-save-state]', {hasText: 'Autosaved to server'}).waitFor();
+        shown.push(await theirs.evaluate(() => Object.keys(localStorage).some((key) => /\/edit\.php:/.test(key) && JSON.parse(localStorage.getItem(key)).markdown === 'Typed by the owner, more for second.')));
       }
-      same(shown, name === 'second' ? [0, 0, '', false, true] : [0, 0], 'Nothing was posted or saved, and ' + name + ' is shown nothing of it');
+      same(shown, name === 'second' ? [0, 0, '', false, true, true] : [0, 0], 'Nothing was posted or saved, and ' + name + ' is shown nothing of it');
       await theirs.close();
     }
     // Signed out, this browser keeps the text for its account.

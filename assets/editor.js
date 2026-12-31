@@ -5793,8 +5793,17 @@
           localStorage.removeItem(saved.place);
         } catch (error) {}
       }
+      // A copy another account keeps under this post's key goes by its editor's
+      // name from here on, so this page neither deletes it nor writes over it.
+      function leaveOtherAccounts() {
+        try {
+          const saved = JSON.parse(localStorage.getItem(autosaveKeyValue()));
+          if (saved && saved.account && saved.account !== fieldValue('input[name="form_account"]')) { moveCopy(Object.assign(saved, { place: autosaveKeyValue() }), saved.editor); }
+        } catch (error) {}
+      }
       // Deletes this post's browser copy. Copies of other posts stay.
       function clearBrowserAutosave() {
+        leaveOtherAccounts();
         try {
           localStorage.removeItem(autosaveKeyValue());
           localStorage.removeItem(autosaveEarlierKey);
@@ -5978,8 +5987,11 @@
       // elsewhere, and with stays as that of one beside which the server keeps
       // another editor's text. Says whether it could.
       function keepBrowserCopy(apart) {
+        if (!apart) { leaveOtherAccounts(); }
         try {
           const localSnapshot = Object.assign(snapshot(), { source: 'browser' }, apart || {});
+          // One that stays goes by when it was typed: of two, the later is offered first.
+          if (localSnapshot.stays && typedAt) { localSnapshot.savedAt = new Date(typedAt).toISOString(); }
           localStorage.setItem(apart ? autosaveOlderKeys + localSnapshot.editor : autosaveKeyValue(), JSON.stringify(localSnapshot));
           keptHere.browser = localSnapshot.markdown;
           return true;
@@ -6152,6 +6164,9 @@
         // A text that is on the server too is not in this browser only.
         const saved = offered.filter(function (copy) { return copy.place === 'server' && copy.markdown === offered[0].markdown; })[0] || offered[0];
         copiesBehind = offered.filter(function (copy) { return copy !== saved; });
+        // The server's counts as shown when it is this one, or an earlier one of
+        // its editor's. Another editor's that waits behind it doesn't yet.
+        offered.forEach(function (copy) { if (copy.place === 'server' && !copy.cameLater && sameEditor(saved, copy)) { shownCopy = copy; } });
         showRestoreBanner(saved, (saved.source === 'browser' ? 'Restored local browser backup from ' : 'Restored server autosave from ') + keptAt(saved),
           copiesBehind.filter(function (other) { return !sameEditor(saved, other); })[0]);
         return true;
@@ -6169,17 +6184,38 @@
         there.cameLater = true;
         return offerCopies([there].concat(offeredCopy || [], copiesBehind));
       }
-      // Looks for one when the owner comes back to this page, as from another
-      // device. What was typed here stays in it.
+      // Keeps what is here in this browser until the owner has chosen, and says
+      // why. Says whether it could.
+      function keepHere(why, until) {
+        const kept = keepBrowserCopy({ stays: true });
+        showSaveState(why + ' ' + (kept ? 'Your text is kept in this browser only' + until + '.' : 'This browser could not keep a copy of your text.'), 'warning');
+        return kept;
+      }
+      function keptElsewhere() {
+        return 'A text ' + (fieldValue('input[name="post_id"]') ? 'of this ' + contentKind() + ' was kept elsewhere since you opened it.' : 'for a new ' + contentKind() + ' was kept elsewhere since you opened this one.');
+      }
+      // Looks at what the server keeps of the post. A later text of another
+      // editor is offered, and what was typed here stays in it. An editor that
+      // nobody typed in since its last autosave sends nothing. Where the server
+      // doesn't have that one any more, as after a save on another device, it
+      // stays in this browser until the owner restores or discards it.
       let lookedAt = Date.now();
-      function lookForLaterCopy() {
-        if (!autosaveEnabled || document.hidden || Date.now() - lookedAt < 5000 || (refused && !typed)) { return; }
+      function lookAtServer() {
         lookedAt = Date.now();
         serverCopy().then(function (there) {
-          if (!there || there.editor === fieldValue('input[name="autosave_editor"]') || isEarlierHere(there)
-            || (shownCopy && shownCopy.savedAt === there.savedAt && shownCopy.editor === there.editor)) { return; }
-          offerLater(there);
+          if (there === undefined || (there && there.editor === fieldValue('input[name="autosave_editor"]'))) { return; }
+          const offered = !!there && !isEarlierHere(there) && !(shownCopy && shownCopy.savedAt === there.savedAt && shownCopy.editor === there.editor) && offerLater(there);
+          if (!dirty || toAutosave || (there && there.markdown.indexOf(currentMarkdown().trim()) !== -1)) { return; }
+          if (!keepHere(offered ? keptElsewhere() : 'The server does not have your last autosave any more: it was saved over or discarded elsewhere.', offered ? ', until you restore or discard that one' : '')) {
+            // Then it goes there again.
+            toAutosave = true;
+          }
         });
+      }
+      // When the owner comes back to this page, as from another device.
+      function lookForLaterCopy() {
+        if (!autosaveEnabled || document.hidden || Date.now() - lookedAt < 5000 || (refused && !typed)) { return; }
+        lookAtServer();
       }
       window.addEventListener('focus', lookForLaterCopy);
       document.addEventListener('visibilitychange', lookForLaterCopy);
@@ -6194,14 +6230,18 @@
             return !!saved && (!refused || saved.editor === own) && !isEarlierHere(saved);
           }).sort(newestFirst));
           if (server && (!refused || server.editor === own)) {
-            shownCopy = server;
+            if (!offered || !isWorthOffering(server) || isEarlierHere(server)) { shownCopy = server; }
             if (server.markdown === currentMarkdown()) { toAutosave = false; }
           }
           if (!offered && server !== undefined && !(server && isWorthOffering(server) && !isEarlierHere(server))) { heldBack = false; }
         });
       }
       function runAutosave() {
-        if (!autosaveEnabled || !dirty || !toAutosave) { return; }
+        if (!autosaveEnabled || !dirty) { return; }
+        if (!toAutosave) {
+          lookAtServer();
+          return;
+        }
         if (heldBack) {
           if (!offeredCopy) { offerNewestCopy(); }
           return;
@@ -6216,8 +6256,7 @@
             showSaveState('This ' + contentKind() + ' changed elsewhere since you opened it. '
               + (keepBrowserCopy({ older: true }) ? 'Your text is kept in this browser only.' : 'This browser could not keep a copy of your text.'), 'warning');
           } else if (result === 'newer') {
-            showSaveState('A text ' + (fieldValue('input[name="post_id"]') ? 'of this ' + contentKind() + ' was kept elsewhere since you opened it. ' : 'for a new ' + contentKind() + ' was kept elsewhere since you opened this one. ')
-              + (keepBrowserCopy({ stays: true }) ? 'Yours is kept in this browser only, until you restore or discard that one.' : 'This browser could not keep a copy of yours.'), 'warning');
+            keepHere(keptElsewhere(), ', until you restore or discard that one');
           } else if (result !== 'saved') {
             saveBrowserAutosaveFallback();
           }
@@ -6288,6 +6327,12 @@
         typedAt = parseAutosaveTimestamp(was.savedAt);
         toAutosave = true;
         heldBack = true;
+        // What that editor kept in this browser goes on by this one's name, so
+        // that a save forgets it.
+        const kept = was.editor ? browserCopyUnder(autosaveOlderKeys + was.editor) : null;
+        if (kept && kept.stays && keepBrowserCopy({ stays: true })) {
+          try { localStorage.removeItem(kept.place); } catch (error) {}
+        }
         showSaveState('Not saved. Your changes are here.', 'dirty');
       }
       const navigation = window.performance && window.performance.getEntriesByType ? window.performance.getEntriesByType('navigation')[0] : null;
