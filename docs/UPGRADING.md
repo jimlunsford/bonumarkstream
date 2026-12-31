@@ -26,6 +26,7 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **Shift+Enter in a heading or a list item does what Enter does.** The Visual pane showed a line break there that was stored as a space, since each of them is one line in Markdown. In a paragraph it is a line break, as before.
 - **The bar at the top of Admin covers nothing you type in or stop at.** On a phone, a letter typed in the Markdown box after scrolling down to the Publish card left its line under the bar, and Shift+Tab stopped at controls behind it.
 - **The boxes that say a list is empty have space at their sides again,** on Content, Pages, Comments and Media.
+- **A post that is only a link card can be restored from Revisions.** View, Compare and the list offered no Restore for it, as if it held nothing.
 
 ## v0.8.12 development build
 
