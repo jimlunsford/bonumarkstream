@@ -1478,6 +1478,8 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       on = off.page; await on.goBack(); await ready(); await back();
       const kept = await shown(); await type(' Typed past it.'); await back(); const past = await shown(); await on.click('[data-autosave-restore]');
       same([kept.slice(0, 3), past, (await field('#body_markdown', on)).trim()], [['Saved elsewhere.', 'Saved elsewhere.', true], ['Saved elsewhere. Typed past it.', 'Saved elsewhere. Typed past it.', true, 'Not saved. Your changes are here.'], 'Some text. And what I typed.'], name + ': also where autosave is off, until the owner has chosen, and beside what is typed past the offer');
+      await on.goto(base + '/admin/tools.php'); await open(url, on); await ready(); const aside = await shown(); await on.click('[data-autosave-restore]');
+      same([aside.slice(0, 3), (await field('#body_markdown', on)).trim()], [['Saved elsewhere.', 'Saved elsewhere.', true], 'Saved elsewhere. Typed past it.'], name + ': and what the one restored took the place of is offered when the editor opens again');
       await on.goto('about:blank'); on = own.page;
       await on.click('[data-autosave-discard]'); await on.waitForTimeout(500); await back();
       same((await shown()).slice(0, 3), ['Saved elsewhere.', 'Saved elsewhere.', false], name + ': once it is discarded, it does not come back');
@@ -1496,6 +1498,22 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       }
       await on.goto('about:blank');
     }
+    // Autosaved by hand here, so that a page can be left before its next autosave.
+    const hand = await newContext(); await hand.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => { if (time === 30000) { window.autosaveNow = run; return 0; } return every(run, time); }; });
+    on = hand.page; const post = '/admin/edit.php?id=' + ids.backed; await open(post, on); await mode('visual', on); await type(' Autosaved.'); await on.evaluate(() => window.autosaveNow()); await state('Autosaved to server'); await on.waitForTimeout(1200); await type(' The last sentence.');
+    await on.goto(base + '/admin/tools.php'); await open(post, on); await on.locator('[data-autosave-restore]').waitFor(); await on.click('[data-autosave-restore]'); const without = (await shown())[0]; await on.goBack(); await on.goBack(); await ready();
+    same([without.endsWith(' Autosaved.'), (await shown())[0].endsWith(' Autosaved. The last sentence.'), (await shown())[3]], [true, true, 'Not saved. Your changes are here.'], 'Its last autosave restored on another page of the tab, Back shows what was typed after it');
+    // Sent, and lost on its way, before another device saved.
+    const gone = (route) => route.request().method() === 'POST' && route.request().isNavigationRequest() ? route.fulfill({status: 502, contentType: 'text/html', body: 'Bad gateway'}) : route.fallback();
+    await mode('markdown', on); await on.fill('#body_markdown', 'Sent, and lost.'); await hand.context.route('**/admin/edit.php*', gone); await save('.publish-main-button', on); await hand.context.unroute('**/admin/edit.php*', gone); await on.waitForTimeout(2200);
+    await open(post, other.page); await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved elsewhere since.'); await save('.publish-main-button', other.page); await other.page.goto('about:blank'); await on.goBack(); await ready();
+    const lostOne = await shown(); await on.click('[data-autosave-restore]'); same([lostOne.slice(0, 3), (await shown())[1]], [['Saved elsewhere since.', 'Saved elsewhere since.', true], 'Sent, and lost.'], 'A text whose save never arrived is offered after Back, also where another device has saved since');
+    // More pages are left than the tab keeps the words of: the browser has the first one's.
+    await on.goto(base + '/admin/tools.php'); await on.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await open(post, on); await mode('markdown', on); await on.fill('#body_markdown', 'Left first.');
+    const others = [ids.code, ids.paste, ids.intent, ids.other, ids.copies, ids.typedon]; for (const id of others) { await open('/admin/edit.php?id=' + id, on); await mode('markdown', on); await on.fill('#body_markdown', 'Left as well.'); }
+    for (const id of others) { await on.goBack(); } await ready();
+    same([(await shown())[1], (await shown())[3], await on.evaluate(() => Object.values(sessionStorage).filter((kept) => kept.includes('Left')).length <= 5)], ['Left first.', 'Not saved. Your changes are here.', true], 'Left before five others in one tab, a text is there after Back too');
+    await hand.context.close(); on = own.page;
     // New Page: left, it is there again; made, it is not.
     await open('/admin/page-new.php', on); await on.fill('#page_title', 'A new one'); await mode('visual', on); await type('Its first words.'); await back();
     same([(await shown()).slice(0, 2), await field('#page_title', on), await field('#page_slug', on)], [['Its first words.', 'Its first words.'], 'A new one', 'a-new-one'], 'New Page: what was typed is there after Back');

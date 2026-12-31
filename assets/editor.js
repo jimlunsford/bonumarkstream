@@ -5769,7 +5769,7 @@
         if (saved.place.indexOf(autosaveOlderKeys) === 0) { moveCopy(saved, fieldValue('input[name="autosave_editor"]')); }
         if (saved.place === 'server') { shownCopy = saved; }
         wentThrough[saved.editor] = parseAutosaveTimestamp(saved.savedAt);
-        forgetLeft(saved.editor);
+        forgetLeft(saved);
         offeredCopy = null;
         copiesBehind = [];
         showText(saved.title || null, saved.slug || null, saved.markdown);
@@ -5866,7 +5866,7 @@
         const gone = copiesBehind.concat(offered).filter(function (saved) { return next.indexOf(saved) === -1; });
         gone.forEach(function (saved) {
           discardedTexts.push(saved.markdown);
-          forgetLeft(saved.editor);
+          forgetLeft(saved);
           if (saved.place === 'server') { shownCopy = saved; }
         });
         offeredCopy = null;
@@ -6351,10 +6351,11 @@
             // As the fields have them, also where the site made them.
             beside: [titleField ? titleField.value : null, slugField ? slugField.value : null]
           });
-          // The last few are enough.
+          // The last few are enough. Of an older one the browser's own fields
+          // are what is left.
           Object.keys(sessionStorage).filter(function (key) { return key.indexOf(leftKeys) === 0; }).map(function (key) {
             return { key: key, leftAt: (JSON.parse(sessionStorage.getItem(key)) || {}).leftAt || 0 };
-          }).sort(function (first, second) { return second.leftAt - first.leftAt; }).slice(4).forEach(function (old) { sessionStorage.removeItem(old.key); });
+          }).sort(function (first, second) { return second.leftAt - first.leftAt; }).slice(4).forEach(function (old) { sessionStorage.setItem(old.key, '{"gone":true}'); });
           sessionStorage.setItem(leftKey, JSON.stringify(now));
         } catch (error) {
           // Then the fields that the browser puts back are all there is.
@@ -6362,11 +6363,12 @@
         }
       }
       // Forgets what an editor left in this tab: the owner restored or
-      // discarded its text elsewhere.
-      function forgetLeft(editor) {
+      // discarded that text, saved, elsewhere. What was typed after it stays.
+      function forgetLeft(saved) {
         try {
-          Object.keys(sessionStorage).forEach(function (key) {
-            if (editor && key.indexOf(leftKeys) === 0 && (JSON.parse(sessionStorage.getItem(key)) || {}).editor === editor) { sessionStorage.removeItem(key); }
+          Object.keys(sessionStorage).filter(function (key) { return key.indexOf(leftKeys) === 0; }).forEach(function (key) {
+            const was = JSON.parse(sessionStorage.getItem(key)) || {};
+            if (saved.editor && was.editor === saved.editor && (was.markdown === saved.markdown || parseAutosaveTimestamp(was.savedAt) <= parseAutosaveTimestamp(saved.savedAt))) { sessionStorage.removeItem(key); }
           });
         } catch (error) {}
       }
@@ -6404,11 +6406,15 @@
       // or here, where it kept none.
       Promise.resolve().then(function () {
         try { left = JSON.parse(sessionStorage.getItem(leftKey)); } catch (error) {}
+        if (left && left.gone) {
+          left = null;
+          wasHere = false;
+        }
         // Another account's, or another post's, is not for this page.
         const ours = !!left && left.key === autosaveKeyValue() && isThisPostsCopy(left);
         const sameVersion = ours && left.version === fieldValue('input[name="content_hash"]');
         const maybeSaved = ours && left.sent && (!sameVersion || !fieldValue('input[name="post_id"]'));
-        const isKept = maybeSaved && [browserCopy()].concat(olderCopies()).some(function (saved) { return !!saved && saved.markdown === left.markdown; });
+        const isKept = maybeSaved && [browserCopy()].concat(olderCopies()).some(function (saved) { return !!saved && saved.markdown === left.markdown && isWorthOffering(saved); });
         const isHere = ours && left.beside.concat(left.markdown).every(function (was, index) { return was === null || was.trim() === String(fieldValues()[index]).trim(); });
         const behind = ours && goneBack ? left.behind : null;
         if (ours && !isKept && !isHere) {
@@ -6423,7 +6429,12 @@
         if (behind) { offerCopies([Object.assign(behind, { place: leftKey })].concat(offeredCopy || [])); }
         shownFields = fieldValues();
         edits = 0;
-        if (autosaveEnabled) { offerNewestCopy(); }
+        if (autosaveEnabled) {
+          offerNewestCopy();
+        } else {
+          // What another text took the place of here was said to be kept.
+          offerCopies([].concat(offeredCopy || [], copiesBehind, olderCopies().filter(function (saved) { return saved.stays; })));
+        }
       });
       // The browser puts the fields back once the page has loaded. They keep
       // what the page shows. A text from before an upgrade, when this tab noted
