@@ -899,9 +899,9 @@ bts_section('What v0.8.7 made of a post that begins with a tag follows its text'
     // From a site whose name has quotation marks, where v0.8.5 made it after
     // this one was installed: all three are of those versions.
     bts_run($site, "bms_set_setting('site_name', 'The \"Boat\" Blog'); bts_out(true);");
-    $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
-    $day = $now->setTimezone(new DateTimeZone('America/Indiana/Indianapolis'));
-    $id = (int)(pv_import($site, $owner, 'full-export.zip', pv_export(1, ['posts/published/quoted.md' => [['title' => 'Media post from ' . $day->format('M j, Y'), 'seo_title' => 'Media post from ' . $day->format('M j, Y'), 'description' => 'Short-form stream post from The \\"Boat\\" Blog on ' . $day->format('F j, Y') . '.', 'slug' => 'quoted', 'status' => 'published', 'date' => $now->format('Y-m-d'), 'stream_created_at' => $now->format('Y-m-d H:i:s')], $tagged('barge')]], '0.8.5'), ['target_status' => 'original'])['quoted'] ?? 0);
+    // An export has the site's own times, as this site's clock is that one's.
+    $day = new DateTimeImmutable('now', new DateTimeZone('America/Indiana/Indianapolis'));
+    $id = (int)(pv_import($site, $owner, 'full-export.zip', pv_export(1, ['posts/published/quoted.md' => [['title' => 'Media post from ' . $day->format('M j, Y'), 'seo_title' => 'Media post from ' . $day->format('M j, Y'), 'description' => 'Short-form stream post from The \\"Boat\\" Blog on ' . $day->format('F j, Y') . '.', 'slug' => 'quoted', 'status' => 'published', 'date' => $day->format('Y-m-d'), 'stream_created_at' => $day->format('Y-m-d H:i:s')], $tagged('barge')]], '0.8.5'), ['target_status' => 'original'])['quoted'] ?? 0);
     bts_expect($id > 0 && pv_post($site, $id)['status'] === 'published', 'An export of v0.8.5 brings one with a backslash before each quotation mark');
     bts_check_same($values($id), ['The barge moved from the old blog', 'The barge moved from the old blog', 'The barge moved from the old blog. More of it.'], 'What it is called here, made right as an upgrade makes it');
     $check('That one', $id, $all);
