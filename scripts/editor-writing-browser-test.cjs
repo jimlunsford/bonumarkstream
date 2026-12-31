@@ -918,8 +918,11 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         const at = range.startContainer.childNodes[range.startOffset] || range.startContainer;
         line = Array.from(range.getClientRects()).pop() || (at.nodeType === Node.ELEMENT_NODE ? at : at.parentElement).getBoundingClientRect();
       }
+      // On a phone the bar with Save Draft stands over the bottom of the page.
+      const bar = document.querySelector('[data-editor-mobile-action-bar]');
+      const low = bar.offsetHeight && getComputedStyle(bar).visibility !== 'hidden' ? bar.getBoundingClientRect().top : innerHeight;
       // The browser shows the letters, not the space a line has around them.
-      return [line.top >= Math.max(0, box.top) - 4 && line.bottom <= Math.min(innerHeight, box.bottom) + 4, Math.round(pane.scrollTop)];
+      return [line.top >= Math.max(0, box.top) - 4 && line.bottom <= Math.min(low, box.bottom) + 4, Math.round(pane.scrollTop)];
     }, selector);
     for (const [width, height, name] of [[1440, 900, 'a desk'], [390, 844, 'a phone']]) {
       await page.setViewportSize({width, height});

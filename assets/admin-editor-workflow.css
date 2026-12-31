@@ -210,7 +210,11 @@ body.bonumark-admin .editor-mobile-action-bar {
 
   body.bonumark-admin.has-editor-mobile-actions {
     --editor-mobile-action-reserve: calc(84px + env(safe-area-inset-bottom));
-    scroll-padding-bottom: var(--editor-mobile-action-reserve);
+  }
+
+  /* The window keeps the line that is typed on above the bar. */
+  html:has(> body.bonumark-admin.has-editor-mobile-actions) {
+    scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom));
   }
 
   body.bonumark-admin .editor-sidebar-column {

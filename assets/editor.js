@@ -3155,12 +3155,27 @@
     return { top: top, bottom: top + high };
   }
 
+  // The part of the window that shows the pane: between the bars that stay over
+  // the page, at its top and, on a phone, at its bottom.
+  function windowPart(surface) {
+    const pane = surface.getBoundingClientRect();
+    const bar = function (at) {
+      let node = document.elementFromPoint(pane.left + pane.width / 2, at);
+      while (node && !/^(fixed|sticky)$/.test(window.getComputedStyle(node).position)) { node = node.parentElement; }
+      return node && !node.contains(surface) ? node.getBoundingClientRect() : null;
+    };
+    const above = bar(1);
+    const below = bar(window.innerHeight - 2);
+    return { top: above ? above.bottom : 0, bottom: below ? below.top : window.innerHeight };
+  }
+
   // Whether that line can be seen, in the pane and in the window.
   function caretLineShows(surface) {
     const line = caretLine(surface);
     if (!line) { return false; }
     const pane = surface.getBoundingClientRect();
-    return line.top >= Math.max(0, pane.top) - 1 && line.bottom <= Math.min(window.innerHeight, pane.bottom) + 1;
+    const part = windowPart(surface);
+    return line.top >= Math.max(part.top, pane.top) - 1 && line.bottom <= Math.min(part.bottom, pane.bottom) + 1;
   }
 
   // Brings that line into the middle, of the pane and of the window, where it
@@ -3176,8 +3191,9 @@
     }
     const top = line.top - (surface.scrollTop - was);
     const bottom = line.bottom - (surface.scrollTop - was);
-    if (top < 0 || bottom > window.innerHeight) {
-      window.scrollBy(0, (top + bottom - window.innerHeight) / 2);
+    const part = windowPart(surface);
+    if (top < part.top || bottom > part.bottom) {
+      window.scrollBy(0, (top + bottom - part.top - part.bottom) / 2);
     }
   }
 
