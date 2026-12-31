@@ -236,16 +236,42 @@
     return { fields: fields, place: place, files: files.length, photos: files.length > 0 && files.every(function (file) { return /^image\//.test(file.type || ''); }) };
   }
 
-  // Whether two composers have the same beside their words, but for files.
-  function sameBeside(one, other) {
-    return JSON.stringify([one.fields, one.place]) === JSON.stringify([other.fields, other.place]);
+  // What besideWords() found, but for files, as one text to compare it by.
+  function besideAsText(beside) {
+    return JSON.stringify(Object.keys(beside.fields).sort().map(function (name) { return [name, beside.fields[name]]; }));
+  }
+
+  // What the site can have beside the words of this form's text, as far as its
+  // page knows: what the form had as it opened, and has each time it is sent.
+  function siteBeside(form) {
+    return JSON.parse(form.dataset.composerSiteBeside || '[]');
+  }
+
+  function noteSiteBeside(form) {
+    form.dataset.composerSiteBeside = JSON.stringify(siteBeside(form).concat([besideAsText(besideWords(form))]));
+  }
+
+  // What comes back beside the words of copy, in a composer that the site has
+  // filled with that text. It is what the copy has, where the copy's page knew
+  // what the site has (siteBeside()). Otherwise another device has changed that
+  // since: it stays, such as the time it is meant for, and the copy only adds
+  // what it lacks.
+  function besideOfBoth(form, copy) {
+    var there = besideWords(form);
+    if (!copy.beside || (copy.site || []).indexOf(besideAsText(there)) !== -1) {
+      return copy.beside;
+    }
+    var fields = Object.assign({}, copy.beside.fields);
+    if (there.place) { delete fields.location_display_mode; }
+    return Object.assign({}, copy.beside, { fields: Object.assign(fields, there.fields), place: there.place || copy.beside.place });
   }
 
   // Keeps the composer's text in this browser, with the name of its page, the
   // key the site knows the form by, the text the composer opened with, which
   // text the site keeps of it (had, as composer_from says it), its account, and
-  // what stands beside the words (besideWords()). unanswered says that no
-  // answer told what became of it: it can be posted all the same.
+  // what stands beside the words (besideWords()), here and with the site
+  // (siteBeside()). unanswered says that no answer told what became of it: it
+  // can be posted all the same.
   function keepComposerCopy(form, unanswered) {
     var body = form.querySelector('[data-stream-body]');
     var key = composerCopyKey(form);
@@ -255,7 +281,7 @@
       }
       var others = copiesToLeave(form);
       var before = ownComposerCopy(form);
-      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from'), account: composerField(form, 'form_account'), beside: besideWords(form), unanswered: unanswered === true || Boolean(before && before.unanswered) };
+      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from'), account: composerField(form, 'form_account'), beside: besideWords(form), site: siteBeside(form), unanswered: unanswered === true || Boolean(before && before.unanswered) };
       storeCopies(key, others.concat([copy]));
       form.dataset.composerCopy = copy.savedAt;
       return true;
@@ -328,7 +354,7 @@
     // A composer that the site filled with a kept text has that copy as its own.
     var own = copies.filter(function (copy) { return copy.body === textarea.value; }).pop();
     var later = own || empty ? null : copies.filter(function (copy) { return isWrittenOnFrom(form, textarea, copy); }).pop();
-    if (own && !empty && own.beside && !sameBeside(own.beside, besideWords(form))) {
+    if (own && !empty && own.beside && besideAsText(besideOfBoth(form, own)) !== besideAsText(besideWords(form))) {
       // The same words, with another title, place or time since.
       later = own;
     }
@@ -337,7 +363,7 @@
     }
     if (later) {
       textarea.value = later.body;
-      var had = fill(later.beside);
+      var had = fill(besideOfBoth(form, later));
       composerCopyLine(form, 'Restored what you wrote last, ' + keptWhen(later) + had.what + '. ' + isPosted(later, unknown) + had.also);
     }
     var others = otherComposerCopies(form);
@@ -592,6 +618,7 @@
     // answer be lost, it isn't older than what the site has.
     var own = ownComposerCopy(form);
     if (own && own.body !== form.querySelector('[data-stream-body]').value) { keepComposerCopy(form); }
+    noteSiteBeside(form);
     // Whether an answer says what became of the text.
     var told = false;
     return sendComposer(form).then(function (answer) {
@@ -1412,6 +1439,7 @@
       }
 
       if (textarea) {
+        noteSiteBeside(form);
         forgetSavedCopies(form, function (unknown) {
           restoreComposerCopy(form, textarea, fillBeside, unknown);
           // Once the site has answered; what is here before that is seen to below.

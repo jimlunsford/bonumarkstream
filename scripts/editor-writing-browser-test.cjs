@@ -1893,6 +1893,15 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([await box.inputValue(), await tab.evaluate(async () => (await (await fetch('/stream/')).text()).includes('Kept past its time.'))], ['Kept past its time.', false], 'and nothing goes out at once');
     await tab.locator('.stream-compose-discard').click(); await tab.waitForTimeout(300);
     same([await holds(), await line()], [['', '', '', '', false, 'exact', '', 'Post', 0], ''], 'Discarded, nothing beside it is left either');
+    // Refused, so the site keeps it too, and given another time on another device since.
+    const phone = await newContext(); const press = async (on) => { await on.evaluate(() => document.querySelectorAll('[data-composer-error]').forEach((said) => { said.textContent = ''; })); await on.locator('[data-stream-primary-submit]').first().click(); await on.locator('[data-composer-error]:not(:empty)').first().waitFor(); };
+    const menu = async (on) => { await on.locator('[data-stream-more-menu] summary').first().click(); await on.locator('[data-stream-advanced-toggle]').first().click(); };
+    await box.click(); await box.fill('Kept for the evening.'); await menu(tab); await tab.fill('#stream_slug_front', 'stream'); await tab.locator('[data-stream-schedule-toggle]').first().click(); await tab.fill('[data-stream-scheduled-at]', time); await press(tab);
+    await tab.fill('#stream_title_front', 'Its title'); await own.context.clearCookies(); await press(tab);
+    const later = time.replace('-03-05T09:30', '-03-05T19:30'); await phone.page.goto(base + '/'); await phone.page.fill('[data-stream-scheduled-at]', later); await press(phone.page); await phone.context.close();
+    await again();
+    same((await holds()).slice(0, 4), ['Kept for the evening.', 'Its title', '', later], 'Changed on another device since, a text has the time it was given there, and the title it was given here');
+    await tab.locator('.stream-compose-discard').click(); await tab.waitForLoadState(); await tab.waitForTimeout(500);
     await own.context.close();
   });
 
