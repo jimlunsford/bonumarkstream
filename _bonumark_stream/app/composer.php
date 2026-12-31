@@ -159,10 +159,10 @@ function bms_composer_own_key(array $kept, string $key, array $page, string $wor
     $first = static function (callable $is) use ($kept): string {
         return (string)(array_values(array_filter($kept['texts'], $is))[0]['composer_request_key'] ?? '');
     };
-    $own = preg_match('/^[0-9a-f]{32}$/D', $page['page']) !== 1 ? '' : $first(static fn(array $text): bool => ($text['page'] ?? '') === $page['page']);
+    $sent = static fn(array $text): bool => $page['page'] !== '' && in_array($page['page'], $text['pages'] ?? [], true);
+    $own = preg_match('/^[0-9a-f]{32}$/D', $page['page']) !== 1 ? '' : $first($sent);
     $text = bms_composer_find($kept, $key);
-    if ($own !== '' || $text === null || ($page['page'] !== '' && ($text['page'] ?? '') === $page['page'])
-        || in_array(bms_composer_words($text), [$page['from'], $words, bms_composer_words([])], true)) {
+    if ($own !== '' || $text === null || $sent($text) || in_array(bms_composer_words($text), [$page['from'], $words, bms_composer_words([])], true)) {
         return $own !== '' ? $own : $key;
     }
     return $first(static fn(array $other): bool => bms_composer_words($other) === $words
@@ -190,9 +190,9 @@ function bms_composer_key_beside(string $key, string $words): string
  *
  * $words tells the words among it (bms_composer_words()), and $page the page
  * that sends it (bms_composer_page()): where another one changed the kept text
- * since, $key becomes that of a text of its own (bms_composer_own_key()). What
- * one page sends twice, as when the first answer was lost, is saved once,
- * whatever key it went by.
+ * since, $key becomes that of a text of its own (bms_composer_own_key()). Of the
+ * texts the composer keeps, what one page sends twice, as when the first answer
+ * was lost, is saved once, whatever key it went by.
  */
 function bms_composer_begin_request(string &$key, string $sent = '', string $words = '', array $page = ['page' => '', 'from' => '']): ?array
 {
@@ -355,6 +355,8 @@ function bms_composer_discard(string $key, array $page = ['page' => '', 'from' =
  * discarded. $safeToRetry says that nothing of it was stored. Where the
  * database can't be written, the session keeps it until it can. False when it
  * isn't kept, as the same words were saved after all, or discarded meanwhile.
+ * A form with nothing in it has nothing to keep, and leaves nothing of what it
+ * had before.
  * $key becomes the key the text goes by from here on: another one when that
  * of $key was saved or discarded, or holds what another page made of it.
  */
@@ -368,7 +370,8 @@ function bms_composer_preserve_request(string &$key, array $input, bool $safeToR
         'activitypub_reply_object_uri', 'location_place_id', 'location_display_mode',
         'link_preview_enabled', 'link_preview_url', 'link_preview_title', 'link_preview_description',
         'link_preview_image', 'link_preview_site_name'];
-    $recovery = ['composer_request_key' => preg_match('/^[0-9a-f]{32}$/D', $key) === 1 ? $key : bin2hex(random_bytes(16)), 'at' => time()] + bms_composer_page($input);
+    $page = bms_composer_page($input);
+    $recovery = ['composer_request_key' => preg_match('/^[0-9a-f]{32}$/D', $key) === 1 ? $key : bin2hex(random_bytes(16)), 'at' => time(), 'pages' => [$page['page']], 'from' => $page['from']];
     foreach ($fields as $field) {
         if (isset($input[$field]) && is_string($input[$field]) && strlen($input[$field]) <= 2 * 1024 * 1024) {
             $recovery[$field] = $input[$field];
@@ -378,6 +381,11 @@ function bms_composer_preserve_request(string &$key, array $input, bool $safeToR
     return bms_composer_change_or_hold(static function (array &$kept) use (&$key, $recovery, $safeToRetry, $working): bool {
         if ($safeToRetry) {
             bms_composer_save_is_over($kept, $recovery['composer_request_key']);
+        }
+        if (trim(bms_request_text($recovery, 'stream_body')) === '' && !bms_composer_filled_in($recovery)) {
+            $own = bms_composer_own_key($kept, $recovery['composer_request_key'], bms_composer_text_page($recovery), bms_composer_words([]));
+            $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $text): bool => $text['composer_request_key'] !== $own || !empty($text['unconfirmed'])));
+            return true;
         }
         $key = bms_composer_keep_text($kept, $recovery, $safeToRetry, $working);
         return bms_composer_find($kept, $key) !== null;
@@ -398,9 +406,9 @@ function bms_composer_save_is_over(array &$kept, string $key): void
  * Keep $text among the texts of $kept. One that was refused again keeps its
  * place, and what it says of the share it came from; a new one waits after the
  * others. $safeToRetry says that no save of it can have been stored, and
- * $working that one of this session's never ended. The same text is kept once:
- * a new one that says all that one kept already says takes its place. Returns
- * the key it goes by.
+ * $working that one of this session's never ended. The same text is kept once,
+ * with the name of each page that sent it: a new one that says all that one kept
+ * already says takes its place. Returns the key it goes by.
  */
 function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bool $working): string
 {
@@ -416,12 +424,16 @@ function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bo
         $text['composer_request_key'] = $key = bin2hex(random_bytes(16));
     }
     $before = bms_composer_find($kept, $key);
-    foreach ($before === null && trim((string)($text['stream_body'] ?? '')) !== '' ? $kept['texts'] : [] as $other) {
-        if (empty($other['unconfirmed']) && bms_composer_sent($other, []) === bms_composer_sent($text, [])) {
+    foreach (empty($before['unconfirmed']) && trim((string)($text['stream_body'] ?? '')) !== '' ? $kept['texts'] : [] as $other) {
+        if ($other['composer_request_key'] !== $key && empty($other['unconfirmed']) && bms_composer_sent($other, []) === bms_composer_sent($text, [])) {
+            $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $one): bool => $one['composer_request_key'] !== $key));
             $before = $other;
             $text['composer_request_key'] = $key = $other['composer_request_key'];
             break;
         }
+    }
+    if ($before !== null && bms_composer_words($before) === bms_composer_words($text)) {
+        $text['pages'] = array_slice(array_values(array_unique([...$text['pages'] ?? [], ...$before['pages'] ?? []])), 0, BMS_COMPOSER_KEPT);
     }
     unset($text['unconfirmed']);
     $text += array_intersect_key($before ?? [], ['share' => 1, 'was' => 1]);
@@ -434,10 +446,10 @@ function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bo
     return $key;
 }
 
-/** The page that sent the kept text $text last, as bms_composer_page() says it. */
+/** The page that sent the kept text $text last, as bms_composer_page() says it. The others that sent the same words come after it among its pages. */
 function bms_composer_text_page(array $text): array
 {
-    return ['page' => (string)($text['page'] ?? ''), 'from' => (string)($text['from'] ?? '')];
+    return ['page' => (string)($text['pages'][0] ?? ''), 'from' => (string)($text['from'] ?? '')];
 }
 
 /** The text of $kept that goes by $key, one that was shared and waits to be shown included, or null. */
@@ -644,7 +656,7 @@ function bms_composer_with_held(array $kept, array $held): array
     foreach ($held['texts'] ?? [] as $text) {
         unset($text['user_id']);
         // One from before an upgrade doesn't say its page, and was of this session's.
-        $text += ['page' => bms_composer_session_page()];
+        $text += ['pages' => [bms_composer_session_page()]];
         $key = (string)$text['composer_request_key'];
         $working = ($_SESSION['bms_composer_requests'][$key]['state'] ?? '') === 'working';
         $before = bms_composer_find($kept, $key);
@@ -683,7 +695,8 @@ function bms_composer_share_text(array $share): array
  * Bring the oldest share that waits, or the one that goes by $key, to the
  * Stream's composer: among the texts of $kept, as one that wasn't posted, so
  * it comes back until it is posted or discarded. What a refused Post without
- * words left there goes with it. The text is returned, or [] when none waits.
+ * words had filled in goes with it, but not which page sent that, nor how its
+ * save went. The text is returned, or [] when none waits.
  */
 function bms_composer_bring_share(array &$kept, string $key = ''): array
 {
@@ -697,7 +710,7 @@ function bms_composer_bring_share(array &$kept, string $key = ''): array
         } else {
             $blank = [];
         }
-        $text = bms_composer_share_text($share) + $blank + ['at' => time()];
+        $text = bms_composer_share_text($share) + array_diff_key($blank, ['pages' => 1, 'from' => 1, 'unconfirmed' => 1, 'was' => 1, 'at' => 1]) + ['at' => time()];
         bms_composer_put($kept, $text);
         return $text;
     }
@@ -752,6 +765,17 @@ function bms_composer_recovery(array $kept, string $replyUri): array
     return $sendable[0] ?? $written[0] ?? $here[0] ?? [];
 }
 
+/** Whether the kept text $text has anything beside its words that was filled in: a title, an address, a description, a time or a place. */
+function bms_composer_filled_in(array $text): bool
+{
+    foreach (['stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots', 'stream_scheduled_at'] as $field) {
+        if (trim((string)($text[$field] ?? '')) !== '') {
+            return true;
+        }
+    }
+    return (int)($text['location_place_id'] ?? 0) > 0;
+}
+
 /**
  * What the composer says beside the text it brings back, $recovery, one of
  * $kept, where its Discard button is, and how: a message and a type. [] when
@@ -761,11 +785,7 @@ function bms_composer_kept_notice(array $kept, array $recovery, string $replyUri
 {
     $shares = $replyUri === '' ? count(bms_share_target_waiting($kept)) : 0;
     $words = trim((string)($recovery['stream_body'] ?? '')) !== '';
-    $filledIn = array_filter(['stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots', 'stream_scheduled_at'], static fn(string $field): bool => trim((string)($recovery[$field] ?? '')) !== '');
-    if ((int)($recovery['location_place_id'] ?? 0) > 0) {
-        $filledIn[] = 'location_place_id';
-    }
-    if (!$words && $filledIn === []) {
+    if (!$words && !bms_composer_filled_in($recovery)) {
         return [];
     }
     if ($justShared) {

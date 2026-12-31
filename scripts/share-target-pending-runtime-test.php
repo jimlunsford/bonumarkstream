@@ -1192,6 +1192,54 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $late = $phone->send('Kowalski sent late, on the phone');
     bts_check_same([$late['ok'] ?? null, $posted('Kowalski sent late, on the phone'), $posted('Kowalski sent late, at the desk'), $texts()], [true, 1, 1, []], 'Sent a second time when both are posted, neither is posted twice:');
 
+    // The phone tries the same words, is refused too, and the desk goes on with its own.
+    $both = static function (string $words) use ($site, $desk, $phone, $refusal): void {
+        share_clear($site);
+        $desk->open();
+        $desk->send($words, $refusal);
+        $phone->open();
+        $phone->send($words, $refusal);
+    };
+    $both('Kowalski tried twice');
+    $sent = $desk->send('Kowalski tried twice, and changed', ['stream_slug' => '']);
+    bts_check(($sent['ok'] ?? null) === true && $texts() === [] && $phone->open()['body'] === '', 'Words that a second page has tried as they are go with those the first one writes on (' . bts_show($texts()) . ')');
+    $both('Kowalski to discard');
+    $desk->open();
+    $desk->send('Kowalski to discard, changed', $refusal);
+    $phone->open();
+    $phone->send('Kowalski to discard, changed', $refusal);
+    $desk->discard();
+    bts_check_same($texts(), [], 'and Discard takes them from the page that wrote them:');
+    // Written on in one, sent as it was from the other, and written back.
+    $both('Kowalski there and back');
+    $desk->send('Kowalski there', $refusal);
+    $phone->send('Kowalski there and back', $refusal);
+    $apart = $texts();
+    $desk->send('Kowalski there and back', $refusal);
+    bts_check_same([$apart, $texts()], [['Kowalski there', 'Kowalski there and back'], ['Kowalski there and back']], 'Written back to the same words, the two are one text again:');
+
+    // A Post without words is refused at the desk, and then something is shared from the phone.
+    foreach (['nothing in it' => [], 'a title' => ['stream_title' => 'Kowalski, a title']] as $what => $with) {
+        share_clear($site);
+        $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+        $desk->open();
+        $desk->send('', $with);
+        $kept = count($texts());
+        $context['share']($phone->cookies, ['title' => '', 'text' => 'Kowalski shared beside ' . $what, 'url' => '']);
+        $shown = $phone->open()['body'];
+        $sent = $desk->send('Kowalski written beside ' . $what, $with);
+        bts_check(count($with) === $kept && $shown === 'Kowalski shared beside ' . $what && ($sent['ok'] ?? null) === true && $texts() === ['Kowalski shared beside ' . $what],
+            'After a Post with ' . $what . ' and no words, what is shared stays when that page posts, at the first press (' . bts_show([$kept, $shown, $sent['message'] ?? null, $texts()]) . ')');
+    }
+    share_clear($site);
+    $desk->open();
+    $desk->send('', ['stream_title' => 'Kowalski, a title']);
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $context['share']($phone->cookies, ['title' => '', 'text' => 'Kowalski shared after a cut', 'url' => '']);
+    $phone->open();
+    bts_check($phone->form['stream_title'] === 'Kowalski, a title' && ($phone->send()['ok'] ?? null) === true && $posted('Kowalski shared after a cut') === 1, 'What was filled in goes with a share, and not that its own save was never confirmed');
+
     // Two pages have the same words, and a third has changed them.
     share_clear($site);
     $desk->open();
