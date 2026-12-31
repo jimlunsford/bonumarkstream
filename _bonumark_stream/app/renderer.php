@@ -260,9 +260,11 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         'request_key' => $requestKey,
         // The page's name, and the words of the text that came back, as its forms
         // say them: where another page changes that text meanwhile, both stay
-        // (bms_composer_own_key()).
+        // (bms_composer_own_key()). The pages that sent that text are named too,
+        // for a later one of theirs that this browser keeps.
         'page_name' => bin2hex(random_bytes(16)),
         'kept_words' => $recovery === [] ? '' : bms_composer_words($recovery),
+        'kept_pages' => implode(' ', $recovery['pages'] ?? []),
         'recovery' => $recovery,
         'can_publish' => $canPublish,
         'submit_label' => $canPublish ? 'Post' : 'Save draft',

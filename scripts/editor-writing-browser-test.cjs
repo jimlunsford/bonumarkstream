@@ -1591,6 +1591,15 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([await box(later).inputValue(), await line(later), await later.locator('.stream-compose-discard').count()], ['We leave at six.\n\nBring a coat. No, at seven.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What is written on after a refused Post comes back as it was written last');
     await advanced(later, ''); await press(later);
     same([await box(later).inputValue(), await line(later), await kept(later, ':composer'), (await inStream(later, 'We leave at six.')).length], ['', '', [], 1], 'and is posted once');
+    // The same, and the answer to the refusal never arrived.
+    const unheard = await open('/'); await box(unheard).fill('Nobody answers.'); await advanced(unheard, 'stream');
+    await unheard.route('**/admin/quick-post.php', async (route) => { await route.fetch(); await route.abort(); }); await press(unheard); await unheard.unroute('**/admin/quick-post.php');
+    await box(unheard).fill('Nobody answers, so I went home.'); await own.clearCookies(); await press(unheard);
+    await signIn(await open()); const heard = await open('/'); const back = await box(heard).inputValue();
+    await advanced(heard, 'stream'); await press(heard);
+    same([back, await line(heard), await kept(heard, ':composer')], ['Nobody answers, so I went home.', '', []], 'So does what is written on after an answer that was lost, and once the site keeps it, this browser says no more of it');
+    await heard.fill('#stream_slug_front', ''); await press(heard);
+    same([await box(heard).inputValue(), await inStream(heard, 'Nobody answers')], ['', ['Nobody answers, so I went home.']], 'It is posted once too');
 
     // Quick edit of one post in both.
     const card = '/stream/writing-quick/';

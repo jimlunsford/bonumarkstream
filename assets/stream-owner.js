@@ -177,17 +177,22 @@
     });
   }
 
-  // The text the site keeps of each composer's since a Post of it was refused:
-  // what the page sent then.
-  var siteTexts = new WeakMap();
-
   function sameText(one, other) {
     return typeof one === 'string' && one.replace(/\r\n?/g, '\n').trim() === other.replace(/\r\n?/g, '\n').trim();
   }
 
-  // Keeps the composer's text in this browser, with the key the site knows the
-  // form by, and the text of the site's that it was written on from: the one
-  // it sent last, or the one the composer opened with.
+  // Whether the copy was written on from the text that the site has filled this
+  // composer with: its page sent that text before (data-composer-pages), or was
+  // opened with it.
+  function isWrittenOnFrom(form, textarea, copy) {
+    var page = form.querySelector('input[name="composer_page"]');
+    var pages = page ? (page.getAttribute('data-composer-pages') || '').split(' ') : [];
+    return Boolean(copy.page && pages.indexOf(copy.page) !== -1)
+      || Boolean(copy.key && copy.key === requestKey(form) && sameText(copy.from, textarea.defaultValue));
+  }
+
+  // Keeps the composer's text in this browser, with the name of its page, the
+  // key the site knows the form by, and the text the composer opened with.
   function keepComposerCopy(form) {
     var body = form.querySelector('[data-stream-body]');
     var key = composerCopyKey(form);
@@ -196,7 +201,8 @@
         return false;
       }
       var others = otherComposerCopies(form);
-      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: siteTexts.has(form) ? siteTexts.get(form) : body.defaultValue };
+      var page = form.querySelector('input[name="composer_page"]');
+      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: page ? page.value : '' };
       storeCopies(key, others.concat([copy]));
       form.dataset.composerCopy = copy.savedAt;
       return true;
@@ -232,7 +238,7 @@
     var copies = composerCopies(key);
     // A composer that the site filled with a kept text has that copy as its own.
     var own = copies.filter(function (copy) { return copy.body === textarea.value; }).pop();
-    var later = own || empty ? null : copies.filter(function (copy) { return copy.key && copy.key === requestKey(form) && sameText(copy.from, textarea.defaultValue); }).pop();
+    var later = own || empty ? null : copies.filter(function (copy) { return isWrittenOnFrom(form, textarea, copy); }).pop();
     if (own || later) {
       form.dataset.composerCopy = (own || later).savedAt;
     }
@@ -389,14 +395,12 @@
   // null for an answer that is not the composer's: the sign-in page, a
   // refused form token, or an error page.
   function sendComposer(form) {
-    var body = form.querySelector('[data-stream-body]');
-    var sent = body ? body.value : '';
     return fetch(form.getAttribute('action'), {
       method: 'POST', body: new FormData(form), credentials: 'same-origin', cache: 'no-store',
       headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
     }).then(function (response) {
       return response.json().then(function (result) {
-        return { response: response, result: result, sent: sent };
+        return { response: response, result: result };
       }, function () {
         return { response: response, result: null };
       });
@@ -437,6 +441,10 @@
 
   function submitComposer(form, button, readyLabel) {
     var notice = composerNotice(form, '');
+    // A copy this browser keeps of this text has what is sent now: should the
+    // answer be lost, it isn't older than what the site has.
+    var own = ownComposerCopy(form);
+    if (own && own.body !== form.querySelector('[data-stream-body]').value) { keepComposerCopy(form); }
     return sendComposer(form).then(function (answer) {
       if (answer.result !== null) {
         return answer;
@@ -470,7 +478,7 @@
         useRequestKey(form, result && typeof result.request_key === 'string' ? result.request_key : '');
         if (result && result.kept === true) {
           forgetComposerCopy(form);
-          siteTexts.set(form, answer.sent);
+          form.parentNode.querySelectorAll('[data-composer-restored]').forEach(function (line) { line.remove(); });
         }
         throw new Error(result && result.message ? result.message : 'The post could not be saved. Your text is preserved.');
       }
