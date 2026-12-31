@@ -22,6 +22,9 @@
  *
  * 5. No label goes above a heading: no file of the release has an element
  *    with the class eyebrow or a class ending in -kicker, or a style for one.
+ *
+ * 6. A box that says a list is empty has space at its sides: a rule for one
+ *    takes that away only together with the border (Work 95).
  */
 declare(strict_types=1);
 
@@ -156,6 +159,24 @@ foreach ($releaseFiles as $file) {
 }
 $expect(in_array('admin/_layout.php', $releaseFiles, true) && in_array('assets/style.css', $releaseFiles, true) && $labelled === [],
     'No file of the release has a label above a heading, or a style for one (' . count($labelled) . ($labelled === [] ? '' : ', such as ' . implode('; ', array_slice($labelled, 0, 8))) . ')');
+
+// 6. The boxes that say a list is empty.
+$atTheEdge = [];
+$boxes = 0;
+foreach ($sheets as $file => $rules) {
+    foreach ($rules as $rule) {
+        $set = array_column($rule['declarations'], 'value', 'property');
+        if (!isset($set['padding']) || preg_match('/\.[a-z-]*-empty(-state)?\)?$/', implode(' ', $rule['selectors'])) !== 1) {
+            continue;
+        }
+        $boxes++;
+        $sides = preg_split('/\s+/', trim($set['padding'])) ?: [];
+        if (preg_match('/^0(px)?$/', $sides[1] ?? $sides[0]) === 1 && !in_array($set['border'] ?? '', ['0', 'none'], true)) {
+            $atTheEdge[] = $file . ':' . $rule['line'] . ' ' . $rule['selector_text'];
+        }
+    }
+}
+$expect($boxes >= 8 && $atTheEdge === [], 'A box that says a list is empty has space at its sides (' . $boxes . ' rules' . ($atTheEdge === [] ? '' : ', not ' . implode('; ', $atTheEdge)) . ')');
 
 fwrite(STDOUT, "\nDead Admin CSS static test: {$checks} checks, {$failures} failed.\n");
 exit($failures === 0 ? 0 : 1);
