@@ -711,6 +711,12 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await open('/admin/edit.php?id=' + ids.code);
     const u = 'https://example.com/a';
     for (const [start, keys, says, expected] of [
+      // Enter takes what was switched along, and what is on the new line keeps its own.
+      ['***two three***', [['three', 0], '^i', 'Enter'], 'bold', '***two***\n\n**x*****three***'],
+      ['***two three***', [['three', 0], '^b', 'Enter'], 'italic', '***two***\n\n*x**three***'],
+      ['*two three*', [['three', 0], '^i', 'Enter'], '', '*two*\n\nx*three*'],
+      ['*two three*', [['three', 0], '^i', 'Shift+Enter'], '', '*two*  \nx*three*'],
+      ['- ***two three***', [['three', 0], '^i', 'Enter', 'Enter'], 'bold', null],
       // Beside a link, the letter is not in it.
       ['So [**a link**](' + u + ') now', [['a link', 6]], '', 'So [**a link**](' + u + ')x now'],
       ['So [**a link**](' + u + ') now', [['a link', 6], '^b'], 'bold', 'So [**a link**](' + u + ')**x** now'],
@@ -724,6 +730,8 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       ['**So [a *link*](' + u + ') now**', [['link', 4], '^b'], '', '**So [a *link*](' + u + ')**x **now**'],
       ['See **[a link](' + u + ')** now', [['a link', 6]], 'bold', 'See **[a link](' + u + ')x** now'],
       ['So [a **link** here](' + u + ')', [['link', 4]], 'bold', 'So [a **linkx** here](' + u + ')'],
+      ['So [**a link**](' + u + ') now', [['a link', 0], '^b', 'Enter'], 'bold', 'So\n\n**x**[**a link**](' + u + ') now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], '^i', 'Enter'], 'italic', 'So [**a link**](' + u + ')\n\n*x*now'],
     ]) {
       await fill(start); await page.click('#visual-editor'); await pressAll(keys);
       const before = await markedLetters(); const said = await pressedMarks(); await page.keyboard.type('x'); const after = await markedLetters(); const stored = await read(); await mode('visual');

@@ -4174,6 +4174,27 @@
     return !!at && at[0] === range.startContainer && at[1] === range.startOffset;
   }
 
+  // Enter and Shift+Enter take what was switched along to the next line, as
+  // the browser does. Called before and after each change of the pane.
+  const switchedMarks = new WeakMap();
+
+  function moveSwitch(visual, event) {
+    const enter = /^insert(Paragraph|LineBreak)$/.test(event.inputType || '') && selectionInside(visual);
+    const range = enter ? rangeInside(visual) : null;
+    if (event.type === 'beforeinput') {
+      switchedMarks.delete(visual);
+      if (range && range.collapsed && wasSwitchedHere(visual, range)) { switchedMarks.set(visual, caretMarks(visual, range)); }
+    } else if (range && range.collapsed && switchedMarks.has(visual)) {
+      switchedAt.set(visual, [range.startContainer, range.startOffset]);
+      // Where the caret came to stand beside a link, the browser's word is for
+      // the text in it.
+      const now = caretMarks(visual, range);
+      Object.keys(now).forEach(function (mark) {
+        if (now[mark].wanted !== switchedMarks.get(visual)[mark].wanted) { document.execCommand(mark, false, null); }
+      });
+    }
+  }
+
   // text at a caret in pane, in the marks that are wanted there, with the caret
   // after it. At the end of a link, of code, or of text with a mark that is not
   // wanted, it goes after that, and at the start before it.
@@ -5190,6 +5211,7 @@
         return;
       }
       tidyPaneHistory(visual, event);
+      moveSwitch(visual, event);
       // Bold and Italic of the browser's own menus, or of a phone's.
       if (event.inputType === 'formatBold' || event.inputType === 'formatItalic') {
         event.preventDefault();
@@ -5206,6 +5228,7 @@
     });
     visual.addEventListener('input', function (event) {
       tidyPaneHistory(visual, event);
+      moveSwitch(visual, event);
       markVisualEdited(root);
     });
     // The browser keeps one row of steps for all fields of the page.
