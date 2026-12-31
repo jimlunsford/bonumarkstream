@@ -54,7 +54,7 @@ require __DIR__ . '/fixtures/disposable-site.php';
 bts_require_database();
 
 $source = (string)getenv('BMS_EDITOR_WRITING_TEST_SOURCE') ?: dirname(__DIR__);
-$site = bts_site_start(['source' => $source, 'config' => ['timezone' => 'America/Indianapolis'], 'php_ini' => ['post_max_size=1M', 'upload_max_filesize=1M']]);
+$site = bts_site_start(['source' => $source, 'config' => ['timezone' => 'America/Indianapolis'], 'accounts' => ['second' => 'commenter', 'guest' => 'commenter'], 'php_ini' => ['post_max_size=1M', 'upload_max_filesize=1M']]);
 $owner = bts_login($site);
 $ids = bts_run($site, <<<'PHP'
     require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
@@ -89,6 +89,8 @@ $ids = bts_run($site, <<<'PHP'
         ->execute(['bms-0123456789abcdef0123456789abcdef.png', str_repeat('LongPhotoName_', 6) . '.png', 'media/2026/12/bms-0123456789abcdef0123456789abcdef.png', $owner]);
     $ids['media'] = (int)$pdo->lastInsertId();
     $pdo->exec("UPDATE `{$prefix}posts` SET created_at = created_at - INTERVAL 3 DAY, updated_at = updated_at - INTERVAL 3 DAY");
+    // Another account that can post, beside one that can't.
+    $pdo->exec("UPDATE `{$prefix}users` SET role = 'admin' WHERE username = 'second'");
     bts_out($ids);
     PHP);
 
@@ -367,6 +369,49 @@ bts_section('A text of another editor stays until it was shown', static function
         bts_check_same([$left['markdown'] ?? '', $left['fields']['older'] ?? false, $name === '' || str_replace(' ', 'T', (string)($left['updated_at'] ?? '')) . 'Z' >= $form($address)['autosave_saved_at']], ['Of an editor nobody has seen.', $name !== '', true], $noun . ': a save leaves the text of another editor that it wasn\'t shown, to be offered after it:');
         $save('Saved over ' . $noun, $left);
         bts_check_same($there(), [], $noun . ': and one that was shown it takes it along:');
+    }
+});
+
+// Work 95: a page names the account that opened it. Sent once another one has
+// signed in there, with that one's token, it does nothing as that one.
+bts_section('A page of one account does nothing as another', static function () use ($site, &$owner, $ids, $row, $body, $url, $form): void {
+    $home = static fn(array &$cookies, string $holds): array => bts_form_fields(bts_request($site, $holds === 'name="stream_body"' ? '/' : '/stream/writing-quick/', $cookies)['body'], $holds);
+    $rows = static fn(string $table): int => (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . $table . '`')->fetchColumn();
+    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'autosaves`');
+    foreach (['second' => true, 'guest' => false] as $name => $canPost) {
+        $other = bts_login($site, $name);
+        $token = (string)(bts_form_fields(bts_request($site, '/account.php', $other)['body'], 'value="logout"')['csrf_token'] ?? '');
+        $post = $form($url($ids['other']));
+        $page = $form($url($ids['stalePage']));
+        $key = $post['autosave_key'];
+        $sends = [
+            'the composer' => ['/admin/quick-post.php', ['stream_body' => 'Written by the owner.', 'stream_submit_action' => 'publish'] + $home($owner, 'name="stream_body"')],
+            'Quick edit' => ['/admin/stream-quick-edit.php', ['body' => 'Written by the owner.'] + $home($owner, 'data-stream-quick-edit-hash')],
+            'an autosave' => ['/admin/autosave.php', ['action' => 'save', 'key' => $key, 'post_id' => (string)$ids['other'], 'markdown' => 'Written by the owner.'] + $post],
+            'the question before a save' => ['/admin/autosave.php', ['action' => 'check'] + $post],
+            'a save of a post' => [$url($ids['other']), ['body_markdown' => 'Written by the owner.'] + $post],
+            'a save of a Page' => [$url($ids['stalePage']), ['body_markdown' => 'Written by the owner.'] + $page],
+            'New Page' => ['/admin/page-new.php', ['page_title' => 'Written by the owner', 'body_markdown' => 'Written by the owner.', 'page_submit_action' => 'draft'] + $form('/admin/page-new.php')],
+            'the kept copy' => ['/admin/autosave.php?key=' . rawurlencode($key) . '&form_account=' . $post['form_account'], null],
+            'the editor\'s token' => [$url($ids['other']) . '&form_account=' . $post['form_account'], null],
+            'the composer\'s token' => ['/admin/stream-composer.php?renew=1&form_account=' . $post['form_account'], null],
+        ];
+        $was = [$rows('posts'), $rows('autosaves'), $body($ids['other']), $body($ids['stalePage']), $body($ids['quick'])];
+        $answers = [];
+        foreach ($sends as $what => [$address, $fields]) {
+            $answer = bts_request($site, $address, $other, $fields === null ? null : ['csrf_token' => $token] + $fields, ['headers' => ['Accept: application/json']]);
+            $answers[$what] = [$answer['status'], (array)json_decode($answer['body'], true)];
+        }
+        $says = 'This browser is signed in as “' . $name . '” now. Another account opened this page, so nothing was posted or saved. What you typed is still here. To go on, sign in again in another tab as the account that wrote it.';
+        bts_check_same([array_unique($answers, SORT_REGULAR), [$rows('posts'), $rows('autosaves'), $body($ids['other']), $body($ids['stalePage']), $body($ids['quick'])]], [['the composer' => [403, ['ok' => false, 'signed_in_as' => $name, 'message' => $says]]], $was],
+            'A page the owner left open does nothing once ' . $name . ', who can' . ($canPost ? '' : '\'t') . ' post, is signed in, and is told who is:');
+        $plain = bts_request($site, $url($ids['other']), $other, ['csrf_token' => $token, 'body_markdown' => 'Written by the owner.'] + $post, ['headers' => ['Accept: text/html,application/xhtml+xml']]);
+        bts_check($plain['status'] === 403 && str_starts_with($plain['body'], 'This browser is signed in as “' . $name . '” now.') && str_contains($plain['body'], 'What you typed is still there when you go back.'), 'So is a form sent without its script (HTTP ' . $plain['status'] . ')');
+        if ($canPost) {
+            $sent = bts_request($site, '/admin/quick-post.php', $other, ['csrf_token' => $token, 'stream_body' => 'From before an upgrade.', 'stream_submit_action' => 'publish'] + array_diff_key($home($other, 'name="stream_body"'), ['form_account' => 1]), ['headers' => ['Accept: application/json']]);
+            bts_check((json_decode($sent['body'], true)['ok'] ?? null) === true, 'A page opened before an upgrade names no account, and posts as before');
+            bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . "posts` WHERE content_body LIKE '%From before an upgrade.%'");
+        }
     }
 });
 

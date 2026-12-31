@@ -158,23 +158,39 @@
     return new Date(time).toISOString();
   }
 
-  function composerCopies(key) {
-    return keptCopies(key).filter(function (copy) { return copy.body !== ''; });
+  // Whether a copy is of the account that opened form's page: one from an
+  // earlier version doesn't say whose it is.
+  function isOfThisAccount(form, copy) {
+    return !copy.account || copy.account === composerField(form, 'form_account');
+  }
+
+  // The texts this browser keeps for form's account.
+  function composerCopies(form) {
+    return keptCopies(composerCopyKey(form)).filter(function (copy) { return copy.body !== '' && isOfThisAccount(form, copy); });
   }
 
   // This composer's own copy, which it knows by the time it was kept
   // (data-composer-copy), or null.
   function ownComposerCopy(form) {
-    return composerCopies(composerCopyKey(form)).filter(function (copy) { return copy.savedAt === form.dataset.composerCopy; })[0] || null;
+    return composerCopies(form).filter(function (copy) { return copy.savedAt === form.dataset.composerCopy; })[0] || null;
+  }
+
+  // Whether a copy is not of this composer's text.
+  function isAnotherText(form, copy) {
+    var body = form.querySelector('[data-stream-body]');
+    var own = form.dataset.composerCopy;
+    return !(own && copy.savedAt === own) && !(body && copy.body === body.value);
   }
 
   // The copies that are not of this composer's text.
   function otherComposerCopies(form) {
-    var body = form.querySelector('[data-stream-body]');
-    var own = form.dataset.composerCopy;
-    return composerCopies(composerCopyKey(form)).filter(function (copy) {
-      return !(own && copy.savedAt === own) && !(body && copy.body === body.value);
-    });
+    return composerCopies(form).filter(function (copy) { return isAnotherText(form, copy); });
+  }
+
+  // All that is kept but the copies of this composer's text: another
+  // account's stay too.
+  function copiesToLeave(form) {
+    return keptCopies(composerCopyKey(form)).filter(function (copy) { return copy.body !== '' && (!isOfThisAccount(form, copy) || isAnotherText(form, copy)); });
   }
 
   function sameText(one, other) {
@@ -202,9 +218,9 @@
       if (!key || !body || body.value.trim() === '') {
         return false;
       }
-      var others = otherComposerCopies(form);
+      var others = copiesToLeave(form);
       var before = ownComposerCopy(form);
-      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from'), unanswered: unanswered === true || Boolean(before && before.unanswered) };
+      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from'), account: composerField(form, 'form_account'), unanswered: unanswered === true || Boolean(before && before.unanswered) };
       storeCopies(key, others.concat([copy]));
       form.dataset.composerCopy = copy.savedAt;
       return true;
@@ -219,7 +235,7 @@
     var key = composerCopyKey(form);
     try {
       if (key) {
-        storeCopies(key, otherComposerCopies(form));
+        storeCopies(key, copiesToLeave(form));
       }
     } catch (error) {}
     delete form.dataset.composerCopy;
@@ -243,7 +259,7 @@
   // done, at once where there is none to ask about.
   function forgetSavedCopies(form, done) {
     var key = composerCopyKey(form);
-    var unsure = composerCopies(key).filter(function (copy) { return copy.unanswered === true && copy.key; });
+    var unsure = composerCopies(form).filter(function (copy) { return copy.unanswered === true && copy.key; });
     if (!unsure.length || !window.fetch) {
       done();
       return;
@@ -272,7 +288,7 @@
       return;
     }
     var empty = textarea.value.trim() === '';
-    var copies = composerCopies(key);
+    var copies = composerCopies(form);
     // A composer that the site filled with a kept text has that copy as its own.
     var own = copies.filter(function (copy) { return copy.body === textarea.value; }).pop();
     var later = own || empty ? null : copies.filter(function (copy) { return isWrittenOnFrom(form, textarea, copy); }).pop();
@@ -424,7 +440,8 @@
   // Asks the composer endpoint for the composer as it opens now, for a form
   // that has key. Resolves to its form token and its request key, which is
   // key while the site knows it; to signedOut when the browser is signed out;
-  // and to null when it can't be told. Only the token and the key are read, so
+  // to what to say (shared.ofAnotherAccount()) when another account is signed
+  // in; and to null when it can't be told. Only the token and the key are read, so
   // it asks with renew=1: shared text and notices stay for a composer that is
   // shown.
   function askComposer(form, key) {
@@ -433,13 +450,13 @@
     if (!endpoint || !window.fetch || !window.DOMParser) {
       return Promise.resolve(null);
     }
-    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1' + (key ? '&key=' + encodeURIComponent(key) : '') + '&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
+    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1' + (key ? '&key=' + encodeURIComponent(key) : '') + '&form_account=' + encodeURIComponent(composerField(form, 'form_account')) + '&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
     return fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
       if (response.status === 204 || shared.isSignInPage(response)) {
         return { signedOut: true };
       }
       if (!response.ok) {
-        return null;
+        return shared.ofAnotherAccount(response);
       }
       return response.text().then(function (html) {
         var opened = new window.DOMParser().parseFromString(html, 'text/html').querySelector('[data-stream-form]');
@@ -454,7 +471,8 @@
   // the browser has been signed in again since this page opened, by a
   // remembered device or in another tab, with the new sign-in's form token
   // given to every form on the page and the form's request key replaced,
-  // unless the site knows it still; and to '' otherwise.
+  // unless the site knows it still; to what to say when that was another
+  // account; and to '' otherwise.
   function renewComposer(form) {
     var own = ownComposerCopy(form);
     return askComposer(form, own && own.key ? own.key : requestKey(form)).then(function (answer) {
@@ -463,6 +481,9 @@
       }
       if (answer.signedOut) {
         return 'signed-out';
+      }
+      if (answer.message) {
+        return answer;
       }
       if (answer.token === '' || answer.token === shared.csrfToken(form)) {
         return '';
@@ -539,6 +560,10 @@
       return renewComposer(form).then(function (state) {
         if (state === 'renewed') {
           return sendComposer(form);
+        }
+        if (state.message) {
+          told = true;
+          throw new Error(state.message);
         }
         if (state === 'signed-out') {
           told = true;
@@ -1430,7 +1455,8 @@
         return false;
       }
       var copies = keptCopies(key);
-      var copy = { body: textarea.value, contentHash: hashInput ? hashInput.value : '', changed: changed === true, savedAt: form.dataset.quickEditCopy || copyTime(copies) };
+      var account = form.querySelector('input[name="form_account"]');
+      var copy = { body: textarea.value, account: account ? account.value : '', contentHash: hashInput ? hashInput.value : '', changed: changed === true, savedAt: form.dataset.quickEditCopy || copyTime(copies) };
       storeCopies(key, copies.filter(function (other) { return other.savedAt !== copy.savedAt; }).concat([copy]));
       form.dataset.quickEditCopy = copy.savedAt;
       return true;
@@ -1456,12 +1482,14 @@
   function quickEditCopies(form, body) {
     var key = quickEditCopyKey(form);
     adoptEarlierCopy(key, 'bonumark-autosave:' + quickEditCopyName(form));
+    var account = form.querySelector('input[name="form_account"]');
+    var isOurs = function (copy) { return !copy.account || !account || copy.account === account.value; };
     var copies = keptCopies(key);
-    var left = copies.filter(function (copy) { return copy.body !== body; });
+    var left = copies.filter(function (copy) { return copy.body !== body || !isOurs(copy); });
     try {
       if (left.length !== copies.length) { storeCopies(key, left); }
     } catch (error) {}
-    return left.map(function (copy) {
+    return left.filter(isOurs).map(function (copy) {
       return { body: copy.body, contentHash: typeof copy.contentHash === 'string' ? copy.contentHash : '', changed: copy.changed === true, savedAt: copy.savedAt };
     });
   }
@@ -1471,7 +1499,8 @@
   // carries. Resolves to 'signed-out' when the browser is signed out; to
   // 'renewed' when the browser has been signed in again since this page
   // opened, by a remembered device or in another tab, with the new sign-in's
-  // form token given to every form on the page; and to '' otherwise.
+  // form token given to every form on the page; to what to say when that was
+  // another account; and to '' otherwise.
   function renewQuickEdit(form) {
     var endpoint = coreEndpoint(form.getAttribute('action'), ['admin/stream-quick-edit.php']);
     var id = form.querySelector('input[name="post_id"]');
@@ -1479,9 +1508,13 @@
       return Promise.resolve('');
     }
     var current = shared.csrfToken(form);
-    return shared.adminPageToken(new URL('quick-edit.php', endpoint).href + '?id=' + id.value).then(function (token) {
+    var account = form.querySelector('input[name="form_account"]');
+    return shared.adminPageToken(new URL('quick-edit.php', endpoint).href + '?id=' + id.value, account ? account.value : '').then(function (token) {
       if (token === '') {
         return 'signed-out';
+      }
+      if (token && token.message) {
+        return token;
       }
       if (token && token !== current) {
         shared.useToken(token);
@@ -1693,6 +1726,9 @@
           return renewQuickEdit(form).then(function (state) {
             if (state === 'renewed') {
               return sendQuickEdit(form);
+            }
+            if (state.message) {
+              throw new Error(state.message);
             }
             if (state === 'signed-out') {
               keepingCopy = keepQuickEditCopy(form, textarea, hashInput);

@@ -14,6 +14,9 @@ if (!bms_is_installed() || !bms_is_logged_in()) {
     exit;
 }
 
+// Asked for by the form of a page that another account opened here.
+bms_refuse_page_of_another_account();
+
 $canEdit = bms_current_user_can('edit_content');
 if (!$canEdit) {
     http_response_code(204);

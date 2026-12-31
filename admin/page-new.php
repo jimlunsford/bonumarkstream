@@ -79,6 +79,8 @@ function bms_page_editor_form(array $page, string $section, string $buttonLabel)
     <section class="editor-panel editor-composer-panel">
       <form id="stream-editor-form" method="post" class="editor-form editor-layout-form"<?= bms_editor_unsaved_attribute($page) ?>>
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+        <?= bms_form_account_input() ?>
+
         <input type="hidden" name="content_kind" value="page">
         <input type="hidden" name="editor_key" value="<?= bin2hex(random_bytes(8)) ?>">
         <input type="hidden" name="autosave_editor" value="<?= htmlspecialchars(bms_editor_typed($page, 'autosave_editor', bin2hex(random_bytes(8))), ENT_QUOTES, 'UTF-8') ?>">

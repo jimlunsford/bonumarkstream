@@ -57,6 +57,37 @@ function bms_csrf_token_is_valid(string $form = ''): bool
     return $form !== '' && bms_form_token_is_valid($form, $token) && !bms_request_is_cross_site() && !bms_is_logged_in();
 }
 
+/** The form field that names the account a page was opened by (bms_refuse_page_of_another_account()). */
+function bms_form_account_input(): string
+{
+    return '<input type="hidden" name="form_account" value="' . (int)bms_current_user_id() . '">';
+}
+
+/**
+ * End a request of a page that another account opened in this browser than the
+ * one that is signed in now: what was written there is neither posted, saved
+ * nor kept as this one's. The page's form and scripts name its account
+ * (form_account); a page from before an upgrade doesn't. The answer says who is
+ * signed in, and the words stay on the page.
+ */
+function bms_refuse_page_of_another_account(): void
+{
+    $account = bms_request_text($_POST, 'form_account', bms_request_text($_GET, 'form_account'));
+    if ($account === '' || $account === (string)bms_current_user_id()) {
+        return;
+    }
+    $name = (string)(bms_current_user()['username'] ?? '');
+    $message = 'This browser is signed in as “' . $name . '” now. Another account opened this page, so nothing was posted or saved. What you typed is still here. To go on, sign in again in another tab as the account that wrote it.';
+    if (str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'text/html')) {
+        // A form sent without its script: the page is left.
+        bms_abort_request(str_replace('is still here', 'is still there when you go back', $message), 403);
+    }
+    http_response_code(403);
+    bms_json_headers();
+    echo json_encode(['ok' => false, 'signed_in_as' => $name, 'message' => $message], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 /** How long, in seconds, a form shown without a session accepts its token. */
 const BMS_FORM_TOKEN_LIFETIME = 7200;
 

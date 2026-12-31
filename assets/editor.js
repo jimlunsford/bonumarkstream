@@ -5713,6 +5713,7 @@
           slug: ownValue('slug', slugField),
           markdown: currentMarkdown(),
           postCreated: postCreated,
+          account: fieldValue('input[name="form_account"]'),
           editor: fieldValue('input[name="autosave_editor"]'),
           refusedForm: refusedForm,
           savedAt: new Date(Date.now() + clockBehind).toISOString()
@@ -5943,6 +5944,7 @@
       function serverPayload(action) {
         const data = new FormData();
         data.append('csrf_token', shared.csrfToken(form));
+        data.append('form_account', fieldValue('input[name="form_account"]'));
         data.append('action', action || 'save');
         data.append('key', autosaveKeyValue());
         data.append('title', ownValue('title', titleField));
@@ -5999,10 +6001,13 @@
       // as it opens now and gives its token to every form here. It resolves
       // to 'signed-out' when the browser is signed out, 'renewed' when the
       // token changed, and '' when it did not or the page could not be read.
+      // Where another account is signed in now, this page has no token: it
+      // resolves to what to say (shared.ofAnotherAccount()).
       function renewToken() {
         const current = shared.csrfToken(form);
-        return shared.adminPageToken(window.location.href).then(function (token) {
+        return shared.adminPageToken(window.location.href, fieldValue('input[name="form_account"]')).then(function (token) {
           if (token === '') { return 'signed-out'; }
+          if (token && token.message) { return token; }
           if (token && token !== current) {
             shared.useToken(token);
             return 'renewed';
@@ -6016,8 +6021,9 @@
         showSaveState('You are signed out. Your changes are still here' + (keptCopy ? ' and kept in this browser' : '') + '. Sign in again in another tab, then save.', 'warning');
       }
       // Asks the server whether it still accepts this page's form token.
-      // Resolves to 'signed-out' when the browser is signed out, and to ''
-      // otherwise, with the token renewed when the server refused it.
+      // Resolves to 'signed-out' when the browser is signed out, to what to say
+      // when another account is signed in, and to '' otherwise, with the token
+      // renewed when the server refused it.
       function checkSignIn() {
         if (!autosaveUrl || !window.fetch) { return Promise.resolve(''); }
         return fetch(autosaveUrl, { method: 'POST', body: serverPayload('check'), credentials: 'same-origin', cache: 'no-store' })
@@ -6025,7 +6031,7 @@
           .catch(function () { return null; })
           .then(function (data) {
             if (data && data.ok) { return ''; }
-            return renewToken().then(function (state) { return state === 'signed-out' ? state : ''; });
+            return renewToken().then(function (state) { return state === 'renewed' ? '' : state; });
           });
       }
       // Resolves to 'saved', 'signed-out', 'failed', 'changed' when the post
@@ -6073,14 +6079,15 @@
             if (renewed) { return 'failed'; }
             return renewToken().then(function (state) {
               if (state === 'renewed') { return saveServerAutosave(true); }
-              return state === 'signed-out' ? state : 'failed';
+              return state === '' ? 'failed' : state;
             });
           });
       }
       // A copy that says when its post was made is of that post. An earlier
       // version's doesn't: one older than this post is of another, which had
-      // its file's name before.
+      // its file's name before. One that says its account is that account's.
       function isThisPostsCopy(saved) {
+        if (saved.account && saved.account !== fieldValue('input[name="form_account"]')) { return false; }
         if (!postCreated) { return true; }
         return saved.postCreated ? saved.postCreated === postCreated : !saved.savedAt || parseAutosaveTimestamp(saved.savedAt) >= parseAutosaveTimestamp(postCreated);
       }
@@ -6105,7 +6112,7 @@
       // when it could not be asked.
       function serverCopy() {
         if (!autosaveUrl || !window.fetch) { return Promise.resolve(null); }
-        return fetch(autosaveUrl + '?key=' + encodeURIComponent(autosaveKeyValue()), { credentials: 'same-origin' })
+        return fetch(autosaveUrl + '?key=' + encodeURIComponent(autosaveKeyValue()) + '&form_account=' + encodeURIComponent(fieldValue('input[name="form_account"]')), { credentials: 'same-origin' })
           .then(function (response) { return response.ok ? response.json() : null; })
           .then(answeredCopy)
           .catch(function () { return undefined; });
@@ -6203,6 +6210,8 @@
         saveServerAutosave(false).then(function (result) {
           if (result === 'signed-out') {
             showSignedOut(keepBrowserCopy());
+          } else if (result.message) {
+            showSaveState(result.message, 'warning');
           } else if (result === 'changed') {
             showSaveState('This ' + contentKind() + ' changed elsewhere since you opened it. '
               + (keepBrowserCopy({ older: true }) ? 'Your text is kept in this browser only.' : 'This browser could not keep a copy of your text.'), 'warning');
@@ -6233,8 +6242,9 @@
       // history: the browser puts back what the fields of a form held, if it
       // does, but not the Visual pane. sent says that a save was on its way.
       function noteLeft() {
-        // One that is offered stays until the owner has chosen.
-        if (left && offeredCopy === left) { return; }
+        // One that is offered stays until the owner has chosen, and one of
+        // another account's, for that one, while nothing is written here.
+        if (left && (offeredCopy === left || (!dirty && !submitted && !isThisPostsCopy(left)))) { return; }
         try {
           sessionStorage.removeItem(leftKey);
           if (!dirty && !submitted) { return; }
@@ -6292,11 +6302,12 @@
       // was sent, and may have been saved, is offered by the copy its save kept.
       Promise.resolve().then(function () {
         try { left = JSON.parse(sessionStorage.getItem(leftKey)); } catch (error) {}
-        if (left && (left.key !== autosaveKeyValue() || !isThisPostsCopy(left))) { left = null; }
-        const sameVersion = !!left && left.version === fieldValue('input[name="content_hash"]');
-        const maybeSaved = !!left && left.sent && (!sameVersion || !fieldValue('input[name="post_id"]'));
-        const isHere = !!left && left.beside.concat(left.markdown).every(function (was, index) { return was === null || was.trim() === String(fieldValues()[index]).trim(); });
-        if (left && !maybeSaved && !isHere) {
+        // Another account's, or another post's, is not for this page.
+        const ours = !!left && left.key === autosaveKeyValue() && isThisPostsCopy(left);
+        const sameVersion = ours && left.version === fieldValue('input[name="content_hash"]');
+        const maybeSaved = ours && left.sent && (!sameVersion || !fieldValue('input[name="post_id"]'));
+        const isHere = ours && left.beside.concat(left.markdown).every(function (was, index) { return was === null || was.trim() === String(fieldValues()[index]).trim(); });
+        if (ours && !maybeSaved && !isHere) {
           if (goneBack && sameVersion) {
             bringBack(left);
           } else if (sameVersion || textarea.value.indexOf(left.markdown.trim()) === -1) {
@@ -6408,8 +6419,8 @@
           showSaveState('Saving changes...', 'saving');
           checkSignIn().then(function (state) {
             checkingSignIn = false;
-            if (state === 'signed-out') {
-              showSignedOut(keptCopy);
+            if (state !== '') {
+              if (state.message) { showSaveState(state.message, 'warning'); } else { showSignedOut(keptCopy); }
               return;
             }
             sendCheckedSave(submitter);

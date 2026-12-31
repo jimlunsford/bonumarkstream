@@ -22,9 +22,14 @@
  *   isSignInPage(response)      true when a fetch answer is Admin's sign-in
  *                               page, where a request that needs a sign-in
  *                               is sent while signed out
- *   adminPageToken(url)         the form token the Admin page at url carries
+ *   adminPageToken(url, account)
+ *                               the form token the Admin page at url carries
  *                               when it opens now: '' when signed out, null
- *                               when the page could not be read
+ *                               when the page could not be read, and an object
+ *                               with a message when another account than
+ *                               account is signed in
+ *   ofAnotherAccount(response)  what the server says to a page that another
+ *                               account opened, as such an object, or null
  *   useToken(token)             gives every form on the page token, after the
  *                               browser has been signed in again
  *   loadScript(declared, path)  loads the core script at path, from the
@@ -163,23 +168,43 @@
   // this browser back in, or a sign-in in another tab, a page opened before
   // carries the earlier sign-in's token, which is refused. Resolves to ''
   // when the browser is signed out, and to null when the page could not be
-  // read.
-  function adminPageToken(url) {
+  // read. Where another account has signed in since than the one that opened
+  // this page, account, its token is not this page's: the promise resolves to
+  // what the server says then (ofAnotherAccount()).
+  function adminPageToken(url, account) {
     if (!window.fetch || !window.DOMParser) {
       return Promise.resolve(null);
     }
-    return window.fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
+    var address = new URL(url, window.location.href);
+    if (account) {
+      address.searchParams.set('form_account', account);
+    }
+    return window.fetch(address.href, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
       if (isSignInPage(response)) {
         return '';
       }
       if (!response.ok) {
-        return null;
+        return ofAnotherAccount(response);
       }
       return response.text().then(function (html) {
         var page = new window.DOMParser().parseFromString(html, 'text/html');
         var token = page.body ? page.body.getAttribute('data-scheduled-runner-csrf') || '' : '';
         return token !== '' ? token : null;
       });
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  // Resolves to { message } when response is the server's to a page that
+  // another account opened (bms_refuse_page_of_another_account()), and to null
+  // for any other.
+  function ofAnotherAccount(response) {
+    if (response.status !== 403) {
+      return Promise.resolve(null);
+    }
+    return response.json().then(function (answer) {
+      return answer && typeof answer.signed_in_as === 'string' ? { message: answer.message } : null;
     }).catch(function () {
       return null;
     });
@@ -242,6 +267,7 @@
     startHeartbeat: startHeartbeat,
     isSignInPage: isSignInPage,
     adminPageToken: adminPageToken,
+    ofAnotherAccount: ofAnotherAccount,
     useToken: useToken,
     loadScript: loadScript
   };

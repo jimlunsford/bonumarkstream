@@ -15,6 +15,8 @@ if (!bms_is_logged_in()) {
     bms_stream_quick_edit_json(['ok' => false, 'message' => 'Your session expired. Sign in again before saving.'], 401);
 }
 
+bms_refuse_page_of_another_account();
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     bms_stream_quick_edit_json(['ok' => false, 'message' => 'POST required.'], 405);
 }

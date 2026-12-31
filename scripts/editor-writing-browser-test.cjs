@@ -1817,6 +1817,66 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await own.context.close();
   });
 
+  // Work 95: a page one account left open does nothing as another that signs in
+  // there, says who that is, and has its words still. What this browser keeps
+  // is shown to the account that wrote it.
+  await step('Two accounts in one browser', async () => {
+    const own = await newContext();
+    await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
+    const open = async (address) => { const tab = await own.context.newPage(); tab.setDefaultTimeout(15000); tab.on('dialog', (dialog) => dialog.accept()); tab.on('pageerror', (error) => result.errors.push(tab.url() + ': ' + error.message)); await tab.goto(base + address); return tab; };
+    const signInAs = async (name) => { await own.context.clearCookies(); const tab = await open('/account.php'); await tab.fill('form:has([name=password]) [name=username]', name); await tab.fill('[name=password]', password); await Promise.all([tab.waitForNavigation(), tab.locator('form:has([name=password]) button[type=submit]').first().click()]); await tab.close(); };
+    const box = (tab) => tab.locator('[data-stream-body]').first();
+    // How many posts at an address hold a text alone.
+    const at = (tab, address, text) => tab.evaluate(async ([address, text]) => { const page = new DOMParser().parseFromString(await (await fetch(address)).text(), 'text/html'); return Array.from(page.querySelectorAll('.stream-card-content')).filter((card) => card.textContent.trim() === text).length; }, [address, text]);
+    const says = (name) => 'This browser is signed in as “' + name + '” now. Another account opened this page, so nothing was posted or saved. What you typed is still here. To go on, sign in again in another tab as the account that wrote it.';
+    const url = '/admin/edit.php?id=' + ids.stale;
+    const composer = await open('/'); const card = await open('/stream/writing-quick/'); const editor = await open(url);
+    await box(composer).fill('Written by the owner.');
+    await card.locator('[data-stream-card] details summary').first().click(); await card.locator('[data-stream-quick-edit-open]').first().click(); await card.locator('[data-stream-quick-edit-textarea]:focus').first().waitFor(); const quick = card.locator('[data-stream-quick-edit-textarea]').first(); const before = await quick.inputValue();
+    await quick.fill('Changed by the owner.');
+    await editor.click('#editor-tab-markdown'); const stored = await editor.inputValue('#body_markdown'); await editor.fill('#body_markdown', 'Typed by the owner.'); await editor.locator('[data-editor-save-state]', {hasText: 'Autosaved to server'}).waitFor();
+    // Left with words in it, an editor shows them to its account alone.
+    const left = await open(url); await left.click('#editor-tab-markdown'); await left.locator('[data-autosave-discard]').waitFor(); await left.fill('#body_markdown', 'Left by the owner.'); await left.goto(base + '/admin/tools.php');
+    const back = async () => { await left.goBack(); await left.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await left.waitForTimeout(700); const text = (await left.inputValue('#body_markdown')).trim(); await left.goto(base + '/admin/tools.php'); return text; };
+    const post = async (tab) => { const said = tab.locator('[data-composer-error]:not(:empty)').first(); await tab.locator('[data-stream-primary-submit]').first().click(); await said.waitFor(); return said.textContent(); };
+    for (const name of ['second', 'guest']) {
+      await signInAs(name);
+      const status = card.locator('[data-stream-quick-edit-status]').first();
+      const seen = [await post(composer), await box(composer).inputValue()];
+      await card.locator('[data-stream-quick-edit-save]').first().click(); await status.filter({hasText: 'This browser'}).waitFor();
+      seen.push(await status.textContent(), await quick.inputValue());
+      await editor.fill('#body_markdown', 'Typed by the owner, more for ' + name + '.'); const state = editor.locator('[data-editor-save-state]'); await state.filter({hasText: 'This browser is signed in as'}).waitFor();
+      seen.push(await state.textContent()); await editor.locator('.publish-main-button').first().click(); await editor.waitForTimeout(1200);
+      seen.push(await state.textContent(), await editor.inputValue('#body_markdown'), editor.url() === base + url);
+      same(seen, [says(name), 'Written by the owner.', says(name), 'Changed by the owner.', says(name), says(name), 'Typed by the owner, more for ' + name + '.', true], 'With ' + name + ' signed in, the composer, Quick edit, an autosave and a save each say so, and have what was typed');
+      const theirs = await open('/'); await theirs.waitForTimeout(600);
+      const shown = [await at(theirs, '/stream/', 'Written by the owner.'), await at(theirs, '/stream/writing-quick/', 'Changed by the owner.')];
+      if (name === 'second') {
+        same([await back()], [stored.trim()], 'Back to an editor the owner left shows ' + name + ' the stored text');
+        await theirs.waitForTimeout(400); shown.push(await box(theirs).inputValue()); await theirs.goto(base + url); await theirs.waitForTimeout(900);
+        shown.push(await theirs.locator('[data-autosave-banner]').isVisible(), (await theirs.inputValue('#body_markdown')).trim() === stored.trim());
+      }
+      same(shown, name === 'second' ? [0, 0, '', false, true] : [0, 0], 'Nothing was posted or saved, and ' + name + ' is shown nothing of it');
+      await theirs.close();
+    }
+    // Signed out, this browser keeps the text for its account.
+    await own.context.clearCookies(); await post(composer); await signInAs('second');
+    const theirs = await open('/'); await theirs.waitForTimeout(600);
+    const shown = [await box(theirs).inputValue(), await theirs.locator('[data-composer-restored]').count()]; await theirs.close();
+    await signInAs('owner'); const mine = await open('/'); await mine.waitForTimeout(600);
+    same([shown, await box(mine).inputValue(), await mine.locator('[data-composer-restored]').count()], [['', 0], 'Written by the owner.', 1], 'A text this browser kept while the owner was signed out comes back for the owner, and not for another account');
+    await mine.close();
+    same(await back(), 'Left by the owner.', 'and the owner, signed in again, the words that were left there'); await left.close();
+    // The owner again: each page goes on.
+    await Promise.all([composer.waitForNavigation(), composer.locator('[data-stream-primary-submit]').first().click()]);
+    await card.locator('[data-stream-quick-edit-save]').first().click(); await card.locator('[data-stream-quick-edit-form]').first().waitFor({state: 'hidden'});
+    await save('.publish-main-button', editor); await editor.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+    same([await at(composer, '/stream/', 'Written by the owner.'), await at(composer, '/stream/writing-quick/', 'Changed by the owner.'), (await editor.inputValue('#body_markdown')).trim()], [1, 1, 'Typed by the owner, more for guest.'], 'Signed in again as the owner, each page posts and saves');
+    // As it was, for the steps after this one.
+    await card.goto(base + '/stream/writing-quick/'); await card.locator('[data-stream-card] details summary').first().click(); await card.locator('[data-stream-quick-edit-open]').first().click(); await quick.fill(before); await card.locator('[data-stream-quick-edit-save]').first().click(); await card.locator('[data-stream-quick-edit-form]').first().waitFor({state: 'hidden'});
+    await own.context.close();
+  });
+
   // Work 94: what the composer keeps is with the account, in each of its
   // browsers, and is posted once. A page that comes too late says so, and has
   // the words still.
