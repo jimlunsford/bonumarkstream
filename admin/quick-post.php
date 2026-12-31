@@ -64,7 +64,7 @@ $transactionStarted = false;
 $commitAttempted = false;
 
 try {
-    $previousResult = bms_composer_begin_request($requestKey, $sent, $words, bms_composer_page($_POST));
+    $previousResult = bms_composer_begin_request($requestKey, $sent, $words, bms_composer_page($_POST), $_POST);
     if ($previousResult !== null) {
         if ($previousResult['elsewhere'] && str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
             // The composer's script goes on to where that save led, which says so.

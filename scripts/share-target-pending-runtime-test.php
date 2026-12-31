@@ -933,10 +933,11 @@ $browser = static function (array $cookies, string $path = '/') use ($site, $con
             $answer = bts_request($this->site, '/admin/quick-post.php', $this->cookies, $sent, ['headers' => ['Accept: application/json']]);
             return (array)json_decode($answer['body'], true) + ['status' => $answer['status']];
         }
-        /** The key the answer names is the page's from here on, as its script has it. */
+        /** The key and the words the answer names are the page's from here on, as its script has it. */
         public function takeKey(array $answer): void
         {
             $this->form['composer_request_key'] = $answer['request_key'] ?? $this->form['composer_request_key'];
+            $this->form['composer_from'] = $answer['from'] ?? $this->form['composer_from'];
         }
         public function discard(): array
         {
@@ -1483,7 +1484,128 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     }
     $phone->takeKey($told);
     bts_check_same([str_contains((string)($told['message'] ?? ''), 'The previous save could not be confirmed.'), $during, $texts(), $phone->send('Kowalski sent by both, on the phone', ['stream_slug' => ''])['ok'] ?? null, $texts()],
-        [true, ['Kowalski sent by both, on the phone, unconfirmed'], ['Kowalski sent by both, on the phone', 'Kowalski sent by both, at the desk'], true, ['Kowalski sent by both, at the desk']], 'Other words sent while a save is under way can be sent again once that one is refused, and both are kept:');
+        [true, ['Kowalski sent by both, at the desk, unconfirmed', 'Kowalski sent by both, on the phone'], ['Kowalski sent by both, at the desk', 'Kowalski sent by both, on the phone'], true, ['Kowalski sent by both, at the desk']], 'Other words sent while a save is under way are kept beside those that are being saved, and can be sent next:');
+
+    /** $who sends $words, and PHP stops in the middle of that save. */
+    $cut = static function (object $who, string $words) use ($site): void {
+        $file = bts_site($site)['root'] . '/admin/quick-post.php';
+        $code = (string)file_get_contents($file);
+        file_put_contents($file, str_replace('$requestStarted = true;', '$requestStarted = true; exit;', $code));
+        try {
+            $who->send($words, ['stream_slug' => '']);
+        } finally {
+            file_put_contents($file, $code);
+        }
+    };
+    $unsure = static fn(array $answer): bool => ($answer['ok'] ?? null) === false && str_contains((string)($answer['message'] ?? ''), 'The previous save could not be confirmed.');
+    // What was being saved is what has to be looked for, not what stood there before.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski at first', $refusal));
+    $cut($desk, 'Kowalski as it was sent');
+    bts_check_same($texts(), ['Kowalski as it was sent, unconfirmed'], 'A save that never ends leaves the words it was to save:');
+    $said = $desk->send('Kowalski as it was sent', ['stream_slug' => '']);
+    $next = $desk->send('Kowalski and what comes after', ['stream_slug' => '']);
+    $desk->takeKey($next);
+    bts_check_same([$unsure($said), $unsure($next), $desk->send('Kowalski and what comes after', ['stream_slug' => ''])['ok'] ?? null, $texts()], [true, true, true, ['Kowalski as it was sent, unconfirmed']], 'Its page can\'t send those again, and others with the second press, while the first stay to be checked:');
+    // The same from a page that is opened with them now.
+    $phone->open();
+    $phone->form['stream_slug'] = '';
+    $next = $phone->send('Kowalski written on from it');
+    $phone->takeKey($next);
+    bts_check_same([$unsure($next), $phone->send('Kowalski written on from it')['ok'] ?? null, $texts()], [true, true, ['Kowalski as it was sent, unconfirmed']], 'so can a page that is opened with them:');
+    // A page that had made another text of it, and goes back to the words of that save.
+    $change('Kowalski and the older words');
+    $cut($phone, 'Kowalski and the older words');
+    $said = $desk->send('Kowalski and the older words');
+    $desk->takeKey($said);
+    bts_check_same([$unsure($said), $desk->send('Kowalski and something else then')['ok'] ?? null, $texts()], [true, true, ['Kowalski and the older words, unconfirmed']], 'and one that came to say the same goes on with others at once:');
+    // The same words, of another text.
+    share_clear($site);
+    $phone->open();
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski says good morning', $refusal));
+    $cut($desk, 'Kowalski says good morning');
+    $phone->takeKey($phone->send('Kowalski and a link', $refusal));
+    $third->open();
+    $third->form['stream_slug'] = '';
+    $phone->send('Kowalski and a link, changed', $refusal);
+    bts_check_same([$third->send('Kowalski says good morning')['ok'] ?? null, $texts()], [true, ['Kowalski says good morning, unconfirmed', 'Kowalski and a link, changed']], 'The same words, made of another text, are no concern of it:');
+    // Three tabs of one browser: one posts the text, the second is told, tries again, and is refused for its address.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski in the third tab', $refusal));
+    $tabs = [$browser($desk->cookies), $browser($desk->cookies)];
+    foreach ($tabs as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $desk->send('Kowalski in the third tab', ['stream_slug' => '']);
+    $tabs[0]->takeKey($tabs[0]->send(null, ['stream_title' => 'Another title']));
+    $tabs[0]->send(null, $refusal);
+    $told = $tabs[1]->send();
+    bts_check(($told['ok'] ?? null) === false && $posted('Kowalski in the third tab') === 1, 'Each tab of a browser is told by itself, whatever another was told (' . bts_show($told) . ')');
+    // The desk changed a text, and its sign-in ends; the phone has changed it back.
+    $desk->takeKey($change('Kowalski before the sign-in ended'));
+    $phone->open();
+    $phone->send('Kowalski before the sign-in ended', $refusal);
+    $back = $browser(bts_login($site));
+    $renewed = bts_form_fields(bts_request($site, '/admin/stream-composer.php?renew=1&key=' . $desk->form['composer_request_key'] . '&return_to=%2F', $back->cookies)['body'], 'name="stream_body"');
+    $back->form = array_intersect_key($renewed, ['csrf_token' => 1, 'composer_request_key' => 1]) + $desk->form;
+    $back->send('Kowalski after the sign-in ended', $refusal);
+    bts_check_same($texts(), ['Kowalski before the sign-in ended', 'Kowalski after the sign-in ended'], 'What a page has outlasts its sign-in:');
+    // The box of a page with a kept text is emptied, and a place posted without words.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski gives way to a place', $refusal);
+    $desk->open();
+    $sent = $desk->send('', ['stream_slug' => '', 'location_place_id' => (string)$place]);
+    $shown = $desk->open();
+    bts_check_same([$sent['ok'] ?? null, $texts(), $shown['kept']], [true, [], ''], 'A post without words takes the text along that its page had:');
+    $phone->open();
+    $phone->takeKey($phone->send('Kowalski gives way too', $refusal));
+    $phone->takeKey($phone->send('', ['stream_slug' => '']));
+    $sent = $phone->send('', ['stream_slug' => '', 'location_place_id' => (string)$place]);
+    $shown = $phone->open();
+    bts_check_same([$sent['ok'] ?? null, $texts(), $shown['kept'], $phone->send('Kowalski after the place', ['stream_slug' => ''])['ok'] ?? null], [true, [], '', true], 'also once the box was emptied before:');
+    // And a photo.
+    ob_start();
+    imagepng(imagecreatetruecolor(40, 30));
+    $photo = ['stream_media' => ['kowalski.png', 'image/png', (string)ob_get_clean()]];
+    foreach (['at once' => false, 'after an emptied box' => true] as $how => $before) {
+        share_clear($site);
+        $desk->open();
+        $desk->takeKey($desk->send('Kowalski gives way to a photo', $refusal));
+        if ($before) {
+            $desk->takeKey($desk->send('', ['stream_slug' => '']));
+        }
+        $sent = bts_answer(bts_send($site, '/admin/quick-post.php', $desk->cookies, ['stream_body' => '', 'stream_slug' => '', 'stream_submit_action' => 'publish'] + $desk->form, $photo));
+        $shown = $desk->open();
+        bts_check_same([$sent['status'], str_contains($shown['says'], 'Media posted to the stream.'), $texts(), $shown['body'], $shown['kept'], $desk->send('Kowalski after the photo', ['stream_slug' => ''])['ok'] ?? null], [302, true, [], '', '', true], 'A photo without words, ' . $how . ', takes it along too:');
+        // That save never ends.
+        share_clear($site);
+        $desk->open();
+        $desk->takeKey($desk->send('Kowalski gives way to a photo', $refusal));
+        if ($before) {
+            $desk->takeKey($desk->send('', ['stream_slug' => '']));
+        }
+        $cut($desk, '');
+        $shown = $desk->open();
+        bts_check_same([$shown['body'], $shown['kept'], $desk->send('Kowalski after a photo that never came', ['stream_slug' => ''])['ok'] ?? null, $texts()], ['', '', true, []], 'and when its save never ends, the composer is free again once it is opened:');
+    }
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE title = 'Checked in at Kowalski Home' OR title LIKE 'Media post from %'");
+    // The phone let go of a text first, then the desk, but for a title; a third page still sends it.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski let go twice', $refusal));
+    $phone->open();
+    $third->open();
+    $phone->send('', ['stream_slug' => '']);
+    $desk->send('', ['stream_slug' => '', 'stream_title' => 'A title of the desk']);
+    $third->send('Kowalski let go twice', ['stream_slug' => '']);
+    $desk->open();
+    bts_check_same([$texts(), $desk->form['stream_title']], [[], 'A title of the desk'], 'A title left in an emptied form stays, whoever let go of its text first:');
+    $desk->discard();
 
     // So can another tab of the same browser, whose session knows of the save.
     $change('Kowalski in one browser');

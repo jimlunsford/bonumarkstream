@@ -9,6 +9,7 @@
 // the composer asks for a link card of. Writes results.json: checks, each
 // [passed, label, what was seen], and errors.
 const {chromium} = require('playwright-core');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -1676,6 +1677,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await keep('Kept, and changed on both.');
     const slug = (words) => desk.tab.fill('#stream_slug_front', words);
     await slug('stream'); await desk.body.fill('Kept, and changed at the desk.'); await desk.press();
+    same(await desk.tab.evaluate(() => Array.from(document.querySelectorAll('input[name=composer_from]')).map((field) => field.value)), Array(2).fill(crypto.createHash('sha256').update('Kept, and changed at the desk.').digest('hex')), 'After a refused Post, the page and its Discard go by the words that were sent');
     await phone.body.fill('Kept, and changed on the phone.'); const there = [await phone.press(), (await phone.home())[0]];
     await desk.body.fill('Kept, and changed at the desk again.'); await desk.press(); await slug('');
     same([there, await desk.press(), (await desk.home())[0], (await phone.home())[0], (await inStream()).filter((text) => /changed/.test(text)).sort()], [['posted', 'Kept, and changed at the desk.'], 'posted', '', '', ['Kept, and changed at the desk again.', 'Kept, and changed on the phone.']], 'Changed on both, each page keeps and posts its own');

@@ -309,14 +309,19 @@
     return field ? field.value : '';
   }
 
+  // Sets a hidden field of the composer's form and of its Discard form.
+  function setComposerFields(form, name, discardName, value) {
+    var composer = form.closest('.stream-compose');
+    [form.querySelector('input[name="' + name + '"]'), composer ? composer.querySelector('[data-stream-discard-form] input[name="' + discardName + '"]') : null].forEach(function (field) {
+      if (field) { field.value = value; }
+    });
+  }
+
   function useRequestKey(form, key) {
     if (!key) {
       return;
     }
-    var composer = form.closest('.stream-compose');
-    [form.querySelector('input[name="composer_request_key"]'), composer ? composer.querySelector('[data-stream-discard-form] input[name="composer_discard"]') : null].forEach(function (field) {
-      if (field) { field.value = key; }
-    });
+    setComposerFields(form, 'composer_request_key', 'composer_discard', key);
     var copyKey = composerCopyKey(form);
     var own = ownComposerCopy(form);
     if (own && own.key !== key) {
@@ -476,6 +481,10 @@
         // it opened with was posted or discarded elsewhere. Once the site
         // keeps it, this browser needn't.
         useRequestKey(form, result && typeof result.request_key === 'string' ? result.request_key : '');
+        if (result && typeof result.from === 'string') {
+          // What the page sent stands for what it has now, not what it was opened with.
+          setComposerFields(form, 'composer_from', 'composer_from', result.from);
+        }
         if (result && result.kept === true) {
           forgetComposerCopy(form);
           form.parentNode.querySelectorAll('[data-composer-restored]').forEach(function (line) { line.remove(); });
