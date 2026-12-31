@@ -23,6 +23,7 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **A web address with bold or italics on a part of it is one link.** Typed in the Visual pane and marked on a part, it was stored with its asterisks showing, or as a link that ended where the marks began. Now all of it is the link, with the marks where you put them.
 - **Bullets and Numbers leave bold and italics as they are.** On a line after a line break typed in bold or italics, the button put the whole line in them.
 - **A word you cut or copy from a heading is a word where you paste it.** It became a heading of its own. A whole heading stays one.
+- **Shift+Enter in a heading or a list item does what Enter does.** The Visual pane showed a line break there that was stored as a space, since each of them is one line in Markdown. In a paragraph it is a line break, as before.
 
 ## v0.8.12 development build
 

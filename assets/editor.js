@@ -4494,6 +4494,13 @@
     range.collapse(true);
   }
 
+  // The heading or the list item node is in, which Markdown has one line for,
+  // or null: not in a code box, nor in a quote or a table that a list item holds.
+  function inOneLine(pane, node) {
+    const block = paneElement(node).closest('h1, h2, h3, h4, h5, h6, li, pre, blockquote, td, th');
+    return block !== null && pane.contains(block) && /^(H[1-6]|LI)$/.test(block.tagName) ? block : null;
+  }
+
   // A part of a heading's text that is selected in the pane, as HTML of a
   // line, or '' where the selection is not one. The browser copies it as a
   // heading, which it would be wherever it is pasted. A whole one stays one.
@@ -5381,6 +5388,13 @@
       }
       tidyPaneHistory(visual, event);
       moveSwitch(visual, event);
+      // A heading and a list item are one line each: Shift+Enter ends them, as
+      // Enter does.
+      if (event.inputType === 'insertLineBreak' && selectionInside(visual) && inOneLine(visual, rangeInside(visual).startContainer)) {
+        event.preventDefault();
+        document.execCommand('insertParagraph');
+        return;
+      }
       // Bold and Italic of the browser's own menus, or of a phone's.
       if (event.inputType === 'formatBold' || event.inputType === 'formatItalic') {
         event.preventDefault();

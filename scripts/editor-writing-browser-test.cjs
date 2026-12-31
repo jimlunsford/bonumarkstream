@@ -288,7 +288,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       ['One', [' ', '^b', 'two', 'Shift+Enter', '^b', 'three'], 'One **two**  \nthree'],
       ['One', [' ', '^b', 'two', 'Shift+Enter', 'three', '^b', ' four'], 'One **two  \nthree** four'],
       ['One', ['^b', '^i', 'Shift+Enter', 'two'], 'One  \n***two***'],
-      ['- One', ['^b', 'Shift+Enter', 'two'], '- One **two**'],
+      ['- One', ['^b', 'Shift+Enter', 'two'], '- One\n- **two**'],
     ]) {
       await fill(start); await page.click('#visual-editor'); await key('Control+End');
       for (const one of keys) {
@@ -311,7 +311,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       ['One **bold**', ['Shift+Enter', 'Shift+Enter', 'two'], 'One **bold**\n\n**two**'],
       ['One', ['Shift+Enter', 'Shift+Enter'], 'One'],
       ['> One', ['Shift+Enter', 'Shift+Enter', 'two'], '> One\n>\n> two'],
-      ['- One', ['Shift+Enter', 'Shift+Enter', 'two'], '- One  two'],
+      ['- One', ['Shift+Enter', 'Shift+Enter', 'two'], '- One\n\ntwo'],
       ['Before.\n\nOne', ['Shift+Enter', 'Shift+Enter', 'two', '^z', '^z', '^z', '^z', '^z', '^z'], 'Before.\n\nOne'],
     ]) {
       await fill(start); await page.click('#visual-editor'); await key('Control+End');
@@ -803,6 +803,24 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     }
     await fill(walk); await page.click('#visual-editor'); await putCaret('fine', 0, 4); await key('Control+x'); await key('Control+z');
     same(await read(), walk, 'Ctrl+Z after the cut brings the word back');
+  });
+
+  // A heading and a list item are one line each.
+  await step('Shift+Enter', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    for (const [start, at, expected] of [
+      ['## A fine morning', ['morning', 0], '## A fine\n\n## xmorning'],
+      ['## A fine morning\n\nMore', ['morning', 7], '## A fine morning\n\nx\n\nMore'],
+      ['- one two\n- three', ['two', 0], '- one\n- xtwo\n- three'],
+      ['1. one\n   1. two three', ['three', 0], '1. one\n   1. two\n   2. xthree'],
+      ['> - quoted item', ['item', 0], '> - quoted\n> - xitem'],
+      ['One two', ['two', 0], 'One  \nxtwo'],
+      ['> quoted words', ['words', 0], '> quoted  \n> xwords'],
+    ]) {
+      const stored = [];
+      for (const how of ['Shift+Enter', 'Enter']) { await fill(start); await page.click('#visual-editor'); await putCaret(...at); await pressAll([how, 'x']); stored.push(await read()); }
+      same(/^(One|> quoted)/.test(start) ? stored[0] : stored, /^(One|> quoted)/.test(start) ? expected : [expected, expected], 'Shift+Enter in ' + start.replace(/\n+/g, ' / ') + (/^(One|> quoted)/.test(start) ? ' is a line break' : ' does what Enter does'));
+    }
   });
 
   await step('A mark right after a web address, and loose stars', async () => {
