@@ -507,19 +507,28 @@ bts_section('A share waits while the composer holds a text that was not posted',
     $next = $open();
     bts_check($next['body'] === 'Kowalski third share', 'Posted, it leaves the composer to the share (' . bts_show($next['body']) . ')');
 
-    // Where nothing of its own waits, a composer has the text of another address, and what is shared comes before that.
+    // The composer that Admin opens is for a new post: it hasn't what was refused on Home, nor has Home what was refused there.
     $post($next['html']);
-    $fail($open('/?compose=1')['html'], 'Kowalski in Admin');
-    bts_check_same(array_column(array_map($open, ['/?compose=1', '/', '/?bms-shared=1']), 'body'), array_fill(0, 3, 'Kowalski in Admin'), 'A text refused in the composer that Admin opens is in the Stream\'s at each address:');
+    $fail($open('/')['html'], 'Kowalski at home');
+    $there = array_map($open, ['/', '/?compose=1', '/?bms-shared=1']);
+    bts_check_same(array_column($there, 'body'), ['Kowalski at home', '', ''], 'A refused text is in the composer where it was sent, and in no other of that sign-in:');
+    $fail($there[1]['html'], 'Kowalski in Admin');
+    bts_check_same(array_column(array_map($open, ['/', '/?compose=1', '/?bms-shared=1']), 'body'), ['Kowalski at home', 'Kowalski in Admin', ''], 'so another text sent there takes the place of none:');
+    // Another sign-in finds both where they were sent, and on Home what is left elsewhere, after what was shared.
+    [$owner, $desk] = [bts_login($site), $owner];
+    bts_check_same(array_column(array_map($open, ['/', '/?compose=1', '/?bms-shared=1']), 'body'), ['Kowalski at home', 'Kowalski in Admin', ''], 'Another sign-in has each where it was sent:');
+    $post($open('/')['html']);
+    $next = $open('/');
+    bts_check($next['body'] === 'Kowalski in Admin' && str_contains($next['html'], 'This text was not posted yet. Post it or discard it.'), 'and once Home has none of its own, the other one is there too (' . bts_show($next['body']) . ')');
     $send('Kowalski over the text');
-    $over = $open();
-    bts_check($over['body'] === 'Kowalski over the text' && $over['ready'], 'What was just shared comes before it on its own page (' . bts_show($over['body']) . ')');
-    $rest = array_map($open, ['/?bms-shared=1', '/', '/?compose=1']);
-    bts_check_same(array_column($rest, 'body'), ['Kowalski over the text', 'Kowalski over the text', 'Kowalski in Admin'], 'and stays first there and on Home, while the text is first where it was refused:');
-    bts_check(str_contains($rest[1]['html'], 'What you shared earlier was not posted yet. Post it or discard it, and the next one comes up.'), 'and the composer says that another one comes');
-    $post($rest[1]['html']);
-    $next = $open();
-    bts_check($next['body'] === 'Kowalski in Admin', 'Posted, the share leaves the composer to it (' . bts_show($next['body']) . ')');
+    $over = array_map($open, ['/?bms-shared=1', '/', '/?compose=1']);
+    bts_check($over[0]['body'] === 'Kowalski over the text' && $over[0]['ready'] && $over[1]['body'] === 'Kowalski over the text' && str_contains($over[1]['html'], 'What you shared earlier was not posted yet. Post it or discard it, and the next one comes up.'), 'What was just shared comes before it, on its own page and on Home (' . bts_show(array_column($over, 'body')) . ')');
+    $post($over[1]['html']);
+    $next = $open('/');
+    bts_check($next['body'] === 'Kowalski in Admin', 'Posted, the share leaves Home to it (' . bts_show($next['body']) . ')');
+    $owner = $desk;
+    bts_check_same(array_column(array_map($open, ['/', '/?compose=1']), 'body'), ['', 'Kowalski in Admin'], 'The sign-in that sent it has it where it was:');
+    $next = $open('/?compose=1');
 
     // A refused Post whose text is blank is no text to post: the share fills the composer.
     bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($next['html'], 'name="stream_body"'));
@@ -550,9 +559,18 @@ bts_section('A share waits while the composer holds a text that was not posted',
     bts_check_same([$shown, $picker()], [['Lebanon / Indiana', (string)$place, 'city'], [' / ', '', 'exact']], 'A refused Post with a place has it back as the post would show it, and without it once the place is deleted:');
     $post($open()['html']);
 
-    // Ten refused texts, each of a page of its own, and what was shared are all kept: a share takes the place of none.
+    // Ten refused texts, each of a composer of its own, and what was shared are all kept.
     $owner = share_owner($site);
     $words = static fn(int $number): string => 'Kowalski kept ' . $number;
+    foreach (range(1, 10) as $number) {
+        $fail($open('/?kept=' . $number)['html'], $words($number));
+    }
+    $send('Kowalski beside ten');
+    $beside = $open();
+    $texts = array_map(static fn(int $number): string => $open('/?kept=' . $number)['body'], range(1, 10));
+    bts_check($beside['body'] === 'Kowalski beside ten' && $texts === array_map($words, range(1, 10)), 'With ten refused texts kept, a share shown in a composer takes the place of none (' . bts_show([$beside['body'], $texts]) . ')');
+    // So are ten of one address, each of a page of its own.
+    $owner = share_owner($site);
     $pages = array_map(static fn(int $number): string => $open('/')['html'], range(1, 11));
     $send('Kowalski beside ten');
     $open();

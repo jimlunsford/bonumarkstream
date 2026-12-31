@@ -142,7 +142,7 @@ function bms_composer_page(array $input): array
     return ['page' => $page, 'from' => preg_match('/^[0-9a-f]{64}$/D', $from) === 1 ? $from : '', 'told_of' => $known['told_of'] ?? []];
 }
 
-/** Note in the session $what of the page $page: 'from' or 'told_of' (bms_composer_page()). The newest 100 pages are known. */
+/** Note in the session that the page $page sent something, and $what of it: 'from' or 'told_of' (bms_composer_page()). The newest 100 pages are known. */
 function bms_composer_note_page(string $page, array $what): void
 {
     if ($page !== '') {
@@ -318,6 +318,7 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
         // session knows the save by its number, and when it is over, or never
         // began, the mark is void (bms_composer_with_held()).
         bms_composer_know_key($key);
+        bms_composer_note_page($page['page'], []);
         $save = $_SESSION['bms_composer_requests'][$key]['save'] = bin2hex(random_bytes(8));
         $mine = bms_composer_change(static function (array &$kept) use ($key, $page, $words, $input, $held, $save): bool {
             $text = bms_composer_find($kept, $key);
@@ -522,10 +523,11 @@ function bms_composer_with_marks_of(array $text, array $before): array
  * Keep $text among the texts of $kept. One that was refused again keeps its
  * place, and what it says of the share it came from; a new one waits after the
  * others. $safeToRetry says that no save of it can have been stored, and
- * $working that one of this session's never ended. The same text is kept once,
- * with the name of each page that sent it: a new one that says all that one kept
- * already says takes its place. What a form without words had goes by its own
- * key, never in the place of a text. Returns the key it goes by.
+ * $working that one of this session's never ended. The same text is kept once
+ * for each address, with the name of each page that sent it: a new one that says
+ * all that one kept there already says takes its place. What a form without
+ * words had goes by its own key, never in the place of a text. Returns the key
+ * it goes by.
  */
 function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bool $working): string
 {
@@ -544,7 +546,7 @@ function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bo
     }
     $before = bms_composer_find($kept, $key) ?? [];
     foreach ($words && empty($before['unconfirmed']) ? $kept['texts'] : [] as $other) {
-        if ($other['composer_request_key'] !== $key && empty($other['unconfirmed']) && bms_composer_says($other) === bms_composer_says($text)) {
+        if ($other['composer_request_key'] !== $key && empty($other['unconfirmed']) && bms_composer_is_of_address($other, (string)($text['return_to'] ?? '')) && bms_composer_says($other) === bms_composer_says($text)) {
             $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $one): bool => $one['composer_request_key'] !== $key));
             $before = $other;
             $key = $other['composer_request_key'];
@@ -902,29 +904,41 @@ function bms_composer_kept_place(array $kept): array
     return $place !== null ? bms_place_snapshot_fields($place, (string)($kept['location_display_mode'] ?? '')) : [];
 }
 
-/** Whether the kept text $text is of the composer at the address $returnTo: it was refused there, or it was shared, which is of each. */
+/** Whether the kept text $text is of the composer at the address $returnTo: it was refused there, or it was shared, which is of each of the Stream's. */
 function bms_composer_is_of_address(array $text, string $returnTo): bool
 {
     return isset($text['share']) || ($text['return_to'] ?? '') === $returnTo;
 }
 
+/** Whether a page of this session sent the kept text $text last (bms_composer_note_page()). */
+function bms_composer_is_of_this_session(array $text): bool
+{
+    $page = bms_composer_text_page($text)['page'];
+    return isset($_SESSION['bms_composer_pages'][$page]) || $page === 'session ' . ($_SESSION['bms_composer_page'] ?? '');
+}
+
 /**
- * The texts of $kept (bms_composer_kept()) for this composer: the Stream's, at
- * whatever address it is opened, or that of the reply to $replyUri. Those of
- * its own address, $returnTo, come first, then the others, the oldest of each
- * before the newer ones. What a form without words had is only of the address
- * where it was refused.
+ * The texts of $kept (bms_composer_kept()) for the composer at the address
+ * $returnTo, the Stream's or that of the reply to $replyUri, in the order they
+ * come up. First those of its own address, the oldest first, and one whose save
+ * was never confirmed after those that can be sent. Then, on Home, and wherever
+ * that reply is written, those of other addresses that this session didn't
+ * send: so a text is found again in another browser, and after signing out and
+ * in, and a composer that is opened for a new post is empty. What a form
+ * without words had is last, and only where it was refused.
  */
 function bms_composer_recoveries_here(array $kept, string $replyUri, string $returnTo): array
 {
-    $here = [[], []];
+    $here = [[], [], [], [], []];
+    $others = $replyUri !== '' || $returnTo === bms_url_path();
     foreach ($kept['texts'] as $text) {
         $own = bms_composer_is_of_address($text, $returnTo);
-        if (($text['activitypub_reply_object_uri'] ?? '') === $replyUri && ($own || bms_composer_has_words($text))) {
-            $here[$own ? 0 : 1][] = $text;
+        if (($text['activitypub_reply_object_uri'] ?? '') !== $replyUri || (!$own && (!$others || !bms_composer_has_words($text) || bms_composer_is_of_this_session($text)))) {
+            continue;
         }
+        $here[!bms_composer_has_words($text) ? 4 : ($own ? 0 : 2) + (bms_composer_unconfirmed($text) ? 1 : 0)][] = $text;
     }
-    return [...$here[0], ...$here[1]];
+    return array_merge(...$here);
 }
 
 /** Whether what was shared waits in the Stream's composer at $returnTo: $kept has a text of that address, or an older share, with words. One of another address comes after it. */
@@ -939,18 +953,10 @@ function bms_composer_unconfirmed(array $kept): bool
     return !empty($kept['unconfirmed']) || ($_SESSION['bms_composer_requests'][(string)($kept['composer_request_key'] ?? '')]['state'] ?? '') === 'working';
 }
 
-/**
- * The first text of $kept (bms_composer_kept()) for this composer
- * (bms_composer_recoveries_here()), or, when each was blank, what the oldest
- * held beside it. One whose save was never confirmed comes after those that can
- * be sent.
- */
+/** The text of $kept (bms_composer_kept()) that this composer shows (bms_composer_recoveries_here()), or, when none has words, what the oldest form without any had, or []. */
 function bms_composer_recovery(array $kept, string $replyUri, string $returnTo): array
 {
-    $here = bms_composer_recoveries_here($kept, $replyUri, $returnTo);
-    $written = array_values(array_filter($here, 'bms_composer_has_words'));
-    $sendable = array_values(array_filter($written, static fn(array $text): bool => !bms_composer_unconfirmed($text)));
-    return $sendable[0] ?? $written[0] ?? $here[0] ?? [];
+    return bms_composer_recoveries_here($kept, $replyUri, $returnTo)[0] ?? [];
 }
 
 /** Whether the kept text $text has anything beside its words that was filled in: a title, an address, a description, a time or a place. */

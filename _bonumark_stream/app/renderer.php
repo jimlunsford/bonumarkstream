@@ -210,7 +210,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
 
     // A share waits while this composer holds a text that wasn't posted, so
     // neither takes the other's place. It comes before one that was refused at
-    // another address. A reply's composer never takes one.
+    // another address, which Home can have. A reply's composer never takes one.
     $justShared = false;
     if ($replyUri === '' && $kept !== null) {
         if (!bms_composer_shares_wait($kept, $returnTo)) {
