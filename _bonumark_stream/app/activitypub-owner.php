@@ -864,15 +864,27 @@ function bms_activitypub_remote_object_stored_with_long_identifier(string $objec
     return strlen((string)$object['object_uri']) > $maxBytes || strlen((string)$object['actor_uri']) > $maxBytes ? $object : null;
 }
 
+/** What the owner is told of a post that its server has deleted, and of one it can't be told of whether it has. */
+const BMS_ACTIVITYPUB_POST_GONE = 'This post is gone from its server.';
+const BMS_ACTIVITYPUB_POST_NOT_SHOWN = 'This post is gone from its server, or its server does not show it to this site.';
+
+/**
+ * The note $objectUri, for the owner to like, boost or answer: the site's
+ * copy of the last 15 minutes, but with $force, or as its server gives it out
+ * now. What stops that is said of the post: that it is gone from its server
+ * (410, or 404), or that it couldn't be read. A server answers 404 for one
+ * that isn't for everyone too, when it doesn't show it.
+ */
 function bms_activitypub_fetch_remote_object(string $objectUri, bool $force = false, ?callable $fetcher = null, ?callable $resolver = null): array
 {
     $objectUri = bms_activitypub_stored_identifier_uri($objectUri, false);
     bms_activitypub_validate_remote_url($objectUri, $resolver, false);
-    $known = bms_db()->prepare('SELECT lifecycle_state FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1');
+    $known = bms_db()->prepare('SELECT lifecycle_state, metadata_json FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1');
     $known->execute(['object_uri' => $objectUri]);
-    $knownState = $known->fetchColumn();
+    $known = $known->fetch();
+    $knownState = is_array($known) ? $known['lifecycle_state'] : null;
     if ($knownState === 'deleted') {
-        throw new BmsActivityPubSecurityException('The remote object is permanently deleted in the local cache.', 410);
+        throw new BmsActivityPubSecurityException(BMS_ACTIVITYPUB_POST_GONE, 410);
     }
     if ($knownState === 'blocked') {
         throw new BmsActivityPubSecurityException('The remote object is blocked.', 403);
@@ -897,7 +909,16 @@ function bms_activitypub_fetch_remote_object(string $objectUri, bool $force = fa
             return $cached;
         }
     }
-    $fetched = $fetcher !== null ? $fetcher($objectUri) : bms_activitypub_fetch_json($objectUri, null, $resolver);
+    try {
+        $fetched = $fetcher !== null ? $fetcher($objectUri) : bms_activitypub_fetch_json($objectUri, null, $resolver);
+    } catch (BmsActivityPubSecurityException $e) {
+        $public = !is_array($known) || bms_activitypub_cached_note_visibility($known) === 'public';
+        throw new BmsActivityPubSecurityException(match (true) {
+            $e->httpStatus() === 410, $e->httpStatus() === 404 && $public => BMS_ACTIVITYPUB_POST_GONE,
+            $e->httpStatus() === 404 => BMS_ACTIVITYPUB_POST_NOT_SHOWN,
+            default => 'This post could not be read from its server. Try again later.',
+        }, $e->httpStatus(), $e->securityReason(), $e);
+    }
     $note = is_array($fetched) && is_array($fetched['document'] ?? null) ? $fetched['document'] : $fetched;
     if (!is_array($note) || array_is_list($note) || !hash_equals($objectUri, bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false))) {
         throw new BmsActivityPubSecurityException('The remote object document does not match the requested object.', 502);
