@@ -3156,17 +3156,17 @@
   }
 
   // The part of the window that shows the pane: between the bars that stay over
-  // the page, at its top and, on a phone, at its bottom.
+  // the page, at its top and, on a phone, at its bottom. That one goes and comes
+  // with what else is on the screen, so its place is never counted.
   function windowPart(surface) {
     const pane = surface.getBoundingClientRect();
-    const bar = function (at) {
-      let node = document.elementFromPoint(pane.left + pane.width / 2, at);
-      while (node && !/^(fixed|sticky)$/.test(window.getComputedStyle(node).position)) { node = node.parentElement; }
-      return node && !node.contains(surface) ? node.getBoundingClientRect() : null;
+    let above = document.elementFromPoint(pane.left + pane.width / 2, 1);
+    while (above && !/^(fixed|sticky)$/.test(window.getComputedStyle(above).position)) { above = above.parentElement; }
+    const below = document.querySelector('[data-editor-mobile-action-bar]');
+    return {
+      top: above && !above.contains(surface) ? above.getBoundingClientRect().bottom : 0,
+      bottom: window.innerHeight - (below ? below.offsetHeight : 0)
     };
-    const above = bar(1);
-    const below = bar(window.innerHeight - 2);
-    return { top: above ? above.bottom : 0, bottom: below ? below.top : window.innerHeight };
   }
 
   // Whether that line can be seen, in the pane and in the window.
@@ -6397,6 +6397,8 @@
     const bars = Array.from(document.querySelectorAll('[data-editor-mobile-action-bar]'));
     if (bars.length === 0) { return; }
 
+    // On the page as well: that is what scrolls.
+    document.documentElement.classList.add('has-editor-mobile-actions');
     document.body.classList.add('has-editor-mobile-actions');
 
     bars.forEach(function (bar) {

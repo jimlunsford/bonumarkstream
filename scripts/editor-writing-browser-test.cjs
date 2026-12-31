@@ -904,8 +904,8 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
   await step('A long text', async () => {
     const long = Array.from({length: 60}, (_, at) => 'Paragraph ' + (at + 1) + ' with some words in it, long enough for a line.').join('\n\n');
     const settle = () => page.waitForTimeout(150);
-    // Whether the caret's line shows, and how far the pane is scrolled. In the
-    // Markdown field the caret is at the end of the text here.
+    // Whether the caret's line shows, how far the pane is scrolled, and where
+    // the line ends. In the Markdown field the caret is at the end of the text here.
     const seen = (selector) => page.evaluate((selector) => {
       const pane = document.querySelector(selector);
       const box = pane.getBoundingClientRect();
@@ -922,7 +922,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       const bar = document.querySelector('[data-editor-mobile-action-bar]');
       const low = bar.offsetHeight && getComputedStyle(bar).visibility !== 'hidden' ? bar.getBoundingClientRect().top : innerHeight;
       // The browser shows the letters, not the space a line has around them.
-      return [line.top >= Math.max(0, box.top) - 4 && line.bottom <= Math.min(low, box.bottom) + 4, Math.round(pane.scrollTop)];
+      return [line.top >= Math.max(0, box.top) - 4 && line.bottom <= Math.min(low, box.bottom) + 4, Math.round(pane.scrollTop), Math.round(line.bottom)];
     }, selector);
     for (const [width, height, name] of [[1440, 900, 'a desk'], [390, 844, 'a phone']]) {
       await page.setViewportSize({width, height});
@@ -941,13 +941,20 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
           await page.setViewportSize({width: across, height: down}); await look('a window of ' + across + ' by ' + down);
           await page.keyboard.type('e'); await look('a letter in it');
         }
+        if (name === 'a phone') {
+          // The bar is away while the Publish card is on the screen, and comes back in a window that ends just below the line.
+          await page.evaluate(() => document.querySelector('.editor-publish-card').scrollIntoView({block: 'end'})); await page.waitForTimeout(400);
+          if (await page.locator('[data-editor-mobile-action-bar]').isVisible()) { lost.push('the bar, which should be away'); }
+          await page.setViewportSize({width, height: (await seen(selector))[2] + 20}); await look('a window that ends just below it');
+          await page.setViewportSize({width, height});
+        }
         same(lost, [], 'The line that is typed on can be seen in the ' + (pane === 'visual' ? 'Visual pane' : 'Markdown field') + ' on ' + name);
         // The owner scrolls away to read, and an address bar comes or goes.
         const box = await page.locator(selector).boundingBox();
         await page.mouse.move(box.x + 40, Math.max(box.y + 40, 200)); await page.mouse.wheel(0, -900); await page.waitForTimeout(400);
-        const away = await seen(selector);
+        const away = (await seen(selector)).slice(0, 2);
         await page.setViewportSize({width, height: height - 56}); await settle();
-        same([away[0], await seen(selector)], [false, away], 'and what is read elsewhere in it stays, with the window a little lower');
+        same([away[0], (await seen(selector)).slice(0, 2)], [false, away], 'and what is read elsewhere in it stays, with the window a little lower');
         await page.setViewportSize({width, height});
       }
       await mode('preview');
