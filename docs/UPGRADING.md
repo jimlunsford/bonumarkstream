@@ -27,6 +27,7 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **The bar at the top of Admin covers nothing you type in or stop at.** On a phone, a letter typed in the Markdown box after scrolling down to the Publish card left its line under the bar, and Shift+Tab stopped at controls behind it.
 - **The boxes that say a list is empty have space at their sides again,** on Content, Pages, Comments and Media.
 - **A post that is only a link card can be restored from Revisions.** View, Compare and the list offered no Restore for it, as if it held nothing.
+- **Comments from before v0.8.0 show again on a post that had moved.** A post got another id then each time you moved it to Drafts or published it from there. Its comments are found by that id today, so those from before the move were gone from its page after an upgrade, and from its count, though Admin still listed them. They show under the post that had their address when you upgraded, also once it has another one, and never under a post that gets the address since. Nothing stored is changed for it.
 
 ## v0.8.12 development build
 
