@@ -71,7 +71,8 @@
         "scripts/editor-recovery-*",
         "scripts/fixtures/editor-recovery-*",
         "scripts/fixtures/disposable-site.php",
-        "scripts/release/ci-*",
+        "scripts/release/ci-runs.php",
+        "scripts/release/ci-tests.php",
         "scripts/release/path-filter.php",
         ".github/workflows/compatibility.yml"
       ]
@@ -97,7 +98,8 @@
         "scripts/fixtures/theme-css.php",
         "scripts/fixtures/disposable-site.php",
         "scripts/fixtures/export-ignore.php",
-        "scripts/release/ci-*",
+        "scripts/release/ci-runs.php",
+        "scripts/release/ci-tests.php",
         "scripts/release/path-filter.php",
         ".github/workflows/compatibility.yml"
       ]

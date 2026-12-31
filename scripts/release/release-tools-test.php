@@ -861,7 +861,9 @@ $filters = static function (callable $change, string $run, string $reason, strin
     $styles = str_contains($printed, 'Left out: Run dead Admin CSS browser regression.') && str_contains($printed, 'Left out: Run theme focus browser regression.');
     $pull = str_starts_with($run, 'pull-request');
     rtt_check($code === 0 && str_contains($printed, "\nThis run: " . $run . "\n") && str_contains($printed, $says) && str_contains($printed, $reason)
-        && ($written['run'] ?? '') === $run && ($written['database'] ?? '') === ($run === 'none' ? 'false' : 'true')
+        && ($written['run'] ?? '') === $run
+        && preg_match('/^' . preg_quote($run, '/') . ($run === 'all' && preg_match('~is a release/ branch|prepares a package|names no commit~', $reason) === 1 ? ', strict' : '') . ', files ' . $git(['rev-parse', 'HEAD^{tree}']) . '$/D', $written['says'] ?? '') === 1
+        && ($written['database'] ?? '') === ($run === 'none' ? 'false' : 'true')
         && ($written['jit'] ?? '') === ($run === 'all' || str_contains($run, '+editor-recovery') ? 'true' : 'false')
         && $setups === array_keys($expected) && $parts === $expected
         && $browser === ($pull && !str_contains($run, '+editor-recovery')) && $styles === ($pull && !str_contains($run, '+pages')),
@@ -881,6 +883,17 @@ $filters($append('docs/development/ROADMAP.md', 'assets/admin.css'), 'pull-reque
 $filters($append('docs/INSTALL.md'), 'pull-request', $pullRequest,
     'a change to packaged documentation runs three setups, since the package changes, and none of the tests that are only for some files');
 $filters($append('scripts/release/lib.php'), 'pull-request', $pullRequest, 'so does one to a release tool');
+$listed = static fn(callable $change): callable => static function (string $tree) use ($change): void {
+    $list = json_decode((string)file_get_contents($tree . '/scripts/release/ci-tests.json'), true);
+    file_put_contents($tree . '/scripts/release/ci-tests.json', json_encode($change($list), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+};
+$conditional = static fn(string $group, callable $change): callable => $listed(static fn(array $list): array => ['tests' => array_map(static fn(array $test): array => ($test['when'] ?? '') === $group ? $change($test) : $test, $list['tests'])] + $list);
+$filters($listed(static fn(array $list): array => ['tests' => array_merge($list['tests'], [['name' => 'A new one', 'seconds' => array_map(static fn(): int => 9, $list['setups']), 'run' => ['true']]])] + $list), 'pull-request', $pullRequest,
+    'a test added to the list of CI\'s tests runs none of those that are only for some files');
+$filters($conditional('pages', static fn(array $test): array => ['seconds' => array_map(static fn(int $seconds): int => $seconds + 1, $test['seconds'])] + $test), 'pull-request', $pullRequest, 'nor do other times for one of them');
+$filters($conditional('pages', static fn(array $test): array => ['run' => array_merge($test['run'], ['true'])] + $test), 'pull-request+pages', $pullRequest, 'the list that runs one of them otherwise runs those of its files');
+$filters($listed(static function (array $list): array { $list['files']['editor-recovery']['paths'][] = 'index.php'; return $list; }), 'pull-request+editor-recovery', $pullRequest, 'and so does one that names other files for them');
+$filters($listed(static function (array $list): array { $list['setups']['php83-mariadb']['database_image'] = 'mariadb:99'; return $list; }), 'pull-request+editor-recovery+pages', $pullRequest, 'and one with another database server runs them all');
 $filters($append('BUILDS.json'), 'pull-request', $pullRequest, 'and one to BUILDS.json, the ledger check included');
 $filters($append('.gitattributes'), 'pull-request', $pullRequest, 'and one to .gitattributes, the list the filter reads');
 foreach (['_bonumark_stream/app/editor-v087.php' => 'pull-request+editor-recovery+pages', 'admin/editor-recovery.php' => 'pull-request+editor-recovery+pages', 'scripts/editor-recovery-runtime-test.php' => 'pull-request+editor-recovery',
@@ -903,6 +916,10 @@ $filters($append('index.php'), 'none', 'the push of this commit to it runs every
     'the pull request of a release/ branch is cut short, since the push runs it all', ['--branch', 'release/v9.9.9-development-build']);
 $filters($append('index.php'), 'all', 'release/v9.9.9 is a release/ branch of someone/a-fork, whose pushes run nothing here',
     'the pull request of another repository\'s release/ branch runs every job', ['--branch', 'release/v9.9.9', '--head-repository', 'someone/a-fork']);
+$filters($append('index.php'), 'all', 'release/v9.9.9 is a release/ branch of a repository that is gone, whose pushes run nothing here',
+    'so does that of a repository GitHub can no longer name', ['--branch', 'release/v9.9.9', '--head-repository', '']);
+$filters($append('VERSION'), 'all', 'it changes VERSION, which prepares a package', 'a pull request that changes VERSION runs every job, whatever its branch is called');
+$filters($append('_bonumark_stream/RELEASE-MANIFEST.json', 'index.php'), 'all', 'it changes _bonumark_stream/RELEASE-MANIFEST.json, which prepares a package', 'and one that changes the release manifest');
 $filters($append('CLAUDE.md'), 'all', 'this run was started by hand', 'a run started by hand runs every job, whatever the change', ['--event', 'workflow_dispatch']);
 $filters($append('CLAUDE.md'), 'all', 'names no commit here',
     'a base that names no commit, such as the zeros of a push that creates a branch, runs every job', ['--base', str_repeat('0', 40)]);
@@ -928,6 +945,7 @@ $pullHead = $git(['rev-parse', 'HEAD']);
 $git(['checkout', '-q', 'main']);
 $git(['merge', '-q', '--no-ff', '-m', 'Merge the work', 'work/95-next']);
 $merge = $git(['rev-parse', 'HEAD']);
+$files = $git(['rev-parse', 'HEAD^{tree}']);
 $realList = (string)file_get_contents(bmr_root() . '/scripts/release/ci-tests.json');
 $checksOf = static function (string $run) use ($realList): array {
     $names = [];
@@ -938,17 +956,18 @@ $checksOf = static function (string $run) use ($realList): array {
     }
     return array_merge($names, $run === 'all' || str_contains($run, '+editor-recovery') ? ['PHP 8.4 / Editor Recovery with the JIT in function mode', 'PHP 8.5 / Editor Recovery with the JIT in function mode'] : []);
 };
-/** A run and its jobs, as GitHub gives them, but for $change, which is given both. */
-$ran = static function (int $id, string $held, ?callable $change = null, string $event = 'pull_request') use ($pullHead, $checksOf): array {
+/** A run and its jobs, as GitHub gives them, but for $change, which is given both. It tested $of, the files of the merge if none is given. */
+$ran = static function (int $id, string $held, ?callable $change = null, string $event = 'pull_request', ?string $of = null) use ($pullHead, $checksOf, $files): array {
     $run = ['id' => $id, 'event' => $event, 'head_sha' => $pullHead, 'status' => 'completed', 'conclusion' => 'success'];
-    $jobs = [['name' => 'Path filter', 'conclusion' => 'success', 'steps' => [['name' => 'Decide what this run holds', 'conclusion' => 'success'], ['name' => 'This run: ' . $held, 'conclusion' => 'success']]]];
+    $jobs = [['name' => 'Path filter', 'conclusion' => 'success', 'steps' => [['name' => 'Decide what this run holds', 'conclusion' => 'success'], ['name' => 'This run: ' . $held . ', files ' . ($of ?? $files), 'conclusion' => 'success']]]];
+    $held = strtok($held, ',');
     foreach ($checksOf($held === 'none' ? 'all' : $held) as $name) {
         $jobs[] = ['name' => $name, 'conclusion' => $held === 'none' ? 'skipped' : 'success', 'steps' => []];
     }
     return $change === null ? [$run, $jobs] : $change($run, $jobs);
 };
-/** What path-filter.php decides for the push of $commit to main, whose pull request had these runs. */
-$pushed = static function (string $commit, array $runs, array $environment = []) use ($repository, $git, $base, $answers, $curl, $outputs): array {
+/** What path-filter.php decides for the push of $commit to main, whose pull request had these runs. $before is how the run on main's head before it ended. */
+$pushed = static function (string $commit, array $runs, array $environment = [], ?string $before = 'success') use ($repository, $git, $base, $answers, $curl, $outputs): array {
     array_map('unlink', glob($answers . '/*') ?: []);
     $git(['checkout', '-q', '--detach', $commit]);
     $second = explode(' ', $git(['rev-list', '--parents', '-n', '1', $commit]))[2] ?? '';
@@ -956,23 +975,24 @@ $pushed = static function (string $commit, array $runs, array $environment = [])
     foreach ($runs as [$run, $jobs]) {
         file_put_contents($answers . '/jobs-' . $run['id'], json_encode(['total_count' => count($jobs), 'jobs' => $jobs]));
     }
+    file_put_contents($answers . '/runs-' . $base, json_encode(['total_count' => 1, 'workflow_runs' => [['id' => 6, 'event' => 'push', 'head_sha' => $base, 'status' => $before === null ? 'in_progress' : 'completed', 'conclusion' => $before]]]));
     $environment += ['GITHUB_API_URL' => 'https://api.example.test', 'GITHUB_REPOSITORY' => 'owner/name', 'GITHUB_TOKEN' => 'a-token', 'PATH' => $curl . ':' . getenv('PATH')];
     $output = bmr_temp_dir('test-path-filter-push') . '/github_output';
     [$code, $stdout, $stderr] = bmr_run(array_merge(['env'], array_map(static fn(string $name, string $value): string => $name . '=' . $value, array_keys($environment), $environment),
         [PHP_BINARY, bmr_root() . '/scripts/release/path-filter.php', '--tree', $repository, '--event', 'push', '--branch', 'main', '--base', $base, '--github-output', $output]));
     return [$code, $stdout . $stderr, $outputs($output)['run'] ?? '', $outputs($output)['database'] ?? ''];
 };
-$repeats = static function (string $commit, array $runs, bool $short, string $reason, string $label, array $environment = []) use ($pushed): void {
-    [$code, $output, $run, $database] = $pushed($commit, $runs, $environment);
+$repeats = static function (string $commit, array $runs, bool $short, string $reason, string $label, array $environment = [], ?string $before = 'success') use ($pushed): void {
+    [$code, $output, $run, $database] = $pushed($commit, $runs, $environment, $before);
     rtt_check($code === 0 && $run === ($short ? 'none' : 'all') && $database === ($short ? 'false' : 'true') && str_contains($output, $reason)
-        && str_contains($output, $short ? 'Decision: this run is cut short.' : 'because this isn\'t known to repeat a run that passed: '),
+        && preg_match($short ? '/Decision: this run is cut short\./' : '/because (?:this isn\'t known to repeat a run that passed|the run before it isn\'t known to have passed): /', $output) === 1,
         'path-filter.php, a push to main: ' . $label, 'exit ' . $code . ', ' . $run . ': ' . $output);
 };
-$passed = 'HEAD is a merge with exactly the files of its second parent, ' . $pullHead . ', and run 7 (pull_request) on ' . $pullHead . ' (pull-request+pages) passed: PHP 8.1 / MySQL 8.0 floor, PHP 8.3 / MariaDB current LTS, PHP 8.5 / MySQL current LTS';
+$passed = 'HEAD is a merge with exactly the files of its second parent, ' . $pullHead . ', and run 7 (pull_request) on ' . $pullHead . ' (pull-request+pages) tested them and passed: PHP 8.1 / MySQL 8.0 floor, PHP 8.3 / MariaDB current LTS, PHP 8.5 / MySQL current LTS';
 $repeats($merge, [$ran(7, 'pull-request+pages')], true, $passed, 'a merge with its pull request\'s files, whose run passed, skips the database jobs and says which run');
 rtt_check((string)@file_get_contents($answers . '/config') === "header = \"Authorization: Bearer a-token\"\n", 'path-filter.php gives curl the token on its standard input');
 $repeats($merge, [$ran(7, 'pull-request+pages'), $ran(8, 'all', null, 'workflow_dispatch')], true, $passed, 'so it does beside a run started by hand that passed');
-$repeats($merge, [$ran(9, 'none'), $ran(8, 'all', null, 'push')], true, 'run 8 (push) on ' . $pullHead . ' (all) passed: PHP 8.1 / MySQL 8.0 floor, PHP 8.1 / MariaDB 10.6 floor',
+$repeats($merge, [$ran(9, 'none'), $ran(8, 'all, strict', null, 'push')], true, 'run 8 (push) on ' . $pullHead . ' (all) tested them and passed: PHP 8.1 / MySQL 8.0 floor, PHP 8.1 / MariaDB 10.6 floor',
     'the merge of a release branch goes by its push, not by its pull request, which was cut short');
 $repeats($merge, [$ran(9, 'none')], false, 'held no database job', 'a run that was cut short has passed nothing');
 $repeats($merge, [$ran(8, 'all', null, 'workflow_dispatch')], false, 'was started by hand', 'a run started by hand alone doesn\'t count: it can be a rehearsal, with other files');
@@ -988,6 +1008,30 @@ $repeats($merge, [$ran(7, 'pull-request+pages', static fn(array $run, array $job
 $repeats($merge, [$ran(7, 'pull-request')], false, 'held no test for the files of pages, which this push changes', 'a run that left out the tests for files the push changes, as one against another base can');
 $repeats($merge, [$ran(7, 'pull-request+pages', static fn(array $run, array $jobs): array => [$run, array_slice($jobs, 1)])], false, 'doesn\'t say what it held', 'a run that doesn\'t say what it held, as one from before');
 $repeats($merge, [$ran(7, 'pull-request+pages')], false, 'can\'t be read', 'when GitHub gives no answer', ['GITHUB_API_URL' => 'https://nowhere.example.test']);
+$repeats($merge, [$ran(7, 'pull-request+pages', null, 'pull_request', str_repeat('ab', 20))], false, 'tested other files, those of the tree ' . str_repeat('ab', 20), 'a run that tested other files, as one whose pull request was on another branch than main');
+$repeats($merge, [$ran(7, 'pull-request+pages')], false, 'this run was started again', 'a run of main that is started again', ['GITHUB_RUN_ATTEMPT' => '2']);
+$repeats($merge, [$ran(7, 'pull-request+pages')], false, 'run 6 (push) on ' . $base . ' ended with failure', 'what failed on main before runs again', [], 'failure');
+$repeats($merge, [$ran(7, 'pull-request+pages')], false, 'run 6 (push) on ' . $base . ' has not ended', 'and what has not ended there may yet fail', [], null);
+$git(['checkout', '-q', '-b', 'work/95-notes', $base]);
+$append('CLAUDE.md')($repository);
+$git(['commit', '-q', '-am', 'A change to a document']);
+$document = $git(['rev-parse', 'HEAD']);
+$repeats($document, [], true, 'a repository-only document', 'a change to a document alone is cut short, also while the run before it goes on', [], null);
+$repeats($document, [], false, 'run 6 (push) on ' . $base . ' ended with failure', 'but not after one that failed', [], 'failure');
+// A merge that prepares a package.
+$git(['checkout', '-q', '-b', 'work/95-version', $base]);
+$append('VERSION')($repository);
+$git(['commit', '-q', '-am', 'A new version']);
+$pullHead = $git(['rev-parse', 'HEAD']);
+$git(['checkout', '-q', '--detach', $base]);
+$git(['merge', '-q', '--no-ff', '-m', 'Merge the version', 'work/95-version']);
+$package = $git(['rev-parse', 'HEAD']);
+$on = static fn(string $held): array => $ran(8, $held, static fn(array $run, array $jobs): array => [['head_sha' => $pullHead] + $run, $jobs], 'pull_request', $git(['rev-parse', $package . '^{tree}']));
+$repeats($package, [$on('all, strict')], true, 'run 8 (pull_request) on ' . $pullHead . ' (all) tested them and passed', 'a new version, whose run took the strict release steps on every setup');
+foreach (['pull-request+pages' => 'three setups', 'all' => 'no strict release step'] as $held => $what) {
+    $repeats($package, [$on($held)], false, 'held no strict release steps on every setup, and this push prepares a package', 'a new version whose run had ' . $what);
+}
+$pullHead = $git(['rev-parse', 'work/95-next']);
 $git(['checkout', '-q', '--detach', $merge]);
 $append('index.php')($repository);
 $git(['commit', '-q', '--amend', '-a', '-m', 'A merge that changes something itself']);
@@ -998,7 +1042,7 @@ $git(['commit', '-q', '-am', 'A change to main the pull request does not hold'])
 $git(['commit', '-q', '--allow-empty', '-am', 'The same again']);
 $ahead = $git(['rev-parse', 'HEAD']);
 $behind = $git(['commit-tree', $pullHead . '^{tree}', '-p', $ahead, '-p', $pullHead, '-m', 'A merge with the pull request\'s files, over a main it does not hold']);
-$repeats($behind, [$ran(7, 'pull-request+pages')], false, 'does not hold the first', 'a merge over a main its pull request didn\'t hold, since GitHub tested another merge');
+$repeats($behind, [$ran(7, 'pull-request+pages', null, 'pull_request', $git(['rev-parse', $ahead . '^{tree}']))], false, 'tested other files', 'a merge over a main its pull request didn\'t hold, since GitHub tested another merge');
 $git(['checkout', '-q', '--detach', $pullHead]);
 $repeats($pullHead, [$ran(7, 'pull-request+pages')], false, 'HEAD is not a merge of two commits', 'a push that is no merge');
 // As CI has it: a shallow checkout, which holds neither parent.
@@ -1007,6 +1051,7 @@ $git(['branch', '-f', 'merged', $merge]);
 bmr_run(['git', 'clone', '-q', '--depth=1', '--branch', 'merged', 'file://' . $repository, $shallow]);
 file_put_contents($answers . '/runs-' . $pullHead, json_encode(['total_count' => 1, 'workflow_runs' => [$ran(7, 'pull-request+pages')[0]]]));
 file_put_contents($answers . '/jobs-7', json_encode(['total_count' => 4, 'jobs' => $ran(7, 'pull-request+pages')[1]]));
+file_put_contents($answers . '/runs-' . $base, json_encode(['total_count' => 1, 'workflow_runs' => [['id' => 6, 'event' => 'push', 'head_sha' => $base, 'status' => 'completed', 'conclusion' => 'success']]]));
 [$code, $stdout, $stderr] = bmr_run(['env', 'GITHUB_API_URL=https://api.example.test', 'GITHUB_REPOSITORY=owner/name', 'PATH=' . $curl . ':' . getenv('PATH'),
     PHP_BINARY, bmr_root() . '/scripts/release/path-filter.php', '--tree', $shallow, '--fetch', '--event', 'push', '--branch', 'main', '--base', $base, '--github-output', $shallow . '/../output']);
 rtt_check($code === 0 && str_contains($stdout, $passed), 'path-filter.php --fetch: the same in a shallow checkout, which holds neither parent', 'exit ' . $code . ': ' . $stdout . $stderr);
@@ -1043,8 +1088,8 @@ rtt_check(preg_match('/^    if: needs\.path-filter\.outputs\.database == \'true\
 rtt_check(str_contains($jobs['path-filter'] ?? '', "    permissions:\n      contents: read\n      actions: read\n") && substr_count($workflow, 'permissions:') === 2 && str_contains($workflow, "\npermissions:\n  contents: read\n\n")
     && substr_count($workflow, 'github.token') === 1 && str_contains($jobs['path-filter'] ?? '', 'GITHUB_TOKEN: ${{ github.token }}'),
     'Only the path filter may read the workflow\'s runs, and no job may write anything');
-rtt_check(str_contains($jobs['path-filter'] ?? '', '      - name: "This run: ${{ steps.filter.outputs.run }}"' . "\n") && str_contains($jobs['path-filter'] ?? '', "    name: Path filter\n"),
-    'The path filter\'s job has a step named after what the run holds, which a later push to main reads');
+rtt_check(str_contains($jobs['path-filter'] ?? '', '      - name: "This run: ${{ steps.filter.outputs.says }}"' . "\n") && str_contains($jobs['path-filter'] ?? '', "    name: Path filter\n"),
+    'The path filter\'s job has a step named after what the run holds and the files it tests, which a later push to main reads');
 preg_match_all('/^          - php: \'([0-9.]+)\'$/m', $jobs['php-jit'] ?? '', $jitPhp);
 rtt_check(str_contains($jobs['php-jit'] ?? '', "    name: PHP \${{ matrix.php }} / Editor Recovery with the JIT in function mode\n")
     && array_map(static fn(string $php): string => 'PHP ' . $php . ' / Editor Recovery with the JIT in function mode', $jitPhp[1]) === ['PHP 8.4 / Editor Recovery with the JIT in function mode', 'PHP 8.5 / Editor Recovery with the JIT in function mode'],
@@ -1420,6 +1465,8 @@ rtt_check($code === 1 && str_contains($output, 'and this check is of the run all
 [$code, $output] = $passing('pull-request+more', static fn(array $record): array => ['parts' => 3] + $record);
 rtt_check($code === 1 && str_contains($output, 'The parts say that PHP 9.1 / Setup A has 3, and the list gives it 2 in the run pull-request+more.'), 'ci-tests.php verify fails when a setup was cut into another number of parts than the list gives it', $output);
 foreach ([
+    'a group that names a folder without its slash' => [static function (array $list): array { $list['files']['more']['paths'][0] = 'admin'; return $list; }, 'files more names admin, and no such file is there. A folder\'s name ends with a slash'],
+    'a group without the script of a test that is for it' => [static function (array $list): array { $list['tests'][7]['run'] = ['php scripts/release/ci-tests.php check', 'php scripts/layout-test.php']; return $list; }, 'Eighth, for the tools runs scripts/layout-test.php, and files tools, which it is for, does not name that'],
     'a group whose pattern names no file' => [static function (array $list): array { $list['files']['more']['paths'][] = 'scripts/no-such-*'; return $list; }, 'files more names scripts/no-such-*, and no such file is there'],
     'a test no pull request runs' => [static function (array $list): array { unset($list['tests'][8]['pull_request_setups']); $list['tests'][8]['seconds'] = ['b' => 70]; return $list; }, 'no setup of a pull request runs Ninth, in B, and in a pull request in A, whatever the pull request changes'],
     'a test for files the list doesn\'t name' => [static function (array $list): array { $list['tests'][7]['when'] = 'others'; return $list; }, 'test 8 (Eighth, for the tools): when names a group of files the list does not have'],

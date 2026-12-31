@@ -30,6 +30,8 @@ if (PHP_SAPI !== 'cli') {
 
 require_once __DIR__ . '/lib.php';
 
+/** The list, in the repository. */
+const BMR_CI_LIST = 'scripts/release/ci-tests.json';
 /** What a part can prepare for its tests. */
 const BMR_CI_NEEDS = ['chrome', 'earlier sources', 'release ZIPs'];
 /** The fields of a setup, a group of files, and a test. */
@@ -294,6 +296,26 @@ function bmr_ci_groups_of(array $list, array $paths): array
         }
     }
     return $groups;
+}
+
+/**
+ * The list's groups of files that a change from $before to $now, the texts of
+ * the list as it was and as it is, says otherwise: which files they are, or
+ * the tests that are only for them, whose times don't count. All of them
+ * where a setup has another PHP or database server now, or where $before
+ * can't be read.
+ *
+ * @return list<string>
+ */
+function bmr_ci_groups_changed(array $list, string $before, string $now): array
+{
+    [$before, $now] = [json_decode($before, true), json_decode($now, true)];
+    $setups = static fn(mixed $in): array => array_map(static fn(mixed $setup): array => array_diff_key((array)$setup, ['parts' => true, 'pull_request_parts' => true, 'note' => true]), (array)($in['setups'] ?? []));
+    $about = static fn(mixed $in, string $key): array => [$setups($in), $in['files'][$key] ?? null, array_values(array_map(
+        static fn(array $test): array => array_diff_key($test, ['seconds' => true]),
+        array_filter((array)($in['tests'] ?? []), static fn(mixed $test): bool => is_array($test) && ($test['when'] ?? null) === $key)
+    ))];
+    return array_values(array_filter(array_keys($list['files']), static fn(string $key): bool => $about($now, $key) !== $about($before, $key)));
 }
 
 /**

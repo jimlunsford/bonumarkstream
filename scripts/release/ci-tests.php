@@ -494,8 +494,17 @@ if ($command === 'check') {
     }
     foreach ($list['files'] as $key => $group) {
         foreach ($group['paths'] as $pattern) {
-            if (glob(bmr_root() . '/' . $pattern) === []) {
-                $problems[] = 'files ' . $key . ' names ' . $pattern . ', and no such file is there';
+            if (array_filter(glob(bmr_root() . '/' . $pattern) ?: [], str_ends_with($pattern, '/') ? 'is_dir' : 'is_file') === []) {
+                $problems[] = 'files ' . $key . ' names ' . $pattern . ', and no such ' . (str_ends_with($pattern, '/') ? 'folder' : 'file') . ' is there. A folder\'s name ends with a slash';
+            }
+        }
+    }
+    // A pull request that changes such a test runs it.
+    foreach ($list['tests'] as $test) {
+        preg_match_all('~(?<![\w/.-])scripts/[\w/.-]+\.(?:php|c?js|sh)\b~', isset($test['when']) ? implode("\n", $test['run']) : '', $scripts);
+        foreach (array_unique($scripts[0]) as $script) {
+            if (!in_array($test['when'], bmr_ci_groups_of($list, [$script]), true)) {
+                $problems[] = $test['name'] . ' runs ' . $script . ', and files ' . $test['when'] . ', which it is for, does not name that';
             }
         }
     }

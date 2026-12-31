@@ -10,7 +10,8 @@ name: Compatibility
 #   with every test, and the JIT jobs. A release branch's pull request runs the
 #   path filter and the lint jobs only: the push of the same commit counts.
 # - A push to main runs the path filter and the lint jobs only when it is a
-#   merge that repeats what its pull request's run passed; otherwise all.
+#   merge that repeats what its pull request's run passed, with the same
+#   files, and the run before it on main passed; otherwise all.
 # - A change to repository-only documents alone runs the path filter and the
 #   lint jobs.
 #
@@ -88,8 +89,9 @@ jobs:
           BMS_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: php scripts/release/path-filter.php --fetch --event "$GITHUB_EVENT_NAME" --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH" --head-repository "$BMS_HEAD_REPOSITORY"
 
-      # A later push to main reads this step's name, to know what this run held.
-      - name: "This run: ${{ steps.filter.outputs.run }}"
+      # A later push to main reads this step's name, to know what this run
+      # held, and with which files.
+      - name: "This run: ${{ steps.filter.outputs.says }}"
         run: test -n "$BMS_CI_RUN"
         env:
           BMS_CI_RUN: ${{ steps.filter.outputs.run }}

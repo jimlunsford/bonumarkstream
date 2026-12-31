@@ -39,8 +39,6 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/lib.php';
 
-const BMR_STRICT_FILES = ['VERSION', BMR_MANIFEST];
-
 $usage = 'Usage: php scripts/release/strict-path.php --branch NAME [--base REVISION] [--fetch] [--tree TREE] [--github-env FILE]';
 $arguments = array_slice($argv, 1);
 $branch = null;
