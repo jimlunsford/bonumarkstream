@@ -18,6 +18,7 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **The sign-in form of a second page works.** When a browser you had the site remember opened several pages at once, one of them signed it in, and the others showed the sign-in form. Filled in on the account page, that form said "Invalid request token." It leads on now, as Admin's does.
 - **A page one account left open does nothing as another.** When another account signed in, in the same browser, a page that the first one had left open posted from its composer, saved a Quick edit, or autosaved and saved in the full editor, as the second. Now nothing is posted or saved, the words stay on the page, and it says who is signed in. A text this browser keeps comes back for the account that wrote it.
 - **A text kept while you were signed out has its title, place and time.** This browser kept the words alone, so one you meant to schedule went out at once when you pressed the button. Now all of it comes back. A time that has passed comes back empty, and the text waits until you choose another one or cancel the schedule. What you changed beside the same words on another device since then stays as it is there. Photos can't be kept, and the composer says so.
+- **Right behind a link in bold, Bold says what you type next.** The button was on, and the next letter wasn't bold. The same goes for Italic, and for a link that starts a line.
 
 ## v0.8.12 development build
 

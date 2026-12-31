@@ -680,6 +680,59 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([count >= 150, wrong], [true, []], 'Each of ' + count + ' presses on a random selection does what it says, and is stored so');
   });
 
+  // For Work 95's steps, on what the pane shows.
+  // The caret at a letter of a text in the pane, or from there to another.
+  const putCaret = (text, from, to = from) => page.evaluate(([text, from, to]) => {
+    const visual = document.querySelector('#visual-editor'); visual.focus();
+    const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode() && !walker.currentNode.data.includes(text)) { /* the next text */ }
+    const at = walker.currentNode.data.indexOf(text);
+    window.getSelection().setBaseAndExtent(walker.currentNode, at + from, walker.currentNode, at + to);
+  }, [text, from, to]);
+  const pressedMarks = () => page.evaluate(async () => { await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); return ['bold', 'italic'].filter((command) => document.querySelector('[data-command="' + command + '"]').getAttribute('aria-pressed') === 'true').join(' and '); });
+  // The pane's letters, each with its marks: b, i, and h in a heading.
+  const markedLetters = () => page.evaluate(() => {
+    const seen = []; const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const around = walker.currentNode.parentElement; const marks = (around.closest('strong, b') ? 'b' : '') + (around.closest('em, i') ? 'i' : '') + (around.closest('h2') ? 'h' : '');
+      for (const letter of walker.currentNode.data.replace(/\s+/g, '')) { seen.push(letter + marks); }
+    }
+    return seen.join(' ');
+  });
+  const pressAll = async (list) => {
+    for (const one of list) {
+      if (Array.isArray(one)) { await putCaret(...one); } else if (/^\^/.test(one)) { await key('Control+' + one.slice(1)); } else if (/^(Shift\+)?Enter$/.test(one)) { await key(one); } else if (/^insert/.test(one)) { await page.click('[data-command="' + one + '"]'); } else { await page.keyboard.type(one); }
+    }
+  };
+
+  // Work 95: the buttons say what the next letter gets, the others keep what
+  // they have, and all are stored so.
+  await step('What the next letter gets', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const u = 'https://example.com/a';
+    for (const [start, keys, says, expected] of [
+      // Beside a link, the letter is not in it.
+      ['So [**a link**](' + u + ') now', [['a link', 6]], '', 'So [**a link**](' + u + ')x now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], '^b'], 'bold', 'So [**a link**](' + u + ')**x** now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], '^b', '^b'], '', 'So [**a link**](' + u + ')x now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], '^i'], 'italic', 'So [**a link**](' + u + ')*x* now'],
+      ['[**a link**](' + u + ') now', [['a link', 0]], '', 'x[**a link**](' + u + ') now'],
+      ['[**a link**](' + u + ') now', [['a link', 0], '^b'], 'bold', '**x**[**a link**](' + u + ') now'],
+      ['One  \n[**a link**](' + u + ') now', [['a link', 0]], '', 'One  \nx[**a link**](' + u + ') now'],
+      ['One  \n[**a link**](' + u + ') now', [['a link', 0], '^b'], 'bold', 'One  \n**x**[**a link**](' + u + ') now'],
+      ['**So [a *link*](' + u + ') now**', [['link', 4]], 'bold', '**So [a *link*](' + u + ')x now**'],
+      ['**So [a *link*](' + u + ') now**', [['link', 4], '^b'], '', '**So [a *link*](' + u + ')**x **now**'],
+      ['See **[a link](' + u + ')** now', [['a link', 6]], 'bold', 'See **[a link](' + u + ')x** now'],
+      ['So [a **link** here](' + u + ')', [['link', 4]], 'bold', 'So [a **linkx** here](' + u + ')'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await pressAll(keys);
+      const before = await markedLetters(); const said = await pressedMarks(); await page.keyboard.type('x'); const after = await markedLetters(); const stored = await read(); await mode('visual');
+      const typed = after.split(' ').filter((letter) => /^x/.test(letter)).map((letter) => letter.slice(1)).join();
+      same([said, typed, after.replace(/(^| )x[bi]*(?= |$)/, '').trim(), await markedLetters()], [says, (says.includes('bold') ? 'b' : '') + (says.includes('italic') ? 'i' : ''), before, after], keys.map(String).join(' ') + ' in ' + start + ': the letter gets what the buttons say, and the others keep what they have');
+      if (expected !== null) { same(stored, expected, 'and it is stored so'); }
+    }
+  });
+
   await step('A mark right after a web address, and loose stars', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const link = '[https://example.com/a](https://example.com/a)';
