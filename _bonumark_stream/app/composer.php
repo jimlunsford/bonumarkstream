@@ -128,9 +128,10 @@ function bms_composer_words(array $input): string
  * those it sent last and that weren't saved, or else those of the kept text
  * that it was opened with (composer_from; the script changes it as the page
  * sends others). A page from before an upgrade says neither: its session stands
- * for it. 'told_of' is what bms_composer_saved_beside() gave when it was told.
+ * for it. 'told_of' has the keys that bms_composer_saved_beside() gave when it
+ * was told.
  *
- * @return array{page: string, from: string, told_of: array<string, string>}
+ * @return array{page: string, from: string, told_of: array<string, bool>}
  */
 function bms_composer_page(array $input): array
 {
@@ -158,14 +159,15 @@ function bms_composer_session_page(): string
 
 /**
  * The key that the words $words of the form $key go by, which is on the page
- * $page (bms_composer_page()). What the page sent before, and wasn't saved, its
+ * $page (bms_composer_page()). The same words, made of the same text, are one,
+ * whichever page sends them. What the page sent before, and wasn't saved, its
  * next words take the place of, by whatever key that goes. Otherwise it is
  * $key: a kept text goes by one key on every page that shows it. But when it
  * says something else now than what this page had last, another page has changed
  * it, or put its own there: a text of its own, which this page never showed. It
- * keeps the key, and this page's words go by one made of the key and the words,
- * the same whichever page sends them. So do other words than those of a text
- * whose save was begun and not confirmed: that one stays as it is.
+ * keeps the key, and this page's words go by one made of the key and the words.
+ * So do other words than those of a text whose save was begun and not
+ * confirmed: that one stays as it is.
  */
 function bms_composer_own_key(array $kept, string $key, array $page, string $words): string
 {
@@ -173,15 +175,14 @@ function bms_composer_own_key(array $kept, string $key, array $page, string $wor
         return (string)(array_values(array_filter($kept['texts'], $is))[0]['composer_request_key'] ?? '');
     };
     $says = static fn(array $text): bool => bms_composer_words($text) === $words;
-    $sent = static fn(array $text): bool => $page['page'] !== '' && in_array($page['page'], $text['pages'] ?? [], true);
-    $own = preg_match('/^[0-9a-f]{32}$/D', $page['page']) !== 1 ? '' : $first(static fn(array $text): bool => $sent($text) && (empty($text['unconfirmed']) || $says($text)));
-    if ($own !== '') {
-        return $own;
-    }
-    // The same words, made of the same text, are one.
     $same = $words === bms_composer_words([]) ? '' : $first(static fn(array $other): bool => $says($other) && bms_composer_keys_are_akin($key, $other['composer_request_key']));
     if ($same !== '') {
         return $same;
+    }
+    $sent = static fn(array $text): bool => $page['page'] !== '' && in_array($page['page'], $text['pages'] ?? [], true);
+    $own = preg_match('/^[0-9a-f]{32}$/D', $page['page']) !== 1 ? '' : $first(static fn(array $text): bool => $sent($text) && empty($text['unconfirmed']));
+    if ($own !== '') {
+        return $own;
     }
     // The page that made a text by such a key can have written on in it.
     while (($text = bms_composer_find($kept, $key)) !== null && !$says($text) && (!empty($text['unconfirmed']) || (!$sent($text) && !in_array(bms_composer_words($text), [$page['from'], bms_composer_words([])], true)))) {
@@ -212,11 +213,12 @@ function bms_composer_gone_beside(array $kept, string $key): array
     return array_filter($kept['gone'] ?? [], static fn(string $other): bool => $other !== $key && bms_composer_keys_are_akin($key, $other), ARRAY_FILTER_USE_KEY);
 }
 
-/** By which of those keys the words $words were saved, and where that led. As when a page emptied its box, typed them again, and posted them. */
+/** Those of them that say that the words $words were saved, as when a page emptied its box, typed them again and posted them, or may have been. */
 function bms_composer_saved_beside(array $kept, string $key, string $words): array
 {
-    $saved = array_filter(bms_composer_gone_beside($kept, $key), static fn(array $gone): bool => !empty($gone['saved']) && ($gone['words'][0] ?? '') === $words);
-    return $words === bms_composer_words([]) ? [] : array_map(static fn(array $gone): string => (string)($gone['to'] ?? ''), $saved);
+    return $words === bms_composer_words([]) ? [] : array_filter(bms_composer_gone_beside($kept, $key), static fn(array $gone): bool => !empty($gone['saved'])
+        ? ($gone['words'][0] ?? '') === $words
+        : !empty($gone['unconfirmed']) && in_array($words, $gone['words'] ?? [], true));
 }
 
 /**
@@ -258,7 +260,12 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
             return ['to' => (string)$saved['to'], 'elsewhere' => false];
         }
     }
+    $unconfirmed = 'The previous save could not be confirmed. Check your Stream and Drafts before starting another post. Your text is still here.';
     $own = $kept === null ? $key : bms_composer_own_key($kept, $key, $page, $words);
+    if ($kept !== null && !empty(bms_composer_find($kept, $own)['unconfirmed'])) {
+        // These words may be posted already. Others can go on by the form's own key.
+        throw new InvalidArgumentException($unconfirmed);
+    }
     if ($own !== $key && (empty(bms_composer_find($kept, $key)['unconfirmed']) || bms_composer_find($kept, $own) !== null)) {
         $key = $own;
         bms_composer_know_key($key);
@@ -276,23 +283,21 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
     }
     $untold = array_diff_key(bms_composer_saved_beside($kept ?? [], $key, $words), $page['told_of'] ?? []);
     if ($gone === null && $untold !== []) {
-        $gone = ['saved' => true, 'sent' => 'by another key', 'to' => end($untold), 'words' => [$words]];
+        $gone = ['sent' => 'by another key', 'words' => [$words]] + end($untold);
     }
-    $unconfirmed = 'The previous save could not be confirmed. Check your Stream and Drafts before starting another post. Your text is still here.';
     if ($gone !== null) {
-        if (!empty($gone['unconfirmed'])) {
-            throw new InvalidArgumentException($unconfirmed);
-        }
         if (!empty($gone['saved']) && ($sent === '' || in_array($gone['sent'] ?? '', ['', $sent], true))) {
             return ['to' => (string)$gone['to'], 'elsewhere' => !$here];
         }
         // What is saved by the new key is known to every page with this text too, and this one is told of what was saved so far.
         $new = bms_composer_request_key(bms_composer_key_beside($key));
         $_SESSION['bms_composer_requests'][$new]['kept'] = true;
-        bms_composer_note_page($page['page'], ['told_of' => bms_composer_saved_beside($kept ?? [], $new, $words) + ($page['told_of'] ?? [])]);
+        bms_composer_note_page($page['page'], ['told_of' => array_map('is_array', bms_composer_saved_beside($kept ?? [], $new, $words)) + ($page['told_of'] ?? [])]);
         $_SESSION['bms_composer_requests'][$key] = ['told' => ['sent' => $sent, 'key' => $new, 'page' => $page['page']]] + ($entry ?? ['state' => isset($kept['gone'][$key]) ? 'gone' : 'ready', 'user_id' => bms_current_user_id(), 'created' => time()]);
         throw new BmsComposerTextGone(match (true) {
-            empty($gone['saved']) => 'This text was discarded in another tab or browser, so it was not posted. It is still here. Send it again to post it.',
+            !empty($gone['unconfirmed']) && in_array($words, $gone['words'] ?? [], true) => 'The previous save could not be confirmed. Check your Stream and Drafts. Your text is still here. If it isn\'t there, send it again to post it.',
+            // As when its page emptied the box, and posted a photo.
+            empty($gone['saved']) || (($gone['words'][0] ?? '') === bms_composer_words([]) && $words !== bms_composer_words([])) => 'This text was discarded in another tab or browser, so it was not posted. It is still here. Send it again to post it.',
             $here => 'Another text was already saved from this form, and this one was not. It is still here. Send it again to save it too.',
             default => 'This text was saved already, from another tab or browser. What you sent now was not. It is still here. Send it again to save it too.',
         }, $new, in_array($words, $gone['words'] ?? [], true));
@@ -301,24 +306,26 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
     if ($entry === null && $held === null) {
         throw new InvalidArgumentException('This composer has expired. Copy your text, reload the page, and try again.');
     }
-    // The page came back to words that may have been posted, by its own key or by another.
-    $unsure = array_filter($held === null ? [] : $kept['texts'], static fn(array $text): bool => !empty($text['unconfirmed']) && bms_composer_words($text) === $words && bms_composer_keys_are_akin($key, $text['composer_request_key']))
-        + array_filter(bms_composer_gone_beside($kept ?? [], $key), static fn(array $gone): bool => !empty($gone['unconfirmed']) && in_array($words, $gone['words'] ?? [], true));
-    if (($entry['state'] ?? 'ready') !== 'ready' || !empty($held['unconfirmed']) || $unsure !== []) {
+    if (($entry['state'] ?? 'ready') !== 'ready' || !empty($held['unconfirmed'])) {
         throw new InvalidArgumentException($unconfirmed);
     }
     $noted = $held !== null || !empty($entry['kept']);
     if ($noted) {
         // From here on no other browser can send it. Until its save is done,
-        // or refused, every composer says that it was not confirmed.
-        $mine = bms_composer_change(static function (array &$kept) use ($key, $page, $words, $input, $held): bool {
+        // or refused, every composer says that it was not confirmed. This
+        // session knows the save by its number, and when it is over, or never
+        // began, the mark is void (bms_composer_with_held()).
+        bms_composer_know_key($key);
+        $save = $_SESSION['bms_composer_requests'][$key]['save'] = bin2hex(random_bytes(8));
+        $mine = bms_composer_change(static function (array &$kept) use ($key, $page, $words, $input, $held, $save): bool {
             $text = bms_composer_find($kept, $key);
             if (($text === null) !== ($held === null) || isset($kept['gone'][$key]) || !empty($text['unconfirmed']) || bms_composer_own_key($kept, $key, $page, $words) !== $key) {
                 return false;
             }
             $sent = ($input === [] ? $text : bms_composer_text_in_place($input, $key, $page, $text ?? [])) ?? [];
             if (bms_composer_has_words($sent) || bms_composer_filled_in($sent)) {
-                bms_composer_put($kept, ['unconfirmed' => true, 'was' => $text === null ? '' : bms_composer_words($text)] + $sent);
+                bms_composer_page_has($kept, $sent, $key);
+                bms_composer_put($kept, ['unconfirmed' => true, 'was' => $text === null ? '' : bms_composer_words($text), 'save' => $save] + $sent);
             } else {
                 // Its box was emptied: that text is given up, and a photo isn't kept.
                 $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $other): bool => $other['composer_request_key'] !== $key));
@@ -329,15 +336,15 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
             // Another browser was first. This one is told how that went.
             return bms_composer_begin_request($key, $sent, $words, $page, $input);
         }
-        bms_composer_know_key($key);
     }
     try {
         bms_composer_guard_request($key, $sent, $words);
     } catch (Throwable $e) {
         // Nothing was begun.
+        $_SESSION['bms_composer_requests'][$key]['state'] = 'ready';
         if ($noted) {
             try {
-                bms_composer_change(static fn(array &$kept) => bms_composer_save_is_over($kept, $key));
+                bms_composer_change(static fn(): bool => true);
             } catch (Throwable $failure) {
                 bms_log_admin_exception('composer', $failure);
             }
@@ -446,11 +453,8 @@ function bms_composer_preserve_request(string &$key, array $input, bool $safeToR
         bms_composer_note_page($page['page'], ['from' => bms_composer_words($input)]);
     }
     return bms_composer_change_or_hold(static function (array &$kept) use (&$key, $recovery, $safeToRetry, $working, $unsure): bool {
-        if ($safeToRetry) {
-            bms_composer_save_is_over($kept, $recovery['composer_request_key']);
-        }
         if ($unsure !== '' && bms_composer_find($kept, $recovery['composer_request_key']) === null) {
-            // Only this session knows of that save: those words can't be sent again, and these go by a key of their own.
+            // Only this session knows of that save: the page is told when it sends those words again, and these go by a key of their own.
             $kept['gone'] += [$recovery['composer_request_key'] => ['unconfirmed' => true, 'words' => [$unsure], 'at' => time()]];
             $recovery['composer_request_key'] = $key = bms_composer_key_beside($recovery['composer_request_key']);
             bms_composer_know_key($key);
@@ -513,16 +517,6 @@ function bms_composer_with_marks_of(array $text, array $before): array
     return $text + array_intersect_key($before, ['share' => 1]);
 }
 
-/** The save of the text $key, which this request began, is over, and nothing of it was stored: it can be sent again. */
-function bms_composer_save_is_over(array &$kept, string $key): void
-{
-    $text = bms_composer_find($kept, $key);
-    if (!empty($text['unconfirmed'])) {
-        unset($text['unconfirmed'], $text['was']);
-        bms_composer_put($kept, $text);
-    }
-}
-
 /**
  * Keep $text among the texts of $kept. One that was refused again keeps its
  * place, and what it says of the share it came from; a new one waits after the
@@ -549,9 +543,7 @@ function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bo
     }
     $before = bms_composer_find($kept, $key) ?? [];
     foreach ($words && empty($before['unconfirmed']) ? $kept['texts'] : [] as $other) {
-        // One that may be posted already is the same with another title too.
-        $same = empty($other['unconfirmed']) ? bms_composer_says($other) === bms_composer_says($text) : bms_composer_words($other) === bms_composer_words($text) && bms_composer_keys_are_akin($key, $other['composer_request_key']);
-        if ($same && $other['composer_request_key'] !== $key) {
+        if ($other['composer_request_key'] !== $key && empty($other['unconfirmed']) && bms_composer_says($other) === bms_composer_says($text)) {
             $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $one): bool => $one['composer_request_key'] !== $key));
             $before = $other;
             $key = $other['composer_request_key'];
@@ -563,7 +555,7 @@ function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bo
         // It stays as it is until that is known.
         return $key;
     }
-    unset($text['unconfirmed'], $text['was']);
+    unset($text['unconfirmed'], $text['was'], $text['save']);
     $text = bms_composer_with_marks_of(['composer_request_key' => $key] + $text, $before);
     if (!$safeToRetry && ($working || !empty($before['unconfirmed']))) {
         $text['unconfirmed'] = true;
@@ -572,13 +564,17 @@ function bms_composer_keep_text(array &$kept, array $text, bool $safeToRetry, bo
     return $key;
 }
 
-/** The page that sent $text has the text $key of $kept now, and no other: its name goes from the rest. */
+/** The page that sent $text has the text $key of $kept now, and no other: its name goes from the rest, and what only it had sent goes with it. */
 function bms_composer_page_has(array &$kept, array $text, string $key): void
 {
     $page = bms_composer_text_page($text)['page'];
-    foreach (preg_match('/^[0-9a-f]{32}$/D', $page) === 1 ? $kept['texts'] : [] as $index => $other) {
-        if ($other['composer_request_key'] !== $key) {
-            $kept['texts'][$index]['pages'] = array_values(array_diff($other['pages'] ?? [], [$page]));
+    if (preg_match('/^[0-9a-f]{32}$/D', $page) !== 1) {
+        return;
+    }
+    $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $other): bool => $other['composer_request_key'] === $key || !empty($other['unconfirmed']) || ($other['pages'] ?? []) !== [$page]));
+    foreach ($kept['texts'] as $index => $other) {
+        if ($other['composer_request_key'] !== $key && in_array($page, $other['pages'] ?? [], true)) {
+            $kept['texts'][$index]['pages'] = array_values(array_diff($other['pages'], [$page]));
         }
     }
 }
@@ -612,16 +608,16 @@ function bms_composer_says(array $text): array
     return [bms_composer_sent($text, []), trim((string)($text['stream_robots'] ?? '')), trim((string)($text['stream_scheduled_at'] ?? '')), (int)($text['location_place_id'] ?? 0) > 0 ? trim((string)($text['location_display_mode'] ?? '')) : ''];
 }
 
-/** Put $text in the place of the one with its key among the texts of $kept, or after them: the newest ten that weren't posted stay, beside them the newest ten shares, and what forms without words had. */
+/** Put $text in the place of the one with its key among the texts of $kept, or after them: the newest ten that weren't posted stay, beside them the newest ten shares, what forms without words had, and those whose save was begun: one that is being posted takes no other's place. */
 function bms_composer_put(array &$kept, array $text): void
 {
     $key = $text['composer_request_key'];
     $kept['shares'] = array_values(array_filter($kept['shares'], static fn(array $share): bool => $share['key'] !== $key));
     $place = array_search($key, array_column($kept['texts'], 'composer_request_key'), true);
     $kept['texts'][$place === false ? count($kept['texts']) : $place] = $text;
-    $left = [BMS_COMPOSER_KEPT, BMS_COMPOSER_KEPT, BMS_COMPOSER_KEPT];
+    $left = array_fill(0, 4, BMS_COMPOSER_KEPT);
     $kept['texts'] = array_values(array_reverse(array_filter(array_reverse($kept['texts']), static function (array $text) use (&$left): bool {
-        return $left[isset($text['share']) ? 1 : (bms_composer_has_words($text) ? 0 : 2)]-- > 0;
+        return $left[isset($text['share']) ? 1 : (!bms_composer_has_words($text) ? 2 : (empty($text['unconfirmed']) ? 0 : 3))]-- > 0;
     })));
 }
 
@@ -640,7 +636,9 @@ function bms_composer_let_go(array &$kept, string $key, array $how, string $word
     $there = $text === null ? '' : bms_composer_words($text);
     $others = !empty($how['saved']) && empty($text['unconfirmed']) && !in_array($there, ['', $words], true);
     unset($kept['gone'][$key]);
-    $kept['gone'] = array_slice($kept['gone'] + [$key => array_filter($how) + ['words' => array_values(array_unique(array_filter([$words, ...($others ? [] : [$text['was'] ?? '', $there])]))), 'at' => time()]], -100, null, true);
+    // Older pages can show what stood there before a save. Discarded, it is only the words of that save that may be posted.
+    $was = !empty($how['saved']) ? $text['was'] ?? '' : '';
+    $kept['gone'] = array_slice($kept['gone'] + [$key => array_filter($how) + ['words' => array_values(array_unique(array_filter([$words, ...($others ? [] : [$was, $there])]))), 'at' => time()]], -100, null, true);
     if ($others) {
         bms_composer_put($kept, ['composer_request_key' => bms_composer_key_beside($key)] + $text);
     }
@@ -805,10 +803,21 @@ function bms_composer_hold_in_session(array $kept, int $account): void
     }
 }
 
-/** $kept with what the session held ($held) after it. What is there by its key already stays, unless the session's is as new, or one of its own (bms_composer_own_key()). */
+/**
+ * $kept with what the session held ($held) after it. What is there by its key
+ * already stays, unless the session's is as new, or one of its own
+ * (bms_composer_own_key()). The mark of a save that this session began, and
+ * knows to be over, goes: it couldn't be taken away then.
+ */
 function bms_composer_with_held(array $kept, array $held): array
 {
-    foreach ($held['texts'] ?? [] as $text) {
+    $known = static function (array $text): array {
+        $entry = isset($text['save']) ? bms_composer_request((string)$text['composer_request_key']) : null;
+        $over = $entry !== null && ($entry['save'] ?? '') === $text['save'] && ($entry['state'] ?? '') !== 'working';
+        return $over ? array_diff_key($text, ['unconfirmed' => 1, 'was' => 1, 'save' => 1]) : $text;
+    };
+    $kept['texts'] = array_map($known, $kept['texts']);
+    foreach (array_map($known, $held['texts'] ?? []) as $text) {
         unset($text['user_id']);
         // One from before an upgrade doesn't say its page, and was of this session's.
         $text += ['pages' => [bms_composer_session_page()]];

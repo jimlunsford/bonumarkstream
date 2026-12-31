@@ -1118,8 +1118,11 @@ bts_section('A kept text is saved once, whichever browser sends it', static func
     $refused = $phone->send();
     bts_check(str_contains((string)($refused['message'] ?? ''), 'The previous save could not be confirmed.') && $posted('Kowalski cut off') === 0, 'and can\'t be sent from the other one either (' . bts_show($refused['message'] ?? '') . ')');
     $phone->discard();
-    $older = $desk->send();
-    bts_check(str_contains((string)($older['message'] ?? ''), 'The previous save could not be confirmed.') && $desk->open()['body'] === '' && $phone->open()['body'] === '', 'Discarded in one, it is gone from both, and an older page still can\'t send it');
+    $old = clone $desk;
+    $older = $old->send();
+    bts_check(str_contains((string)($older['message'] ?? ''), 'The previous save could not be confirmed.') && $posted('Kowalski cut off') === 0 && $desk->open()['body'] === '' && $phone->open()['body'] === '', 'Discarded in one, it is gone from both, and an older page is told before it sends it');
+    $old->takeKey($older);
+    bts_check_same([$old->send()['ok'] ?? null, $posted('Kowalski cut off')], [true, 1], 'Sent again from there, it is posted:');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 
@@ -1594,6 +1597,74 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
         bts_check_same([$shown['body'], $shown['kept'], $desk->send('Kowalski after a photo that never came', ['stream_slug' => ''])['ok'] ?? null, $texts()], ['', '', true, []], 'and when its save never ends, the composer is free again once it is opened:');
     }
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE title = 'Checked in at Kowalski Home' OR title LIKE 'Media post from %'");
+    // Another page still shows the text that the photo took along.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski and the photo', $refusal));
+    $phone->open();
+    $phone->form['stream_slug'] = '';
+    bts_answer(bts_send($site, '/admin/quick-post.php', $desk->cookies, ['stream_body' => '', 'stream_slug' => '', 'stream_submit_action' => 'publish'] + $desk->form, $photo));
+    $told = $phone->send();
+    $phone->takeKey($told);
+    bts_check_same([str_starts_with((string)($told['message'] ?? ''), 'This text was discarded in another tab or browser'), $phone->send()['ok'] ?? null], [true, true], 'The page that still shows such a text isn\'t told that it was saved:');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE title LIKE 'Media post from %'");
+    // The desk changed a text and goes back to the words that the phone still has: that save never ends.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski back at six', $refusal);
+    foreach ([$desk, $phone] as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $desk->takeKey($desk->send('Kowalski now at seven', $refusal));
+    $phone->takeKey($phone->send('Kowalski back at six', $refusal));
+    $both = $texts();
+    $cut($desk, 'Kowalski back at six');
+    $left = $texts();
+    $shown = $phone->open();
+    $phone->discard();
+    bts_check_same([$both, $left, str_starts_with($shown['kept'], 'This text may not have been posted.'), $texts()], [['Kowalski now at seven', 'Kowalski back at six'], ['Kowalski back at six, unconfirmed'], true, []], 'The same words of two pages are one text while one of them saves them, too, and Discard clears it:');
+    // The words from before a save that never ended were never sent.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski before that save', $refusal);
+    foreach ([$desk, $phone] as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $cut($phone, 'Kowalski in that save');
+    $phone->open();
+    $phone->discard();
+    $told = $desk->send('Kowalski before that save');
+    $desk->takeKey($told);
+    bts_check_same([str_starts_with((string)($told['message'] ?? ''), 'This text was discarded in another tab or browser'), $desk->send('Kowalski before that save')['ok'] ?? null], [true, true], 'Once a text whose save never ended is discarded, a page with the words from before it can send those:');
+    // Ten are kept, and the older words of one of them are posted.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski of ten', $refusal);
+    share_kept($site, static fn(array $kept): array => ['texts' => array_map(static fn(int $number): array => ['composer_request_key' => bin2hex(random_bytes(16)), 'at' => time(), 'pages' => [], 'from' => '', 'stream_body' => 'Kowalski of ten, ' . $number], range(1, 10))] + $kept);
+    foreach ([$desk, $phone] as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $desk->send('Kowalski of ten, changed', $refusal);
+    $sent = $phone->send();
+    bts_check_same([$phone->form['stream_body'], $sent['ok'] ?? null, count($texts()), $texts()[0]], ['Kowalski of ten, 1', true, 10, 'Kowalski of ten, changed'], 'A text that is being posted takes no other\'s place among the ten:');
+    // A save is refused, and the database can't be written just then.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski before the database went', $refusal));
+    $app = bts_site($site)['root'] . '/_bonumark_stream/app/composer.php';
+    $whole = (string)file_get_contents($app);
+    file_put_contents($app, str_replace("    try {\n        return bms_composer_change(\$change);\n", "    try {\n        throw new RuntimeException('No database.');\n", $whole));
+    try {
+        $refused = $desk->send('Kowalski when the database went', $refusal);
+    } finally {
+        file_put_contents($app, $whole);
+    }
+    $meanwhile = $texts();
+    $shown = $desk->open();
+    bts_check_same([str_contains((string)($refused['message'] ?? ''), 'Slug is too long.'), $meanwhile, $shown['body'], $shown['kept'], $texts(), $desk->send(null, ['stream_slug' => ''])['ok'] ?? null], [true, ['Kowalski when the database went, unconfirmed'], 'Kowalski when the database went', 'This text was not posted yet. Post it or discard it.', ['Kowalski when the database went'], true], 'A save that was refused isn\'t called uncertain, though the record couldn\'t say so at once:');
     // The phone let go of a text first, then the desk, but for a title; a third page still sends it.
     share_clear($site);
     $desk->open();
