@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-30.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-31.
 
 ## How To Use This File
 
@@ -28,7 +28,7 @@ As of 2026-12-31:
 - **Latest delivered build:** v0.8.12 (`062dc1f`), a development build, delivered 2026-12-31. Not a public release. It packages Works 76 to 94.
 - **`main`:** `VERSION` reads 0.8.12.
 - **Next build number:** 0.8.13.
-- **Active Work:** none. v0.8.12 is built and delivered. Work 94 was the last before the build: the owner chose the small things that Work 93 had found on its way. In Work 93 the owner went through what was still open and chose what was fixed first, and it was done in four parts, one after another: 93-1, writing, Admin's lists and comments; 93-2, accounts, public pages and ActivityPub; 93-3, imports, exports, upgrades and hosting; 93-4, the Visual editor, the titles the site makes, and Recovery. The area-by-area reviews are done, all twelve areas. The last three were the third wave's: Themes and Appearance; Content Repairs; and the Remote API. Their fixes are Works 90A (the Remote API), 90B (Recovery and title repairs) and 90C (Appearance, the account page, theme stylesheets and the editor), with Work 91 for the small things those three left. A last check of the four found that their fixes hold. Work 92 took the small things still open from it. Next: the small things still open. A public release is the owner's call.
+- **Active Work:** Work 95, the last round before the next build, in four parts, one after another: 95-1, a leaner CI and what could fail a run by chance; 95-2, texts that are kept in the full editor and the composer; 95-3, the Visual editor and Admin's screens; 95-4, revisions, comments, imports, exports and ActivityPub. The owner chose what is in it from what was still open after v0.8.12. The area-by-area reviews are done, all twelve areas, and what they found is fixed in v0.8.12 or was decided. Next: build 0.8.13. A public release is the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -36,6 +36,14 @@ As of 2026-12-31:
 **Version:** 0.8.12, delivered as a development build on 2026-12-31 (see [`BUILDS.json`](../../BUILDS.json)). Whether it becomes a public release is the owner's decision.
 
 **Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80, 81A, 81B, 82, 83, 84A and 84B, merged since v0.8.11 (see Done Since v0.8.11), Works 85A, 85B and 85C, Works 86A to 86F, Work 87, Works 88A and 88B, Work 89, Works 90A, 90B and 90C, Work 91, Work 92, Work 93, and Work 94, the last before the build.
+
+### Done Since v0.8.12
+
+Merged after the v0.8.12 build. Work 95 is the last round before the next one.
+
+| Work | PR | What |
+|---|---|---|
+| 95-1 | [#169](https://github.com/jimlunsford/bonumarkstream/pull/169) | CI, and what could fail a run by chance: a pull request runs three database setups in six parts each, a release branch and a run started by hand run all six, and a merge to `main` that repeats what its pull request passed runs the lint jobs only; tests that are only for some files run when those change; two requests that need the same new folder, such as an account's first pictures saved twice at once, both get it; an upgrade puts the owner's lines back around the main `.htaccess` rules right with PHP's JIT on, and checks them first; `build.sh` makes the same ZIP in every time zone; a test that failed in the evening holds at any hour |
 
 ### Done Since v0.8.11
 
@@ -162,7 +170,7 @@ Details are in the Backlog.
 
 - **The closing audit:** it ran, and ran again. Works 66A to 66H fixed what both runs found, or it is explicitly decided, and Work 66H made the gate's last fixes. The gate is closed.
 - **The strict release path passes on the packaging branch.** That includes upgrades from every supported public release, run with each release's own upgrader.
-- **All eleven CI checks pass:** the path filter, the PHP 8.4 and 8.5 lint jobs, the six database setups, each of which passes only when all its parts pass, and the two JIT checks, which run the Editor Recovery tests on PHP 8.4 and 8.5 with opcache's JIT in function mode.
+- **All eleven CI checks pass** on the release branch: the path filter, the PHP 8.4 and 8.5 lint jobs, the six database setups, each of which passes only when all its parts pass, and the two JIT checks, which run the Editor Recovery tests on PHP 8.4 and 8.5 with opcache's JIT in function mode.
 - **The owner gives a separate go for each of these:** the build, each delivery, and any public release, tag or "Latest" marker.
 
 ## Backlog
