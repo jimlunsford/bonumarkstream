@@ -493,16 +493,33 @@ bts_section('A share waits while the composer holds a text that was not posted',
     bts_check(trim((string)(bts_row($site, 'posts', '1=1', [], 'id DESC')['content_body'] ?? '')) === 'Kowalski first share, edited', 'The older text is posted');
     $next = $open();
     bts_check($next['body'] === 'Kowalski second share' && $next['ready'] && !$next['waits'], 'Then the composer has the share (' . bts_show($next['body']) . ')');
-    // So has a text that was typed: each of the Stream's composers, at whatever address.
+    // A text that was typed and refused is its own composer's: another one has the share.
     $post($next['html']);
-    $fail($open('/?compose=1')['html'], 'Kowalski typed here');
+    $fail($open()['html'], 'Kowalski typed here');
     $send('Kowalski third share');
-    $typed = array_map($open, ['/?bms-shared=1', '/?compose=1', '/']);
-    bts_check_same(array_column($typed, 'body'), array_fill(0, 3, 'Kowalski typed here'), 'A text refused in the composer that Admin opens is in the Stream\'s at each address:');
-    bts_check(str_contains($typed[0]['html'], 'This text was not posted yet. Post it or discard it, and what you just shared comes next.'), 'It is said to be a text, and the share waits behind it');
-    $post($typed[2]['html']);
+    $typed = $open();
+    bts_check($typed['body'] === 'Kowalski typed here' && str_contains($typed['html'], 'This text was not posted yet. Post it or discard it, and what you just shared comes next.'), 'A text that was typed is said to be a text, and the share waits behind it');
+    $home = $open('/');
+    bts_check($home['body'] === 'Kowalski third share' && $home['ready'], 'A composer without that text, as Home at its own address, has the share (' . bts_show($home['body']) . ')');
+    $still = $open();
+    bts_check($still['body'] === 'Kowalski typed here' && str_contains($still['html'], 'This text was not posted yet. Post it or discard it, and the next one comes up.'), 'Once the share is in a composer, the older text stays, and is said to come before it');
+    $post($still['html']);
     $next = $open();
     bts_check($next['body'] === 'Kowalski third share', 'Posted, it leaves the composer to the share (' . bts_show($next['body']) . ')');
+
+    // Where nothing of its own waits, a composer has the text of another address, and what is shared comes before that.
+    $post($next['html']);
+    $fail($open('/?compose=1')['html'], 'Kowalski in Admin');
+    bts_check_same(array_column(array_map($open, ['/?compose=1', '/', '/?bms-shared=1']), 'body'), array_fill(0, 3, 'Kowalski in Admin'), 'A text refused in the composer that Admin opens is in the Stream\'s at each address:');
+    $send('Kowalski over the text');
+    $over = $open();
+    bts_check($over['body'] === 'Kowalski over the text' && $over['ready'], 'What was just shared comes before it on its own page (' . bts_show($over['body']) . ')');
+    $rest = array_map($open, ['/?bms-shared=1', '/', '/?compose=1']);
+    bts_check_same(array_column($rest, 'body'), ['Kowalski over the text', 'Kowalski over the text', 'Kowalski in Admin'], 'and stays first there and on Home, while the text is first where it was refused:');
+    bts_check(str_contains($rest[1]['html'], 'What you shared earlier was not posted yet. Post it or discard it, and the next one comes up.'), 'and the composer says that another one comes');
+    $post($rest[1]['html']);
+    $next = $open();
+    bts_check($next['body'] === 'Kowalski in Admin', 'Posted, the share leaves the composer to it (' . bts_show($next['body']) . ')');
 
     // A refused Post whose text is blank is no text to post: the share fills the composer.
     bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($next['html'], 'name="stream_body"'));
@@ -750,6 +767,11 @@ bts_section('A share stays until it is posted or discarded', static function () 
     $after = $open($owner);
     bts_check($after['body'] === 'Kowalski last' && str_contains($after['html'], 'There was nothing left to discard: that text was posted or discarded already.'), 'Pressed again, it leaves the next one alone');
     bts_check($posted('Kowalski next') === 0, 'What was discarded is not posted');
+    // A Post with the box emptied lets go of the text. Discard still stands there, and says that it is gone.
+    $emptied = (array)json_decode(bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($after['html'], 'name="stream_body"'), ['headers' => ['Accept: application/json']])['body'], true);
+    bts_request($site, '/admin/quick-post.php', $owner, ['composer_discard' => (string)($emptied['request_key'] ?? '')] + bts_form_fields($after['html'], 'name="composer_discard"'));
+    $after = $open($owner);
+    bts_check(($emptied['ok'] ?? null) === false && $after['body'] === '' && str_contains($after['html'], 'The text was discarded.') && $posted('Kowalski last') === 0, 'After a Post with the box emptied, Discard says that the text is gone (' . bts_show([$emptied['message'] ?? null, $after['body']]) . ')');
 
     // Where it came from is said each time.
     $phone = [];

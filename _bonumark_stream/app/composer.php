@@ -409,9 +409,9 @@ function bms_composer_complete_request(string $key, string $returnTo): void
 
 /**
  * Forget the text kept under $key, and only that one, in every browser. False
- * when none is, as after it was posted, and null when another page has changed
- * it since the one that asks, $page (bms_composer_page()), was opened: then it
- * stays.
+ * when none is, as after it was posted, unless the box of the page that asks,
+ * $page (bms_composer_page()), was emptied: that let go of its text. Null when
+ * another page has changed the text since that one was opened: then it stays.
  */
 function bms_composer_discard(string $key, array $page = ['page' => '', 'from' => '']): ?bool
 {
@@ -419,7 +419,7 @@ function bms_composer_discard(string $key, array $page = ['page' => '', 'from' =
     return bms_composer_change(static function (array &$kept) use ($key, $page, $working): ?bool {
         $text = bms_composer_find($kept, $key);
         if ($text === null) {
-            return false;
+            return $page['from'] === bms_composer_words([]);
         }
         if ($page['from'] !== '' && bms_composer_own_key($kept, $key, $page, $page['from']) !== $key) {
             return null;
@@ -502,8 +502,7 @@ function bms_composer_text_in_place(array $input, string $key, array $page, arra
         'activitypub_reply_object_uri', 'location_place_id', 'location_display_mode',
         'link_preview_enabled', 'link_preview_url', 'link_preview_title', 'link_preview_description',
         'link_preview_image', 'link_preview_site_name', 'return_to'] as $field) {
-        // Only a form without words comes back at the address where it was sent.
-        if (is_string($input[$field] ?? null) && strlen($input[$field]) <= 2 * 1024 * 1024 && ($field !== 'return_to' || !bms_composer_has_words($text))) {
+        if (is_string($input[$field] ?? null) && strlen($input[$field]) <= 2 * 1024 * 1024) {
             $text[$field] = $input[$field];
         }
     }
@@ -903,11 +902,35 @@ function bms_composer_kept_place(array $kept): array
     return $place !== null ? bms_place_snapshot_fields($place, (string)($kept['location_display_mode'] ?? '')) : [];
 }
 
-/** The texts of $kept (bms_composer_kept()) for this composer, the oldest first: the Stream's, at whatever address it is opened, or that of the reply to $replyUri. What a form without words had is only of the one at $returnTo, where it was refused. */
-function bms_composer_recoveries_here(array $kept, string $replyUri, string $returnTo = ''): array
+/** Whether the kept text $text is of the composer at the address $returnTo: it was refused there, or it was shared, which is of each. */
+function bms_composer_is_of_address(array $text, string $returnTo): bool
 {
-    return array_values(array_filter($kept['texts'], static fn(array $text): bool => ($text['activitypub_reply_object_uri'] ?? '') === $replyUri
-        && (bms_composer_has_words($text) || ($text['return_to'] ?? '') === $returnTo)));
+    return isset($text['share']) || ($text['return_to'] ?? '') === $returnTo;
+}
+
+/**
+ * The texts of $kept (bms_composer_kept()) for this composer: the Stream's, at
+ * whatever address it is opened, or that of the reply to $replyUri. Those of
+ * its own address, $returnTo, come first, then the others, the oldest of each
+ * before the newer ones. What a form without words had is only of the address
+ * where it was refused.
+ */
+function bms_composer_recoveries_here(array $kept, string $replyUri, string $returnTo): array
+{
+    $here = [[], []];
+    foreach ($kept['texts'] as $text) {
+        $own = bms_composer_is_of_address($text, $returnTo);
+        if (($text['activitypub_reply_object_uri'] ?? '') === $replyUri && ($own || bms_composer_has_words($text))) {
+            $here[$own ? 0 : 1][] = $text;
+        }
+    }
+    return [...$here[0], ...$here[1]];
+}
+
+/** Whether what was shared waits in the Stream's composer at $returnTo: $kept has a text of that address, or an older share, with words. One of another address comes after it. */
+function bms_composer_shares_wait(array $kept, string $returnTo): bool
+{
+    return array_filter(bms_composer_recoveries_here($kept, '', $returnTo), static fn(array $text): bool => bms_composer_has_words($text) && bms_composer_is_of_address($text, $returnTo)) !== [];
 }
 
 /** Whether the save of the kept text $kept was never confirmed, here or in another browser, so that it can't be sent again. */
@@ -917,9 +940,10 @@ function bms_composer_unconfirmed(array $kept): bool
 }
 
 /**
- * The oldest text of $kept (bms_composer_kept()) for this composer, or, when
- * each was blank, what the oldest held beside it. One whose save was never
- * confirmed comes after those that can be sent.
+ * The first text of $kept (bms_composer_kept()) for this composer
+ * (bms_composer_recoveries_here()), or, when each was blank, what the oldest
+ * held beside it. One whose save was never confirmed comes after those that can
+ * be sent.
  */
 function bms_composer_recovery(array $kept, string $replyUri, string $returnTo): array
 {
@@ -945,7 +969,7 @@ function bms_composer_filled_in(array $text): bool
  * $kept, where its Discard button is, and how: a message and a type. [] when
  * there is none. $justShared says that this is the first time a share is shown.
  */
-function bms_composer_kept_notice(array $kept, array $recovery, string $replyUri, bool $justShared): array
+function bms_composer_kept_notice(array $kept, array $recovery, string $replyUri, string $returnTo, bool $justShared): array
 {
     $shares = $replyUri === '' ? count(bms_share_target_waiting($kept)) : 0;
     $words = bms_composer_has_words($recovery);
@@ -956,9 +980,9 @@ function bms_composer_kept_notice(array $kept, array $recovery, string $replyUri
         return ['type' => 'success', 'message' => 'Shared content is ready. Edit it, then hit Post.'
             . ($shares > 0 ? ' ' . ($shares === 1 ? 'Another share is' : $shares . ' more shares are') . ' waiting, and ' . ($shares === 1 ? 'comes' : 'come') . ' next.' : '')];
     }
-    // Other texts that weren't posted come before what was shared.
-    $others = array_filter(bms_composer_recoveries_here($kept, $replyUri), static fn(array $text): bool => bms_composer_has_words($text)
-        && ($text['composer_request_key'] ?? '') !== ($recovery['composer_request_key'] ?? ''));
+    // Other texts that weren't posted come before what was shared, but for those of another address.
+    $others = array_filter(bms_composer_recoveries_here($kept, $replyUri, $returnTo), static fn(array $text): bool => bms_composer_has_words($text)
+        && ($text['composer_request_key'] ?? '') !== ($recovery['composer_request_key'] ?? '') && ($shares === 0 || bms_composer_is_of_address($text, $returnTo)));
     if (bms_composer_unconfirmed($recovery)) {
         // It can't be sent again from here: it may be posted.
         return ['type' => 'warning', 'message' => 'This text may not have been posted. Check your Stream and Drafts first. If it isn\'t there, copy it before you discard it.'

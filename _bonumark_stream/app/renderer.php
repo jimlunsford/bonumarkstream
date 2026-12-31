@@ -209,10 +209,11 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     $recovery = $kept === null ? [] : bms_composer_recovery($kept, $replyUri, $returnTo);
 
     // A share waits while this composer holds a text that wasn't posted, so
-    // neither takes the other's place. A reply's composer never takes one.
+    // neither takes the other's place. It comes before one that was refused at
+    // another address. A reply's composer never takes one.
     $justShared = false;
     if ($replyUri === '' && $kept !== null) {
-        if (trim((string)($recovery['stream_body'] ?? '')) === '') {
+        if (!bms_composer_shares_wait($kept, $returnTo)) {
             $share = bms_composer_bring_share($kept);
             $justShared = $share !== [];
             $recovery = $justShared ? $share : $recovery;
@@ -222,7 +223,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
             bms_when_page_is_shown(static fn() => bms_composer_note_shown($shown));
         }
     }
-    $keptNotice = $recovery === [] ? [] : bms_composer_kept_notice($kept, $recovery, $replyUri, $justShared);
+    $keptNotice = $recovery === [] ? [] : bms_composer_kept_notice($kept, $recovery, $replyUri, $returnTo, $justShared);
 
     // A kept text goes by one key in every browser, so that it is posted once.
     $requestKey = (string)($recovery['composer_request_key'] ?? '');
