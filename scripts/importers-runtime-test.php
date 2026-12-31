@@ -2581,8 +2581,8 @@ bts_section('Images of a slow server (Work 93)', static function () use ($source
     bts_check(str_contains($page, 'silent.example.com did not answer 3 times in a row, so this import asks it no more.'), 'Import says why');
 
     // The rest of Admin while a step waits.
-    $begin = static function (string $name) use ($site, &$owner, $post, $images, $asked): mixed {
-        $slow = [$post($name . '-1', $images('slow.example.com', [$name . '-a', $name . '-b'])), $post($name . '-2', 'Words.')];
+    $begin = static function (string $name, array $letters = ['a', 'b']) use ($site, &$owner, $post, $images, $asked): mixed {
+        $slow = [$post($name . '-1', $images('slow.example.com', array_map(static fn(string $letter): string => $name . '-' . $letter, $letters))), $post($name . '-2', 'Words.')];
         $fields = importers_step_fields(importers_preview($site, $owner, 'during.json', 'application/json', (string)json_encode(['posts' => $slow])));
         $before = count($asked());
         $step = bts_send($site, '/admin/import.php', $owner, $fields);
@@ -2591,7 +2591,8 @@ bts_section('Images of a slow server (Work 93)', static function () use ($source
         }
         return $step;
     };
-    $step = $begin('while');
+    // One image, so that this step has the time to write the post too.
+    $step = $begin('while', ['a']);
     $started = microtime(true);
     $dashboard = bts_request($site, '/admin/index.php', $owner);
     $seconds = microtime(true) - $started;
@@ -2624,6 +2625,52 @@ bts_section('Images of a slow server (Work 93)', static function () use ($source
     $answer = bts_answer($step);
     bts_check(str_contains($answer['location'], 'login.php') && importers_bodies($site, ['signed-out-1', 'signed-out-2']) === [] && count(glob($root . '/sessions/sess_*') ?: []) === $sessions, 'Signed out while a step waits, it stops at the sign-in page, writes nothing more, and leaves no session (' . $answer['location'] . ')');
     bts_check_same($kept(), [], 'What is left of all these imports');
+    bts_site_stop($site);
+});
+
+bts_section('Large images (Work 95)', static function () use ($source): void {
+    // A step takes two seconds, and reading an image 0.7. One named breaks ends the request that reads it, as a server does that is out of memory.
+    $site = bts_site_start(['source' => $source, 'php_ini' => ['max_execution_time=5']]);
+    ['root' => $root, 'prefix' => $prefix] = bts_site($site);
+    $asked = importers_other_servers($root);
+    $file = $root . '/_bonumark_stream/app/media-privacy.php';
+    $start = "function bms_media_privacy_store_upload(array \$valid, string \$destination): array\n{\n";
+    $code = (string)file_get_contents($file);
+    bts_expect(substr_count($code, $start) === 1, 'Reading an image can be made slow');
+    file_put_contents($file, str_replace($start, $start . "    file_put_contents(dirname(__DIR__) . '/import-reads.log', \$_SERVER['REQUEST_TIME_FLOAT'] . ' ' . \$valid['original_name'] . \"\\n\", FILE_APPEND);\n    usleep(700000);\n    if (str_contains(\$valid['original_name'], 'breaks')) {\n        exit;\n    }\n", $code));
+    // The images read since the last look, by the request that read them.
+    $read = static function () use ($root): array {
+        $log = $root . '/_bonumark_stream/import-reads.log';
+        $reads = [];
+        foreach (is_file($log) ? (array)file($log, FILE_IGNORE_NEW_LINES) : [] as $line) {
+            [$request, $name] = explode(' ', (string)$line, 2);
+            $reads[$request][] = pathinfo($name, PATHINFO_FILENAME);
+        }
+        @unlink($log);
+        return array_values($reads);
+    };
+    $post = static fn(string $slug, array $names, string $server = 'one.example.com'): array => ['title' => ucfirst($slug), 'slug' => $slug, 'date' => '2024-08-01T10:00:00Z', 'status' => 'published',
+        'markdown' => implode("\n\n", array_map(static fn(string $name): string => '![' . $name . '](https://' . $server . '/' . $name . '.png)', $names))];
+    $media = static fn(): int => (int)bts_pdo()->query("SELECT COUNT(*) FROM `{$prefix}media`")->fetchColumn();
+    $photos = static fn(string $slug): array => preg_match_all('#!\[([^\]]*)\]\((/media/[^)\s]+\.png)\)#', (string)(importers_bodies($site, [$slug])[$slug] ?? ''), $found) > 0 ? array_combine($found[1], $found[2]) : [];
+    $owner = bts_login($site);
+
+    // Seven images that take longer to read than a step has time.
+    $many = array_map(static fn(int $n): string => 'large-' . $n, range(1, 7));
+    $steps = importers_steps($site, $owner, [$post('many', $many)]);
+    $reads = $read();
+    $most = max(array_map('count', $reads));
+    bts_check(end($steps)['state'] === 'done' && array_merge(...$reads) === $many && $most <= 3, 'A post\'s seven large images are read over ' . count($reads) . ' steps, each once, and at most ' . $most . ' in one');
+    bts_check(array_keys($photos('many')) === $many && count(array_unique($photos('many'))) === 7 && $media() === 7 && importers_bodies($site, ['many', 'many-2']) !== [] && !isset(importers_bodies($site, ['many-2'])['many-2']), 'The post is there once, with all seven in Media');
+    $row = bts_row($site, 'media', 'public_path = ?', [ltrim((string)($photos('many')['large-3'] ?? ''), '/')]);
+    bts_check_same([$row['privacy_status'] ?? '', (int)($row['width'] ?? 0), (int)($row['height'] ?? 0), ($row['file_hash'] ?? '') === hash_file('sha256', $root . '/' . ($row['public_path'] ?? '')), $row['alt_text'] ?? '', $row['original_filename'] ?? ''], ['cleaned', 320, 240, true, 'large-3', 'large-3.png'], 'One in Media is as an upload leaves it:');
+
+    // One that the server can't read ends no more than two steps.
+    $steps = importers_steps($site, $owner, [$post('broken', ['before', 'breaks', 'behind']), $post('next', ['next-1'])]);
+    $page = importers_text(bts_request($site, '/admin/import.php', $owner));
+    bts_check(end($steps)['state'] === 'done' && array_keys($photos('broken')) === ['before', 'behind'] && array_keys($photos('next')) === ['next-1'], 'An image that ends each request that reads it is left at its address, and the import goes on (' . count($steps) . ' steps)');
+    bts_check(str_contains($page, 'Reading it takes more time or memory than this server lets a request have.'), 'Import says why');
+    bts_check_same(glob($root . '/_bonumark_stream/import-staging/*/pictures.json'), [], 'What is left of these imports');
     bts_site_stop($site);
 });
 
