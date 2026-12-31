@@ -1407,7 +1407,10 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     const own = await newContext(); const other = await newContext(); const off = await newContext();
     await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
     // Where the site's autosave is off.
-    await off.context.route('**/admin/*edit.php?*', async (route) => { const response = await route.fetch(); await route.fulfill({response, body: (await response.text()).replace('data-autosave-enabled="1"', 'data-autosave-enabled="0"')}); });
+    await off.context.route(/\/admin\/(edit|page-edit|page-new)\.php/, async (route) => {
+      if (route.request().method() !== 'GET') { await route.fallback(); return; }
+      const response = await route.fetch(); await route.fulfill({response, body: (await response.text()).replace('data-autosave-enabled="1"', 'data-autosave-enabled="0"')});
+    });
     let on = own.page; const state = (text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
     const ready = async () => { await on.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await on.waitForTimeout(400); };
     const back = async () => { await on.goto(base + '/admin/tools.php'); await on.goBack(); await ready(); };
@@ -1448,20 +1451,23 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       same([(await shown()).slice(0, 3), (await banner(on)).includes('It was written over an older version than the one saved now.')], [['Saved elsewhere.', 'Saved elsewhere.', true], true], name + ': saved elsewhere since, Back shows the stored text and offers what was typed');
       // Also where autosave is off, in a tab that was left with the same words before.
       on = off.page; await on.goBack(); await ready(); await back();
-      const kept = await shown(); await on.click('[data-autosave-restore]');
-      same([kept.slice(0, 3), (await field('#body_markdown', on)).trim()], [['Saved elsewhere.', 'Saved elsewhere.', true], 'Some text. And what I typed.'], name + ': also where autosave is off, until the owner has chosen');
+      const kept = await shown(); await type(' Typed past it.'); await back(); const past = await shown(); await on.click('[data-autosave-restore]');
+      same([kept.slice(0, 3), past, (await field('#body_markdown', on)).trim()], [['Saved elsewhere.', 'Saved elsewhere.', true], ['Saved elsewhere. Typed past it.', 'Saved elsewhere. Typed past it.', true, 'Not saved. Your changes are here.'], 'Some text. And what I typed.'], name + ': also where autosave is off, until the owner has chosen, and beside what is typed past the offer');
       await on.goto('about:blank'); on = own.page;
       await on.click('[data-autosave-discard]'); await on.waitForTimeout(500); await back();
       same((await shown()).slice(0, 3), ['Saved elsewhere.', 'Saved elsewhere.', false], name + ': once it is discarded, it does not come back');
       // A save that went through, and one that was refused.
       await mode('visual', on); await type(' Saved here.'); await save('.publish-main-button', on); await ready(); await on.goBack(); await ready();
       same((await shown()).slice(0, 3), ['Saved elsewhere. Saved here.', 'Saved elsewhere. Saved here.', false], name + ': after a save, Back shows what is stored');
+      // The browser still has the fields of that page, with a text that is older by now.
+      await on.goForward(); await ready(); await type(' And again.'); await save('.publish-main-button', on); await ready(); await on.goBack(); await ready(); await on.goBack(); await ready(); await on.waitForTimeout(1300);
+      same([await shown(), (await left(on))[0]], [['Saved elsewhere. Saved here. And again.', 'Saved elsewhere. Saved here. And again.', false, 'Autosave ready. No unsaved changes.'], ''], name + ': and so it does further back, where nothing was left unsaved');
       await open(url, on); await on.fill(title, ''); await type(' Refused.');
       if (name === 'Page') {
         await save('.publish-main-button', on); await ready();
-        same([/typed=/.test(on.url()), (await shown())[0]], [true, 'Saved elsewhere. Saved here. Refused.'], name + ': a refused save comes back with what was sent');
+        same([/typed=/.test(on.url()), (await shown())[0]], [true, 'Saved elsewhere. Saved here. And again. Refused.'], name + ': a refused save comes back with what was sent');
         await type(' And after it.'); await back();
-        same([/typed=/.test(on.url()), await shown()], [true, here('Saved elsewhere. Saved here. Refused. And after it.')], name + ': and Back to it with what was typed after it');
+        same([/typed=/.test(on.url()), await shown()], [true, here('Saved elsewhere. Saved here. And again. Refused. And after it.')], name + ': and Back to it with what was typed after it');
       }
       await on.goto('about:blank');
     }
@@ -1472,6 +1478,14 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await field('#page_slug', on), 'a-new-one-too', 'New Page: and its Slug still follows the title');
     await save('.publish-main-button', on); await ready(); await on.goBack(); await ready();
     same([await shown(), await field('#page_title', on)], [['', '', false, 'Autosave ready. No unsaved changes.'], ''], 'New Page: once the Page is made, Back shows an empty one');
+    // Sent where autosave is off, so that no copy was kept, and lost on its way.
+    on = off.page; await open('/admin/page-new.php', on); await on.fill('#page_title', 'Lost on its way'); await mode('visual', on); await type('Sent once.');
+    const lost = (route) => route.request().method() === 'POST' ? route.fulfill({status: 502, contentType: 'text/html', body: 'Bad gateway'}) : route.fallback();
+    await off.context.route('**/admin/page-new.php', lost); await save('.publish-main-button', on); await off.context.unroute('**/admin/page-new.php', lost); await on.goBack(); await ready();
+    const sentOnce = await shown(); await on.click('[data-autosave-restore]');
+    same([sentOnce.slice(0, 3), (await shown())[0], await field('#page_title', on)], [['', '', true], 'Sent once.', 'Lost on its way'], 'New Page: a text whose save never arrived is offered after Back, also where autosave is off');
+    await save('.publish-main-button', on); await ready(); await on.goBack(); await ready();
+    same([(await shown()).slice(0, 3), await field('#page_title', on)], [['', '', false], ''], 'New Page: and once it is saved, Back offers nothing');
     await own.context.close(); await other.context.close(); await off.context.close();
   });
 

@@ -5632,11 +5632,17 @@
       // Where this tab keeps what is here when the page is left (noteLeft()),
       // for this place in its history: Back, or Forward, shows it again.
       const leftKeys = 'bonumark-autosave:' + location.pathname + ':left:';
+      // Whether an editor of this version was at this place before: it noted
+      // what it left, if anything.
+      let wasHere = false;
       const leftKey = leftKeys + (function () {
         const place = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
         try {
           const state = window.history.state && typeof window.history.state === 'object' ? window.history.state : {};
-          if (typeof state.bonumarkEditor === 'string') { return state.bonumarkEditor; }
+          if (typeof state.bonumarkEditor === 'string') {
+            wasHere = true;
+            return state.bonumarkEditor;
+          }
           window.history.replaceState(Object.assign({}, state, { bonumarkEditor: place }), '');
         } catch (error) {}
         return place;
@@ -5784,14 +5790,19 @@
           return false;
         }
       }
-      // Moves a copy in this browser to the name of an editor.
+      // Moves a copy in this browser to the name of an editor. Says whether it
+      // is there.
       function moveCopy(saved, editor) {
         const place = autosaveOlderKeys + editor;
-        if (!editor || saved.place === place) { return; }
+        if (!editor) { return false; }
+        if (saved.place === place) { return true; }
         try {
-          localStorage.setItem(place, JSON.stringify(Object.assign({}, saved, { editor: editor, place: undefined, beside: undefined, wentThrough: undefined })));
+          localStorage.setItem(place, JSON.stringify(Object.assign({}, saved, { editor: editor, place: undefined, beside: undefined, behind: undefined, wentThrough: undefined })));
           localStorage.removeItem(saved.place);
-        } catch (error) {}
+          return true;
+        } catch (error) {
+          return false;
+        }
       }
       // A copy another account keeps under this post's key goes by its editor's
       // name from here on, so this page neither deletes it nor writes over it.
@@ -6281,9 +6292,11 @@
       // history: the browser puts back what the fields of a form held, if it
       // does, but not the Visual pane. sent says that a save was on its way.
       function noteLeft() {
-        // One that is offered stays until the owner has chosen, and one of
-        // another account's, for that one, while nothing is written here.
-        if (left && (offeredCopy === left || (!dirty && !submitted && !isThisPostsCopy(left)))) { return; }
+        // One that is offered stays until the owner has chosen, behind what
+        // was typed since, and one of another account's, for that one, while
+        // nothing is written here.
+        const waits = offeredCopy && offeredCopy.place === leftKey ? offeredCopy : null;
+        if (left && ((waits && !typed) || (!dirty && !submitted && !isThisPostsCopy(left)))) { return; }
         try {
           sessionStorage.removeItem(leftKey);
           if (!dirty && !submitted) { return; }
@@ -6295,6 +6308,7 @@
             key: autosaveKeyValue(),
             version: fieldValue('input[name="content_hash"]'),
             sent: submitted,
+            behind: waits,
             // As the fields have them, also where the site made them.
             beside: [titleField ? titleField.value : null, slugField ? slugField.value : null]
           });
@@ -6303,7 +6317,10 @@
             return { key: key, leftAt: (JSON.parse(sessionStorage.getItem(key)) || {}).leftAt || 0 };
           }).sort(function (first, second) { return second.leftAt - first.leftAt; }).slice(4).forEach(function (old) { sessionStorage.removeItem(old.key); });
           sessionStorage.setItem(leftKey, JSON.stringify(now));
-        } catch (error) {}
+        } catch (error) {
+          // Then the fields that the browser puts back are all there is.
+          try { window.history.replaceState(Object.assign({}, window.history.state, { bonumarkEditor: null }), ''); } catch (ignored) {}
+        }
       }
       // Forgets what an editor left in this tab: the owner restored or
       // discarded its text elsewhere.
@@ -6344,36 +6361,40 @@
       // After Back, or Forward, what was left here is there again, if the post
       // is still the one it was typed over. After a reload it is offered, as an
       // autosave is, and so is a text whose post was saved since. A text that
-      // was sent, and may have been saved, is offered by the copy its save kept.
+      // was sent, and may have been saved, is offered by the copy its save kept,
+      // or here, where it kept none.
       Promise.resolve().then(function () {
         try { left = JSON.parse(sessionStorage.getItem(leftKey)); } catch (error) {}
         // Another account's, or another post's, is not for this page.
         const ours = !!left && left.key === autosaveKeyValue() && isThisPostsCopy(left);
         const sameVersion = ours && left.version === fieldValue('input[name="content_hash"]');
         const maybeSaved = ours && left.sent && (!sameVersion || !fieldValue('input[name="post_id"]'));
+        const isKept = maybeSaved && [browserCopy()].concat(olderCopies()).some(function (saved) { return !!saved && saved.markdown === left.markdown; });
         const isHere = ours && left.beside.concat(left.markdown).every(function (was, index) { return was === null || was.trim() === String(fieldValues()[index]).trim(); });
-        if (ours && !maybeSaved && !isHere) {
-          if (goneBack && sameVersion) {
+        const behind = ours && goneBack ? left.behind : null;
+        if (ours && !isKept && !isHere) {
+          if (goneBack && sameVersion && !maybeSaved) {
             bringBack(left);
           } else if (sameVersion || textarea.value.indexOf(left.markdown.trim()) === -1) {
             Object.assign(left, { place: leftKey, older: !sameVersion, stays: !sameVersion });
             // Where autosave is off, no copy is kept: this page alone offers it.
-            if (autosaveEnabled) { moveCopy(left, left.editor); } else if (goneBack) { offerCopies([left]); }
+            if (!(autosaveEnabled && moveCopy(left, left.editor)) && goneBack) { offerCopies([left]); }
           }
         }
+        if (behind) { offerCopies([Object.assign(behind, { place: leftKey })].concat(offeredCopy || [])); }
         shownFields = fieldValues();
         edits = 0;
         if (autosaveEnabled) { offerNewestCopy(); }
       });
       // The browser puts the fields back once the page has loaded. They keep
-      // what the page shows. A text this tab doesn't know of, as from before an
-      // upgrade, is shown.
+      // what the page shows. A text from before an upgrade, when this tab noted
+      // none, is shown.
       window.addEventListener('pageshow', function (event) {
         if (event.persisted) {
           lookForLaterCopy();
         } else if (goneBack && edits === 0) {
           const back = fieldValues();
-          if (!left && back[2].trim() !== shownFields[2].trim()) {
+          if (!wasHere && back[2].trim() !== shownFields[2].trim()) {
             bringBack({ beside: back.slice(0, 2), markdown: back[2], savedAt: '' });
           } else {
             fields.forEach(function (field, index) { if (field && field.value !== shownFields[index]) { field.value = shownFields[index]; } });

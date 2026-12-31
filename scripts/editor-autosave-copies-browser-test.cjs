@@ -205,6 +205,10 @@ result.preserved = preserved;
       {name: 'account', from: '/account.php', form: 'form.inline-account-form', post: '/account.php', landing: '/account.php'},
     ];
     const isSignOut = (way) => (request) => request.method() === 'POST' && new URL(request.url()).pathname === new URL(base + way.post).pathname;
+    // An editor that is left with words in it: this tab keeps them.
+    await page.goto(base + '/admin/page-new.php');
+    await page.click('#editor-tab-markdown');
+    await page.fill('#body_markdown', 'Left in this tab.');
     for (const way of ways) {
       const button = way.form + ' button[type=submit]';
 

@@ -6,8 +6,9 @@
   // When autosave fails, the editor keeps a full copy of the post in this
   // browser under a bonumark-autosave: key. Once the server has saved the
   // post, the next Admin page names that copy, and it is deleted here, before
-  // the editor script runs. A successful sign-out deletes every copy this
-  // install keeps (assets/sign-out.js). Nothing else in this browser's
+  // the editor script runs, and so is what its editor left in this tab
+  // (noteLeft() in assets/editor.js). A successful sign-out deletes every copy
+  // this install keeps (assets/sign-out.js). Nothing else in this browser's
   // storage is touched.
   function removeEditorCopies(test) {
     try {
@@ -30,6 +31,12 @@
     }
     if (Array.isArray(keys) && keys.length) {
       removeEditorCopies(function (key) { return keys.indexOf(key) !== -1; });
+      try {
+        Object.keys(window.sessionStorage).filter(function (key) { return key.indexOf('bonumark-autosave:') === 0; }).forEach(function (key) {
+          const left = JSON.parse(window.sessionStorage.getItem(key));
+          if (left && left.sent && keys.indexOf(left.key + ':older:' + left.editor) !== -1) { window.sessionStorage.removeItem(key); }
+        });
+      } catch (error) {}
     }
   }());
 
