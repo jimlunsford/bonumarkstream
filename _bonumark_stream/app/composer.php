@@ -13,7 +13,7 @@ const BMS_COMPOSER_RECORD = 'composer';
 /** A form that was sent for a text that was saved or discarded since it was opened (bms_composer_begin_request()). */
 final class BmsComposerTextGone extends InvalidArgumentException
 {
-    /** $key is the key those words go by from here on. $unchanged says that they are the ones that were saved or discarded. */
+    /** $key is the key those words go by from here on. $unchanged says that they are ones that were saved or discarded, and that no composer needs to keep them. */
     public function __construct(string $message, public readonly string $key, public readonly bool $unchanged)
     {
         parent::__construct($message);
@@ -314,7 +314,9 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
             // Also when its page emptied the box, and posted a photo.
             empty($gone['saved']) || (($gone['words'][0] ?? '') === bms_composer_words([]) && $words !== bms_composer_words([])) => 'This text was discarded in another tab or browser, so it was not posted. It is still here. Send it again to post it.',
             default => 'This text was saved already, from another tab or browser. What you sent now was not. It is still here. Send it again to save it too.',
-        }, $new, in_array($words, $gone['words'] ?? [], true));
+        // Words that this page itself posted others in place of weren't saved,
+        // as it is told, and are kept like any other refused text.
+        }, $new, in_array($words, $gone['words'] ?? [], true) && !(!empty($gone['saved']) && ($gone['page'] ?? '') === $page['page'] && ($gone['words'][0] ?? '') !== $words));
     }
     $held = $kept === null ? null : bms_composer_find($kept, $key);
     if ($entry === null && $held === null) {

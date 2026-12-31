@@ -1864,6 +1864,20 @@ bts_section('A new text is posted once, and kept where it was not', static funct
     }
     bts_check_same($said, [[$elsewhere, false, ''], [$another, true, 'Kowalski at eight']], 'A page that goes back to words another device has posted is told that they are, and one with words nobody has posted, that those are not:');
     $phone->discard();
+    // Refused, changed and posted, and then sent as it was first, from one page.
+    $desk->open();
+    $desk->send('Kowalski first words', $refusal);
+    $desk->form['composer_from'] = '';
+    $phone->open();
+    $desk->send('Kowalski second words', ['stream_slug' => '']);
+    $older = $phone->send(null, ['stream_slug' => '']);
+    $answer = $desk->send('Kowalski first words', ['stream_slug' => '']);
+    $back = $browser(bts_login($site))->open();
+    bts_check(($older['kept'] ?? null) === false && ($answer['message'] ?? '') === $another && ($answer['kept'] ?? null) === true && $back['body'] === 'Kowalski first words' && $back['kept'] === 'This text was not posted yet. Post it or discard it.',
+        'The first words of a refused text, sent again from its page once others were posted in their place, are kept as any other refused text (' . bts_show([$answer['message'] ?? '', $answer['kept'] ?? null, $back['body']]) . ')');
+    $desk->takeKey($answer);
+    $desk->send('Kowalski first words', ['stream_slug' => '']);
+    bts_check_same([$posted('Kowalski first words'), $posted('Kowalski second words'), $phone->open()['body']], [1, 1, ''], 'Sent once more, they are a post of their own, and nothing comes back:');
 
     // The connection to the database ends in the middle of the save: before
     // the post is written, after it, and as it is confirmed.
