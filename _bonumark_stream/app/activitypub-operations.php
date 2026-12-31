@@ -124,13 +124,12 @@ function bms_activitypub_retry_delivery(int $deliveryId): bool
     }
     bms_activitypub_require_sendable_delivery($deliveryId);
     $update = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', attempt_count = 0, available_at = UTC_TIMESTAMP(), last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('dead', 'retry')");
-    $update->execute(['id' => $deliveryId]);
-    if ($update->rowCount() !== 1) {
+    if (bms_activitypub_execute($update, ['id' => $deliveryId]) !== 1) {
         return false;
     }
     if ($type === 'owner_activity') {
         // A follow whose request failed waits for its answer again.
-        bms_db()->prepare('UPDATE ' . bms_table('activitypub_following') . " SET state = 'pending', last_error = NULL, state_changed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE follow_activity_uri = :activity_uri AND state = 'failed'")->execute(['activity_uri' => (string)$row['activity_uri']]);
+        bms_activitypub_execute(bms_db()->prepare('UPDATE ' . bms_table('activitypub_following') . " SET state = 'pending', last_error = NULL, state_changed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE follow_activity_uri = :activity_uri AND state = 'failed'"), ['activity_uri' => (string)$row['activity_uri']]);
     }
     bms_activitypub_sync_delivery_parent($row);
     return true;

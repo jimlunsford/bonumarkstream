@@ -31,6 +31,7 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **A revision keeps its post's time on a site in another time zone.** A Full export says when a revision's post was made with the site's UTC offset now, as it does for the post itself. Restored on a site in another time zone, it had the time the old site's clock showed, hours off. An export made by v0.8.12 or earlier doesn't say the offset and is read as before.
 - **An import brings in a post with many large photos.** The photos of a post were fetched over as many steps as they took and then read all at once, so a post with about a hundred large ones ran into PHP's time limit and the import never got past it. They are read over the steps too now, as they are fetched. A photo that this server can't read in the time or memory it lets a request have stays at its own address, and the result says so.
 - **A photo that several imported posts use is stored once.** An import fetched it again for each post that came in another step, and Media had a copy for each. It is fetched once for the whole import now, and the posts show the one copy.
+- **Retry at the same moment as a run finishes, and so does the run.** The database can end one of two changes of the same deliveries that wait for each other. Then Retry said that the change could not be completed, or the run stopped and left the rest to the next one. When it was ended right after a server had taken a post, that server got it again later. The one that is ended is done again now.
 
 ## v0.8.12 development build
 

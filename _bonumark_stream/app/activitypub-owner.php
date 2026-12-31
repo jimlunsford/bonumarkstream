@@ -1381,15 +1381,15 @@ function bms_activitypub_mark_owner_delivery_result(array $delivery, string $sta
                 : ($delivered < 1 && ($state === 'superseded' || (int)($aggregate['superseded_count'] ?? 0) > 0) ? 'superseded' : 'delivered')));
     $error = trim((string)($aggregate['terminal_error'] ?? $error));
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_owner_action_log') . ' SET state = :state, updated_at = UTC_TIMESTAMP() WHERE activity_uri = :activity_uri');
-    $stmt->execute(['state' => $state, 'activity_uri' => $activityUri]);
+    bms_activitypub_execute($stmt, ['state' => $state, 'activity_uri' => $activityUri]);
     $follow = bms_db()->prepare('UPDATE ' . bms_table('activitypub_follow_log') . ' SET state = :state, updated_at = UTC_TIMESTAMP() WHERE activity_uri = :activity_uri');
-    $follow->execute(['state' => $state, 'activity_uri' => $activityUri]);
+    bms_activitypub_execute($follow, ['state' => $state, 'activity_uri' => $activityUri]);
     $interaction = bms_db()->prepare('UPDATE ' . bms_table('activitypub_owner_interactions') . ' i INNER JOIN ' . bms_table('activitypub_owner_action_log') . ' l ON l.owner_interaction_id = i.id SET i.last_error = :last_error, i.updated_at = UTC_TIMESTAMP() WHERE l.activity_uri = :activity_uri');
-    $interaction->execute(['last_error' => in_array($state, ['failed', 'partial_failed', 'cancelled', 'partial_cancelled'], true) ? bms_text_substr($error, 0, 1000) : null, 'activity_uri' => $activityUri]);
+    bms_activitypub_execute($interaction, ['last_error' => in_array($state, ['failed', 'partial_failed', 'cancelled', 'partial_cancelled'], true) ? bms_text_substr($error, 0, 1000) : null, 'activity_uri' => $activityUri]);
     if (in_array($state, ['failed', 'cancelled'], true)) {
         // A follow that was answered, ended or made again since stays as it is.
         $following = bms_db()->prepare("UPDATE " . bms_table('activitypub_following') . " f INNER JOIN " . bms_table('activitypub_follow_log') . " l ON l.following_id = f.id SET f.state = CASE WHEN l.activity_type = 'Follow' THEN 'failed' ELSE f.state END, f.state_changed_at = CASE WHEN l.activity_type = 'Follow' THEN UTC_TIMESTAMP() ELSE f.state_changed_at END, f.last_error = :last_error, f.updated_at = UTC_TIMESTAMP() WHERE l.activity_uri = :activity_uri AND ((l.activity_type = 'Follow' AND f.follow_activity_uri = l.activity_uri AND f.state = 'pending') OR (l.activity_type = 'Undo' AND f.follow_activity_uri = l.object_activity_uri AND f.state = 'removed'))");
-        $following->execute(['last_error' => bms_text_substr($error, 0, 1000), 'activity_uri' => $activityUri]);
+        bms_activitypub_execute($following, ['last_error' => bms_text_substr($error, 0, 1000), 'activity_uri' => $activityUri]);
     }
 }
 
