@@ -402,7 +402,7 @@ bts_section('Posts that go out while a Full export is built', static function ()
         ];
         // One export, a unit of work a step up to the static copy's files,
         // with $change made before step $when, and $back two steps later.
-        $build = static function (int $when, ?string $change, ?string $back) use ($pdo, $write, $at): array {
+        $build = static function (int $when, string|array|null $change, ?string $back) use ($pdo, $write, $at): array {
             $job = bms_export_job_start('full');
             $phases = bms_export_job_phases('full');
             $steps = 0;
@@ -414,7 +414,7 @@ bts_section('Posts that go out while a Full export is built', static function ()
                 }
                 if ($steps === $when) {
                     $where = $phase;
-                    $change === null ? $write('brand-new', 'published', $at(0)) : $pdo->exec($change);
+                    $change === null ? $write('brand-new', 'published', $at(0)) : array_map([$pdo, 'exec'], (array)$change);
                 }
                 if ($steps === $when + 2 && $back !== null) {
                     $pdo->exec($back);
@@ -442,6 +442,12 @@ bts_section('Posts that go out while a Full export is built', static function ()
         $built = 0;
         $listed = 0;
         $kept = $pdo->query("SELECT * FROM {$posts}")->fetchAll(PDO::FETCH_ASSOC);
+        $restore = static function () use ($pdo, $posts, $kept): void {
+            $pdo->exec("UPDATE {$posts} SET slug = CONCAT('was-', id)");
+            foreach ($kept as $row) {
+                $pdo->prepare("UPDATE {$posts} SET slug = ?, content_front_matter = ?, status = ?, published_at = ?, scheduled_at = ?, sort_time = NULL WHERE id = ?")->execute([$row['slug'], $row['content_front_matter'], $row['status'], $row['published_at'], $row['scheduled_at'], $row['id']]);
+            }
+        };
         foreach ($changes as $label => $what) {
             [$slug, $change, $back] = $what + [2 => null];
             for ($when = 0, $steps = 1; $when < $steps - ($back !== null ? 2 : 0); $when++) {
@@ -506,15 +512,29 @@ bts_section('Posts that go out while a Full export is built', static function ()
                 }
                 // As it was before the change.
                 $pdo->exec("DELETE FROM {$posts} WHERE slug = 'brand-new'");
-                foreach ($kept as $row) {
-                    $pdo->prepare("UPDATE {$posts} SET slug = ?, content_front_matter = ?, status = ?, published_at = ?, scheduled_at = ?, sort_time = NULL WHERE id = ?")->execute([$row['slug'], $row['content_front_matter'], $row['status'], $row['published_at'], $row['scheduled_at'], $row['id']]);
-                }
+                $restore();
             }
         }
-        bts_out(['built' => $built, 'steps' => $steps, 'listed' => $listed, 'wrong' => $wrong]);
+        // A draft goes out at the address another post gives up (Work 95): the
+        // words that each address has in the static copy, by the step.
+        $draft = "UPDATE {$posts} SET slug = 'out-3', content_front_matter = REPLACE(content_front_matter, 'waiting', 'out-3'), status = 'published', published_at = UTC_TIMESTAMP(), sort_time = NULL WHERE slug = 'waiting'";
+        $taken = [];
+        foreach (['gets another one' => $changes['a post gets another address'][1], 'goes to Drafts at another one' => "UPDATE {$posts} SET slug = 'out-9', status = 'draft', sort_time = NULL WHERE slug = 'out-3'"] as $label => $given) {
+            for ($when = 0, $steps = 1; $when < $steps; $when++) {
+                $export = $build($when, [$given, $draft], null);
+                $steps = $export['steps'];
+                $words = static fn(string $slug): string => preg_match('/Words of ([a-z0-9-]+)\./', $export['text']['static/stream/' . $slug . '/index.html'] ?? '', $match) === 1 ? $match[1] : '';
+                if ($export['at'] !== '') {
+                    $taken[$label][json_encode([$words('out-3'), $words('out-9'), count(array_keys($export['names'], 'static/stream/out-3/index.html', true))])][] = $export['at'];
+                }
+                $restore();
+            }
+        }
+        bts_out(['built' => $built, 'steps' => $steps, 'listed' => $listed, 'wrong' => $wrong, 'taken' => array_map(static fn(array $found): array => array_map(static fn(array $at): string => count($at) . ' (' . implode(', ', array_unique($at)) . ')', $found), $taken)]);
         PHP);
     bts_expect((int)($report['steps'] ?? 0) > 20 && (int)($report['listed'] ?? 0) >= 5, 'The exports are built a unit at a time, in ' . ($report['steps'] ?? 0) . ' steps, and their static archives list posts');
     bts_check_same((array)($report['wrong'] ?? ['?']), [], 'In ' . ($report['built'] ?? 0) . ' exports, a post or a Page going out, made, renamed, moved to Drafts, or moved there and back before each step in turn, what isn\'t in them once');
+    bts_check_same(array_map('array_keys', (array)($report['taken'] ?? [])), ['gets another one' => ['["waiting","out-3",1]'], 'goes to Drafts at another one' => ['["waiting","",1]']], 'A draft that goes out at the address another post gives up, before each step in turn, has the one page there, and the other post has its own at its new address alone (' . bts_show($report['taken'] ?? null) . '):');
     bts_site_stop($site);
 });
 
