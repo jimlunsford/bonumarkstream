@@ -16,11 +16,13 @@ $pendingToken = $method === 'GET' && is_string($_GET['pending'] ?? null) ? $_GET
 // Web Share Target POSTs originate outside the app, so they cannot carry the
 // app CSRF token. They never publish content. A share is rate-limited, then
 // sent to the authenticated front composer. A signed-in sender's share waits
-// in their session. A signed-out sender has no session, and none is started:
+// with their account. A signed-out sender has no session, and none is started:
 // their share waits in pending_shares behind a one-time token, which the
 // sign-in page carries back here (see bms_share_target_hold()), and it
-// opens only in a session that signed in after it was sent. A refused
-// sender is told why, on a page of its own when signed out.
+// opens only in a session that signed in after it was sent, or, when another
+// page of the same browser was signed back in at that moment, since the
+// sign-in that one has. A refused sender is told why, on a page of its own
+// when signed out.
 if ($method === 'POST') {
     // A share another website's page sends is refused. One from a phone's
     // share sheet is started by no website: a browser can say so with an
@@ -43,7 +45,7 @@ if ($method === 'POST') {
 
     if (!$signedIn) {
         try {
-            $token = bms_share_target_hold($incoming);
+            $token = bms_share_target_hold($incoming, bms_sign_in_of_another_page_at());
         } catch (Throwable $e) {
             bms_log_sanitized_exception('share-target', $e);
             $token = '';
@@ -55,8 +57,7 @@ if ($method === 'POST') {
         }
         bms_redirect(bms_admin_url('login.php?return_to=' . rawurlencode(bms_admin_url('share-target.php?pending=' . $token))));
     }
-    // Shared again while the composer still holds it, it has its place already.
-    if (!bms_composer_keeps_share(bms_share_target_body_from_payload($incoming), false) && !bms_share_target_store_pending($incoming)) {
+    if (!bms_share_target_store_pending($incoming)) {
         bms_share_target_refuse('This one was not kept: ' . bms_share_target_pending_limit() . ' shares are waiting already. Post them first, then share it again.', 'error', 429, true);
     }
 } elseif ($pendingToken === '') {
@@ -73,7 +74,8 @@ if ($method !== 'POST') {
     // a session that signed in after it was sent.
     // Taking a held share deletes it, so there has to be room for it first.
     // It stays at this address, to open once one of the others is posted.
-    if (count(bms_share_target_pending_shares()) >= bms_share_target_pending_limit()) {
+    $kept = bms_composer_kept();
+    if ($kept !== null && count(bms_share_target_waiting($kept)) >= bms_share_target_pending_limit()) {
         bms_share_target_refuse('This one is not opened yet: ' . bms_share_target_pending_limit() . ' shares are waiting already. Post one, then reload this page. It waits 15 minutes from when it was shared.', 'error', 429, false);
     }
     try {
@@ -91,9 +93,7 @@ if ($method !== 'POST') {
         bms_flash('What was shared is no longer waiting: a share waits 15 minutes for sign-in, and reaches the composer once. Share it again.', 'info');
         bms_redirect(bms_url_path());
     }
-    if (!bms_composer_keeps_share(bms_share_target_body_from_payload($taken['share']), true)) {
-        bms_share_target_store_pending($taken['share'], true);
-    }
+    bms_share_target_store_pending($taken['share'], true);
 }
 
 bms_redirect(bms_share_target_front_composer_url());

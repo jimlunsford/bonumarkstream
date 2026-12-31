@@ -9,6 +9,7 @@
 // the composer asks for a link card of. Writes results.json: checks, each
 // [passed, label, what was seen], and errors.
 const {chromium} = require('playwright-core');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -791,6 +792,70 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same(await read(), '- alpha\n\nbeta', 'Bullets on a paragraph that was there makes a list');
     await fill('alpha **x**\n\nbeta\n\nc'); await select('p', 0, 'p[data-md-block="1"]', -1); await page.click('[data-command="insertOrderedList"]');
     same(await read(), '1. alpha **x**\n2. beta\n\nc', 'Numbers on two makes a list of two');
+    // On items of a list in a list, which the browser leaves in the middle of
+    // the item above: each line the pane shows is stored as one (Work 94).
+    const shown = () => page.evaluate(() => document.querySelector('#visual-editor').innerText.split('\n').map((line) => line.trim()).filter(Boolean));
+    const at = (words) => page.evaluate((words) => {
+      const visual = document.querySelector('#visual-editor'); const range = document.createRange();
+      words.forEach((word, index) => {
+        const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode() && !walker.currentNode.data.includes(word)) { /* the next text */ }
+        const start = walker.currentNode.data.indexOf(word);
+        if (index === 0) { range.setStart(walker.currentNode, start + (words.length > 1 ? 0 : word.length)); range.collapse(true); }
+        if (index === 1) { range.setEnd(walker.currentNode, start + word.length); }
+      });
+      visual.focus(); getSelection().removeAllRanges(); getSelection().addRange(range);
+    }, words);
+    const [bullets, numbers] = ['insertUnorderedList', 'insertOrderedList'];
+    const nested = '- milk\n  - monday\n  - eggs\n- bread';
+    for (const [start, steps, expected] of [
+      [nested, [['monday'], bullets], '- milk\n- monday\n  - eggs\n- bread'],
+      [nested, [['eggs'], bullets], '- milk\n  - monday\n- eggs\n- bread'],
+      [nested, [['monday', 'eggs'], bullets], '- milk\n- monday\n- eggs\n- bread'],
+      [nested, [['monday'], bullets, ['monday'], 'Enter', 'x', ['milk'], 'Enter', 'y'], '- milk\n- y\n- monday\n- x\n  - eggs\n- bread'],
+      ['1. milk\n   1. monday\n   2. eggs\n2. bread', [['monday'], numbers], '1. milk\n2. monday\n   1. eggs\n2. bread'],
+      ['- **milk** and\n  - *monday* [soup](https://example.com/)\n- bread', [['soup'], bullets], '- **milk** and\n- *monday* [soup](https://example.com/)\n- bread'],
+      ['- milk\n  - monday\n    - tea\n    - eggs\n  - jam\n- bread', [['tea'], bullets], '- milk\n  - monday\n  - tea\n    - eggs\n  - jam\n- bread'],
+      // Its text comes to stand after a list, or in one element with it.
+      ['- milk\n  - monday\n  - eggs\n    - bread\n- tea', [['bread'], bullets, ['eggs'], bullets], '- milk\n  - monday\n- eggs\n- bread\n- tea'],
+      ['- milk\n- **monday**\n  1. **eggs**\n     - bread\n  1. tea', [['monday', 'eggs'], bullets], '- milk\n- **eggs**\n     - bread\n- **monday**\n\n1. tea'],
+    ]) {
+      await fill(start);
+      for (const one of steps) {
+        if (Array.isArray(one)) { await at(one); } else if (/^insert/.test(one)) { await page.click('[data-command="' + one + '"]'); } else if (one === 'Enter') { await key(one); } else { await page.keyboard.type(one); }
+      }
+      const seen = await shown(); const stored = await read(); await mode('visual');
+      same([stored, await shown()], [expected, seen], steps.map((one) => Array.isArray(one) ? one.join(' to ') : one).join(' | ') + ' in ' + start.replace(/\n+/g, ' / '));
+    }
+  });
+
+  // Side by side, a "!" and a link are a picture in Markdown (Work 94).
+  await step('An exclamation mark right before a link', async () => {
+    const link = '[here](' + base + '/x)';
+    // The caret right before the text of the first element selector names.
+    const before = (selector) => page.evaluate((selector) => {
+      const visual = document.querySelector('#visual-editor'); const node = visual.querySelector(selector); const range = document.createRange();
+      const text = node.nodeName === 'A' ? document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode() : null;
+      if (text) { range.setStart(text, 0); } else { range.setStartBefore(node); }
+      range.collapse(true); visual.focus(); getSelection().removeAllRanges(); getSelection().addRange(range);
+    }, selector);
+    const holds = () => page.evaluate(() => { const visual = document.querySelector('#visual-editor'); return ['a', 'img', 'audio'].map((tag) => visual.querySelectorAll(tag).length).join(' ') + ' ' + visual.innerText.replace(/\s+/g, ''); });
+    for (const [what, start, selector, expected] of [
+      ['a link', 'Look ' + link + ' now', 'a', 'Look! ' + link + ' now'],
+      ['a link in bold text', '**Look ' + link + ' now**', 'a', '**Look! ' + link + ' now**'],
+      ['a link that is bold', 'Look **' + link + '** now', 'a', 'Look!**' + link + '** now'],
+      ['a link whose text is bold', 'Look [**here**](' + base + '/x)', 'a', 'Look! [**here**](' + base + '/x)'],
+      ['a link in a list and a heading', '## Look ' + link + '\n\n- so ' + link, 'li a', '## Look ' + link + '\n\n- so! ' + link],
+      ['a link in a table', '| A |\n| --- |\n| Look ' + link + ' |', 'a', '| A |\n| --- |\n| Look! ' + link + ' |'],
+      ['a linked picture', 'Look [![Dusk](/media/none.jpg)](' + base + '/x)', 'a', 'Look! [![Dusk](/media/none.jpg)](' + base + '/x)'],
+      ['a player', 'Look now [Sound](/media/none.mp3)', 'audio', 'Look now! [Sound](/media/none.mp3)'],
+      ['a web address', 'Look ' + base + '/x now', 'a', 'Look!' + base + '/x now'],
+      ['a picture', 'Look ![Dusk](/media/none.jpg) now', 'img', 'Look!![Dusk](/media/none.jpg) now'],
+    ]) {
+      await fill(start); await before(selector); if (what !== 'a player') { await key('Backspace'); } await page.keyboard.type('!');
+      const typed = await holds(); const stored = await read(); await mode('visual');
+      same([stored, await holds()], [expected, typed], 'A "!" typed right before ' + what + ' leaves it what it is');
+    }
   });
 
   await step('Media and rules', async () => {
@@ -831,6 +896,75 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await page.click('[data-screen-controls-toggle]'); await page.click('[data-side-cards-open]'); await page.click('[data-screen-controls-close]');
     await page.click('[data-open-media-picker][data-media-picker-mode="gallery"]'); await page.click('#media-tab-library'); await page.locator('[data-insert-media]').first().click();
     same(await state(), 'Unsaved changes.', 'A photo added to the gallery is an unsaved change');
+  });
+
+  // Work 94: a text longer than its pane stays where it is while it is typed
+  // in, and the line that is typed on can be seen, in the pane and in the
+  // window: after a letter, Enter, a paste, Bold, Undo and Redo, and once the
+  // window has another size.
+  await step('A long text', async () => {
+    const long = Array.from({length: 60}, (_, at) => 'Paragraph ' + (at + 1) + ' with some words in it, long enough for a line.').join('\n\n');
+    const settle = () => page.waitForTimeout(150);
+    // Whether the caret's line shows, how far the pane is scrolled, and where
+    // the line ends. In the Markdown field the caret is at the end of the text here.
+    const seen = (selector) => page.evaluate((selector) => {
+      const pane = document.querySelector(selector);
+      const box = pane.getBoundingClientRect();
+      let line;
+      if (pane.tagName === 'TEXTAREA') {
+        const bottom = box.top + pane.scrollHeight - pane.scrollTop - parseFloat(getComputedStyle(pane).paddingBottom);
+        line = {top: bottom - parseFloat(getComputedStyle(pane).lineHeight), bottom};
+      } else {
+        const range = getSelection().getRangeAt(0);
+        const at = range.startContainer.childNodes[range.startOffset] || range.startContainer;
+        line = Array.from(range.getClientRects()).pop() || (at.nodeType === Node.ELEMENT_NODE ? at : at.parentElement).getBoundingClientRect();
+      }
+      // On a phone the bar with Save Draft stands over the bottom of the page.
+      const bar = document.querySelector('[data-editor-mobile-action-bar]');
+      const low = bar.offsetHeight && getComputedStyle(bar).visibility !== 'hidden' ? bar.getBoundingClientRect().top : innerHeight;
+      // The browser shows the letters, not the space a line has around them.
+      return [line.top >= Math.max(0, box.top) - 4 && line.bottom <= Math.min(low, box.bottom) + 4, Math.round(pane.scrollTop), Math.round(line.bottom)];
+    }, selector);
+    for (const [width, height, name] of [[1440, 900, 'a desk'], [390, 844, 'a phone']]) {
+      await page.setViewportSize({width, height});
+      for (const [pane, selector, bold] of [['visual', '#visual-editor', '[data-command="bold"]'], ['markdown', '#body_markdown', '[data-markdown-command="bold"]']]) {
+        await open('/admin/edit.php?id=' + ids.code);
+        await fill(long); await mode(pane); await page.click(selector); await key('Control+End'); await settle();
+        const lost = [];
+        const look = async (what) => { await settle(); if (!(await seen(selector))[0]) { lost.push(what); } };
+        await page.keyboard.type('abc'); await look('letters');
+        await key('Enter'); await look('Enter');
+        await page.keyboard.type('More'); await look('letters after it');
+        await paste('One.\n\nTwo.\n\nThree.', '<p>One.</p><p>Two.</p><p>Three.</p>'); await look('a paste');
+        await key('Shift+Home'); await page.click(bold); await page.click(selector, {trial: true}); await key('End'); await look('Bold');
+        await key('Control+Z', 2); await look('Undo'); await key('Control+Y', 2); await key('Control+End'); await page.keyboard.type('d'); await look('Redo');
+        for (const [across, down] of [[width, height - 250], [Math.round(width * 0.7), height], [height, Math.min(width, 640)], [width, height]]) {
+          await page.setViewportSize({width: across, height: down}); await look('a window of ' + across + ' by ' + down);
+          await page.keyboard.type('e'); await look('a letter in it');
+        }
+        if (name === 'a phone') {
+          // The bar is away while the Publish card is on the screen, and comes back in a window that ends just below the line.
+          await page.evaluate(() => document.querySelector('.editor-publish-card').scrollIntoView({block: 'end'})); await page.waitForTimeout(400);
+          if (await page.locator('[data-editor-mobile-action-bar]').isVisible()) { lost.push('the bar, which should be away'); }
+          await page.setViewportSize({width, height: (await seen(selector))[2] + 20}); await look('a window that ends just below it');
+          await page.setViewportSize({width, height});
+        }
+        same(lost, [], 'The line that is typed on can be seen in the ' + (pane === 'visual' ? 'Visual pane' : 'Markdown field') + ' on ' + name);
+        // The owner scrolls away to read, and an address bar comes or goes.
+        const box = await page.locator(selector).boundingBox();
+        await page.mouse.move(box.x + 40, Math.max(box.y + 40, 200)); await page.mouse.wheel(0, -900); await page.waitForTimeout(400);
+        const away = (await seen(selector)).slice(0, 2);
+        await page.setViewportSize({width, height: height - 56}); await settle();
+        same([away[0], (await seen(selector)).slice(0, 2)], [false, away], 'and what is read elsewhere in it stays, with the window a little lower');
+        await page.setViewportSize({width, height});
+      }
+      await mode('preview');
+      await page.evaluate(() => { document.querySelector('[data-editor-preview]').scrollTop = 700; }); await settle();
+      await page.setViewportSize({width, height: height - 100}); await settle();
+      same(await page.evaluate(() => Math.round(document.querySelector('[data-editor-preview]').scrollTop)), 700, 'The Preview stays where it is on ' + name);
+      await page.setViewportSize({width, height});
+    }
+    await page.setViewportSize({width: 1440, height: 900});
   });
 
   // A button whose save was stopped by an ended sign-in, then another.
@@ -1075,6 +1209,114 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await own.context.close(); await other.context.close();
   });
 
+  // Work 94: Discard takes the copy the banner shows. One that another editor
+  // kept in its place since stays, and is offered.
+  await step('Discard, and a newer copy by then', async () => {
+    const own = await newContext(); const other = await newContext();
+    for (const {context: at} of [own, other]) { await at.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); }); }
+    const state = (on, text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+    const offers = async (on) => { await on.locator('[data-autosave-discard]').waitFor(); await on.waitForTimeout(300); };
+    const discard = async () => { await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(700); return [await own.page.locator('[data-autosave-banner]').isVisible(), (await left(own.page))[0]]; };
+    for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
+      const url = '/admin/' + script + '.php?id=' + ids[name === 'post' ? 'typedon' : 'typedonPage'];
+      // The desk is offered its own text. The phone takes that one up, and goes on.
+      await open(url, own.page); await mode('markdown', own.page); await own.page.fill('#body_markdown', 'From the desk.'); await state(own.page, 'Autosaved to server');
+      await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page);
+      await open(url, other.page); await offers(other.page); await other.page.click('[data-autosave-restore]'); await mode('markdown', other.page);
+      await other.page.fill('#body_markdown', 'From the desk.\n\nAnd from the phone, much more.'); await other.page.waitForTimeout(1500); await other.page.goto('about:blank');
+      same(await discard(), [true, 'From the desk.\n\nAnd from the phone, much more.'], name + ': Discard leaves the text the phone has kept since, and offers it');
+      await own.page.click('[data-autosave-restore]');
+      same(await read(own.page), 'From the desk.\n\nAnd from the phone, much more.', name + ': Restore brings that one back');
+      await own.page.waitForTimeout(1500);
+      // An editor left open keeps its text again and again: it is the same text.
+      await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page);
+      await open(url, other.page); await offers(other.page); await other.page.click('[data-autosave-restore]'); await other.page.waitForTimeout(2500); await other.page.goto('about:blank');
+      same(await discard(), [false, ''], name + ': the same text kept once more goes with one press');
+      // Typed on beside the banner, this editor's own text is no other's.
+      await open(url, other.page); await mode('markdown', other.page); await other.page.fill('#body_markdown', 'From the phone.'); await state(other.page, 'Autosaved to server'); await other.page.goto('about:blank');
+      await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page);
+      await mode('markdown', own.page); await own.page.fill('#body_markdown', 'Typed here meanwhile.'); await state(own.page, 'Autosaved to server'); await own.page.waitForTimeout(1200);
+      same([...await discard(), await field('#body_markdown', own.page), /Not saved|Autosav/.test(await own.page.textContent('[data-editor-save-state]'))], [false, 'Typed here meanwhile.', 'Typed here meanwhile.', true], name + ': what was typed here meanwhile stays, and is not offered to itself');
+      // In the browser's own storage too, where another tab keeps a newer one.
+      await own.page.fill('#body_markdown', 'Kept once more.'); await own.page.waitForTimeout(1500); await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page); await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(500);
+      const put = (text, minutes) => own.page.evaluate(([text, minutes]) => {
+        const form = document.querySelector('#stream-editor-form');
+        localStorage.setItem(form.elements.autosave_key.value, JSON.stringify({markdown: text, title: '', slug: '', editor: text.length + 'abc', postCreated: form.getAttribute('data-editor-post-created'), savedAt: new Date(Date.now() + minutes * 60000).toISOString()}));
+      }, [text, minutes]);
+      await put('A text of one tab.', 1); await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page);
+      await put('A longer text of another tab.', 2); await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(500);
+      const kept = (await left(own.page))[1]; await own.page.click('[data-autosave-restore]');
+      same([kept, await read(own.page)], [['A longer text of another tab.'], 'A longer text of another tab.'], name + ': the same in this browser, when another tab has kept a newer one');
+      await own.page.waitForTimeout(1500); await own.page.goto('about:blank'); await open(url, own.page); await offers(own.page); await own.page.click('[data-autosave-discard]'); await own.page.waitForTimeout(500);
+      same(await left(own.page), ['', []], name + ': and nothing is left in the end');
+      await own.page.goto('about:blank');
+    }
+    await own.context.close(); await other.context.close();
+  });
+
+  // Work 94: what is typed after a refused save, and kept, is offered when the
+  // form is opened again, and nothing writes over it until the owner has chosen.
+  await step('Typed on after a refused save', async () => {
+    const own = await newContext(); const other = await newContext();
+    await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
+    const state = (text) => own.page.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+    const again = async () => { const url = own.page.url().slice(base.length); await own.page.goto('about:blank'); await open(url, own.page); await mode('markdown', own.page); };
+    const offered = async (inBrowser) => { await own.page.locator('[data-autosave-restore]').waitFor(); return (await banner(own.page)).startsWith((inBrowser ? 'Autosave found a local browser backup. This backup only exists in this browser.' : 'Autosave found a newer server copy. This server copy follows your account.') + ' It has what you typed after the save that was refused.'); };
+    // Each is refused in its way: over a version saved elsewhere, and a Page
+    // and New Page without a title.
+    // Over a version saved elsewhere, this browser keeps the text as well.
+    for (const [name, url, inBrowser, refuse] of [
+      ['A post that changed elsewhere', '/admin/edit.php?id=' + ids.typedon, true, async () => { await open('/admin/edit.php?id=' + ids.typedon, other.page); await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved elsewhere.'); await save('.publish-main-button', other.page); }],
+      ['A Page whose title is gone', '/admin/page-edit.php?id=' + ids.typedonPage, false, () => own.page.fill('#page_title', '')],
+      ['New Page without a title', '/admin/page-new.php', false, () => null],
+    ]) {
+      await open(url, own.page); await refuse(); await mode('markdown', own.page);
+      await own.page.fill('#body_markdown', 'What was sent.'); await save('.publish-main-button', own.page);
+      same([/[?&]typed=[0-9a-f]{16}$/.test(own.page.url()), await field('#body_markdown', own.page)], [true, 'What was sent.'], name + ': the save is refused, and its form comes back');
+      const longer = 'What was sent.\n\nAnd a paragraph after it.';
+      await own.page.fill('#body_markdown', longer); await state('Autosaved to server');
+      await again();
+      same([await offered(), await field('#body_markdown', own.page)], [true, 'What was sent.'], name + ': opened again it has what was sent, and what was typed after that is offered');
+      await own.page.waitForTimeout(2500);
+      same([(await left(own.page))[0], await own.page.textContent('[data-editor-save-state]')], [longer, 'Not saved. Your changes are here.'], name + ': until the owner chooses, nothing is written over it');
+      await own.page.click('[data-autosave-restore]');
+      same(await field('#body_markdown', own.page), longer, name + ': Restore brings it back');
+      await own.page.fill('#body_markdown', longer + ' More.'); await state('Autosaved to server'); await own.page.waitForTimeout(1200);
+      // The server can't be asked what it keeps.
+      const none = (route) => route.request().method() === 'GET' ? route.abort() : route.fallback();
+      await own.context.route('**/admin/autosave.php*', none);
+      await again(); await own.page.waitForTimeout(2500);
+      const seen = await own.page.locator('[data-autosave-banner]').isVisible();
+      await own.context.unroute('**/admin/autosave.php*', none);
+      same([seen, await offered(inBrowser), (await left(own.page))[0]], [inBrowser, true, longer + ' More.'], name + ': while the server can\'t say what it keeps, nothing is written there, and it is asked again');
+      // Discarded, the text that was sent is kept as before.
+      await own.page.click('[data-autosave-discard]'); await state('Not saved. Your changes are here.'); await state('Autosaved to server');
+      same([(await left(own.page))[0], await field('#body_markdown', own.page)], ['What was sent.', 'What was sent.'], name + ': discarded, the text that was sent stays, and is autosaved');
+      // Kept in this browser alone, by a clock that is an hour slow.
+      const failed = (route) => route.abort();
+      await own.context.route('**/admin/autosave.php*', failed);
+      await again(); await own.page.evaluate(() => { const now = Date.now; Date.now = () => now() - 3600000; });
+      await own.page.fill('#body_markdown', 'What was sent, and typed on offline.'); await state('Local backup kept');
+      await own.context.unroute('**/admin/autosave.php*', failed);
+      await again(); await own.page.locator('[data-autosave-restore]').waitFor(); await own.page.waitForTimeout(1500);
+      same([(await banner(own.page)).startsWith('Autosave found a local browser backup.'), (await left(own.page))[1].includes('What was sent, and typed on offline.')], [true, true], name + ': what this browser alone kept is offered too, by a slow clock as well');
+      // The text that was sent is sent again as it is, and refused again.
+      if (!inBrowser) {
+        await save('.publish-main-button', own.page); await own.page.locator('[data-autosave-restore]').waitFor(); await own.page.waitForTimeout(1500);
+        same((await left(own.page))[1].includes('What was sent, and typed on offline.'), true, name + ': and it is still when the text that was sent is sent once more');
+      }
+      await own.page.click('[data-autosave-restore]');
+      same(await read(own.page), 'What was sent, and typed on offline.', name + ': Restore brings it back too');
+      // Typed on, the hold ends as in any editor.
+      // The text that was restored can be on its way to the server still.
+      await own.page.fill('#body_markdown', 'The last word.');
+      let last = ''; for (let tries = 0; tries < 20 && last !== 'The last word.'; tries += 1) { await own.page.waitForTimeout(500); last = (await left(own.page))[0]; }
+      same(last, 'The last word.', name + ': and what is typed is autosaved');
+      await own.page.goto('about:blank');
+    }
+    await own.context.close(); await other.context.close();
+  });
+
   await step('A refused save', async () => {
     await open('/admin/page-new.php'); await mode('markdown'); await page.fill('#body_markdown', 'A long new Page.');
     await page.evaluate(() => { document.querySelector('#page_description').value = 'Typed.'; });
@@ -1290,7 +1532,14 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await body.fill('Refused, then discarded, and edited.');
     agree = true;
     await Promise.all([tab.waitForNavigation(), button.click()]);
-    same([await body.inputValue(), await button.count(), (await tab.evaluate((key) => JSON.parse(localStorage.getItem(key)).map((copy) => copy.body), key))], ['Written while signed out.', 0, ['Written while signed out.']], 'Discarded, it is gone from the site and from this browser, and the other text the browser keeps is there');
+    same([await body.inputValue(), await button.count(), (await tab.evaluate((key) => JSON.parse(localStorage.getItem(key)).map((copy) => copy.body), key))], ['Written while signed out.', 1, ['Written while signed out.']], 'Discarded, it is gone from the site and from this browser, and the other text the browser keeps is there, with a Discard button of its own');
+    const line = () => tab.evaluate(() => { const box = (selector) => document.querySelector(selector).getBoundingClientRect(); const [row, press, form] = ['.stream-compose-kept', '.stream-compose-discard', '#stream-composer-form'].map(box); return [document.documentElement.scrollWidth <= window.innerWidth, press.right <= row.right && press.left >= row.left, press.height >= 36, row.top > form.bottom]; });
+    const places = [await line()]; await tab.setViewportSize({width: 390, height: 844}); places.push(await line()); await tab.setViewportSize({width: 1440, height: 900});
+    same(places, [[true, true, true, true], [true, true, true, true]], 'It stands where the site\'s own does, on a phone too');
+    agree = false; await button.click(); await tab.waitForTimeout(200);
+    same([await body.inputValue(), questions.length], ['Written while signed out.', 3], 'It asks too');
+    agree = true; await button.click(); await tab.waitForTimeout(200);
+    same([await body.inputValue(), await button.count(), await tab.evaluate((key) => localStorage.getItem(key), key)], ['', 0, null], 'and lets go of the text');
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await tab.setViewportSize({width, height});
       await refuse('Refused at ' + width + '.');
@@ -1299,6 +1548,172 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       await Promise.all([tab.waitForNavigation(), button.click()]);
     }
     await own.close();
+  });
+
+  // Work 94: two tabs of one browser when the sign-in ends. Each keeps a copy
+  // of its own, and each text comes back once, with Discard, and is posted once.
+  await step('Signed out in two tabs', async () => {
+    const own = await browser.newContext({viewport: {width: 1440, height: 900}});
+    const tabs = [];
+    const open = async (address) => { const tab = await own.newPage(); tab.setDefaultTimeout(15000); tab.on('dialog', (dialog) => dialog.accept()); tab.on('pageerror', (error) => result.errors.push(tab.url() + ': ' + error.message)); tabs.push(tab); if (address) { await tab.goto(base + address); } return tab; };
+    const first = await open(); await signIn(first);
+    const box = (tab) => tab.locator('[data-stream-body]').first();
+    // Presses Post, and gives what the composer says, or 'posted'.
+    const press = async (tab) => {
+      await tab.evaluate(() => document.querySelectorAll('[data-composer-error]').forEach((line) => { line.textContent = ''; }));
+      const answer = Promise.race([tab.waitForNavigation().then(() => 'posted'), tab.locator('[data-composer-error]:not(:empty)').first().waitFor().then(() => '')]);
+      await tab.locator('[data-stream-primary-submit]').first().click();
+      return await answer || (await tab.locator('[data-composer-error]').first().textContent()).split('.')[0];
+    };
+    const advanced = async (tab, slug) => { await tab.locator('[data-stream-more-menu] summary').first().click(); await tab.locator('[data-stream-advanced-toggle]').first().click(); await tab.fill('#stream_slug_front', slug); };
+    const line = async (tab) => (await tab.locator('[data-composer-restored]').allTextContents()).join(' ');
+    const kept = (tab, name) => tab.evaluate((name) => [].concat(JSON.parse(localStorage.getItem(Object.keys(localStorage).filter((key) => key.endsWith(name))[0]) || '[]')).map((copy) => copy.body), name);
+    const inStream = (tab, start) => tab.evaluate(async (start) => { const page = new DOMParser().parseFromString(await (await fetch('/stream/')).text(), 'text/html'); return Array.from(page.querySelectorAll('[data-stream-quick-edit-content]')).map((card) => card.textContent.trim()).filter((text) => text.startsWith(start)).sort(); }, start);
+    const signedOut = 'You are signed out, so this was not posted';
+
+    await first.goto(base + '/'); const second = await open('/');
+    await box(first).fill('Tab one.'); await box(second).fill('Tab two.');
+    await own.clearCookies();
+    same([await press(first), await press(second), await kept(first, ':composer')], [signedOut, signedOut, ['Tab one.', 'Tab two.']], 'Each of two tabs keeps its text');
+    await signIn(await open());
+    const third = await open('/'); const fourth = await open('/'); await fourth.waitForTimeout(800);
+    same([await box(third).inputValue(), await line(third), await third.locator('.stream-compose-discard').count()], ['Tab one.', 'Restored the text you were writing when you were signed out. It has not been posted. Another one comes next.Discard', 1], 'Signed in again, the first one is back, with Discard');
+    // One text, now in three tabs.
+    const presses = [await press(third), await press(fourth), await press(first)];
+    same([presses, await inStream(third, 'Tab one.')], [['posted', 'posted', 'posted'], ['Tab one.']], 'Posted from each of three tabs that show it, it is one post');
+    same([await box(third).inputValue(), await line(third)], ['Tab two.', 'Restored the text you were writing when you were signed out. It has not been posted.Discard'], 'Then the second one comes');
+    await third.locator('.stream-compose-discard').click(); await third.waitForTimeout(300);
+    same([await box(third).inputValue(), await line(third), await kept(third, ':composer')], ['', '', []], 'Discarded, nothing is left of it');
+    // The tab it was written in has it still, and the site refuses it from there: it is the site's then.
+    await advanced(second, 'stream'); await press(second); await third.goto(base + '/');
+    same([await kept(third, ':composer'), await box(third).inputValue(), await line(third), await third.locator('.stream-compose-kept-message').allTextContents()], [[], 'Tab two.', '', ['This text was not posted yet. Post it or discard it.']], 'A text the site keeps is not kept in this browser as well');
+
+    // A text the site keeps, written on while signed out: it is one text.
+    await box(third).fill('Tab two, and more.'); await own.clearCookies(); await press(third);
+    await signIn(await open()); const fifth = await open('/');
+    same([await box(fifth).inputValue(), await line(fifth), await fifth.locator('.stream-compose-discard').count()], ['Tab two, and more.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What was written last takes the place of what the site keeps');
+    await advanced(fifth, ''); await press(fifth);
+    same([await box(fifth).inputValue(), await line(fifth), await kept(fifth, ':composer'), await inStream(fifth, 'Tab two')], ['', '', [], ['Tab two, and more.']], 'Posted, neither comes back');
+    // Refused, written on in the same page, and signed out then: the site has the first words, and the browser the last.
+    const written = await open('/'); await box(written).fill('We leave at six.\n\nBring a coat.'); await advanced(written, 'stream'); await press(written);
+    await box(written).fill('We leave at six.\n\nBring a coat. No, at seven.'); await own.clearCookies(); await press(written);
+    await signIn(await open()); const later = await open('/');
+    same([await box(later).inputValue(), await line(later), await later.locator('.stream-compose-discard').count()], ['We leave at six.\n\nBring a coat. No, at seven.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What is written on after a refused Post comes back as it was written last');
+    await advanced(later, ''); await press(later);
+    same([await box(later).inputValue(), await line(later), await kept(later, ':composer'), (await inStream(later, 'We leave at six.')).length], ['', '', [], 1], 'and is posted once');
+    // Brought back in the composer that Admin opens, which hasn't what the site keeps for Home, it goes on from that text all the same.
+    for (const [what, act, there] of [
+      ['posted', async (tab) => press(tab), ''],
+      ['discarded', async (tab) => { await Promise.all([tab.waitForNavigation(), tab.locator('.stream-compose-discard').click()]); return (await tab.content()).includes('The text was discarded.') ? 'says so' : 'says nothing'; }, ''],
+      ['refused', async (tab) => { await advanced(tab, 'stream'); return (await press(tab)).slice(0, 8); }, 'Friday, refused, at six.'],
+    ]) {
+      const home = await open('/'); await box(home).fill('Friday, ' + what + '.'); await advanced(home, 'stream'); await press(home);
+      await box(home).fill('Friday, ' + what + ', at six.'); await own.clearCookies(); await press(home);
+      await signIn(await open()); const admin = await open('/?compose=1'); await admin.waitForTimeout(800);
+      const shown = [await box(admin).inputValue(), await act(admin)];
+      const left = [await open('/'), await open('/?compose=1')];
+      same([shown, [await box(left[0]).inputValue(), await box(left[1]).inputValue()], await kept(admin, ':composer'), await inStream(admin, 'Friday, ' + what)],
+        [['Friday, ' + what + ', at six.', {posted: 'posted', discarded: 'says so', refused: 'The Slug'}[what]], ['', there], [], what === 'posted' ? ['Friday, posted, at six.'] : []], 'Brought back in another composer and ' + what + ' there, nothing older is left on Home');
+      if (there) { await Promise.all([left[1].waitForNavigation(), left[1].locator('.stream-compose-discard').click()]); }
+    }
+    // Written on there once more, and signed out again: Home has what was written last.
+    const twice = await open('/'); await box(twice).fill('Saturday.'); await advanced(twice, 'stream'); await press(twice);
+    await box(twice).fill('Saturday, at six.'); await own.clearCookies(); await press(twice); await signIn(await open());
+    const admin = await open('/?compose=1'); await admin.waitForTimeout(800); await box(admin).fill('Saturday, at six, by the pier.'); await own.clearCookies(); await press(admin); await signIn(await open());
+    const lastly = await open('/');
+    same([await box(lastly).inputValue(), await line(lastly)], ['Saturday, at six, by the pier.', 'Restored what you wrote last, when you were signed out. It has not been posted.'], 'Written on in both, and signed out each time, it comes back on Home as it was written last');
+    await advanced(lastly, ''); await press(lastly);
+    same([await box(lastly).inputValue(), await line(lastly), await kept(lastly, ':composer'), await inStream(lastly, 'Saturday')], ['', '', [], ['Saturday, at six, by the pier.']], 'and it is posted once');
+    // The same, and the answer to the refusal never arrived.
+    const unheard = await open('/'); await box(unheard).fill('Nobody answers.'); await advanced(unheard, 'stream');
+    await unheard.route('**/admin/quick-post.php', async (route) => { await route.fetch(); await route.abort(); }); await press(unheard); await unheard.unroute('**/admin/quick-post.php');
+    await box(unheard).fill('Nobody answers, so I went home.'); await own.clearCookies(); await press(unheard);
+    await signIn(await open()); const heard = await open('/'); const back = await box(heard).inputValue();
+    await advanced(heard, 'stream'); await press(heard);
+    same([back, await line(heard), await kept(heard, ':composer')], ['Nobody answers, so I went home.', '', []], 'So does what is written on after an answer that was lost, and once the site keeps it, this browser says no more of it');
+    await heard.fill('#stream_slug_front', ''); await press(heard);
+    same([await box(heard).inputValue(), await inStream(heard, 'Nobody answers')], ['', ['Nobody answers, so I went home.']], 'It is posted once too');
+
+    // Quick edit of one post in both.
+    const card = '/stream/writing-quick/';
+    const edit = async (tab, text) => { await tab.goto(base + card); await tab.locator('[data-stream-card] details summary').first().click(); await tab.locator('[data-stream-quick-edit-open]').first().click(); await tab.locator('[data-stream-quick-edit-textarea]:focus').first().waitFor(); await tab.fill('[data-stream-quick-edit-textarea]', text); };
+    const save = async (tab) => { await tab.locator('[data-stream-quick-edit-save]').first().click(); await tab.waitForTimeout(900); };
+    await edit(first, 'Quick one.'); await edit(second, 'Quick two.');
+    await own.clearCookies(); await save(first); await save(second);
+    const both = await kept(first, ':quick-edit:' + ids.quick);
+    await signIn(await open()); const sixth = await open(card); await sixth.waitForTimeout(400);
+    const quick = (tab) => tab.evaluate(() => { const form = document.querySelector('[data-stream-quick-edit-form]'); return [form.hidden, form.hidden ? '' : form.querySelector('textarea').value, form.querySelector('[data-stream-quick-edit-status]').textContent]; });
+    const restored = 'Restored the edit you were writing when you were signed out. It has not been saved.';
+    same([both, await quick(sixth)], [['Quick one.', 'Quick two.'], [false, 'Quick one.', restored + ' This browser keeps another edit of this post. It comes back when you open the page again, once this one is saved or canceled.']], 'Quick edit of one post in two tabs: each keeps its edit, and the first is back');
+    await sixth.locator('[data-stream-quick-edit-cancel]').first().click(); await sixth.reload(); await sixth.waitForTimeout(400);
+    const next = await quick(sixth); await save(sixth); await sixth.reload(); await sixth.waitForTimeout(400);
+    same([next, (await quick(sixth))[0], await kept(sixth, ':quick-edit:' + ids.quick)], [[false, 'Quick two.', restored], true, []], 'Canceled, the other one comes, and saved, nothing is left');
+    await own.close();
+  });
+
+  // Work 94: what the composer keeps is with the account, in each of its
+  // browsers, and is posted once. A page that comes too late says so, and has
+  // the words still.
+  await step('A kept text in two browsers', async () => {
+    const at = async (width, height, remember) => {
+      const context = await browser.newContext({viewport: {width, height}});
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(15000);
+      tab.on('dialog', (dialog) => dialog.accept());
+      tab.on('pageerror', (error) => result.errors.push(tab.url() + ': ' + error.message));
+      await tab.goto(base + '/admin/login.php'); await tab.fill('[name=username]', 'owner'); await tab.fill('[name=password]', password);
+      if (remember) { await tab.check('[name=remember_me]'); }
+      await Promise.all([tab.waitForNavigation(), tab.locator('button[type=submit]').first().click()]);
+      const body = tab.locator('[data-stream-body]').first();
+      return {
+        context, tab, body,
+        home: async () => { await tab.goto(base + '/'); return [await body.inputValue(), await tab.locator('.stream-compose-kept-message').allTextContents()]; },
+        advanced: async (slug) => { await tab.locator('[data-stream-more-menu] summary').first().click(); await tab.locator('[data-stream-advanced-toggle]').first().click(); await tab.fill('#stream_slug_front', slug); },
+        press: async () => {
+          await tab.evaluate(() => document.querySelectorAll('[data-composer-error]').forEach((line) => { line.textContent = ''; }));
+          const posted = Promise.race([tab.waitForNavigation().then(() => 'posted'), tab.locator('[data-composer-error]:not(:empty)').first().waitFor().then(() => '')]);
+          await tab.locator('[data-stream-primary-submit]').first().click();
+          return await posted || (await tab.locator('[data-composer-error]').first().textContent());
+        },
+      };
+    };
+    const desk = await at(1440, 900, false); const phone = await at(390, 844, true);
+    const inStream = () => desk.tab.evaluate(async () => { const page = new DOMParser().parseFromString(await (await fetch('/stream/')).text(), 'text/html'); return Array.from(page.querySelectorAll('.stream-card-content, [data-stream-quick-edit-content]')).map((card) => card.textContent.trim()).filter((text) => text.startsWith('Kept')); });
+    const keep = async (words) => {
+      await desk.home(); await desk.body.fill(words); await desk.advanced('stream'); await desk.press();
+      const seen = [await desk.home(), await phone.home()];
+      await desk.advanced(''); await phone.advanced('');
+      return seen;
+    };
+    const line = ['This text was not posted yet. Post it or discard it.'];
+    same(await keep('Kept for both.'), [['Kept for both.', line], ['Kept for both.', line]], 'A refused text is in the composer of the other browser too');
+    await desk.body.fill('Kept for both, and edited.');
+    const first = [await desk.press(), await phone.press(), await phone.body.inputValue()];
+    same(first, ['posted', 'This text was saved already, from another tab or browser. What you sent now was not. It is still here. Send it again to save it too.', 'Kept for both.'], 'Posted from one, the other says so, posts nothing and keeps the words');
+    same([(await desk.home())[0], await inStream()], ['', ['Kept for both, and edited.']], 'and the text doesn\'t come back');
+    same([await phone.press(), await inStream()], ['posted', ['Kept for both.', 'Kept for both, and edited.']], 'Pressed again there, they are posted');
+    await keep('Kept, and discarded.');
+    await Promise.all([desk.tab.waitForNavigation(), desk.tab.locator('.stream-compose-discard').click()]);
+    const told = await phone.press();
+    same([told, await phone.body.inputValue(), (await desk.home())[0]], ['This text was discarded in another tab or browser, so it was not posted. It is still here. Send it again to post it.', 'Kept, and discarded.', ''], 'Discarded in one, the other says so and keeps the words');
+    await Promise.all([phone.tab.waitForNavigation(), phone.tab.locator('.stream-compose-discard').click()]);
+    same([(await phone.home())[0], (await inStream()).length], ['', 2], 'Discard there lets go of them');
+    // Changed on both pages: refused at the desk, posted from the phone, and then the desk goes on.
+    await keep('Kept, and changed on both.');
+    const slug = (words) => desk.tab.fill('#stream_slug_front', words);
+    await slug('stream'); await desk.body.fill('Kept, and changed at the desk.'); await desk.press();
+    same(await desk.tab.evaluate(() => Array.from(document.querySelectorAll('input[name=composer_from]')).map((field) => field.value)), Array(2).fill(crypto.createHash('sha256').update('Kept, and changed at the desk.').digest('hex')), 'After a refused Post, the page and its Discard go by the words that were sent');
+    await phone.body.fill('Kept, and changed on the phone.'); const there = [await phone.press(), (await phone.home())[0]];
+    await desk.body.fill('Kept, and changed at the desk again.'); await desk.press(); await slug('');
+    same([there, await desk.press(), (await desk.home())[0], (await phone.home())[0], (await inStream()).filter((text) => /changed/.test(text)).sort()], [['posted', 'Kept, and changed at the desk.'], 'posted', '', '', ['Kept, and changed at the desk again.', 'Kept, and changed on the phone.']], 'Changed on both, each page keeps and posts its own');
+    // The phone's sign-in ends, and its remembered device signs it in again with the next press.
+    await keep('Kept past a sign-in.');
+    const cookies = await phone.context.cookies();
+    await phone.context.clearCookies({name: cookies.find((cookie) => cookie.name.startsWith('bms_session')).name});
+    const late = [await desk.press(), await phone.press()];
+    same([late, (await inStream()).filter((text) => text === 'Kept past a sign-in.').length], [['posted', 'posted'], 1], 'A page whose sign-in ended meanwhile doesn\'t post it a second time');
+    same(/This text was saved already, from another tab or browser\./.test(await phone.tab.textContent('body')), true, 'and is told that it is saved');
+    await desk.context.close(); await phone.context.close();
   });
 
   await step('On a phone', async () => {

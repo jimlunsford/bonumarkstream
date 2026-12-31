@@ -185,7 +185,7 @@ bms_editor_changed_notice($page, $saveLabel);
     <p class="editor-page-helper"><span class="editor-page-helper-pill"><?= $section === 'published' ? 'Published' : ($section === 'scheduled' ? 'Scheduled' : 'Draft') ?></span> Editing database content record: <code><?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?></code></p>
   </div>
 
-  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>" data-editor-post-created="<?= htmlspecialchars((string)($page['created_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"<?= isset($page['typed']) ? ' data-editor-unsaved' : '' ?>>
+  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>" data-editor-post-created="<?= htmlspecialchars((string)($page['created_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"<?= bms_editor_unsaved_attribute($page) ?>>
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="post_id" value="<?= $postId ?>">

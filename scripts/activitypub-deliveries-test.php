@@ -16,6 +16,10 @@
  *   for its next try (Work 93), also when the server's inbox is another one by
  *   then; one that is taken down meanwhile sends neither. Many edits that wait
  *   cost a run nothing, and don't come before a new post;
+ * - followers on one server that is away, who get a new inbox one after the
+ *   other, share the delivery that waits there: each gets the post, also when
+ *   the first is blocked meanwhile or their inbox changes back, and the
+ *   server gets it once (Work 94);
  * - a delivery is tried for nearly three days, also when HTTP 429 names a
  *   short time, HTTP 401 five more times, and a server that doesn't answer is
  *   asked once in a run;
@@ -418,6 +422,84 @@ bts_section('A post that is tried again goes before its edit', static function (
         $seconds = (microtime(true) - $began) / 5;
         bts_check(count(array_unique($taken)) === 5 && $seconds < 0.5, 'With 3,000 waiting and 100,000 sent, finding the next ' . $type . ' takes ' . round($seconds, 2) . ' s');
     }
+});
+
+bts_section('Followers whose server moves while it is away get the post once', static function (): void {
+    $away = ['https://masto.example/inbox' => 503, 'https://masto.example/new' => 503];
+    $moves = static fn(int $actor, string $inbox): mixed => apd_sql('UPDATE {p}activitypub_remote_actors SET shared_inbox_url = ? WHERE id = ?', ['https://masto.example/' . $inbox, $actor]);
+    $block = static fn(string $name): mixed => bms_activitypub_block_actor('https://masto.example/users/' . $name);
+    /** Whom what waits is for, by inbox, but for the answer to one who is blocked. */
+    $waiting = static function (): array {
+        $names = array_column(apd_sql('SELECT id, preferred_username FROM {p}activitypub_remote_actors'), 'preferred_username', 'id');
+        $rows = apd_sql("SELECT inbox_url, recipient_actor_ids_json AS ids FROM {p}activitypub_deliveries WHERE status IN ('pending', 'retry') AND delivery_type <> 'follower_response' ORDER BY inbox_url, id");
+        return array_map(static fn(array $row): string => basename((string)$row['inbox_url']) . ' for ' . implode(' and ', array_map(static fn(int $id): string => (string)$names[$id], json_decode((string)$row['ids'], true))), $rows);
+    };
+    // Each step but the last is a run that finds the server away.
+    $try = static function (string $what, callable ...$steps) use ($away, $moves): array {
+        apd_clear();
+        $ann = apd_follower('masto.example', 'ann');
+        $amy = apd_follower('masto.example', 'amy');
+        $GLOBALS['apd_answers'] = $away;
+        $what === 'post' ? apd_publish('Moves.') : bms_activitypub_owner_interact('Announce', apd_note($ann, 'masto.example', 'ann'), $GLOBALS['apd_fetcher'], $GLOBALS['apd_resolver']);
+        apd_run();
+        foreach ($steps as $step) {
+            $step($ann, $amy);
+            apd_run();
+        }
+        return [$ann, $amy];
+    };
+    $arrives = static function (): array {
+        $GLOBALS['apd_answers'] = [];
+        apd_sent();
+        apd_run();
+        $sent = apd_sent();
+        apd_run();
+        return array_values(array_filter([...$sent, ...apd_sent()], static fn(string $line): bool => !str_starts_with($line, 'Reject')));
+    };
+    $first = static fn(int $ann, int $amy): mixed => $moves($ann, 'new');
+    $second = static fn(int $ann, int $amy): mixed => $moves($amy, 'new');
+    foreach (['post' => 'Create', 'boost' => 'Announce'] as $what => $type) {
+        $once = [$type . ' https://masto.example/new'];
+        $try($what, $first, $second);
+        bts_check_same($waiting(), ['new for ann and amy'], 'A ' . $what . ' for two followers whose inbox changes at different times waits, for both, at the new one:');
+        bts_check_same($arrives(), $once, 'Their server gets it once:');
+        $try($what, $first, $second);
+        $block('ann');
+        bts_check_same([$waiting(), $arrives()], [['new for amy'], $once], 'The first is blocked, and the other still gets the ' . $what . ':');
+        $try($what, $first, static fn(): mixed => $block('ann'), $second);
+        bts_check_same([$waiting(), $arrives()], [['new for amy'], $once], 'So does the other when the first is blocked before its own inbox changes:');
+    }
+
+    // There and back: each inbox has the ones who are there by now.
+    $try('post', $first, static fn(int $ann): mixed => $moves($ann, 'inbox'), $second);
+    bts_check_same([$waiting(), $arrives()], [['inbox for ann', 'new for amy'], ['Create https://masto.example/inbox', 'Create https://masto.example/new']], 'The first goes back and the other goes on, and each gets the post where they are:');
+    $try('post', $first, $second, static fn(int $ann): mixed => $moves($ann, 'inbox'), static fn(int $ann, int $amy): mixed => $moves($amy, 'inbox'));
+    $block('ann');
+    bts_check_same([$waiting(), $arrives()], [['inbox for amy'], ['Create https://masto.example/inbox']], 'Both go back, one after the other, and the first is blocked:');
+
+    // The new inbox has the post by the time the second one's is it.
+    [$ann, $amy] = $try('post', $first);
+    $GLOBALS['apd_answers'] = ['https://masto.example/inbox' => 503];
+    apd_run();
+    $moves($amy, 'new');
+    bts_check_same($arrives(), [], 'What an inbox got already isn\'t sent there again:');
+
+    // A run that took the delivery before the second one joined it.
+    [$ann, $amy] = $try('post', $first);
+    $taken = apd_sql("SELECT * FROM {p}activitypub_deliveries WHERE inbox_url LIKE '%/new'")[0];
+    $moves($amy, 'new');
+    bms_activitypub_reconcile_delivery_target(apd_sql("SELECT * FROM {p}activitypub_deliveries WHERE inbox_url LIKE '%/inbox'")[0]);
+    $sends = bms_activitypub_reconcile_delivery_target($taken);
+    bts_check($waiting() === ['new for ann and amy'] && json_decode((string)($sends['recipient_actor_ids_json'] ?? ''), true) === [$ann, $amy], 'One who joins a delivery after it was read stays in it (' . bts_show([$waiting(), $sends['recipient_actor_ids_json'] ?? null]) . ')');
+
+    // A post that is taken down meanwhile doesn't come back for the second one.
+    [$ann, $amy] = $try('post', $first);
+    $post = (int)apd_sql('SELECT MAX(id) AS id FROM {p}posts')[0]['id'];
+    apd_withdraw($post);
+    apd_run();
+    $moves($amy, 'new');
+    $sent = $arrives();
+    bts_check(array_filter($sent, static fn(string $line): bool => str_starts_with($line, 'Create')) === [], 'A post that is taken down isn\'t sent to the second one either (' . bts_show($sent) . ')');
 });
 
 bts_section('Retry All Failed sends what is still right to send', static function (): void {

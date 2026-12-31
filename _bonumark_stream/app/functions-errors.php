@@ -443,6 +443,7 @@ function bms_finish_public_route(): bool
         if (bms_page_is_shown_to_no_one()) {
             bms_put_back_notices();
         }
+        bms_page_is_shown();
         while (ob_get_level() > $route['level'] && @ob_end_flush()) {
             // Until one that can't be ended, which PHP sends as it ends.
         }

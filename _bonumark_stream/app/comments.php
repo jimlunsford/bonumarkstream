@@ -463,13 +463,13 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
                 // link to the reply, with the picture's description.
                 $kind = ['video' => 'Video', 'audio' => 'Audio'][$reply['media'][0]['kind']] ?? 'Picture';
                 $description = (string)$reply['media'][0]['alt_text'];
-                $bodyHtml = '<p><a href="' . htmlspecialchars(bms_activitypub_remote_link_url((string)$reply['remote_object_uri']) ?: '#', ENT_QUOTES, 'UTF-8') . '" rel="nofollow noopener noreferrer">'
+                $bodyHtml = '<p><a href="' . htmlspecialchars(bms_activitypub_identifier_link_url((string)$reply['remote_object_uri']) ?: '#', ENT_QUOTES, 'UTF-8') . '" rel="nofollow noopener noreferrer">'
                     . htmlspecialchars($description !== '' ? $kind . ': ' . $description : $kind . ' on ' . $domain, ENT_QUOTES, 'UTF-8') . '</a></p>';
             }
             $comments[] = [
                 'author_name' => $displayName,
                 'username' => $username !== '' ? $username . ($domain !== '' ? '@' . $domain : '') : $domain,
-                'profile_url' => bms_activitypub_remote_link_url($actorUri) ?: '#',
+                'profile_url' => bms_activitypub_identifier_link_url($actorUri) ?: '#',
                 'avatar_html' => '<span class="stream-author-avatar stream-author-initials">' . htmlspecialchars(strtoupper($initial !== '' ? $initial : 'R'), ENT_QUOTES, 'UTF-8') . '</span>',
                 'body' => (string)$reply['content_text'],
                 'body_html' => $bodyHtml,

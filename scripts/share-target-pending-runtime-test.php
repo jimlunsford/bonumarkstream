@@ -49,6 +49,17 @@
  *   one a session of an earlier version holds included;
  * - that two texts that were not posted are both kept, and that another text
  *   under a key that has saved is not called saved;
+ * - that such a text, and the shares behind it, follow the account: they are in
+ *   the composer of another browser, after signing out and in again, and after
+ *   the idle time, never in another account's, and go with the account; that
+ *   two browsers post one once, also at the same moment, that one changed on
+ *   two pages is two texts, and that an older page doesn't bring back one that
+ *   was posted or discarded, and keeps its words; that one whose save was never
+ *   confirmed says so in each; that nothing is lost while the database can't be
+ *   asked; and that what a session held before an upgrade is taken over
+ *   (Work 94);
+ * - that a share sent at the moment another page of its browser signs it back
+ *   in, as the open app does, reaches the composer (Work 94);
  * - that a page no one sees, as Load More, a form's new token and a HEAD
  *   ask for, takes neither a notice nor a share;
  * - that the composer asked for its form token (renew=1) takes neither a
@@ -91,10 +102,35 @@ function share_session_edit(string $site, array $cookies, Closure $edit): void
     throw new RuntimeException('The browser has no session.');
 }
 
-/** Make every share that waits for that browser $seconds older. */
-function share_age(string $site, array $cookies, int $seconds): void
+/** What the composer keeps for the owner, with their account (bms_composer_kept()), changed by $edit when there is one. */
+function share_kept(string $site, ?Closure $edit = null): array
 {
-    share_session_edit($site, $cookies, static fn(string $data): string => (string)preg_replace_callback('/s:10:"created_at";i:(\d+)/', static fn(array $time): string => 's:10:"created_at";i:' . ((int)$time[1] - $seconds), $data));
+    $row = bts_row($site, 'autosaves', "draft_key = 'composer'");
+    $kept = (array)json_decode((string)($row['fields_json'] ?? ''), true) + ['texts' => [], 'shares' => [], 'gone' => []];
+    if ($edit !== null) {
+        $kept = $edit($kept);
+        bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . 'autosaves` SET fields_json = ? WHERE id = ?')->execute([json_encode($kept), $row['id']]);
+    }
+    return $kept;
+}
+
+/** Empty the owner's composer, as before anything was kept in it. */
+function share_clear(string $site): void
+{
+    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . "autosaves` WHERE draft_key = 'composer'");
+}
+
+/** The owner, signed in by a new browser, with an empty composer. */
+function share_owner(string $site): array
+{
+    share_clear($site);
+    return bts_login($site);
+}
+
+/** Make every share that waits to be shown $seconds older. */
+function share_age(string $site, int $seconds): void
+{
+    share_kept($site, static fn(array $kept): array => ['shares' => array_map(static fn(array $share): array => ['created_at' => $share['created_at'] - $seconds] + $share, $kept['shares'])] + $kept);
 }
 
 $pdo = bts_pdo();
@@ -140,8 +176,9 @@ $context = [
         $token = is_string($inner['pending'] ?? null) ? $inner['pending'] : '';
         return array_keys($query) === ['return_to'] && parse_url($back, PHP_URL_PATH) === '/admin/share-target.php' && array_keys($inner) === ['pending'] && preg_match('/^[a-f0-9]{64}$/D', $token) === 1 ? $token : '';
     },
-    /** Sign in as $username through the sign-in page that returns to $token's share. */
+    /** Sign in as $username, with an empty composer, through the sign-in page that returns to $token's share. */
     'signIn' => static function (string $token, string $username = 'owner') use ($site): array {
+        share_clear($site);
         return bts_sign_in($site, $username, BTS_OWNER_PASSWORD, ['path' => '/admin/login.php?return_to=' . rawurlencode('/admin/share-target.php?pending=' . $token)]);
     },
     /**
@@ -225,7 +262,7 @@ bts_section('A share sent while signed out waits for sign-in', static function (
 
 bts_section('A share waits 15 minutes and is taken once', static function () use ($context, $noLonger): void {
     ['site' => $site, 'pdo' => $pdo, 'table' => $table, 'shared' => $shared, 'share' => $share, 'rows' => $rows, 'token' => $tokenOf, 'signIn' => $signIn, 'composer' => $composer, 'flash' => $flash] = $context;
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $phone = [];
 
     $token = $tokenOf($share($phone, $shared));
@@ -271,7 +308,7 @@ bts_section('A share opens only in a session that signed in after it was sent', 
     $notOpened = 'What was shared was not opened: it was sent while signed out, after this browser signed in. Share it again.';
 
     // Signed in a second or more before the share is sent.
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $remembered = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);
     sleep(1);
     $phone = [];
@@ -293,6 +330,7 @@ bts_section('A share opens only in a session that signed in after it was sent', 
     bts_check($token !== '' && $back['status'] === 302 && !str_contains($back['location'], 'bms-shared') && str_contains($flash($home['body']), $notOpened) && $composer($home['body'])['body'] === '' && $rows() === [],
         'A remembered device that signs back in with the link counts from when it was remembered: it gets nothing, and is told why');
 
+    share_clear($site);
     $device = ['bms_remember' => (string)($device['bms_remember'] ?? '')];
     $own = $share($device, $shared);
     $filled = $composer(bts_request($site, '/?bms-shared=1', $device)['body']);
@@ -331,7 +369,7 @@ bts_section('At most 200 shares wait at once', static function () use ($context)
     bts_check($next !== '' && $waiting() === 200 && count($rows()) === 200, 'A share past its time does not count: the next share takes its place, and it is deleted (' . $waiting() . ' waiting)');
     bts_check($refused($share($phone, $shared), 503, 'What you shared could not be kept while you sign in. Sign in first, then share it again.') && $waiting() === 200, 'Full again, the next is not kept');
 
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $sent = $share($owner, $shared);
     bts_check(str_ends_with($sent['location'], '/?bms-shared=1') && $composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['ready'] && $waiting() === 200,
         'A signed-in owner\'s share is not held, so it reaches the composer all the same');
@@ -380,7 +418,7 @@ bts_section('What a share keeps', static function () use ($context): void {
     $signedIn = $signIn($tokenOf($share($phone, $named)));
     bts_request($site, $signedIn['response']['location'], $signedIn['cookies']);
     $afterSignIn = $composer(bts_request($site, '/?bms-shared=1', $signedIn['cookies'])['body'])['body'];
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $share($owner, $named);
     $whileSignedIn = $composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'];
     bts_check($afterSignIn === "Fish &amp;amp;amp; chips\n\nTide tables use &amp;lt;br&amp;gt; and &amp;amp;nbsp;." && $afterSignIn === $whileSignedIn,
@@ -400,7 +438,7 @@ bts_section('A share waits while the composer holds a text that was not posted',
     $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
     // The first of them was shared too, and refused with other words.
     $waits = 'What you shared earlier was not posted yet. Post it or discard it, and what you just shared comes next.';
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $send = static function (string $words) use ($share, &$owner): void {
         $share($owner, ['title' => '', 'text' => $words, 'url' => '']);
     };
@@ -469,6 +507,29 @@ bts_section('A share waits while the composer holds a text that was not posted',
     $next = $open();
     bts_check($next['body'] === 'Kowalski third share', 'Posted, it leaves the composer to the share (' . bts_show($next['body']) . ')');
 
+    // The composer that Admin opens is for a new post: it hasn't what was refused on Home, nor has Home what was refused there.
+    $post($next['html']);
+    $fail($open('/')['html'], 'Kowalski at home');
+    $there = array_map($open, ['/', '/?compose=1', '/?bms-shared=1']);
+    bts_check_same(array_column($there, 'body'), ['Kowalski at home', '', ''], 'A refused text is in the composer where it was sent, and in no other of that sign-in:');
+    $fail($there[1]['html'], 'Kowalski in Admin');
+    bts_check_same(array_column(array_map($open, ['/', '/?compose=1', '/?bms-shared=1']), 'body'), ['Kowalski at home', 'Kowalski in Admin', ''], 'so another text sent there takes the place of none:');
+    // Another sign-in finds both where they were sent, and on Home what is left elsewhere, after what was shared.
+    [$owner, $desk] = [bts_login($site), $owner];
+    bts_check_same(array_column(array_map($open, ['/', '/?compose=1', '/?bms-shared=1']), 'body'), ['Kowalski at home', 'Kowalski in Admin', ''], 'Another sign-in has each where it was sent:');
+    $post($open('/')['html']);
+    $next = $open('/');
+    bts_check($next['body'] === 'Kowalski in Admin' && str_contains($next['html'], 'This text was not posted yet. Post it or discard it.'), 'and once Home has none of its own, the other one is there too (' . bts_show($next['body']) . ')');
+    $send('Kowalski over the text');
+    $over = array_map($open, ['/?bms-shared=1', '/', '/?compose=1']);
+    bts_check($over[0]['body'] === 'Kowalski over the text' && $over[0]['ready'] && $over[1]['body'] === 'Kowalski over the text' && str_contains($over[1]['html'], 'What you shared earlier was not posted yet. Post it or discard it, and the next one comes up.'), 'What was just shared comes before it, on its own page and on Home (' . bts_show(array_column($over, 'body')) . ')');
+    $post($over[1]['html']);
+    $next = $open('/');
+    bts_check($next['body'] === 'Kowalski in Admin', 'Posted, the share leaves Home to it (' . bts_show($next['body']) . ')');
+    $owner = $desk;
+    bts_check_same(array_column(array_map($open, ['/', '/?compose=1']), 'body'), ['', 'Kowalski in Admin'], 'The sign-in that sent it has it where it was:');
+    $next = $open('/?compose=1');
+
     // A refused Post whose text is blank is no text to post: the share fills the composer.
     bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($next['html'], 'name="stream_body"'));
     $send('Kowalski fourth share');
@@ -499,6 +560,7 @@ bts_section('A share waits while the composer holds a text that was not posted',
     $post($open()['html']);
 
     // Ten refused texts, each of a composer of its own, and what was shared are all kept.
+    $owner = share_owner($site);
     $words = static fn(int $number): string => 'Kowalski kept ' . $number;
     foreach (range(1, 10) as $number) {
         $fail($open('/?kept=' . $number)['html'], $words($number));
@@ -507,36 +569,48 @@ bts_section('A share waits while the composer holds a text that was not posted',
     $beside = $open();
     $texts = array_map(static fn(int $number): string => $open('/?kept=' . $number)['body'], range(1, 10));
     bts_check($beside['body'] === 'Kowalski beside ten' && $texts === array_map($words, range(1, 10)), 'With ten refused texts kept, a share shown in a composer takes the place of none (' . bts_show([$beside['body'], $texts]) . ')');
+    // So are ten of one address, each of a page of its own.
+    $owner = share_owner($site);
+    $pages = array_map(static fn(int $number): string => $open('/')['html'], range(1, 11));
+    $send('Kowalski beside ten');
+    $open();
+    foreach (range(1, 10) as $number) {
+        $fail($pages[$number - 1], $words($number));
+    }
+    $texts = static fn(): array => array_column(share_kept($site)['texts'], 'stream_body');
+    $ten = $texts();
+    $fail($pages[10], $words(11));
+    bts_check_same([$ten, $texts()], [['Kowalski beside ten', ...array_map($words, range(1, 10))], ['Kowalski beside ten', ...array_map($words, range(2, 11))]], 'Ten refused texts are kept beside a share, and an eleventh takes the place of the oldest text:');
 
     // Promised to come next, a share waits for it past its 15 minutes.
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $send('Kowalski promised one');
     $fail($open()['html'], 'Kowalski promised one, edited');
     $send('Kowalski promised two');
     bts_check($open()['waits'], 'The composer says the second share comes next');
-    share_age($site, $owner, 1200);
+    share_age($site, 1200);
     $post($open()['html']);
     $next = $open();
     bts_check($next['body'] === 'Kowalski promised two', 'Posted twenty minutes later, the share it promised is there (' . bts_show($next['body']) . ')');
     $post($next['html']);
     // One no one was told about waits its 15 minutes and no longer.
     $send('Kowalski unannounced');
-    share_age($site, $owner, 1200);
+    share_age($site, 1200);
     bts_check($open()['body'] === '', 'A share no one was told about is gone after 15 minutes');
     // Nor is one that only a page no one sees said would come next.
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $send('Kowalski unseen one');
     $fail($open()['html'], 'Kowalski unseen one, edited');
     $send('Kowalski unseen two');
     bts_request($site, '/', $owner, null, ['method' => 'HEAD']);
-    share_age($site, $owner, 1200);
+    share_age($site, 1200);
     bts_check(!$open()['waits'], 'A HEAD promises nothing: the share that waited past its time is gone');
     $post($open()['html']);
-    $owner = bts_login($site);
+    $owner = share_owner($site);
 
     // A text kept from a form the session no longer knows is cleared once
     // it is posted, and the share comes then.
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $post($open()['html']);
     bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'Kowalski old form', 'stream_submit_action' => 'publish', 'composer_request_key' => str_repeat('a', 32)] + bts_form_fields($open()['html'], 'name="stream_body"'));
     $send('Kowalski fifth share');
@@ -573,7 +647,7 @@ bts_section('A share waits while the composer holds a text that was not posted',
 bts_section('Several shares wait their turn', static function () use ($context): void {
     ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer, 'rows' => $rows, 'token' => $tokenOf, 'table' => $table] = $context;
     $calm = static fn() => $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $send = static function (string $words) use ($share, &$owner, $calm): array {
         $calm();
         return $share($owner, ['title' => '', 'text' => $words, 'url' => '']);
@@ -613,20 +687,19 @@ bts_section('Several shares wait their turn', static function () use ($context):
 
     // Shared again, the same words wait from then.
     $send('Kowalski shared twice');
-    share_age($site, $owner, 890);
+    share_age($site, 890);
     $send('Kowalski shared twice');
-    share_age($site, $owner, 20);
+    share_age($site, 20);
     $page = $open();
     bts_check_same($page['body'], 'Kowalski shared twice', 'Shared again before its time ran out, a share waits from then');
     $post($page['html']);
 
     // A session an earlier version left holds one share, not a list.
-    $send('Kowalski old form');
-    share_session_edit($site, $owner, static fn(string $data): string => (string)preg_replace('/bms_share_target_pending\|a:1:\{i:0;(a:\d+:\{.*?\})\}/s', 'bms_share_target_pending|$1', $data));
+    share_session_edit($site, $owner, static fn(string $data): string => $data . 'bms_share_target_pending|' . serialize(['title' => '', 'text' => 'Kowalski old form', 'url' => '', 'created_at' => time(), 'sent_signed_out' => false]));
     bts_check_same($open()['body'], 'Kowalski old form', 'A share an earlier version kept still arrives');
 
     // At most 20 wait.
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     for ($number = 1; $number <= 20; $number++) {
         $send('Kowalski queued ' . $number);
     }
@@ -667,11 +740,11 @@ bts_section('A share stays until it is posted or discarded', static function () 
     };
     $posted = static fn(string $text): int => count(array_keys(array_map('trim', $pdo->query('SELECT content_body FROM `' . $prefix . 'posts`')->fetchAll(PDO::FETCH_COLUMN)), $text, true));
 
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     bts_check(!$open($owner)['discard'], 'An empty composer has no Discard button');
     $send($owner, 'Kowalski stays');
     $shown = $open($owner, '/?bms-shared=1');
-    share_age($site, $owner, 1200);
+    share_age($site, 1200);
     $again = [$open($owner), $open($owner, '/?bms-shared=1'), $open($owner, '/admin/stream-composer.php?return_to=%2Fstream%2F')];
     bts_check($shown['body'] === 'Kowalski stays' && $shown['ready'] && $shown['discard'], 'A share is shown with a Discard button beside it');
     bts_check(array_column($again, 'body') === array_fill(0, 3, 'Kowalski stays') && !in_array(false, array_column($again, 'discard'), true) && str_contains($again[0]['html'], 'What you shared earlier was not posted yet. Post it or discard it.'),
@@ -712,6 +785,11 @@ bts_section('A share stays until it is posted or discarded', static function () 
     $after = $open($owner);
     bts_check($after['body'] === 'Kowalski last' && str_contains($after['html'], 'There was nothing left to discard: that text was posted or discarded already.'), 'Pressed again, it leaves the next one alone');
     bts_check($posted('Kowalski next') === 0, 'What was discarded is not posted');
+    // A Post with the box emptied lets go of the text. Discard still stands there, and says that it is gone.
+    $emptied = (array)json_decode(bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => '', 'stream_submit_action' => 'publish'] + bts_form_fields($after['html'], 'name="stream_body"'), ['headers' => ['Accept: application/json']])['body'], true);
+    bts_request($site, '/admin/quick-post.php', $owner, ['composer_discard' => (string)($emptied['request_key'] ?? '')] + bts_form_fields($after['html'], 'name="composer_discard"'));
+    $after = $open($owner);
+    bts_check(($emptied['ok'] ?? null) === false && $after['body'] === '' && str_contains($after['html'], 'The text was discarded.') && $posted('Kowalski last') === 0, 'After a Post with the box emptied, Discard says that the text is gone (' . bts_show([$emptied['message'] ?? null, $after['body']]) . ')');
 
     // Where it came from is said each time.
     $phone = [];
@@ -732,7 +810,7 @@ bts_section('A share stays until it is posted or discarded', static function () 
 
 bts_section('Texts that were not posted are kept until they are', static function () use ($context): void {
     ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix] = $context;
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $home = static function () use ($site, &$owner): string {
         return bts_request($site, '/', $owner)['body'];
     };
@@ -830,18 +908,18 @@ bts_section('Texts that were not posted are kept until they are', static functio
     bts_check($plain['status'] === 503 && str_ends_with($plain['body'], "Your text, to copy:\n\nKowalski without a session or a script") && $posted('Kowalski without a session or a script') === 0, 'Nor is one sent without JavaScript, whose text the answer gives back (HTTP ' . $plain['status'] . ')');
     bts_check(($other['ok'] ?? null) === true && (int)(bts_row($site, 'posts', 'content_body LIKE ?', ['%with a session after all%'])['author_id'] ?? 0) > 0, 'Where the session is read the second time, the post is stored with its author');
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
-    $owner = bts_login($site);
+    $owner = share_owner($site);
 
     // A save that was never confirmed, and a text refused before or after it.
     /** Refuse two texts from two composers, the save of $unconfirmed one (0 or 1, or none) left unconfirmed, then share. */
     $pair = static function (string $name, ?int $unconfirmed) use ($site, &$owner, $pdo, $prefix, $home, $send, $bad, $context): void {
-        $owner = bts_login($site);
+        $owner = share_owner($site);
         $composers = [$home(), $home()];
         foreach ($composers as $number => $composer) {
             $send($composer, 'Kowalski ' . $name . ' ' . ($number + 1), $bad);
             if ($unconfirmed === $number) {
                 $key = (string)(bts_form_fields($composer, 'name="stream_body"')['composer_request_key'] ?? '');
-                share_session_edit($site, $owner, static fn(string $data): string => (string)preg_replace('/(s:32:"' . $key . '";a:\d+:\{s:5:"state";)s:5:"ready";/', '$1s:7:"working";', $data));
+                share_kept($site, static fn(array $kept): array => ['texts' => array_map(static fn(array $text): array => ['unconfirmed' => $text['composer_request_key'] === $key] + $text, $kept['texts'])] + $kept);
             }
         }
         $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
@@ -860,7 +938,11 @@ bts_section('Texts that were not posted are kept until they are', static functio
 
     $pair('unconfirmed first', 0);
     bts_check_same($held($home()), 'Kowalski unconfirmed first 2', 'A text refused after an unconfirmed one is shown');
-    bts_check_same($next(), 'Kowalski shared, unconfirmed first', 'Posted, it leaves the composer to the share');
+    $unsure = $next();
+    $page = $home();
+    bts_check($unsure === 'Kowalski unconfirmed first 1' && str_contains($page, 'This text may not have been posted.') && str_contains($page, 'What you just shared comes next.'), 'Posted, it leaves the composer to the unconfirmed one, which stays, to be checked (' . bts_show($unsure) . ')');
+    bts_request($site, '/admin/quick-post.php', $owner, bts_form_fields($page, 'name="composer_discard"'));
+    bts_check_same($held($home()), 'Kowalski shared, unconfirmed first', 'and, once that is discarded, to the share');
 
     $pair('unconfirmed second', 1);
     $page = $home();
@@ -869,10 +951,967 @@ bts_section('Texts that were not posted are kept until they are', static functio
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
 });
 
+/** What a browser of the owner's does with the composer, for the sections below. */
+$browser = static function (array $cookies, string $path = '/') use ($site, $context): object {
+    return new class($site, $cookies, $path, $context['composer']) {
+        /** @param Closure $composer */
+        public function __construct(public string $site, public array $cookies, public string $path, private Closure $composer, public array $form = [])
+        {
+        }
+        /** Open the page: what its composer holds, and what stands beside it. The form stays open until the next time. */
+        public function open(): array
+        {
+            $answer = bts_request($this->site, $this->path, $this->cookies);
+            $this->form = bts_form_fields($answer['body'], 'name="stream_body"');
+            preg_match('#<span class="stream-compose-kept-message">(.*?)</span>#s', $answer['body'], $kept);
+            return ($this->composer)($answer['body']) + ['kept' => html_entity_decode($kept[1] ?? '', ENT_QUOTES), 'says' => html_entity_decode(strip_tags($answer['body']), ENT_QUOTES), 'status' => $answer['status']];
+        }
+        /** Send the form that is open, with other words when given: what the composer's script is answered. */
+        public function send(?string $words = null, array $with = []): array
+        {
+            $sent = array_merge($this->form, ['stream_submit_action' => 'publish'], $words === null ? [] : ['stream_body' => $words], $with);
+            $answer = bts_request($this->site, '/admin/quick-post.php', $this->cookies, $sent, ['headers' => ['Accept: application/json']]);
+            return (array)json_decode($answer['body'], true) + ['status' => $answer['status']];
+        }
+        /** The key and the words the answer names are the page's from here on, as its script has it. */
+        public function takeKey(array $answer): void
+        {
+            $this->form['composer_request_key'] = $answer['request_key'] ?? $this->form['composer_request_key'];
+            $this->form['composer_from'] = $answer['from'] ?? $this->form['composer_from'];
+        }
+        public function discard(): array
+        {
+            return bts_request($this->site, '/admin/quick-post.php', $this->cookies, ['composer_discard' => $this->form['composer_request_key'], 'return_to' => $this->path] + array_intersect_key($this->form, ['csrf_token' => 1, 'composer_page' => 1, 'composer_from' => 1]));
+        }
+    };
+};
+/** How many posts have the text $words. */
+$context['posted'] = static fn(string $words): int => count(array_keys(array_map('trim', $pdo->query('SELECT content_body FROM `' . $prefix . 'posts`')->fetchAll(PDO::FETCH_COLUMN)), $words, true));
+// Refused by an address no post may have.
+$refusal = ['stream_slug' => str_repeat('x', 200)];
+
+bts_section('What was not posted follows the account', static function () use ($context, $browser, $refusal): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $desk = $browser(share_owner($site));
+    $phone = $browser(bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]));
+    bts_run($site, "bms_set_setting('autosave_enabled', '0');\nbts_out(true);");
+    $desk->open();
+    $desk->send('Kowalski from the desk', $refusal + ['stream_title' => 'A title of it']);
+    $here = $phone->open();
+    bts_check($here['body'] === 'Kowalski from the desk' && $here['kept'] === 'This text was not posted yet. Post it or discard it.' && $phone->form['stream_title'] === 'A title of it',
+        'A text that was refused is in the composer of another browser too, with its title, also with Autosave off (' . bts_show([$here['body'], $here['kept']]) . ')');
+    // Two are shared behind it, one each from the phone and the desk.
+    $share($phone->cookies, ['title' => '', 'text' => 'Kowalski shared from the phone', 'url' => '']);
+    $said = $phone->open()['kept'];
+    $share($desk->cookies, ['title' => '', 'text' => 'Kowalski shared from the desk', 'url' => '']);
+    bts_check_same([$said, $desk->open()['kept']], array_fill(0, 2, 'This text was not posted yet. Post it or discard it, and what you just shared comes next.'), 'What is shared from either waits behind it, and each says so:');
+
+    // The desk signs out, and in again.
+    bts_request($site, '/admin/logout.php', $desk->cookies, ['csrf_token' => $desk->form['csrf_token']]);
+    $again = $browser(bts_login($site));
+    $back = $again->open();
+    bts_check($back['body'] === 'Kowalski from the desk', 'It is there after signing out and in again (' . bts_show($back['body']) . ')');
+    // The phone's sign-in ends by itself, and its remembered device signs it in again.
+    $session = $phone->cookies;
+    share_session_edit($site, $phone->cookies, static fn(string $data): string => (string)preg_replace('/bms_active_at\|i:\d+/', 'bms_active_at|i:' . (time() - 90000), $data));
+    $back = $phone->open();
+    bts_check($back['body'] === 'Kowalski from the desk' && array_diff_assoc($session, $phone->cookies) !== [], 'and after the idle time, once a remembered device has signed the browser in again (' . bts_show($back['body']) . ')');
+    // Hours later, what waits behind it is still there, in the order it came.
+    share_age($site, 90000);
+    $phone->send(null, ['stream_slug' => '']);
+    $first = $again->open();
+    $again->discard();
+    $second = $phone->open();
+    $phone->discard();
+    bts_check($first['body'] === 'Kowalski shared from the phone' && $first['ready'] && $second['body'] === 'Kowalski shared from the desk' && $context['posted']('Kowalski from the desk') === 1,
+        'Posted hours later from the phone, it is one post, and what was shared behind it comes, in its order (' . bts_show([$first['body'], $second['body']]) . ')');
+    bts_check_same([$again->open()['body'], $phone->open()['body'], share_kept($site)['texts'], share_kept($site)['shares']], ['', '', [], []], 'Nothing is left then, in either browser:');
+    bts_run($site, "bms_set_setting('autosave_enabled', '1');\nbts_out(true);");
+
+    // Another account of the site that can post has a composer of its own.
+    $pdo->exec("UPDATE `{$prefix}users` SET role = 'admin' WHERE username = 'reader'");
+    $other = $browser(bts_login($site, 'reader'));
+    $again->send('Kowalski of the owner', $refusal);
+    $share($again->cookies, ['title' => '', 'text' => 'Kowalski shared by the owner', 'url' => '']);
+    $alone = $other->open();
+    $other->send('Kowalski of the other', $refusal);
+    bts_check_same([$alone['body'], $other->open()['body'], $again->open()['body']], ['', 'Kowalski of the other', 'Kowalski of the owner'], 'What one account keeps is never in another\'s composer:');
+    $discarded = $other->form;
+    $other->form['composer_request_key'] = $again->form['composer_request_key'];
+    $says = $other->discard();
+    $sent = $other->send('Kowalski under the owner\'s key');
+    $other->form = $discarded;
+    bts_check(str_contains($other->open()['says'], 'There was nothing left to discard') && $again->open()['body'] === 'Kowalski of the owner' && ($sent['ok'] ?? null) === false && str_contains((string)($sent['message'] ?? ''), 'This composer has expired.'), 'Its key opens nothing there (HTTP ' . $says['status'] . ', ' . bts_show($sent['message'] ?? '') . ')');
+    // The account goes, and what its composer kept with it.
+    $id = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'reader'")->fetchColumn();
+    $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+    $rows = static fn(): array => array_map('intval', $pdo->query("SELECT IFNULL(user_id, 0) FROM `{$prefix}autosaves` WHERE draft_key = 'composer' ORDER BY user_id")->fetchAll(PDO::FETCH_COLUMN));
+    $before = $rows();
+    bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/auth.php"; $_SESSION["bms_logged_in"] = true; $_SESSION["bms_user_id"] = $arguments[1]; $_SESSION["bms_install"] = bms_session_install_fingerprint(); $pdo->exec("UPDATE `{$prefix}users` SET role = \'commenter\' WHERE id = " . (int)$arguments[0]); bts_out(bms_admin_delete_user($arguments[0], $arguments[1], "reader"));', [$id, $owner]);
+    bts_check_same([$before, $rows()], [[$owner, $id], [$owner]], 'A deleted account leaves nothing of its composer, and the owner\'s stays:');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+bts_section('A kept text is saved once, whichever browser sends it', static function () use ($context, $browser, $refusal): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'posted' => $posted] = $context;
+    $elsewhere = 'This text was saved already, from another tab or browser. What you sent now was not. It is still here. Send it again to save it too.';
+    $thrown = 'This text was discarded in another tab or browser, so it was not posted. It is still here. Send it again to post it.';
+    $desk = $browser(share_owner($site));
+    $phone = $browser(bts_login($site));
+    /** Refuse $words at the desk, and open them in both. */
+    $keep = static function (string $words) use ($desk, $phone, $refusal): void {
+        $desk->open();
+        $desk->send($words, $refusal);
+        $desk->open();
+        $phone->open();
+        $desk->form['stream_slug'] = $phone->form['stream_slug'] = '';
+    };
+
+    $keep('Kowalski in both');
+    $first = $desk->send();
+    $second = $phone->send();
+    bts_check(($first['ok'] ?? null) === true && ($second['ok'] ?? null) === true && ($second['redirect'] ?? '') === '/' && $posted('Kowalski in both') === 1 && str_contains($phone->open()['says'], 'This text was saved already, from another tab or browser.'),
+        'Posted from both, it is one post, and the second is told (' . bts_show([$second, $posted('Kowalski in both')]) . ')');
+
+    // Both at the same moment, ten times.
+    $times = [];
+    for ($turn = 1; $turn <= 10; $turn++) {
+        $keep('Kowalski at once ' . $turn);
+        $fields = static fn(object $of): array => ['stream_submit_action' => 'publish'] + $of->form;
+        $sockets = [bts_send($site, '/admin/quick-post.php', $desk->cookies, $fields($desk)), bts_send($site, '/admin/quick-post.php', $phone->cookies, $fields($phone))];
+        array_map('bts_answer', $sockets);
+        $times[] = [$posted('Kowalski at once ' . $turn), $desk->open()['body'], $phone->open()['body']];
+    }
+    bts_check_same($times, array_fill(0, 10, [1, '', '']), 'Sent from both at the same moment, it is one post each time, and nothing comes back:');
+
+    // Edited at the desk and posted. The phone has the older words.
+    $keep('Kowalski older words');
+    $desk->send('Kowalski older words, edited');
+    $told = $phone->send();
+    bts_check(($told['ok'] ?? null) === false && ($told['message'] ?? '') === $elsewhere && $posted('Kowalski older words') === 0 && $desk->open()['body'] === '' && share_kept($site)['texts'] === [],
+        'Posted with other words elsewhere, an older page\'s are not posted, the page is told, and the text doesn\'t come back (' . bts_show($told['message'] ?? '') . ')');
+    $phone->takeKey($told);
+    $sent = $phone->send();
+    bts_check(($sent['ok'] ?? null) === true && $posted('Kowalski older words') === 1 && $posted('Kowalski older words, edited') === 1, 'Sent again from there, they are a post of their own');
+    // An older page's script doesn't take the key it is given.
+    $keep('Kowalski old script');
+    $desk->send('Kowalski old script, edited');
+    $phone->send();
+    $other = $phone->send('Kowalski old script, changed since');
+    $sent = $phone->send('Kowalski old script, changed since');
+    bts_check(($other['message'] ?? '') === $elsewhere && ($sent['ok'] ?? null) === true && $posted('Kowalski old script') === 0 && $posted('Kowalski old script, changed since') === 1 && $desk->open()['body'] === '', 'A page opened before an upgrade sends the same words a second time to post them, once (' . bts_show($sent) . ')');
+
+    // Words the older page has changed are nobody else's: they are kept.
+    $keep('Kowalski changed there');
+    $phone->form['stream_body'] = 'Kowalski changed there, on the phone';
+    $desk->send();
+    $told = $phone->send();
+    $kept = $desk->open();
+    bts_check(($told['message'] ?? '') === $elsewhere && $posted('Kowalski changed there') === 1 && $posted('Kowalski changed there, on the phone') === 0 && $kept['body'] === 'Kowalski changed there, on the phone', 'Words changed on the older page are kept, for each browser (' . bts_show($kept['body']) . ')');
+    $phone->takeKey($told);
+    $phone->send();
+    bts_check($posted('Kowalski changed there, on the phone') === 1 && $desk->open()['body'] === '' && $phone->open()['body'] === '', 'and posted once');
+
+    // Discarded at the desk.
+    $keep('Kowalski thrown away');
+    $desk->discard();
+    $told = $phone->send();
+    bts_check(($told['ok'] ?? null) === false && ($told['message'] ?? '') === $thrown && $posted('Kowalski thrown away') === 0 && $desk->open()['body'] === '', 'Discarded at the desk, an older page doesn\'t post it, is told, and it doesn\'t come back (' . bts_show($told['message'] ?? '') . ')');
+    // Without JavaScript the page is another one by then: the answer has the words.
+    $keep('Kowalski without a script');
+    $desk->discard();
+    $plain = bts_request($site, '/admin/quick-post.php', $phone->cookies, ['stream_submit_action' => 'publish'] + $phone->form);
+    bts_check($plain['status'] === 409 && $plain['body'] === $thrown . "\n\nYour text, to copy:\n\nKowalski without a script" && $posted('Kowalski without a script') === 0, 'Without JavaScript the answer has the words, to copy (HTTP ' . $plain['status'] . ')');
+    $keep('Kowalski without a script, changed');
+    $desk->discard();
+    $plain = bts_request($site, '/admin/quick-post.php', $phone->cookies, ['stream_submit_action' => 'publish', 'stream_body' => 'Kowalski changed without a script'] + $phone->form);
+    $back = $phone->open();
+    bts_check($plain['status'] === 302 && $back['body'] === 'Kowalski changed without a script' && str_contains($back['says'], $thrown), 'and changed ones come back in the composer (' . bts_show($back['body']) . ')');
+    $phone->discard();
+
+    // The older page's sign-in has ended meanwhile: its script asks for a new token.
+    $keep('Kowalski in an old tab');
+    $desk->send();
+    $form = $phone->form;
+    $phone->cookies = bts_login($site);
+    $renewed = bts_form_fields(bts_request($site, '/admin/stream-composer.php?renew=1&key=' . $form['composer_request_key'] . '&return_to=%2F', $phone->cookies)['body'], 'name="stream_body"');
+    $phone->form = ['csrf_token' => $renewed['csrf_token'], 'composer_request_key' => $renewed['composer_request_key']] + $form;
+    $sent = $phone->send();
+    bts_check($renewed['composer_request_key'] === $form['composer_request_key'] && ($sent['ok'] ?? null) === true && $posted('Kowalski in an old tab') === 1, 'A page signed in again keeps the text\'s key, so what was posted meanwhile is not posted again (' . bts_show($sent) . ')');
+    $unknown = bts_form_fields(bts_request($site, '/admin/stream-composer.php?renew=1&key=' . str_repeat('b', 32) . '&return_to=%2F', $phone->cookies)['body'], 'name="stream_body"');
+    bts_check($unknown['composer_request_key'] !== str_repeat('b', 32) && strlen($unknown['composer_request_key']) === 32, 'A form of no kept text gets a new key');
+
+    // A save that was never confirmed: PHP stops in the middle of it.
+    $keep('Kowalski cut off');
+    $file = bts_site($site)['root'] . '/admin/quick-post.php';
+    $code = (string)file_get_contents($file);
+    file_put_contents($file, str_replace('$requestStarted = true;', '$requestStarted = true; exit;', $code));
+    try {
+        $desk->send();
+    } finally {
+        file_put_contents($file, $code);
+    }
+    $said = [$desk->open()['kept'], $phone->open()['kept']];
+    $unsure = 'This text may not have been posted. Check your Stream and Drafts first. If it isn\'t there, copy it before you discard it.';
+    bts_check_same($said, [$unsure, $unsure], 'One whose save was never confirmed says so in each browser:');
+    $refused = $phone->send();
+    bts_check(str_contains((string)($refused['message'] ?? ''), 'The previous save could not be confirmed.') && $posted('Kowalski cut off') === 0, 'and can\'t be sent from the other one either (' . bts_show($refused['message'] ?? '') . ')');
+    $phone->discard();
+    $old = clone $desk;
+    $older = $old->send();
+    bts_check(str_contains((string)($older['message'] ?? ''), 'The previous save could not be confirmed.') && $posted('Kowalski cut off') === 0 && $desk->open()['body'] === '' && $phone->open()['body'] === '', 'Discarded in one, it is gone from both, and an older page is told before it sends it');
+    $old->takeKey($older);
+    bts_check_same([$old->send()['ok'] ?? null, $posted('Kowalski cut off')], [true, 1], 'Sent again from there, it is posted:');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+bts_section('A kept text changed on one page stays when the other goes on', static function () use ($context, $browser, $refusal): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'posted' => $posted] = $context;
+    $desk = $browser(share_owner($site));
+    $phone = $browser(bts_login($site));
+    /** What the composer keeps, by its words. */
+    $texts = static fn(): array => array_map(static fn(array $text): string => $text['stream_body'] . (empty($text['unconfirmed']) ? '' : ', unconfirmed'), share_kept($site)['texts']);
+    /** Both show $words; the desk changes them, and is refused. */
+    $change = static function (string $words) use ($site, $desk, $phone, $refusal): array {
+        share_clear($site);
+        $desk->open();
+        $desk->send($words, $refusal);
+        $desk->open();
+        $phone->open();
+        $desk->form['stream_slug'] = $phone->form['stream_slug'] = '';
+        return $desk->send($words . ', at the desk', $refusal);
+    };
+
+    $change('Kowalski apart');
+    $sent = $phone->send('Kowalski apart, on the phone');
+    $again = $phone->send('Kowalski apart, on the phone');
+    bts_check(($sent['ok'] ?? null) === true && ($again['ok'] ?? null) === true && $posted('Kowalski apart, on the phone') === 1 && $texts() === ['Kowalski apart, at the desk'] && $phone->open()['body'] === 'Kowalski apart, at the desk',
+        'Changed at the desk and posted with other words from the phone, the desk\'s stay, and the phone\'s are one post (' . bts_show($texts()) . ')');
+    $answer = $change('Kowalski refused twice');
+    $told = $phone->send('Kowalski refused twice, on the phone', $refusal);
+    bts_check_same($texts(), ['Kowalski refused twice, at the desk', 'Kowalski refused twice, on the phone'], 'Refused on both pages, both are kept:');
+    $desk->takeKey($answer);
+    $phone->takeKey($told);
+    $desk->takeKey($desk->send('Kowalski refused twice, at the desk again', $refusal));
+    $phone->send('Kowalski refused twice, on the phone again');
+    $kept = $texts();
+    $desk->send('Kowalski refused twice, at the desk at last');
+    bts_check_same([$kept, $texts(), $posted('Kowalski refused twice, on the phone again'), $posted('Kowalski refused twice, at the desk at last')], [['Kowalski refused twice, at the desk again'], [], 1, 1], 'Each page goes on with its own, and nothing is left then:');
+
+    $change('Kowalski discarded there');
+    $phone->discard();
+    bts_check($texts() === ['Kowalski discarded there, at the desk'] && str_contains(($shown = $phone->open())['says'], 'That text was changed in another tab or browser since, so it was not discarded.') && $shown['body'] === 'Kowalski discarded there, at the desk', 'Discard on a page that shows the older words leaves the newer, and shows them (' . bts_show($shown['body']) . ')');
+    $phone->discard();
+    bts_check($texts() === [] && $phone->open()['body'] === '', 'and then takes those');
+
+    $change('Kowalski the same');
+    $phone->send('Kowalski the same, at the desk');
+    bts_check($texts() === [] && $posted('Kowalski the same, at the desk') === 1, 'The same words posted from the other page are the same text');
+    // Kept once: the desk sends words while the phone's save of the text is under way, and then again.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski under way', $refusal);
+    $desk->open();
+    $desk->form['stream_slug'] = '';
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true, 'was' => hash('sha256', 'Kowalski under way')] + $kept['texts'][0]]] + $kept);
+    $key = $desk->form['composer_request_key'];
+    $desk->takeKey($desk->send('Kowalski under way, at the desk'));
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/auth.php'; require_once __DIR__ . '/_bonumark_stream/app/composer.php';
+        $_SESSION['bms_logged_in'] = true; $_SESSION['bms_user_id'] = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn(); $_SESSION['bms_install'] = bms_session_install_fingerprint();
+        bms_composer_change(static fn(array &$kept) => bms_composer_let_go($kept, $arguments[0], ['saved' => true, 'sent' => 'x', 'to' => '/'], hash('sha256', 'Kowalski under way')));
+        bts_out(true);
+        PHP, [$key]);
+    $left = $texts();
+    // The second answer is lost, and the page sends them again.
+    $sent = [$desk->send('Kowalski under way, at the desk')['ok'] ?? null, $desk->send('Kowalski under way, at the desk')['ok'] ?? null];
+    bts_check_same([$left, $sent, $texts(), $posted('Kowalski under way, at the desk')], [['Kowalski under way, at the desk'], [true, true], [], 1], 'Words sent while the other page\'s save is under way are kept once, and posted once, also when the page sends them again:');
+
+    // Sent once more after the desk's was posted too, it is the same post.
+    $change('Kowalski sent late');
+    $phone->send('Kowalski sent late, on the phone');
+    $desk->form['composer_from'] = hash('sha256', 'Kowalski sent late, at the desk');
+    $desk->send('Kowalski sent late, at the desk');
+    $late = $phone->send('Kowalski sent late, on the phone');
+    bts_check_same([$late['ok'] ?? null, $posted('Kowalski sent late, on the phone'), $posted('Kowalski sent late, at the desk'), $texts()], [true, 1, 1, []], 'Sent a second time when both are posted, neither is posted twice:');
+
+    // The phone tries the same words, is refused too, and the desk goes on with its own.
+    $both = static function (string $words) use ($site, $desk, $phone, $refusal): void {
+        share_clear($site);
+        $desk->open();
+        $desk->send($words, $refusal);
+        $phone->open();
+        $phone->send($words, $refusal);
+    };
+    $both('Kowalski tried twice');
+    $sent = $desk->send('Kowalski tried twice, and changed', ['stream_slug' => '']);
+    bts_check(($sent['ok'] ?? null) === true && $texts() === [] && $phone->open()['body'] === '', 'Words that a second page has tried as they are go with those the first one writes on (' . bts_show($texts()) . ')');
+    $both('Kowalski to discard');
+    $desk->open();
+    $desk->send('Kowalski to discard, changed', $refusal);
+    $phone->open();
+    $phone->send('Kowalski to discard, changed', $refusal);
+    $desk->discard();
+    bts_check_same($texts(), [], 'and Discard takes them from the page that wrote them:');
+    // Written on in one, sent as it was from the other, and written back.
+    $both('Kowalski there and back');
+    $desk->send('Kowalski there', $refusal);
+    $phone->send('Kowalski there and back', $refusal);
+    $apart = $texts();
+    $desk->send('Kowalski there and back', $refusal);
+    bts_check_same([$apart, $texts()], [['Kowalski there', 'Kowalski there and back'], ['Kowalski there and back']], 'Written back to the same words, the two are one text again:');
+
+    // A Post without words is refused at the desk, and then something is shared from the phone. What had been filled in
+    // stays in the desk's browser, and goes out with nothing it wasn't meant for.
+    $place = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(['name' => 'Kowalski Home', 'category' => 'other', 'locality' => 'Lebanon', 'region' => 'Indiana', 'latitude' => '40.1', 'longitude' => '-86.1'])['id']);");
+    $filled = ['stream_title' => 'Kowalski, a title', 'stream_robots' => 'noindex,follow', 'stream_scheduled_at' => 'never'];
+    $share = static function (object $from, string $words) use ($context, $pdo, $prefix): void {
+        $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+        $context['share']($from->cookies, ['title' => '', 'text' => $words, 'url' => '']);
+    };
+    foreach (['nothing in it' => [], 'a title' => $filled] as $what => $with) {
+        share_clear($site);
+        $desk->open();
+        $desk->send('', $with);
+        $phone->open();
+        $alone = [$texts(), $phone->form['stream_title'], $phone->form['stream_robots']];
+        $share($phone, 'Kowalski shared beside ' . $what);
+        $shown = $phone->open()['body'];
+        $sent = $desk->send('Kowalski written beside ' . $what);
+        bts_check($alone === [[], '', ''] && $shown === 'Kowalski shared beside ' . $what && ($sent['ok'] ?? null) === true && $texts() === ['Kowalski shared beside ' . $what],
+            'After a Post with ' . $what . ' and no words, the phone has nothing of it, and what it shares stays when that page posts, at the first press (' . bts_show([$alone, $shown, $sent['message'] ?? null, $texts()]) . ')');
+    }
+    share_clear($site);
+    $laptop = $browser(bts_login($site));
+    $laptop->open();
+    $laptop->send('', $filled + ['stream_submit_action' => 'schedule', 'stream_schedule_enabled' => '1', 'location_place_id' => (string)$place, 'location_place_picked' => '1', 'location_display_mode' => 'exact']);
+    $has = static fn(): array => [$laptop->form['stream_title'], $laptop->form['stream_robots'], $laptop->form['location_place_id']];
+    $said = $laptop->open();
+    $kept = $has();
+    $share($laptop, 'Kowalski shared and nothing else');
+    $shown = $laptop->open();
+    $with = $has();
+    $laptop->send();
+    $post = json_decode((string)bts_row($site, 'posts', 'content_body LIKE ?', ['%Kowalski shared and nothing else%'])['content_front_matter'], true);
+    $after = $laptop->open();
+    bts_check_same([$said['kept'], $kept, $shown['body'], $with, [(int)($post['location_place_id'] ?? 0), $post['robots'] ?? '', str_contains((string)($post['title'] ?? ''), 'a title')], $after['kept'], $has()],
+        ['What you filled in was not posted yet. Post it or discard it.', ['Kowalski, a title', 'noindex,follow', (string)$place], 'Kowalski shared and nothing else', ['', '', ''], [0, '', false], 'What you filled in was not posted yet. Post it or discard it.', ['Kowalski, a title', 'noindex,follow', (string)$place]],
+        'A share takes nothing of what was filled in with it, in the same browser either, and that comes back after it:');
+    $laptop->path = '/?compose=1';
+    $laptop->open();
+    $elsewhere = $has();
+    $laptop->path = '/';
+    $laptop->open();
+    $laptop->send('Kowalski with a title');
+    $laptop->open();
+    bts_check_same([$elsewhere, $posted('Kowalski with a title'), $has()], [['', '', ''], 1, ['', '', '']], 'It is only where it was refused, and posted with words, it is gone:');
+
+    // A text is emptied but for a title, and the phone, which shows the text, is refused in the same second.
+    share_clear($site);
+    $laptop->open();
+    $laptop->send('Kowalski emptied', $refusal);
+    $laptop->open();
+    $phone->open();
+    $laptop->send('', ['stream_title' => 'Kowalski, a title']);
+    $phone->send('Kowalski emptied', $refusal);
+    share_kept($site, static fn(array $kept): array => ['texts' => array_map(static fn(array $text): array => ['at' => 1] + $text, $kept['texts'])] + $kept);
+    $share($laptop, 'Kowalski shared then');
+    $laptop->open();
+    bts_check_same([$texts(), count(share_kept($site)['shares'])], [['Kowalski emptied'], 1], 'What was filled in beside it never takes the place of a text:');
+    // The phone posts the text, and the title is still where it was typed.
+    $phone->open();
+    $phone->send(null, ['stream_slug' => '']);
+    $laptop->open();
+    $laptop->discard();
+    $laptop->open();
+    bts_check_same([$texts(), $posted('Kowalski emptied'), $laptop->form['stream_title']], [[], 1, 'Kowalski, a title'], 'and it stays when that text is posted:');
+    $laptop->discard();
+
+    // One of three tabs posts the text with a title.
+    share_clear($site);
+    $phone->open();
+    $phone->send('Kowalski with and without', $refusal);
+    $tabs = [$browser($desk->cookies), $browser($desk->cookies)];
+    foreach ([$phone, ...$tabs] as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $told = [$phone->send(null, ['stream_title' => 'Kowalski, a title'])['ok'] ?? null, ...array_map(static fn(object $tab): bool => str_contains((string)($tab->send()['message'] ?? ''), 'This text was saved already, from another tab or browser.'), $tabs)];
+    bts_check_same([$told, $posted('Kowalski with and without')], [[true, true, true], 1], 'Posted with a title from one of three tabs, each of the others is told, and it is one post:');
+
+    // The same words for two times, from two pages.
+    share_clear($site);
+    $laptop->open();
+    $second = $browser($laptop->cookies);
+    $second->open();
+    $laptop->send('Kowalski at two times', ['stream_scheduled_at' => '2099-01-01T09:00'] + $refusal);
+    $second->send('Kowalski at two times', ['stream_scheduled_at' => '2099-01-02T09:00'] + $refusal);
+    bts_check_same(array_column(share_kept($site)['texts'], 'stream_scheduled_at'), ['2099-01-01T09:00', '2099-01-02T09:00'], 'The same words for two times are two texts:');
+    bts_check_same([$laptop->send('Kowalski at two times')['ok'] ?? null, $second->send('Kowalski at two times')['ok'] ?? null, $posted('Kowalski at two times')], [true, true, 2], 'and are posted one after the other, with no word of another page:');
+
+    // Two pages have the same words, and a third has changed them.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski of three pages', $refusal);
+    $phone->open();
+    $third = $browser($phone->cookies);
+    $third->open();
+    $third->send('Kowalski of three pages, changed', $refusal);
+    $sent = [$desk->send('Kowalski of three pages', ['stream_slug' => ''])['ok'] ?? null, $phone->send('Kowalski of three pages', ['stream_slug' => ''])['ok'] ?? null];
+    bts_check_same([$sent, $posted('Kowalski of three pages'), $texts()], [[true, true], 1, ['Kowalski of three pages, changed']], 'The same words posted from two pages, beside what a third made of them, are one post:');
+
+    // One of three pages changes the text, the second sends it as it was and then writes on, and the third sends it as it was while the first one is saving.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski once more', $refusal);
+    $phone->open();
+    $third->open();
+    $desk->open();
+    $desk->send('Kowalski once more, at the desk', $refusal);
+    $phone->send('Kowalski once more', $refusal);
+    $phone->send('Kowalski once more, on the phone', $refusal);
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0], ...array_slice($kept['texts'], 1)]] + $kept);
+    $third->send('Kowalski once more', $refusal);
+    bts_check_same($texts(), ['Kowalski once more, at the desk, unconfirmed', 'Kowalski once more, on the phone', 'Kowalski once more'], 'Three pages with one text each keep what they sent last:');
+
+    /** Both show $words, which weren't posted. The phone empties its box, with $left in the form, and presses Post. */
+    $emptied = static function (string $words, array $left = []) use ($site, $desk, $phone, $refusal): void {
+        share_clear($site);
+        $desk->open();
+        $desk->takeKey($desk->send($words, $refusal));
+        $phone->open();
+        $phone->form['stream_slug'] = '';
+        $phone->takeKey($phone->send('', $left));
+    };
+    // The desk tries it again, and the phone writes something else.
+    $emptied('Kowalski let go');
+    $desk->send('Kowalski let go', $refusal);
+    $phone->send('Kowalski writes something else', $refusal);
+    $kept = $texts();
+    $phone->send('Kowalski writes something else');
+    bts_check_same([$kept, $texts(), $posted('Kowalski writes something else')], [['Kowalski let go', 'Kowalski writes something else'], ['Kowalski let go'], 1], 'What a page writes after its box was emptied is a text of its own, beside what another page still has:');
+    // A changed text is changed back on the phone, and the desk, which changed it, goes on.
+    $change('Kowalski at six');
+    $phone->open();
+    $phone->send('Kowalski at six', $refusal);
+    $desk->send('Kowalski at six, at the pier', $refusal);
+    bts_check_same($texts(), ['Kowalski at six', 'Kowalski at six, at the pier'], 'Words that are changed back to those a page was opened with aren\'t that page\'s:');
+    // The phone's next words are being saved when the desk sends its own, and then that save ends.
+    $emptied('Kowalski slow');
+    $desk->send('Kowalski slow, at the desk', $refusal);
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/auth.php'; require_once __DIR__ . '/_bonumark_stream/app/composer.php';
+        $_SESSION['bms_logged_in'] = true; $_SESSION['bms_user_id'] = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn(); $_SESSION['bms_install'] = bms_session_install_fingerprint();
+        bms_composer_change(static fn(array &$kept) => bms_composer_let_go($kept, $arguments[0], ['saved' => true, 'sent' => 'x', 'to' => '/'], hash('sha256', 'Kowalski slow, on the phone')));
+        bts_out(true);
+        PHP, [$phone->form['composer_request_key']]);
+    bts_check_same($texts(), ['Kowalski slow, at the desk'], 'A save that ends takes only its own words along:');
+    // The phone types the same words again beside a title, and posts them; the desk still shows them.
+    $emptied('Kowalski twice', ['stream_title' => 'A title of it']);
+    $first = $phone->send('Kowalski twice', ['stream_title' => 'A title of it']);
+    $told = $desk->send('Kowalski twice');
+    $once = $posted('Kowalski twice');
+    $desk->takeKey($told);
+    $again = $desk->send('Kowalski twice');
+    bts_check(($first['ok'] ?? null) === true && ($told['ok'] ?? null) === false && str_contains((string)($told['message'] ?? ''), 'This text was saved already, from another tab or browser.') && $once === 1 && ($again['ok'] ?? null) === true && $posted('Kowalski twice') === 2 && $texts() === [],
+        'What a page shows and another posted meanwhile, in a form of its own, isn\'t posted again untold (' . bts_show([$told, $once, $again, $texts()]) . ')');
+    $emptied('Kowalski twice too', ['stream_title' => 'A title of it']);
+    $desk->send('Kowalski twice too');
+    $told = $phone->send('Kowalski twice too');
+    bts_check(($told['ok'] ?? null) === false && $posted('Kowalski twice too') === 1, 'nor what a page types again after another posted it (' . bts_show($told) . ')');
+    // The desk's sign-in ends meanwhile.
+    $emptied('Kowalski signed out meanwhile', ['stream_title' => 'A title of it']);
+    $phone->send('Kowalski signed out meanwhile', ['stream_title' => 'A title of it']);
+    $back = $browser(bts_login($site));
+    $renewed = bts_form_fields(bts_request($site, '/admin/stream-composer.php?renew=1&key=' . $desk->form['composer_request_key'] . '&return_to=%2F', $back->cookies)['body'], 'name="stream_body"');
+    $back->form = array_intersect_key($renewed, ['csrf_token' => 1, 'composer_request_key' => 1]) + $desk->form;
+    $told = $back->send('Kowalski signed out meanwhile');
+    bts_check(($told['ok'] ?? null) === false && $posted('Kowalski signed out meanwhile') === 1, 'also once that page is signed in again (' . bts_show($told) . ')');
+    // The desk has changed the text, the phone posts the older words, and the desk changes its own back to them.
+    $change('Kowalski back');
+    $phone->send('Kowalski back');
+    $told = $desk->send('Kowalski back');
+    $once = $posted('Kowalski back');
+    $desk->takeKey($told);
+    $desk->send('Kowalski back');
+    bts_check(($told['ok'] ?? null) === false && $once === 1 && $posted('Kowalski back') === 2 && $texts() === [], 'nor what it is changed back to (' . bts_show([$told, $once, $texts()]) . ')');
+    // A save that was never confirmed, and its page is emptied but for a title.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski cut off', $refusal));
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
+    $desk->send('', ['stream_title' => 'A title of its own']);
+    $kept = $texts();
+    $desk->open();
+    $desk->discard();
+    $desk->open();
+    bts_check_same([$kept, $texts(), $desk->form['stream_title']], [['Kowalski cut off, unconfirmed'], [], 'A title of its own'], 'A form without words takes no text\'s place, also not of one that may be posted:');
+    $desk->discard();
+    // The phone tries that text, the desk empties its box and writes something new.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski cut off too', $refusal));
+    $phone->open();
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
+    $desk->send('');
+    $phone->send('Kowalski cut off too', $refusal);
+    $desk->send('Kowalski new after it', $refusal);
+    bts_check_same($texts(), ['Kowalski cut off too, unconfirmed', 'Kowalski new after it'], 'and what is written next is beside it, not in its place:');
+
+    // Two tabs with the same copy of this browser's have one key, and were opened with no kept text.
+    share_clear($site);
+    $desk->open();
+    $tab = $browser($desk->cookies);
+    $tab->form = ['composer_page' => str_repeat('a', 32)] + $desk->form;
+    $desk->send('Kowalski in this tab', $refusal);
+    $tab->send('Kowalski in the other tab');
+    bts_check($texts() === ['Kowalski in this tab'] && $posted('Kowalski in the other tab') === 1, 'Two tabs that show the same copy of this browser\'s, changed in both, are two texts too (' . bts_show($texts()) . ')');
+
+    // Refused on the phone while the database can't be written: its session holds it until it can.
+    $change('Kowalski held');
+    $held = ['user_id' => (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn(), 'composer_request_key' => $phone->form['composer_request_key'], 'at' => time() - 60, 'page' => $phone->form['composer_page'], 'from' => $phone->form['composer_from'], 'stream_body' => 'Kowalski held, on the phone'];
+    share_session_edit($site, $phone->cookies, static fn(string $data): string => $data . 'bms_composer_recovery|' . serialize([$held]));
+    $phone->open();
+    bts_check_same($texts(), ['Kowalski held, at the desk', 'Kowalski held, on the phone'], 'What a session held of it meanwhile is kept beside it, though it is older:');
+    $own = share_kept($site)['texts'][0];
+    share_session_edit($site, $desk->cookies, static fn(string $data): string => $data . 'bms_composer_recovery|' . serialize([['user_id' => $held['user_id'], 'stream_body' => 'Kowalski held, at the desk, later'] + $own]));
+    $desk->open();
+    bts_check_same($texts(), ['Kowalski held, at the desk, later', 'Kowalski held, on the phone'], 'and what one page sent later, in the same second, takes the place of its own:');
+
+    // The answer to a refusal never arrives, and the page goes on.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski without an answer', $refusal);
+    $sent = $desk->send('Kowalski without an answer, changed', ['stream_slug' => '']);
+    bts_check(($sent['ok'] ?? null) === true && $texts() === [] && $posted('Kowalski without an answer') === 0 && $posted('Kowalski without an answer, changed') === 1, 'A page whose answer was lost posts its later words in place of the first (' . bts_show($texts()) . ')');
+
+    // One whose save was never confirmed is told apart too, and stays.
+    $change('Kowalski not confirmed');
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
+    $told = $phone->send('Kowalski not confirmed, on the phone');
+    $phone->takeKey($told);
+    bts_check(str_contains((string)($told['message'] ?? ''), 'The previous save could not be confirmed.') && $texts() === ['Kowalski not confirmed, at the desk, unconfirmed', 'Kowalski not confirmed, on the phone'] && ($phone->send('Kowalski not confirmed, on the phone')['ok'] ?? null) === true
+        && $posted('Kowalski not confirmed, on the phone') === 1 && $texts() === ['Kowalski not confirmed, at the desk, unconfirmed'], 'Where the other page\'s save was never confirmed, the phone is told, and both are kept (' . bts_show($texts()) . ')');
+
+    // One whose save is under way, or was never confirmed, stays when another text is refused in another browser.
+    share_clear($site);
+    $phone->open();
+    $desk->open();
+    $desk->send('Kowalski under way elsewhere', $refusal);
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
+    $phone->send('Kowalski refused meanwhile', $refusal);
+    bts_check_same($texts(), ['Kowalski under way elsewhere, unconfirmed', 'Kowalski refused meanwhile'], 'A text whose save is under way stays when another is refused in another browser:');
+    // Other words of the same text, sent while it was being saved: that save is refused in the end.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski sent by both', $refusal);
+    $desk->open();
+    $phone->open();
+    $file = bts_site($site)['root'] . '/admin/quick-post.php';
+    $code = (string)file_get_contents($file);
+    $wait = bts_site($site)['root'] . '/wait';
+    file_put_contents($file, str_replace('$requestStarted = true;', '$requestStarted = true; if (bms_request_text($_POST, "stream_body") === "Kowalski sent by both, at the desk") { touch(' . var_export($wait, true) . '); for ($i = 0; $i < 200 && is_file(' . var_export($wait, true) . '); $i++) { usleep(50000); clearstatcache(); } }', $code));
+    try {
+        $socket = bts_send($site, '/admin/quick-post.php', $desk->cookies, ['stream_submit_action' => 'publish', 'stream_body' => 'Kowalski sent by both, at the desk'] + $refusal + $desk->form);
+        for ($i = 0; $i < 200 && !is_file($wait); $i++) {
+            usleep(50000);
+            clearstatcache();
+        }
+        $told = $phone->send('Kowalski sent by both, on the phone', ['stream_slug' => '']);
+        $during = $texts();
+        unlink($wait);
+        bts_answer($socket);
+    } finally {
+        file_put_contents($file, $code);
+    }
+    $phone->takeKey($told);
+    bts_check_same([str_contains((string)($told['message'] ?? ''), 'The previous save could not be confirmed.'), $during, $texts(), $phone->send('Kowalski sent by both, on the phone', ['stream_slug' => ''])['ok'] ?? null, $texts()],
+        [true, ['Kowalski sent by both, at the desk, unconfirmed', 'Kowalski sent by both, on the phone'], ['Kowalski sent by both, at the desk', 'Kowalski sent by both, on the phone'], true, ['Kowalski sent by both, at the desk']], 'Other words sent while a save is under way are kept beside those that are being saved, and can be sent next:');
+
+    /** $who sends $words, and PHP stops in the middle of that save. */
+    $cut = static function (object $who, string $words) use ($site): void {
+        $file = bts_site($site)['root'] . '/admin/quick-post.php';
+        $code = (string)file_get_contents($file);
+        file_put_contents($file, str_replace('$requestStarted = true;', '$requestStarted = true; exit;', $code));
+        try {
+            $who->send($words, ['stream_slug' => '']);
+        } finally {
+            file_put_contents($file, $code);
+        }
+    };
+    $unsure = static fn(array $answer): bool => ($answer['ok'] ?? null) === false && str_contains((string)($answer['message'] ?? ''), 'The previous save could not be confirmed.');
+    // What was being saved is what has to be looked for, not what stood there before.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski at first', $refusal));
+    $cut($desk, 'Kowalski as it was sent');
+    bts_check_same($texts(), ['Kowalski as it was sent, unconfirmed'], 'A save that never ends leaves the words it was to save:');
+    $said = $desk->send('Kowalski as it was sent', ['stream_slug' => '']);
+    $next = $desk->send('Kowalski and what comes after', ['stream_slug' => '']);
+    $desk->takeKey($next);
+    bts_check_same([$unsure($said), $unsure($next), $desk->send('Kowalski and what comes after', ['stream_slug' => ''])['ok'] ?? null, $texts()], [true, true, true, ['Kowalski as it was sent, unconfirmed']], 'Its page can\'t send those again, and others with the second press, while the first stay to be checked:');
+    // The same from a page that is opened with them now.
+    $phone->open();
+    $phone->form['stream_slug'] = '';
+    $next = $phone->send('Kowalski written on from it');
+    $phone->takeKey($next);
+    bts_check_same([$unsure($next), $phone->send('Kowalski written on from it')['ok'] ?? null, $texts()], [true, true, ['Kowalski as it was sent, unconfirmed']], 'so can a page that is opened with them:');
+    // A page that had made another text of it, and goes back to the words of that save.
+    $change('Kowalski and the older words');
+    $cut($phone, 'Kowalski and the older words');
+    $said = $desk->send('Kowalski and the older words');
+    $desk->takeKey($said);
+    bts_check_same([$unsure($said), $desk->send('Kowalski and something else then')['ok'] ?? null, $texts()], [true, true, ['Kowalski and the older words, unconfirmed']], 'and one that came to say the same goes on with others at once:');
+    // The same words, of another text.
+    share_clear($site);
+    $phone->open();
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski says good morning', $refusal));
+    $cut($desk, 'Kowalski says good morning');
+    $phone->takeKey($phone->send('Kowalski and a link', $refusal));
+    $third->open();
+    $third->form['stream_slug'] = '';
+    $phone->send('Kowalski and a link, changed', $refusal);
+    bts_check_same([$third->send('Kowalski says good morning')['ok'] ?? null, $texts()], [true, ['Kowalski says good morning, unconfirmed', 'Kowalski and a link, changed']], 'The same words, made of another text, are no concern of it:');
+    // Three tabs of one browser: one posts the text, the second is told, tries again, and is refused for its address.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski in the third tab', $refusal));
+    $tabs = [$browser($desk->cookies), $browser($desk->cookies)];
+    foreach ($tabs as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $desk->send('Kowalski in the third tab', ['stream_slug' => '']);
+    $tabs[0]->takeKey($tabs[0]->send(null, ['stream_title' => 'Another title']));
+    $tabs[0]->send(null, $refusal);
+    $told = $tabs[1]->send();
+    bts_check(($told['ok'] ?? null) === false && $posted('Kowalski in the third tab') === 1, 'Each tab of a browser is told by itself, whatever another was told (' . bts_show($told) . ')');
+    // The desk changed a text, and its sign-in ends; the phone has changed it back.
+    $desk->takeKey($change('Kowalski before the sign-in ended'));
+    $phone->open();
+    $phone->send('Kowalski before the sign-in ended', $refusal);
+    $back = $browser(bts_login($site));
+    $renewed = bts_form_fields(bts_request($site, '/admin/stream-composer.php?renew=1&key=' . $desk->form['composer_request_key'] . '&return_to=%2F', $back->cookies)['body'], 'name="stream_body"');
+    $back->form = array_intersect_key($renewed, ['csrf_token' => 1, 'composer_request_key' => 1]) + $desk->form;
+    $back->send('Kowalski after the sign-in ended', $refusal);
+    bts_check_same($texts(), ['Kowalski before the sign-in ended', 'Kowalski after the sign-in ended'], 'What a page has outlasts its sign-in:');
+    // The box of a page with a kept text is emptied, and a place posted without words.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski gives way to a place', $refusal);
+    $desk->open();
+    $sent = $desk->send('', ['stream_slug' => '', 'location_place_id' => (string)$place]);
+    $shown = $desk->open();
+    bts_check_same([$sent['ok'] ?? null, $texts(), $shown['kept']], [true, [], ''], 'A post without words takes the text along that its page had:');
+    $phone->open();
+    $phone->takeKey($phone->send('Kowalski gives way too', $refusal));
+    $phone->takeKey($phone->send('', ['stream_slug' => '']));
+    $sent = $phone->send('', ['stream_slug' => '', 'location_place_id' => (string)$place]);
+    $shown = $phone->open();
+    bts_check_same([$sent['ok'] ?? null, $texts(), $shown['kept'], $phone->send('Kowalski after the place', ['stream_slug' => ''])['ok'] ?? null], [true, [], '', true], 'also once the box was emptied before:');
+    // And a photo.
+    ob_start();
+    imagepng(imagecreatetruecolor(40, 30));
+    $photo = ['stream_media' => ['kowalski.png', 'image/png', (string)ob_get_clean()]];
+    foreach (['at once' => false, 'after an emptied box' => true] as $how => $before) {
+        share_clear($site);
+        $desk->open();
+        $desk->takeKey($desk->send('Kowalski gives way to a photo', $refusal));
+        if ($before) {
+            $desk->takeKey($desk->send('', ['stream_slug' => '']));
+        }
+        $sent = bts_answer(bts_send($site, '/admin/quick-post.php', $desk->cookies, ['stream_body' => '', 'stream_slug' => '', 'stream_submit_action' => 'publish'] + $desk->form, $photo));
+        $shown = $desk->open();
+        bts_check_same([$sent['status'], str_contains($shown['says'], 'Media posted to the stream.'), $texts(), $shown['body'], $shown['kept'], $desk->send('Kowalski after the photo', ['stream_slug' => ''])['ok'] ?? null], [302, true, [], '', '', true], 'A photo without words, ' . $how . ', takes it along too:');
+        // That save never ends.
+        share_clear($site);
+        $desk->open();
+        $desk->takeKey($desk->send('Kowalski gives way to a photo', $refusal));
+        if ($before) {
+            $desk->takeKey($desk->send('', ['stream_slug' => '']));
+        }
+        $cut($desk, '');
+        $shown = $desk->open();
+        bts_check_same([$shown['body'], $shown['kept'], $desk->send('Kowalski after a photo that never came', ['stream_slug' => ''])['ok'] ?? null, $texts()], ['', '', true, []], 'and when its save never ends, the composer is free again once it is opened:');
+    }
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE title = 'Checked in at Kowalski Home' OR title LIKE 'Media post from %'");
+    // Another page still shows the text that the photo took along.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski and the photo', $refusal));
+    $phone->open();
+    $phone->form['stream_slug'] = '';
+    bts_answer(bts_send($site, '/admin/quick-post.php', $desk->cookies, ['stream_body' => '', 'stream_slug' => '', 'stream_submit_action' => 'publish'] + $desk->form, $photo));
+    $told = $phone->send();
+    $phone->takeKey($told);
+    bts_check_same([str_starts_with((string)($told['message'] ?? ''), 'This text was discarded in another tab or browser'), $phone->send()['ok'] ?? null], [true, true], 'The page that still shows such a text isn\'t told that it was saved:');
+    // Its own page can still have the form, as when the answer was lost.
+    $beside = $desk->send('Kowalski beside the photo', ['stream_slug' => '']);
+    bts_check(str_starts_with((string)($beside['message'] ?? ''), 'Another text was already saved from this form'), 'and the page that posted the photo is told that its form was saved already (' . bts_show($beside) . ')');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE title LIKE 'Media post from %'");
+    // A text is discarded while it is being saved. A page that still shows it is told that it may be posted, and then it is.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski in a slow save', $refusal));
+    $phone->open();
+    $phone->form['stream_slug'] = '';
+    $slow = bts_site($site)['root'] . '/slow';
+    $form = bts_site($site)['root'] . '/admin/quick-post.php';
+    $whole = (string)file_get_contents($form);
+    file_put_contents($form, str_replace('$requestStarted = true;', '$requestStarted = true; if (bms_request_text($_POST, "stream_title") === "Slow") { touch(' . var_export($slow, true) . '); for ($i = 0; $i < 200 && is_file(' . var_export($slow, true) . '); $i++) { usleep(50000); clearstatcache(); } }', $whole));
+    try {
+        $socket = bts_send($site, '/admin/quick-post.php', $desk->cookies, ['stream_submit_action' => 'publish', 'stream_title' => 'Slow', 'stream_slug' => '', 'stream_body' => 'Kowalski in a slow save'] + $desk->form);
+        for ($i = 0; $i < 200 && !is_file($slow); $i++) {
+            usleep(50000);
+            clearstatcache();
+        }
+        $third->open();
+        $third->discard();
+        $said = [$phone->send()];
+        $phone->takeKey($said[0]);
+        unlink($slow);
+        bts_answer($socket);
+        $said[] = $phone->send();
+        $phone->takeKey($said[1]);
+    } finally {
+        file_put_contents($form, $whole);
+    }
+    $once = $posted('Kowalski in a slow save');
+    bts_check(str_starts_with((string)($said[0]['message'] ?? ''), 'The previous save could not be confirmed.') && str_starts_with((string)($said[1]['message'] ?? ''), 'This text was saved already') && $once === 1 && ($phone->send()['ok'] ?? null) === true, 'A page that was told that a text may be posted is told once it is (' . bts_show([$said, $once]) . ')');
+    // The desk changed a text and goes back to the words that the phone still has: that save never ends.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski back at six', $refusal);
+    foreach ([$desk, $phone] as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $desk->takeKey($desk->send('Kowalski now at seven', $refusal));
+    $phone->takeKey($phone->send('Kowalski back at six', $refusal));
+    $both = $texts();
+    $cut($desk, 'Kowalski back at six');
+    $left = $texts();
+    $shown = $phone->open();
+    $phone->discard();
+    bts_check_same([$both, $left, str_starts_with($shown['kept'], 'This text may not have been posted.'), $texts()], [['Kowalski now at seven', 'Kowalski back at six'], ['Kowalski back at six, unconfirmed'], true, []], 'The same words of two pages are one text while one of them saves them, too, and Discard clears it:');
+    // The words from before a save that never ended were never sent.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski before that save', $refusal);
+    foreach ([$desk, $phone] as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $cut($phone, 'Kowalski in that save');
+    $phone->open();
+    $phone->discard();
+    $told = $desk->send('Kowalski before that save');
+    $desk->takeKey($told);
+    bts_check_same([str_starts_with((string)($told['message'] ?? ''), 'This text was discarded in another tab or browser'), $desk->send('Kowalski before that save')['ok'] ?? null], [true, true], 'Once a text whose save never ended is discarded, a page with the words from before it can send those:');
+    // Ten are kept, and the older words of one of them are posted.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski of ten', $refusal);
+    share_kept($site, static fn(array $kept): array => ['texts' => array_map(static fn(int $number): array => ['composer_request_key' => bin2hex(random_bytes(16)), 'at' => time(), 'pages' => [], 'from' => '', 'stream_body' => 'Kowalski of ten, ' . $number], range(1, 10))] + $kept);
+    foreach ([$desk, $phone] as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $desk->send('Kowalski of ten, changed', $refusal);
+    $sent = $phone->send();
+    bts_check_same([$phone->form['stream_body'], $sent['ok'] ?? null, count($texts()), $texts()[0]], ['Kowalski of ten, 1', true, 10, 'Kowalski of ten, changed'], 'A text that is being posted takes no other\'s place among the ten:');
+    // A save is refused, and the database can't be written just then.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski before the database went', $refusal));
+    $app = bts_site($site)['root'] . '/_bonumark_stream/app/composer.php';
+    $whole = (string)file_get_contents($app);
+    file_put_contents($app, str_replace("    try {\n        return bms_composer_change(\$change);\n", "    try {\n        throw new RuntimeException('No database.');\n", $whole));
+    try {
+        $refused = $desk->send('Kowalski when the database went', $refusal);
+    } finally {
+        file_put_contents($app, $whole);
+    }
+    $meanwhile = $texts();
+    $shown = $desk->open();
+    bts_check_same([str_contains((string)($refused['message'] ?? ''), 'Slug is too long.'), $meanwhile, $shown['body'], $shown['kept'], $texts(), $desk->send(null, ['stream_slug' => ''])['ok'] ?? null], [true, ['Kowalski when the database went, unconfirmed'], 'Kowalski when the database went', 'This text was not posted yet. Post it or discard it.', ['Kowalski when the database went'], true], 'A save that was refused isn\'t called uncertain, though the record couldn\'t say so at once:');
+    // The phone let go of a text first, then the desk, but for a title; a third page still sends it.
+    share_clear($site);
+    $desk->open();
+    $desk->takeKey($desk->send('Kowalski let go twice', $refusal));
+    $phone->open();
+    $third->open();
+    $phone->send('', ['stream_slug' => '']);
+    $desk->send('', ['stream_slug' => '', 'stream_title' => 'A title of the desk']);
+    $third->send('Kowalski let go twice', ['stream_slug' => '']);
+    $desk->open();
+    bts_check_same([$texts(), $desk->form['stream_title']], [[], 'A title of the desk'], 'A title left in an emptied form stays, whoever let go of its text first:');
+    $desk->discard();
+
+    // So can another tab of the same browser, whose session knows of the save.
+    $change('Kowalski in one browser');
+    $tab = $browser($desk->cookies);
+    $tab->form = ['composer_from' => $phone->form['composer_from'], 'composer_page' => str_repeat('a', 32)] + $desk->form;
+    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true, 'was' => $phone->form['composer_from']] + $kept['texts'][0]]] + $kept);
+    share_session_edit($site, $desk->cookies, static fn(string $data): string => (string)preg_replace('/(s:32:"' . $desk->form['composer_request_key'] . '";a:\d+:\{[^}]*s:5:"state";)s:5:"ready"/', '$1s:7:"working"', $data, 1, $edits) . ($edits === 1 ? '' : throw new RuntimeException('The session has no such form.')));
+    $tab->takeKey($tab->send('Kowalski in one browser, in the other tab'));
+    bts_check_same([$texts(), $tab->send('Kowalski in one browser, in the other tab')['ok'] ?? null], [['Kowalski in one browser, at the desk, unconfirmed', 'Kowalski in one browser, in the other tab'], true], 'Other words sent from another tab while a save is under way can be sent again too:');
+
+    // Discarded there while it was being saved, and then refused.
+    share_clear($site);
+    $desk->open();
+    $desk->send('Kowalski let go of', $refusal);
+    $desk->open();
+    file_put_contents($file, str_replace('$requestStarted = true;', '$requestStarted = true; bms_composer_change(static fn(array &$kept) => bms_composer_let_go($kept, $requestKey, ["saved" => false, "unconfirmed" => true])); throw new RuntimeException("Refused meanwhile.");', $code));
+    try {
+        $told = $desk->send('Kowalski let go of');
+    } finally {
+        file_put_contents($file, $code);
+    }
+    bts_check(($told['message'] ?? '') === 'Refused meanwhile.' && ($told['kept'] ?? null) === false && $texts() === [], 'One discarded elsewhere while it was being saved doesn\'t come back, and the answer doesn\'t say that it is kept (' . bts_show([$told['kept'] ?? null, $texts()]) . ')');
+
+    // A page from before an upgrade doesn't say which it is, nor what it was opened with.
+    $old = static function (object $page): void {
+        unset($page->form['composer_page'], $page->form['composer_from']);
+    };
+    $change('Kowalski from before');
+    $old($phone);
+    $phone->send('Kowalski from before, on the phone');
+    bts_check($posted('Kowalski from before, on the phone') === 1 && $texts() === ['Kowalski from before, at the desk'], 'What a page opened before an upgrade posts leaves what another page made of the text (' . bts_show($texts()) . ')');
+    share_clear($site);
+    $desk->open();
+    $old($desk);
+    $desk->send('Kowalski of an old page', $refusal);
+    $desk->send('Kowalski of an old page, corrected', ['stream_slug' => '']);
+    bts_check($posted('Kowalski of an old page, corrected') === 1 && $texts() === [], 'and what it posts after a refusal takes the place of its own (' . bts_show($texts()) . ')');
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+bts_section('What the composer keeps when the database can\'t be asked', static function () use ($context, $browser, $refusal): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'posted' => $posted, 'share' => $share] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $desk = $browser(share_owner($site));
+    $desk->open();
+    $desk->send('Kowalski kept before', $refusal);
+    $older = $browser($desk->cookies);
+    $older->open();
+    $older->form['stream_slug'] = '';
+    $pdo->exec("RENAME TABLE `{$prefix}autosaves` TO `{$prefix}autosaves_away`");
+    try {
+        $page = $desk->open();
+        $desk->form['stream_slug'] = '';
+        $fresh = $desk->send('Kowalski posted all the same');
+        $desk->open();
+        $desk->send('Kowalski refused meanwhile', $refusal);
+        $shared = $share($desk->cookies, ['title' => '', 'text' => 'Kowalski shared meanwhile', 'url' => '']);
+        $kept = $older->send();
+        $older->discard();
+        $said = $desk->open();
+    } finally {
+        $pdo->exec("RENAME TABLE `{$prefix}autosaves_away` TO `{$prefix}autosaves`");
+    }
+    bts_check($page['status'] === 200 && $page['body'] === '' && $page['kept'] === '' && ($fresh['ok'] ?? null) === true && $posted('Kowalski posted all the same') === 1, 'The composer opens without it, and posts (HTTP ' . $page['status'] . ')');
+    bts_check(($kept['ok'] ?? null) === false && str_starts_with((string)($kept['message'] ?? ''), 'It can\'t be told right now whether this text was posted already, so it was not posted.') && str_contains($said['says'], 'The text could not be discarded. It is still kept.') && $posted('Kowalski kept before') === 0, 'A kept text is neither posted nor discarded by an older page then, and the page says so (' . bts_show($kept['message'] ?? '') . ')');
+    $all = [];
+    $phone = $browser(bts_login($site));
+    $phone->open();
+    $desk->open();
+    for ($turn = 0; $turn < 4; $turn++) {
+        $all[] = $phone->open()['body'];
+        $phone->discard();
+    }
+    bts_check($shared['status'] === 302 && $all === ['Kowalski kept before', 'Kowalski refused meanwhile', 'Kowalski shared meanwhile', ''], 'Nothing is lost: with the database back, all of it is there, in each browser (' . bts_show($all) . ')');
+    // Larger than the database takes in one statement: the session keeps it, and the page is shown.
+    $packet = (int)$pdo->query('SELECT @@GLOBAL.max_allowed_packet')->fetchColumn();
+    /** Whether the page opens, and how long the text in its composer is. */
+    $length = static fn(object $of): array => [$of->open()['status'], strlen((string)$of->form['stream_body'])];
+    try {
+        $pdo->exec('SET GLOBAL max_allowed_packet = 1048576');
+    } catch (PDOException) {
+        bts_skip('A text larger than the database takes', 'This database user can\'t set max_allowed_packet.');
+        $packet = 0;
+    }
+    if ($packet > 0) {
+        try {
+            $desk->open();
+            $desk->send('Kowalski ' . str_repeat('long ', 300000));
+            $seen = [$length($desk), $length($phone)];
+        } finally {
+            $pdo->exec('SET GLOBAL max_allowed_packet = ' . $packet);
+        }
+        bts_check_same([...$seen, $length($desk), $length($phone)], [[200, 1500009], [200, 0], [200, 1500009], [200, 1500009]], 'A text larger than the database takes stays in its session until it does, and no page fails:');
+        $phone->discard();
+    }
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
+bts_section('What a session held before an upgrade', static function () use ($context, $browser): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'posted' => $posted] = $context;
+    $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+    $text = static fn(string $words, string $key): array => ['composer_request_key' => $key, 'user_id' => $owner, 'stream_body' => $words, 'stream_title' => '', 'return_to' => '/'];
+    $shared = static fn(string $words): array => ['title' => '', 'text' => $words, 'url' => '', 'created_at' => time(), 'sent_signed_out' => true];
+    /** Leave $held in the session of a browser that was signed in before the upgrade. */
+    $leave = static function (array $held, array $more = []) use ($site, $browser): object {
+        $of = $browser(bts_login($site));
+        share_session_edit($site, $of->cookies, static function (string $data) use ($held, $more): string {
+            foreach ($held as $name => $value) {
+                $data .= $name . '|' . serialize($value);
+            }
+            foreach ($more as $pattern => $with) {
+                $data = (string)preg_replace($pattern, $with, $data);
+            }
+            return $data;
+        });
+        return $of;
+    };
+    $requests = static fn(array $states): array => ['bms_composer_requests' => array_map(static fn(string $state): array => ['state' => $state, 'user_id' => $owner, 'created' => time()], $states)];
+    $keys = array_map(static fn(int $number): string => md5('kowalski before ' . $number), range(0, 5));
+
+    // v0.8.11 kept one text and one share, without a list.
+    share_clear($site);
+    $desk = $leave(['bms_composer_recovery' => $text('Kowalski of v0.8.11', $keys[0]), 'bms_share_target_pending' => $shared('Kowalski shared to v0.8.11')] + $requests([$keys[0] => 'ready']));
+    // The composer was open before the upgrade, and is sent after it.
+    $phone = $browser(bts_login($site));
+    $desk->open();
+    $seen = [$phone->open()['body']];
+    $sent = $desk->send();
+    $next = $phone->open();
+    $seen[] = $next['body'];
+    bts_check($seen === ['Kowalski of v0.8.11', 'Kowalski shared to v0.8.11'] && $next['notice'] && ($sent['ok'] ?? null) === true && $posted('Kowalski of v0.8.11') === 1, 'What a session of v0.8.11 held is there in each browser, posted once, and its share comes next, with its notice (' . bts_show($seen) . ')');
+
+    // Lists, and one whose save was never confirmed.
+    share_clear($site);
+    $desk = $leave(['bms_composer_recovery' => [$text('Kowalski unsure', $keys[1]), $text('Kowalski second', $keys[2])], 'bms_share_target_pending' => [$shared('Kowalski waits')]] + $requests([$keys[1] => 'working', $keys[2] => 'ready']));
+    $desk->open();
+    $phone = $browser(bts_login($site));
+    $seen = [$phone->open()['body']];
+    $phone->discard();
+    $page = $phone->open();
+    $seen[] = $page['body'];
+    bts_check($seen === ['Kowalski second', 'Kowalski unsure'] && str_starts_with($page['kept'], 'This text may not have been posted.'), 'Lists are taken over in their order, and the one that was not confirmed says so (' . bts_show($seen) . ')');
+
+    // The first page after the upgrade finds a sign-in that ended by itself, or is the sign-out.
+    foreach (['whose idle time was over' => static fn(object $of) => bts_request($site, '/', $of->cookies), 'that signed out' => static fn(object $of) => bts_request($site, '/admin/logout.php', $of->cookies, ['csrf_token' => $of->token])] as $what => $first) {
+        share_clear($site);
+        $desk = $leave(['bms_composer_recovery' => $text('Kowalski ' . $what, $keys[3])] + $requests([$keys[3] => 'ready']), $what === 'that signed out' ? [] : ['/bms_active_at\|i:\d+/' => 'bms_active_at|i:' . (time() - 90000)]);
+        $desk->token = '';
+        share_session_edit($site, $desk->cookies, static function (string $data) use ($desk): string {
+            $desk->token = preg_match('/csrf_token\|s:\d+:"([^"]+)"/', $data, $token) === 1 ? $token[1] : '';
+            return $data;
+        });
+        $first($desk);
+        bts_check_same($browser(bts_login($site))->open()['body'], 'Kowalski ' . $what, 'One of a session ' . $what . ' is there too:');
+    }
+    share_clear($site);
+    $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski %'");
+});
+
 bts_section('A request that shows no one the composer takes nothing', static function () use ($context): void {
     ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer] = $context;
     $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $words = 'Harbour lights at dusk.';
     $settings = bts_form_fields(bts_request($site, '/admin/settings-reading.php', $owner)['body'], 'name="sitemap_include_profiles"');
     /** Leave a share and a notice waiting for the next page. */
@@ -967,7 +2006,7 @@ bts_section('A signed-out sender who is refused sees why', static function () us
     try {
         $unkept = $share($phone, $shared, [], ['bind' => '127.0.0.3']);
         bts_check($refused($unkept, 503, 'What you shared could not be kept while you sign in. Sign in first, then share it again.'), 'A share that cannot be kept is refused on a page that says to sign in first (HTTP ' . $unkept['status'] . ')');
-        $owner = bts_login($site);
+        $owner = share_owner($site);
         $signedIn = $share($owner, $shared, [], ['bind' => '127.0.0.3']);
         bts_check(str_ends_with($signedIn['location'], '/?bms-shared=1') && $composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['ready'], 'Signed in, a share reaches the composer all the same');
         $unread = bts_request($site, '/admin/share-target.php?pending=' . $waiting, $owner);
@@ -987,7 +2026,7 @@ bts_section('A signed-in owner\'s share', static function () use ($context, $pos
     ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'shared' => $shared, 'share' => $share, 'rows' => $rows, 'composer' => $composer, 'posts' => $posts] = $context;
     $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
     $before = count($rows());
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $sent = $share($owner, $shared);
     bts_check($sent['status'] === 302 && str_ends_with($sent['location'], '/?bms-shared=1') && count($rows()) === $before, 'A signed-in owner\'s share opens the composer, and no record is kept (' . $sent['location'] . ')');
     $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
@@ -995,10 +2034,46 @@ bts_section('A signed-in owner\'s share', static function () use ($context, $pos
     bts_check($posts() === $postsBefore, 'No share was published or saved as a post');
 });
 
+bts_section('A share sent as another page signs the browser back in', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer] = $context;
+    // The app is open in a remembered browser whose sign-in has ended. Its page asks the site by itself, and at the
+    // same moment something is shared: the page's request comes first and has the device's new cookies.
+    foreach (['whose session PHP has cleaned up' => null, 'whose session is idle' => 90000] as $which => $idle) {
+        share_clear($site);
+        $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+        $browser = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);
+        $pdo->exec("UPDATE `{$prefix}remember_tokens` SET created_at = created_at - INTERVAL 1 HOUR, last_used_at = last_used_at - INTERVAL 1 HOUR");
+        if ($idle === null) {
+            array_map('unlink', glob(bts_site($site)['root'] . '/sessions/sess_*') ?: []);
+        } else {
+            share_session_edit($site, $browser, static fn(string $data): string => (string)preg_replace('/bms_active_at\|i:\d+/', 'bms_active_at|i:' . (time() - $idle), $data));
+        }
+        $shared = $browser;
+        $waiting = count($context['rows']());
+        bts_request($site, '/', $browser);
+        $answer = $share($shared, ['title' => '', 'text' => 'Kowalski shared meanwhile', 'url' => '']);
+        $path = [];
+        for ($at = $answer['location']; $at !== '' && count($path) < 6; $at = $answer['location']) {
+            $path[] = (string)parse_url($at, PHP_URL_PATH);
+            $answer = bts_request($site, $at, $browser);
+        }
+        $shown = $composer($answer['body']);
+        bts_check($shown['body'] === 'Kowalski shared meanwhile' && count(share_kept($site)['texts']) === 1 && count($context['rows']()) === $waiting, 'In a browser ' . $which . ', what is shared at that moment is in the composer (' . bts_show([$path, $shown['body']]) . ')');
+        bts_check(str_contains($answer['body'], 'This text came from a share sent while signed out. Check it before you post.'), 'and it says that it was sent while signed out');
+    }
+    // Another browser that is signed in gets nothing from the way back to it.
+    share_clear($site);
+    $signedOut = [];
+    $token = [];
+    parse_str((string)parse_url($share($signedOut, ['title' => '', 'text' => 'Kowalski of nobody', 'url' => ''])['location'], PHP_URL_QUERY), $token);
+    $other = bts_request($site, (string)($token['return_to'] ?? ''), $browser);
+    bts_check($other['status'] === 302 && share_kept($site)['texts'] === [] && share_kept($site)['shares'] === [], 'A share sent signed out by itself still doesn\'t open in a session that signed in before it');
+});
+
 bts_section('A page no one sees takes nothing', static function () use ($context): void {
     ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'share' => $share, 'composer' => $composer] = $context;
     $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     bts_request($site, '/admin/quick-post.php', $owner, ['stream_submit_action' => 'publish', 'stream_body' => 'Kowalski for the editor'] + bts_form_fields(bts_request($site, '/', $owner)['body'], 'name="stream_body"'));
     $post = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
     bts_request($site, '/', $owner);
@@ -1035,7 +2110,7 @@ bts_section('A share no website started', static function () use ($context, $pos
     $noSite = ['Origin: null', 'Sec-Fetch-Site: none', 'Sec-Fetch-Mode: navigate', 'Sec-Fetch-Dest: document'];
     $text = "Field notes\n\nLow tide at dawn.\n\nhttps://example.com/tide";
 
-    $owner = bts_login($site);
+    $owner = share_owner($site);
     $sent = $share($owner, $shared, $noSite);
     $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
     bts_check($sent['status'] === 302 && str_ends_with($sent['location'], '/?bms-shared=1') && $filled['body'] === $text, 'Signed in, a share with Origin: null and Sec-Fetch-Site: none opens the composer with what was shared (HTTP ' . $sent['status'] . ')');

@@ -97,10 +97,12 @@ function bms_revision_with_file_text(array $revision): array
 /**
  * Whether $revision has something to restore: its text, in the database or
  * in its file under content/revisions/ (bms_revision_with_file_text()), or,
- * for a Stream Post's revision, an image or a Local Place, which a Stream
- * Post without text shows. Restoring a revision with none of them would
- * save the post as the editor's placeholder, so View, Compare and the
- * Revisions list offer no Restore for it, and both restores refuse it.
+ * for a Stream Post's revision, an image or a place, which a Stream Post
+ * without text shows. A place counts by its ID, or, where the post has none
+ * for it, as for one that an import brought, by its name or its town.
+ * Restoring a revision with none of them would save the post as the editor's
+ * placeholder, so View, Compare and the Revisions list offer no Restore for
+ * it, and both restores refuse it.
  */
 function bms_revision_has_content(array $revision): bool
 {
@@ -112,9 +114,8 @@ function bms_revision_has_content(array $revision): bool
         return false;
     }
     $frontMatter = json_decode((string)($revision['content_front_matter'] ?? ''), true);
-    $media = is_array($frontMatter) ? ($frontMatter['featured_media'] ?? '') : '';
-    $place = is_array($frontMatter) ? ($frontMatter['location_place_id'] ?? 0) : 0;
-    return (is_string($media) && trim($media) !== '') || (is_scalar($place) && (int)$place > 0);
+    $value = static fn(string $field): string => is_array($frontMatter) && is_scalar($frontMatter[$field] ?? null) ? trim((string)$frontMatter[$field]) : '';
+    return $value('featured_media') !== '' || (int)$value('location_place_id') > 0 || $value('location_name') . $value('location_locality') !== '';
 }
 
 /**
@@ -801,14 +802,27 @@ function bms_get_autosave(string $draftKey): ?array
     return $row;
 }
 
-function bms_delete_autosave(string $draftKey): void
+/**
+ * Deletes the signed-in user's autosave under $draftKey. With $time and
+ * $editor, as the editor was told them when it was shown a copy, only that
+ * copy: one that was kept there since stays.
+ */
+function bms_delete_autosave(string $draftKey, ?string $time = null, string $editor = ''): void
 {
     if (!bms_is_installed()) {
         return;
     }
-    $draftKey = substr(hash('sha256', trim($draftKey) !== '' ? $draftKey : 'editor'), 0, 64);
-    $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('autosaves') . ' WHERE draft_key = :draft_key AND user_id = :user_id');
-    $stmt->execute(['draft_key' => $draftKey, 'user_id' => bms_current_user_id()]);
+    $where = '';
+    $values = ['draft_key' => substr(hash('sha256', trim($draftKey) !== '' ? $draftKey : 'editor'), 0, 64), 'user_id' => bms_current_user_id()];
+    if ($time !== null) {
+        $kept = bms_get_autosave($draftKey);
+        if ($kept === null || (string)$kept['updated_at'] !== $time || (string)($kept['fields']['autosave_editor'] ?? '') !== $editor) {
+            return;
+        }
+        $where = ' AND updated_at = :time AND fields_json = :fields';
+        $values += ['time' => $time, 'fields' => (string)$kept['fields_json']];
+    }
+    bms_db()->prepare('DELETE FROM ' . bms_table('autosaves') . ' WHERE draft_key = :draft_key AND user_id = :user_id' . $where)->execute($values);
 }
 
 /**

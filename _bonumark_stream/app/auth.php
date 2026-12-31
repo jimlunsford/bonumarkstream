@@ -49,7 +49,8 @@ bms_send_security_headers();
  * Otherwise it is removed with the cookie the site was about to send for it
  * (bms_discard_new_session()), so the request leaves no session file and
  * sets no new session cookie. A remembered-device cookie that matches no
- * device is removed, as before.
+ * device is removed, as before. One from just before another page renewed
+ * the device stays (bms_remembered_device_went_to_another()).
  *
  * A request without a session still gets the no-cache headers PHP sends for
  * a session: pages differ for signed-in visitors, and a page's form token
@@ -81,10 +82,25 @@ function bms_resume_session(): void
         return;
     }
     if ($rememberCookie !== '' && bms_is_installed() && bms_remember_cookie_names_device()) {
+        bms_session_started_for_device(true);
         bms_end_idle_sign_in();
         return;
     }
     bms_discard_new_session();
+}
+
+/**
+ * Whether this request started its session, a new and empty one, only for
+ * the remembered device to sign the browser back in with
+ * (bms_resume_session(), bms_end_idle_sign_in()). $set records it.
+ */
+function bms_session_started_for_device(?bool $set = null): bool
+{
+    static $started = false;
+    if ($set !== null) {
+        $started = $set;
+    }
+    return $started && session_status() === PHP_SESSION_ACTIVE;
 }
 
 /**
@@ -93,7 +109,10 @@ function bms_resume_session(): void
  * about to send for it. The browser's own session cookie, which names no
  * session, is deleted, so it stops sending it, at the site's path and at
  * the path PHP's session.cookie_path names, where a build that left the
- * cookie to PHP could have set it (bms_remove_session_cookie()). The
+ * cookie to PHP could have set it (bms_remove_session_cookie()). It stays
+ * when another page of this browser has the remembered device
+ * (bms_remembered_device_went_to_another()): the browser may have that
+ * page's session by now, in a cookie of the same name. The
  * request's other cookies, such as the removal of a remembered-device
  * cookie that matched no device, are still sent. A later sign-in on this
  * request starts a session of its own.
@@ -106,7 +125,7 @@ function bms_discard_new_session(): void
         return;
     }
     bms_take_back_session_cookies();
-    if (bms_cookie_text(bms_session_cookie_name()) !== '') {
+    if (bms_cookie_text(bms_session_cookie_name()) !== '' && !bms_remembered_device_went_to_another()) {
         bms_remove_session_cookie(true);
     }
 }
@@ -189,7 +208,9 @@ function bms_end_idle_sign_in(): void
         bms_clear_session_work();
         if (bms_remember_login_enabled() && bms_cookie_text(bms_remember_cookie_name()) !== '') {
             $_SESSION = ['bms_handed_to_device_at' => $now];
-            if (!bms_regenerate_session(false, [])) {
+            if (bms_regenerate_session(false, [])) {
+                bms_session_started_for_device(true);
+            } else {
                 // PHP couldn't give the browser a new session, as after
                 // output: this one is emptied instead.
                 $_SESSION = [];
@@ -223,10 +244,13 @@ function bms_session_handed_to_device(): bool
  * Clear what belongs to this session alone before it ends: an import
  * preview and the files it staged, and an unfinished export, which can hold
  * a private database copy. Signing out never fails; the temporary file
- * sweep removes what stays behind.
+ * sweep removes what stays behind. What the composer keeps belongs to the
+ * account: a text that is still in the session is put with it first
+ * (bms_composer_take_over_session()).
  */
 function bms_clear_session_work(): void
 {
+    bms_keep_session_texts((int)($_SESSION['bms_user_id'] ?? 0));
     if (!empty($_SESSION['bms_import_preview'])) {
         try {
             require_once __DIR__ . '/importers.php';
@@ -242,6 +266,15 @@ function bms_clear_session_work(): void
         } catch (Throwable $e) {
             error_log('Bonumark Stream could not remove the unfinished export at sign-out: ' . $e->getMessage());
         }
+    }
+}
+
+/** Put the texts and shares that the composer left in this session with the account $userId, whose they are. */
+function bms_keep_session_texts(int $userId): void
+{
+    if ($userId > 0 && (!empty($_SESSION['bms_composer_recovery']) || !empty($_SESSION['bms_share_target_pending']))) {
+        require_once __DIR__ . '/composer.php';
+        bms_composer_take_over_session($userId);
     }
 }
 
@@ -320,13 +353,14 @@ function bms_user_session_version(array $user): int
  * sign-in it was remembered with (bms_restore_remembered_login()). A notice
  * that waits for the next page is for the account it was made for: when the
  * session was another's, it goes, and so do the names of that account's
- * editor copies.
+ * editor copies. Its texts go to that account.
  */
 function bms_bind_login_session(array $user, ?int $signedInAt = null): void
 {
     $before = (int)($_SESSION['bms_user_id'] ?? $_SESSION['bms_session_was_of'] ?? 0);
     if ($before > 0 && $before !== (int)$user['id']) {
-        unset($_SESSION['flash'], $_SESSION['bms_account_notice'], $_SESSION['bms_saved_editor_copies']);
+        bms_keep_session_texts($before);
+        unset($_SESSION['flash'], $_SESSION['bms_account_notice'], $_SESSION['bms_saved_editor_copies'], $_SESSION['bms_composer_recovery'], $_SESSION['bms_share_target_pending']);
     }
     unset($_SESSION['bms_session_was_of']);
     $_SESSION['bms_logged_in'] = true;

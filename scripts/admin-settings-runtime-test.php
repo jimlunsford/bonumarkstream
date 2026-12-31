@@ -282,6 +282,7 @@ foreach (['Boats & weather', 'Say "hi" & <a href="https://example.test/?a=1&b=2"
 // A screen left open in another tab changes only what is changed in it.
 $tabs = [
     '/admin/settings.php' => ['name="site_name"', ['site_name' => 'Saved in the newer tab', 'site_tagline' => 'A newer tagline', 'timezone' => 'Asia/Tokyo'], ['site_tagline' => 'Typed in the older tab']],
+    '/admin/site-identity.php' => ['name="site_footer_text"', ['site_name' => 'Named in the newer tab', 'site_tagline' => 'A tagline of the newer tab', 'show_powered_by' => null], ['site_footer_text' => 'Typed in the older tab']],
     '/admin/settings-writing.php' => ['name="default_editor_mode"', ['default_editor_mode' => 'markdown', 'media_upload_limit_mb' => '17', 'autosave_enabled' => null], ['media_privacy_mode' => 'strict']],
     '/admin/settings-reading.php' => ['name="stream_posts_per_page"', ['stream_posts_per_page' => '7', 'stream_show_dates' => null, 'sitemap_include_profiles' => '1', 'remember_login_enabled' => '1'], ['stream_index_policy' => 'all', 'sitemap_include_pages' => null]],
 ];
@@ -311,6 +312,13 @@ foreach ($tabs as $path => [$marker, $newer, $older]) {
     $key = array_key_first($newer);
     bts_check($value($key) === $tab[$key], 'A form from before an upgrade saves all it shows, as before (' . $key . ': ' . $value($key) . ')');
 }
+// One of Site Identity's that is refused comes back, and is still the older tab's.
+$tab = $identityForm();
+bts_request($site, '/admin/site-identity.php', $sessions['owner'], ['site_name' => 'Named meanwhile', 'site_tagline' => 'Said meanwhile'] + $identityForm());
+$refused = bts_request($site, '/admin/site-identity.php', $sessions['owner'], ['site_footer_text' => 'Typed before it was refused', 'favicon_action' => 'upload'] + $tab)['body'];
+$back = bts_form_fields((string)$refused, 'name="site_footer_text"');
+bts_request($site, '/admin/site-identity.php', $sessions['owner'], ['favicon_action' => 'keep'] + $back);
+bts_check([$back['site_footer_text'], $value('site_footer_text'), $value('site_name'), $value('site_tagline')] === ['Typed before it was refused', 'Typed before it was refused', 'Named meanwhile', 'Said meanwhile'], 'Refused there and saved again, Site Identity stores what was typed, and keeps what the newer tab saved (' . bts_show([$value('site_name'), $value('site_tagline')]) . ')');
 $tab = $general();
 bts_request($site, '/admin/settings.php', $sessions['owner'], ['site_admin_email' => 'newer@example.test', 'current_password' => BTS_OWNER_PASSWORD] + $general());
 bts_expect($value('site_admin_email') === 'newer@example.test', 'The newer tab saves another Admin email, with the password');

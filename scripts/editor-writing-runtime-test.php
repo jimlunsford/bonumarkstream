@@ -32,9 +32,11 @@
  * In Chrome, scripts/editor-writing-browser-test.cjs does the rest with key
  * presses, clicks and the clipboard: bold with italics inside, bold that ends
  * in a web address, typing in bold and italics, code boxes, pastes and undo,
- * Bullets and Numbers, media and rules, a button whose save was stopped, one
- * post in two editors, New Page after Back, the kept copy, Quick edit and the
- * composer.
+ * Bullets and Numbers, media and rules, a text longer than its pane, a button
+ * whose save was stopped, one post in two editors, Discard beside a newer
+ * copy, what is typed on after a refused save, New Page after Back, the kept
+ * copy, Quick edit, the composer, texts written while signed out in two tabs,
+ * and a text the composer keeps in two browsers.
  *
  * BMS_EDITOR_WRITING_TEST_SOURCE optionally selects the application tree to
  * test. Requires Chrome and playwright-core (NODE_PATH), and BMS_DB_* with
@@ -72,10 +74,10 @@ $ids = bts_run($site, <<<'PHP'
     foreach (['code' => 'draft', 'paste' => 'draft', 'intent' => 'draft', 'intentScheduled' => 'scheduled', 'twopost' => 'draft', 'quick' => 'published', 'stale' => 'draft', 'other' => 'draft', 'out' => 'scheduled', 'refused' => 'draft', 'emptied' => 'published', 'time' => 'scheduled', 'copies' => 'published'] as $name => $status) {
         $ids[$name] = $make('writing-' . strtolower($name), $status);
     }
-    foreach (['trashed' => 'published', 'autosaved' => 'draft'] as $name => $status) {
+    foreach (['trashed' => 'published', 'autosaved' => 'draft', 'typedon' => 'draft'] as $name => $status) {
         $ids[$name] = $make('writing-' . $name, $status);
     }
-    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage', 'trashedPage', 'autosavedPage'] as $name) {
+    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage', 'trashedPage', 'autosavedPage', 'typedonPage'] as $name) {
         $ids[$name] = $make('writing-' . strtolower($name), 'draft', 'Some text.', 'page');
     }
     $make('harbor', 'published', 'Some text.', 'page');
@@ -298,6 +300,18 @@ bts_section('An autosave says which version it was opened on', static function (
         bts_check(($autosave($again['form'], 'More, later.')['ok'] ?? null) === true && $kept($newer) === 'More, later.' && ($autosave($again['form'], 'More, later still.')['ok'] ?? null) === true, $noun . ': it is kept where only one from before the last save is, and goes on there');
         $send($again['to'], ($noun === 'Page' ? ['page_title' => 'Saved over it'] : []) + $again['form']);
         bts_check($body($id) === 'More in the older one.' && ($autosave($form($url($id)), 'And on.')['ok'] ?? null) === true, $noun . ': saved over it, its editor is the newer one');
+        // Discard names the copy it was shown, by its time and its editor.
+        $one = $form($url($id));
+        $autosave($one, 'The copy that was shown.');
+        $key = $one['autosave_key'];
+        $there = static fn(): array => (array)(json_decode(bts_request($site, '/admin/autosave.php?key=' . rawurlencode($key), $owner)['body'], true)['autosave'] ?? []);
+        $delete = static fn(array $named): array => (array)json_decode(bts_request($site, '/admin/autosave.php', $owner, ['csrf_token' => $one['csrf_token'], 'action' => 'delete', 'key' => $key] + $named)['body'], true);
+        $shown = ['copy_time' => (string)$there()['updated_at'], 'copy_editor' => $one['autosave_editor']];
+        bts_check(($delete(['copy_time' => '2020-01-01 00:00:00'] + $shown)['autosave']['markdown'] ?? '') === 'The copy that was shown.' && ($delete(['copy_editor' => 'abcdef0123456789'] + $shown)['autosave']['markdown'] ?? '') === 'The copy that was shown.' && $there() !== [], $noun . ': one of another time or another editor is not deleted, and the answer has the one that is there');
+        $answer = $delete($shown);
+        bts_check(($answer['ok'] ?? null) === true && array_key_exists('autosave', $answer) && $answer['autosave'] === null && $there() === [], $noun . ': the one that was shown is');
+        $autosave($form($url($id)), 'Of another editor.');
+        bts_check($delete([]) === ['ok' => true] && $there() === [], $noun . ': an editor opened before an upgrade says neither, and what is there goes, as before');
         // The answer to its own save never came: it is no older for that.
         $open = $form($url($id));
         $send($url($id), ['body_markdown' => 'Saved, and the answer was lost.'] + $open);

@@ -769,6 +769,13 @@ function bms_activitypub_remote_note_data(array $note, string $actorUri): array
     ];
 }
 
+/**
+ * Keep a remote note, or keep one the site has as it is now. One that is
+ * here already is found without a lock, and held then: a locking read of one
+ * that isn't would also hold the place in the index where the next new note
+ * goes, and of two that arrive together one would be turned away. The unique
+ * key on object_uri keeps a note from being stored twice.
+ */
 function bms_activitypub_store_remote_object(array $note, array $remoteActor, string $activityUri = ''): array
 {
     $actorUri = (string)$remoteActor['actor_uri'];
@@ -783,39 +790,54 @@ function bms_activitypub_store_remote_object(array $note, array $remoteActor, st
         $pdo->beginTransaction();
     }
     try {
-        $existing = $pdo->prepare('SELECT * FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1 FOR UPDATE');
-        $existing->execute(['object_uri' => $data['object_uri']]);
-        $existingRow = $existing->fetch();
-        if (is_array($existingRow)) {
-            if (!hash_equals((string)$existingRow['actor_uri'], $actorUri)) {
+        $find = static function (string $lock = '') use ($pdo, $data): ?array {
+            $select = $pdo->prepare('SELECT * FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1' . $lock);
+            $select->execute(['object_uri' => $data['object_uri']]);
+            $row = $select->fetch();
+            return is_array($row) ? $row : null;
+        };
+        $row = $find() === null ? null : $find(' FOR UPDATE');
+        $isNew = false;
+        if ($row === null) {
+            // When another request stored it since, this holds its row, and
+            // changes nothing yet.
+            $insert = $pdo->prepare('INSERT INTO ' . bms_table('activitypub_remote_objects') . ' (remote_actor_id, actor_uri, object_uri, object_type, source_activity_uri, last_activity_uri, content_html, content_text, content_hash, human_url, metadata_json, lifecycle_state, remote_published_at, remote_updated_at, fetched_at, expires_at, deleted_at, created_at, updated_at) VALUES (:remote_actor_id, :actor_uri, :object_uri, \'Note\', :source_activity_uri, :last_activity_uri, :content_html, :content_text, :content_hash, :human_url, :metadata_json, \'active\', :remote_published_at, :remote_updated_at, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE id = id');
+            $insert->execute([
+                'remote_actor_id' => (int)$remoteActor['id'], 'actor_uri' => $actorUri, 'object_uri' => $data['object_uri'],
+                'source_activity_uri' => $activityUri, 'last_activity_uri' => $activityUri,
+                'content_html' => $data['content_html'], 'content_text' => $data['content_text'], 'content_hash' => $data['content_hash'],
+                'human_url' => $data['human_url'], 'metadata_json' => $data['metadata_json'],
+                'remote_published_at' => $data['remote_published_at'], 'remote_updated_at' => $data['remote_updated_at'],
+            ]);
+            $isNew = $insert->rowCount() === 1;
+            $row = $find(' FOR UPDATE');
+        }
+        if ($row !== null && !$isNew) {
+            if (!hash_equals((string)$row['actor_uri'], $actorUri)) {
                 throw new BmsActivityPubSecurityException('A remote object cannot change owning actors.', 403);
             }
-            if ((string)$existingRow['lifecycle_state'] === 'deleted') {
+            if ((string)$row['lifecycle_state'] === 'deleted') {
                 throw new BmsActivityPubSecurityException('A deleted remote object cannot be resurrected.', 410);
             }
-            if ((string)$existingRow['lifecycle_state'] === 'blocked') {
+            if ((string)$row['lifecycle_state'] === 'blocked') {
                 throw new BmsActivityPubSecurityException('A blocked remote object cannot be restored.', 403);
             }
+            $update = $pdo->prepare('UPDATE ' . bms_table('activitypub_remote_objects') . ' SET remote_actor_id = :remote_actor_id, actor_uri = :actor_uri, last_activity_uri = :last_activity_uri, content_html = :content_html, content_text = :content_text, content_hash = :content_hash, human_url = :human_url, metadata_json = :metadata_json, lifecycle_state = \'active\', remote_updated_at = :remote_updated_at, fetched_at = UTC_TIMESTAMP(), expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), deleted_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id');
+            $update->execute([
+                'remote_actor_id' => (int)$remoteActor['id'], 'actor_uri' => $actorUri, 'last_activity_uri' => $activityUri,
+                'content_html' => $data['content_html'], 'content_text' => $data['content_text'], 'content_hash' => $data['content_hash'],
+                'human_url' => $data['human_url'], 'metadata_json' => $data['metadata_json'],
+                'remote_updated_at' => $data['remote_updated_at'], 'id' => (int)$row['id'],
+            ]);
+            $row = $find(' FOR UPDATE');
         }
-    $sql = 'INSERT INTO ' . bms_table('activitypub_remote_objects') . ' (remote_actor_id, actor_uri, object_uri, object_type, source_activity_uri, last_activity_uri, content_html, content_text, content_hash, human_url, metadata_json, lifecycle_state, remote_published_at, remote_updated_at, fetched_at, expires_at, deleted_at, created_at, updated_at) VALUES (:remote_actor_id, :actor_uri, :object_uri, \'Note\', :source_activity_uri, :last_activity_uri, :content_html, :content_text, :content_hash, :human_url, :metadata_json, \'active\', :remote_published_at, :remote_updated_at, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE remote_actor_id = VALUES(remote_actor_id), actor_uri = VALUES(actor_uri), last_activity_uri = VALUES(last_activity_uri), content_html = VALUES(content_html), content_text = VALUES(content_text), content_hash = VALUES(content_hash), human_url = VALUES(human_url), metadata_json = VALUES(metadata_json), lifecycle_state = \'active\', remote_updated_at = VALUES(remote_updated_at), fetched_at = UTC_TIMESTAMP(), expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), deleted_at = NULL, updated_at = UTC_TIMESTAMP()';
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute([
-        'remote_actor_id' => (int)$remoteActor['id'], 'actor_uri' => $actorUri, 'object_uri' => $data['object_uri'],
-        'source_activity_uri' => $activityUri, 'last_activity_uri' => $activityUri,
-        'content_html' => $data['content_html'], 'content_text' => $data['content_text'], 'content_hash' => $data['content_hash'],
-        'human_url' => $data['human_url'], 'metadata_json' => $data['metadata_json'],
-        'remote_published_at' => $data['remote_published_at'], 'remote_updated_at' => $data['remote_updated_at'],
-    ]);
-    $select = $pdo->prepare('SELECT * FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1');
-    $select->execute(['object_uri' => $data['object_uri']]);
-    $row = $select->fetch();
-    if (!is_array($row)) {
-        throw new RuntimeException('The remote object cache write did not persist.');
-    }
-    if ($owns) {
-        $pdo->commit();
-    }
-    return $row;
+        if ($row === null) {
+            throw new RuntimeException('The remote object cache write did not persist.');
+        }
+        if ($owns) {
+            $pdo->commit();
+        }
+        return $row;
     } catch (Throwable $e) {
         if ($owns && $pdo->inTransaction()) {
             $pdo->rollBack();
@@ -1002,8 +1024,8 @@ function bms_activitypub_owner_interaction_key(string $type, string $targetUri):
 /**
  * The site's copy of the note $objectUri, when the note wasn't sent to the
  * public or an earlier version didn't keep whom it was sent to, or null. Its
- * server may not give it out again: only a like, which tells its author and
- * nobody else, goes by the copy then.
+ * server may not give it out again: a like and an answer go by the copy then
+ * (bms_activitypub_note_to_like_or_answer()), and a boost doesn't.
  */
 function bms_activitypub_kept_private_note(string $objectUri): ?array
 {
@@ -1014,6 +1036,25 @@ function bms_activitypub_kept_private_note(string $objectUri): ?array
         && !bms_activitypub_actor_is_blocked((string)$note['actor_uri']) ? $note : null;
 }
 
+/**
+ * The note $targetUri for the owner to like or answer: the site's copy of
+ * the last 15 minutes, the note as its server gives it out now, or, where
+ * the server doesn't, the copy of one that wasn't sent to the public
+ * (bms_activitypub_kept_private_note()). A server that says the note is gone
+ * is believed, and a database that fails is not the server's answer.
+ */
+function bms_activitypub_note_to_like_or_answer(string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): array
+{
+    try {
+        return bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        $gone = $e instanceof BmsActivityPubSecurityException && $e->httpStatus() === 410;
+        return ($gone ? null : bms_activitypub_kept_private_note(trim($targetUri))) ?? throw $e;
+    }
+}
+
 function bms_activitypub_owner_interact(string $type, string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): array
 {
     if (!bms_activitypub_enabled()) {
@@ -1022,16 +1063,7 @@ function bms_activitypub_owner_interact(string $type, string $targetUri, ?callab
     if (!in_array($type, ['Like', 'Announce'], true)) {
         throw new InvalidArgumentException('Unsupported owner interaction.');
     }
-    try {
-        $object = bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
-    } catch (Throwable $e) {
-        // A server that says the note is gone is believed.
-        $gone = $e instanceof BmsActivityPubSecurityException && $e->httpStatus() === 410;
-        $object = $type === 'Like' && !$gone ? bms_activitypub_kept_private_note(trim($targetUri)) : null;
-        if ($object === null) {
-            throw $e;
-        }
-    }
+    $object = $type === 'Like' ? bms_activitypub_note_to_like_or_answer($targetUri, $fetcher, $resolver) : bms_activitypub_fetch_remote_object($targetUri, false, $fetcher, $resolver);
     if ($type === 'Announce') {
         // An earlier version didn't keep whom a note was sent to: its server
         // is asked once more.
@@ -1123,12 +1155,12 @@ function bms_activitypub_owner_undo_interaction(int $interactionId): array
     });
 }
 
-function bms_activitypub_owner_reply_remote_object(string $targetUri): array
+function bms_activitypub_owner_reply_remote_object(string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): array
 {
     if (!bms_activitypub_enabled()) {
         throw new RuntimeException('ActivityPub is disabled.');
     }
-    $object = bms_activitypub_fetch_remote_object($targetUri, false);
+    $object = bms_activitypub_note_to_like_or_answer($targetUri, $fetcher, $resolver);
     if (bms_activitypub_actor_is_blocked((string)$object['actor_uri'])) {
         throw new BmsActivityPubSecurityException('The target actor is blocked.', 403);
     }
@@ -1165,12 +1197,12 @@ function bms_activitypub_attach_owner_reply_target(int $postId, array $object): 
     return bms_activitypub_reply_target_for_post($postId) ?? [];
 }
 
-function bms_activitypub_save_owner_reply_post(array $page, string $section, string $filename, ?int $authorId, string $targetUri): int
+function bms_activitypub_save_owner_reply_post(array $page, string $section, string $filename, ?int $authorId, string $targetUri, ?callable $fetcher = null, ?callable $resolver = null): int
 {
     if (!in_array($section, ['drafts', 'scheduled', 'published'], true)) {
         throw new InvalidArgumentException('The reply post status is invalid.');
     }
-    $object = bms_activitypub_owner_reply_remote_object($targetUri);
+    $object = bms_activitypub_owner_reply_remote_object($targetUri, $fetcher, $resolver);
     $pdo = bms_db();
     $ownsTransaction = !$pdo->inTransaction();
     if ($ownsTransaction) {

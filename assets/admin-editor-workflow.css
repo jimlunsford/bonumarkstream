@@ -208,7 +208,9 @@ body.bonumark-admin .editor-mobile-action-bar {
     --editor-composer-max-height: 900px;
   }
 
-  body.bonumark-admin.has-editor-mobile-actions {
+  /* The window keeps the bar's place free: under the line that is typed on, and
+     under a control that scrolls into view. */
+  html.has-editor-mobile-actions {
     --editor-mobile-action-reserve: calc(84px + env(safe-area-inset-bottom));
     scroll-padding-bottom: var(--editor-mobile-action-reserve);
   }
@@ -263,13 +265,6 @@ body.bonumark-admin .editor-mobile-action-bar {
   body.bonumark-admin.has-editor-mobile-actions .admin-main,
   body.bonumark-admin.has-editor-mobile-actions .editor-composer-panel {
     padding-bottom: var(--editor-mobile-action-reserve);
-  }
-
-  body.bonumark-admin.has-editor-mobile-actions .editor-command-bar,
-  body.bonumark-admin.has-editor-mobile-actions .visual-toolbar,
-  body.bonumark-admin.has-editor-mobile-actions .editor-publish-card,
-  body.bonumark-admin.has-editor-mobile-actions .editor-secondary-card {
-    scroll-margin-bottom: var(--editor-mobile-action-reserve);
   }
 }
 
@@ -611,6 +606,11 @@ body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) .dual-ed
     background: var(--admin-surface);
     border-radius: 0;
     box-shadow: none;
+  }
+
+  /* The window keeps the bar's place free. */
+  body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) :is(input, textarea, select, [contenteditable="true"]) {
+    scroll-margin-bottom: 0;
   }
 }
 

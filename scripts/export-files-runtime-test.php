@@ -19,7 +19,8 @@
  * the same database, also when the other's prefix begins with this one's. It
  * takes them by name, and the list names each table a migration makes. Export
  * and EXPORT.txt name a table that can't be read, and an export that loses the
- * database fails, in place of leaving out what it couldn't read.
+ * database fails, in place of leaving out what it couldn't read. So does one
+ * that loses it as it reads the media library's details (Work 94).
  *
  * A post whose status is written with capitals or a space, as the database
  * takes for the same, has its own name in the export.
@@ -254,6 +255,44 @@ bts_section('A copy of the database that isn\'t whole says so', static function 
         bts_check($answer['status'] === 302 && str_contains($page, 'Export failed. No download was created. The database could not be read. Start the export again.'), 'An export that can\'t read which posts there are (' . $kind . ') fails, in place of one without posts (HTTP ' . $answer['status'] . ')');
     }
     file_put_contents($file, $code);
+    bts_site_stop($site);
+});
+
+bts_section('An export that can\'t read the media library\'s details says so', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'php_ini' => ['opcache.enable=0']]);
+    $prefix = bts_site($site)['prefix'];
+    $owner = bts_login($site);
+    $pdo = bts_pdo();
+    $form = bts_form_fields(bts_request($site, '/admin/stream-composer.php', $owner)['body'], 'name="stream_body"');
+    bts_request($site, '/admin/quick-post.php', $owner, array_replace($form, ['stream_body' => 'The harbor was calm.', 'stream_submit_action' => 'publish']));
+
+    // The connection is lost as they are read.
+    $library = bts_site($site)['root'] . '/_bonumark_stream/app/portability.php';
+    $code = (string)file_get_contents($library);
+    $broken = str_replace("            \$statement = bms_db()->prepare('SELECT * FROM ' . bms_table('media')", "            try { bms_db()->exec('KILL CONNECTION_ID()'); } catch (Throwable) { }\n            \$statement = bms_db()->prepare('SELECT * FROM ' . bms_table('media')", $code);
+    bts_expect($broken !== $code, 'The export loses its connection there');
+    file_put_contents($library, $broken);
+    foreach (['markdown', 'full'] as $kind) {
+        $form = bts_form_fields(bts_request($site, '/admin/export.php', $owner)['body'], 'name="export_kind" value="' . $kind . '"');
+        $answer = bts_request($site, '/admin/export.php', $owner, $form, ['timeout' => 120]);
+        $page = html_entity_decode(strip_tags(bts_request($site, '/admin/export.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
+        bts_check($answer['status'] === 302 && str_contains($page, 'Export failed. No download was created. The connection to the database was lost while the export read it.'), 'A ' . $kind . ' export that loses the database as it reads the media library fails with that reason (HTTP ' . $answer['status'] . ')');
+    }
+    file_put_contents($library, $code);
+
+    // Only their table can't be read, as one that is damaged.
+    $pdo->exec("RENAME TABLE `{$prefix}media` TO `{$prefix}away`");
+    $pdo->exec("CREATE VIEW `{$prefix}media` AS SELECT * FROM `{$prefix}away`");
+    $pdo->exec("DROP TABLE `{$prefix}away`");
+    foreach (['markdown', 'full'] as $kind) {
+        $run = export_files_run($site, $owner, $kind);
+        $page = html_entity_decode(strip_tags($run['page']), ENT_QUOTES, 'UTF-8');
+        $entries = export_files_entries($run['body']);
+        $details = json_decode($entries['markdown/media.json'] ?? '', true);
+        bts_check(str_contains($page, '1 file(s) or table(s) could not be read and are not in it: the table ' . $prefix . 'media.') && str_contains($entries['EXPORT.txt'] ?? '', '- the table ' . $prefix . 'media'),
+            'A ' . $kind . ' export that can\'t read their table names it, once, on Export and in EXPORT.txt');
+        bts_check(($details['items'] ?? null) === [] && count(array_filter(array_keys($entries), static fn(string $name): bool => str_starts_with($name, 'markdown/posts/published/'))) === 1, 'The rest of it is there (' . count($entries) . ' files)');
+    }
     bts_site_stop($site);
 });
 

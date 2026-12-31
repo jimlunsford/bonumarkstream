@@ -218,7 +218,7 @@ bts_section('Browser copies of two installs at one address', static function () 
 
     // Kept texts beside others.
     $seen = static fn(string $point): array => [(string)($points[$point]['composer'] ?? '(missing)'), (string)($points[$point]['composerNote'] ?? '(missing)')];
-    bts_check_same($seen('kept-beside-share'), ['Shared from the phone.', 'This browser still keeps a text you wrote while you were signed out. It comes back once this one is posted.'], 'A composer holding a share says that a kept text waits');
+    bts_check_same($seen('kept-beside-share'), ['Shared from the phone.', 'This browser still keeps a text you wrote while you were signed out. It comes back once this one is posted or discarded.'], 'A composer holding a share says that a kept text waits');
     bts_check($seen('share-posted')[0] === 'Written while signed out.' && $holds($copies('share-posted'), $keys['root composer'], 'Written while signed out.'), 'Posting the share keeps the other text, which comes back ("' . $seen('share-posted')[0] . '")');
     bts_check($seen('kept-posted')[0] === '' && !isset($copies('kept-posted')[$keys['root composer']]), 'Once it is posted, edited, its copy is gone (' . $show($copies('kept-posted')) . ')');
     bts_check($holds($copies('two-kept'), $keys['root composer'], 'First kept text.') && $holds($copies('two-kept'), $keys['root composer'], 'Second shared text.'), 'A second kept text joins the first (' . ($copies('two-kept')[$keys['root composer']] ?? 'none') . ')');

@@ -360,6 +360,9 @@ function bms_activitypub_publication_targets(int $postId = 0): array
 /** Why a delivery ended that was to go to an inbox its recipients no longer have. */
 const BMS_ACTIVITYPUB_INBOX_CHANGED = 'Recipient inbox changed before delivery.';
 
+/** Why one ended whose recipients are all deleted or have no inbox it could go to. */
+const BMS_ACTIVITYPUB_NOBODY_LEFT = 'Not sent: nobody it was for is left at this address.';
+
 /** What an edit that waits for its post (bms_activitypub_hold_edit()) has for a reason in Admin. */
 const BMS_ACTIVITYPUB_EDIT_WAITS = 'Waiting: the post itself has not reached this server yet.';
 
@@ -910,7 +913,8 @@ function bms_activitypub_delivery_recipients(array $delivery): array
 /**
  * Bring a delivery in line with the inboxes stored for its recipients, before
  * it is sent. Recipients whose inbox is another one now get a delivery of
- * their own there, or the one that was moved away from there before. Nothing is fetched for this: a profile that is out of
+ * their own there, or join the one that inbox has
+ * (bms_activitypub_join_delivery()). Nothing is fetched for this: a profile that is out of
  * date, or can't be had, holds up neither its own delivery nor anyone
  * else's (bms_activitypub_refresh_due_profiles()). The answer is the delivery
  * as it is then, or null when none of its recipients is left at its address,
@@ -918,13 +922,24 @@ function bms_activitypub_delivery_recipients(array $delivery): array
  */
 function bms_activitypub_reconcile_delivery_target(array $delivery): ?array
 {
-    $type = (string)$delivery['delivery_type'];
     if (bms_activitypub_delivery_recipient_ids($delivery) === []) {
-        if ($type === 'publication') {
+        if ((string)$delivery['delivery_type'] === 'publication') {
             throw new RuntimeException('The publication delivery has no durable recipient actors.');
         }
         return $delivery;
     }
+    $work = static fn(): ?array => bms_activitypub_transaction(static fn(): ?array => bms_activitypub_reconcile_held_delivery($delivery));
+    return bms_db()->inTransaction() ? $work() : bms_activitypub_retry_after_deadlock($work);
+}
+
+/** What bms_activitypub_reconcile_delivery_target() does, in one transaction, with the delivery's row held. */
+function bms_activitypub_reconcile_held_delivery(array $delivery): ?array
+{
+    $type = (string)$delivery['delivery_type'];
+    // Others can have joined it since it was read.
+    $hold = bms_db()->prepare('SELECT recipient_actor_ids_json FROM ' . bms_table('activitypub_deliveries') . ' WHERE id = :id FOR UPDATE');
+    $hold->execute(['id' => (int)$delivery['id']]);
+    $delivery['recipient_actor_ids_json'] = $hold->fetchColumn() ?: $delivery['recipient_actor_ids_json'];
     // A profile the owner blocked gets nothing new, but what takes something
     // back, and the answer to its follow.
     $toBlocked = $type === 'follower_response' || bms_activitypub_delivery_activity_type($delivery) === 'Delete';
@@ -963,17 +978,45 @@ function bms_activitypub_reconcile_delivery_target(array $delivery): ?array
         $dedupeKey = hash('sha256', $type . "\n" . $identity . "\n" . $target);
         $insert->execute($values + ['dedupe_key' => $dedupeKey, 'inbox_url' => $target, 'tried_at' => $triedAt]);
         if ($insert->rowCount() === 0) {
-            $back = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = 'pending', attempt_count = 0, available_at = UTC_TIMESTAMP(), recipient_actor_ids_json = :actor_ids, signature_mode = :signature_mode, http_status = NULL, last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE dedupe_key = :dedupe_key AND status = 'superseded' AND last_error = :reason");
-            $back->execute(['actor_ids' => $values['actor_ids'], 'signature_mode' => $values['signature_mode'], 'dedupe_key' => $dedupeKey, 'reason' => BMS_ACTIVITYPUB_INBOX_CHANGED]);
+            bms_activitypub_join_delivery($dedupeKey, $group['actor_ids'], $values['signature_mode'], $triedAt);
         }
     }
     if ($current === null) {
-        $reason = $groups !== [] ? BMS_ACTIVITYPUB_INBOX_CHANGED : ($blocked ? BMS_ACTIVITYPUB_RECIPIENT_BLOCKED : 'Not sent: nobody it was for is left at this address.');
+        $reason = $groups !== [] ? BMS_ACTIVITYPUB_INBOX_CHANGED : ($blocked ? BMS_ACTIVITYPUB_RECIPIENT_BLOCKED : BMS_ACTIVITYPUB_NOBODY_LEFT);
         bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'superseded', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE id = :id")->execute(['reason' => $reason, 'id' => (int)$delivery['id']]);
         return null;
     }
     bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . ' SET recipient_actor_ids_json = :actor_ids, signature_mode = :signature_mode, updated_at = UTC_TIMESTAMP() WHERE id = :id')->execute($current);
     return ['recipient_actor_ids_json' => $current['actor_ids'], 'signature_mode' => $current['signature_mode']] + $delivery;
+}
+
+/**
+ * Add the actors $actorIds, whose inbox is the one of the delivery
+ * $dedupeKey by now, to that delivery: it is for them too, whoever it was
+ * for before is blocked or moves on. One that ended because nobody was left
+ * at that inbox comes back, for them. Where the server got the activity
+ * already, nothing is added: it gets it once.
+ *
+ * @param list<int> $actorIds
+ */
+function bms_activitypub_join_delivery(string $dedupeKey, array $actorIds, string $signatureMode, ?string $triedAt): void
+{
+    $table = bms_table('activitypub_deliveries');
+    $select = bms_db()->prepare('SELECT id, status, last_error, recipient_actor_ids_json FROM ' . $table . ' WHERE dedupe_key = :dedupe_key FOR UPDATE');
+    $select->execute(['dedupe_key' => $dedupeKey]);
+    $there = $select->fetch();
+    if (!is_array($there) || (string)$there['status'] === 'delivered') {
+        return;
+    }
+    $values = ['tried_at' => $triedAt, 'id' => (int)$there['id']];
+    if ((string)$there['status'] === 'superseded' && in_array((string)$there['last_error'], [BMS_ACTIVITYPUB_INBOX_CHANGED, BMS_ACTIVITYPUB_RECIPIENT_BLOCKED, BMS_ACTIVITYPUB_NOBODY_LEFT], true)) {
+        $back = bms_db()->prepare('UPDATE ' . $table . " SET status = 'pending', attempt_count = 0, available_at = UTC_TIMESTAMP(), last_attempt_at = COALESCE(last_attempt_at, :tried_at), recipient_actor_ids_json = :actor_ids, signature_mode = :signature_mode, http_status = NULL, last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id");
+        $back->execute($values + ['actor_ids' => json_encode($actorIds, JSON_UNESCAPED_SLASHES), 'signature_mode' => $signatureMode]);
+        return;
+    }
+    $all = array_values(array_unique(array_merge(bms_activitypub_delivery_recipient_ids($there), $actorIds)));
+    $join = bms_db()->prepare('UPDATE ' . $table . ' SET recipient_actor_ids_json = :actor_ids, last_attempt_at = COALESCE(last_attempt_at, :tried_at), updated_at = UTC_TIMESTAMP() WHERE id = :id');
+    $join->execute($values + ['actor_ids' => json_encode($all, JSON_UNESCAPED_SLASHES)]);
 }
 
 /**

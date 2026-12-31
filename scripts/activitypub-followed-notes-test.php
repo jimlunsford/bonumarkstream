@@ -23,11 +23,15 @@
  *   under way takes its places too; another spelling of its id is another
  *   account's, and is refused; a Create of a note that another
  *   request caches while it is under way adds no note, and takes no place;
- * - a followed account's note that answers an http: address is kept, without
- *   that link (Work 93);
+ * - new notes that arrive at the same moment are all kept: storing one doesn't
+ *   hold up another, and one that arrives twice is stored once (Work 94);
+ * - a followed account's note that answers something without an https:
+ *   address, such as an http: (Work 93), tag: or urn: one (Work 94), is kept,
+ *   without that link;
  * - a note that wasn't sent to the public, and that its server doesn't give
  *   out again, can be liked by the copy the site has, and not boosted
- *   (Work 93);
+ *   (Work 93), and answered, for the same people as within the 15 minutes
+ *   the copy is good for (Work 94);
  * - a followed account's note whose link is longer than 500 bytes is kept,
  *   and links to its id instead, in the inbox and in the owner's like,
  *   boost or reply of a note the site fetches.
@@ -325,9 +329,9 @@ bts_section('A note cached because its account accepted the owner\'s follow whil
 });
 
 /**
- * Runs $GLOBALS['afn_before_lock'] once, just before the site locks a
- * cached note to write it, as another request would cache the note at that
- * moment.
+ * Runs $GLOBALS['afn_before_lock'] once, just before the site first writes a
+ * note, or locks one it has to write it, as another request would cache the
+ * note at that moment.
  */
 final class AfnCachedMeanwhile extends PDOStatement
 {
@@ -338,7 +342,7 @@ final class AfnCachedMeanwhile extends PDOStatement
     public function execute(?array $params = null): bool
     {
         $step = $GLOBALS['afn_before_lock'] ?? null;
-        if (is_callable($step) && str_contains($this->queryString, 'activitypub_remote_objects WHERE object_uri = :object_uri LIMIT 1 FOR UPDATE')) {
+        if (is_callable($step) && preg_match('/^INSERT INTO \S*activitypub_remote_objects |activitypub_remote_objects WHERE object_uri = :object_uri LIMIT 1 FOR UPDATE$/', $this->queryString) === 1) {
             $GLOBALS['afn_before_lock'] = null;
             $step();
         }
@@ -352,7 +356,7 @@ bts_section('A Create of a note that another request caches while it is under wa
     $raced = $note($racer, 'raced');
     $first = $racer . '/creates/raced-first';
     // The account sends the note's Create twice. The first to arrive caches
-    // the note just before the second locks it to write it.
+    // the note just before the second writes it.
     $GLOBALS['afn_before_lock'] = static function () use ($racer, $raced, $first): void {
         $actorId = bts_pdo()->prepare('SELECT id FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = ?');
         $actorId->execute([$racer]);
@@ -380,10 +384,58 @@ bts_section('A Create of a note that another request caches while it is under wa
         'The second adds no note, and keeps no places: the note is the first\'s (' . $brief($response) . ', ' . $accountPlaces($racer) . ' and ' . $networkPlaces($network) . ' taken)');
 });
 
-bts_section('A note that answers an http: address is kept, without that link', static function () use ($follow, $send, $note, $wrap, $cached, $accountPlaces, $networkPlaces): void {
+bts_section('A new note is stored without holding up another', static function () use ($follow, $note, $cached): void {
+    $account = $follow('https://together.example/users/tess', '198.51.100.94');
+    $actor = bms_activitypub_remote_actor_row($account);
+    $db = bms_db_config();
+    $other = new PDO(bms_db_dsn($db), (string)($db['user'] ?? ''), (string)($db['password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+    /** Store a note through the second connection, as another request does. */
+    $elsewhere = static function (string $suffix, string $actorUri, string $state = 'active') use ($other, $account): void {
+        $other->prepare('INSERT INTO ' . bms_table('activitypub_remote_objects') . " (remote_actor_id, actor_uri, object_uri, object_type, source_activity_uri, last_activity_uri, content_html, content_text, content_hash, metadata_json, lifecycle_state, fetched_at, expires_at, created_at, updated_at) VALUES (1, ?, ?, 'Note', 'https://together.example/elsewhere', 'https://together.example/elsewhere', '<p>Theirs.</p>', 'Theirs.', '', '{}', ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$actorUri, $account . '/notes/' . $suffix, $state]);
+    };
+    bms_db()->beginTransaction();
+    try {
+        $stored = bms_activitypub_store_remote_object($note($account, 'first'), $actor, $account . '/creates/first');
+        $started = microtime(true);
+        $outcome = 'stored';
+        try {
+            $elsewhere('second', $account);
+        } catch (PDOException $e) {
+            $outcome = 'not stored: ' . $e->getMessage();
+        }
+        $waited = microtime(true) - $started;
+        bts_check($stored['content_text'] === 'Note first.' && $outcome === 'stored' && $waited < 0.5, 'While one is being stored, a second one is stored at once (' . $outcome . ', after ' . number_format($waited, 2) . ' s)');
+    } finally {
+        bms_db()->rollBack();
+    }
+    // The same note, stored by another request after this one began.
+    $got = [];
+    foreach (['here by now' => [$account, 'active'], 'deleted by now' => [$account, 'deleted'], 'blocked by now' => [$account, 'blocked'], 'another account\'s' => ['https://together.example/users/other', 'active']] as $what => [$actorUri, $state]) {
+        $suffix = 'same-' . count($got);
+        bms_db()->beginTransaction();
+        try {
+            bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_remote_objects'))->fetchColumn();
+            $elsewhere($suffix, $actorUri, $state);
+            $row = bms_activitypub_store_remote_object($note($account, $suffix), $actor, $account . '/creates/' . $suffix);
+            bms_db()->commit();
+            $result = 'kept as it is now, and ' . ($row['source_activity_uri'] === 'https://together.example/elsewhere' ? 'the other one\'s' : 'this one\'s');
+        } catch (Throwable $e) {
+            bms_db()->rollBack();
+            $result = $e->getMessage();
+        }
+        $got[$what] = $result . ': ' . $cached($account . '/notes/' . $suffix)['content_text'];
+    }
+    bts_check_same($got, ['here by now' => 'kept as it is now, and the other one\'s: Note same-0.', 'deleted by now' => 'A deleted remote object cannot be resurrected.: Theirs.', 'blocked by now' => 'A blocked remote object cannot be restored.: Theirs.',
+        'another account\'s' => 'A remote object cannot change owning actors.: Theirs.'], 'One that another request stored meanwhile');
+});
+
+bts_section('A note that answers something without an https: address is kept, without that link', static function () use ($follow, $send, $note, $wrap, $cached, $accountPlaces, $networkPlaces): void {
     $account = $follow('https://answers.example/users/ana', '198.51.100.90');
     $metadata = static fn(string $id): array => (array)json_decode((string)($cached($id)['metadata_json'] ?? ''), true);
-    $asks = ['http' => 'http://old.example/notes/1', 'HTTP, as an object' => ['type' => 'Note', 'id' => 'HTTP://old.example/notes/2'], 'https' => 'https://other.example/notes/3', 'letters past ASCII' => 'https://other.example/notes/Überfahrt', 'nothing' => null];
+    $asks = ['http' => 'http://old.example/notes/1', 'HTTP, as an object' => ['type' => 'Note', 'id' => 'HTTP://old.example/notes/2'], 'https' => 'https://other.example/notes/3', 'letters past ASCII' => 'https://other.example/notes/Überfahrt', 'nothing' => null,
+        'tag' => 'tag:old.example,2020-01-02:notes/5', 'urn' => 'urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8', 'at, as an object' => ['id' => 'at://did:plc:abc/app.bsky.feed.post/7'], 'no address at all' => 'notes/8'];
     $got = [];
     foreach ($asks as $what => $inReplyTo) {
         $suffix = 'answer-' . count($got);
@@ -397,9 +449,8 @@ bts_section('A note that answers an http: address is kept, without that link', s
         'HTTP, as an object' => [202, 'remote_note_cached', '', '', ''],
         'https' => [202, 'remote_note_cached', 'https://other.example/notes/3', 'https://other.example/notes/3', 'a post on other.example'],
         'letters past ASCII' => [202, 'remote_note_cached', 'https://other.example/notes/Überfahrt', 'https://other.example/notes/%C3%9Cberfahrt', 'a post on other.example'],
-        'nothing' => [202, 'remote_note_cached', '', '', ''],
-    ], 'Each is taken, and says what it answers where that can be linked');
-    bts_check($accountPlaces($account) === 5, 'Each takes one of the account\'s places (' . $accountPlaces($account) . ')');
+    ] + array_fill_keys(['nothing', 'tag', 'urn', 'at, as an object', 'no address at all'], [202, 'remote_note_cached', '', '', '']), 'Each is taken, and says what it answers where that can be linked');
+    bts_check($accountPlaces($account) === 9, 'Each takes one of the account\'s places (' . $accountPlaces($account) . ')');
     // An Update of one, and one from an account nobody here follows.
     $update = $send($wrap('Update', $note($account, 'answer-0', ['inReplyTo' => 'http://old.example/notes/1', 'content' => '<p>Changed.</p>']), 'answer-0'), '198.51.100.90');
     bts_check($update['result'] === 'remote_note_updated' && $cached($account . '/notes/answer-0')['content_text'] === 'Changed.', 'An Update of such a note changes it (' . bts_show($update) . ')');
@@ -442,6 +493,51 @@ bts_section('A note its server doesn\'t give out again is liked by the copy the 
     $documents[$id(0)] = $note($account, 'quiet-0', $followers + ['content' => '<p>As it is now.</p>']);
     $act('Like', $id(0));
     bts_check($cached($id(0))['content_text'] === 'As it is now.', 'Given out again, it is kept as it is now');
+});
+
+bts_section('A note its server doesn\'t give out again is answered by the copy the site has', static function () use ($follow, $send, $note, $wrap, $cached, &$documents, &$fetches, $fetcher, $resolver): void {
+    $account = $follow('https://quiet.example/users/vera', '198.51.100.92');
+    $follow('https://friends.example/users/finn', '198.51.100.93');
+    $followers = ['to' => [$account . '/followers']];
+    $id = static fn(int $number): string => $account . '/notes/hushed-' . $number;
+    $asked = static fn(string $url): array => $url === $id(4) ? throw new BmsActivityPubSecurityException('The remote document is gone.', 410) : $fetcher($url);
+    /** Answer a note, as Quick Post saves it: whom the answer is for, what it answers and the servers it goes to, or why not. */
+    $answer = static function (string $objectUri, string $slug, string $section = 'published') use ($asked, $resolver): array {
+        $page = bms_parse_markdown_string(bms_build_markdown_document([
+            'title' => $slug, 'slug' => $slug, 'status' => 'published', 'content_type' => 'stream', 'date' => gmdate('Y-m-d'), 'description' => '',
+            'category' => 'Stream', 'tags' => [], 'stream_created_at' => gmdate('Y-m-d H:i:s'),
+        ], 'An answer.'));
+        try {
+            $postId = bms_activitypub_save_owner_reply_post($page, $section, $slug . '.md', 1, $objectUri, $asked, $resolver);
+        } catch (Throwable $e) {
+            return [$e->getMessage()];
+        }
+        $sent = bms_db()->prepare('SELECT e.payload_json, d.inbox_url FROM ' . bms_table('activitypub_deliveries') . ' d INNER JOIN ' . bms_table('activitypub_publication_events') . " e ON e.id = d.event_id WHERE d.delivery_type = 'publication' AND e.post_id = ? ORDER BY d.inbox_url");
+        $sent->execute([$postId]);
+        $rows = $sent->fetchAll(PDO::FETCH_ASSOC);
+        $activity = (array)json_decode((string)($rows[0]['payload_json'] ?? ''), true);
+        $object = (array)($activity['object'] ?? []);
+        return ['type' => $activity['type'] ?? '', 'to' => $object['to'] ?? null, 'cc' => $object['cc'] ?? null, 'answers' => basename((string)($object['inReplyTo'] ?? bms_activitypub_reply_target_for_post($postId)['in_reply_to_uri'] ?? '')),
+            'names' => array_column((array)($object['tag'] ?? []), 'href'), 'servers' => array_column($rows, 'inbox_url')];
+    };
+    $got = $within = [];
+    $kinds = ['to its followers' => $followers, 'to the owner alone' => ['to' => ['https://example.test/activitypub/actor']], 'kept by an earlier version, which didn\'t say whom it was for' => $followers, 'to the public' => [], 'gone from its server' => $followers, 'deleted here' => $followers];
+    foreach ($kinds as $what => $addresses) {
+        $number = count($got);
+        $response = $send($wrap('Create', $note($account, 'hushed-' . $number, $addresses), 'hushed-' . $number), '198.51.100.92');
+        bts_expect($response['result'] === 'remote_note_cached', 'The note ' . $what . ' is taken (' . bts_show($response) . ')');
+        $within[$what] = $answer($id($number), 'within-' . $number);
+        // The 15 minutes its copy is good for are over.
+        bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_objects') . ' SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE)' . ($number === 2 ? ", metadata_json = '{}'" : '') . ($number === 5 ? ", lifecycle_state = 'deleted'" : '') . ' WHERE object_uri = ?')->execute([$id($number)]);
+        $got[$what] = $answer($id($number), 'after-' . $number);
+    }
+    bts_check($within['to its followers']['answers'] === 'hushed-0' && $within['to its followers']['names'] === [$account] && in_array($account, (array)$within['to its followers']['cc'], true) && $within['to its followers']['servers'] !== [],
+        'Within the 15 minutes, an answer names its writer, and goes to their server (' . bts_show($within['to its followers']) . ')');
+    $expected = array_replace($within, ['to the public' => ['The remote document was not available.'], 'gone from its server' => ['The remote document is gone.'], 'deleted here' => ['The remote object is permanently deleted in the local cache.']]);
+    bts_check_same($got, $expected, 'After them, an answer to one that was sent');
+    bts_check($answer($id(0), 'later-draft', 'drafts')['answers'] === 'hushed-0', 'One saved as a draft answers it too');
+    bms_activitypub_block_actor($account);
+    bts_check(count($answer($id(1), 'to-a-blocked-one')) === 1, 'Not one by an account the owner has blocked since');
 });
 
 bts_section('A note whose link is longer than 500 bytes is kept, and links to its id', static function () use ($follow, $send, $note, $wrap, $cached, $brief, &$documents, $fetcher, $resolver): void {

@@ -441,13 +441,15 @@ bts_section('Mobile share target', static function () use ($source): void {
     bts_check($taken['status'] === 302 && str_ends_with($taken['location'], '/?bms-shared=1') && bsw_composer(bts_request($site, '/?bms-shared=1', $phone)['body'])['ready'], 'The share then opens the Stream composer');
 
     // A signed-in owner's share opens the Stream composer with it, and stays
-    // there until it is posted or discarded (Work 93).
+    // there until it is posted or discarded (Work 93), in each of the owner's
+    // browsers (Work 94).
     $owner = bts_login($site);
     $discard = static function () use ($site, &$owner): string {
         $form = bts_form_fields(bts_request($site, '/', $owner)['body'], 'name="composer_discard"');
         bts_request($site, '/admin/quick-post.php', $owner, $form);
         return (string)bsw_composer(bts_request($site, '/', $owner)['body'])['body'];
     };
+    bts_check_same([bsw_composer(bts_request($site, '/', $owner)['body'])['body'], $discard()], [$expected, ''], 'The phone\'s share is in the composer of another browser too, and discarded there, it is gone:');
     $share = bsw_share($site, $owner, $shared);
     bts_check($share['status'] === 302 && str_ends_with($share['location'], '/?bms-shared=1'), 'A signed-in owner\'s share opens the Stream composer (' . $share['location'] . ')');
     $composer = bsw_composer(bts_request($site, '/?bms-shared=1', $owner)['body']);

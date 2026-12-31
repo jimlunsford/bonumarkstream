@@ -40,7 +40,7 @@ function bms_page_is_shown_to_no_one(): bool
     return strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD' || strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
 }
 
-/** Keep for the next page what a page took and doesn't show, as when a failure's answer takes its place. */
+/** Keep for the next page what a page took and doesn't show, as when a failure's answer takes its place. What it would have done once it is shown isn't done (bms_when_page_is_shown()). */
 function bms_put_back_notices(): void
 {
     foreach (session_status() === PHP_SESSION_ACTIVE ? ($GLOBALS['bms_taken_notices'] ?? []) : [] as $key => $taken) {
@@ -49,18 +49,25 @@ function bms_put_back_notices(): void
         }
     }
     $GLOBALS['bms_taken_notices'] = [];
-    // A share that goes back to wait isn't kept as well (bms_composer_keep_share()).
-    if (isset($GLOBALS['bms_texts_before_share']) && session_status() === PHP_SESSION_ACTIVE && function_exists('bms_composer_store_recoveries')) {
-        bms_composer_store_recoveries($GLOBALS['bms_texts_before_share']);
-        unset($GLOBALS['bms_texts_before_share']);
-    }
-    // No one was told that a share comes next (bms_share_target_promise_pending()).
-    $request = $GLOBALS['bms_share_promise'] ?? null;
-    if ($request !== null && session_status() === PHP_SESSION_ACTIVE && is_array($_SESSION['bms_share_target_pending'] ?? null)) {
-        foreach ($_SESSION['bms_share_target_pending'] as $index => $share) {
-            if (is_array($share) && ($share['promised'] ?? null) === $request) {
-                unset($_SESSION['bms_share_target_pending'][$index]['promised']);
-            }
+    $GLOBALS['bms_when_page_is_shown'] = [];
+}
+
+/** Do $work once this page is finished and goes out to someone (bms_page_is_shown()), as noting that a share was shown. */
+function bms_when_page_is_shown(callable $work): void
+{
+    $GLOBALS['bms_when_page_is_shown'][] = $work;
+}
+
+/** This page goes out, to someone: what waited for that is done. Where it can't be, the page is right all the same. */
+function bms_page_is_shown(): void
+{
+    $waiting = $GLOBALS['bms_when_page_is_shown'] ?? [];
+    $GLOBALS['bms_when_page_is_shown'] = [];
+    foreach ($waiting as $work) {
+        try {
+            $work();
+        } catch (Throwable $e) {
+            bms_log_sanitized_exception('page-shown', $e);
         }
     }
 }

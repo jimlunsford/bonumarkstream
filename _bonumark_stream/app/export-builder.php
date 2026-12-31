@@ -335,13 +335,34 @@ final class BmsExportFileUnreadable extends RuntimeException
 
 /**
  * Note in the export job $job that the file $name can't be read, so it isn't
- * in the ZIP. The first 100 are named, and all are counted.
+ * in the ZIP. The first 100 are named, each once, and all are counted.
  */
 function bms_export_leave_out(array &$job, string $name): void
 {
+    if (in_array($name, (array)($job['left_out'] ?? []), true)) {
+        return;
+    }
     $job['left_out_count'] = (int)($job['left_out_count'] ?? 0) + 1;
     if (count((array)($job['left_out'] ?? [])) < 100) {
         $job['left_out'][] = $name;
+    }
+}
+
+/**
+ * What it means for the export job $job that reading $table failed with $e.
+ * When the connection is lost, the export fails with that reason: nothing
+ * after it could be read. Otherwise the table is named as left out, unless
+ * the site has none of that name.
+ */
+function bms_export_table_not_read(array &$job, string $table, Throwable $e): void
+{
+    try {
+        bms_db()->query('SELECT 1')->fetchColumn();
+    } catch (Throwable $lost) {
+        throw new RuntimeException('The connection to the database was lost while the export read it. Start the export again.', 0, $e);
+    }
+    if ((string)(bms_database_error_in($e)?->errorInfo[0] ?? '') !== '42S02') {
+        bms_export_leave_out($job, 'the table ' . $table);
     }
 }
 
@@ -665,7 +686,7 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
         case 'markdown':
             return bms_export_markdown_phase($cursor, $zip, $directory, $timeUp);
         case 'markdown_files':
-            return bms_export_markdown_files_phase($cursor, $zip, $directory);
+            return bms_export_markdown_files_phase($job, $cursor, $zip, $directory);
         case 'versions':
             // Files an earlier version left in content/versions/, kept as
             // owner data. Nothing writes there now.
@@ -940,7 +961,7 @@ function bms_export_write_pretty_json($output, array $head, string $key, iterabl
 }
 
 /** markdown/manifest.json, markdown/media.json, and markdown/README.txt. */
-function bms_export_markdown_files_phase(array &$cursor, BMS_ZipWriter $zip, string $directory): bool
+function bms_export_markdown_files_phase(array &$job, array &$cursor, BMS_ZipWriter $zip, string $directory): bool
 {
     $manifest = $directory . '/manifest.json';
     $output = fopen($manifest, 'wb');
@@ -978,7 +999,9 @@ function bms_export_markdown_files_phase(array &$cursor, BMS_ZipWriter $zip, str
             'format' => 'bonumark-media-library',
             'version' => 1,
             'generated_at' => gmdate('c'),
-        ], 'items', bms_portability_media_manifest_items());
+        ], 'items', bms_portability_media_manifest_items(static function (Throwable $e) use (&$job): void {
+            bms_export_table_not_read($job, bms_table('media'), $e);
+        }));
     } finally {
         fclose($output);
     }
@@ -1347,8 +1370,8 @@ function bms_export_primary_key(string $table): array
  * written to the job's folder a table and a batch of rows at a time. A
  * table with a one-column key resumes after its last row; another resumes
  * by count. The SMTP password is never written. A table that can't be read is
- * named in $job (bms_export_leave_out()). When the connection is lost, the
- * export fails with that reason: nothing after it could be read.
+ * named in $job, and a lost connection ends the export
+ * (bms_export_table_not_read()).
  */
 function bms_export_database_phase(array &$job, array &$cursor, string $directory, callable $timeUp): bool
 {
@@ -1385,14 +1408,7 @@ function bms_export_database_phase(array &$job, array &$cursor, string $director
                 $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: [];
             } catch (Throwable $e) {
                 bms_log_lookup_failure('bms_export_database_phase ' . $table, $e);
-                try {
-                    $pdo->query('SELECT 1')->fetchColumn();
-                } catch (Throwable $lost) {
-                    throw new RuntimeException('The connection to the database was lost while the export read it. Start the export again.', 0, $e);
-                }
-                if ((string)(bms_database_error_in($e)?->errorInfo[0] ?? '') !== '42S02') {
-                    bms_export_leave_out($job, 'the table ' . $table);
-                }
+                bms_export_table_not_read($job, $table, $e);
                 $cursor['table'] = (int)$cursor['table'] + 1;
                 $cursor['rows'] = 0;
                 $cursor['after'] = null;

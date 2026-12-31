@@ -26,10 +26,16 @@ bms_verify_csrf();
 // and what waits behind it comes next.
 $discard = bms_request_text($_POST, 'composer_discard');
 if ($discard !== '') {
-    if (bms_composer_discard($discard)) {
-        bms_flash('The text was discarded.', 'success');
-    } else {
-        bms_flash('There was nothing left to discard: that text was posted or discarded already.', 'info');
+    try {
+        $discarded = bms_composer_discard($discard, bms_composer_page($_POST));
+        if ($discarded === null) {
+            bms_flash('That text was changed in another tab or browser since, so it was not discarded. It stands here as it is now.', 'info');
+        } else {
+            bms_flash($discarded ? 'The text was discarded.' : 'There was nothing left to discard: that text was posted or discarded already.', $discarded ? 'success' : 'info');
+        }
+    } catch (Throwable $e) {
+        bms_log_admin_exception('quick-post', $e);
+        bms_admin_flash_exception($e, 'The text could not be discarded. It is still kept. Try again in a moment.');
     }
     bms_composer_response(true, $returnTo);
 }
@@ -50,15 +56,21 @@ $replyObjectUri = trim((string)($_POST['activitypub_reply_object_uri'] ?? ''));
 $featuredMedia = '';
 $mediaGallery = [];
 $uploadedMedia = [];
-$requestKey = (string)($_POST['composer_request_key'] ?? '');
+$requestKey = bms_request_text($_POST, 'composer_request_key');
+$sent = bms_composer_sent($_POST, $_FILES);
+$words = bms_composer_words($_POST);
 $requestStarted = false;
 $transactionStarted = false;
 $commitAttempted = false;
 
 try {
-    $previousResult = bms_composer_begin_request($requestKey, bms_composer_sent($_POST, $_FILES));
+    $previousResult = bms_composer_begin_request($requestKey, $sent, $words, bms_composer_page($_POST), $_POST);
     if ($previousResult !== null) {
-        bms_composer_response(true, $previousResult, 'This submission was already saved.');
+        if ($previousResult['elsewhere'] && str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
+            // The composer's script goes on to where that save led, which says so.
+            bms_flash('This text was saved already, from another tab or browser.', 'info');
+        }
+        bms_composer_response(true, $previousResult['to'], $previousResult['elsewhere'] ? 'This text was saved already, from another tab or browser.' : 'This submission was already saved.');
     }
     $requestStarted = true;
     // A line break is one character, as the composer's box counts it. The
@@ -184,15 +196,17 @@ try {
         bms_sync_stream_metadata($page, $targetSection, $filename, bms_current_user_id());
     }
 
-    $commitAttempted = true;
-    bms_db()->commit();
-    $transactionStarted = false;
     $successReturn = $returnTo;
     if ($submitAction === 'continue') {
         // The full editor addresses the new draft by its id (Work 65F).
         $createdDraft = bms_find_database_content_by_markdown_path('drafts', $filename);
         $successReturn = $createdDraft ? bms_admin_content_edit_url($createdDraft) : bms_admin_url('edit.php?type=draft&file=' . rawurlencode($filename));
     }
+    // A text the composer kept goes with the post that is made of it.
+    bms_composer_settle_request($requestKey, $sent, $words, $successReturn, bms_composer_page($_POST)['page']);
+    $commitAttempted = true;
+    bms_db()->commit();
+    $transactionStarted = false;
     bms_composer_complete_request($requestKey, $successReturn);
 
     if ($submitAction === 'continue') {
@@ -216,7 +230,11 @@ try {
         $rolledBack = true;
     }
     $safeToRetry = $requestStarted && (!$commitAttempted || $rolledBack);
-    bms_composer_preserve_request($requestKey, $_POST, $safeToRetry);
+    // Words that were saved or discarded elsewhere don't come back: the page
+    // that has them keeps them. Others are kept, under the key they go by now.
+    $requestKey = $e instanceof BmsComposerTextGone ? $e->key : $requestKey;
+    $kept = session_status() === PHP_SESSION_ACTIVE && !($e instanceof BmsComposerTextGone && $e->unchanged)
+        && bms_composer_preserve_request($requestKey, $_POST, $safeToRetry);
     foreach (array_reverse($uploadedMedia) as $uploadedItem) {
         if ($safeToRetry) {
             bms_media_discard_new_upload($uploadedItem);
@@ -228,7 +246,7 @@ try {
     if (!$safeToRetry && $requestStarted) {
         $message = 'The save result could not be confirmed. Check your Stream and Drafts before starting another post. Your text is preserved.';
     }
-    bms_composer_response(false, $returnTo, $message !== '' ? $message : 'The post could not be saved. Your text is preserved. Please try again.');
+    bms_composer_response(false, $returnTo, $message !== '' ? $message : 'The post could not be saved. Your text is preserved. Please try again.', 422, $requestKey, $kept);
 }
 
 bms_composer_response(true, $returnTo);

@@ -24,44 +24,38 @@ function bms_autosave_post(string $key): ?array
     return preg_match('/:post:([1-9][0-9]*)$/D', $key, $match) === 1 ? bms_find_database_content_by_id((int)$match[1], ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published']) : null;
 }
 
-/** The time now, by the clock that also times a post's saves: the database's. The browser times the copies it keeps by it. */
-function bms_autosave_now(): string
+/** The copy the editor is offered under $key, as it is answered, or null when there is none. */
+function bms_autosave_offered(string $key): ?array
 {
-    return bms_db()->query("SELECT LEFT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.%f'), 23)")->fetchColumn() . 'Z';
+    $autosave = bms_get_autosave($key);
+    // An earlier version, or an editor it opened, kept the copy under the
+    // post's file. The later of the two is offered. One older than the
+    // post is of another post, which had that file's name before.
+    $post = bms_autosave_post($key);
+    $earlier = $post !== null ? bms_get_autosave(bms_autosave_key_by_file($key, (string)$post['filename'])) : null;
+    if ($earlier !== null && $earlier['updated_at'] >= $post['created_at'] && ($autosave === null || $earlier['updated_at'] > $autosave['updated_at'])) {
+        $autosave = $earlier;
+    }
+    if (!$autosave) {
+        return null;
+    }
+    $fields = is_array($autosave['fields'] ?? null) ? $autosave['fields'] : [];
+    bms_autosave_require_existing_file_access(
+        (string)($fields['section'] ?? $autosave['section'] ?? 'drafts'),
+        (string)($fields['filename'] ?? $autosave['filename'] ?? '')
+    );
+    return [
+        'title' => (string)($autosave['title'] ?? ''),
+        'slug' => (string)($autosave['slug'] ?? ''),
+        'markdown' => (string)($autosave['markdown'] ?? ''),
+        'updated_at' => (string)($autosave['updated_at'] ?? ''),
+        'fields' => $fields,
+    ];
 }
 
 try {
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-        $key = (string)($_GET['key'] ?? '');
-        $autosave = bms_get_autosave($key);
-        // An earlier version, or an editor it opened, kept the copy under the
-        // post's file. The later of the two is offered. One older than the
-        // post is of another post, which had that file's name before.
-        $post = bms_autosave_post($key);
-        $earlier = $post !== null ? bms_get_autosave(bms_autosave_key_by_file($key, (string)$post['filename'])) : null;
-        if ($earlier !== null && $earlier['updated_at'] >= $post['created_at'] && ($autosave === null || $earlier['updated_at'] > $autosave['updated_at'])) {
-            $autosave = $earlier;
-        }
-        if (!$autosave) {
-            echo json_encode(['ok' => true, 'autosave' => null, 'now' => bms_autosave_now()]);
-            exit;
-        }
-        $autosaveFields = is_array($autosave['fields'] ?? null) ? $autosave['fields'] : [];
-        bms_autosave_require_existing_file_access(
-            (string)($autosaveFields['section'] ?? $autosave['section'] ?? 'drafts'),
-            (string)($autosaveFields['filename'] ?? $autosave['filename'] ?? '')
-        );
-        echo json_encode([
-            'ok' => true,
-            'autosave' => [
-                'title' => (string)($autosave['title'] ?? ''),
-                'slug' => (string)($autosave['slug'] ?? ''),
-                'markdown' => (string)($autosave['markdown'] ?? ''),
-                'updated_at' => (string)($autosave['updated_at'] ?? ''),
-                'fields' => is_array($autosave['fields'] ?? null) ? $autosave['fields'] : [],
-            ],
-            'now' => bms_autosave_now(),
-        ]);
+        echo json_encode(['ok' => true, 'autosave' => bms_autosave_offered((string)($_GET['key'] ?? '')), 'now' => bms_autosave_now()]);
         exit;
     }
 
@@ -75,9 +69,14 @@ try {
         exit;
     }
     if ($action === 'delete') {
-        bms_delete_autosave($key);
-        bms_delete_autosave(bms_autosave_key_by_file($key, (string)(bms_autosave_post($key)['filename'] ?? '')));
-        echo json_encode(['ok' => true]);
+        // The editor says which copy it was shown, by its time and its editor.
+        // One that was kept since stays, and is the answer. An editor opened
+        // before an upgrade doesn't say, and means whatever is there.
+        $time = isset($_POST['copy_time']) ? bms_request_text($_POST, 'copy_time') : null;
+        foreach (array_unique([$key, bms_autosave_key_by_file($key, (string)(bms_autosave_post($key)['filename'] ?? ''))]) as $each) {
+            bms_delete_autosave($each, $time, bms_request_text($_POST, 'copy_editor'));
+        }
+        echo json_encode(['ok' => true] + ($time !== null ? ['autosave' => bms_autosave_offered($key), 'now' => bms_autosave_now()] : []));
         exit;
     }
 

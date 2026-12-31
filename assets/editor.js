@@ -1997,6 +1997,45 @@
     return letters(mdShownOf(markdown)) === letters(shown) ? markdown : written;
   }
 
+  // nodes with a space before each link, and each player, that is right after
+  // a "!": side by side the two read as a picture, and Markdown has no other
+  // way to write them. nodes themselves where there is none. A picture has a
+  // "!" of its own, and marks between the two keep them apart.
+  function mdLinksApart(nodes) {
+    const links = 'a, audio, video';
+    if (!nodes.some(function (node) { return (node.textContent || '').indexOf('!') !== -1; })
+      || !nodes.some(function (node) { return node.nodeType === Node.ELEMENT_NODE && (node.matches(links) || node.querySelector(links)); })) { return nodes; }
+    const holder = document.createElement('div');
+    nodes.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    // The last character of what is written before a node, or '' for a mark.
+    let before = '';
+    let changed = false;
+    (function walk(parent) {
+      Array.from(parent.childNodes).forEach(function (node) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          before = node.data.slice(-1) || before;
+          return;
+        }
+        const written = node.nodeType === Node.ELEMENT_NODE ? mdInline(node, true) : '';
+        if (written === '') { return; }
+        if (node.matches(links)) {
+          if (before === '!' && written.charAt(0) === '[') {
+            node.before(' ');
+            changed = true;
+          }
+          before = written.slice(-1);
+          return;
+        }
+        const tag = node.tagName.toLowerCase();
+        const apart = /^(strong|b|em|i|code|img|br)$/.test(tag) || mdIsBlockNode(node) || MD_SPACED_TAGS.indexOf(tag) !== -1;
+        before = apart ? '' : before;
+        walk(node);
+        before = apart ? '' : before;
+      });
+    })(holder);
+    return changed ? Array.from(holder.childNodes) : nodes;
+  }
+
   // The Markdown of nodes, with marks that read as they show. Bold and
   // italic text keeps the underscores it is written with while it reads with
   // them as the pane shows it, and italic text in bold text is written with
@@ -2008,6 +2047,7 @@
   // Markdown of its own, a mark inside a word is left out, so it shows as no
   // underscore. Text whose marks nobody touched stays as it was written.
   function mdMarkedText(nodes, singleLine) {
+    nodes = mdLinksApart(nodes);
     const held = mdInlineNodes(nodes, singleLine);
     if (held.search(MD_HELD_MARKS) === -1 && !mdMarksChanged(nodes)) { return held; }
     // Each mark, where it stands in the text written with underscores.
@@ -2296,18 +2336,40 @@
     return node.nodeType === Node.ELEMENT_NODE && /^(ul|ol)$/i.test(node.tagName);
   }
 
-  function mdListItemText(item) {
-    return mdInlineLine(Array.from(item.childNodes).filter(function (child) {
-      return !mdIsList(child);
-    }));
+  // What is in a list item, in the order it shows, each part on lines of its
+  // own: its text, as the nodes that hold it, then a list or an item, then text
+  // again, and so on. Only a list comes after an item's text as it is rendered.
+  // When Bullets or Numbers is pressed on an item of a list in a list, the
+  // browser leaves that item right in the one above, or its text after a list,
+  // or puts all of it in one element, such as a span or bold.
+  function mdItemParts(item) {
+    const parts = [[]];
+    Array.from(item.childNodes).forEach(function (node) {
+      if (mdIsList(node) || node.nodeName === 'LI') {
+        parts.push(node, []);
+      } else if (node.nodeType !== Node.ELEMENT_NODE || !node.querySelector('ul, ol, li')) {
+        parts[parts.length - 1].push(node);
+      } else {
+        mdItemParts(node).forEach(function (part) {
+          if (!Array.isArray(part)) { parts.push(part, []); return; }
+          const holder = node.cloneNode(false);
+          holder.removeAttribute('data-md');
+          part.forEach(function (inner) { holder.appendChild(inner.cloneNode(true)); });
+          if (part.length) { parts[parts.length - 1].push(holder); }
+        });
+      }
+    });
+    return parts;
   }
 
-  // A list item as it looks, without the lists nested under it.
+  function mdListItemText(item) {
+    return mdInlineLine(mdItemParts(item)[0]);
+  }
+
+  // A list item as it looks, without what comes after its own text.
   function mdItemSignature(item) {
-    const copy = item.cloneNode(true);
-    Array.from(copy.childNodes).forEach(function (child) {
-      if (mdIsList(child)) { copy.removeChild(child); }
-    });
+    const copy = item.cloneNode(false);
+    mdItemParts(item)[0].forEach(function (node) { copy.appendChild(node.cloneNode(true)); });
     return copy.outerHTML;
   }
 
@@ -2503,6 +2565,9 @@
   //   number the list starts at.
   // - An item with no text is left out, and the lists under it go under the
   //   item before it.
+  // - What comes in an item after its own text (mdItemParts()) is written after
+  //   it, in that order: another item and more text on the same level, and a
+  //   list under the item before it.
   function mdListLines(level, block, list) {
     const lines = [];
     const claimed = {};
@@ -2564,10 +2629,12 @@
 
     function walk(nodes, ordered, start, parent) {
       let previous = null;
-      nodes.forEach(function (child) {
+      function add(text) {
+        if (text !== '') { previous = write(null, false, text, ordered, start, parent); }
+      }
+      nodes.forEach(function visit(child) {
         if (child.nodeType === Node.TEXT_NODE) {
-          const text = mdTrim(mdInline(child, true));
-          if (text !== '') { previous = write(null, false, text, ordered, start, parent); }
+          add(mdTrim(mdInline(child, true)));
           return;
         }
         if (child.nodeType !== Node.ELEMENT_NODE) { return; }
@@ -2588,10 +2655,8 @@
           previous = write(original, unchanged, text, ordered, start, parent);
         }
         if (isItem) {
-          Array.from(child.childNodes).forEach(function (nested) {
-            if (mdIsList(nested)) {
-              walk(Array.from(nested.childNodes), nested.tagName.toLowerCase() === 'ol', mdListStart(nested), previous || parent);
-            }
+          mdItemParts(child).slice(1).forEach(function (part) {
+            if (Array.isArray(part)) { add(mdInlineLine(part)); } else { visit(part); }
           });
         }
       });
@@ -3032,8 +3097,11 @@
     return 1400;
   }
 
+  // The pane is measured without a height, so for that moment it holds all of
+  // its text, or the page is shorter. Both are scrolled back to where they were.
   function composerSurfaceContentHeight(surface) {
     if (!surface) { return 0; }
+    const scrolled = [surface.scrollTop, window.scrollX, window.scrollY];
     const previousHeight = surface.style.height;
     const previousMinHeight = surface.style.minHeight;
     const previousMaxHeight = surface.style.maxHeight;
@@ -3047,7 +3115,128 @@
     surface.style.minHeight = previousMinHeight;
     surface.style.maxHeight = previousMaxHeight;
     surface.style.overflowY = previousOverflow;
+    if (surface.scrollTop !== scrolled[0]) { surface.scrollTop = scrolled[0]; }
+    if (window.scrollY !== scrolled[2]) { window.scrollTo(scrolled[1], scrolled[2]); }
     return height;
+  }
+
+  // The line the caret is on in a pane, its top and bottom in the window, or
+  // null where nothing is typed. A field doesn't say where its caret is, so
+  // its text is laid out once more, as the field does, up to the word there.
+  function caretLine(surface) {
+    if (document.activeElement !== surface) { return null; }
+    if (surface.tagName !== 'TEXTAREA') {
+      const selection = window.getSelection();
+      if (!selectionInside(surface) || !selection.isCollapsed) { return null; }
+      const range = selection.getRangeAt(0);
+      const rects = range.getClientRects();
+      const line = rects.length && rects[rects.length - 1].height
+        ? rects[rects.length - 1]
+        : paneElement(range.startContainer.childNodes[range.startOffset] || range.startContainer).getBoundingClientRect();
+      return { top: line.top, bottom: line.bottom };
+    }
+    if (surface.selectionStart !== surface.selectionEnd) { return null; }
+    const style = window.getComputedStyle(surface);
+    const twin = document.createElement('div');
+    Array.from(style).forEach(function (name) { twin.style.setProperty(name, style.getPropertyValue(name)); });
+    Object.assign(twin.style, {
+      position: 'absolute', top: '0', left: '0', visibility: 'hidden', transition: 'none', overflow: 'hidden', scrollbarGutter: 'auto',
+      height: 'auto', minHeight: '0', maxHeight: 'none', boxSizing: 'border-box',
+      width: (surface.clientWidth + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth)) + 'px'
+    });
+    const word = document.createElement('span');
+    word.textContent = surface.value.slice(surface.selectionEnd).match(/^\S*/)[0] || '.';
+    twin.append(surface.value.slice(0, surface.selectionEnd), word);
+    document.body.appendChild(twin);
+    const down = word.getClientRects()[0].top - twin.getBoundingClientRect().top;
+    const high = word.getClientRects()[0].height;
+    twin.remove();
+    const top = surface.getBoundingClientRect().top + down - surface.scrollTop;
+    return { top: top, bottom: top + high };
+  }
+
+  // The part of the window that shows the pane: between the bars that stay over
+  // the page, at its top and, on a phone, at its bottom. That one goes and comes
+  // with what else is on the screen, so its place is never counted.
+  function windowPart(surface) {
+    const pane = surface.getBoundingClientRect();
+    let above = document.elementFromPoint(pane.left + pane.width / 2, 1);
+    while (above && !/^(fixed|sticky)$/.test(window.getComputedStyle(above).position)) { above = above.parentElement; }
+    const below = document.querySelector('[data-editor-mobile-action-bar]');
+    return {
+      top: above && !above.contains(surface) ? above.getBoundingClientRect().bottom : 0,
+      bottom: window.innerHeight - (below ? below.offsetHeight : 0)
+    };
+  }
+
+  // Whether that line can be seen, in the pane and in the window.
+  function caretLineShows(surface) {
+    const line = caretLine(surface);
+    if (!line) { return false; }
+    const pane = surface.getBoundingClientRect();
+    const part = windowPart(surface);
+    return line.top >= Math.max(part.top, pane.top) - 1 && line.bottom <= Math.min(part.bottom, pane.bottom) + 1;
+  }
+
+  // Brings that line into the middle, of the pane and of the window, where it
+  // can't be seen.
+  function showCaretLine(surface) {
+    if (caretLineShows(surface)) { return; }
+    const line = caretLine(surface);
+    if (!line) { return; }
+    const pane = surface.getBoundingClientRect();
+    const was = surface.scrollTop;
+    if (line.top < pane.top || line.bottom > pane.bottom) {
+      surface.scrollTop += (line.top + line.bottom - pane.top - pane.bottom) / 2;
+    }
+    const top = line.top - (surface.scrollTop - was);
+    const bottom = line.bottom - (surface.scrollTop - was);
+    const part = windowPart(surface);
+    if (top < part.top || bottom > part.bottom) {
+      window.scrollBy(0, (top + bottom - part.top - part.bottom) / 2);
+    }
+  }
+
+  // What is known of each editor's pane since it was last given its height: its
+  // size and the window's, how far both were scrolled, whether something was
+  // typed since, and whether the line being typed on showed. When the size
+  // changes, as on a phone that is turned, the text is laid out anew: the line
+  // comes back into view then, unless the owner had scrolled away from it.
+  const paneViews = new WeakMap();
+  const PANE_VIEW_DELAY = 200;
+
+  function paneView(root) {
+    if (!paneViews.has(root)) { paneViews.set(root, { surface: null, size: '', scrolled: 0, page: 0, typed: false, shown: false, timer: 0 }); }
+    return paneViews.get(root);
+  }
+
+  function paneSize(surface) {
+    return [surface.clientWidth, surface.clientHeight, window.innerWidth, window.innerHeight].join(' ');
+  }
+
+  function keepCaretLine(root, surface) {
+    const view = paneView(root);
+    const typedInVisual = view.typed && surface.tagName !== 'TEXTAREA';
+    const laidOutAnew = view.shown && view.surface === surface && view.size !== paneSize(surface);
+    // A field shows what is typed in it by itself. In the Visual pane the
+    // editor puts the caret in its place after some changes, as after a redo.
+    if (typedInVisual || (laidOutAnew && !view.typed)) { showCaretLine(surface); }
+    view.shown = view.typed || (view.shown && view.surface === surface);
+    view.typed = false;
+    view.surface = surface;
+    view.size = paneSize(surface);
+    view.scrolled = surface.scrollTop;
+    view.page = window.scrollY;
+  }
+
+  // A scroll of the owner's, and not one that came with another size or that
+  // keepCaretLine() made: whether the line shows is seen once it rests.
+  function notePaneScroll(root) {
+    const view = paneView(root);
+    if (!view.surface || view.size !== paneSize(view.surface) || (view.scrolled === view.surface.scrollTop && view.page === window.scrollY)) { return; }
+    view.shown = false;
+    window.clearTimeout(view.timer);
+    view.timer = window.setTimeout(function () { view.shown = caretLineShows(view.surface); }, PANE_VIEW_DELAY);
   }
 
   function activeEditorSurfaces(root) {
@@ -3081,6 +3270,7 @@
     activeEditorSurfaces(root).forEach(function (candidate) {
       candidate.classList.toggle('is-longform-scroll-surface', isLongform && candidate === surface);
     });
+    keepCaretLine(root, surface);
   }
 
   function scheduleComposerViewportFill(root) {
@@ -5385,10 +5575,15 @@
       const autosaveSessionStorageKey = 'bonumark-editor-session:' + location.pathname;
       const autosaveKeyField = form.querySelector('input[name="autosave_key"]');
       const autosaveSavedAtField = form.querySelector('input[name="autosave_saved_at"]');
-      let autosaveDismissed = false;
-      // The copy in the banner, and those it can offer after it.
+      // The copy in the banner, those it can offer after it, and the texts the
+      // owner discarded, which this page offers no more.
       let offeredCopy = null;
       let copiesBehind = [];
+      const discardedTexts = [];
+      // Whether anything was typed here, and the texts this page kept last, on
+      // the server and in the browser.
+      let typed = false;
+      const keptHere = { server: null, browser: null };
       const autosaveSessionKey = (function () {
         const explicitKey = autosaveKeyField && autosaveKeyField.value ? String(autosaveKeyField.value) : '';
         if (explicitKey.indexOf('bonumark-autosave:') === 0) {
@@ -5447,12 +5642,27 @@
         return Number.isNaN(parsed) ? 0 : parsed;
       }
       const savedBaselineTime = parseAutosaveTimestamp(autosaveSavedAtField ? autosaveSavedAtField.value : '');
+      // The form of a save that was refused holds what was sent then, and says
+      // when that was. What was typed after it, and kept, is newer, and a
+      // reload offers it. Until the owner has chosen, or typed (heldBack), this
+      // form writes over no kept copy by itself. Its address names the form.
+      const refused = form.hasAttribute('data-editor-unsaved');
+      const refusedAt = parseAutosaveTimestamp(form.getAttribute('data-editor-unsaved'));
+      const refusedForm = refused ? new URLSearchParams(window.location.search).get('typed') || '' : '';
+      let heldBack = refused;
       // The copy of an editor whose post had changed elsewhere holds a text
       // the post never had, also in the second the post was saved.
       function autosaveIsNewerThanSaved(saved) {
         if (!saved || !saved.savedAt) { return true; }
         if (!savedBaselineTime) { return true; }
         return parseAutosaveTimestamp(saved.savedAt) > savedBaselineTime + (saved.older ? -1 : 1000);
+      }
+      // Whether a copy is newer than the text the editor opened with. One this
+      // browser kept says which refused form it was typed in, whatever its
+      // clock says.
+      function isNewerCopy(saved) {
+        if (!refused) { return autosaveIsNewerThanSaved(saved); }
+        return !refusedAt || (refusedForm !== '' && saved.refusedForm === refusedForm) || parseAutosaveTimestamp(saved.savedAt) > refusedAt;
       }
       function currentMarkdown() {
         syncVisualToMarkdown(root);
@@ -5476,6 +5686,7 @@
           markdown: currentMarkdown(),
           postCreated: postCreated,
           editor: fieldValue('input[name="autosave_editor"]'),
+          refusedForm: refusedForm,
           savedAt: new Date(Date.now() + clockBehind).toISOString()
         };
       }
@@ -5496,7 +5707,7 @@
         }
       }
       function applySnapshot(saved, label) {
-        if (autosaveDismissed || !saved || !saved.markdown) { return; }
+        if (!saved || !saved.markdown) { return; }
         if (titleField && saved.title) { titleField.value = saved.title; titleField.dispatchEvent(new Event('input', { bubbles: true })); }
         if (slugField && saved.slug) { slugField.value = saved.slug; slugField.dispatchEvent(new Event('input', { bubbles: true })); }
         textarea.value = saved.markdown;
@@ -5504,6 +5715,7 @@
         scheduleComposerViewportFill(root);
         hideRestoreBanner(false);
         dirty = true;
+        heldBack = false;
         showSaveState(label || 'Restored autosave.', 'dirty');
       }
       // Deletes this post's browser copy. Copies of other posts stay.
@@ -5520,30 +5732,27 @@
           }
         } catch (error) {}
       }
-      function deleteServerAutosaveForKey(key) {
-        if (!autosaveUrl || !window.fetch || !key) { return Promise.resolve(false); }
-        const data = serverPayload('delete');
-        data.set('key', key);
-        return fetch(autosaveUrl, { method: 'POST', body: data, credentials: 'same-origin' })
-          .then(function (response) { return response.ok; })
-          .catch(function () { return false; });
-      }
-      function deleteServerAutosave() {
-        const keys = [autosaveKeyValue(), 'bonumark-autosave:' + location.pathname].filter(function (key, index, list) {
-          return key && list.indexOf(key) === index;
-        });
-        return Promise.all(keys.map(deleteServerAutosaveForKey)).then(function (results) {
-          return results.some(Boolean);
-        });
-      }
-      function forgetCopy(saved) {
-        if (saved.place === 'server') {
-          deleteServerAutosave();
-        } else if (saved.place.indexOf(autosaveOlderKeys) === 0) {
+      // Forgets the copy the owner was shown, and no other: where another
+      // editor, or another tab, kept a newer one in its place since, that one
+      // stays. Resolves to it, or to null. One with the same text goes too.
+      function forgetCopy(saved, again) {
+        if (saved.place !== 'server') {
+          const there = browserCopyUnder(saved.place);
+          if (there && there.markdown !== saved.markdown) { return Promise.resolve(there); }
           try { localStorage.removeItem(saved.place); } catch (error) {}
-        } else {
-          clearBrowserAutosave();
+          return Promise.resolve(null);
         }
+        if (!autosaveUrl || !window.fetch) { return Promise.resolve(null); }
+        const data = serverPayload('delete');
+        data.append('copy_time', saved.savedAt);
+        data.append('copy_editor', saved.editor);
+        return fetch(autosaveUrl, { method: 'POST', body: data, credentials: 'same-origin' })
+          .then(function (response) { return response.ok ? response.json() : null; })
+          .then(function (data) {
+            const there = answeredCopy(data) || null;
+            return there && there.markdown === saved.markdown && !again ? forgetCopy(there, true) : there;
+          })
+          .catch(function () { return null; });
       }
       // An editor's text can be in more than one place: its last copy stands
       // for the ones it kept before.
@@ -5551,26 +5760,39 @@
         return first.markdown === second.markdown || (!!first.editor && first.editor === second.editor);
       }
       // Discards the copy the banner offers, wherever that text is kept. The
-      // text of another editor, which the owner hasn't seen, is offered next.
+      // text of another editor, which the owner hasn't seen, is offered next,
+      // and so is one that was kept in the place of it since.
       function discardAutosave() {
         if (!offeredCopy) { return; }
         const offered = offeredCopy;
         const next = copiesBehind.filter(function (saved) { return !sameEditor(offered, saved); });
-        copiesBehind.concat(offered).forEach(function (saved) { if (next.indexOf(saved) === -1) { forgetCopy(saved); } });
+        const gone = copiesBehind.concat(offered).filter(function (saved) { return next.indexOf(saved) === -1; });
+        gone.forEach(function (saved) { discardedTexts.push(saved.markdown); });
         offeredCopy = null;
+        copiesBehind = [];
         hideRestoreBanner(true);
-        dirty = false;
-        showSaveState(autosaveEnabled ? 'Autosave discarded. No unsaved changes.' : 'Autosave discarded.', 'ready');
-        autosaveDismissed = !offerCopies(next);
+        // What was typed here, or came back from a refused save, is not saved.
+        dirty = typed || refused;
+        if (dirty) {
+          showSaveState('Autosave discarded. Not saved. Your changes are here.', 'dirty');
+        } else {
+          showSaveState(autosaveEnabled ? 'Autosave discarded. No unsaved changes.' : 'Autosave discarded.', 'ready');
+        }
+        offerCopies(next);
+        Promise.all(gone.map(function (saved) { return forgetCopy(saved); })).then(function (there) {
+          const newer = there.filter(function (saved) { return saved && saved.markdown !== keptHere[saved.source]; });
+          if (newer.length) { offerCopies(newer.concat(offeredCopy || [], copiesBehind).sort(newestFirst)); }
+        });
       }
       // The copies of editors whose post had changed elsewhere. One older
-      // than the last save of the text is of no use any more.
+      // than the last save of the text is of no use any more, but for the form
+      // of a refused save, whose text is older still.
       function olderCopies() {
         let keys = [];
         try { keys = Object.keys(localStorage); } catch (error) {}
         return keys.filter(function (key) { return key.indexOf(autosaveOlderKeys) === 0; }).map(function (key) {
-          const saved = browserCopyUnder(key, key);
-          if (!saved || autosaveIsNewerThanSaved(saved)) { return saved; }
+          const saved = browserCopyUnder(key);
+          if (!saved || refused || autosaveIsNewerThanSaved(saved)) { return saved; }
           try { localStorage.removeItem(key); } catch (error) {}
           return null;
         }).filter(Boolean);
@@ -5579,6 +5801,7 @@
       // another editor, or nothing.
       function showRestoreBanner(saved, label, other) {
         const source = saved.source;
+        const typedOn = refused && saved.editor === fieldValue('input[name="autosave_editor"]');
         const bannerTitle = banner.querySelector('[data-autosave-banner-title]');
         const bannerText = banner.querySelector('[data-autosave-banner-text]');
         if (bannerTitle) {
@@ -5588,8 +5811,8 @@
         }
         if (bannerText) {
           bannerText.textContent = (source === 'browser' ? 'This backup only exists in this browser. ' : 'This server copy follows your account. ')
-            + (saved.older ? 'It was written over an older version than the one saved now. ' : '')
-            + (other ? 'You can restore it, or discard it to see another text of this ' + contentKind() + ', kept at ' + keptAt(other) + '.' : (source === 'browser' ? 'You can restore it or discard it.' : 'You can restore it or keep the saved version.'));
+            + (typedOn ? 'It has what you typed after the save that was refused. ' : saved.older ? 'It was written over an older version than the one saved now. ' : '')
+            + (other ? 'You can restore it, or discard it to see another text of this ' + contentKind() + ', kept at ' + keptAt(other) + '.' : refused ? 'You can restore it, or discard it and keep the text shown here.' : (source === 'browser' ? 'You can restore it or discard it.' : 'You can restore it or keep the saved version.'));
         }
         banner.setAttribute('data-autosave-source', source);
         banner.classList.remove('is-dismissed');
@@ -5623,6 +5846,8 @@
       });
       function markDirty() {
         dirty = true;
+        typed = true;
+        heldBack = false;
         updateEditorMetrics(root);
         scheduleComposerViewportFill(root);
         showSaveState('Unsaved changes.', 'dirty');
@@ -5668,6 +5893,7 @@
           localSnapshot.source = 'browser';
           if (older) { localSnapshot.older = true; }
           localStorage.setItem(older ? autosaveOlderKeys + localSnapshot.editor : autosaveKeyValue(), JSON.stringify(localSnapshot));
+          keptHere.browser = localSnapshot.markdown;
           return true;
         } catch (error) {
           return false;
@@ -5722,12 +5948,14 @@
       // renewed.
       function saveServerAutosave(renewed) {
         if (!autosaveUrl || !window.fetch) { return Promise.resolve('failed'); }
-        return fetch(autosaveUrl, { method: 'POST', body: serverPayload('save'), credentials: 'same-origin' })
+        const sent = serverPayload('save');
+        return fetch(autosaveUrl, { method: 'POST', body: sent, credentials: 'same-origin' })
           .then(function (response) { return response.ok ? response.json() : null; })
           .catch(function () { return null; })
           .then(function (data) {
             learnClock(data);
             if (data && data.ok) {
+              keptHere.server = sent.get('markdown');
               clearBrowserAutosave();
               // The newer editor can write over it there.
               const kept = data.older ? keepBrowserCopy(true) : false;
@@ -5749,14 +5977,14 @@
         if (!postCreated) { return true; }
         return saved.postCreated ? saved.postCreated === postCreated : !saved.savedAt || parseAutosaveTimestamp(saved.savedAt) >= parseAutosaveTimestamp(postCreated);
       }
-      function browserCopyUnder(key, place) {
+      function browserCopyUnder(key) {
         try {
           const savedRaw = localStorage.getItem(key);
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
             if (saved && typeof saved === 'object' && isThisPostsCopy(saved)) {
               saved.source = 'browser';
-              saved.place = place || 'browser';
+              saved.place = key;
               return saved;
             }
           }
@@ -5766,38 +5994,46 @@
       function browserCopy() {
         return browserCopyUnder(autosaveKeyValue()) || browserCopyUnder(autosaveEarlierKey);
       }
+      // What the server keeps of the post: null for nothing, and undefined
+      // when it could not be asked.
       function serverCopy() {
         if (!autosaveUrl || !window.fetch) { return Promise.resolve(null); }
         return fetch(autosaveUrl + '?key=' + encodeURIComponent(autosaveKeyValue()), { credentials: 'same-origin' })
           .then(function (response) { return response.ok ? response.json() : null; })
-          .then(function (data) {
-            learnClock(data);
-            if (data && data.ok && data.autosave) {
-              // The slug as the editor sent it: the server names a copy
-              // without one itself.
-              const sent = data.autosave.fields || {};
-              return {
-                title: data.autosave.title,
-                slug: typeof sent.slug === 'string' ? sent.slug : data.autosave.slug,
-                // A form sends a line break as two characters.
-                markdown: String(data.autosave.markdown || '').replace(/\r\n?/g, '\n'),
-                savedAt: data.autosave.updated_at,
-                editor: typeof sent.autosave_editor === 'string' ? sent.autosave_editor : '',
-                older: sent.older === true,
-                source: 'server',
-                place: 'server'
-              };
-            }
-            return null;
-          })
-          .catch(function () { return null; });
+          .then(answeredCopy)
+          .catch(function () { return undefined; });
       }
-      // Offers the first of copies, and says whether it did. A copy no newer
-      // than the post, or with the text the editor holds, is not offered.
+      // The copy an answer of the server holds, as serverCopy() says it.
+      function answeredCopy(data) {
+        learnClock(data);
+        if (!data || !data.ok) { return undefined; }
+        if (!data.autosave) { return null; }
+        // The slug as the editor sent it: the server names a copy without one
+        // itself.
+        const sent = data.autosave.fields || {};
+        return {
+          title: data.autosave.title,
+          slug: typeof sent.slug === 'string' ? sent.slug : data.autosave.slug,
+          // A form sends a line break as two characters.
+          markdown: String(data.autosave.markdown || '').replace(/\r\n?/g, '\n'),
+          savedAt: data.autosave.updated_at,
+          editor: typeof sent.autosave_editor === 'string' ? sent.autosave_editor : '',
+          older: sent.older === true,
+          source: 'server',
+          place: 'server'
+        };
+      }
+      function newestFirst(first, second) {
+        return parseAutosaveTimestamp(second.savedAt) - parseAutosaveTimestamp(first.savedAt);
+      }
+      // Whether a copy is one to offer: newer than the text the editor opened
+      // with, another than it holds, and not discarded.
+      function isWorthOffering(saved) {
+        return !!saved.markdown && saved.markdown !== currentMarkdown() && discardedTexts.indexOf(saved.markdown) === -1 && isNewerCopy(saved);
+      }
+      // Offers the first of copies that is, and says whether it did.
       function offerCopies(copies) {
-        const offered = banner && !autosaveDismissed ? copies.filter(function (saved) {
-          return saved.markdown && saved.markdown !== currentMarkdown() && autosaveIsNewerThanSaved(saved);
-        }) : [];
+        const offered = banner ? copies.filter(isWorthOffering) : [];
         if (!offered.length) { return false; }
         // A text that is on the server too is not in this browser only.
         const saved = offered.filter(function (copy) { return copy.place === 'server' && copy.markdown === offered[0].markdown; })[0] || offered[0];
@@ -5807,16 +6043,24 @@
         return true;
       }
       // Offers the newest of the server autosave, this browser's copy and those
-      // of editors whose post had changed elsewhere.
+      // of editors whose post had changed elsewhere. The form of a refused save
+      // offers what was typed in it alone, and goes on autosaving by itself
+      // only when the server has said that it keeps nothing newer.
       function offerNewestCopy() {
         return serverCopy().then(function (server) {
-          offerCopies([server, browserCopy()].concat(olderCopies()).filter(Boolean).sort(function (first, second) {
-            return parseAutosaveTimestamp(second.savedAt) - parseAutosaveTimestamp(first.savedAt);
-          }));
+          const own = fieldValue('input[name="autosave_editor"]');
+          const offered = offerCopies([server, browserCopy()].concat(olderCopies()).filter(function (saved) {
+            return !!saved && (!refused || saved.editor === own);
+          }).sort(newestFirst));
+          if (!offered && server !== undefined && !(server && isWorthOffering(server))) { heldBack = false; }
         });
       }
       function runAutosave() {
         if (!autosaveEnabled || !dirty) { return; }
+        if (heldBack) {
+          if (!offeredCopy) { offerNewestCopy(); }
+          return;
+        }
         showSaveState('Autosaving to server...', 'saving');
         saveServerAutosave(false).then(function (result) {
           if (result === 'signed-out') {
@@ -5836,17 +6080,14 @@
         field.addEventListener('input', markDirty);
         field.addEventListener('change', markDirty);
       });
-      // A save that was refused comes back with what was typed, which is
-      // newer than any copy kept of it.
-      if (form.hasAttribute('data-editor-unsaved')) {
+      // A save that was refused comes back with what was typed.
+      if (refused) {
         dirty = true;
         showSaveState('Not saved. Your changes are here.', 'dirty');
-        // For the site's time alone.
-        if (autosaveEnabled) { serverCopy(); }
       } else {
         showSaveState(autosaveEnabled ? 'Autosave ready. No unsaved changes.' : 'No unsaved changes.', 'ready');
-        if (autosaveEnabled) { offerNewestCopy(); }
       }
+      if (autosaveEnabled) { offerNewestCopy(); }
       if (autosaveEnabled) { setInterval(runAutosave, 30000); }
       // The button a save was started with. A browser that does not name it
       // in the submit event gets it from the press itself.
@@ -5907,7 +6148,7 @@
           event.preventDefault();
           if (checkingSignIn) { return; }
           checkingSignIn = true;
-          const keptCopy = autosaveEnabled && keepBrowserCopy();
+          const keptCopy = autosaveEnabled && !heldBack && keepBrowserCopy();
           showSaveState('Saving changes...', 'saving');
           checkSignIn().then(function (state) {
             checkingSignIn = false;
@@ -5932,16 +6173,15 @@
       });
     }
 
-    textarea.addEventListener('input', function () {
-      if ((root.getAttribute('data-current-mode') || 'visual') === 'markdown') {
-        // The preview and visual panes are refreshed when their tabs are opened.
-      }
-      scheduleComposerViewportFill(root);
+    // The preview and visual panes are refreshed when their tabs are opened.
+    [textarea, visual].forEach(function (surface) {
+      surface.addEventListener('input', function () {
+        paneView(root).typed = true;
+        scheduleComposerViewportFill(root);
+      });
+      surface.addEventListener('scroll', function () { notePaneScroll(root); }, { passive: true });
     });
-
-    visual.addEventListener('input', function () {
-      scheduleComposerViewportFill(root);
-    });
+    window.addEventListener('scroll', function () { notePaneScroll(root); }, { passive: true });
 
     setEditorMode(root, preferredMode, false);
     setFocusMode(preferredFocus, false);
@@ -6157,6 +6397,8 @@
     const bars = Array.from(document.querySelectorAll('[data-editor-mobile-action-bar]'));
     if (bars.length === 0) { return; }
 
+    // On the page as well: that is what scrolls.
+    document.documentElement.classList.add('has-editor-mobile-actions');
     document.body.classList.add('has-editor-mobile-actions');
 
     bars.forEach(function (bar) {

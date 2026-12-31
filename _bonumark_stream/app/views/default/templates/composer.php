@@ -133,6 +133,8 @@ $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' 
     <?php if ((string)($data['csrf'] ?? '') !== ''): ?><input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)$data['csrf'], ENT_QUOTES, 'UTF-8') ?>"><?php endif; ?>
     <?php if ($replyObjectUri !== ''): ?><input type="hidden" name="activitypub_reply_object_uri" value="<?= htmlspecialchars($replyObjectUri, ENT_QUOTES, 'UTF-8') ?>"><?php endif; ?>
     <input type="hidden" name="composer_request_key" value="<?= htmlspecialchars((string)($data['request_key'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="composer_page" value="<?= htmlspecialchars((string)($data['page_name'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-composer-pages="<?= htmlspecialchars((string)($data['kept_pages'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="composer_from" value="<?= htmlspecialchars((string)($data['kept_words'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="return_to" value="<?= htmlspecialchars((string)($data['return_to'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="stream_submit_action" value="<?= $canPublish ? 'publish' : 'draft' ?>" data-stream-submit-action>
     <input type="hidden" name="stream_schedule_enabled" value="0" data-stream-schedule-enabled>
@@ -149,6 +151,8 @@ $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' 
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($data['csrf'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="return_to" value="<?= htmlspecialchars((string)($data['return_to'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="composer_discard" value="<?= htmlspecialchars((string)($data['request_key'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="composer_page" value="<?= htmlspecialchars((string)($data['page_name'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="composer_from" value="<?= htmlspecialchars((string)($data['kept_words'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
       <button type="submit" class="stream-compose-schedule-cancel stream-compose-discard">Discard</button>
     </form>
   <?php endif; ?>
