@@ -287,6 +287,14 @@ rtt_check($entries !== [] && $entries === $expected, 'The ZIP holds every packag
 rtt_check(($comment ?? '') === $commit, 'The ZIP names its commit');
 [$code, $output] = rtt_build(['-C', $repository, $commit, $out]);
 rtt_check($code === 0 && is_file($zipPath) && hash_file('sha256', $zipPath) === $digest, 'Building the same commit again gives the same bytes', $output);
+// Work 95: a ZIP holds each file's time as the clock of the machine shows it,
+// so build.sh has git write it in UTC, whatever the machine's time zone.
+foreach (['America/Indianapolis', 'Asia/Kathmandu'] as $zone) {
+    $zoneOut = bmr_temp_dir('test-build-zone');
+    [$code, $stdout, $stderr] = bmr_run(['env', 'TZ=' . $zone, 'bash', bmr_root() . '/scripts/release/build.sh', '-C', $repository, $commit, $zoneOut]);
+    rtt_check($code === 0 && str_contains($stdout, $rebuiltFirst) && (string)@hash_file('sha256', $zoneOut . '/' . $zipName) === $digest,
+        'On a machine whose clock is on ' . $zone . ', build.sh rebuilds the last delivered build to its bytes, and the ZIP is the same as in UTC', 'exit ' . $code . ': ' . $stdout . $stderr);
+}
 file_put_contents($tree . '/docs/build-note.md', "A change.\n");
 rtt_git($tree, ['add', '-A']);
 rtt_git($tree, ['commit', '-q', '-m', 'Another commit']);
