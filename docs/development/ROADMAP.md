@@ -44,6 +44,7 @@ Merged after the v0.8.12 build. Work 95 is the last round before the next one.
 | Work | PR | What |
 |---|---|---|
 | 95-1 | [#169](https://github.com/jimlunsford/bonumarkstream/pull/169) | CI, and what could fail a run by chance: a pull request runs three database setups in six parts each, a release branch and a run started by hand run all six, and a merge to `main` that repeats what its pull request passed runs the lint jobs only; tests that are only for some files run when those change; two requests that need the same new folder, such as an account's first pictures saved twice at once, both get it; an upgrade puts the owner's lines back around the main `.htaccess` rules right with PHP's JIT on, and checks them first; `build.sh` makes the same ZIP in every time zone; a test that failed in the evening holds at any hour |
+| 95-2 | [#170](https://github.com/jimlunsford/bonumarkstream/pull/170) | Texts that are kept: a post open on two devices keeps both texts; Back to the full editor shows what was typed; a text of the composer whose answer was lost, or whose save stopped half way, is kept and posted once; what was filled in without words is named, and its place is seen; a page is told right what became of its words; a page one account left open does nothing as another; a text the browser keeps while signed out comes back with its title, place and time; the sign-in form of a second page opened at once leads on |
 
 ### Done Since v0.8.11
 
