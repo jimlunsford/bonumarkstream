@@ -1301,8 +1301,10 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $laptop->send();
     $post = json_decode((string)bts_row($site, 'posts', 'content_body LIKE ?', ['%Kowalski shared and nothing else%'])['content_front_matter'], true);
     $after = $laptop->open();
+    // It says what that is (Work 95): the title, the place and the time.
+    $named = 'What you filled in was not posted yet: the title “Kowalski, a title”, the place Kowalski Home, the time never, and a choice for search indexing. It goes out with what you post here next. Post it or discard it.';
     bts_check_same([$said['kept'], $kept, $shown['body'], $with, [(int)($post['location_place_id'] ?? 0), $post['robots'] ?? '', str_contains((string)($post['title'] ?? ''), 'a title')], $after['kept'], $has()],
-        ['What you filled in was not posted yet. Post it or discard it.', ['Kowalski, a title', 'noindex,follow', (string)$place], 'Kowalski shared and nothing else', ['', '', ''], [0, '', false], 'What you filled in was not posted yet. Post it or discard it.', ['Kowalski, a title', 'noindex,follow', (string)$place]],
+        [$named, ['Kowalski, a title', 'noindex,follow', (string)$place], 'Kowalski shared and nothing else', ['', '', ''], [0, '', false], $named, ['Kowalski, a title', 'noindex,follow', (string)$place]],
         'A share takes nothing of what was filled in with it, in the same browser either, and that comes back after it:');
     $laptop->path = '/?compose=1';
     $laptop->open();
@@ -1312,6 +1314,26 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $laptop->send('Kowalski with a title');
     $laptop->open();
     bts_check_same([$elsewhere, $posted('Kowalski with a title'), $has()], [['', '', ''], 1, ['', '', '']], 'It is only where it was refused, and posted with words, it is gone:');
+
+    // A place alone, with a slug no post may have, and a time that has passed: the place is in sight.
+    $seen = [];
+    foreach ([['stream_slug' => str_repeat('x', 200)], ['stream_scheduled_at' => date('Y') - 1 . '-03-05T09:30', 'stream_submit_action' => 'schedule']] as $with) {
+        share_clear($site);
+        $laptop->open();
+        $laptop->send('', $with + ['location_place_id' => (string)$place, 'location_place_picked' => '1', 'location_display_mode' => 'city']);
+        $said = $laptop->open();
+        $html = bts_request($site, '/', $laptop->cookies)['body'];
+        $seen[] = [$said['kept'], preg_match('#<div id="local-places-front"[^>]* hidden>#', $html) === 1, str_contains($html, 'stream-compose-location-toggle is-active" title="Change location"')];
+        $laptop->discard();
+    }
+    $laptop->open();
+    $html = bts_request($site, '/', $laptop->cookies)['body'];
+    $seen[] = [preg_match('#<div id="local-places-front"[^>]* hidden>#', $html) === 1, str_contains($html, 'title="Add location"')];
+    bts_check_same($seen, [
+        ['What you filled in was not posted yet: the place Kowalski Home and a slug. It goes out with what you post here next. Post it or discard it.', false, true],
+        ['What you filled in was not posted yet: the place Kowalski Home and the time Mar 5, ' . (date('Y') - 1) . ' 9:30 AM UTC, which has passed. It goes out with what you post here next. Post it or discard it.', false, true],
+        [true, true],
+    ], 'A place that comes back is named and shown, and a composer without one shows none:');
 
     // A text is emptied but for a title, and the phone, which shows the text, is refused in the same second.
     share_clear($site);

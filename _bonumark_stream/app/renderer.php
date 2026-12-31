@@ -237,6 +237,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         ? 'This text came from a share sent while signed out. Check it before you post.'
         : '';
 
+    $place = bms_composer_kept_place($recovery);
     $view = [
         'action_url' => bms_admin_url('quick-post.php'),
         'csrf' => bms_csrf_token(),
@@ -248,7 +249,9 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         'preview_id' => 'stream-compose-preview',
         'link_preview_id' => 'stream-link-preview',
         'link_preview_endpoint' => bms_admin_url('link-preview.php'),
-        'location_picker_html' => bms_place_picker_markup(bms_composer_kept_place($recovery), 'front'),
+        'location_picker_html' => bms_place_picker_markup($place, 'front'),
+        // One that came back is seen: it goes out with what is posted next.
+        'location_chosen' => $place !== [],
         'scheduled_runner_url' => bms_admin_url('scheduled-runner.php'),
         // The composer as it opens now: assets/stream-owner.js asks it for the
         // form token after the browser has been signed in again.

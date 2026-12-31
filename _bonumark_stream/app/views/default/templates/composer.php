@@ -18,6 +18,8 @@ $sharedNotice = trim((string)($data['shared_notice'] ?? ''));
 $sharedNoticeId = 'stream-compose-shared-notice';
 $keptNotice = is_array($data['kept_notice'] ?? null) ? $data['kept_notice'] : [];
 $locationPickerHtml = (string)($data['location_picker_html'] ?? '');
+$locationChosen = !empty($data['location_chosen']);
+$locationLabel = $locationChosen ? 'Change location' : 'Add location';
 $sectionLabel = trim((string)($data['section_label'] ?? '')) ?: 'Create a Stream Post';
 $textareaLabel = trim((string)($data['textarea_label'] ?? '')) ?: 'Write a stream post';
 $replyObjectUri = trim((string)($data['reply_object_uri'] ?? ''));
@@ -101,9 +103,9 @@ $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' 
             </button>
           <?php endif; ?>
           <?php if ($locationPickerHtml !== ''): ?>
-            <button type="button" class="stream-compose-tool stream-compose-location-toggle" title="Add location" aria-label="Add location" aria-controls="local-places-front" aria-expanded="false" data-local-places-toggle>
+            <button type="button" class="stream-compose-tool stream-compose-location-toggle<?= $locationChosen ? ' is-active' : '' ?>" title="<?= $locationLabel ?>" aria-label="<?= $locationLabel ?>" aria-controls="local-places-front" aria-expanded="<?= $locationChosen ? 'true' : 'false' ?>" data-local-places-toggle>
               <span class="stream-compose-tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 21s7-5.35 7-12A7 7 0 1 0 5 9c0 6.65 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg></span>
-              <span class="screen-reader-text">Add location</span>
+              <span class="screen-reader-text"><?= $locationLabel ?></span>
             </button>
           <?php endif; ?>
           <details class="stream-compose-more" data-stream-more-menu>

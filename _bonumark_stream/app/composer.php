@@ -2,6 +2,7 @@
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/pwa.php';
+require_once __DIR__ . '/places.php';
 
 /** The most texts that weren't posted, and beside them the most shares, that the composer keeps for an account. */
 const BMS_COMPOSER_KEPT = 10;
@@ -1006,6 +1007,37 @@ function bms_composer_filled_in(array $text): bool
 }
 
 /**
+ * What was filled in beside the words of the kept text $text, as the composer
+ * names it: its title, place and time as they are, and the rest by name.
+ *
+ * @return list<string>
+ */
+function bms_composer_filled_in_names(array $text): array
+{
+    $has = static fn(string $field): string => trim((string)($text[$field] ?? ''));
+    $title = $has('stream_title');
+    $place = bms_place_from_page(['front_matter' => bms_composer_kept_place($text)]) ?? [];
+    $time = $has('stream_scheduled_at');
+    if ($time !== '') {
+        try {
+            $at = new DateTimeImmutable($time, bms_site_timezone());
+            $time = bms_format_scheduled_datetime($at->setTimezone(bms_utc_timezone())->format('Y-m-d H:i:s')) . ($at->getTimestamp() <= time() ? ', which has passed' : '');
+        } catch (Throwable) {
+            // As it was typed.
+        }
+    }
+    return array_values(array_filter([
+        $title !== '' ? 'the title “' . (bms_text_length($title) > 80 ? rtrim(bms_text_substr($title, 0, 80)) . '…' : $title) . '”' : '',
+        $place !== [] ? 'the place ' . ((string)$place['name'] !== '' ? $place['name'] : (string)current(array_filter([$place['area_label'] ?? '', bms_place_location_line($place), 'you chose']))) : '',
+        $time !== '' ? 'the time ' . $time : '',
+        $has('stream_slug') !== '' ? 'a slug' : '',
+        $has('stream_description') !== '' ? 'a description' : '',
+        $has('stream_seo_title') !== '' ? 'a search title' : '',
+        $has('stream_robots') !== '' ? 'a choice for search indexing' : '',
+    ]));
+}
+
+/**
  * What the composer says beside the text it brings back, $recovery, one of
  * $kept, where its Discard button is, and how: a message and a type. [] when
  * there is none. $justShared says that this is the first time a share is shown.
@@ -1042,7 +1074,11 @@ function bms_composer_kept_notice(array $kept, array $recovery, string $replyUri
         $others !== [] => ', and the next one comes up.',
         default => '.',
     };
-    return ['type' => 'warning', 'message' => $what . ' was not posted yet. Post it or discard it' . $next];
+    // It is in the form, some of it out of sight, and the next words are posted with it.
+    $names = $words ? [] : bms_composer_filled_in_names($recovery);
+    $last = array_pop($names);
+    $names = $last === null ? '' : ': ' . implode(', ', $names) . (count($names) > 1 ? ',' : '') . ($names !== [] ? ' and ' : '') . $last . '. It goes out with what you post here next';
+    return ['type' => 'warning', 'message' => $what . ' was not posted yet' . $names . '. Post it or discard it' . $next];
 }
 
 /**
