@@ -15,6 +15,7 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **"What you filled in was not posted yet" says what that is.** After a refused Post without words, a title or a place chosen for it went out with the next words you typed there, and nothing named it. The composer now names the title, the place, the time and what else there is, and a place that comes back with a text is in sight.
 - **A page is told right what became of its words.** When the answer to a Post was lost, and another device had posted other words of that text since, the first page, sending just those, was told that they were not saved. It is told now that they were, from another tab or browser.
 - **The first words of a text you changed and posted are kept when you send them again.** The page said that they were not saved, and the composer didn't have them once you closed it. Now it keeps them, as any other text that was refused.
+- **The sign-in form of a second page works.** When a browser you had the site remember opened several pages at once, one of them signed it in, and the others showed the sign-in form. Filled in on the account page, that form said "Invalid request token." It leads on now, as Admin's does.
 
 ## v0.8.12 development build
 

@@ -198,10 +198,25 @@ function bms_handle_account_route(): void
     } elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
             $action = bms_request_text($_POST, 'action');
-            // The forms a visitor uses before signing in may carry the signed
-            // token bms_form_token() gave them; every other form needs the
-            // session's token.
-            bms_verify_csrf(in_array($action, bms_account_public_form_actions(), true) ? 'account-' . $action : '');
+            // Of the pages a remembered browser opens at once, one signs it in,
+            // and the others show the sign-in form: sent after that, it leads
+            // on as the account that is signed in. What it asks for beside
+            // that takes the password, as ever.
+            $signedInAs = $action === 'login' && !bms_csrf_token_is_valid('account-login') && !bms_request_is_cross_site() && bms_is_logged_in() ? (string)(bms_current_user()['username'] ?? '') : '';
+            if ($signedInAs === '') {
+                // The forms a visitor uses before signing in may carry the signed
+                // token bms_form_token() gave them; every other form needs the
+                // session's token.
+                bms_verify_csrf(in_array($action, bms_account_public_form_actions(), true) ? 'account-' . $action : '');
+            } elseif (bms_normalize_username(bms_request_text($_POST, 'username')) !== $signedInAs) {
+                http_response_code(403);
+                $action = '';
+                $notice = 'You are signed in as “' . $signedInAs . '” already. To use another account, sign out first.';
+            } elseif (empty($_POST['remember_me']) && empty($_POST['sign_out_others'])) {
+                bms_redirect($returnTo !== '' ? $returnTo : bms_url_path('account.php'));
+            } else {
+                bms_db_wait_for_change();
+            }
             if ($action === 'login') {
                 // Every failure reads the same, whether the account is unknown,
                 // pending, or inactive, the password is wrong, or there were
