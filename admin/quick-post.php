@@ -27,7 +27,7 @@ bms_verify_csrf();
 $discard = bms_request_text($_POST, 'composer_discard');
 if ($discard !== '') {
     try {
-        $discarded = bms_composer_discard($discard, bms_composer_from($_POST));
+        $discarded = bms_composer_discard($discard, bms_composer_page($_POST));
         if ($discarded === null) {
             bms_flash('That text was changed in another tab or browser since, so it was not discarded. It stands here as it is now.', 'info');
         } else {
@@ -64,7 +64,7 @@ $transactionStarted = false;
 $commitAttempted = false;
 
 try {
-    $previousResult = bms_composer_begin_request($requestKey, $sent, $words, bms_composer_from($_POST));
+    $previousResult = bms_composer_begin_request($requestKey, $sent, $words, bms_composer_page($_POST));
     if ($previousResult !== null) {
         if ($previousResult['elsewhere'] && str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
             // The composer's script goes on to where that save led, which says so.
@@ -203,7 +203,7 @@ try {
         $successReturn = $createdDraft ? bms_admin_content_edit_url($createdDraft) : bms_admin_url('edit.php?type=draft&file=' . rawurlencode($filename));
     }
     // A text the composer kept goes with the post that is made of it.
-    bms_composer_settle_request($requestKey, $sent, $words, $successReturn);
+    bms_composer_settle_request($requestKey, $sent, $words, $successReturn, bms_composer_page($_POST)['page']);
     $commitAttempted = true;
     bms_db()->commit();
     $transactionStarted = false;

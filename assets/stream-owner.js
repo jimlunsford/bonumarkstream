@@ -314,16 +314,6 @@
     }
   }
 
-  // The words the site keeps of this form's text by now, as its answer names
-  // them. Where another page changes that text later, the site tells the two
-  // apart by them (bms_composer_own_key()), and Discard takes none it hasn't
-  // shown.
-  function useKeptWords(form, words) {
-    (form.closest('.stream-compose') || form).querySelectorAll('input[name="composer_from"]').forEach(function (field) {
-      field.value = typeof words === 'string' ? words : '';
-    });
-  }
-
   // The key that every tab with this copy sends it by: the copy's own, while
   // the site knows it, or a new one, which the copy keeps for the others.
   function shareCopyKey(form, copy) {
@@ -467,10 +457,7 @@
         // it opened with was posted or discarded elsewhere. Once the site
         // keeps it, this browser needn't.
         useRequestKey(form, result && typeof result.request_key === 'string' ? result.request_key : '');
-        if (result && result.kept === true) {
-          forgetComposerCopy(form);
-          useKeptWords(form, result.from);
-        }
+        if (result && result.kept === true) { forgetComposerCopy(form); }
         throw new Error(result && result.message ? result.message : 'The post could not be saved. Your text is preserved.');
       }
       if (!result.redirect) { throw new Error('The save result could not be confirmed. Check your Stream and Drafts before starting another post.'); }

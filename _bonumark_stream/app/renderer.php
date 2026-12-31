@@ -206,23 +206,23 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     // the composer keeps can't be read, it opens without that.
     $renews = isset($overrides['renews']);
     $kept = $renews ? null : bms_composer_kept();
-    $recovery = $kept === null ? [] : bms_composer_recovery($kept, $returnTo, $replyUri);
+    $recovery = $kept === null ? [] : bms_composer_recovery($kept, $replyUri);
 
     // A share waits while this composer holds a text that wasn't posted, so
     // neither takes the other's place. A reply's composer never takes one.
     $justShared = false;
     if ($replyUri === '' && $kept !== null) {
         if (trim((string)($recovery['stream_body'] ?? '')) === '') {
-            $share = bms_composer_bring_share($kept, $returnTo);
+            $share = bms_composer_bring_share($kept);
             $justShared = $share !== [];
             $recovery = $justShared ? $share : $recovery;
         }
         if ($justShared || array_filter(bms_share_target_waiting($kept), static fn(array $share): bool => !isset($share['promised'])) !== []) {
             $shown = $justShared ? (string)$recovery['composer_request_key'] : '';
-            bms_when_page_is_shown(static fn() => bms_composer_note_shown($returnTo, $shown));
+            bms_when_page_is_shown(static fn() => bms_composer_note_shown($shown));
         }
     }
-    $keptNotice = $recovery === [] ? [] : bms_composer_kept_notice($kept, $recovery, $returnTo, $replyUri, $justShared);
+    $keptNotice = $recovery === [] ? [] : bms_composer_kept_notice($kept, $recovery, $replyUri, $justShared);
 
     // A kept text goes by one key in every browser, so that it is posted once.
     $requestKey = (string)($recovery['composer_request_key'] ?? '');
@@ -258,8 +258,10 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         // What stands beside the Discard button of a text that came back.
         'kept_notice' => $keptNotice,
         'request_key' => $requestKey,
-        // The words of the text that came back, as the form says them: where
-        // another page changes it meanwhile, that one's stay (bms_composer_own_key()).
+        // The page's name, and the words of the text that came back, as its forms
+        // say them: where another page changes that text meanwhile, both stay
+        // (bms_composer_own_key()).
+        'page_name' => bin2hex(random_bytes(16)),
         'kept_words' => $recovery === [] ? '' : bms_composer_words($recovery),
         'recovery' => $recovery,
         'can_publish' => $canPublish,
