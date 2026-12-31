@@ -1362,9 +1362,89 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       // The phone, which hasn't seen it, saves its own.
       await phone.fill('#body_markdown', 'Saved on the phone.'); await save('.publish-main-button', phone); await phone.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await offers(phone);
       same([(await banner(phone)).startsWith('Autosave found a newer server copy.') && (await banner(phone)).includes('It was written over an older version than the one saved now.'), (await left(phone))[0]], [true, 'The desk again.'], name + ': a save on the phone leaves it too, and offers it');
+      // Reloaded, the desk has both: what is on the server, and what was in it.
+      await phone.click('[data-autosave-discard]'); await phone.waitForTimeout(500); await mode('markdown', phone); await phone.fill('#body_markdown', 'The last from the phone.'); await phone.waitForTimeout(1800);
+      await desk.reload(); await desk.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await offers(desk);
+      const seen = [];
+      for (let number = 0; number < 3 && await desk.locator('[data-autosave-banner]').isVisible(); number += 1) { await desk.click('[data-autosave-restore]'); seen.push(await field('#body_markdown', desk)); await desk.reload(); await desk.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await desk.waitForTimeout(700); if (number === 0) { await desk.click('[data-autosave-discard]'); await desk.waitForTimeout(500); } }
+      same([...new Set(seen)].sort(), ['The desk again.', 'The last from the phone.'], name + ': after a reload the desk offers both, one after the other');
       await desk.goto('about:blank'); await phone.goto('about:blank');
     }
     await own.context.close(); await other.context.close();
+  });
+
+  // Work 95: Back shows the editor as it was left, also the Visual pane, which
+  // the browser does not put back, and nothing is written over what was typed.
+  await step('Back to the editor', async () => {
+    const own = await newContext(); const other = await newContext(); const off = await newContext();
+    await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
+    // Where the site's autosave is off.
+    await off.context.route('**/admin/*edit.php?*', async (route) => { const response = await route.fetch(); await route.fulfill({response, body: (await response.text()).replace('data-autosave-enabled="1"', 'data-autosave-enabled="0"')}); });
+    let on = own.page; const state = (text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+    const ready = async () => { await on.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await on.waitForTimeout(400); };
+    const back = async () => { await on.goto(base + '/admin/tools.php'); await on.goBack(); await ready(); };
+    const shown = async () => [(await on.innerText('#visual-editor')).trim(), (await on.inputValue('#body_markdown')).trim(), await on.locator('[data-autosave-banner]').isVisible(), await on.textContent('[data-editor-save-state]')];
+    const type = async (text) => { await on.click('#visual-editor'); await on.keyboard.press('Control+End'); await on.keyboard.type(text); };
+    for (const [name, script, title] of [['post', 'edit', '#stream_title'], ['Page', 'page-edit', '#page_title']]) {
+      const url = '/admin/' + script + '.php?id=' + ids[name === 'post' ? 'backed' : 'backedPage'];
+      const here = (text) => [text, text, false, 'Not saved. Your changes are here.'];
+      // Before any autosave: these two do it every half minute, and never.
+      for (const [when, at] of [['before any autosave', other.page], ['where autosave is off', off.page]]) {
+        on = at; await open(url, on); await mode('visual', on); await type(' And what I typed.'); await on.fill(title, 'A title of my own');
+        await back();
+        same([...await shown(), await field(title, on), (await left(on))[0]], [...here('Some text. And what I typed.'), 'A title of my own', ''], name + ': what was typed in the Visual pane is there after Back, ' + when);
+        if (at === other.page) { await on.goto('about:blank'); } else { await on.goto(base + '/admin/tools.php'); }
+      }
+      on = own.page; await open(url, on); await mode('visual', on); await type(' And what I typed.'); await back(); await type(' And on.'); await state('Autosaved to server'); await on.waitForTimeout(1500);
+      same((await left(on))[0].trim(), 'Some text. And what I typed. And on.', name + ': and is autosaved with what is typed after it');
+      // More than the autosave has.
+      const none = (route) => route.request().method() === 'POST' ? route.abort() : route.fallback();
+      await own.context.route('**/admin/autosave.php', none);
+      await type(' And more.'); await back();
+      same(await shown(), here('Some text. And what I typed. And on. And more.'), name + ': after an autosave too, with what was typed since');
+      await on.goto(base + '/admin/tools.php'); await on.goBack(); await ready(); await on.goBack(); await on.goForward(); await ready();
+      same(await shown(), here('Some text. And what I typed. And on. And more.'), name + ': also when it is left again, and with Forward');
+      await mode('markdown', on); await on.fill('#body_markdown', 'In the Markdown box.'); await back(); 
+      same([await shown(), await on.getAttribute('[data-bonumark-editor]', 'data-current-mode')], [here('In the Markdown box.'), 'markdown'], name + ': typed in the Markdown box, both have it');
+      // A reload offers it, as an autosave.
+      await on.reload(); await ready();
+      const offered = [await banner(on), (await on.inputValue('#body_markdown')).trim()];
+      same([offered[0].startsWith('Autosave found a local browser backup.'), offered[1]], [true, 'Some text.'], name + ': after a reload it is offered');
+      await on.click('[data-autosave-restore]');
+      same(await read(on), 'In the Markdown box.', name + ': and Restore brings it back');
+      await own.context.unroute('**/admin/autosave.php', none);
+      // The post was saved elsewhere meanwhile.
+      await on.goto(base + '/admin/tools.php');
+      await open(url, other.page); await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved elsewhere.'); await save('.publish-main-button', other.page); await other.page.goto('about:blank');
+      await on.goBack(); await ready();
+      same([(await shown()).slice(0, 3), (await banner(on)).includes('It was written over an older version than the one saved now.')], [['Saved elsewhere.', 'Saved elsewhere.', true], true], name + ': saved elsewhere since, Back shows the stored text and offers what was typed');
+      // Also where autosave is off, in a tab that was left with the same words before.
+      on = off.page; await on.goBack(); await ready(); await back();
+      const kept = await shown(); await on.click('[data-autosave-restore]');
+      same([kept.slice(0, 3), (await field('#body_markdown', on)).trim()], [['Saved elsewhere.', 'Saved elsewhere.', true], 'Some text. And what I typed.'], name + ': also where autosave is off, until the owner has chosen');
+      await on.goto('about:blank'); on = own.page;
+      await on.click('[data-autosave-discard]'); await on.waitForTimeout(500); await back();
+      same((await shown()).slice(0, 3), ['Saved elsewhere.', 'Saved elsewhere.', false], name + ': once it is discarded, it does not come back');
+      // A save that went through, and one that was refused.
+      await mode('visual', on); await type(' Saved here.'); await save('.publish-main-button', on); await ready(); await on.goBack(); await ready();
+      same((await shown()).slice(0, 3), ['Saved elsewhere. Saved here.', 'Saved elsewhere. Saved here.', false], name + ': after a save, Back shows what is stored');
+      await open(url, on); await on.fill(title, ''); await type(' Refused.');
+      if (name === 'Page') {
+        await save('.publish-main-button', on); await ready();
+        same([/typed=/.test(on.url()), (await shown())[0]], [true, 'Saved elsewhere. Saved here. Refused.'], name + ': a refused save comes back with what was sent');
+        await type(' And after it.'); await back();
+        same([/typed=/.test(on.url()), await shown()], [true, here('Saved elsewhere. Saved here. Refused. And after it.')], name + ': and Back to it with what was typed after it');
+      }
+      await on.goto('about:blank');
+    }
+    // New Page: left, it is there again; made, it is not.
+    await open('/admin/page-new.php', on); await on.fill('#page_title', 'A new one'); await mode('visual', on); await type('Its first words.'); await back();
+    same([(await shown()).slice(0, 2), await field('#page_title', on), await field('#page_slug', on)], [['Its first words.', 'Its first words.'], 'A new one', 'a-new-one'], 'New Page: what was typed is there after Back');
+    await on.click('#page_title'); await on.keyboard.press('End'); await on.keyboard.type(' too');
+    same(await field('#page_slug', on), 'a-new-one-too', 'New Page: and its Slug still follows the title');
+    await save('.publish-main-button', on); await ready(); await on.goBack(); await ready();
+    same([await shown(), await field('#page_title', on)], [['', '', false, 'Autosave ready. No unsaved changes.'], ''], 'New Page: once the Page is made, Back shows an empty one');
+    await own.context.close(); await other.context.close(); await off.context.close();
   });
 
   await step('A refused save', async () => {

@@ -74,10 +74,10 @@ $ids = bts_run($site, <<<'PHP'
     foreach (['code' => 'draft', 'paste' => 'draft', 'intent' => 'draft', 'intentScheduled' => 'scheduled', 'twopost' => 'draft', 'quick' => 'published', 'stale' => 'draft', 'other' => 'draft', 'out' => 'scheduled', 'refused' => 'draft', 'emptied' => 'published', 'time' => 'scheduled', 'copies' => 'published'] as $name => $status) {
         $ids[$name] = $make('writing-' . strtolower($name), $status);
     }
-    foreach (['trashed' => 'published', 'autosaved' => 'draft', 'typedon' => 'draft', 'devices' => 'draft'] as $name => $status) {
+    foreach (['trashed' => 'published', 'autosaved' => 'draft', 'typedon' => 'draft', 'backed' => 'draft', 'devices' => 'draft'] as $name => $status) {
         $ids[$name] = $make('writing-' . $name, $status);
     }
-    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage', 'trashedPage', 'autosavedPage', 'typedonPage', 'devicesPage'] as $name) {
+    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage', 'trashedPage', 'autosavedPage', 'typedonPage', 'backedPage', 'devicesPage'] as $name) {
         $ids[$name] = $make('writing-' . strtolower($name), 'draft', 'Some text.', 'page');
     }
     $make('harbor', 'published', 'Some text.', 'page');

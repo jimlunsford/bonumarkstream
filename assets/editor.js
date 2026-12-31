@@ -5580,10 +5580,11 @@
       let offeredCopy = null;
       let copiesBehind = [];
       const discardedTexts = [];
-      // Whether anything was typed here, and how often, and the texts this page
-      // kept last, on the server and in the browser.
+      // Whether anything was typed here, how often and when last, and the texts
+      // this page kept last, on the server and in the browser.
       let typed = false;
       let edits = 0;
+      let typedAt = 0;
       const keptHere = { server: null, browser: null };
       // Whether there is something here that the last autosave didn't have. An
       // editor that nobody typed in since sends nothing.
@@ -5592,6 +5593,8 @@
       // was there as it opened, or that the owner restored or discarded here.
       // One another editor keeps there later stays, and is offered.
       let shownCopy = null;
+      // Whether a save of what is here is on its way.
+      let submitted = false;
       const autosaveSessionKey = (function () {
         const explicitKey = autosaveKeyField && autosaveKeyField.value ? String(autosaveKeyField.value) : '';
         if (explicitKey.indexOf('bonumark-autosave:') === 0) {
@@ -5626,6 +5629,22 @@
       // post has changed elsewhere since they were opened, one for each
       // editor. Another tab neither writes over them nor deletes them.
       const autosaveOlderKeys = autosaveKeyValue() + ':older:';
+      // Where this tab keeps what is here when the page is left (noteLeft()),
+      // for this place in its history: Back, or Forward, shows it again.
+      const leftKeys = 'bonumark-autosave:' + location.pathname + ':left:';
+      const leftKey = leftKeys + (function () {
+        const place = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        try {
+          const state = window.history.state && typeof window.history.state === 'object' ? window.history.state : {};
+          if (typeof state.bonumarkEditor === 'string') { return state.bonumarkEditor; }
+          window.history.replaceState(Object.assign({}, state, { bonumarkEditor: place }), '');
+        } catch (error) {}
+        return place;
+      }());
+      // The editors the text here went through before this one: the page it
+      // came back from with Back or Forward (bringBack()), and those of the
+      // copies that were restored here. Until when, in time.
+      const wentThrough = {};
       // How far this browser's clock is behind the site's, in milliseconds,
       // from the last answer about its autosave. The copies it keeps are
       // compared with times of the site's.
@@ -5725,6 +5744,7 @@
         scheduleComposerViewportFill(root);
         dirty = true;
         typed = true;
+        submitted = false;
         edits += 1;
       }
       function applySnapshot(saved, label) {
@@ -5739,11 +5759,14 @@
         // it, and so does the next autosave.
         if (saved.place.indexOf(autosaveOlderKeys) === 0) { moveCopy(saved, fieldValue('input[name="autosave_editor"]')); }
         if (saved.place === 'server') { shownCopy = saved; }
+        wentThrough[saved.editor] = parseAutosaveTimestamp(saved.savedAt);
+        forgetLeft(saved.editor);
         offeredCopy = null;
         copiesBehind = [];
         showText(saved.title || null, saved.slug || null, saved.markdown);
         hideRestoreBanner(false);
         heldBack = false;
+        typedAt = parseAutosaveTimestamp(saved.savedAt);
         // What came from the server is there.
         toAutosave = saved.place !== 'server';
         showSaveState(aside ? label + '. What was here is kept in this browser.' : label, 'dirty');
@@ -5765,7 +5788,7 @@
         const place = autosaveOlderKeys + editor;
         if (!editor || saved.place === place) { return; }
         try {
-          localStorage.setItem(place, JSON.stringify(Object.assign({}, saved, { editor: editor, place: undefined })));
+          localStorage.setItem(place, JSON.stringify(Object.assign({}, saved, { editor: editor, place: undefined, beside: undefined, wentThrough: undefined })));
           localStorage.removeItem(saved.place);
         } catch (error) {}
       }
@@ -5820,6 +5843,7 @@
         const gone = copiesBehind.concat(offered).filter(function (saved) { return next.indexOf(saved) === -1; });
         gone.forEach(function (saved) {
           discardedTexts.push(saved.markdown);
+          forgetLeft(saved.editor);
           if (saved.place === 'server') { shownCopy = saved; }
         });
         offeredCopy = null;
@@ -5904,7 +5928,9 @@
         dirty = true;
         typed = true;
         edits += 1;
+        typedAt = Date.now() + clockBehind;
         toAutosave = true;
+        submitted = false;
         heldBack = false;
         updateEditorMetrics(root);
         scheduleComposerViewportFill(root);
@@ -6143,7 +6169,7 @@
         if (!autosaveEnabled || document.hidden || Date.now() - lookedAt < 5000 || (refused && !typed)) { return; }
         lookedAt = Date.now();
         serverCopy().then(function (there) {
-          if (!there || there.editor === fieldValue('input[name="autosave_editor"]')
+          if (!there || there.editor === fieldValue('input[name="autosave_editor"]') || isEarlierHere(there)
             || (shownCopy && shownCopy.savedAt === there.savedAt && shownCopy.editor === there.editor)) { return; }
           offerLater(there);
         });
@@ -6158,13 +6184,13 @@
         return serverCopy().then(function (server) {
           const own = fieldValue('input[name="autosave_editor"]');
           const offered = offerCopies([server, browserCopy()].concat(olderCopies()).filter(function (saved) {
-            return !!saved && (!refused || saved.editor === own);
+            return !!saved && (!refused || saved.editor === own) && !isEarlierHere(saved);
           }).sort(newestFirst));
           if (server && (!refused || server.editor === own)) {
             shownCopy = server;
             if (server.markdown === currentMarkdown()) { toAutosave = false; }
           }
-          if (!offered && server !== undefined && !(server && isWorthOffering(server))) { heldBack = false; }
+          if (!offered && server !== undefined && !(server && isWorthOffering(server) && !isEarlierHere(server))) { heldBack = false; }
         });
       }
       function runAutosave() {
@@ -6203,7 +6229,103 @@
       } else {
         showSaveState(autosaveEnabled ? 'Autosave ready. No unsaved changes.' : 'No unsaved changes.', 'ready');
       }
-      if (autosaveEnabled) { offerNewestCopy(); }
+      // What is here when the page is left stays with its place in this tab's
+      // history: the browser puts back what the fields of a form held, if it
+      // does, but not the Visual pane. sent says that a save was on its way.
+      function noteLeft() {
+        // One that is offered stays until the owner has chosen.
+        if (left && offeredCopy === left) { return; }
+        try {
+          sessionStorage.removeItem(leftKey);
+          if (!dirty && !submitted) { return; }
+          const now = Object.assign(snapshot(), {
+            source: 'browser',
+            savedAt: new Date(typedAt || Date.now() + clockBehind).toISOString(),
+            leftAt: Date.now() + clockBehind,
+            wentThrough: wentThrough,
+            key: autosaveKeyValue(),
+            version: fieldValue('input[name="content_hash"]'),
+            sent: submitted,
+            // As the fields have them, also where the site made them.
+            beside: [titleField ? titleField.value : null, slugField ? slugField.value : null]
+          });
+          // The last few are enough.
+          Object.keys(sessionStorage).filter(function (key) { return key.indexOf(leftKeys) === 0; }).map(function (key) {
+            return { key: key, leftAt: (JSON.parse(sessionStorage.getItem(key)) || {}).leftAt || 0 };
+          }).sort(function (first, second) { return second.leftAt - first.leftAt; }).slice(4).forEach(function (old) { sessionStorage.removeItem(old.key); });
+          sessionStorage.setItem(leftKey, JSON.stringify(now));
+        } catch (error) {}
+      }
+      // Forgets what an editor left in this tab: the owner restored or
+      // discarded its text elsewhere.
+      function forgetLeft(editor) {
+        try {
+          Object.keys(sessionStorage).forEach(function (key) {
+            if (editor && key.indexOf(leftKeys) === 0 && (JSON.parse(sessionStorage.getItem(key)) || {}).editor === editor) { sessionStorage.removeItem(key); }
+          });
+        } catch (error) {}
+      }
+      // Whether a copy is an earlier one of the text that is here.
+      function isEarlierHere(saved) {
+        return Object.prototype.hasOwnProperty.call(wentThrough, saved.editor) && parseAutosaveTimestamp(saved.savedAt) <= wentThrough[saved.editor] + 1000;
+      }
+      // Shows what was left here, as it was. Nothing is written over a copy
+      // that is offered beside it until the owner has chosen, or typed.
+      function bringBack(was) {
+        Object.assign(wentThrough, was.wentThrough);
+        if (was.editor) { wentThrough[was.editor] = was.leftAt; }
+        showText(was.beside[0], was.beside[1], was.markdown);
+        typedAt = parseAutosaveTimestamp(was.savedAt);
+        toAutosave = true;
+        heldBack = true;
+        showSaveState('Not saved. Your changes are here.', 'dirty');
+      }
+      const navigation = window.performance && window.performance.getEntriesByType ? window.performance.getEntriesByType('navigation')[0] : null;
+      const goneBack = !!navigation && navigation.type === 'back_forward';
+      const fields = [titleField, slugField, textarea];
+      const fieldValues = function () { return fields.map(function (field) { return field ? field.value : null; }); };
+      let shownFields = [];
+      let left = null;
+      // After Back, or Forward, what was left here is there again, if the post
+      // is still the one it was typed over. After a reload it is offered, as an
+      // autosave is, and so is a text whose post was saved since. A text that
+      // was sent, and may have been saved, is offered by the copy its save kept.
+      Promise.resolve().then(function () {
+        try { left = JSON.parse(sessionStorage.getItem(leftKey)); } catch (error) {}
+        if (left && (left.key !== autosaveKeyValue() || !isThisPostsCopy(left))) { left = null; }
+        const sameVersion = !!left && left.version === fieldValue('input[name="content_hash"]');
+        const maybeSaved = !!left && left.sent && (!sameVersion || !fieldValue('input[name="post_id"]'));
+        const isHere = !!left && left.beside.concat(left.markdown).every(function (was, index) { return was === null || was.trim() === String(fieldValues()[index]).trim(); });
+        if (left && !maybeSaved && !isHere) {
+          if (goneBack && sameVersion) {
+            bringBack(left);
+          } else if (sameVersion || textarea.value.indexOf(left.markdown.trim()) === -1) {
+            Object.assign(left, { place: leftKey, older: !sameVersion, stays: !sameVersion });
+            // Where autosave is off, no copy is kept: this page alone offers it.
+            if (autosaveEnabled) { moveCopy(left, left.editor); } else if (goneBack) { offerCopies([left]); }
+          }
+        }
+        shownFields = fieldValues();
+        edits = 0;
+        if (autosaveEnabled) { offerNewestCopy(); }
+      });
+      // The browser puts the fields back once the page has loaded. They keep
+      // what the page shows. A text this tab doesn't know of, as from before an
+      // upgrade, is shown.
+      window.addEventListener('pageshow', function (event) {
+        if (event.persisted) {
+          lookForLaterCopy();
+        } else if (goneBack && edits === 0) {
+          const back = fieldValues();
+          if (!left && back[2].trim() !== shownFields[2].trim()) {
+            bringBack({ beside: back.slice(0, 2), markdown: back[2], savedAt: '' });
+          } else {
+            fields.forEach(function (field, index) { if (field && field.value !== shownFields[index]) { field.value = shownFields[index]; } });
+          }
+        }
+      });
+      window.addEventListener('pagehide', noteLeft);
+      document.addEventListener('visibilitychange', function () { if (document.hidden) { noteLeft(); } });
       if (autosaveEnabled) { setInterval(runAutosave, 30000); }
       // The button a save was started with. A browser that does not name it
       // in the submit event gets it from the press itself.
@@ -6262,6 +6384,7 @@
           field.value = shown[1];
         });
         dirty = false;
+        submitted = true;
         showSaveState('Submitting saved changes...', 'saving');
       }
       form.addEventListener('submit', function (event) {
