@@ -1616,6 +1616,14 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         [['Friday, ' + what + ', at six.', {posted: 'posted', discarded: 'says so', refused: 'The Slug'}[what]], ['', there], [], what === 'posted' ? ['Friday, posted, at six.'] : []], 'Brought back in another composer and ' + what + ' there, nothing older is left on Home');
       if (there) { await Promise.all([left[1].waitForNavigation(), left[1].locator('.stream-compose-discard').click()]); }
     }
+    // Written on there once more, and signed out again: Home has what was written last.
+    const twice = await open('/'); await box(twice).fill('Saturday.'); await advanced(twice, 'stream'); await press(twice);
+    await box(twice).fill('Saturday, at six.'); await own.clearCookies(); await press(twice); await signIn(await open());
+    const admin = await open('/?compose=1'); await admin.waitForTimeout(800); await box(admin).fill('Saturday, at six, by the pier.'); await own.clearCookies(); await press(admin); await signIn(await open());
+    const lastly = await open('/');
+    same([await box(lastly).inputValue(), await line(lastly)], ['Saturday, at six, by the pier.', 'Restored what you wrote last, when you were signed out. It has not been posted.'], 'Written on in both, and signed out each time, it comes back on Home as it was written last');
+    await advanced(lastly, ''); await press(lastly);
+    same([await box(lastly).inputValue(), await line(lastly), await kept(lastly, ':composer'), await inStream(lastly, 'Saturday')], ['', '', [], ['Saturday, at six, by the pier.']], 'and it is posted once');
     // The same, and the answer to the refusal never arrived.
     const unheard = await open('/'); await box(unheard).fill('Nobody answers.'); await advanced(unheard, 'stream');
     await unheard.route('**/admin/quick-post.php', async (route) => { await route.fetch(); await route.abort(); }); await press(unheard); await unheard.unroute('**/admin/quick-post.php');

@@ -182,13 +182,13 @@
   }
 
   // Whether the copy was written on from the text that the site has filled this
-  // composer with: its page sent that text before (data-composer-pages), or was
-  // opened with it.
+  // composer with: its page sent that text before (data-composer-pages), was
+  // opened with it, or went on from it in another composer (had).
   function isWrittenOnFrom(form, textarea, copy) {
     var page = form.querySelector('input[name="composer_page"]');
     var pages = page ? (page.getAttribute('data-composer-pages') || '').split(' ') : [];
     return Boolean(copy.page && pages.indexOf(copy.page) !== -1)
-      || Boolean(copy.key && copy.key === requestKey(form) && sameText(copy.from, textarea.defaultValue));
+      || Boolean(copy.key && copy.key === requestKey(form) && (sameText(copy.from, textarea.defaultValue) || (copy.had && copy.had === composerField(form, 'composer_from'))));
   }
 
   // Keeps the composer's text in this browser, with the name of its page, the
