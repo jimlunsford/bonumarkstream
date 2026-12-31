@@ -20,6 +20,16 @@
   var insideUserContent = shared.insideUserContent;
   var coreEndpoint = shared.coreEndpoint;
 
+  // Loads the picker's script, and sets up the picker in form. Resolves to
+  // window.BonumarkLocalPlaces.
+  function loadPlaces(form) {
+    var picker = form.querySelector('[data-local-places]');
+    return shared.loadScript(picker ? picker.getAttribute('data-local-places-script') : '', 'assets/local-places.js').then(function () {
+      window.BonumarkLocalPlaces.setup(form);
+      return window.BonumarkLocalPlaces;
+    });
+  }
+
   // The composer's Local Places picker. assets/local-places.js loads when
   // the composer opens, the first time focus or a press lands in the form,
   // from the address the picker names in data-local-places-script. Add
@@ -47,15 +57,12 @@
         return;
       }
       loading = true;
-      shared.loadScript(picker.getAttribute('data-local-places-script'), 'assets/local-places.js').then(function () {
+      loadPlaces(form).then(function () {
         form.removeEventListener('focusin', open);
         form.removeEventListener('pointerdown', open);
         if (toggle) {
           toggle.removeEventListener('click', holdToggle);
           toggle.removeEventListener('click', open);
-        }
-        if (window.BonumarkLocalPlaces) {
-          window.BonumarkLocalPlaces.setup(form);
         }
         if (toggle && toggled) {
           toggled = false;
@@ -207,9 +214,37 @@
       || Boolean(copy.key && copy.key === requestKey(form) && (sameText(copy.from, textarea.defaultValue) || (copy.had && copy.had === composerField(form, 'composer_from'))));
   }
 
+  // What stands in a composer beside its words, for the copy this browser
+  // keeps: the fields that are filled in, by name, the chosen place as the
+  // picker shows it, and how many files are attached, which can't be kept.
+  function besideWords(form) {
+    var fields = {};
+    ['stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots', 'stream_scheduled_at', 'location_place_id', 'location_display_mode'].forEach(function (name) {
+      var field = form.querySelector('[name="' + name + '"]');
+      if (field && field.value !== '') { fields[name] = field.value; }
+    });
+    var chosen = form.querySelector('[data-place-selected]');
+    var place = null;
+    if (chosen && parseInt(fields.location_place_id, 10) > 0) {
+      var part = function (name) { return chosen.getAttribute('data-place-' + name) || ''; };
+      place = { id: parseInt(fields.location_place_id, 10), name: part('name'), area_label: part('area'), locality: part('locality'), region: part('region'), country: part('country') };
+    } else {
+      delete fields.location_display_mode;
+    }
+    var files = form.querySelector('[data-stream-file]');
+    files = files ? Array.prototype.slice.call(files.files || []) : [];
+    return { fields: fields, place: place, files: files.length, photos: files.length > 0 && files.every(function (file) { return /^image\//.test(file.type || ''); }) };
+  }
+
+  // Whether two composers have the same beside their words, but for files.
+  function sameBeside(one, other) {
+    return JSON.stringify([one.fields, one.place]) === JSON.stringify([other.fields, other.place]);
+  }
+
   // Keeps the composer's text in this browser, with the name of its page, the
-  // key the site knows the form by, the text the composer opened with, and which
-  // text the site keeps of it (had, as composer_from says it). unanswered says
+  // key the site knows the form by, the text the composer opened with, which
+  // text the site keeps of it (had, as composer_from says it), and what stands
+  // beside the words (besideWords()). unanswered says
   // that no answer told what became of it: it can be posted all the same.
   function keepComposerCopy(form, unanswered) {
     var body = form.querySelector('[data-stream-body]');
@@ -220,7 +255,7 @@
       }
       var others = copiesToLeave(form);
       var before = ownComposerCopy(form);
-      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from'), account: composerField(form, 'form_account'), unanswered: unanswered === true || Boolean(before && before.unanswered) };
+      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from'), account: composerField(form, 'form_account'), beside: besideWords(form), unanswered: unanswered === true || Boolean(before && before.unanswered) };
       storeCopies(key, others.concat([copy]));
       form.dataset.composerCopy = copy.savedAt;
       return true;
@@ -281,7 +316,8 @@
   // goes on from it, so nothing older is left there once this one is posted or
   // discarded. A composer that holds another text says that one is kept.
   // unknown tells of a copy that the site couldn't say whether it is posted.
-  function restoreComposerCopy(form, textarea, unknown) {
+  // fill puts back what stood beside its words, and tells what to say of that.
+  function restoreComposerCopy(form, textarea, fill, unknown) {
     var key = composerCopyKey(form);
     adoptEarlierCopy(key, 'bonumark-autosave:' + composerCopyName(form));
     if (!textarea) {
@@ -292,12 +328,17 @@
     // A composer that the site filled with a kept text has that copy as its own.
     var own = copies.filter(function (copy) { return copy.body === textarea.value; }).pop();
     var later = own || empty ? null : copies.filter(function (copy) { return isWrittenOnFrom(form, textarea, copy); }).pop();
+    if (own && !empty && own.beside && !sameBeside(own.beside, besideWords(form))) {
+      // The same words, with another title, place or time since.
+      later = own;
+    }
     if (own || later) {
       form.dataset.composerCopy = (own || later).savedAt;
     }
     if (later) {
       textarea.value = later.body;
-      composerCopyLine(form, 'Restored what you wrote last, ' + keptWhen(later) + '. ' + isPosted(later, unknown));
+      var had = fill(later.beside);
+      composerCopyLine(form, 'Restored what you wrote last, ' + keptWhen(later) + had.what + '. ' + isPosted(later, unknown) + had.also);
     }
     var others = otherComposerCopies(form);
     if (!others.length) {
@@ -306,10 +347,11 @@
     if (empty) {
       var copy = others[0];
       textarea.value = copy.body;
+      var came = fill(copy.beside);
       form.dataset.composerCopy = copy.savedAt;
       setComposerFields(form, 'composer_from', 'composer_from', copy.had || '');
       shareCopyKey(form, copy);
-      composerCopyLine(form, 'Restored the text you were writing ' + keptWhen(copy) + '. ' + isPosted(copy, unknown) + (others.length > 1 ? ' Another one comes next.' : ''), function () {
+      composerCopyLine(form, 'Restored the text you were writing ' + keptWhen(copy) + came.what + '. ' + isPosted(copy, unknown) + came.also + (others.length > 1 ? ' Another one comes next.' : ''), function () {
         if (!window.confirm(discardQuestion)) {
           return false;
         }
@@ -319,8 +361,9 @@
           return false;
         }
         textarea.value = '';
+        fill(null);
         setComposerFields(form, 'composer_from', 'composer_from', '');
-        restoreComposerCopy(form, textarea);
+        restoreComposerCopy(form, textarea, fill);
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
         textarea.focus();
         return true;
@@ -1303,6 +1346,44 @@
         }
       }
 
+      // Puts back what stood beside the words of a kept copy, or takes it out
+      // again (null). A time that has passed comes back empty, and the text
+      // waits for another one. An earlier version's copy says nothing of it,
+      // and changes nothing. Returns what the composer says: what came back,
+      // and what could not.
+      function fillBeside(beside) {
+        if (beside === undefined) {
+          return { what: '', also: '' };
+        }
+        var fields = beside ? beside.fields || {} : {};
+        var also = '';
+        var advanced = ['stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots'];
+        ['stream_title'].concat(advanced).forEach(function (name) {
+          var field = form.querySelector('[name="' + name + '"]');
+          if (field) { field.value = fields[name] || ''; }
+        });
+        var time = scheduleInput ? fields.stream_scheduled_at || '' : '';
+        var passed = time !== '' && time <= (scheduleInput.getAttribute('data-stream-now') || '');
+        setScheduleActive(time !== '', false);
+        if (time !== '' && !passed) {
+          scheduleInput.value = time;
+        } else if (passed) {
+          also += ' The time you had chosen, ' + new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) + ', has passed. Choose another one, or cancel the schedule to post it now.';
+        }
+        var place = beside ? beside.place : null;
+        if (place || composerField(form, 'location_place_id') !== '') {
+          loadPlaces(form).then(function (places) { places.choose(form, place, fields.location_display_mode || ''); }).catch(function () {
+            if (place) { composerNotice(form, 'The place of this text, ' + place.name + ', could not be brought back. Choose it again before you post.'); }
+          });
+        }
+        if (beside && beside.files > 0) {
+          also += ' ' + (beside.files > 1 ? 'Its ' + beside.files + (beside.photos ? ' photos' : ' files') : 'Its ' + (beside.photos ? 'photo' : 'file')) + ' could not be kept. Attach ' + (beside.files > 1 ? 'them' : 'it') + ' again.';
+        }
+        var what = [fields.stream_title ? 'title' : '', place ? 'place' : '', time !== '' && !passed ? 'time' : '', advanced.some(function (name) { return fields[name]; }) ? 'advanced options' : ''].filter(Boolean);
+        var last = what.pop();
+        return { what: last ? ', with its ' + (what.length ? what.join(', ') + ' and ' : '') + last : '', also: also };
+      }
+
       if (scheduleToggle && schedulePanel) {
         scheduleToggle.addEventListener('click', function (event) {
           event.preventDefault();
@@ -1331,7 +1412,7 @@
 
       if (textarea) {
         forgetSavedCopies(form, function (unknown) {
-          restoreComposerCopy(form, textarea, unknown);
+          restoreComposerCopy(form, textarea, fillBeside, unknown);
           autoGrow();
           scheduleLinkPreview();
         });

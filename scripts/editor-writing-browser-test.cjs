@@ -1721,19 +1721,19 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     // A text the site keeps, written on while signed out: it is one text.
     await box(third).fill('Tab two, and more.'); await own.clearCookies(); await press(third);
     await signIn(await open()); const fifth = await open('/');
-    same([await box(fifth).inputValue(), await line(fifth), await fifth.locator('.stream-compose-discard').count()], ['Tab two, and more.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What was written last takes the place of what the site keeps');
+    same([await box(fifth).inputValue(), await line(fifth), await fifth.locator('.stream-compose-discard').count()], ['Tab two, and more.', 'Restored what you wrote last, when you were signed out, with its advanced options. It has not been posted.', 1], 'What was written last takes the place of what the site keeps');
     await advanced(fifth, ''); await press(fifth);
     same([await box(fifth).inputValue(), await line(fifth), await kept(fifth, ':composer'), await inStream(fifth, 'Tab two')], ['', '', [], ['Tab two, and more.']], 'Posted, neither comes back');
     // Refused, written on in the same page, and signed out then: the site has the first words, and the browser the last.
     const written = await open('/'); await box(written).fill('We leave at six.\n\nBring a coat.'); await advanced(written, 'stream'); await press(written);
     await box(written).fill('We leave at six.\n\nBring a coat. No, at seven.'); await own.clearCookies(); await press(written);
     await signIn(await open()); const later = await open('/');
-    same([await box(later).inputValue(), await line(later), await later.locator('.stream-compose-discard').count()], ['We leave at six.\n\nBring a coat. No, at seven.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What is written on after a refused Post comes back as it was written last');
+    same([await box(later).inputValue(), await line(later), await later.locator('.stream-compose-discard').count()], ['We leave at six.\n\nBring a coat. No, at seven.', 'Restored what you wrote last, when you were signed out, with its advanced options. It has not been posted.', 1], 'What is written on after a refused Post comes back as it was written last');
     await advanced(later, ''); await press(later);
     same([await box(later).inputValue(), await line(later), await kept(later, ':composer'), (await inStream(later, 'We leave at six.')).length], ['', '', [], 1], 'and is posted once');
     // Brought back in the composer that Admin opens, which hasn't what the site keeps for Home, it goes on from that text all the same.
     for (const [what, act, there] of [
-      ['posted', async (tab) => press(tab), ''],
+      ['posted', async (tab) => { await advanced(tab, ''); return press(tab); }, ''],
       ['discarded', async (tab) => { await Promise.all([tab.waitForNavigation(), tab.locator('.stream-compose-discard').click()]); return (await tab.content()).includes('The text was discarded.') ? 'says so' : 'says nothing'; }, ''],
       ['refused', async (tab) => { await advanced(tab, 'stream'); return (await press(tab)).slice(0, 8); }, 'Friday, refused, at six.'],
     ]) {
@@ -1751,7 +1751,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await box(twice).fill('Saturday, at six.'); await own.clearCookies(); await press(twice); await signIn(await open());
     const admin = await open('/?compose=1'); await admin.waitForTimeout(800); await box(admin).fill('Saturday, at six, by the pier.'); await own.clearCookies(); await press(admin); await signIn(await open());
     const lastly = await open('/');
-    same([await box(lastly).inputValue(), await line(lastly)], ['Saturday, at six, by the pier.', 'Restored what you wrote last, when you were signed out. It has not been posted.'], 'Written on in both, and signed out each time, it comes back on Home as it was written last');
+    same([await box(lastly).inputValue(), await line(lastly)], ['Saturday, at six, by the pier.', 'Restored what you wrote last, when you were signed out, with its advanced options. It has not been posted.'], 'Written on in both, and signed out each time, it comes back on Home as it was written last');
     await advanced(lastly, ''); await press(lastly);
     same([await box(lastly).inputValue(), await line(lastly), await kept(lastly, ':composer'), await inStream(lastly, 'Saturday')], ['', '', [], ['Saturday, at six, by the pier.']], 'and it is posted once');
     // The same, and the answer to the refusal never arrived.
@@ -1814,6 +1814,40 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([await box.inputValue(), await line()], ['Sent, and unknown.', 'Restored the text you were writing when this site did not answer. It may be posted already: look at your Stream and Drafts first.Discard'], 'Where the site can\'t say either, the composer says that it may be posted');
     await Promise.all([tab.waitForNavigation(), tab.locator('[data-stream-primary-submit]').first().click()]);
     same([await inStream('Sent, and unknown.'), await copies(), await box.inputValue()], [1, [], ''], 'and sent again, it is one post still');
+    await own.context.close();
+  });
+
+  // Work 95: a text this browser keeps comes back with its title, its place and
+  // its time, and says what couldn't: a time that has passed, and photos.
+  await step('What stood beside a kept text', async () => {
+    const own = await newContext(); const tab = own.page; const box = tab.locator('[data-stream-body]').first();
+    const said = tab.locator('[data-composer-error]:not(:empty)').first(); const line = async () => (await tab.locator('[data-composer-restored]').allTextContents()).join(' ').replace(/\s/g, ' ');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const time = (Number(await tab.evaluate(() => new Date().getFullYear())) + 1) + '-03-05T09:30';
+    // Written with all of it, and Schedule pressed once the sign-in has ended.
+    const write = async (text, files) => {
+      await tab.goto(base + '/'); await box.click(); await box.fill(text);
+      await tab.locator('[data-stream-more-menu] summary').first().click(); await tab.locator('[data-stream-advanced-toggle]').first().click(); await tab.fill('#stream_title_front', 'Its title'); await tab.fill('#stream_seo_title_front', 'Its search title');
+      await tab.locator('[data-local-places-toggle]').first().click(); await tab.locator('[data-place-select]').first().selectOption(String(ids.place)); await tab.locator('[data-place-display-mode]').first().selectOption('city');
+      await tab.locator('[data-stream-schedule-toggle]').first().click(); await tab.fill('[data-stream-scheduled-at]', time);
+      await tab.setInputFiles('[data-stream-file]', Array.from({length: files}, (none, index) => ({name: 'photo-' + index + '.png', mimeType: 'image/png', buffer: png})));
+      await own.context.clearCookies(); await tab.locator('[data-stream-primary-submit]').first().click(); await said.waitFor();
+    };
+    const again = async (change) => { if (change) { await tab.evaluate(change); } const other = await own.context.newPage(); await signIn(other); await other.close(); await tab.goto(base + '/'); await tab.waitForTimeout(900); };
+    const holds = () => tab.evaluate(() => { const form = document.querySelector('[data-stream-form]'); const value = (name) => form.elements[name].value; return [value('stream_body'), value('stream_title'), value('stream_seo_title'), value('stream_scheduled_at'), value('location_place_id') !== '', value('location_display_mode'),
+      form.querySelector('[data-local-places]').offsetHeight > 0 ? form.querySelector('[data-place-selected-primary]').textContent : '', form.querySelector('[data-stream-primary-submit]').textContent.trim(), form.querySelector('[data-stream-file]').files.length]; });
+    const restored = 'Restored the text you were writing when you were signed out, with its title, place';
+    await write('Kept with all of it.', 2); await again();
+    same([await holds(), await line()], [['Kept with all of it.', 'Its title', 'Its search title', time, true, 'city', 'Columbus', 'Schedule', 0], restored + ', time and advanced options. It has not been posted. Its 2 photos could not be kept. Attach them again.Discard'], 'A text kept while signed out comes back with its title, place and time, and says that its photos could not be kept');
+    await Promise.all([tab.waitForNavigation(), tab.locator('[data-stream-primary-submit]').first().click()]);
+    same([(await tab.content()).includes('Stream post scheduled for'), await line(), await holds()], [true, '', ['', '', '', '', false, 'exact', '', 'Post', 0]], 'Sent then, it is scheduled for its time, and nothing of it is left');
+    // Its time has passed when it comes back.
+    await write('Kept past its time.', 1); await again(() => { const key = Object.keys(localStorage).filter((name) => name.endsWith(':composer'))[0]; localStorage.setItem(key, localStorage.getItem(key).replace(/"stream_scheduled_at":"[^"]*"/, '"stream_scheduled_at":"2026-01-05T09:30"')); });
+    same([await holds(), await line()], [['Kept past its time.', 'Its title', 'Its search title', '', true, 'city', 'Columbus', 'Schedule', 0], restored + ' and advanced options. It has not been posted. The time you had chosen, Jan 5, 2026, 9:30 AM, has passed. Choose another one, or cancel the schedule to post it now. Its photo could not be kept. Attach it again.Discard'], 'A time that has passed comes back empty, and the composer says so');
+    await tab.locator('[data-stream-primary-submit]').first().click(); await tab.waitForTimeout(700);
+    same([await box.inputValue(), await tab.evaluate(async () => (await (await fetch('/stream/')).text()).includes('Kept past its time.'))], ['Kept past its time.', false], 'and nothing goes out at once');
+    await tab.locator('.stream-compose-discard').click(); await tab.waitForTimeout(300);
+    same([await holds(), await line()], [['', '', '', '', false, 'exact', '', 'Post', 0], ''], 'Discarded, nothing beside it is left either');
     await own.context.close();
   });
 
