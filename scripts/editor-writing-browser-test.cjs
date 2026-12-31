@@ -1308,8 +1308,10 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       await own.page.click('[data-autosave-restore]');
       same(await read(own.page), 'What was sent, and typed on offline.', name + ': Restore brings it back too');
       // Typed on, the hold ends as in any editor.
-      await own.page.fill('#body_markdown', 'The last word.'); await state('Autosaved to server');
-      same((await left(own.page))[0], 'The last word.', name + ': and what is typed is autosaved');
+      // The text that was restored can be on its way to the server still.
+      await own.page.fill('#body_markdown', 'The last word.');
+      let last = ''; for (let tries = 0; tries < 20 && last !== 'The last word.'; tries += 1) { await own.page.waitForTimeout(500); last = (await left(own.page))[0]; }
+      same(last, 'The last word.', name + ': and what is typed is autosaved');
       await own.page.goto('about:blank');
     }
     await own.context.close(); await other.context.close();
@@ -1599,6 +1601,21 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([await box(later).inputValue(), await line(later), await later.locator('.stream-compose-discard').count()], ['We leave at six.\n\nBring a coat. No, at seven.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What is written on after a refused Post comes back as it was written last');
     await advanced(later, ''); await press(later);
     same([await box(later).inputValue(), await line(later), await kept(later, ':composer'), (await inStream(later, 'We leave at six.')).length], ['', '', [], 1], 'and is posted once');
+    // Brought back in the composer that Admin opens, which hasn't what the site keeps for Home, it goes on from that text all the same.
+    for (const [what, act, there] of [
+      ['posted', async (tab) => press(tab), ''],
+      ['discarded', async (tab) => { await Promise.all([tab.waitForNavigation(), tab.locator('.stream-compose-discard').click()]); return (await tab.content()).includes('The text was discarded.') ? 'says so' : 'says nothing'; }, ''],
+      ['refused', async (tab) => { await advanced(tab, 'stream'); return (await press(tab)).slice(0, 8); }, 'Friday, refused, at six.'],
+    ]) {
+      const home = await open('/'); await box(home).fill('Friday, ' + what + '.'); await advanced(home, 'stream'); await press(home);
+      await box(home).fill('Friday, ' + what + ', at six.'); await own.clearCookies(); await press(home);
+      await signIn(await open()); const admin = await open('/?compose=1'); await admin.waitForTimeout(800);
+      const shown = [await box(admin).inputValue(), await act(admin)];
+      const left = [await open('/'), await open('/?compose=1')];
+      same([shown, [await box(left[0]).inputValue(), await box(left[1]).inputValue()], await kept(admin, ':composer'), await inStream(admin, 'Friday, ' + what)],
+        [['Friday, ' + what + ', at six.', {posted: 'posted', discarded: 'says so', refused: 'The Slug'}[what]], ['', there], [], what === 'posted' ? ['Friday, posted, at six.'] : []], 'Brought back in another composer and ' + what + ' there, nothing older is left on Home');
+      if (there) { await Promise.all([left[1].waitForNavigation(), left[1].locator('.stream-compose-discard').click()]); }
+    }
     // The same, and the answer to the refusal never arrived.
     const unheard = await open('/'); await box(unheard).fill('Nobody answers.'); await advanced(unheard, 'stream');
     await unheard.route('**/admin/quick-post.php', async (route) => { await route.fetch(); await route.abort(); }); await press(unheard); await unheard.unroute('**/admin/quick-post.php');

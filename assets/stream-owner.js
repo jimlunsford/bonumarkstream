@@ -192,7 +192,8 @@
   }
 
   // Keeps the composer's text in this browser, with the name of its page, the
-  // key the site knows the form by, and the text the composer opened with.
+  // key the site knows the form by, the text the composer opened with, and which
+  // text the site keeps of it (had, as composer_from says it).
   function keepComposerCopy(form) {
     var body = form.querySelector('[data-stream-body]');
     var key = composerCopyKey(form);
@@ -201,8 +202,7 @@
         return false;
       }
       var others = otherComposerCopies(form);
-      var page = form.querySelector('input[name="composer_page"]');
-      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: page ? page.value : '' };
+      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from') };
       storeCopies(key, others.concat([copy]));
       form.dataset.composerCopy = copy.savedAt;
       return true;
@@ -226,8 +226,10 @@
   // Puts the text kept while the browser was signed out back in an empty
   // composer, and says so beside a Discard button. Where the site has filled
   // the composer with the text that one was written on from, it takes its
-  // place: it is what was written last. A composer that holds another text
-  // says that one is kept.
+  // place: it is what was written last. The site can keep that text for the
+  // composer at another address too: this form then goes on from it, so nothing
+  // older is left there once this one is posted or discarded. A composer that
+  // holds another text says that one is kept.
   function restoreComposerCopy(form, textarea) {
     var key = composerCopyKey(form);
     adoptEarlierCopy(key, 'bonumark-autosave:' + composerCopyName(form));
@@ -251,15 +253,22 @@
       return;
     }
     if (empty) {
-      textarea.value = others[0].body;
-      form.dataset.composerCopy = others[0].savedAt;
-      shareCopyKey(form, others[0]);
+      var copy = others[0];
+      textarea.value = copy.body;
+      form.dataset.composerCopy = copy.savedAt;
+      setComposerFields(form, 'composer_from', 'composer_from', copy.had || '');
+      shareCopyKey(form, copy);
       composerCopyLine(form, 'Restored the text you were writing when you were signed out. It has not been posted.' + (others.length > 1 ? ' Another one comes next.' : ''), function () {
         if (!window.confirm(discardQuestion)) {
           return false;
         }
         forgetComposerCopy(form);
+        if (copy.had && copy.key === requestKey(form)) {
+          discardKeptText(form);
+          return false;
+        }
         textarea.value = '';
+        setComposerFields(form, 'composer_from', 'composer_from', '');
         restoreComposerCopy(form, textarea);
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
         textarea.focus();
@@ -268,6 +277,26 @@
     } else if (!later) {
       composerCopyLine(form, 'This browser still keeps a text you wrote while you were signed out. It comes back once this one is posted or discarded.');
     }
+  }
+
+  // Discards the text of this form that the site keeps, as the button beside
+  // one the site has put in a composer does: the page opens again without it.
+  function discardKeptText(form) {
+    var discard = document.createElement('form');
+    discard.method = 'post';
+    discard.action = form.action;
+    discard.hidden = true;
+    [['csrf_token', shared.csrfToken(form)], ['composer_discard', requestKey(form)]].concat(['return_to', 'composer_page', 'composer_from'].map(function (name) {
+      return [name, composerField(form, name)];
+    })).forEach(function (field) {
+      var input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = field[0];
+      input.value = field[1];
+      discard.appendChild(input);
+    });
+    document.body.appendChild(discard);
+    discard.submit();
   }
 
   // What the composer says of a text this browser kept, in place of what it
@@ -305,7 +334,11 @@
   // too, and so does a copy this browser keeps: tabs that show the same copy
   // send it by one key, and it is posted once.
   function requestKey(form) {
-    var field = form.querySelector('input[name="composer_request_key"]');
+    return composerField(form, 'composer_request_key');
+  }
+
+  function composerField(form, name) {
+    var field = form.querySelector('input[name="' + name + '"]');
     return field ? field.value : '';
   }
 
