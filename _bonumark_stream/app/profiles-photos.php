@@ -144,7 +144,7 @@ function bms_profile_photo_store_upload(array $valid, int $userId): string
     $relativeWithinMedia = $folder . '/' . $filename;
     $destination = bms_media_public_root($relativeWithinMedia);
     $dir = dirname($destination);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+    if (!bms_make_folder($dir)) {
         throw new RuntimeException('Could not create the Profile photo upload folder.');
     }
 

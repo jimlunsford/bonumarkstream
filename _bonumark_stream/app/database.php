@@ -800,9 +800,7 @@ function bms_open_migration_lock()
 {
     $lockPath = bms_root_path('tmp/migration.lock');
     $lockDir = dirname($lockPath);
-    if (!is_dir($lockDir)) {
-        mkdir($lockDir, 0755, true);
-    }
+    bms_make_folder($lockDir);
     $new = !file_exists($lockPath);
     $lockHandle = @fopen($lockPath, 'c') ?: @fopen($lockPath, 'r');
     if (!$lockHandle) {

@@ -76,7 +76,7 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
     }
 
     $generatedDir = dirname($generatedFile);
-    if (!is_dir($generatedDir) && !mkdir($generatedDir, 0755, true)) {
+    if (!bms_make_folder($generatedDir)) {
         return '';
     }
 

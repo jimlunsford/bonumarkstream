@@ -25,7 +25,7 @@ function bms_import_keep_archive(array $file, string $token): array
     }
     $source = (string)($file['tmp_name'] ?? '');
     $directory = bms_import_staging_root($token);
-    if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+    if (!bms_make_folder($directory)) {
         throw new RuntimeException('Could not create the private import staging folder.');
     }
     $destination = $directory . '/source.zip';
@@ -86,7 +86,7 @@ function bms_import_extract_archive_entry(ZipArchive $zip, string $entry, string
     $staged = substr(sha1($entry), 0, 12) . '-' . preg_replace('/[^a-z0-9._-]/i', '-', basename($entry));
     $destination = bms_import_staging_path($token, $staged);
     $directory = dirname($destination);
-    if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+    if (!bms_make_folder($directory)) {
         throw new RuntimeException('Could not create the private import staging folder.');
     }
     try {

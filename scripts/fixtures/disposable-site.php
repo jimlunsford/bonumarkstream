@@ -1316,6 +1316,58 @@ function bts_run(string $id, string $code, array $arguments = []): mixed
     return $output === '' ? null : json_decode($output, true);
 }
 
+/**
+ * Code for bts_run(), to put before its own: bts_folder_made_meanwhile($times)
+ * has another request make a folder at the very moment the code after it makes
+ * one, $times times in a row. Each time PHP's mkdir() finds the first folder
+ * on the way that wasn't there made by the other request, and gives up, as it
+ * does then, with the folders below it not made.
+ */
+function bts_folder_made_meanwhile_code(): string
+{
+    return <<<'PHP'
+        final class BtsFolderMadeMeanwhile
+        {
+            /** @var resource|null */
+            public $context;
+            public static int $times = 0;
+
+            public static function watch(): void
+            {
+                stream_wrapper_unregister('file');
+                stream_wrapper_register('file', self::class);
+            }
+
+            public function mkdir(string $path, int $mode, int $options): bool
+            {
+                stream_wrapper_restore('file');
+                for ($next = $path; !is_dir(dirname($next)); $next = dirname($next)) {
+                }
+                mkdir($next);
+                if (--self::$times > 0) {
+                    self::watch();
+                }
+                return false;
+            }
+
+            public function url_stat(string $path, int $flags): array|false
+            {
+                stream_wrapper_restore('file');
+                clearstatcache(true, $path);
+                $stat = @stat($path);
+                self::watch();
+                return $stat;
+            }
+        }
+        function bts_folder_made_meanwhile(int $times): void
+        {
+            BtsFolderMadeMeanwhile::$times = $times;
+            BtsFolderMadeMeanwhile::watch();
+        }
+
+        PHP;
+}
+
 /** One row of a site's table, the first in $order, or [] when none matches. */
 function bts_row(string $id, string $table, string $where, array $parameters = [], string $order = 'id ASC'): array
 {

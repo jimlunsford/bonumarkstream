@@ -633,7 +633,7 @@ function bms_portability_unique_media_path(string $path): string
 function bms_portability_prepare_media_directory(string $destination): void
 {
     $directory = dirname($destination);
-    if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+    if (!bms_make_folder($directory)) {
         throw new RuntimeException('Could not create the media folder for a restored file.');
     }
     $real = realpath($directory);

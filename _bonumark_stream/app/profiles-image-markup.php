@@ -80,7 +80,7 @@ function bms_profile_generate_modern_variant(string $relative, int $targetWidth,
     }
 
     $generatedDir = dirname($generatedFile);
-    if (!is_dir($generatedDir) && !mkdir($generatedDir, 0755, true) && !is_dir($generatedDir)) {
+    if (!bms_make_folder($generatedDir)) {
         return '';
     }
 

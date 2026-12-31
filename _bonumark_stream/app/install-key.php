@@ -150,7 +150,7 @@ function bms_install_key_check(string $submitted, string $key, string $clientAdd
     $now = $now ?? time();
     $path = bms_install_key_attempts_path();
     $directory = dirname($path);
-    if (!is_dir($directory) && !@mkdir($directory, 0755, true) && !is_dir($directory)) {
+    if (!@bms_make_folder($directory)) {
         return 'unavailable';
     }
     $handle = @fopen($path, 'c+');

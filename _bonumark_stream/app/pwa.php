@@ -448,7 +448,7 @@ function bms_pwa_site_icon_png(int $size): ?string
 function bms_pwa_keep_icon(string $name, string $path, string $icon): void
 {
     $folder = dirname($path);
-    if (!is_dir($folder) && !@mkdir($folder, 0700, true) && !is_dir($folder)) {
+    if (!@bms_make_folder($folder, 0700)) {
         return;
     }
     $new = $path . '.' . bin2hex(random_bytes(8));

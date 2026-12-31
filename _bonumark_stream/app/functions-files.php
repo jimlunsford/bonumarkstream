@@ -127,6 +127,26 @@ function bms_runtime_directory_status(): array
 }
 
 /**
+ * Make the folder $folder, and those above it, where they aren't there yet;
+ * whether it is there afterwards. Two requests can need one at the same
+ * moment, and mkdir() then fails in the one that comes second, also when the
+ * other has only made a folder above, and the last one isn't there yet. So it
+ * is tried again, once for each folder on the way. The last try says in PHP's
+ * log why it failed, unless the caller has put an @ before this function.
+ */
+function bms_make_folder(string $folder, int $mode = 0755): bool
+{
+    for ($tries = substr_count(str_replace('\\', '/', $folder), '/'); $tries > 0; $tries--) {
+        clearstatcache(true, $folder);
+        if (is_dir($folder) || @mkdir($folder, $mode, true)) {
+            return true;
+        }
+    }
+    clearstatcache(true, $folder);
+    return is_dir($folder) || mkdir($folder, $mode, true) || is_dir($folder);
+}
+
+/**
  * Create missing runtime directories and report their current write state.
  *
  * @return array<string,array{label:string,relative_path:string,path:string,purpose:string,exists:bool,writable:bool,created:bool}>
@@ -138,7 +158,7 @@ function bms_ensure_runtime_directories(): array
         $path = (string)$definition['path'];
         $created[$key] = false;
         if (!is_dir($path)) {
-            $created[$key] = @mkdir($path, 0755, true);
+            $created[$key] = @bms_make_folder($path);
         }
     }
 
@@ -300,7 +320,7 @@ function bms_nearest_existing_parent_directory(string $path): string
 function bms_write_file(string $path, string $contents): void
 {
     $dir = dirname($path);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
+    if (!bms_make_folder($dir)) {
         throw new RuntimeException('Could not create the folder ' . bms_site_path_label($dir) . '. Check that its parent folder is writable.');
     }
     if (file_put_contents($path, $contents) === false) {
@@ -322,7 +342,7 @@ function bms_write_file(string $path, string $contents): void
 function bms_write_private_file(string $path, string $contents, int $mode): void
 {
     $dir = dirname($path);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
+    if (!bms_make_folder($dir)) {
         throw new RuntimeException('Could not create the folder ' . bms_site_path_label($dir) . '. Check that its parent folder is writable.');
     }
     $failed = 'Could not write ' . bms_site_path_label($path) . '. Check that its folder is writable and the server has free space.';
