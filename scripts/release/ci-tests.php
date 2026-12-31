@@ -522,7 +522,7 @@ if ($command === 'check') {
             }
         }
         preg_match_all("/ --test '([^']+)'/", $workflow, $named);
-        if (array_diff($named[1], array_column($list['tests'], 'name')) !== [] || array_diff(BMR_CI_JIT_TESTS, $named[1]) !== []) {
+        if ($named[1] !== BMR_CI_JIT_TESTS || array_diff(BMR_CI_JIT_TESTS, array_column($list['tests'], 'name')) !== []) {
             $problems[] = 'the workflow\'s JIT jobs have to run ' . implode(' and ', BMR_CI_JIT_TESTS) . ', by the names the list gives them, and it names ' . (implode(' and ', $named[1]) ?: 'none');
         }
         foreach (['plan', 'run', 'verify'] as $each) {

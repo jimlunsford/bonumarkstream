@@ -1397,7 +1397,8 @@ $broken['tests'][1]['seconds'] = $seconds(40, 40);
 [$code, $output] = $ci(['check', '--list', $writeList($broken), '--workflow', $work . '/no-workflow.yml']);
 rtt_check($code === 1 && str_contains($output, 'a has two tests named First passes') && str_contains($output, 'b has two tests named First passes'),
     'ci-tests.php check refuses two tests of a setup with one name', $output);
-$checkWorkflow = static function (callable $change) use ($ci, $work): array {
+$checkWorkflow = static function (callable $change, ?string $of = null) use ($ci, $work): array {
+    $of ??= bmr_root() . '/scripts/release/ci-tests.json';
     $file = $work . '/workflow-' . bin2hex(random_bytes(4)) . '.yml';
     file_put_contents($file, $change("jobs:\n  php-database-parts:\n    strategy:\n      matrix: \${{ fromJSON(needs.path-filter.outputs.parts) }}\n    steps:\n"
         . "      - run: php scripts/release/ci-tests.php plan --setup x --run \"\$BMS_CI_RUN\" --part 1\n"
@@ -1406,19 +1407,22 @@ $checkWorkflow = static function (callable $change) use ($ci, $work): array {
         . "  php-database-matrix:\n    strategy:\n      matrix: \${{ fromJSON(needs.path-filter.outputs.setups) }}\n    steps:\n"
         . "        run: php scripts/release/ci-tests.php verify --setup x --run \"\$BMS_CI_RUN\" --name y\n"
         . "  php-jit:\n    steps:\n        run: php scripts/release/ci-tests.php run --setup x --test 'Run editor recovery HTTP regression test' --test 'Run editor recovery differential browser test'\n"));
-    return $ci(['check', '--workflow', $file, '--list', bmr_root() . '/scripts/release/ci-tests.json']);
+    return $ci(['check', '--workflow', $file, '--list', $of]);
 };
 [$code, $output] = $checkWorkflow(static fn(string $text): string => $text);
 rtt_check($code === 0 && str_contains($output, 'and the workflow runs the setups and parts the path filter gives it'), 'ci-tests.php check passes a workflow whose jobs are those the path filter gives', $output);
 foreach ([
     ['matrix: ${{ fromJSON(needs.path-filter.outputs.parts) }}', "matrix:\n        setup: [a]", 'the workflow has 0 jobs whose matrix is the parts the path filter gives, not one', 'its own parts'],
     ['matrix: ${{ fromJSON(needs.path-filter.outputs.setups) }}', "matrix:\n        setup: [a]", 'the workflow has 0 jobs whose matrix is the setups the path filter gives, not one', 'its own setups\' checks'],
-    ["--test 'Run editor recovery HTTP regression test'", "--test 'Run Editor Recovery'", 'the workflow\'s JIT jobs have to run Run editor recovery HTTP regression test and Run editor recovery differential browser test, by the names the list gives them', 'a JIT job that names a test the list doesn\'t have'],
+    ["--test 'Run editor recovery HTTP regression test'", "--test 'Run Editor Recovery'", 'the workflow\'s JIT jobs have to run Run editor recovery HTTP regression test and Run editor recovery differential browser test, by the names the list gives them', 'a JIT job that names another test'],
+    [" --test 'Run editor recovery differential browser test'", '', 'and it names Run editor recovery HTTP regression test', 'a JIT job that leaves one of its tests out'],
     ['verify --setup x --run "$BMS_CI_RUN"', 'verify --setup x', 'the workflow does not run ci-tests.php verify once, with --run "$BMS_CI_RUN"', 'a check that isn\'t told what the run holds'],
 ] as [$from, $to, $says, $what]) {
     [$code, $output] = $checkWorkflow(static fn(string $text): string => str_replace($from, $to, $text));
     rtt_check($code === 1 && str_contains($output, $says), 'ci-tests.php check fails on a workflow with ' . $what, $output);
 }
+[$code, $output] = $checkWorkflow(static fn(string $text): string => $text, $writeList(json_decode(str_replace('"Run editor recovery HTTP regression test"', '"Run Editor Recovery"', (string)file_get_contents(bmr_root() . '/scripts/release/ci-tests.json')), true)));
+rtt_check($code === 1 && str_contains($output, 'by the names the list gives them, and it names Run editor recovery HTTP regression test and Run editor recovery differential browser test'), 'ci-tests.php check fails where the list has another name for a test of the JIT jobs', $output);
 
 // Work 95: a pull request's run, which has some of the setups, and a test
 // only when the files it is for have changed.

@@ -13,7 +13,7 @@ name: Compatibility
 #   merge that repeats what its pull request's run passed, with the same
 #   files, and the run before it on main passed; otherwise all.
 # - A change to repository-only documents alone runs the path filter and the
-#   lint jobs.
+#   lint jobs; on main, only when the run before it passed.
 #
 # A job that is skipped has not passed. The path filter's log and the run's
 # summary say what a run left out, and why.
