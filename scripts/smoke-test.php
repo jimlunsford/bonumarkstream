@@ -366,10 +366,12 @@ if (($supportedVersions[$releaseLine] ?? '') !== 'Yes') {
 // The CI workflow is repository-only, so it is checked only in a repository tree.
 if ($isRepositoryTree) {
     $compatibilityWorkflow = @file_get_contents($root . '/.github/workflows/compatibility.yml') ?: '';
-    // Its database parts run the tests scripts/release/ci-tests.json lists.
+    // Its database parts are the setups scripts/release/ci-tests.json names,
+    // and run the tests it lists.
     $compatibilityTests = @file_get_contents($root . '/scripts/release/ci-tests.json') ?: '';
-    if (!str_contains($compatibilityWorkflow, "mysql:8.0")
-        || !str_contains($compatibilityWorkflow, "mariadb:10.6")
+    $floorServers = array_column(array_filter((array)(json_decode($compatibilityTests, true)['setups'] ?? []), static fn(mixed $setup): bool => is_array($setup) && ($setup['php'] ?? '') === '8.1'), 'database_image');
+    if (array_diff(['mysql:8.0', 'mariadb:10.6'], $floorServers) !== []
+        || !str_contains($compatibilityWorkflow, 'image: ${{ matrix.database_image }}')
         || !str_contains($compatibilityWorkflow, 'php scripts/release/ci-tests.php run')
         || !str_contains($compatibilityTests, 'php scripts/database-smoke-test.php')
         || !str_contains($compatibilityTests, 'php scripts/migration-recovery-smoke-test.php')
@@ -543,10 +545,10 @@ if ($isRepositoryTree) {
         'Run Analytics screen HTTP regression test' => ['browser', "the Analytics screen's cards"],
         'Run palette consistency browser regression' => ['browser', 'palette consistency'],
         'Run service worker browser regression' => ['browser', 'the service worker'],
-        'Run dead Admin CSS browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'dead Admin CSS'],
+        'Run dead Admin CSS browser regression' => ['browser', 'dead Admin CSS'],
         'Run Theme Settings test' => ['browser', "what Midnight Ledger's settings change on each kind of page"],
-        'Run dead theme CSS browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'dead theme CSS'],
-        'Run theme focus browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'theme focus regressions in the PHP 8.3/MySQL 8.4 setup'],
+        'Run dead theme CSS browser regression' => ['browser', 'dead theme CSS'],
+        'Run theme focus browser regression' => ['browser', 'theme focus regressions in the PHP 8.3/MySQL 8.4 setup'],
         'Run ActivityPub foundation test' => ['activitypub', 'foundation'],
         'Run ActivityPub read-only identity test' => ['activitypub', 'read-only identity'],
         'Run ActivityPub security test' => ['activitypub', 'security'],
