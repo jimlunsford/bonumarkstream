@@ -1218,27 +1218,66 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     $desk->send('Kowalski there and back', $refusal);
     bts_check_same([$apart, $texts()], [['Kowalski there', 'Kowalski there and back'], ['Kowalski there and back']], 'Written back to the same words, the two are one text again:');
 
-    // A Post without words is refused at the desk, and then something is shared from the phone.
-    foreach (['nothing in it' => [], 'a title' => ['stream_title' => 'Kowalski, a title']] as $what => $with) {
-        share_clear($site);
+    // A Post without words is refused at the desk, and then something is shared from the phone. What had been filled in
+    // stays in the desk's browser, and goes out with nothing it wasn't meant for.
+    $place = (int)bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/places.php'; bts_out((int)bms_place_save(['name' => 'Kowalski Home', 'category' => 'other', 'locality' => 'Lebanon', 'region' => 'Indiana', 'latitude' => '40.1', 'longitude' => '-86.1'])['id']);");
+    $filled = ['stream_title' => 'Kowalski, a title', 'stream_robots' => 'noindex,follow', 'stream_scheduled_at' => 'never'];
+    $share = static function (object $from, string $words) use ($context, $pdo, $prefix): void {
         $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+        $context['share']($from->cookies, ['title' => '', 'text' => $words, 'url' => '']);
+    };
+    foreach (['nothing in it' => [], 'a title' => $filled] as $what => $with) {
+        share_clear($site);
         $desk->open();
         $desk->send('', $with);
-        $kept = count($texts());
-        $context['share']($phone->cookies, ['title' => '', 'text' => 'Kowalski shared beside ' . $what, 'url' => '']);
+        $phone->open();
+        $alone = [$texts(), $phone->form['stream_title'], $phone->form['stream_robots']];
+        $share($phone, 'Kowalski shared beside ' . $what);
         $shown = $phone->open()['body'];
-        $sent = $desk->send('Kowalski written beside ' . $what, $with);
-        bts_check(count($with) === $kept && $shown === 'Kowalski shared beside ' . $what && ($sent['ok'] ?? null) === true && $texts() === ['Kowalski shared beside ' . $what],
-            'After a Post with ' . $what . ' and no words, what is shared stays when that page posts, at the first press (' . bts_show([$kept, $shown, $sent['message'] ?? null, $texts()]) . ')');
+        $sent = $desk->send('Kowalski written beside ' . $what);
+        bts_check($alone === [[], '', ''] && $shown === 'Kowalski shared beside ' . $what && ($sent['ok'] ?? null) === true && $texts() === ['Kowalski shared beside ' . $what],
+            'After a Post with ' . $what . ' and no words, the phone has nothing of it, and what it shares stays when that page posts, at the first press (' . bts_show([$alone, $shown, $sent['message'] ?? null, $texts()]) . ')');
     }
     share_clear($site);
-    $desk->open();
-    $desk->send('', ['stream_title' => 'Kowalski, a title']);
-    share_kept($site, static fn(array $kept): array => ['texts' => [['unconfirmed' => true] + $kept['texts'][0]]] + $kept);
-    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
-    $context['share']($phone->cookies, ['title' => '', 'text' => 'Kowalski shared after a cut', 'url' => '']);
+    $laptop = $browser(bts_login($site));
+    $laptop->open();
+    $laptop->send('', $filled + ['stream_submit_action' => 'schedule', 'stream_schedule_enabled' => '1', 'location_place_id' => (string)$place, 'location_place_picked' => '1', 'location_display_mode' => 'exact']);
+    $has = static fn(): array => [$laptop->form['stream_title'], $laptop->form['stream_robots'], $laptop->form['location_place_id']];
+    $said = $laptop->open();
+    $kept = $has();
+    $share($laptop, 'Kowalski shared and nothing else');
+    $shown = $laptop->open();
+    $with = $has();
+    $laptop->send();
+    $post = json_decode((string)bts_row($site, 'posts', 'content_body LIKE ?', ['%Kowalski shared and nothing else%'])['content_front_matter'], true);
+    $after = $laptop->open();
+    bts_check_same([$said['kept'], $kept, $shown['body'], $with, [(int)($post['location_place_id'] ?? 0), $post['robots'] ?? '', str_contains((string)($post['title'] ?? ''), 'a title')], $after['kept'], $has()],
+        ['What you filled in was not posted yet. Post it or discard it.', ['Kowalski, a title', 'noindex,follow', (string)$place], 'Kowalski shared and nothing else', ['', '', ''], [0, '', false], 'What you filled in was not posted yet. Post it or discard it.', ['Kowalski, a title', 'noindex,follow', (string)$place]],
+        'A share takes nothing of what was filled in with it, in the same browser either, and that comes back after it:');
+    $laptop->send('Kowalski with a title');
+    $laptop->open();
+    bts_check_same([$posted('Kowalski with a title'), $has()], [1, ['', '', '']], 'Posted with words, it is gone:');
+
+    // One of three tabs posts the text with a title.
+    share_clear($site);
     $phone->open();
-    bts_check($phone->form['stream_title'] === 'Kowalski, a title' && ($phone->send()['ok'] ?? null) === true && $posted('Kowalski shared after a cut') === 1, 'What was filled in goes with a share, and not that its own save was never confirmed');
+    $phone->send('Kowalski with and without', $refusal);
+    $tabs = [$browser($desk->cookies), $browser($desk->cookies)];
+    foreach ([$phone, ...$tabs] as $one) {
+        $one->open();
+        $one->form['stream_slug'] = '';
+    }
+    $told = [$phone->send(null, ['stream_title' => 'Kowalski, a title'])['ok'] ?? null, ...array_map(static fn(object $tab): bool => str_contains((string)($tab->send()['message'] ?? ''), 'This text was saved already, from another tab or browser.'), $tabs)];
+    bts_check_same([$told, $posted('Kowalski with and without')], [[true, true, true], 1], 'Posted with a title from one of three tabs, each of the others is told, and it is one post:');
+
+    // The same words for two times, from two pages.
+    share_clear($site);
+    $laptop->open();
+    $second = $browser($laptop->cookies);
+    $second->open();
+    $laptop->send('Kowalski at two times', ['stream_scheduled_at' => '2099-01-01T09:00'] + $refusal);
+    $second->send('Kowalski at two times', ['stream_scheduled_at' => '2099-01-02T09:00'] + $refusal);
+    bts_check_same(array_column(share_kept($site)['texts'], 'stream_scheduled_at'), ['2099-01-01T09:00', '2099-01-02T09:00'], 'The same words for two times are two texts:');
 
     // Two pages have the same words, and a third has changed them.
     share_clear($site);
