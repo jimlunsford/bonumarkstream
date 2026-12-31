@@ -389,9 +389,14 @@ $http('A text of another editor stays until it was shown', static function () us
 // Work 95: a page names the account that opened it. Sent once another one has
 // signed in there, with that one's token, it does nothing as that one.
 $http('A page of one account does nothing as another', static function () use ($site, &$owner, $ids, $row, $body, $url, $form): void {
-    $home = static fn(array &$cookies, string $holds): array => bts_form_fields(bts_request($site, $holds === 'name="stream_body"' ? '/' : '/stream/writing-quick/', $cookies)['body'], $holds);
+    $home = static fn(array &$cookies, string $holds): array => bts_form_fields(bts_request($site, $holds === 'data-stream-quick-edit-hash' ? '/stream/writing-quick/' : '/', $cookies)['body'], $holds);
     $rows = static fn(string $table): int => (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . $table . '`')->fetchColumn();
+    // The composer of the owner keeps a text: one that a Slug stopped.
+    $kept = static fn(): array => bts_pdo()->query('SELECT user_id, markdown FROM `' . bts_site($site)['prefix'] . 'autosaves` ORDER BY user_id, draft_key')->fetchAll(PDO::FETCH_NUM);
     bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'autosaves`');
+    bts_request($site, '/admin/quick-post.php', $owner, ['stream_body' => 'Kept for the owner.', 'stream_slug' => 'stream', 'stream_submit_action' => 'publish'] + $home($owner, 'name="stream_body"'));
+    $waits = bts_form_fields(bts_request($site, '/', $owner)['body'], 'name="stream_body"');
+    bts_check($waits['stream_body'] === 'Kept for the owner.' && $rows('autosaves') === 1, 'The owner\'s composer keeps a text: ' . json_encode([$waits['stream_body'], $rows('autosaves')]));
     foreach (['second' => true, 'guest' => false] as $name => $canPost) {
         $other = bts_login($site, $name);
         $token = (string)(bts_form_fields(bts_request($site, '/account.php', $other)['body'], 'value="logout"')['csrf_token'] ?? '');
@@ -400,6 +405,7 @@ $http('A page of one account does nothing as another', static function () use ($
         $key = $post['autosave_key'];
         $sends = [
             'the composer' => ['/admin/quick-post.php', ['stream_body' => 'Written by the owner.', 'stream_submit_action' => 'publish'] + $home($owner, 'name="stream_body"')],
+            'its Discard' => ['/admin/quick-post.php', ['composer_discard' => $waits['composer_request_key']] + $home($owner, 'name="composer_discard"')],
             'Quick edit' => ['/admin/stream-quick-edit.php', ['body' => 'Written by the owner.'] + $home($owner, 'data-stream-quick-edit-hash')],
             'an autosave' => ['/admin/autosave.php', ['action' => 'save', 'key' => $key, 'post_id' => (string)$ids['other'], 'markdown' => 'Written by the owner.'] + $post],
             'the question before a save' => ['/admin/autosave.php', ['action' => 'check'] + $post],
@@ -410,14 +416,14 @@ $http('A page of one account does nothing as another', static function () use ($
             'the editor\'s token' => [$url($ids['other']) . '&form_account=' . $post['form_account'], null],
             'the composer\'s token' => ['/admin/stream-composer.php?renew=1&form_account=' . $post['form_account'], null],
         ];
-        $was = [$rows('posts'), $rows('autosaves'), $body($ids['other']), $body($ids['stalePage']), $body($ids['quick'])];
+        $was = [$rows('posts'), $kept(), $body($ids['other']), $body($ids['stalePage']), $body($ids['quick'])];
         $answers = [];
         foreach ($sends as $what => [$address, $fields]) {
             $answer = bts_request($site, $address, $other, $fields === null ? null : ['csrf_token' => $token] + $fields, ['headers' => ['Accept: application/json']]);
             $answers[$what] = [$answer['status'], (array)json_decode($answer['body'], true)];
         }
         $says = 'This browser is signed in as “' . $name . '” now. Another account opened this page, so nothing was posted or saved. What you typed is still here. To go on, sign in again in another tab as the account that wrote it.';
-        bts_check_same([array_unique($answers, SORT_REGULAR), [$rows('posts'), $rows('autosaves'), $body($ids['other']), $body($ids['stalePage']), $body($ids['quick'])]], [['the composer' => [403, ['ok' => false, 'signed_in_as' => $name, 'message' => $says]]], $was],
+        bts_check_same([array_unique($answers, SORT_REGULAR), [$rows('posts'), $kept(), $body($ids['other']), $body($ids['stalePage']), $body($ids['quick'])]], [['the composer' => [403, ['ok' => false, 'signed_in_as' => $name, 'message' => $says]]], $was],
             'A page the owner left open does nothing once ' . $name . ', who can' . ($canPost ? '' : '\'t') . ' post, is signed in, and is told who is:');
         $plain = bts_request($site, $url($ids['other']), $other, ['csrf_token' => $token, 'body_markdown' => 'Written by the owner.'] + $post, ['headers' => ['Accept: text/html,application/xhtml+xml']]);
         bts_check($plain['status'] === 403 && str_starts_with($plain['body'], 'This browser is signed in as “' . $name . '” now.') && str_contains($plain['body'], 'What you typed is still there when you go back.'), 'So is a form sent without its script (HTTP ' . $plain['status'] . ')');
@@ -427,6 +433,8 @@ $http('A page of one account does nothing as another', static function () use ($
             bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . "posts` WHERE content_body LIKE '%From before an upgrade.%'");
         }
     }
+    bts_check_same(bts_form_fields(bts_request($site, '/', $owner)['body'], 'name="stream_body"')['stream_body'] ?? null, 'Kept for the owner.', 'and the owner\'s composer keeps what it kept:');
+    bts_pdo()->exec('DELETE FROM `' . bts_site($site)['prefix'] . 'autosaves`');
 });
 
 $http('Schedule needs a time', static function () use ($site, &$owner, $ids, $row, $url, $form, $send): void {

@@ -243,9 +243,9 @@
 
   // Keeps the composer's text in this browser, with the name of its page, the
   // key the site knows the form by, the text the composer opened with, which
-  // text the site keeps of it (had, as composer_from says it), and what stands
-  // beside the words (besideWords()). unanswered says
-  // that no answer told what became of it: it can be posted all the same.
+  // text the site keeps of it (had, as composer_from says it), its account, and
+  // what stands beside the words (besideWords()). unanswered says that no
+  // answer told what became of it: it can be posted all the same.
   function keepComposerCopy(form, unanswered) {
     var body = form.querySelector('[data-stream-body]');
     var key = composerCopyKey(form);
@@ -389,7 +389,7 @@
     discard.method = 'post';
     discard.action = form.action;
     discard.hidden = true;
-    [['csrf_token', shared.csrfToken(form)], ['composer_discard', requestKey(form)]].concat(['return_to', 'composer_page', 'composer_from'].map(function (name) {
+    [['csrf_token', shared.csrfToken(form)], ['composer_discard', requestKey(form)]].concat(['form_account', 'return_to', 'composer_page', 'composer_from'].map(function (name) {
       return [name, composerField(form, name)];
     })).forEach(function (field) {
       var input = document.createElement('input');
@@ -484,9 +484,9 @@
   // that has key. Resolves to its form token and its request key, which is
   // key while the site knows it; to signedOut when the browser is signed out;
   // to what to say (shared.ofAnotherAccount()) when another account is signed
-  // in; and to null when it can't be told. Only the token and the key are read, so
-  // it asks with renew=1: shared text and notices stay for a composer that is
-  // shown.
+  // in; and to null when it can't be told. Only the token and the key are read,
+  // so it asks with renew=1: shared text and notices stay for a composer that
+  // is shown.
   function askComposer(form, key) {
     var endpoint = coreEndpoint(form.getAttribute('data-stream-composer-endpoint'), ['admin/stream-composer.php']);
     var returnTo = form.querySelector('input[name="return_to"]');

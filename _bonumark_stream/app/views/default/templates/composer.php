@@ -152,6 +152,8 @@ $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' 
   <?php if ($keptNotice !== []): ?>
     <form class="stream-compose-notice is-<?= htmlspecialchars((string)$keptNotice['type'], ENT_QUOTES, 'UTF-8') ?> stream-notice stream-notice-<?= htmlspecialchars((string)$keptNotice['type'], ENT_QUOTES, 'UTF-8') ?> stream-compose-kept" method="post" action="<?= htmlspecialchars((string)($data['action_url'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-stream-discard-form>
       <span class="stream-compose-kept-message"><?= htmlspecialchars((string)$keptNotice['message'], ENT_QUOTES, 'UTF-8') ?></span>
+      <?= (string)($data['account_input'] ?? '') ?>
+
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($data['csrf'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="return_to" value="<?= htmlspecialchars((string)($data['return_to'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="composer_discard" value="<?= htmlspecialchars((string)($data['request_key'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
