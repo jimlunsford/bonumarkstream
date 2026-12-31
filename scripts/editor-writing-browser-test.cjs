@@ -4,7 +4,8 @@
 //
 //   node editor-writing-browser-test.cjs <base URL> <JSON arguments> <report directory>
 //
-// Arguments: password; ids, the posts and Pages by name; photos, two files
+// Arguments: password; part, the steps to run, or '' for all (see the runtime
+// test); ids, the posts and Pages by name; photos, two files
 // that together pass what the server takes; addresses, texts and the address
 // the composer asks for a link card of. Writes results.json: checks, each
 // [passed, label, what was seen], and errors.
@@ -17,7 +18,7 @@ const [base, rawArguments, out] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install is required.');
 }
-const {password, ids, photos, addresses} = JSON.parse(rawArguments);
+const {password, part, ids, photos, addresses} = JSON.parse(rawArguments);
 const result = {checks: [], errors: []};
 const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen) === JSON.stringify(expected), label, JSON.stringify(seen)]);
 
@@ -41,7 +42,10 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     return {context, page};
   };
   const {context, page} = await newContext();
+  // Which part of the test the steps are of, from each of these lines on.
+  let of = 'writing';
   const step = async (label, callback) => {
+    if (part && part !== of) { return; }
     process.stdout.write(new Date().toISOString() + ' ' + label + '\n');
     try {
       await callback();
@@ -993,6 +997,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     });
   }
 
+  of = 'editor';
   await step('One post in two editors', async () => {
     const newer = await context.newPage();
     for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
@@ -1504,6 +1509,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
   });
 
   const menu = (card, action) => card.locator('details summary').first().click().then(() => card.locator(action).first().click());
+  of = 'composer';
   await step('Quick edit', async () => {
     await page.goto(base + '/stream/writing-quick/');
     const card = page.locator('[data-stream-card]').first();
@@ -1600,7 +1606,9 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       const field = (name) => (sent.match(new RegExp('name="' + name + '"\\r\\n\\r\\n([^\\r]*)')) || ['', ''])[1];
       return [field('stream_body'), field('link_preview_enabled') === '1' ? field('link_preview_url') : ''];
     };
-    const type = async (address) => { await compose(''); await composed.pressSequentially(address); };
+    // On a slow machine a page can ask for one more card as it is left: that
+    // request is no longer waited for.
+    const type = async (address) => { await compose(''); answers.length = 0; await composed.pressSequentially(address); };
     const erase = async (letters) => { for (let i = 0; i < letters; i += 1) { await composed.press('Backspace'); } };
     const come = async () => { while (answers.length === 0) { await page.waitForTimeout(20); } const answered = page.waitForResponse((response) => response.url().includes('link-preview.php')); answers.shift()(); await answered; };
     await type('https://example.com/one'); while (answers.length === 0) { await page.waitForTimeout(20); }

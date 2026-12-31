@@ -1024,11 +1024,27 @@
     },
     {
       "name": "Run editor writing HTTP and browser regression",
-      "seconds": {"php81-mysql": 351, "php81-mariadb": 369, "php83-mysql": 391, "php83-mariadb": 388, "php84-mariadb": 389, "php85-mysql": 397},
+      "seconds": {"php81-mysql": 119, "php81-mariadb": 125, "php83-mysql": 133, "php83-mariadb": 132, "php84-mariadb": 132, "php85-mysql": 135},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/editor-writing-browser-test.cjs",
-        "php scripts/editor-writing-runtime-test.php"
+        "php scripts/editor-writing-runtime-test.php writing"
+      ]
+    },
+    {
+      "name": "Run texts the editor keeps browser regression",
+      "seconds": {"php81-mysql": 263, "php81-mariadb": 277, "php83-mysql": 293, "php83-mariadb": 291, "php84-mariadb": 292, "php85-mysql": 298},
+      "needs": ["chrome"],
+      "run": [
+        "php scripts/editor-writing-runtime-test.php editor"
+      ]
+    },
+    {
+      "name": "Run texts the composer keeps browser regression",
+      "seconds": {"php81-mysql": 193, "php81-mariadb": 203, "php83-mysql": 215, "php83-mariadb": 213, "php84-mariadb": 214, "php85-mysql": 218},
+      "needs": ["chrome"],
+      "run": [
+        "php scripts/editor-writing-runtime-test.php composer"
       ]
     },
     {
