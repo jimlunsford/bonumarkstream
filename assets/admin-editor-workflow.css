@@ -607,6 +607,11 @@ body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) .dual-ed
     border-radius: 0;
     box-shadow: none;
   }
+
+  /* The window keeps the bar's place free. */
+  body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) :is(input, textarea, select, [contenteditable="true"]) {
+    scroll-margin-bottom: 0;
+  }
 }
 
 @media (max-width: 640px) {
