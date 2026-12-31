@@ -1254,9 +1254,35 @@ bts_section('A kept text changed on one page stays when the other goes on', stat
     bts_check_same([$said['kept'], $kept, $shown['body'], $with, [(int)($post['location_place_id'] ?? 0), $post['robots'] ?? '', str_contains((string)($post['title'] ?? ''), 'a title')], $after['kept'], $has()],
         ['What you filled in was not posted yet. Post it or discard it.', ['Kowalski, a title', 'noindex,follow', (string)$place], 'Kowalski shared and nothing else', ['', '', ''], [0, '', false], 'What you filled in was not posted yet. Post it or discard it.', ['Kowalski, a title', 'noindex,follow', (string)$place]],
         'A share takes nothing of what was filled in with it, in the same browser either, and that comes back after it:');
+    $laptop->path = '/?compose=1';
+    $laptop->open();
+    $elsewhere = $has();
+    $laptop->path = '/';
+    $laptop->open();
     $laptop->send('Kowalski with a title');
     $laptop->open();
-    bts_check_same([$posted('Kowalski with a title'), $has()], [1, ['', '', '']], 'Posted with words, it is gone:');
+    bts_check_same([$elsewhere, $posted('Kowalski with a title'), $has()], [['', '', ''], 1, ['', '', '']], 'It is only where it was refused, and posted with words, it is gone:');
+
+    // A text is emptied but for a title, and the phone, which shows the text, is refused in the same second.
+    share_clear($site);
+    $laptop->open();
+    $laptop->send('Kowalski emptied', $refusal);
+    $laptop->open();
+    $phone->open();
+    $laptop->send('', ['stream_title' => 'Kowalski, a title']);
+    $phone->send('Kowalski emptied', $refusal);
+    share_kept($site, static fn(array $kept): array => ['texts' => array_map(static fn(array $text): array => ['at' => 1] + $text, $kept['texts'])] + $kept);
+    $share($laptop, 'Kowalski shared then');
+    $laptop->open();
+    bts_check_same([$texts(), count(share_kept($site)['shares'])], [['Kowalski emptied'], 1], 'What was filled in beside it never takes the place of a text:');
+    // The phone posts the text, and the title is still where it was typed.
+    $phone->open();
+    $phone->send(null, ['stream_slug' => '']);
+    $laptop->open();
+    $laptop->discard();
+    $laptop->open();
+    bts_check_same([$texts(), $posted('Kowalski emptied'), $laptop->form['stream_title']], [[], 1, 'Kowalski, a title'], 'and it stays when that text is posted:');
+    $laptop->discard();
 
     // One of three tabs posts the text with a title.
     share_clear($site);

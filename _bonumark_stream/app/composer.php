@@ -395,16 +395,25 @@ function bms_composer_preserve_request(string &$key, array $input, bool $safeToR
         }
     }
     $working = (bms_composer_request($key)['state'] ?? '') === 'working';
-    return bms_composer_change_or_hold(static function (array &$kept) use (&$key, $recovery, $safeToRetry, $working): bool {
+    $returnTo = bms_request_text($input, 'return_to');
+    return bms_composer_change_or_hold(static function (array &$kept) use (&$key, $recovery, $safeToRetry, $working, $returnTo): bool {
         if ($safeToRetry) {
             bms_composer_save_is_over($kept, $recovery['composer_request_key']);
         }
         if (!bms_composer_has_words($recovery)) {
             $own = bms_composer_own_key($kept, $recovery['composer_request_key'], bms_composer_text_page($recovery), bms_composer_words([]));
-            $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $text): bool => $text['composer_request_key'] !== $own || !empty($text['unconfirmed'])));
+            $had = bms_composer_find($kept, $own);
+            if (empty($had['unconfirmed'])) {
+                $kept['texts'] = array_values(array_filter($kept['texts'], static fn(array $text): bool => $text['composer_request_key'] !== $own));
+            }
             if (!bms_composer_filled_in($recovery)) {
                 return true;
             }
+            if ($had !== null && bms_composer_has_words($had)) {
+                // Another page can still have that text, by its key.
+                $recovery['composer_request_key'] = bin2hex(random_bytes(16));
+            }
+            $recovery['return_to'] = $returnTo;
         }
         $key = bms_composer_keep_text($kept, $recovery, $safeToRetry, $working);
         return bms_composer_find($kept, $key) !== null;
@@ -491,7 +500,7 @@ function bms_composer_has_words(array $text): bool
 /** All that the text $text says and was given: two that say the same are one. */
 function bms_composer_says(array $text): array
 {
-    return [bms_composer_sent($text, []), ...array_map(static fn(string $field): string => trim((string)($text[$field] ?? '')), ['stream_robots', 'stream_scheduled_at', 'location_display_mode'])];
+    return [bms_composer_sent($text, []), trim((string)($text['stream_robots'] ?? '')), trim((string)($text['stream_scheduled_at'] ?? '')), (int)($text['location_place_id'] ?? 0) > 0 ? trim((string)($text['location_display_mode'] ?? '')) : ''];
 }
 
 /** Put $text in the place of the one with its key among the texts of $kept, or after them: the newest ten that weren't posted stay, beside them the newest ten shares, and what forms without words had. */
@@ -544,7 +553,8 @@ function bms_composer_let_go(array &$kept, string $key, array $how, string $word
  * composer opens without them then, and nothing changes. What a session holds
  * is taken over (bms_composer_session_held()), but for what a refused form
  * without words had, such as a title or a place: that is no text. It stays in
- * its browser, among the texts here, and comes after those.
+ * its browser, among the texts here, comes after those, and only at the address
+ * where it was refused.
  */
 function bms_composer_kept(): ?array
 {
@@ -695,8 +705,8 @@ function bms_composer_with_held(array $kept, array $held): array
         // One from before an upgrade doesn't say its page, and was of this session's.
         $text += ['pages' => [bms_composer_session_page()]];
         $key = (string)$text['composer_request_key'];
-        if (!bms_composer_has_words($text) && isset($kept['gone'][$key])) {
-            continue; // What that form had went with the post that was made of it.
+        if (!bms_composer_has_words($text) && (isset($kept['gone'][$key]) || bms_composer_has_words(bms_composer_find($kept, $key) ?? []))) {
+            continue; // What that form had went with the post that was made of it, or is a text again.
         }
         $working = ($_SESSION['bms_composer_requests'][$key]['state'] ?? '') === 'working';
         $before = bms_composer_find($kept, $key);
@@ -774,10 +784,11 @@ function bms_composer_kept_place(array $kept): array
     return $place !== null ? bms_place_snapshot_fields($place, (string)($kept['location_display_mode'] ?? '')) : [];
 }
 
-/** The texts of $kept (bms_composer_kept()) for this composer, the oldest first: the Stream's, at whatever address it is opened, or that of the reply to $replyUri. */
-function bms_composer_recoveries_here(array $kept, string $replyUri): array
+/** The texts of $kept (bms_composer_kept()) for this composer, the oldest first: the Stream's, at whatever address it is opened, or that of the reply to $replyUri. What a form without words had is only of the one at $returnTo, where it was refused. */
+function bms_composer_recoveries_here(array $kept, string $replyUri, string $returnTo = ''): array
 {
-    return array_values(array_filter($kept['texts'], static fn(array $text): bool => ($text['activitypub_reply_object_uri'] ?? '') === $replyUri));
+    return array_values(array_filter($kept['texts'], static fn(array $text): bool => ($text['activitypub_reply_object_uri'] ?? '') === $replyUri
+        && (bms_composer_has_words($text) || ($text['return_to'] ?? '') === $returnTo)));
 }
 
 /** Whether the save of the kept text $kept was never confirmed, here or in another browser, so that it can't be sent again. */
@@ -791,9 +802,9 @@ function bms_composer_unconfirmed(array $kept): bool
  * each was blank, what the oldest held beside it. One whose save was never
  * confirmed comes after those that can be sent.
  */
-function bms_composer_recovery(array $kept, string $replyUri): array
+function bms_composer_recovery(array $kept, string $replyUri, string $returnTo): array
 {
-    $here = bms_composer_recoveries_here($kept, $replyUri);
+    $here = bms_composer_recoveries_here($kept, $replyUri, $returnTo);
     $written = array_values(array_filter($here, 'bms_composer_has_words'));
     $sendable = array_values(array_filter($written, static fn(array $text): bool => !bms_composer_unconfirmed($text)));
     return $sendable[0] ?? $written[0] ?? $here[0] ?? [];
