@@ -1584,6 +1584,13 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([await box(fifth).inputValue(), await line(fifth), await fifth.locator('.stream-compose-discard').count()], ['Tab two, and more.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What was written last takes the place of what the site keeps');
     await advanced(fifth, ''); await press(fifth);
     same([await box(fifth).inputValue(), await line(fifth), await kept(fifth, ':composer'), await inStream(fifth, 'Tab two')], ['', '', [], ['Tab two, and more.']], 'Posted, neither comes back');
+    // Refused, written on in the same page, and signed out then: the site has the first words, and the browser the last.
+    const written = await open('/'); await box(written).fill('We leave at six.\n\nBring a coat.'); await advanced(written, 'stream'); await press(written);
+    await box(written).fill('We leave at six.\n\nBring a coat. No, at seven.'); await own.clearCookies(); await press(written);
+    await signIn(await open()); const later = await open('/');
+    same([await box(later).inputValue(), await line(later), await later.locator('.stream-compose-discard').count()], ['We leave at six.\n\nBring a coat. No, at seven.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What is written on after a refused Post comes back as it was written last');
+    await advanced(later, ''); await press(later);
+    same([await box(later).inputValue(), await line(later), await kept(later, ':composer'), (await inStream(later, 'We leave at six.')).length], ['', '', [], 1], 'and is posted once');
 
     // Quick edit of one post in both.
     const card = '/stream/writing-quick/';
