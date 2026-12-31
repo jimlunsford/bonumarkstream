@@ -1379,22 +1379,47 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       for (let number = 0; number < 3 && await desk.locator('[data-autosave-banner]').isVisible(); number += 1) { await desk.click('[data-autosave-restore]'); seen.push(await field('#body_markdown', desk)); await desk.reload(); await desk.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await desk.waitForTimeout(700); if (number === 0) { await desk.click('[data-autosave-discard]'); await desk.waitForTimeout(500); } }
       same([...new Set(seen)].sort(), ['The desk again.', 'The last from the phone.'], name + ': after a reload the desk offers both, one after the other');
       const empty = async () => { for (const on of [desk, phone]) { await on.goto(base + '/admin/tools.php'); await on.evaluate(() => localStorage.clear()); await open(url, on); await on.waitForTimeout(500); if (await on.locator('[data-autosave-banner]').isVisible()) { await on.click('[data-autosave-discard]'); await on.waitForTimeout(500); } await on.goto('about:blank'); } };
+      const begin = async (text) => { await empty(); await open(url, desk); await mode('markdown', desk); await desk.fill('#body_markdown', text); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200); await open(url, phone); await offers(phone); };
+      const none = (route) => route.request().method() === 'POST' ? route.abort() : route.fallback();
       // The phone is offered the text of the desk, goes on without it and saves.
-      await empty(); await open(url, desk); await mode('markdown', desk); await desk.fill('#body_markdown', 'Left at the desk.'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200);
-      await open(url, phone); await offers(phone); await mode('markdown', phone); await phone.fill('#body_markdown', 'Written on the phone instead.'); await saved(phone); await phone.goto('about:blank');
+      // That text goes to the server once more, and stands in nobody's way.
+      await begin('Left at the desk.'); await mode('markdown', phone); await phone.fill('#body_markdown', 'Written on the phone instead.');
+      const away = (route) => route.abort(); await desk.route('**/admin/autosave.php*', away); await saved(phone); await desk.unroute('**/admin/autosave.php*', away);
+      await state(desk, 'This ' + name + ' changed elsewhere since you opened it.'); const twice = await left(desk);
+      await mode('markdown', phone); await phone.fill('#body_markdown', 'Written on the phone, and on.'); await state(phone, 'Autosaved to server'); await state(desk, 'was kept elsewhere since you opened it');
+      same([twice, await left(desk), await phone.locator('[data-autosave-banner]').isVisible()], [['Left at the desk.', ['Left at the desk.']], ['Written on the phone, and on.', ['Left at the desk.']], false], name + ': saved over on the phone, the text of the desk goes to the server once more, and gives way to what is typed on the phone');
+      await saved(phone); await phone.goto('about:blank');
       await state(desk, 'The server does not have your last autosave any more: it was saved over or discarded elsewhere. Your text is kept in this browser only.');
       const still = await left(desk); await desk.goto('about:blank'); await open(url, desk); await offers(desk); const again = await banner(desk); await desk.click('[data-autosave-restore]');
-      same([still, again.startsWith('Autosave found a local browser backup.'), await field('#body_markdown', desk)], [['', ['Left at the desk.']], true, 'Left at the desk.'], name + ': saved over on the phone, the text of the desk is kept in its browser, which says so and offers it');
+      same([still, again.startsWith('Autosave found a local browser backup.'), await field('#body_markdown', desk)], [['', ['Left at the desk.']], true, 'Left at the desk.'], name + ': saved over again, it is kept in the browser of the desk, which says so and offers it');
       await saved(desk); await open(url, desk); await desk.waitForTimeout(600);
       same([await desk.locator('[data-autosave-banner]').isVisible(), (await left(desk))[1]], [false, []], name + ': and once it is saved, nothing of it is left');
-      // Typed on the phone last, and not autosaved before the desk's was.
-      await open(url, phone); await mode('markdown', phone); await mode('markdown', desk); const none = (route) => route.request().method() === 'POST' ? route.abort() : route.fallback();
-      await phone.route('**/admin/autosave.php', none); await desk.fill('#body_markdown', 'Typed at the desk.'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200); await desk.goto('about:blank');
-      await phone.fill('#body_markdown', 'Typed on the phone, later.'); await state(phone, 'Autosave failed'); await phone.unroute('**/admin/autosave.php', none); await state(phone, 'was kept elsewhere since you opened it'); await phone.goto('about:blank');
-      await open(url, phone); await offers(phone); const first2 = await banner(phone); await phone.click('[data-autosave-restore]'); await mode('markdown', phone); const restored = await field('#body_markdown', phone);
-      await phone.fill('#body_markdown', 'Typed on the phone, and on.'); await state(phone, 'was kept elsewhere since you opened it');
-      const both = await left(phone);
-      same([first2.includes('discard it to see another text of this ' + name), restored, both[0], both[1].includes('Typed on the phone, and on.'), (await banner(phone)).startsWith('Autosave found a newer server copy.')], [true, 'Typed on the phone, later.', 'Typed at the desk.', true, true], name + ': of two texts the one typed last is offered first, and what is typed on in it doesn\'t write over the other one');
+      // Taken up on the phone, saved there, and written on: the desk has nothing of its own left.
+      await begin('Begun at the desk.'); await phone.click('[data-autosave-restore]'); await saved(phone);
+      await state(desk, 'This ' + name + ' was saved elsewhere since you opened it, with your text in it.'); const nothing = (await left(desk))[1]; await desk.goto('about:blank');
+      await mode('markdown', phone); await phone.fill('#body_markdown', 'Ended on the phone.'); await saved(phone); await open(url, desk); await desk.waitForTimeout(700);
+      same([nothing, await desk.locator('[data-autosave-banner]').isVisible(), await left(desk)], [[], false, ['', []]], name + ': taken up on the phone and saved there, a text is not offered at the desk again');
+      // The rest is the same for a Page.
+      if (name === 'post') {
+        // Discarded on the phone, while the desk writes on.
+        const noSave = (route) => route.request().method() === 'POST' && route.request().postData().includes('\r\nsave\r\n') ? route.abort() : route.fallback();
+        await begin('One.'); await phone.route('**/admin/autosave.php', noSave); await mode('markdown', phone); await phone.fill('#body_markdown', 'From the phone.'); await desk.fill('#body_markdown', 'One. Two.'); await desk.waitForTimeout(2500); await desk.goto('about:blank');
+        await phone.click('[data-autosave-discard]'); await phone.waitForTimeout(500); await phone.unroute('**/admin/autosave.php', noSave); await phone.fill('#body_markdown', 'From the phone, and on.'); await state(phone, 'was kept elsewhere since you opened it');
+        same([(await left(phone))[0], await phone.locator('[data-autosave-banner]').isVisible()], ['One. Two.', true], name + ': discarded while its editor wrote on, what came since is offered, and stays until the owner has chosen');
+        // One device, reloaded with more than its last autosave has.
+        await empty(); await open(url, desk); await mode('markdown', desk); await desk.fill('#body_markdown', 'First.'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200);
+        await desk.route('**/admin/autosave.php', none); await desk.fill('#body_markdown', 'First. Second.'); await state(desk, 'Autosave failed'); await desk.unroute('**/admin/autosave.php', none);
+        await desk.reload(); await desk.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await offers(desk); await desk.click('[data-autosave-restore]'); await mode('markdown', desk); await desk.fill('#body_markdown', 'First. Second. Third.'); await state(desk, 'Autosaved to server');
+        same([(await left(desk))[0], await desk.locator('[data-autosave-banner]').isVisible()], ['First. Second. Third.', false], name + ': reloaded and restored, an editor goes on autosaving over its own last one');
+        // Typed on the phone last, and not autosaved before the desk's was.
+        await empty(); await open(url, desk); await open(url, phone); await mode('markdown', phone); await mode('markdown', desk);
+        await phone.route('**/admin/autosave.php', none); await desk.fill('#body_markdown', 'Typed at the desk.'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200); await desk.goto('about:blank');
+        await phone.fill('#body_markdown', 'Typed on the phone, later.'); await state(phone, 'Autosave failed'); await phone.unroute('**/admin/autosave.php', none); await state(phone, 'was kept elsewhere since you opened it'); await phone.goto('about:blank');
+        await open(url, phone); await offers(phone); const first2 = await banner(phone); await phone.click('[data-autosave-restore]'); await mode('markdown', phone); const restored = await field('#body_markdown', phone);
+        await phone.fill('#body_markdown', 'Typed on the phone, and on.'); await state(phone, 'was kept elsewhere since you opened it');
+        const both = await left(phone);
+        same([first2.includes('discard it to see another text of this ' + name), restored, both[0], both[1].includes('Typed on the phone, and on.'), (await banner(phone)).startsWith('Autosave found a newer server copy.')], [true, 'Typed on the phone, later.', 'Typed at the desk.', true, true], name + ': of two texts the one typed last is offered first, and what is typed on in it doesn\'t write over the other one');
+      }
       // What is offered until the owner chooses doesn't go on to the Page.
       await empty();
     }
