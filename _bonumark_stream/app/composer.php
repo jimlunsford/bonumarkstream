@@ -221,6 +221,14 @@ function bms_composer_saved_beside(array $kept, string $key, string $words): arr
         : !empty($gone['unconfirmed']) && in_array($words, $gone['words'] ?? [], true));
 }
 
+/** Whether the words $words were saved by the form $key, or by one made beside it. */
+function bms_composer_was_saved(string $key, string $words): bool
+{
+    $gone = bms_composer_kept()['gone'] ?? [];
+    $gone = array_filter($gone, static fn(string $other): bool => $other === $key || bms_composer_keys_are_akin($key, $other), ARRAY_FILTER_USE_KEY);
+    return array_filter($gone, static fn(array $one): bool => !empty($one['saved']) && ($one['words'][0] ?? '') === $words) !== [];
+}
+
 /**
  * Hold the save that the form $key asks for, so that it is made once: in the
  * session, and, for a text the composer keeps, in the account's record, for
@@ -376,6 +384,21 @@ function bms_composer_guard_request(string $key, string $sent, string $words): v
     }
     if (session_status() !== PHP_SESSION_ACTIVE || ($_SESSION['bms_composer_requests'][$key]['state'] ?? '') !== 'working' || bms_current_user_id() !== $account) {
         throw new RuntimeException('Your sign-in could not be read again. Your post has not been submitted.');
+    }
+}
+
+/**
+ * Rolls back the save of a post that failed. Returns whether the database did
+ * so: where its connection is gone, what it hadn't confirmed went with it, and
+ * the text is kept all the same.
+ */
+function bms_composer_roll_back(): bool
+{
+    try {
+        return bms_db()->inTransaction() && bms_db()->rollBack();
+    } catch (Throwable $e) {
+        bms_log_admin_exception('quick-post', $e);
+        return false;
     }
 }
 

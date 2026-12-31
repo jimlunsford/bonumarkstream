@@ -1781,6 +1781,42 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await own.close();
   });
 
+  // Work 95: a text that no answer accounts for is kept in the browser, which
+  // asks the site for it before it comes back.
+  await step('A site that does not answer', async () => {
+    const own = await newContext(); const tab = own.page; const box = tab.locator('[data-stream-body]').first();
+    const post = '**/admin/quick-post.php'; const said = tab.locator('[data-composer-error]:not(:empty)').first();
+    const line = async () => (await tab.locator('[data-composer-restored]').allTextContents()).join(' ');
+    const copies = () => tab.evaluate(() => [].concat(JSON.parse(localStorage.getItem(Object.keys(localStorage).filter((key) => key.endsWith(':composer'))[0]) || '[]')).map((copy) => copy.body));
+    const inStream = (text) => tab.evaluate(async (text) => { const page = new DOMParser().parseFromString(await (await fetch('/stream/')).text(), 'text/html'); return Array.from(page.querySelectorAll('[data-stream-quick-edit-content]')).filter((card) => card.textContent.trim() === text).length; }, text);
+    const keeps = ' This browser keeps your text too, until it is posted.'; const failed = 'The connection failed. Your text and attachments are preserved. Retry this submission to check its saved result.' + keeps;
+    const database = {ok: false, message: 'The site\'s database can\'t be read.'};
+    const answers = {status: 503, contentType: 'application/json', body: JSON.stringify(database)};
+    // Whether the site has it, what the page says then, and what the next one shows.
+    for (const [name, answer, says, shown, how] of [
+      ['its answer was lost', async (route) => { await route.fetch(); await route.abort(); }, failed, '', ''],
+      ['it was not reached', (route) => route.abort(), failed, 'text', 'Restored the text you were writing when this site did not answer. It has not been posted.Discard'],
+      ['its database was away', (route) => route.fulfill(answers), database.message + keeps, 'text', 'Restored the text you were writing when this site did not answer. It has not been posted.Discard'],
+    ]) {
+      const text = 'Sent as ' + name + '.';
+      await tab.goto(base + '/'); await box.fill(text); await tab.route(post, answer);
+      await tab.locator('[data-stream-primary-submit]').first().click(); await said.waitFor();
+      same([await said.textContent(), await copies(), await box.inputValue()], [says, [text], text], 'Sent as ' + name + ': the page says so, and this browser keeps the text');
+      await tab.unroute(post, answer); await tab.goto(base + '/'); await tab.waitForTimeout(900);
+      same([await box.inputValue(), await line(), await copies()], shown ? [text, how, [text]] : ['', '', []], 'Sent as ' + name + ': ' + (shown ? 'it comes back in the next composer, with Discard' : 'the next composer has asked, and brings back nothing'));
+      if (shown) { await Promise.all([tab.waitForNavigation(), tab.locator('[data-stream-primary-submit]').first().click()]); }
+      same([await inStream(text), await copies(), await box.inputValue()], [1, [], ''], 'Sent as ' + name + ': it is one post in the end');
+    }
+    // Saved, its answer lost, and the site can't be asked for it as the next page opens.
+    const lost = async (route) => { await route.fetch(); await route.abort(); }; const away = (route) => route.fulfill(answers);
+    await box.fill('Sent, and unknown.'); await tab.route(post, lost); await tab.locator('[data-stream-primary-submit]').first().click(); await said.waitFor(); await tab.unroute(post, lost);
+    await tab.route(post, away); await tab.goto(base + '/'); await tab.waitForTimeout(900); await tab.unroute(post, away);
+    same([await box.inputValue(), await line()], ['Sent, and unknown.', 'Restored the text you were writing when this site did not answer. It may be posted already: look at your Stream and Drafts first.Discard'], 'Where the site can\'t say either, the composer says that it may be posted');
+    await Promise.all([tab.waitForNavigation(), tab.locator('[data-stream-primary-submit]').first().click()]);
+    same([await inStream('Sent, and unknown.'), await copies(), await box.inputValue()], [1, [], ''], 'and sent again, it is one post still');
+    await own.context.close();
+  });
+
   // Work 94: what the composer keeps is with the account, in each of its
   // browsers, and is posted once. A page that comes too late says so, and has
   // the words still.

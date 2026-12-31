@@ -193,8 +193,9 @@
 
   // Keeps the composer's text in this browser, with the name of its page, the
   // key the site knows the form by, the text the composer opened with, and which
-  // text the site keeps of it (had, as composer_from says it).
-  function keepComposerCopy(form) {
+  // text the site keeps of it (had, as composer_from says it). unanswered says
+  // that no answer told what became of it: it can be posted all the same.
+  function keepComposerCopy(form, unanswered) {
     var body = form.querySelector('[data-stream-body]');
     var key = composerCopyKey(form);
     try {
@@ -202,7 +203,8 @@
         return false;
       }
       var others = otherComposerCopies(form);
-      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from') };
+      var before = ownComposerCopy(form);
+      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from'), unanswered: unanswered === true || Boolean(before && before.unanswered) };
       storeCopies(key, others.concat([copy]));
       form.dataset.composerCopy = copy.savedAt;
       return true;
@@ -223,14 +225,47 @@
     delete form.dataset.composerCopy;
   }
 
-  // Puts the text kept while the browser was signed out back in an empty
-  // composer, and says so beside a Discard button. Where the site has filled
-  // the composer with the text that one was written on from, it takes its
-  // place: it is what was written last. The site can keep that text for the
-  // composer at another address too: this form then goes on from it, so nothing
-  // older is left there once this one is posted or discarded. A composer that
-  // holds another text says that one is kept.
-  function restoreComposerCopy(form, textarea) {
+  // Whether the site has saved the copy's text, whose answer never came.
+  // Resolves to null when it can't say.
+  function wasSaved(form, copy) {
+    var data = new FormData();
+    [['csrf_token', shared.csrfToken(form)], ['composer_saved', copy.key || ''], ['stream_body', copy.body]].forEach(function (field) { data.append(field[0], field[1]); });
+    return fetch(form.getAttribute('action'), { method: 'POST', body: data, credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'application/json' } }).then(function (response) {
+      return response.json();
+    }).then(function (answer) {
+      return answer && typeof answer.saved === 'boolean' ? answer.saved : null;
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  // Forgets the copies whose text the site has saved after all, and then calls
+  // done, at once where there is none to ask about.
+  function forgetSavedCopies(form, done) {
+    var key = composerCopyKey(form);
+    var unsure = composerCopies(key).filter(function (copy) { return copy.unanswered === true && copy.key; });
+    if (!unsure.length || !window.fetch) {
+      done();
+      return;
+    }
+    Promise.all(unsure.map(function (copy) { return wasSaved(form, copy); })).then(function (saved) {
+      var is = function (copy, answer) { return unsure.some(function (other, index) { return saved[index] === answer && other.savedAt === copy.savedAt && other.body === copy.body; }); };
+      try {
+        storeCopies(key, keptCopies(key).filter(function (copy) { return !is(copy, true); }));
+      } catch (error) {}
+      done(function (copy) { return is(copy, null); });
+    });
+  }
+
+  // Puts the text kept while the browser was signed out, or while the site
+  // didn't answer, back in an empty composer, and says so beside a Discard
+  // button. Where the site has filled the composer with the text that one was
+  // written on from, it takes its place: it is what was written last. The site
+  // can keep that text for the composer at another address too: this form then
+  // goes on from it, so nothing older is left there once this one is posted or
+  // discarded. A composer that holds another text says that one is kept.
+  // unknown tells of a copy that the site couldn't say whether it is posted.
+  function restoreComposerCopy(form, textarea, unknown) {
     var key = composerCopyKey(form);
     adoptEarlierCopy(key, 'bonumark-autosave:' + composerCopyName(form));
     if (!textarea) {
@@ -246,7 +281,7 @@
     }
     if (later) {
       textarea.value = later.body;
-      composerCopyLine(form, 'Restored what you wrote last, when you were signed out. It has not been posted.');
+      composerCopyLine(form, 'Restored what you wrote last, ' + keptWhen(later) + '. ' + isPosted(later, unknown));
     }
     var others = otherComposerCopies(form);
     if (!others.length) {
@@ -258,7 +293,7 @@
       form.dataset.composerCopy = copy.savedAt;
       setComposerFields(form, 'composer_from', 'composer_from', copy.had || '');
       shareCopyKey(form, copy);
-      composerCopyLine(form, 'Restored the text you were writing when you were signed out. It has not been posted.' + (others.length > 1 ? ' Another one comes next.' : ''), function () {
+      composerCopyLine(form, 'Restored the text you were writing ' + keptWhen(copy) + '. ' + isPosted(copy, unknown) + (others.length > 1 ? ' Another one comes next.' : ''), function () {
         if (!window.confirm(discardQuestion)) {
           return false;
         }
@@ -275,8 +310,17 @@
         return true;
       });
     } else if (!later) {
-      composerCopyLine(form, 'This browser still keeps a text you wrote while you were signed out. It comes back once this one is posted or discarded.');
+      composerCopyLine(form, 'This browser still keeps a text you wrote ' + (others[0].unanswered ? keptWhen(others[0]) : 'while you were signed out') + '. It comes back once this one is posted or discarded.');
     }
+  }
+
+  function isPosted(copy, unknown) {
+    return unknown && unknown(copy) ? 'It may be posted already: look at your Stream and Drafts first.' : 'It has not been posted.';
+  }
+
+  // When the copy was kept, as the composer says it.
+  function keptWhen(copy) {
+    return copy.unanswered ? 'when this site did not answer' : 'when you were signed out';
   }
 
   // Discards the text of this form that the site keeps, as the button beside
@@ -483,6 +527,8 @@
     // answer be lost, it isn't older than what the site has.
     var own = ownComposerCopy(form);
     if (own && own.body !== form.querySelector('[data-stream-body]').value) { keepComposerCopy(form); }
+    // Whether an answer says what became of the text.
+    var told = false;
     return sendComposer(form).then(function (answer) {
       if (answer.result !== null) {
         return answer;
@@ -495,6 +541,7 @@
           return sendComposer(form);
         }
         if (state === 'signed-out') {
+          told = true;
           var signedOut = new Error('You are signed out, so this was not posted. Your text and attachments are still here' + (keepComposerCopy(form) ? ', and this browser keeps your text' : '') + '. Sign in again in another tab, then try again.');
           signedOut.composerNotice = true;
           throw signedOut;
@@ -509,6 +556,7 @@
         failed.composerNotice = true;
         throw failed;
       }
+      told = !!result && (result.ok === true || typeof result.kept === 'boolean' || response.status < 500);
       if (!response.ok || !result || result.ok !== true) {
         // What this page has goes by another key from here on, when the text
         // it opened with was posted or discarded elsewhere. Once the site
@@ -528,7 +576,9 @@
       forgetComposerCopy(form);
       window.location.href = result.redirect;
     }).catch(function (error) {
-      notice.textContent = error && (error.composerNotice || (error.name !== 'SyntaxError' && error.name !== 'TypeError')) && error.message ? error.message : connectionFailed;
+      // Where the site can't have kept the text, or didn't say, this browser does.
+      notice.textContent = (error && (error.composerNotice || (error.name !== 'SyntaxError' && error.name !== 'TypeError')) && error.message ? error.message : connectionFailed)
+        + (!told && keepComposerCopy(form, true) ? ' This browser keeps your text too, until it is posted.' : '');
     }).finally(function () {
       form.dataset.composerSubmitting = '0';
       if (button) { button.disabled = false; button.textContent = readyLabel; button.classList.remove('is-busy'); }
@@ -1255,7 +1305,11 @@
       }
 
       if (textarea) {
-        restoreComposerCopy(form, textarea);
+        forgetSavedCopies(form, function (unknown) {
+          restoreComposerCopy(form, textarea, unknown);
+          autoGrow();
+          scheduleLinkPreview();
+        });
         // Another tab has restored the copy of this one, and goes by its key.
         window.addEventListener('storage', function (event) {
           var own = event.key === composerCopyKey(form) ? ownComposerCopy(form) : null;

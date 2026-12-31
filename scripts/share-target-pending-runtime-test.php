@@ -1818,6 +1818,37 @@ bts_section('A new text is posted once, and kept where it was not', static funct
             bts_check($stale['status'] !== 200 && ($again['ok'] ?? null) === true && $posted($words) === 1 && $phone->open()['body'] === '', 'A new text whose answer was lost is one post, sent again after ' . $how . ' (' . $button . ', ' . bts_show([$stale['status'], $again]) . ')');
         }
     }
+
+    // The connection to the database ends in the middle of the save: before
+    // the post is written, after it, and as it is confirmed.
+    $file = bts_site($site)['root'] . '/admin/quick-post.php';
+    $code = (string)file_get_contents($file);
+    $desk = $browser(share_owner($site));
+    $ends = "try { \$bts = bms_db()->query('SELECT CONNECTION_ID()')->fetchColumn(); bms_db()->exec('KILL ' . (int)\$bts); } catch (Throwable) {}\n";
+    foreach (['before the post is written' => "    \$now = date('Y-m-d H:i:s');\n", 'after it' => "    \$successReturn = \$returnTo;\n", 'as it is confirmed' => "    \$commitAttempted = true;\n"] as $when => $at) {
+        bts_expect(substr_count($code, $at) === 1, 'The fixture ends the connection ' . $when);
+        foreach (['new' => false, 'kept' => true] as $which => $kept) {
+            $words = 'Kowalski, a ' . $which . ' text, ' . $when;
+            $desk->open();
+            if ($kept) {
+                $desk->send($words, $refusal);
+                $desk->open();
+            }
+            file_put_contents($file, str_replace($at, $at . $ends, $code));
+            try {
+                $answer = $desk->send($words, ['stream_slug' => '']);
+            } finally {
+                file_put_contents($file, $code);
+            }
+            $phone = $browser(bts_login($site));
+            $back = [$desk->open(), $phone->open()];
+            $unsure = $when === 'as it is confirmed';
+            bts_check(($answer['ok'] ?? null) === false && ($answer['kept'] ?? null) === true && array_column($back, 'body') === [$words, $words] && $posted($words) === 0
+                && str_starts_with($back[1]['kept'], $unsure ? 'This text may not have been posted.' : 'This text was not posted yet.') && str_starts_with((string)($answer['message'] ?? ''), $unsure ? 'The save result could not be confirmed.' : ''),
+                'A ' . $which . ' text whose save loses the database ' . $when . ' is kept, and in each browser once it can be asked again (' . bts_show([$answer['message'] ?? $answer['status'], array_column($back, 'body'), $back[1]['kept']]) . ')');
+            $desk->discard();
+        }
+    }
     $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE content_body LIKE '%Kowalski%'");
 });
 
