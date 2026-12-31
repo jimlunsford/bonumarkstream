@@ -20,6 +20,7 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **A text kept while you were signed out has its title, place and time.** This browser kept the words alone, so one you meant to schedule went out at once when you pressed the button. Now all of it comes back. A time that has passed comes back empty, and the text waits until you choose another one or cancel the schedule. What you changed beside the same words on another device since then stays as it is there. Photos can't be kept, and the composer says so.
 - **Right behind a link in bold, Bold says what you type next.** The button was on, and the next letter wasn't bold. The same goes for Italic, and for a link that starts a line.
 - **What you switch off before Enter leaves the next line's marks alone.** With the caret before a word in bold and italics, Italic pressed and then Enter, that word lost its italics as soon as you typed. Only what you type is without them now.
+- **A web address with bold or italics on a part of it is one link.** Typed in the Visual pane and marked on a part, it was stored with its asterisks showing, or as a link that ended where the marks began. Now all of it is the link, with the marks where you put them.
 
 ## v0.8.12 development build
 

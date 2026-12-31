@@ -1952,6 +1952,70 @@
     return changed ? Array.from(holder.childNodes) : nodes;
   }
 
+  // The addresses in a text that was typed, as Markdown reads them: where each
+  // begins and ends, and its link, which holds nothing yet. The last one comes
+  // first, so that a change at one leaves the places of the others.
+  function mdTypedAddresses(text) {
+    const found = [];
+    text.replace(/\u00A0/g, ' ').replace(MD_BARE_ADDRESSES, function (address, offset) {
+      const template = document.createElement('template');
+      template.innerHTML = mdRenderInline(address);
+      const read = template.content.firstChild;
+      const shown = read && read.nodeName === 'A' ? read.textContent : '';
+      if (shown === '' || address.indexOf(shown) !== 0 || !mdLinkWritten(read, '[' + shown + '](' + shown + ')')) { return address; }
+      const link = read.cloneNode(false);
+      link.removeAttribute('data-md');
+      found.unshift({ from: offset, to: offset + shown.length, link: link });
+      return address;
+    });
+    return found;
+  }
+
+  // nodes with each address that was typed, and that bold or italics begin or
+  // end in, as a link around all of it.
+  function mdAddressesOverMarks(nodes) {
+    const marks = 'strong, b, em, i';
+    const holder = document.createElement('div');
+    nodes.forEach(function (node) { holder.appendChild(node.cloneNode(true)); });
+    // The texts that stand side by side, with nothing but marks between them.
+    const runs = [[]];
+    (function walk(parent) {
+      Array.from(parent.childNodes).forEach(function (node) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          if (node.length) { runs[runs.length - 1].push(node); }
+        } else if (node.nodeType === Node.ELEMENT_NODE && (node.matches(marks) || node.nodeName === 'SPAN')) {
+          walk(node);
+        } else {
+          runs.push([]);
+        }
+      });
+    })(holder);
+    let changed = false;
+    runs.forEach(function (texts) {
+      // The text that holds the letter at a place in the run, and where in it.
+      function at(place) {
+        const index = texts.findIndex(function (node) {
+          if (place < node.length) { return true; }
+          place -= node.length;
+          return false;
+        });
+        return [texts[index], place];
+      }
+      mdTypedAddresses(texts.map(function (node) { return node.data; }).join('')).forEach(function (address) {
+        const from = at(address.from);
+        const to = at(address.to - 1);
+        if (from[0] === to[0]) { return; }
+        const range = document.createRange();
+        range.setStart(from[0], from[1]);
+        range.setEnd(to[0], to[1] + 1);
+        address.link.appendChild(range.extractContents());
+        range.insertNode(address.link);
+        changed = true;
+      });
+    });
+    return changed ? Array.from(holder.childNodes) : nodes;
+  }
+
   // Whether bold or italic text in nodes was made or changed in the pane. A
   // link's text is written by itself.
   function mdMarksChanged(nodes) {
@@ -1975,7 +2039,9 @@
   // bold or italic as a whole is written in its marks, where that reads as it
   // shows (mdMarkedAddress()). Where a bare address would take in the marks
   // around it, as when something is typed right after them, so that they would
-  // show, it is written as a link (mdLabelledAddresses()).
+  // show, it is written as a link (mdLabelledAddresses()). Where they show
+  // all the same, as with "https://" alone in bold, all of the address is one
+  // (mdAddressesOverMarks()).
   function mdInlineText(nodes, singleLine) {
     const marked = mdRewrittenLinks(nodes, mdMarkedAddress);
     if (marked !== nodes) {
@@ -1992,8 +2058,12 @@
     const read = mdShownOf(written);
     if (letters(read) === letters(shown) && links(read) >= links(shown)) { return written; }
     const labelled = mdLabelledAddresses(nodes);
-    if (labelled === nodes) { return written; }
-    const markdown = mdMarkedText(labelled, singleLine);
+    if (labelled !== nodes) {
+      const markdown = mdMarkedText(labelled, singleLine);
+      if (letters(mdShownOf(markdown)) === letters(shown)) { return markdown; }
+    }
+    const whole = letters(read) === letters(shown) ? nodes : mdAddressesOverMarks(nodes);
+    const markdown = whole === nodes ? written : mdInlineText(whole, singleLine);
     return letters(mdShownOf(markdown)) === letters(shown) ? markdown : written;
   }
 
@@ -4081,6 +4151,40 @@
     return part.from > 0 ? part.node.splitText(part.from) : part.node;
   }
 
+  // Makes a link of an address that was typed, where range begins or ends in
+  // the middle of it: with bold or italics on a part of it, it stays one
+  // address. What is typed behind an address is no part of it.
+  function linkPartedAddresses(range) {
+    [range.startContainer, range.endContainer].forEach(function (node) { paneElement(node).normalize(); });
+    ['start', 'end'].forEach(function (edge) {
+      const text = range[edge + 'Container'];
+      const offset = range[edge + 'Offset'];
+      if (text.nodeType !== Node.TEXT_NODE || text.parentElement.closest('a, code, pre, .editor-protected-block')) { return; }
+      const address = mdTypedAddresses(text.data).find(function (one) { return one.from < offset && offset < one.to; });
+      if (!address) { return; }
+      if (address.to < text.length) { text.splitText(address.to); }
+      const inside = address.from > 0 ? text.splitText(address.from) : text;
+      // A text that moves takes no end of a range with it.
+      const ends = [[range.startContainer, range.startOffset], [range.endContainer, range.endOffset]];
+      inside.before(address.link);
+      address.link.appendChild(inside);
+      range.setStart(ends[0][0], ends[0][1]);
+      range.setEnd(ends[1][0], ends[1][1]);
+    });
+  }
+
+  // Makes text of such a link again once nothing in it has a mark.
+  function unlinkWholeAddresses(leaves) {
+    leaves.forEach(function (leaf) {
+      const link = paneElement(leaf).closest('a');
+      if (!link || link.querySelector('*')) { return; }
+      const address = mdTypedAddresses(link.textContent)[0];
+      if (address && address.to - address.from === link.textContent.length && address.link.isEqualNode(link.cloneNode(false))) {
+        link.replaceWith.apply(link, Array.from(link.childNodes));
+      }
+    });
+  }
+
   // The text that the browser goes by at the caret: the one before it on its
   // line, where there is one. And the link that the caret stands right behind,
   // or right before with nothing else before it on its line, or null: what is
@@ -4133,6 +4237,7 @@
     const off = allMarked(covered, mark, true);
     if (!covered.some(function (part) { return part.shows && (!off || hasPaneMark(part.node, mark)); })) { return; }
     editPane(root, visual, function (pane, place) {
+      linkPartedAddresses(place);
       const parts = coveredLeaves(pane, place);
       // What else is selected, before and after what gets the mark: a line, a
       // block that stays as it is, or a part of code. It stays selected.
@@ -4152,6 +4257,7 @@
       const leaves = parts.map(cutLeaf);
       if (off) {
         unmarkLeaves(pane, leaves, mark);
+        unlinkWholeAddresses(leaves);
       } else {
         markLeaves(pane, leaves.filter(function (leaf) { return mark !== 'bold' || !paneElement(leaf).closest(BOLD_AS_IT_IS); }), mark);
       }

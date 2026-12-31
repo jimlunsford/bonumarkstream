@@ -741,6 +741,28 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     }
   });
 
+  await step('An address that was typed, with a mark in it', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const u = 'https://example.com/a';
+    for (const [keys, expected] of [
+      [['^b', u, '^b', ['/a', 0, 2], '^i'], '**[https://example.com*/a*](' + u + ')**'],
+      [['^b', u, '^b', ['ple.com/a', 0, 9], '^i'], '**[https://exam*ple.com/a*](' + u + ')**'],
+      [['See ', u, ' now', ['example', 0, 7], '^b'], 'See [https://**example**.com/a](' + u + ') now'],
+      [['See ', '^i', u, '^i', ', now', ['https://example', 0, 15], '^b'], 'See *[**https://example**.com/a](' + u + ')*, now'],
+      [['See ', u + '_b_c', ' now', ['/a_b', 0, 4], '^b'], 'See [https://example.com**/a_b**_c](' + u + '_b_c) now'],
+      [['See ', u, ' now', ['See https', 0, 9], '^i'], '*See* [*https*://example.com/a](' + u + ') now'],
+      [['^b', 'https://', '^b', 'example.com/a', ' now'], '[**https://**example.com/a](' + u + ') now'],
+    ]) {
+      await fill(''); await page.click('#visual-editor'); await pressAll(keys);
+      const seen = await markedLetters(); const stored = await read(); await mode('visual');
+      same([stored, await markedLetters(), await page.locator('#visual-editor a').evaluateAll((all) => all.map((link) => link.getAttribute('href')))], [expected, seen, [keys.find((one) => String(one).startsWith(u)) || u]], 'An address typed as ' + keys.map(String).join(' ') + ' is one link, with its marks');
+    }
+    // One undo takes back the press, and so does a second press.
+    const stored = [];
+    for (const again of ['^z', '^b']) { await fill(''); await page.click('#visual-editor'); await pressAll(['See ', u, ' now', ['example', 0, 7], '^b', again]); stored.push(await read()); }
+    same(stored, ['See ' + u + ' now', 'See ' + u + ' now'], 'The address is as it was typed after one undo, and after a second press');
+  });
+
   await step('A mark right after a web address, and loose stars', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const link = '[https://example.com/a](https://example.com/a)';
