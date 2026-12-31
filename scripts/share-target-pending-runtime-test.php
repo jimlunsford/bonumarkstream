@@ -1841,6 +1841,30 @@ bts_section('A new text is posted once, and kept where it was not', static funct
         }
     }
 
+    // What a page is told of words it sends once more.
+    $elsewhere = 'This text was saved already, from another tab or browser. What you sent now was not. It is still here. Send it again to save it too.';
+    $another = 'Another text was already saved from this form, and this one was not. It is still here. Send it again to save it too.';
+    $desk = $browser(share_owner($site));
+    $phone = $browser(bts_login($site));
+    $desk->open();
+    $desk->send('Kowalski at five', $refusal);
+    $desk->open();
+    $phone->open();
+    $desk->form['stream_slug'] = $phone->form['stream_slug'] = '';
+    // The answer to the desk is lost. The phone posts other words of that text.
+    $desk->send('Kowalski at six');
+    $phone->takeKey($phone->send('Kowalski at seven'));
+    $phone->send('Kowalski at seven');
+    bts_expect($posted('Kowalski at six') === 1 && $posted('Kowalski at seven') === 1, 'Two texts were made of one, each posted once');
+    $other = clone $desk;
+    $said = [];
+    foreach (['Kowalski at seven' => $desk, 'Kowalski at eight' => $other] as $words => $page) {
+        $answer = $page->send($words);
+        $said[] = [$answer['message'] ?? '', $answer['kept'] ?? null, $phone->open()['body']];
+    }
+    bts_check_same($said, [[$elsewhere, false, ''], [$another, true, 'Kowalski at eight']], 'A page that goes back to words another device has posted is told that they are, and one with words nobody has posted, that those are not:');
+    $phone->discard();
+
     // The connection to the database ends in the middle of the save: before
     // the post is written, after it, and as it is confirmed.
     $file = bts_site($site)['root'] . '/admin/quick-post.php';

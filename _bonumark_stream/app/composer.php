@@ -293,8 +293,11 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
     // That they may have been saved, as this page was told, isn't that they were.
     $untold = array_filter(bms_composer_saved_beside($kept ?? [], $key, $words), static fn(array $other, string $by): bool => ($page['told_of'][$by] ?? null) !== !empty($other['saved']), ARRAY_FILTER_USE_BOTH);
     $saved = array_filter($untold, static fn(array $other): bool => !empty($other['saved']));
-    if ($untold !== [] && ($gone === null || (empty($gone['saved']) && $saved !== []))) {
+    // Another page has posted these very words: that is what is said, also
+    // where this form saved others before.
+    if ($untold !== [] && ($gone === null || ($saved !== [] && (empty($gone['saved']) || !in_array($words, $gone['words'] ?? [], true))))) {
         $gone = ['sent' => 'by another key', 'words' => [$words]] + array_values($saved ?: $untold)[0];
+        $here = false;
     }
     if ($gone !== null) {
         if (!empty($gone['saved']) && ($sent === '' || in_array($gone['sent'] ?? '', ['', $sent], true))) {
