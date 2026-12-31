@@ -74,10 +74,10 @@ $ids = bts_run($site, <<<'PHP'
     foreach (['code' => 'draft', 'paste' => 'draft', 'intent' => 'draft', 'intentScheduled' => 'scheduled', 'twopost' => 'draft', 'quick' => 'published', 'stale' => 'draft', 'other' => 'draft', 'out' => 'scheduled', 'refused' => 'draft', 'emptied' => 'published', 'time' => 'scheduled', 'copies' => 'published'] as $name => $status) {
         $ids[$name] = $make('writing-' . strtolower($name), $status);
     }
-    foreach (['trashed' => 'published', 'autosaved' => 'draft', 'typedon' => 'draft'] as $name => $status) {
+    foreach (['trashed' => 'published', 'autosaved' => 'draft', 'typedon' => 'draft', 'devices' => 'draft'] as $name => $status) {
         $ids[$name] = $make('writing-' . $name, $status);
     }
-    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage', 'trashedPage', 'autosavedPage', 'typedonPage'] as $name) {
+    foreach (['intentPage', 'twoPage', 'keptPage', 'stalePage', 'refusedPage', 'trashedPage', 'autosavedPage', 'typedonPage', 'devicesPage'] as $name) {
         $ids[$name] = $make('writing-' . strtolower($name), 'draft', 'Some text.', 'page');
     }
     $make('harbor', 'published', 'Some text.', 'page');
@@ -316,6 +316,57 @@ bts_section('An autosave says which version it was opened on', static function (
         $open = $form($url($id));
         $send($url($id), ['body_markdown' => 'Saved, and the answer was lost.'] + $open);
         bts_check(($autosave($open, 'Typed after that.')['ok'] ?? null) === true, $noun . ': after its own save an editor is no older');
+    }
+});
+
+// Work 95: an autosave names the copy its editor was shown last, by its time
+// and its editor, or none. One that another editor has kept since stays, and
+// is the answer. A save names it too, and leaves such a copy to be offered.
+bts_section('A text of another editor stays until it was shown', static function () use ($site, &$owner, $ids, $url, $form, $send): void {
+    $table = '`' . bts_site($site)['prefix'] . 'autosaves`';
+    foreach (['devices' => 'post', 'devicesPage' => 'Page', '' => 'New Page'] as $name => $noun) {
+        $address = $name === '' ? '/admin/page-new.php' : $url($ids[$name]);
+        [$desk, $phone] = [$form($address), $form($address)];
+        // New Page keeps its key in its script; it is made from the address.
+        $key = $desk['autosave_key'] ?? 'bonumark-autosave:' . parse_url(bts_site($site)['base'] . $address, PHP_URL_PATH) . ':new-stream-post';
+        $fields = static fn(array $form, string $text, array $shown): array => ['csrf_token' => $form['csrf_token'], 'action' => 'save', 'key' => $key, 'post_id' => (string)($ids[$name] ?? ''), 'markdown' => $text, 'autosave_editor' => $form['autosave_editor'],
+            'content_hash' => $form['content_hash'] ?? '', 'editor_key' => $form['editor_key'], 'type' => $form['type'] ?? '', 'copy_time' => $shown['updated_at'] ?? '', 'copy_editor' => $shown['fields']['autosave_editor'] ?? ''];
+        $autosave = static fn(array $form, string $text, array $shown = []): array => (array)json_decode(bts_request($site, '/admin/autosave.php', $owner, $fields($form, $text, $shown))['body'], true);
+        $there = static fn(): array => (array)(json_decode(bts_request($site, '/admin/autosave.php?key=' . rawurlencode($key), $owner)['body'], true)['autosave'] ?? []);
+        $kept = static fn(array $answer): array => [$answer['ok'] ?? null, $answer['newer'] ?? false, $answer['autosave']['markdown'] ?? '', $there()['markdown'] ?? ''];
+        $autosave($desk, 'From the desk.');
+        bts_check_same($kept($autosave($phone, 'From the phone.')), [false, true, 'From the desk.', 'From the desk.'], $noun . ': another editor\'s autosave doesn\'t take the place of a text it wasn\'t shown, and is answered with that:');
+        $shown = $there();
+        bts_check_same([$kept($autosave($phone, 'From the phone.', $shown)), $kept($autosave($desk, 'More from the desk.'))], [[true, false, '', 'From the phone.'], [false, true, 'From the phone.', 'From the phone.']], $noun . ': once it was, it does, and then the first one\'s doesn\'t:');
+        bts_check_same([$kept($autosave($desk, 'More from the desk.', $shown)), $kept($autosave($desk, 'From the phone.'))], [[false, true, 'From the phone.', 'From the phone.'], [true, false, '', 'From the phone.']], $noun . ': nor with the copy it was shown before that, and the same text is no other:');
+        // The other editor's autosave ends while this one waits for its row.
+        $shown = $there();
+        $pdo = bts_pdo();
+        $pdo->beginTransaction();
+        $row = $pdo->query('SELECT id, fields_json FROM ' . $table . ' WHERE markdown = ' . $pdo->quote('From the phone.') . ' FOR UPDATE')->fetch(PDO::FETCH_ASSOC);
+        $waiting = bts_send($site, '/admin/autosave.php', $owner, $fields($desk, 'At the same moment.', $shown));
+        usleep(400000);
+        $pdo->prepare('UPDATE ' . $table . ' SET markdown = ?, fields_json = ?, updated_at = NOW() WHERE id = ?')->execute(['A little earlier.', json_encode(['autosave_editor' => $phone['autosave_editor']] + (array)json_decode((string)$row['fields_json'], true)), $row['id']]);
+        $pdo->commit();
+        bts_check_same($kept((array)json_decode(bts_answer($waiting)['body'], true)), [false, true, 'A little earlier.', 'A little earlier.'], $noun . ': one that is kept at the same moment stays as well:');
+        $pdo->exec('DELETE FROM ' . $table);
+        $sockets = [];
+        foreach (range(1, 4) as $number) {
+            $sockets[] = bts_send($site, '/admin/autosave.php', $owner, $fields(['autosave_editor' => str_repeat((string)$number, 16)] + $desk, 'Text ' . $number, []));
+        }
+        $answers = array_map(static fn($socket): array => (array)json_decode(bts_answer($socket)['body'], true), $sockets);
+        $first = array_keys(array_filter($answers, static fn(array $answer): bool => ($answer['ok'] ?? null) === true));
+        bts_check(count($first) === 1 && count(array_filter($answers, static fn(array $answer): bool => ($answer['newer'] ?? null) === true)) === 3 && ($there()['markdown'] ?? '') === 'Text ' . ($first[0] + 1), $noun . ': of four editors that keep their first text at once, one does, and the others are told so (' . bts_show($answers) . ')');
+        // A save that wasn't shown the copy leaves it, and says that it is of
+        // an older version now. One that was shown it takes it along.
+        $pdo->exec('DELETE FROM ' . $table);
+        $save = static fn(string $text, array $shown): array => $send($address, ['body_markdown' => $text, $noun === 'post' ? 'stream_title' : 'page_title' => $text, 'autosave_key' => $key, 'autosave_shown_time' => $shown['updated_at'] ?? '', 'autosave_shown_editor' => $shown['fields']['autosave_editor'] ?? ''] + $form($address));
+        $autosave($form($address), 'Of an editor nobody has seen.');
+        $save('Saved beside ' . $noun, []);
+        $left = $there();
+        bts_check_same([$left['markdown'] ?? '', $left['fields']['older'] ?? false, $name === '' || str_replace(' ', 'T', (string)($left['updated_at'] ?? '')) . 'Z' >= $form($address)['autosave_saved_at']], ['Of an editor nobody has seen.', $name !== '', true], $noun . ': a save leaves the text of another editor that it wasn\'t shown, to be offered after it:');
+        $save('Saved over ' . $noun, $left);
+        bts_check_same($there(), [], $noun . ': and one that was shown it takes it along:');
     }
 });
 

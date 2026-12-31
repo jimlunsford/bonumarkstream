@@ -128,6 +128,12 @@ function bms_take_saved_editor_copies(): array
  * opened it), or, for a new post, as a new post, so a save never deletes
  * another post's autosave. An autosave that can't be deleted is logged: the
  * save it follows is stored all the same.
+ *
+ * A copy that another editor kept since the one being saved was opened, and
+ * that this one was not shown, stays: the editor offers it once the save is
+ * done, as written over an older version. The form says which copy it was
+ * shown last (autosave_shown_time and autosave_shown_editor); one without, as
+ * from before an upgrade, means whatever is there.
  */
 function bms_clear_submitted_autosave(string $file = '', int $postId = 0): void
 {
@@ -142,7 +148,16 @@ function bms_clear_submitted_autosave(string $file = '', int $postId = 0): void
     }
     try {
         foreach ($names as $name) {
-            bms_delete_autosave($match[1] . $name);
+            $there = isset($_POST['autosave_shown_time']) ? bms_get_autosave($match[1] . $name) : null;
+            if ($there === null || !bms_autosave_is_unseen($there, bms_request_text($_POST, 'autosave_editor'), bms_request_text($_POST, 'autosave_shown_time'), bms_request_text($_POST, 'autosave_shown_editor'))
+                || str_replace(' ', 'T', (string)$there['updated_at']) . 'Z' < bms_request_text($_POST, 'autosave_saved_at')
+                || trim(str_replace("\r\n", "\n", (string)$there['markdown'])) === trim(str_replace("\r\n", "\n", bms_request_text($_POST, 'body_markdown')))) {
+                bms_delete_autosave($match[1] . $name);
+                continue;
+            }
+            if ($postId > 0) {
+                bms_keep_autosave_past_save($there);
+            }
         }
     } catch (Throwable $e) {
         bms_log_admin_exception('autosave', $e);
