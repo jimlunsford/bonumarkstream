@@ -2,6 +2,12 @@
 
 This file lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased. Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up.
 
+## 0.8.13 - Kept Words, the Visual Editor, and Imports Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Includes everything in the unreleased v0.8.12 build.
+
+Covers Work 95: a post open on two devices keeps both texts, and Back to the full editor shows what was typed; the composer keeps a text whose answer was lost or whose save stopped half way, and posts it once; Bold, Italic, Bullets and web addresses in the Visual editor do what they show; comments from before v0.8.0 show again on a post that had moved; an import brings in a post with many large photos and stores a shared photo once. No database migration, and the upgrade changes nothing that is stored. Read the owner actions in the [v0.8.13 development build notes](docs/releases/v0.8.13.md) before upgrading.
+
 ## 0.8.12 - Reliable Writing, ActivityPub, and Upgrades Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Includes everything in the unreleased v0.8.11 build.

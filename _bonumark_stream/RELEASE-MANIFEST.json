@@ -1,7 +1,7 @@
 {
   "name": "bonumark-stream",
-  "version": "0.8.12",
-  "generated_at": "2026-12-31T13:45:14.288228+00:00",
+  "version": "0.8.13",
+  "generated_at": "2027-01-01T09:43:51.740234+00:00",
   "files": [
     {
       "path": ".gitignore",
@@ -13,11 +13,11 @@
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "7ed8843b50f99ecbb536db53eb604ad75ec1ed939411d7f6fd17494cdd13bfa7"
+      "sha256": "c4452f3002980072092123cf16ce1fd4366b28c012f559e7561cc1999336816f"
     },
     {
       "path": "CONTRIBUTING.md",
-      "sha256": "c4cd91e5cebf88f3e5ca1515ea89ec7905fa5c81fe7a4260e113277447477f2a"
+      "sha256": "4127a78ca9b2df121bfefb421d44c13f4c8068caf351afae7a9586bc39821e61"
     },
     {
       "path": "LICENSE",
@@ -29,7 +29,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "e64e1617b238fe363c6271fba8c1ca67294a11ff1b3400d9651a389cea17da50"
+      "sha256": "a0e1f5f47394c5463d18ba4449d0d4a36c3d358a2436d6ab75769f8e186d37a2"
     },
     {
       "path": "SECURITY.md",
@@ -37,7 +37,7 @@
     },
     {
       "path": "VERSION",
-      "sha256": "48732179dae488fe78e7210c84f94a44cc6913283f845d7d978302f20750f8f8"
+      "sha256": "414f2b8d3ed8f7c983632c4765179167948b1519b0cfc3596c68db66c9617dc3"
     },
     {
       "path": "_bonumark_stream/.htaccess",
@@ -45,19 +45,19 @@
     },
     {
       "path": "_bonumark_stream/CHANGELOG.md",
-      "sha256": "d306d0201751c8a80a9286d2770475a87bb358697a58e933173b8607f6bd6a91"
+      "sha256": "2b9da94a4529a0a1bc6b0bc1fc14c7da6756010979d85803031ec7319df3590c"
     },
     {
       "path": "_bonumark_stream/PACKAGE.json",
-      "sha256": "253b639fb8f36bcf2492b45d508570bd1cb1bfaa68a95836f23310522a16cbf0"
+      "sha256": "58f5a727f8f00408416ce10632fd4b9047a48e2858dd9f7936b89c6bbc40cc97"
     },
     {
       "path": "_bonumark_stream/VERSION",
-      "sha256": "48732179dae488fe78e7210c84f94a44cc6913283f845d7d978302f20750f8f8"
+      "sha256": "414f2b8d3ed8f7c983632c4765179167948b1519b0cfc3596c68db66c9617dc3"
     },
     {
       "path": "_bonumark_stream/app/activitypub-delivery.php",
-      "sha256": "60adbf482d38e6d0d91b8c5187db4addd5efd577d14519e3a7309667551df1e8"
+      "sha256": "9ad06a682647ae91f39803cc676d34d0df5be7edeb057e09a921e9c829472b62"
     },
     {
       "path": "_bonumark_stream/app/activitypub-inbox.php",
@@ -69,11 +69,11 @@
     },
     {
       "path": "_bonumark_stream/app/activitypub-operations.php",
-      "sha256": "dea8d96936174014f05cf6f5bff9296f5bd3e1137f024aa2544b93f74437575e"
+      "sha256": "c8164758240336a52c62ca7c79a6271a50ca53971d4f28d792b03ec3aff61aee"
     },
     {
       "path": "_bonumark_stream/app/activitypub-owner.php",
-      "sha256": "bcf719b28a2530b4cdb8096f22ae491d2ded5ddb21dc30bb60681b2d0312fa8f"
+      "sha256": "2504fc1aa79970d5dea0d3798c3a103a3014290590b89a0014bb96bc9dc24ef5"
     },
     {
       "path": "_bonumark_stream/app/activitypub-routes.php",
@@ -109,7 +109,7 @@
     },
     {
       "path": "_bonumark_stream/app/auth-forms.php",
-      "sha256": "b507503c1b6201591d2e3400712840e0567da0e2fbf647e700ae9d507a0c8349"
+      "sha256": "48e9aaec7cca75bc8d45b16ac7bfa4617545bc01015b37e4bf62cef056de34d2"
     },
     {
       "path": "_bonumark_stream/app/auth-login-throttle.php",
@@ -129,15 +129,15 @@
     },
     {
       "path": "_bonumark_stream/app/auth.php",
-      "sha256": "6af150339d5ccae4f69a5c2c7ddecd5dbe48e890d2b892e29700d6a9ca4cbf37"
+      "sha256": "f8105a3e7b58ec005a488024e08d1d160a82d5e2a7990e92acb313c0bf137f5d"
     },
     {
       "path": "_bonumark_stream/app/comments.php",
-      "sha256": "873aa89c0625135b9653c2e8ca1d4de87380a1726d53e38d6fd80470aac49ed2"
+      "sha256": "25b0ff494c289d9b683a03dd95d894c7f7f0ca2d81a32fa3def0d2464f410990"
     },
     {
       "path": "_bonumark_stream/app/composer.php",
-      "sha256": "e52ccce86d8ae8952d63a5af05323c824041c6023edab3f2deecc1071a3a0cb1"
+      "sha256": "67f84b2ec671fe402d0dd8a05c652e828ffc7549eb75d0a49789273ca7381090"
     },
     {
       "path": "_bonumark_stream/app/dashboard.php",
@@ -145,7 +145,7 @@
     },
     {
       "path": "_bonumark_stream/app/database-content-save.php",
-      "sha256": "1c0d965d2bd003771b7ef7e5eff1dcac805e65d98b60738bd9e20036b4079f0b"
+      "sha256": "9aaddbd9c3671087d549286a158a0eb8ae51002d84f2692a5b985a1bbaf670b2"
     },
     {
       "path": "_bonumark_stream/app/database-content.php",
@@ -157,7 +157,7 @@
     },
     {
       "path": "_bonumark_stream/app/database-revisions.php",
-      "sha256": "b15e5fcd72ab504b965d6b1d01e7916d893963f350f8becd49cd5c2165342095"
+      "sha256": "6ee9020e8d9d42e0045c9a43ade13c123c04d9e1fe23a89ce532bcff6450c9a8"
     },
     {
       "path": "_bonumark_stream/app/database-trash.php",
@@ -165,7 +165,7 @@
     },
     {
       "path": "_bonumark_stream/app/database.php",
-      "sha256": "14d8da27df8e698bcb045594d1f266437f561ce4b47be8577b802d4463ee33da"
+      "sha256": "19b1708ec5a9eb627eb50afb1682073e5e4b0254d70a14b96aa40c3aed4357d9"
     },
     {
       "path": "_bonumark_stream/app/editor-recovery.php",
@@ -177,11 +177,11 @@
     },
     {
       "path": "_bonumark_stream/app/editor.php",
-      "sha256": "607124574cb5b3a8c6525a49856bac447691b781839ee914e951995cfdb27581"
+      "sha256": "e8ee51ff586f7e62b71ba8719c9fad6525657579ac9d55469a7eb1880129a811"
     },
     {
       "path": "_bonumark_stream/app/export-builder.php",
-      "sha256": "248cb867589bf36ed7a1b7a8b8bf4208c8bb13c1fc483b46792007d045a99547"
+      "sha256": "10a086ca550b19b4d635c46f20ba7d82089740da7c7bb87f7d98052e1fdcbdc0"
     },
     {
       "path": "_bonumark_stream/app/following.php",
@@ -201,7 +201,7 @@
     },
     {
       "path": "_bonumark_stream/app/functions-files.php",
-      "sha256": "4c2feeabfaf8ce366a86cb3f2a06b981ec229fc2c72e54e2030c4c58bcca2d99"
+      "sha256": "dcfaf784dec2419fdf3cb3f198aedd9cba584ed8d9cf50b38dab04139b918060"
     },
     {
       "path": "_bonumark_stream/app/functions-front-matter.php",
@@ -213,7 +213,7 @@
     },
     {
       "path": "_bonumark_stream/app/functions-requests.php",
-      "sha256": "489655d9c191cf90a9dd583776ca3dd97372a26bdf253d8167d9bf44dc3c42c2"
+      "sha256": "0954ef34e9eaff2a1733aac6bc755371bb4ccf6e7e30f7977ecf0f34828e430e"
     },
     {
       "path": "_bonumark_stream/app/functions-security.php",
@@ -245,7 +245,7 @@
     },
     {
       "path": "_bonumark_stream/app/functions.php",
-      "sha256": "b54262a5d1f36115417d7c4b6b7ca998f3348ea4d539fc566e6c97a9117bb2de"
+      "sha256": "b033b4b04ed7365c19e5fa17dc290abbe34dbb077c7d383a55ef3a3096ebffa2"
     },
     {
       "path": "_bonumark_stream/app/generated-text-migration.php",
@@ -257,7 +257,7 @@
     },
     {
       "path": "_bonumark_stream/app/import-media.php",
-      "sha256": "4ec32dd9831b89962bfd591067eff5343d8d09d20338d8f12e4baa60e3892fb2"
+      "sha256": "f0bc27f5c39ae2dde1d96924ea6736a1b3ec2f552658c39cd76ce18ad81afcac"
     },
     {
       "path": "_bonumark_stream/app/import-preview.php",
@@ -269,7 +269,7 @@
     },
     {
       "path": "_bonumark_stream/app/importers-restore.php",
-      "sha256": "d65212f18147cad67165621839d3e81d8582b900bf9d56ea3b1775c9c968337f"
+      "sha256": "7b57e18fbf45190f92e55f0667c0456986e64a69e083b1d80bd7405e4f9bd717"
     },
     {
       "path": "_bonumark_stream/app/importers-sources.php",
@@ -277,7 +277,7 @@
     },
     {
       "path": "_bonumark_stream/app/importers.php",
-      "sha256": "67870d946c20fa2e3cc28e1355f67bcc8eccd119de373792bf76d81347b7785a"
+      "sha256": "63f3e4786413c1e57994ecca83e3c1c2bf718dedbff76e22428b8d0edf19f2c4"
     },
     {
       "path": "_bonumark_stream/app/importers/BlueskyArchiveImporter.php",
@@ -325,7 +325,7 @@
     },
     {
       "path": "_bonumark_stream/app/install-key.php",
-      "sha256": "636cf17a7d0423e4290309efa06cf1511690fd9b9f4b11280a47ec6c76de5f87"
+      "sha256": "d64686ead068bfdae4853b83bd7f691c6c8aa2473d1890673f2db5093946c42e"
     },
     {
       "path": "_bonumark_stream/app/installer.php",
@@ -365,7 +365,7 @@
     },
     {
       "path": "_bonumark_stream/app/media-uploads.php",
-      "sha256": "1903d9699c52119549b4ef079f7fdb8387d1f7e839c46c5335db5b771d43e18a"
+      "sha256": "c610793c26bfbe78eb54a75d83ff998c614425b29b8bead4864bc4b657a61991"
     },
     {
       "path": "_bonumark_stream/app/media-usage.php",
@@ -373,7 +373,7 @@
     },
     {
       "path": "_bonumark_stream/app/media-variants.php",
-      "sha256": "bebddcb4b55519e9be31e868760e98a1b94acfe5572da183da0b8555b73a0e25"
+      "sha256": "392f5640573e40469070bce66428a53780bf3d70c65059485c4a0a25debf4707"
     },
     {
       "path": "_bonumark_stream/app/media.php",
@@ -397,11 +397,11 @@
     },
     {
       "path": "_bonumark_stream/app/places.php",
-      "sha256": "224a08df5e4772c87d02fbaaf6b5fb048ed2e97b5aced118843749e762121e09"
+      "sha256": "7dc4b6cbd5ce73d274776e140dc67d95df6f090c2c95be5bd1477d1d8aa2b862"
     },
     {
       "path": "_bonumark_stream/app/portability.php",
-      "sha256": "a9c959aa02565af4b02e2b012fd93706e2c2bc2906f4f6130c967a869054789c"
+      "sha256": "19c78ec57ab5e9404633f6f38d5fd8b846dc3858970cf15d4808d2d5aeefee12"
     },
     {
       "path": "_bonumark_stream/app/preview.php",
@@ -409,11 +409,11 @@
     },
     {
       "path": "_bonumark_stream/app/profile-portability.php",
-      "sha256": "47e39c75b5a18a2b753386de4f369d614af97d51c36129b5a31ad776475ba8c9"
+      "sha256": "844b920d4a6a5af06d3dde25cb80c5260d2569405793d1ede13bea6d92a06b46"
     },
     {
       "path": "_bonumark_stream/app/profiles-account.php",
-      "sha256": "b1a3e62a8d3a5ddc097c52242a8d89aec1d37a9ea1973b3d7238c8794fadf8c4"
+      "sha256": "630d25aced185c462578a97fa02a511e048c4f991dd4c862f233af10b9354818"
     },
     {
       "path": "_bonumark_stream/app/profiles-form.php",
@@ -421,11 +421,11 @@
     },
     {
       "path": "_bonumark_stream/app/profiles-image-markup.php",
-      "sha256": "d94365cd5e4ac78f8a8db4b5ca6cd2de3a24c8047af395597d0a03eed260c157"
+      "sha256": "8dbfa108a26f50b0601902f5f3117e69b14d97a5cc275ffd31beaec501ce3ff5"
     },
     {
       "path": "_bonumark_stream/app/profiles-images.php",
-      "sha256": "c65ae272942f9913b56f5c474f599fc9eb808584516f23b29da6c5692d0784b5"
+      "sha256": "a6b92787297e7f9b5cb36af1d969a48d2673c494e178b441b40865f63cebf484"
     },
     {
       "path": "_bonumark_stream/app/profiles-links.php",
@@ -437,7 +437,7 @@
     },
     {
       "path": "_bonumark_stream/app/profiles-photos.php",
-      "sha256": "db5f15bc287769f641045970060dd8c342eed25687c7d8c7560fd07bdac65ba5"
+      "sha256": "dc22579c9b04d1825333c32a5be9f5fd9c22d7008232fbface48aab9071cd951"
     },
     {
       "path": "_bonumark_stream/app/profiles.php",
@@ -445,7 +445,7 @@
     },
     {
       "path": "_bonumark_stream/app/public-interactions.php",
-      "sha256": "67e6678dd8f12ad467c232fe8d655568d5f1b7111ddc7e477b1a13e767b803b5"
+      "sha256": "6d7c6e842b2e955465f684e33d9df2f41c3e2bdba1116892bc194848869804c4"
     },
     {
       "path": "_bonumark_stream/app/publication.php",
@@ -453,7 +453,7 @@
     },
     {
       "path": "_bonumark_stream/app/pwa.php",
-      "sha256": "4779c17f0aa3499457d0be18572ce844370d7564415c3fe4fdb90f8f45fea749"
+      "sha256": "424472e6ea598094e2596372f10c0aa45dfe20999bee9c75c1b389ab38de622c"
     },
     {
       "path": "_bonumark_stream/app/registration.php",
@@ -465,7 +465,7 @@
     },
     {
       "path": "_bonumark_stream/app/renderer.php",
-      "sha256": "df41f6b62e9d3bbaa7c7904ef598fe08ae8a9d8835476823ca2fd0f3b6978a6a"
+      "sha256": "cb606b98c80e48c12116d86fbadef46c01b71f6ee9329e3d12bda794223c8de4"
     },
     {
       "path": "_bonumark_stream/app/root-files/NOTICE",
@@ -473,11 +473,11 @@
     },
     {
       "path": "_bonumark_stream/app/routes.php",
-      "sha256": "7557978d6e543190a13f0c476e33ec2f28f31dfaa0c767cadf5936b388dfdb09"
+      "sha256": "cdd467e4ee5b8be7632643b9fa9af337574b7aa5b00721449d1cacd2cc037553"
     },
     {
       "path": "_bonumark_stream/app/scheduler.php",
-      "sha256": "b6992c0b5870a6075a5e3d7d3e654c7d3da9878a02dccb965db151b4037ecf7e"
+      "sha256": "d0bd2e69a856d8e0777f064812c2db27557a5fc8e6452a67e85177765290797e"
     },
     {
       "path": "_bonumark_stream/app/secrets.php",
@@ -485,7 +485,7 @@
     },
     {
       "path": "_bonumark_stream/app/server-rules.php",
-      "sha256": "59f25aa4f478858757ca36b8d5423b43647b40110ccb0fdef311dd65d60e0f30"
+      "sha256": "4af3bc28a7c9714b5c9f26100fe6dcf961979d270c011185f0c9bbf5c10074c5"
     },
     {
       "path": "_bonumark_stream/app/server-rules/admin.htaccess",
@@ -541,7 +541,7 @@
     },
     {
       "path": "_bonumark_stream/app/sitemap.php",
-      "sha256": "bb549cfd8b75ba1a46e2609c58a049d45feb9468188f0e6ad5daddac01c24d40"
+      "sha256": "a2620ed04e40c1daafaeee3939dc6a6bf16a6eb9dd1af52af56017c5d4dc5d1e"
     },
     {
       "path": "_bonumark_stream/app/stream-like-endpoint.php",
@@ -561,7 +561,7 @@
     },
     {
       "path": "_bonumark_stream/app/theme-installer.php",
-      "sha256": "44c415f11d18c5781ab4816317ee9d02e180cb41a1e117c41b25f5bf45634ad6"
+      "sha256": "de8df9cf6a45c7d1751958e1b2aa2c7f8d33443701eba5603e5a3d4bfb8c4063"
     },
     {
       "path": "_bonumark_stream/app/theme-layouts.php",
@@ -673,7 +673,7 @@
     },
     {
       "path": "_bonumark_stream/app/views/default/components/stream-card/body.php",
-      "sha256": "e3a1b3e19f6bdf4d82442641f55d0b425199b84b1e2e0ce6b2cf50ec08869ffd"
+      "sha256": "4106ec101a8cb3db7c4fb2b77e3166d30d1c1eeddafef2b4f1306d79eec2c5fb"
     },
     {
       "path": "_bonumark_stream/app/views/default/components/stream-card/header.php",
@@ -717,7 +717,7 @@
     },
     {
       "path": "_bonumark_stream/app/views/default/templates/composer.php",
-      "sha256": "8301d609ca038f6d984a39341f3abae226da0a178b4f0dedae4a4bdd74cf06aa"
+      "sha256": "612800b91f943f8fc17b684054777fe01c70be57b3580eb68bb1e9b1dccb2fe7"
     },
     {
       "path": "_bonumark_stream/app/views/default/templates/empty.php",
@@ -789,7 +789,7 @@
     },
     {
       "path": "_bonumark_stream/config.sample.php",
-      "sha256": "65cd02c018778bff6074e195deb18cb7b378827fcb33835bac71d97e5e6addb7"
+      "sha256": "e6ad41c4f78817963cf92188eb3331d9d8a7f01f7e29e4e29b921a1875d6b92a"
     },
     {
       "path": "_bonumark_stream/data/.gitkeep",
@@ -1065,7 +1065,7 @@
     },
     {
       "path": "admin/autosave.php",
-      "sha256": "7c018b1ad8068590d905aac237e48da8df0857ae013f3c38d864e1766b983e63"
+      "sha256": "9a8fb51b97ebb6686997c9ffae73c3fd6803984a3ffc0d8a057587a9e8626a67"
     },
     {
       "path": "admin/comments.php",
@@ -1177,7 +1177,7 @@
     },
     {
       "path": "admin/page-new.php",
-      "sha256": "296b2db99bb24f3fca4ec28e0603e1a02a4ec5ad76e373df44c4339e3ca8d6e5"
+      "sha256": "1355294dcb0f8d4c3aebf9ba273e00f81a102a1f04dd2bdacc9cc966b15ec328"
     },
     {
       "path": "admin/page-publish.php",
@@ -1237,7 +1237,7 @@
     },
     {
       "path": "admin/quick-post.php",
-      "sha256": "e8520852a04db2a482efcc20b2b3e51a04683f1028667c904bc0ee001f7b38d0"
+      "sha256": "79ea80bc1c657f80516d0b5fff5c72165bc005e76e2c06b821ce659540893c9f"
     },
     {
       "path": "admin/registration.php",
@@ -1301,7 +1301,7 @@
     },
     {
       "path": "admin/stream-composer.php",
-      "sha256": "76eb90002e360f4bc245975cb8c3cd5ccb93748885d6c41adcf0a64fa9dd80e4"
+      "sha256": "deeee615a0b11d002aafef9d80c89966abb8d7251b1f2ccac5b785678226def8"
     },
     {
       "path": "admin/stream-like.php",
@@ -1309,7 +1309,7 @@
     },
     {
       "path": "admin/stream-quick-edit.php",
-      "sha256": "e445c1c33ef4f326c8bfbb1bd60f76ed15b28f1a7ab23e5711ba43aa324307df"
+      "sha256": "a1f83c189104ea236fbba582fe3a38160a06e2e0ea10814cf7cef0cd5a2cc383"
     },
     {
       "path": "admin/stream-trash.php",
@@ -1409,11 +1409,11 @@
     },
     {
       "path": "assets/admin-comments.css",
-      "sha256": "f1157eae673ef66d0cbb5dcfab4c061b2dbce6846e650b0021c7e9b0148b3f55"
+      "sha256": "3c0fa6b7258a0c7c110e21995f2f2590d4430daafccf64d9a4590d7c07c61c63"
     },
     {
       "path": "assets/admin-content-list.css",
-      "sha256": "3580d604e023c51121b734a552f6d0ca8a0609f60bb7ff3f4c1c6c3c5c788ab8"
+      "sha256": "299abe07d2323ad55e12548563218c5c95d1b5f48ab5859e12fb9cac176b17e8"
     },
     {
       "path": "assets/admin-editor-workflow.css",
@@ -1421,11 +1421,11 @@
     },
     {
       "path": "assets/admin-media-library.css",
-      "sha256": "a2fcf48db452e5d793e1f65d3088c3251f488329769d4744995615f7a633c858"
+      "sha256": "c5cdb2507814c409e536eb00fe519c440fcfe3e62d1f94c472a332b8b8f914ba"
     },
     {
       "path": "assets/admin-operations.css",
-      "sha256": "72cd2f7ac036a6ecd329599d43c36e6c8bb8ec7cc9b11e8860a745ef03eada94"
+      "sha256": "1c7fe1845c2b4f13726c8968008a47937681a7a9509c4882bdaa50d9302869fc"
     },
     {
       "path": "assets/admin-places.css",
@@ -1449,7 +1449,7 @@
     },
     {
       "path": "assets/admin-shell.css",
-      "sha256": "99aba9ce9563e2dc1f2d693f813239a00624f7203872a7f57dced8edcb1ec132"
+      "sha256": "7bdfafe47e5648f7f3130a46609c3b0a5704e775d937e5e45a2669a846253fa5"
     },
     {
       "path": "assets/admin-steps.js",
@@ -1461,7 +1461,7 @@
     },
     {
       "path": "assets/admin.js",
-      "sha256": "b2392d57802bd7d2244eeb50aa210e78cf08eeb3059d2d2c8d3609d5d1d9687a"
+      "sha256": "c6c6e964a3f3451ba35d1ef5fb4850a2a61e42173324ae0a8e61e475b6b6c3a1"
     },
     {
       "path": "assets/analytics.js",
@@ -1469,7 +1469,7 @@
     },
     {
       "path": "assets/editor.js",
-      "sha256": "be7c4bcfb200946edc932b4bf23220efc430e8b50c76fd26bd1be26aa0e4e288"
+      "sha256": "d104b75a280de6e549098333105acb9ed3c4fc88378c8b304f9ca294c94b6e7b"
     },
     {
       "path": "assets/following.css",
@@ -1485,7 +1485,7 @@
     },
     {
       "path": "assets/local-places.js",
-      "sha256": "26d5cfe45d2c134025c56e460a5ba91086d59621b69e0809af73f67e696185cd"
+      "sha256": "4a115f3a1bf4df7546408424c98f1192ec1d125de708a76604dfe29f04cf1d0f"
     },
     {
       "path": "assets/profile-editor.js",
@@ -1497,15 +1497,15 @@
     },
     {
       "path": "assets/shared.js",
-      "sha256": "8f200ace372dfe18f6ec8691af1bdde113937150e15396790699891d70af1744"
+      "sha256": "60096cfdcef1bbfef0954bf3fea9154fc727616abeb452dad9503755c4d68715"
     },
     {
       "path": "assets/sign-out.js",
-      "sha256": "417fb51ade54a8c7524d561bb2a8bf1958ae3692d950df54d3168aebca247462"
+      "sha256": "3a7adc90aa8f913e3494558a35c1b9e851ae9939b33a30e58f794753c96dd441"
     },
     {
       "path": "assets/stream-owner.js",
-      "sha256": "66c727e242f9d7a64091ae2c12973995ccffe80dedb872178c39f7ac52ce5052"
+      "sha256": "c3f2b8c3e50e1503d8193b47e117ee88323559ed9f83450b2fc1fb3f2ebb3078"
     },
     {
       "path": "assets/stream.js",
@@ -1533,7 +1533,7 @@
     },
     {
       "path": "docs/ACTIVITYPUB.md",
-      "sha256": "b2251bbd2e2636cd90ddb51eda7984e5cb7bac12c600a89abec7d90010803cee"
+      "sha256": "1a6aed5efdfe013aba1d114373dd53f2e4db8fd6e5973474a3563db0c08d9ee9"
     },
     {
       "path": "docs/ADMIN-DASHBOARD.md",
@@ -1549,11 +1549,11 @@
     },
     {
       "path": "docs/API.md",
-      "sha256": "c903f04e19e2a74524c847632d6fe164977569c1639fbe9fbf92c3f2e4388861"
+      "sha256": "fe275393c4008f267bf3165e206ec9ab8df843e4bd9516cd42119197bbda482e"
     },
     {
       "path": "docs/ARCHITECTURE.md",
-      "sha256": "1da38bdb9436cdb638764bbbcf768c132999410b9d9873542346a9d62cd0a76e"
+      "sha256": "1681fc4542da78169dd3c7f9bf8c6582d42cc1efa5f5d41f38d8a8e861a64cb9"
     },
     {
       "path": "docs/CHATGPT-ACTIONS.md",
@@ -1561,7 +1561,7 @@
     },
     {
       "path": "docs/COMPATIBILITY.md",
-      "sha256": "9504a14fd73191d42d194a6f34a7b56159da3da47cab1684234b8ae61f6614c9"
+      "sha256": "947b90b3b18985b37222f307ce207772ab9b8fb419c7d2c56dd97328021c0aa2"
     },
     {
       "path": "docs/DECLARATIVE-LAYOUTS.md",
@@ -1573,15 +1573,15 @@
     },
     {
       "path": "docs/IMPORTERS.md",
-      "sha256": "07dcdbed2701a0593c3bcd514c6a5c1e16e786ff51b058be65efb93308ab9e2b"
+      "sha256": "62e4098938c800c5835eda40510af51e762a4d737698b8a0564fbc2bafb4e8f2"
     },
     {
       "path": "docs/INSTALL.md",
-      "sha256": "c988284d00ee5715c0e9263edc2ae6263c4e8c266cb2e4180b9a26990f5f16b1"
+      "sha256": "3bdd98724306f6d9eaeb67310da0ccda86cd346906c1cec0af6702730d9c5b84"
     },
     {
       "path": "docs/MARKDOWN.md",
-      "sha256": "4964b5a30dab935a090d1e01c851d026eb7d2e1abb878d3ba052359fe60b2d5a"
+      "sha256": "b7f7760f6783a4662196961a5ba30561ff16b0cf21263a90160055e2efb7acf0"
     },
     {
       "path": "docs/MEDIA-PRIVACY.md",
@@ -1597,7 +1597,7 @@
     },
     {
       "path": "docs/REMOTE-POSTING.md",
-      "sha256": "3355842a2340dba7c5b5731dfca89ca77a9000157991f1aebdd01337d9bfdcd0"
+      "sha256": "8fbf898ebeb445ec47dd153389c59fd02e5ec7dbfc0d034c1bb1016660df58c3"
     },
     {
       "path": "docs/SCHEDULED-TASKS.md",
@@ -1609,11 +1609,11 @@
     },
     {
       "path": "docs/UPGRADING.md",
-      "sha256": "f43bf97ee216fb20cb36c3477a52acf4f70d444e7d74fa8bcac3b9f331442aa0"
+      "sha256": "d7a965f163ccc17cdbfa4d4f3a47df0e293de5e62c84378f82f32518f284fc45"
     },
     {
       "path": "docs/openapi/bonumark-stream-api.json",
-      "sha256": "c9cf01fbadadee08d7d8cbf091ebd70b1c70e96fed715958eb714708f164d9d3"
+      "sha256": "e3c7e51516b47c4c5aa56ae3c9a0cda64baaf3468fc77c5be12a3504def0423f"
     },
     {
       "path": "docs/releases/v0.8.1.md",
@@ -1630,6 +1630,10 @@
     {
       "path": "docs/releases/v0.8.12.md",
       "sha256": "afb368c92da9e60710d9d385ced379da055047a25170272442943f216480866b"
+    },
+    {
+      "path": "docs/releases/v0.8.13.md",
+      "sha256": "fb2a48c512b923233a98c459a10b0be83575fa6aa43e57dcefc106cb12814696"
     },
     {
       "path": "docs/releases/v0.8.2.md",
@@ -1733,7 +1737,7 @@
     },
     {
       "path": "sw.js",
-      "sha256": "67e969a4d014c4cf5331eb47765bb778907db92294bd3e2f25e7200a0916c331"
+      "sha256": "e27436dfe777a3172b0bec9524e1a9df9812597120902b91c5acfe094057afc3"
     }
   ]
 }

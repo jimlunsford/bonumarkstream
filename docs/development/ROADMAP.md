@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-31.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2027-01-01.
 
 ## How To Use This File
 
@@ -22,24 +22,24 @@ Other records:
 
 ## Current State
 
-As of 2026-12-31:
+As of 2027-01-01:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
-- **Latest delivered build:** v0.8.12 (`062dc1f`), a development build, delivered 2026-12-31. Not a public release. It packages Works 76 to 94.
-- **`main`:** `VERSION` reads 0.8.12.
-- **Next build number:** 0.8.13.
-- **Active Work:** none. Work 95 was the last round before the next build: the owner chose what is in it from what was still open after v0.8.12. It was done in four parts, one after another: 95-1, a leaner CI and what could fail a run by chance; 95-2, texts that are kept in the full editor and the composer; 95-3, the Visual editor and Admin's screens; 95-4, revisions, comments, imports, exports and ActivityPub. The area-by-area reviews are done, all twelve areas, and what they found is fixed in v0.8.12 or was decided. Next: build 0.8.13. A public release is the owner's call.
+- **Latest delivered build:** v0.8.13 (`d563b23`), a development build, delivered 2027-01-01. Not a public release. It packages Work 95.
+- **`main`:** `VERSION` reads 0.8.13.
+- **Next build number:** 0.8.14.
+- **Active Work:** none. v0.8.13 is built and delivered. Work 95 was the last round before it: the owner chose what is in it from what was still open after v0.8.12. It was done in four parts, one after another: 95-1, a leaner CI and what could fail a run by chance; 95-2, texts that are kept in the full editor and the composer; 95-3, the Visual editor and Admin's screens; 95-4, revisions, comments, imports, exports and ActivityPub. The area-by-area reviews are done, all twelve areas, and what they found is fixed in v0.8.12 or was decided. After v0.8.13 no further round of fixes is planned. A public release is the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
-**Version:** 0.8.12, delivered as a development build on 2026-12-31 (see [`BUILDS.json`](../../BUILDS.json)). Whether it becomes a public release is the owner's decision.
+**Version:** 0.8.13, delivered as a development build on 2027-01-01 (see [`BUILDS.json`](../../BUILDS.json)). Whether it becomes a public release is the owner's decision.
 
-**Scope:** Works 76, 77A, 77B, 77C, 78, 79, 80, 81A, 81B, 82, 83, 84A and 84B, merged since v0.8.11 (see Done Since v0.8.11), Works 85A, 85B and 85C, Works 86A to 86F, Work 87, Works 88A and 88B, Work 89, Works 90A, 90B and 90C, Work 91, Work 92, Work 93, and Work 94, the last before the build.
+**Scope:** Work 95, merged since v0.8.12 (see Done Since v0.8.12), with everything v0.8.12 holds.
 
 ### Done Since v0.8.12
 
-Merged after the v0.8.12 build. Work 95 is the last round before the next one.
+Merged after the v0.8.12 build. These ship in v0.8.13, delivered as a development build on 2027-01-01.
 
 | Work | PR | What |
 |---|---|---|
@@ -191,6 +191,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 9. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time is reviewed, the owner chooses what's fixed, and a check confirms the fixes. Accounts and Sessions first: reviewed, its fixes made in Works 71 to 75, and done. Public Pages, Feeds and Search second: reviewed, fixed in Works 76, 77A, 77B, 77C and 78 (with Work 79 taking out the labels above headings, and Work 80 the sitemap's styled page), checked again with Works 81A, 81B, 82, 83, 84A and 84B for what that asked, and done. The ten left are reviewed in three waves, side by side. The first wave's fixes are Works 85A, 85B and 85C, and it is done. The second wave's are Works 86A to 86F, in two rounds, and Work 87 for what they left; it is done, and Works 88A and 88B took the small things its last check brought, with Work 89 for what those two left. The third wave's are Works 90A, 90B and 90C, with Work 91 for what they left; it is done, and with it all twelve areas are. Work 92 took the small things its last check left open.
 10. **The build, 0.8.11.** Done: delivered on 2026-12-20 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 11. **The build, 0.8.12.** Done: delivered on 2026-12-31 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
+12. **The build, 0.8.13.** Done: delivered on 2027-01-01 as a development build. No further round of fixes is planned after it. A public release, its tag and the "Latest" marker each need the owner's go.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 

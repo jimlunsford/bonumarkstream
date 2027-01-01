@@ -2,9 +2,23 @@
 
 The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained upgrade line, which supports upgrades from v0.5.0 and newer, and supports both managed application trees and intentionally locked-down deployments.
 
-## Changes after v0.8.12 (not yet in a build)
+## v0.8.13 development build
 
-These changes are in the source after v0.8.12 and will ship in the next development build. They add no database migration, and the upgrade changes nothing that is stored.
+Bonumark Stream v0.8.13 is an unreleased development build only. It packages the work merged since the v0.8.12 development build, Work 95, and includes everything in v0.8.12. It uses the existing upgrade methods below with `bonumark-stream-v0.8.13.zip`, from public v0.8.3, from the v0.8.12 development build, or from any other version from v0.5.0 on. It adds no database migration: an installation whose ledger is complete through 0045, as v0.8.12's is, has none pending. A site on a version before v0.8.12 also gets the changes and the migrations of the builds between, which [v0.8.12 development build](#v0812-development-build) and the sections below it describe. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.13.md).
+
+Retain Admin ZIP upgrades where currently supported. Before deployment, verify a full files-and-database recovery point, reconcile local application differences, and rehearse the exact ZIP against an isolated copy of the current installation. An installed version label alone does not identify locally modified software.
+
+### Before upgrading to v0.8.13
+
+1. Back up the database and the site files. The upgrader backs up the software, not the database. An export is not a backup: Import restores only content.
+2. Save and close every open editor and composer, in every browser: the full editor, a Page's too, the Stream composer, Quick edit and Edit Profile. Close Admin's Settings pages too. See [Before any upgrade](#before-any-upgrade).
+3. Download an export you need before the upgrade, once it is finished. One that is under way during the upgrade has to be started again.
+
+From a version before v0.8.12, also do the steps of [v0.8.12](#before-upgrading-to-v0812), and those it names for the versions before it. A version from v0.8.12 on that is stopped among the files is finished by the same package: see [An upgrade that was stopped](#an-upgrade-that-was-stopped).
+
+### What changes in v0.8.13
+
+v0.8.13 adds no database migration, and the upgrade changes nothing that is stored. It adds one file, its release notes, `docs/releases/v0.8.13.md`, and removes none. Nothing about the server changes.
 
 - **Your own lines in the main `.htaccess` come back right with PHP's JIT on.** On PHP 8.1 to 8.3 with `opcache.jit` at 1233, 1234 or 1235, the step of an upgrade that puts them back could miscount, because of a fault in PHP, and put the whole earlier file below the new rules. The JIT is off unless a host turns it on. The step no longer depends on it, and checks what it found against the file: where that doesn't add up, this release's rules go in, the file as it was is in the upgrade's backup, and Upgrade says so. See [Compatibility](COMPATIBILITY.md#documented-floors).
 - **Two saves that need the same new folder are both stored.** An account's first profile picture, sent from two browsers at the same moment, could be refused in one of them with "Could not create the profile picture upload folder." The same held for the first cover, the files of an import, and a theme.
@@ -34,6 +48,13 @@ These changes are in the source after v0.8.12 and will ship in the next developm
 - **Retry at the same moment as a run finishes, and so does the run.** The database can end one of two changes of the same deliveries that wait for each other. Then Retry said that the change could not be completed, or the run stopped and left the rest to the next one. When it was ended right after a server had taken a post, that server got it again later. The one that is ended is done again now.
 - **An answer to a post that is gone says so.** When you answered, liked or boosted a post that its server had deleted since, Bonumark refused with "The remote actor document was not available," which names the wrong thing. It says that the post is gone from its server now, or, of one that wasn't for everyone, that its server may just not show it. Of one that couldn't be read just then, it says that.
 - **The static copy shows the post that has an address.** When a post gave up its address while an export was made, by a new one or by going to Trash, and another post took it, the static copy could show the first post there, or hold both pages under one name. It shows the one that has the address by the time its pages are written. An export that was under way during the upgrade has to be started again.
+
+### After upgrading to v0.8.13
+
+1. Open Admin, then Admin → System Check. Confirm zero pending migrations and **Package integrity**, and that your theme is the one in use.
+2. On a site that had comments before v0.8.0, some comments that were out of sight can show again under the post they were written on. Admin → Comments lists them, as it did before.
+3. An export that was under way during the upgrade has to be started again.
+4. Check the public site, RSS, the sitemap, and, when ActivityPub is enabled, WebFinger. Run `php scripts/deployment-check.php` if you have shell access.
 
 ## v0.8.12 development build
 
@@ -906,6 +927,8 @@ Bonumark has two first-class ZIP upgrade paths when the environment supports the
 ### Admin ZIP upgrade
 
 Use **Admin → Upgrade** when the web/PHP process can safely replace package-managed application files. The package is validated before software replacement begins, owner/runtime data is preserved, a private software backup is created, obsolete package-managed files are handled deliberately, and migrations use Bonumark's migration ledger and recovery model.
+
+PHP takes uploads of up to 2 MB unless the host allows more, and a release ZIP can be larger than that. Upgrade then says "The ZIP was not uploaded. It is larger than this server takes", with the size it takes; a version before v0.8.12 says only that the upload failed. Ask your host to raise `upload_max_filesize` and `post_max_size` in PHP's settings, or upgrade with the [owner-run helper](#owner-run-cli-upgrade), `php scripts/deploy-update.php /path/to/release.zip`, or by the [manual deployment](server/MANUAL-DEPLOYMENT.md).
 
 A locked-down application tree is not a broken Bonumark installation. Do not make the entire application tree writable merely to enable the Admin updater.
 
