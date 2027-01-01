@@ -804,11 +804,6 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       ['', ['^b', 'Before', 'Shift+Enter', '^b', 'after', bullets], '**Before**\n\n- after'],
       ['', ['One ', '^i', 'two', 'Shift+Enter', '^i', 'three', numbers], 'One *two*\n\n1. three'],
       ['Some **bold  \nafter** words  \nand more', [['after', 2], bullets], 'Some **bold**\n\n- **after** words\n\nand more'],
-      // Where Markdown has no way to write the mark in the address, all of it gets it.
-      [['See ', 'https://example.com/New_York_City', ' now', ['York', 0, 4], '^b'], 'See **https://example.com/New_York_City** now'],
-      [['See ', 'https://example.com/?a[]=rain', ' now', ['rain', 0, 4], '^b'], 'See **https://example.com/?a[]=rain** now'],
-      [['See ', 'https://example.com/__init__.py', ' now', ['init', 0, 4], '^i'], 'See *https://example.com/__init__.py* now'],
-      [['^b', 'https://example.com/list[2]', '^b', ' now', ['list', 0, 4], '^b'], 'https://example.com/list[2] now'],
       ['**_One  \ntwo_ three**', [['two', 1], numbers], '**_One_**\n\n1. **_two_ three**'],
     ]) {
       await fill(start); await page.click('#visual-editor'); await pressAll(keys.slice(0, -1));

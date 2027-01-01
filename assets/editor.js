@@ -5411,17 +5411,14 @@
 
     if (command === 'insertUnorderedList' || command === 'insertOrderedList') {
       toggleList(root, visual, command);
+      showPaneMarks(root, visual);
       return;
     }
 
-    if (command === 'formatBlock') {
-      document.execCommand(command, false, normalizedFormatBlockValue(value));
-      visual.dispatchEvent(new Event('input', { bubbles: true }));
-      return;
-    }
-
-    document.execCommand(command, false, value || null);
+    // The caret can stand elsewhere after it, or in another block.
+    document.execCommand(command, false, command === 'formatBlock' ? normalizedFormatBlockValue(value) : value || null);
     visual.dispatchEvent(new Event('input', { bubbles: true }));
+    showPaneMarks(root, visual);
   }
 
   // A note for the owner in the editor's status line.
