@@ -360,6 +360,20 @@ The stream composer schedules new Stream Posts. The full editor reschedules save
 
 Open **Admin → System → Scheduled tasks** after install. Server cron is the recommended runner. Shared-hosting and external services can use the protected web cron endpoint. Public traffic and signed-in browser heartbeat checks remain optional fallback paths. The same shared task runner handles every path and records health plus manual/cron history.
 
+## What you write is kept
+
+The Stream composer, the full editor, Quick edit and Edit Profile keep what you typed when a save is refused, your sign-in ends or the same text was saved first from somewhere else. The composer keeps a text that wasn't posted with your account, and offers it back. With **Enable server autosave and recovery prompts** on in Admin → Settings → Writing, the full editor also saves a copy while you type and offers it after a closed tab.
+
+Admin → System → Recovery finds links that point at `#` and blocks that the editors of v0.5.0 to v0.8.7 rewrote, in its **Links** and **Editor** views, and restores the ones you choose from an earlier revision.
+
+## Local Places
+
+Save the places you check in at in Admin → Content → Places, or from the composer when you are there. A post shows a place by name, as an approximate area or by city only, and saved coordinates stay private.
+
+## Optimize images
+
+Admin → Media → Optimize images makes the smaller sizes for images uploaded before your server could make them. It works in small batches and keeps the originals.
+
 ## Optional ActivityPub hosting
 
 ActivityPub is disabled by default. Before enabling it, confirm **Admin → System → System Check** reports a canonical root-level HTTPS URL, domain-root WebFinger routing, OpenSSL, cURL, a protected signing-key secret, and dependable server cron or protected web cron. Reverse proxies must forward the signed federation and digest headers listed in [ACTIVITYPUB.md](ACTIVITYPUB.md). Subdirectory installs require hosting-level domain-root WebFinger mapping and are not automatically accepted. Keep package-managed application code read-only to PHP and grant write access only to the normal Bonumark runtime paths.
