@@ -216,7 +216,10 @@ $refused = static function (array $arguments, string $label, string $expect) use
 };
 $refused(['--tree', $tree, '--ledger', $ledger, $version], 'bump.php refuses a version that is in the ledger', 'is in the ledger');
 $refused(['--tree', $tree, '--ledger', rtt_ledger($work . '/ahead.json', [$version, rtt_next($patch, 'minor')]), $patch], 'bump.php refuses a version that is not greater than the last one in the ledger', 'is not greater than');
-$refused(['--tree', $tree, '--ledger', rtt_ledger($work . '/behind.json', ['0.1.0']), $version], 'bump.php refuses the version VERSION already holds', 'is not greater than ' . $version . ', the version in');
+// This one's ledger is written as it is: rtt_ledger() adds the latest public
+// release, which can be the tree's own version, and that is refused first.
+file_put_contents($work . '/behind.json', json_encode(['builds' => [['version' => '0.1.0']]]) . "\n");
+$refused(['--tree', $tree, '--ledger', $work . '/behind.json', $version], 'bump.php refuses the version VERSION already holds', 'is not greater than ' . $version . ', the version in');
 $refused(['--tree', $tree, '--ledger', $work . '/none.json', $patch], 'bump.php refuses to run without a ledger', 'is missing');
 file_put_contents($tree . '/README.md', str_replace('- **Current version:** ' . $version, '- **Current version:** 0.1.0', $read('README.md')));
 $refused(['--tree', $tree, '--ledger', $ledger, $patch], 'bump.php refuses, writing nothing, when a marker names another version', 'README.md: the "Current version" line should name ' . $version . ' (VERSION) on one line; found 0. Another version is on line ');
