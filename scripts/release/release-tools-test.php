@@ -101,10 +101,20 @@ function rtt_fixture(string $label, bool $shared = true): string
     return $tree;
 }
 
-/** Write a ledger that records these versions. */
+/**
+ * Write a ledger that records these versions, and, as the real one does, the
+ * latest public release of this tree's ledger, which bump.php names in the
+ * docs when it moves from a build prepared as a release that never went out.
+ */
 function rtt_ledger(string $path, array $versions): string
 {
     $builds = array_map(static fn(string $version): array => ['version' => $version], $versions);
+    foreach (array_reverse(bmr_ledger_builds(bmr_root() . '/' . BMR_LEDGER)) as $build) {
+        if (in_array('GitHub release v' . $build['version'], (array)($build['delivered_to'] ?? []), true) && !in_array((string)$build['version'], $versions, true)) {
+            array_unshift($builds, ['version' => (string)$build['version'], 'delivered_to' => ['GitHub release v' . $build['version']]]);
+            break;
+        }
+    }
     file_put_contents($path, json_encode(['builds' => $builds], JSON_PRETTY_PRINT) . "\n");
     return $path;
 }
