@@ -56,7 +56,8 @@ const EQUIVALENCE_PER_PAGE = 7;
 const EQUIVALENCE_TIMEZONE = 'America/New_York';
 const EQUIVALENCE_CUTOVER = '2024-06-01 00:00:00';
 // Text copied from a post finds it, in any script, as before; how the two
-// lowercase differs is reported in docs/UPGRADING.md.
+// lowercase differs is reported in
+// docs/development/history/upgrading-v0.8.7-to-v0.8.13.md.
 const EQUIVALENCE_SEARCHES = ['ordinary', 'tide report', 'water harbor', 'zebulon', '100%', 'snake_case', 'wow!', 'CAFÉ', 'zephyr', 'c:\\temp', 'İstanbul', 'ΟΔΟΣ', 'ᲐᲑᲒ', 'nothing matches this', ''];
 const EQUIVALENCE_ADMIN_SEARCHES = ['', 'ordinary', 'CAFÉ', '100%', 'zebulon'];
 
