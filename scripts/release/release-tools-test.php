@@ -101,10 +101,20 @@ function rtt_fixture(string $label, bool $shared = true): string
     return $tree;
 }
 
-/** Write a ledger that records these versions. */
+/**
+ * Write a ledger that records these versions, and, as the real one does, the
+ * latest public release of this tree's ledger, which bump.php names in the
+ * docs when it moves from a build prepared as a release that never went out.
+ */
 function rtt_ledger(string $path, array $versions): string
 {
     $builds = array_map(static fn(string $version): array => ['version' => $version], $versions);
+    foreach (array_reverse(bmr_ledger_builds(bmr_root() . '/' . BMR_LEDGER)) as $build) {
+        if (in_array('GitHub release v' . $build['version'], (array)($build['delivered_to'] ?? []), true) && !in_array((string)$build['version'], $versions, true)) {
+            array_unshift($builds, ['version' => (string)$build['version'], 'delivered_to' => ['GitHub release v' . $build['version']]]);
+            break;
+        }
+    }
     file_put_contents($path, json_encode(['builds' => $builds], JSON_PRETTY_PRINT) . "\n");
     return $path;
 }
@@ -143,6 +153,13 @@ $markerFiles = ['VERSION', '_bonumark_stream/VERSION', '_bonumark_stream/PACKAGE
 $missing = array_values(array_filter($markerFiles, static fn(string $file): bool => !str_contains($output, "\n" . $file . ':')));
 rtt_check($missing === [], 'bump.php --dry-run lists a change in every marker file', 'Not listed: ' . implode(', ', $missing));
 $readmeWriteUp = 'README.md: the "Current development build" line under "## Status", for v' . $patch . '.';
+// A tree prepared as a public release has no "Current development build"
+// line; the checks of that line give it one.
+if (preg_match('/^- \*\*Current development build:\*\* /m', (string)file_get_contents($tree . '/README.md')) !== 1) {
+    file_put_contents($tree . '/README.md', (string)preg_replace('/^(?=- \*\*Current version:\*\* )/m',
+        '- **Current development build:** v' . $version . ', a build. Its [release notes](docs/releases/v' . $version . '.md).' . "\n", (string)file_get_contents($tree . '/README.md'), 1));
+    rtt_git($tree, ['commit', '-q', '-am', 'A development build line']);
+}
 rtt_check(str_contains($output, "Still to write by hand:\n") && str_contains($output, '  - ' . $readmeWriteUp . "\n"),
     'bump.php --dry-run lists the README\'s "Current development build" line as still to write', $output);
 
@@ -225,6 +242,112 @@ $major = ((int)explode('.', $version)[0] + 1) . '.0.0';
 [$code, $output] = rtt_tool('bump.php', ['--dry-run', '--tree', $tree, '--ledger', $ledger, $major]);
 rtt_check($code === 0 && str_contains($output, '  - ' . $preOneWriteUp . ', since ' . $major . ' starts a new major version.'),
     'bump.php ' . $major . ' lists the README\'s "Pre-1.0" line as still to write', $output);
+
+// ---------------------------------------------------------------------------
+// Work 96: a build that is to be the public release, and the build after it.
+// ---------------------------------------------------------------------------
+$w96Tree = rtt_fixture('public');
+$w96Public = rtt_next($version, 'patch');
+$w96Next = rtt_next($w96Public, 'patch');
+$w96Day = 'January 5, 2027';
+$w96Read = static fn(string $relative): string => (string)@file_get_contents($w96Tree . '/' . $relative);
+$w96Readmetest = static function () use ($w96Tree): array {
+    [$code, $stdout, $stderr] = bmr_run([PHP_BINARY, $w96Tree . '/scripts/readme-test.php'], $w96Tree);
+    return [$code, $stdout . $stderr];
+};
+$w96Ledgerof = static function (array $entries) use ($w96Tree): void {
+    file_put_contents($w96Tree . '/BUILDS.json', json_encode(['builds' => $entries], JSON_PRETTY_PRINT) . "\n");
+};
+$w96Builds = json_decode($w96Read('BUILDS.json'), true)['builds'];
+$w96Released = '';
+foreach ($w96Builds as $build) {
+    if (in_array('GitHub release v' . $build['version'], (array)($build['delivered_to'] ?? []), true)
+        && ($w96Released === '' || bmr_version_compare((string)$build['version'], $w96Released) > 0)) {
+        $w96Released = (string)$build['version'];
+    }
+}
+$w96Heading = static fn(string $of, string $kind): bool => preg_match('/^## v' . preg_quote($of, '/') . ' ' . $kind . '$/m', $w96Read('docs/UPGRADING.md')) === 1;
+$hadOld = $w96Heading($version, '(?:development build|public release)');
+
+foreach (['2027-13-01', '2027-1-5', 'January 5, 2027', ''] as $notADay) {
+    [$code, $output] = rtt_tool('bump.php', ['--tree', $w96Tree, '--public', $notADay, $w96Public]);
+    rtt_check($code === 2 && rtt_changed($w96Tree) === [], 'bump.php --public refuses "' . $notADay . '" as a date', $output);
+}
+[$code, $output] = rtt_tool('bump.php', ['--tree', $w96Tree, '--public', '2027-01-05', $w96Public]);
+rtt_check($code === 0, 'bump.php --public 2027-01-05 ' . $w96Public . ' succeeds', $output);
+rtt_check(preg_match_all('/^- \*\*Latest public release:\*\* v' . preg_quote($w96Public, '/') . ', published ' . preg_quote($w96Day, '/') . '\. /m', $w96Read('README.md')) === 1
+    && preg_match('/^- \*\*Current development build:\*\* /m', $w96Read('README.md')) !== 1,
+    'It names v' . $w96Public . ' as the latest public release in README.md, with the date, and drops the development build line');
+rtt_check(preg_match_all('/^Bonumark Stream v[0-9.]+ is /m', $w96Read('docs/INSTALL.md')) === 1
+    && str_contains($w96Read('docs/INSTALL.md'), 'Bonumark Stream v' . $w96Public . ' is the current public release, published ' . $w96Day . '.'),
+    'INSTALL.md opens with one line, about the release');
+rtt_check($hadOld && $w96Heading($w96Public, 'public release') && !$w96Heading($version, '(?:development build|public release)') === ($w96Released !== $version),
+    'UPGRADING.md has the heading "## v' . $w96Public . ' public release"' . ($w96Released === $version ? ', above the released v' . $version . '\'s, which stays' : ', in place of v' . $version . '\'s'));
+rtt_check(str_contains($output, '"**Publicly released ' . $w96Day . '.**"') && !str_contains($output, 'README.md: the "Current development build" line'),
+    'It lists the "Publicly released" line for the release notes, and no development build line', $output);
+[$code, $output] = $w96Readmetest();
+rtt_check($code !== 0, 'The README test fails while the release notes do not say when v' . $w96Public . ' is released', $output);
+file_put_contents($w96Tree . '/docs/releases/v' . $w96Public . '.md', '# Bonumark Stream v' . $w96Public . ": Stand-in\n\n**Publicly released " . $w96Day . ".**\n");
+$w96Guide = (string)preg_replace('/^## v' . preg_quote($w96Public, '/') . ' public release\R/m', '$0' . "\nBonumark Stream v" . $w96Public . " is a stand-in.\n", $w96Read('docs/UPGRADING.md'), 1);
+file_put_contents($w96Tree . '/docs/UPGRADING.md', $w96Guide);
+[$code, $output] = $w96Readmetest();
+rtt_check($code === 0, 'The README test passes on the prepared release, before BUILDS.json records its GitHub release', $output);
+rtt_git($w96Tree, ['add', '-A']);
+rtt_git($w96Tree, ['commit', '-q', '-m', 'Prepared as the public release']);
+$w96Unknown = str_replace('- **Latest public release:** v' . $w96Public . ',', '- **Latest public release:** v' . $w96Next . ',', $w96Read('README.md'));
+file_put_contents($w96Tree . '/README.md', $w96Unknown);
+[$code, $output] = $w96Readmetest();
+rtt_check($code !== 0, 'The README test still fails a README that names a release neither the ledger nor the notes know', $output);
+rtt_git($w96Tree, ['checkout', '-q', '--', 'README.md']);
+
+// The build after a release that was never published takes back its lines.
+[$code, $output] = rtt_tool('bump.php', ['--tree', $w96Tree, $w96Next]);
+rtt_check($code === 0, 'bump.php ' . $w96Next . ' succeeds after a release the ledger does not record', $output);
+rtt_check($w96Heading($w96Next, 'development build') && !$w96Heading($w96Public, 'public release')
+    && str_contains($w96Read('README.md'), '- **Latest public release:** v' . $w96Released . ', published ')
+    && str_contains($w96Read('docs/INSTALL.md'), 'Bonumark Stream v' . $w96Next . ' is a separate, unreleased development build')
+    && str_contains($w96Read('docs/INSTALL.md'), 'Bonumark Stream v' . $w96Released . ' is the current public release, published ')
+    && str_contains($output, 'docs/releases/v' . $w96Public . '.md says "Publicly released"'),
+    'Its lines name v' . $w96Released . ' as the public release again, and it names the notes line to remove', $output);
+rtt_git($w96Tree, ['checkout', '-q', '--', '.']);
+
+// The build after a published release leaves the release's section as it is.
+$w96Ledgerof(array_merge($w96Builds, [['version' => $w96Public, 'delivered_to' => ['GitHub release v' . $w96Public]]]));
+rtt_git($w96Tree, ['commit', '-q', '-am', 'Released']);
+[$code, $output] = $w96Readmetest();
+rtt_check($code === 0, 'The README test passes once BUILDS.json records the GitHub release', $output);
+$w96Section = static fn(string $of, string $kind): string => preg_match('/^## v' . preg_quote($of, '/') . ' ' . $kind . '\R.*?(?=^## |\z)/ms', (string)@file_get_contents($w96Tree . '/docs/UPGRADING.md'), $match) === 1 ? $match[0] : '';
+$w96Before = $w96Section($w96Public, 'public release');
+[$code, $output] = rtt_tool('bump.php', ['--tree', $w96Tree, $w96Next]);
+rtt_check($code === 0, 'bump.php ' . $w96Next . ' succeeds after a published release', $output);
+rtt_check($w96Before !== '' && $w96Section($w96Public, 'public release') === $w96Before && $w96Heading($w96Next, 'development build')
+    && strpos($w96Read('docs/UPGRADING.md'), '## v' . $w96Next . ' development build') < strpos($w96Read('docs/UPGRADING.md'), '## v' . $w96Public . ' public release')
+    && str_contains($w96Read('docs/INSTALL.md'), 'Bonumark Stream v' . $w96Next . ' is a separate, unreleased development build')
+    && str_contains($w96Read('docs/INSTALL.md'), 'Bonumark Stream v' . $w96Public . ' is the current public release, published ' . $w96Day . '.')
+    && str_contains($w96Read('README.md'), '- **Latest public release:** v' . $w96Public . ', published ' . $w96Day . '.')
+    && str_contains($output, 'README.md: the "Current development build" line'),
+    'It gives v' . $w96Next . ' a heading above the release\'s section, which is unchanged, and names v' . $w96Public . ' as public', $output);
+[$code, $output] = rtt_tool('manifest.php', ['--check', $w96Tree]);
+rtt_check($code === 0, 'The manifest it wrote matches the files', $output);
+
+// The strict rehearsal runs from a prepared and from a published release.
+foreach ([false, true] as $published) {
+    $w96Repository = rtt_fixture('rehearse-public');
+    [$code, $output] = rtt_tool('bump.php', ['--tree', $w96Repository, '--public', '2027-01-05', $w96Public]);
+    file_put_contents($w96Repository . '/docs/releases/v' . $w96Public . '.md', '# Bonumark Stream v' . $w96Public . ": Stand-in\n\n**Publicly released " . $w96Day . ".**\n");
+    file_put_contents($w96Repository . '/docs/UPGRADING.md', (string)preg_replace('/^## v' . preg_quote($w96Public, '/') . ' public release\R/m', '$0' . "\nBonumark Stream v" . $w96Public . " is a stand-in.\n", (string)file_get_contents($w96Repository . '/docs/UPGRADING.md'), 1));
+    foreach (['CHANGELOG.md', '_bonumark_stream/CHANGELOG.md'] as $changelog) {
+        file_put_contents($w96Repository . '/' . $changelog, '## ' . $w96Public . " - Stand-in\n\n" . (string)file_get_contents($w96Repository . '/' . $changelog));
+    }
+    rtt_git($w96Repository, ['add', '-A']);
+    if ($published) {
+        file_put_contents($w96Repository . '/BUILDS.json', json_encode(['builds' => array_merge($w96Builds, [['version' => $w96Public, 'delivered_to' => ['GitHub release v' . $w96Public]]])], JSON_PRETTY_PRINT) . "\n");
+    }
+    rtt_git($w96Repository, ['commit', '-q', '-am', 'Prepared']);
+    [$code, $stdout, $stderr] = bmr_run(['env', '-u', 'GITHUB_ACTIONS', '-u', 'GITHUB_ENV', PHP_BINARY, bmr_root() . '/scripts/release/rehearse.php', '--tree', $w96Repository], $w96Repository);
+    [$testCode, $testOut, $testErr] = bmr_run([PHP_BINARY, $w96Repository . '/scripts/readme-test.php'], $w96Repository);
+    rtt_check($code === 0 && $testCode === 0, 'rehearse.php runs from a release that is ' . ($published ? 'published' : 'prepared') . ', and the README test passes on its commit', $stdout . $stderr . $testOut . $testErr);
+}
 
 // ---------------------------------------------------------------------------
 // Item 3: scripts/release/build.sh

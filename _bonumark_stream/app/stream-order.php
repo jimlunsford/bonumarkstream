@@ -124,7 +124,8 @@ function bms_stream_like_escape(string $text): string
 /**
  * The collation whose LOWER() is closest to PHP's mb_strtolower(): Unicode
  * 9.0 case mapping on MySQL 8, Unicode 5.2 on MariaDB. Neither maps every
- * letter PHP does; see docs/UPGRADING.md.
+ * letter PHP does; see "What changes in v0.8.8" in
+ * https://github.com/jimlunsford/bonumarkstream/blob/main/docs/development/history/upgrading-v0.8.7-to-v0.8.13.md.
  */
 function bms_stream_search_collation(): string
 {

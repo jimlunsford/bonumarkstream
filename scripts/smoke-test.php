@@ -222,7 +222,7 @@ $nginxDocs = @file_get_contents($nginxDocsPath) ?: '';
 if (!is_file($nginxDocsPath) || !is_file($nginxConfigPath)) {
     bm_smoke_fail($failures, 'Nginx deployment documentation/configuration is missing.');
 } else {
-    if (!str_contains($nginxDocs, 'Admin → System Check') || !str_contains($nginxDocs, 'HTTP `403`')) {
+    if (!str_contains($nginxDocs, 'Admin → System → System Check') || !str_contains($nginxDocs, 'HTTP `403`')) {
         bm_smoke_fail($failures, 'Nginx documentation is missing live validation guidance.');
     }
 }
@@ -398,6 +398,8 @@ $docsClaimText = static function (string $path) use ($root, &$docsClaimTexts): s
     return $docsClaimTexts[$path] ??= (string)(@file_get_contents($root . '/' . $path) ?: '');
 };
 $activeThemeCheck = ['scripts/script-names-runtime-test.php', 'An active theme that holds notes.pl.txt is not used: public pages use Midnight Ledger'];
+// The notes of the development builds' upgrades, kept in the repository.
+$buildNotes = 'docs/development/history/upgrading-v0.8.7-to-v0.8.13.md';
 $svgWarningCheck = ['scripts/security-hardening-test.php', 'Theme Health warns about an SVG file only when theme.json declares it'];
 $contentNamesCheck = ['scripts/api-request-handling-runtime-test.php', 'content names an item uploaded in Admin by its /media/ address and by its stored file name'];
 $referenceFieldsCheck = ['scripts/api-request-handling-runtime-test.php', 'A token without media:read names in its reference fields only media it uploaded itself'];
@@ -406,7 +408,7 @@ $requestIdShownCheck = ['scripts/api-request-handling-runtime-test.php', 'A clie
 $auditAgeCheck = ['scripts/api-request-handling-runtime-test.php', 'Until an entry is recorded, rows older than 90 days stay'];
 $docsClaims = [
     // An active theme that holds a file a theme cannot hold.
-    ['docs/THEMING.md', 'An active theme that holds such a file is not used while it does: public pages use Midnight Ledger, and Admin → Themes shows Midnight Ledger as the active theme and lists the file under the theme.', ['a theme that is already active keeps working'], $activeThemeCheck],
+    ['docs/THEMING.md', 'An active theme that holds such a file is not used while it does: public pages use Midnight Ledger, and Admin → Settings → Themes shows Midnight Ledger as the active theme and lists the file under the theme.', ['a theme that is already active keeps working'], $activeThemeCheck],
     ['docs/THEMING.md', 'The site keeps the theme as its choice, so once the file is renamed or removed, public pages use the theme again without activating it again.', [], ['scripts/script-names-runtime-test.php', 'Once the file is removed, public pages use the theme again, without activating it again']],
     ['docs/UPGRADING.md', 'An active theme that holds such a file is not used while it does: after the upgrade, public pages use Midnight Ledger until the file is renamed or removed, and then use the theme again, without activating it again.', ['a theme that is already active keeps working'], $activeThemeCheck],
     // The files a theme may hold.
@@ -415,12 +417,12 @@ $docsClaims = [
     // Theme Health's SVG warnings.
     ['docs/THEMING.md', "Theme Health warns about each SVG image and screenshot the theme's `theme.json` declares; an SVG file it does not declare gets no warning.", ['Theme Health lists each SVG file as a warning'], $svgWarningCheck],
     ['docs/THEMING.md', 'and an SVG image or screenshot its `theme.json` declares.', ['and an installed SVG image.'], $svgWarningCheck],
-    ['docs/UPGRADING.md', 'Theme Health warns about each SVG image and screenshot its `theme.json` declares.', ['Theme Health lists each SVG file as a warning'], $svgWarningCheck],
+    [$buildNotes, 'Theme Health warns about each SVG image and screenshot its `theme.json` declares.', ['Theme Health lists each SVG file as a warning'], $svgWarningCheck],
     ['docs/UPGRADING.md', 'A theme that uses SVG shows a warning for each SVG image and screenshot its `theme.json` declares, and stays active.', ['shows a warning for each SVG file and stays active'], $svgWarningCheck],
     // An <img> tag whose address has no quotation marks.
-    ['docs/UPGRADING.md', 'The panes now read a value without quotation marks as empty too, and show such a tag as written, as they show an image whose address the public page refuses.', [], ['scripts/markdown-renderer-corpus-test.php', 'An <img> tag whose address has no quotation marks is left out of the editor']],
+    [$buildNotes, 'The panes now read a value without quotation marks as empty too, and show such a tag as written, as they show an image whose address the public page refuses.', [], ['scripts/markdown-renderer-corpus-test.php', 'An <img> tag whose address has no quotation marks is left out of the editor']],
     // A first line that is a level-1 heading.
-    ['docs/UPGRADING.md', 'A first line that is a level-1 heading, `#` and a space or a tab before its text as in `# Title`, is still left out, after blank lines too, and so is a first line of just `#` with the next line of text. A first line such as `## Title` or `#tag` is not a level-1 heading, and shows.', ['A first line that starts with `#`, after blank lines too, is still left out.'], ['scripts/markdown-reference-test.php', 'ref_public("#tag\n\nBody", "<p>#tag</p>\n<p>Body</p>")']],
+    [$buildNotes, 'A first line that is a level-1 heading, `#` and a space or a tab before its text as in `# Title`, is still left out, after blank lines too, and so is a first line of just `#` with the next line of text. A first line such as `## Title` or `#tag` is not a level-1 heading, and shows.', ['A first line that starts with `#`, after blank lines too, is still left out.'], ['scripts/markdown-reference-test.php', 'ref_public("#tag\n\nBody", "<p>#tag</p>\n<p>Body</p>")']],
     // media:read: what the reference fields name, and what content can name.
     ['docs/API.md', "| `media:read` | Allows a post's media reference fields, `media_id`, `media_ids`, `media_url`, `media_urls`, and `media_items`, to name any media library item. Without it, those fields name only media the token uploaded itself. An image in `content` or in a caption can name any library file by its `/media/` address or stored file name, with or without this scope. |", ['Allows a post to embed any media library item by its ID or address.'], $contentNamesCheck],
     ['docs/API.md', '| Post whose `media_id`, `media_ids`, `media_url`, `media_urls`, or `media_items` names library media the token did not upload | Post scopes above plus `media:read` |', ['| Post that embeds library media the token did not upload |'], $referenceFieldsCheck],
@@ -453,7 +455,7 @@ $docsClaims = [
     // Without a usable salt, the read API leaves content_hash out.
     ['docs/API.md', "A `security_salt` that is empty, still the placeholder from `config.sample.php`, or shorter than 32 characters makes no key, so the read API leaves `content_hash` out of each post", ["so the HMAC's key is empty"], ['scripts/api-request-handling-runtime-test.php', 'the read API leaves content_hash out, in a single read and in the list']],
     ['docs/openapi/bonumark-stream-api.json', 'Left out when the site has no usable security salt: one that is empty, the config.sample.php placeholder, or shorter than 32 characters.', ["and the HMAC's key is then empty"], ['scripts/api-request-handling-runtime-test.php', 'the read API leaves content_hash out, in a single read and in the list']],
-    ['docs/UPGRADING.md', 'Such a site now leaves `content_hash` out of each post.', [], ['scripts/api-request-handling-runtime-test.php', 'the read API leaves content_hash out, in a single read and in the list']],
+    [$buildNotes, 'Such a site now leaves `content_hash` out of each post.', [], ['scripts/api-request-handling-runtime-test.php', 'the read API leaves content_hash out, in a single read and in the list']],
     // The recipes' keys: one made from the text, or from the event, never
     // a fixed key or a time, which two requests with other text share.
     ['docs/REMOTE-POSTING-CLIENTS.md', 'client_request_id: shortcuts-, then the Hash from step 2', ['client_request_id: shortcuts-draft-001'], $requestIdKeyCheck],
@@ -554,9 +556,9 @@ if ($isRepositoryTree) {
         'Run ActivityPub foundation test' => ['activitypub', 'foundation'],
         'Run ActivityPub read-only identity test' => ['activitypub', 'read-only identity'],
         'Run ActivityPub security test' => ['activitypub', 'security'],
-        'Run ActivityPub Stage 5 interaction test' => ['activitypub', 'Stage 5 interactions'],
-        'Run ActivityPub Stage 6 owner participation test' => ['activitypub', 'Stage 6 owner participation'],
-        'Run ActivityPub Stage 6.5 frontend federation test' => ['activitypub', 'Stage 6.5 frontend federation'],
+        'Run ActivityPub Stage 5 interaction test' => ['activitypub', 'interactions'],
+        'Run ActivityPub Stage 6 owner participation test' => ['activitypub', 'owner participation'],
+        'Run ActivityPub Stage 6.5 frontend federation test' => ['activitypub', 'frontend federation'],
         'Run ActivityPub cache cleanup regression and negative controls' => ['activitypub', 'remote cache cleanup with its two negative controls'],
         'Run ActivityPub inbox lookup limits test' => ['activitypub', 'inbox lookup limits'],
         'Run ActivityPub inbox growth test' => ['activitypub', 'inbox growth'],

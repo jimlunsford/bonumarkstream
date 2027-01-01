@@ -1,6 +1,6 @@
 # Manual theme deployment
 
-Use this workflow when **Admin → System Check → Theme ZIP installation** reports that PHP cannot write the theme directories.
+Use this workflow when **Admin → System → System Check → Theme ZIP installation** reports that PHP cannot write the theme directories.
 
 A locked-down installation can run and activate themes normally while keeping theme installation outside the PHP-FPM/web process.
 

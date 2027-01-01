@@ -22,7 +22,10 @@
  *    - "Latest public release" starts with the newest build BUILDS.json
  *      records on a GitHub release, names no other version in its text or
  *      its links, and gives the date of the "Publicly released" line in
- *      that build's release notes, docs/releases/vX.Y.Z.md;
+ *      that build's release notes, docs/releases/vX.Y.Z.md. A build that is
+ *      prepared as the public release counts as it before BUILDS.json has
+ *      its GitHub release: VERSION, where it is newer than every public
+ *      release and its release notes have the "Publicly released" line;
  *    - "Current development build" starts with VERSION while VERSION is
  *      newer than the latest public release, and links that build's
  *      release notes; it never starts with a public release, and names no
@@ -176,6 +179,14 @@ function bm_readme_links(string $text): array
     return $links;
 }
 
+/** The date of the "Publicly released" line in $version's release notes, or ''. */
+function bm_readme_release_date(string $root, string $version): string
+{
+    $path = $root . '/docs/releases/v' . $version . '.md';
+    $notes = is_file($path) ? (string)file_get_contents($path) : '';
+    return preg_match('/^\*\*Publicly released ([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})\.\*\*/m', $notes, $match) === 1 ? $match[1] : '';
+}
+
 /**
  * What the README is checked against, read from $root: VERSION, the latest
  * public release and its date, the documented floors, and the
@@ -208,14 +219,18 @@ function bm_readme_facts(string $root): array
         if ($public === '') {
             $problems[] = 'BUILDS.json records no build on a GitHub release.';
         }
+        // A build prepared as the public release, before BUILDS.json records
+        // its GitHub release: VERSION is newer than every public release, and
+        // its own release notes say when it is released.
+        if ($version !== '' && ($public === '' || version_compare($version, $public) > 0) && bm_readme_release_date($root, $version) !== '') {
+            $publicVersions[] = $version;
+            $public = $version;
+        }
     }
     $publicDate = '';
     if ($public !== '') {
-        $notesPath = $root . '/docs/releases/v' . $public . '.md';
-        $notes = is_file($notesPath) ? (string)file_get_contents($notesPath) : '';
-        if (preg_match('/^\*\*Publicly released ([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})\.\*\*/m', $notes, $match) === 1) {
-            $publicDate = $match[1];
-        } else {
+        $publicDate = bm_readme_release_date($root, $public);
+        if ($publicDate === '') {
             $problems[] = 'docs/releases/v' . $public . '.md, the release notes of the latest public release, has no "**Publicly released <Month D, YYYY>.**" line.';
         }
     }

@@ -18,13 +18,13 @@ Do not copy the example unchanged. Set the values that belong to the host:
 - `client_max_body_size` when the intended upload policy differs from the example
 - log paths or other host policy, when needed
 
-Nginx can reject a request before PHP sees it. Keep `client_max_body_size` above the intended Bonumark media file limit and large enough for multipart request overhead. **Admin → System Check → Media upload ceiling** reports the PHP/Bonumark limit, but PHP cannot detect a lower reverse-proxy or web-server request ceiling.
+Nginx can reject a request before PHP sees it. Keep `client_max_body_size` above the intended Bonumark media file limit and large enough for multipart request overhead. **Admin → System → System Check → Media upload ceiling** reports the PHP/Bonumark limit, but PHP cannot detect a lower reverse-proxy or web-server request ceiling.
 
 ### Imports larger than `client_max_body_size`
 
-An import file larger than `client_max_body_size` does not need a larger limit: put it in the private import folder, `_bonumark_stream/imports/`, with FTP or SFTP and choose it in **Admin → Import**. See [Importers](../IMPORTERS.md#import-folder). Admin → Import shows the PHP upload limit it detects; it cannot see the Nginx limit.
+An import file larger than `client_max_body_size` does not need a larger limit: put it in the private import folder, `_bonumark_stream/imports/`, with FTP or SFTP and choose it in **Admin → System → Import**. See [Importers](../IMPORTERS.md#import-folder). Admin → System → Import shows the PHP upload limit it detects; it cannot see the Nginx limit.
 
-Without further configuration, a browser upload over `client_max_body_size` ends on Nginx's plain `413 Request Entity Too Large` page. The example includes an optional `location = /admin/import.php` block that sends that refusal back to Admin → Import with an explanation. It uses the same PHP-FPM listener as the main PHP location; keep their `fastcgi_pass` values the same. For a site in a folder, prefix both its path and its `error_page` target, as in `location = /blog/admin/import.php` and `error_page 413 /blog/admin/import.php?upload=too-large;`.
+Without further configuration, a browser upload over `client_max_body_size` ends on Nginx's plain `413 Request Entity Too Large` page. The example includes an optional `location = /admin/import.php` block that sends that refusal back to Admin → System → Import with an explanation. It uses the same PHP-FPM listener as the main PHP location; keep their `fastcgi_pass` values the same. For a site in a folder, prefix both its path and its `error_page` target, as in `location = /blog/admin/import.php` and `error_page 413 /blog/admin/import.php?upload=too-large;`.
 
 The example assumes Bonumark is installed at the document root of its own virtual host. For a subdirectory install, prefix the route and deny locations with that subdirectory or use a dedicated virtual host. For a site in `/blog`, that means `rewrite ^/blog/feed\.xml$ /blog/index.php?__bonumark_route=feed&feed_type=root last;` for each route, `location /blog/ { try_files $uri $uri/ /blog/index.php?$query_string; }`, and `/blog/` in front of the `_bonumark_stream`, `scripts`, `media`, `assets/themes`, and Admin partials locations, as in `location ~ ^/blog/admin/_[^/]*\.php$`.
 
@@ -90,7 +90,7 @@ When Nginx sits behind a CDN, another proxy, or a load balancer, restore each vi
 
 ## File permissions
 
-Nginx does not require the PHP-FPM user to own Bonumark application code. A locked-down deployment can keep package-managed software read-only to PHP while granting PHP write access only to the runtime paths reported by **Admin → System Check**.
+Nginx does not require the PHP-FPM user to own Bonumark application code. A locked-down deployment can keep package-managed software read-only to PHP while granting PHP write access only to the runtime paths reported by **Admin → System → System Check**.
 
 In that model:
 
@@ -102,7 +102,7 @@ Do not make the whole application tree writable merely to silence those capabili
 
 ## Validate from Bonumark
 
-After installing or changing the Nginx configuration, open **Admin → System Check**. Confirm that:
+After installing or changing the Nginx configuration, open **Admin → System → System Check**. Confirm that:
 
 - **Web server** identifies Nginx;
 - **Private folder exposure** passes;

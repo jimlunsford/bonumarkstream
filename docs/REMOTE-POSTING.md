@@ -47,7 +47,7 @@ Not included yet:
 Go to:
 
 ```text
-Admin → Settings → Remote Posting
+Admin → Settings → Remote posting
 ```
 
 The API is disabled by default. Create a token first, then enable the API only when you are ready to connect a trusted client.
@@ -59,7 +59,7 @@ Creating a token needs your current password, the one you sign in with, and so d
 The safest setup is:
 
 ```text
-Enable Remote Posting API: On
+Enable the Remote API: On
 Allow direct remote publishing: Off
 Default remote post status: Draft
 Require explicit publish confirmation: On
@@ -73,7 +73,7 @@ That setup lets external clients create drafts for review without publishing dir
 For archival, migration, search, feed, mobile, or knowledge-library clients that only need to retrieve content:
 
 ```text
-Enable Remote Posting API: On
+Enable the Remote API: On
 Token scopes: status:read, stream:read
 ```
 
@@ -84,7 +84,7 @@ The read token does not need draft, publish, or media-upload scopes.
 To allow direct publishing:
 
 ```text
-Enable Remote Posting API: On
+Enable the Remote API: On
 Allow direct remote publishing: On
 Default remote post status: Draft, Published, or request-level Scheduled
 Require explicit publish confirmation: On
@@ -226,7 +226,7 @@ Example published request:
 To allow trusted clients to upload image media:
 
 ```text
-Enable Remote Posting API: On
+Enable the Remote API: On
 Allow remote image uploads: On
 Token scopes: status:read, media:upload
 ```
@@ -237,7 +237,7 @@ Endpoint:
 POST /api/v1/media
 ```
 
-Remote media upload is image-only in this pass: JPG, PNG, GIF, or WebP, by what is in the file and not by its name. Bonumark Stream uses the existing media upload validation and upload-size setting. The response includes a media URL and a ready-to-use Markdown image embed.
+Remote media upload takes images only: JPG, PNG, GIF, or WebP, by what is in the file and not by its name. Bonumark Stream uses the existing media upload validation and upload-size setting. The response includes a media URL and a ready-to-use Markdown image embed.
 
 Example JSON request:
 

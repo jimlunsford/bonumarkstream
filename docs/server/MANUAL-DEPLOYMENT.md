@@ -16,7 +16,7 @@ Use the manual steps below for SFTP, hosting control panels, or external deploym
 6. Extract the new Bonumark release outside the live web root.
 7. Keep a terminal/control-panel session available until verification is complete.
 
-A file overlay is not a complete upgrade while database migrations are pending. v0.6.6 and newer include a generic owner-run migration helper for manual deployments; v0.6.7 and newer normally handle that migration phase automatically when `scripts/deploy-update.php` is used.
+A file overlay is not a complete upgrade while database migrations are pending: finish it with the migration helper, `scripts/run-migrations.php`, [as below](#database-migrations-after-the-file-overlay). The owner-run upgrade, `scripts/deploy-update.php`, runs the migrations by itself.
 
 ## Protected owner/runtime paths
 
@@ -29,8 +29,10 @@ A manual deployment must preserve the live installation's real data. Do not repl
 - `_bonumark_stream/backups/`
 - `_bonumark_stream/content/`
 - `_bonumark_stream/import-staging/`
+- `_bonumark_stream/imports/`, the folder you put large import files in
 - `media/`
-- custom owner themes or other owner-managed files that are not package-managed
+- `uploads/`, where a site has it
+- your own themes, in `_bonumark_stream/themes/` and `assets/themes/`, and your own files in `assets/`, `docs/`, `admin/`, `api/` and `scripts/`
 
 ## Unix-like hosts with rsync
 
@@ -47,7 +49,9 @@ rsync -avnc \
   --exclude='/_bonumark_stream/backups/' \
   --exclude='/_bonumark_stream/content/' \
   --exclude='/_bonumark_stream/import-staging/' \
+  --exclude='/_bonumark_stream/imports/' \
   --exclude='/media/' \
+  --exclude='/uploads/' \
   --exclude='/.github/' \
   /path/to/extracted/bonumark-stream-vX.Y.Z/ \
   /path/to/live/site/
@@ -64,7 +68,9 @@ rsync -avc \
   --exclude='/_bonumark_stream/backups/' \
   --exclude='/_bonumark_stream/content/' \
   --exclude='/_bonumark_stream/import-staging/' \
+  --exclude='/_bonumark_stream/imports/' \
   --exclude='/media/' \
+  --exclude='/uploads/' \
   --exclude='/.github/' \
   /path/to/extracted/bonumark-stream-vX.Y.Z/ \
   /path/to/live/site/
@@ -84,7 +90,7 @@ cp /path/to/extracted/bonumark-stream-vX.Y.Z/media/.htaccess /path/to/live/site/
 
 The overlay copies `assets/themes/.htaccess`, the theme folder's rules, with the other package files. If you edited it, keep your copy before the overlay and compare it with this release's afterwards; System Check reports an edited copy under **Theme folder rules**.
 
-The overlay also copies the main `.htaccess`, over any lines you or your hosting panel added to it, such as a redirect to `https` or the PHP version cPanel sets. Copy your lines out before the overlay, and put them back above or below Bonumark Stream's rules after it. Admin → Upgrade and the owner-run helper keep them by themselves. See [Your own lines in `.htaccess`](../INSTALL.md#your-own-lines-in-htaccess).
+The overlay also copies the main `.htaccess`, over any lines you or your hosting panel added to it, such as a redirect to `https` or the PHP version cPanel sets. Copy your lines out before the overlay, and put them back above or below Bonumark Stream's rules after it. Admin → System → Upgrade and the owner-run helper keep them by themselves. See [Your own lines in `.htaccess`](../INSTALL.md#your-own-lines-in-htaccess).
 
 Nginx does not read `.htaccess`. Nginx sites apply the same protection through the `/media/` and `/assets/themes/` locations in `docs/server/bonumark-stream-nginx.conf`.
 
@@ -125,7 +131,7 @@ The web server's PHP keeps the code it has compiled in its opcode cache (OPcache
 
 ## Verification
 
-From the live site root, SSH users can run the read-only deployment check. It verifies package/version/database state, reports pending migrations, and detects obsolete package-managed files as the current CLI identity; Admin → System Check remains authoritative for web/PHP permissions and HTTP protections:
+From the live site root, SSH users can run the read-only deployment check. It verifies package/version/database state, reports pending migrations, and detects obsolete package-managed files as the current CLI identity; Admin → System → System Check remains authoritative for web/PHP permissions and HTTP protections:
 
 ```sh
 php scripts/deployment-check.php
@@ -142,8 +148,8 @@ curl -sS -o /dev/null -w "Scripts: %{http_code}\n" https://example.com/scripts/d
 
 The home page and `/stream` should normally return HTTP 200. Private storage and `/scripts` must not return HTTP 200; a deliberate 403 or protected 404 is acceptable.
 
-Finally open **Admin → System Check**. Core failures should be resolved before the deployment is considered complete. Warnings for **Web-based software upgrades** or **Theme ZIP installation** can be intentional on a locked-down installation.
+Finally open **Admin → System → System Check**. Core failures should be resolved before the deployment is considered complete. Warnings for **Web-based software upgrades** or **Theme ZIP installation** can be intentional on a locked-down installation.
 
 ## Why there is no privileged deployment helper
 
-Bonumark Stream v0.6.7 includes an owner-run deployment helper, but there is still **no privileged deployment helper**. `scripts/deploy-update.php` runs only with the permissions of the user who invoked it. Bonumark does not install a privileged daemon, sudo bridge, setuid executable, or self-elevating updater. The web/PHP process should not gain operating-system privileges merely to replace application code.
+Bonumark Stream includes an owner-run upgrade script, but **no privileged deployment helper**. `scripts/deploy-update.php` runs only with the permissions of the user who invoked it. Bonumark does not install a privileged daemon, sudo bridge, setuid executable, or self-elevating updater. The web/PHP process should not gain operating-system privileges merely to replace application code.

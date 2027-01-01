@@ -15,7 +15,7 @@ Admin -> Settings -> Remote Posting
 Recommended setup for first tests:
 
 ```text
-Enable Remote Posting API: On
+Enable the Remote API: On
 Allow direct remote publishing: Off
 Default remote post status: Draft
 Require explicit publish confirmation: On
@@ -577,7 +577,7 @@ When a tool cannot send custom headers, it should not be used with the Bonumark 
 | --- | --- | --- |
 | `missing_bearer_token` | The Authorization header was not sent. | Send `Authorization: Bearer YOUR_API_TOKEN_HERE`. |
 | `invalid_bearer_token` | Token is wrong, revoked, expired, or copied with extra spaces. | Create a new token and paste it carefully. |
-| `remote_posting_disabled` | API is disabled in admin settings. | Enable Remote Posting API. |
+| `remote_posting_disabled` | API is disabled in admin settings. | Enable the Remote API. |
 | `missing_scope` | Token does not include the needed scope. | Create a token with the correct scopes. |
 | `remote_publish_disabled` | Client requested `published` or `scheduled` but direct publishing is off. No post is created. | Use `draft` or enable direct publishing. |
 | `publish_confirmation_required` | Published request did not include confirmation. | Add `confirm_publish: true`. |

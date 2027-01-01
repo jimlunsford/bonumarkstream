@@ -46,7 +46,11 @@ function relativeTarget(raw) {
 
 for (const file of walk(root)) {
   const relativeFile = path.relative(root, file).split(path.sep).join('/');
-  const markdown = fs.readFileSync(file, 'utf8').replace(/```[\s\S]*?```/gu, '');
+  // Code is not a link: fenced blocks, and then code spans, whose examples
+  // of Markdown name files that are not there.
+  const markdown = fs.readFileSync(file, 'utf8')
+    .replace(/```[\s\S]*?```/gu, '')
+    .replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/gu, '');
   const patterns = [
     /!?\[[^\]]*\]\(([^)]+)\)/gu,
     /^\s*\[[^\]]+\]:\s*(\S+)/gmu,

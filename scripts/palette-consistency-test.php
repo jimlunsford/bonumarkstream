@@ -93,7 +93,7 @@ $allowed = [
     // A delivered migration keeps its bytes (scripts/release/delivered-migrations.php).
     '_bonumark_stream/migrations/0005_pwa_mobile_share.php' => 'a delivered migration that stores the old defaults, which 0035 replaces',
     '_bonumark_stream/migrations/README.md' => 'the description of migration 0035',
-    'docs/UPGRADING.md' => 'the owner note for migration 0035, which names the old defaults',
+    'docs/development/history/upgrading-v0.8.7-to-v0.8.13.md' => 'the owner note for migration 0035, which names the old defaults',
     'scripts/palette-consistency-test.php' => 'this test',
     // The Save button text of the bundled theme's inline editor, dark text
     // on the accent color, not an installed-app color.
