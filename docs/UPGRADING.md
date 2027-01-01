@@ -29,7 +29,7 @@ Every site:
 If you use a custom theme:
 
 9. **Look in its stylesheets for `url(` and `@import` with `http`, or with a `/` at the start,** such as a font from a font service or a picture in `/media/`. A stylesheet may load only the theme's own files and `data:` addresses. After the upgrade a theme that names anything else is not loaded, and Midnight Ledger stands in for it until you change the file.
-10. **Look for a script extension anywhere in its file names,** as in `style.php.css`: `php`, `php3` to `php8`, `phtml`, `pht`, `phps`, `phar`, `cgi` or `pl`. Rename or remove such a file. An active theme that holds such a file is not used while it does: after the upgrade, public pages use Midnight Ledger until the file is renamed or removed, and then use the theme again, without activating it again.
+10. **Look for a script extension anywhere in its file names,** as in `style.php.css`: `php`, `php3` to `php8`, `phtml`, `pht`, `phps`, `phar`, `cgi` or `pl`. Rename or remove such a file, and change its name in the theme's `theme.json` if it is listed there. An active theme that holds such a file is not used while it does: after the upgrade, public pages use Midnight Ledger until the file is renamed or removed, and then use the theme again, without activating it again.
 11. **Plan to replace SVG files.** An installed theme keeps working, but a later update of a theme can't contain SVG images. Use PNG, JPEG, GIF or WebP.
 
 If you use Nginx:
@@ -48,9 +48,10 @@ If you keep a PHP file of your own in `admin/` that uses Bonumark Stream's sign-
 
 15. **Move it out of `admin/`.** Admin opens only its own files.
 
-Then run the upgrade with Admin → System → Upgrade, or with the [owner-run script](#owner-run-cli-upgrade) where PHP may not change the site's files. In v0.8.3, Themes is under Design in the menu; the other screens named here are where this guide says.
+Then run the upgrade with Admin → System → Upgrade, or with the [owner-run script](#owner-run-cli-upgrade) where PHP may not change the site's files.
 
-- Upload the ZIP, press **Upload and Check Package**, then **Run Upgrade** once, and wait. Sign in when you're asked, and stay on the page until it says the upgrade is complete.
+- Upload the ZIP, press **Upload and Check Package**, then **Run Upgrade** once, and wait.
+- You are signed out. **Sign in again on that same page, in that same tab.** The page that follows finishes the upgrade and says **Upgrade complete**. If you close the tab or sign in somewhere else first, the site still runs the new version, but your own `.htaccess` lines and a few files are not finished: see step 9 of [After You Upgrade](#after-you-upgrade).
 - If v0.8.3 only says the upload failed, your server takes smaller files than the ZIP: see [Admin ZIP upgrade](#admin-zip-upgrade).
 - If an upgrade from v0.8.3 stops part way through copying files, finish it with the [manual deployment](server/MANUAL-DEPLOYMENT.md). See [An upgrade that was stopped](#an-upgrade-that-was-stopped).
 
@@ -103,8 +104,9 @@ The larger changes you will notice since v0.8.3. The release notes of each build
 
 Every site:
 
-1. **Sign in again.** Every session is signed out once, and a remembered device signs you back in.
+1. **Sign in again.** Every session is signed out once, and a remembered device signs you back in. In the browser that ran the upgrade, see the last point of the run steps above.
 2. **Open Admin → System → System Check.** Confirm zero pending migrations and **Package integrity**. If migrations are still pending, open an Admin page: they run then. Act on any row that warns or fails:
+   - **Package integrity:** a file is missing or changed. Copy it from the release ZIP, as the row says.
    - **Private folder exposure:** your web server gives out Bonumark Stream's private folder. Fix the server rules, and on Nginx use the example.
    - **Server rules files**, **Media folder rules** or **Theme folder rules:** a rules file is missing or changed. Copy it from the release ZIP. Do the same for any file Upgrade says it could not write.
    - **PHP sessions:** turn `session.auto_start` and `session.upload_progress.enabled` off. **PHP error messages:** turn `display_errors` off. Ask your host if you can't. See [PHP sessions](INSTALL.md#php-sessions).
@@ -118,7 +120,7 @@ Every site:
 6. **Check your check-ins.** Search Admin → Content for `Checked in at`. Fix each one whose place shows as City only or Approximate area, or whose place you hid after its first save: change Title, Search title and Meta description, and the Slug if it names the place. A new Slug gives the post a new address, and old links to it stop working.
 7. **Open posts whose link you once took out.** Where the full editor shows a **Link Card** that stayed behind, tick **Remove this link card** and save.
 8. **Open Admin → Settings → Navigation.** An item marked **Not shown** points to a Page that isn't published, or to an address that no Page has.
-9. **If you added your own lines to the main `.htaccess`,** check they are there. If not, take them from the `.htaccess` in the newest folder of `_bonumark_stream/backups/upgrades/`. See [Your own lines in .htaccess](INSTALL.md#your-own-lines-in-htaccess).
+9. **If you added your own lines to the main `.htaccess`,** check they are there. If not, take them from the `.htaccess` in the newest folder of `_bonumark_stream/backups/upgrades/`, or, with shell access, run `php scripts/run-migrations.php --finish --upgrade-backup=/full/path/to/that/folder`, which puts them back. If your server runs no PHP at all without those lines, or one older than 8.1, put them back by FTP straight after the upgrade. See [Your own lines in .htaccess](INSTALL.md#your-own-lines-in-htaccess).
 10. **Check the public site, RSS, the sitemap** and, with ActivityPub on, WebFinger. With shell access, run `php scripts/deployment-check.php`.
 
 If you use a custom theme:
