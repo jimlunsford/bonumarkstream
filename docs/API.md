@@ -194,6 +194,162 @@ curl -H "Authorization: Bearer YOUR_API_TOKEN_HERE" \
   "https://example.com/api/v1/stream/posts?id=42&include_html=1"
 ```
 
+### A single post's answer
+
+A real answer for a pinned post with a category, a tag, two photos, a place and a link card, read with `include_html=1`:
+
+```json
+{
+    "ok": true,
+    "post": {
+        "id": 6,
+        "type": "stream",
+        "title": "Tomatoes are ripe at the garden",
+        "slug": "tomatoes-are-ripe-at-the-garden",
+        "status": "published",
+        "permalink": "https://example.com/stream/tomatoes-are-ripe-at-the-garden/",
+        "description": "Tomatoes are ripe at the garden.",
+        "category": {
+            "id": 3,
+            "name": "Garden",
+            "slug": "garden"
+        },
+        "tags": [
+            {
+                "id": 4,
+                "name": "Tomatoes",
+                "slug": "tomatoes"
+            }
+        ],
+        "content": {
+            "markdown": "Tomatoes are ripe at the [garden](https://example.com/garden).",
+            "html": "<p>Tomatoes are ripe at the <a href=\"https://example.com/garden\">garden</a>.</p>"
+        },
+        "content_hash": "7a807c29544f39896281ce4328874b3a549eee5c6ffac84b79ae0d9db594b58a",
+        "is_pinned": true,
+        "pinned_at": "2027-01-01T12:30:00+00:00",
+        "published_at": "2027-01-01T12:21:13+00:00",
+        "modified_at": "2027-01-01T12:21:13+00:00",
+        "created_at": "2027-01-01T12:21:13+00:00",
+        "metadata": {
+            "date_published": "2027-01-01",
+            "stream_created_at": "2027-01-01 12:21:13",
+            "seo_title": "Tomatoes are ripe at the garden",
+            "robots": "",
+            "featured_media": "media/2027/01/bms-b4c9f465e0fa851c86652385.png",
+            "media_gallery": [
+                "media/2027/01/bms-b4c9f465e0fa851c86652385.png",
+                "media/2027/01/bms-faeae38650e3dd8a4ad3bc65.png"
+            ],
+            "link_preview_url": "https://example.com/garden",
+            "link_preview_title": "Community Garden",
+            "link_preview_description": "Beds, tools and open days.",
+            "link_preview_image": "",
+            "link_preview_site_name": "Example Garden",
+            "location": {
+                "mode": "city",
+                "primary": "Springfield",
+                "secondary": "Ohio"
+            }
+        }
+    }
+}
+```
+
+### A page of the list
+
+A real answer to `per_page=1&page=2`, without `include_html`, so `content` has no `html`. The post has no place, so `metadata` has no `location`:
+
+```json
+{
+    "ok": true,
+    "posts": [
+        {
+            "id": 2,
+            "type": "stream",
+            "title": "one inside two A second list: 3",
+            "slug": "one-inside-two-a-second-list-3",
+            "status": "published",
+            "permalink": "https://example.com/stream/one-inside-two-a-second-list-3/",
+            "description": "one inside two A second list: 3. three 4. four",
+            "category": {
+                "id": 1,
+                "name": "Stream",
+                "slug": "stream"
+            },
+            "tags": [],
+            "content": {
+                "markdown": "- one\n  - inside\n- two\n\nA second list:\n\n3. three\n4. four"
+            },
+            "content_hash": "43687376f792050201baa153f5b6f9de456fbba24d41f1fe216125b8ee8feaa3",
+            "is_pinned": false,
+            "pinned_at": "",
+            "published_at": "2027-01-01T12:14:37+00:00",
+            "modified_at": "2027-01-01T12:14:37+00:00",
+            "created_at": "2027-01-01T12:14:37+00:00",
+            "metadata": {
+                "date_published": "2027-01-01",
+                "stream_created_at": "2027-01-01 12:14:37",
+                "seo_title": "one inside two A second list: 3",
+                "robots": "",
+                "featured_media": "",
+                "media_gallery": [],
+                "link_preview_url": "",
+                "link_preview_title": "",
+                "link_preview_description": "",
+                "link_preview_image": "",
+                "link_preview_site_name": ""
+            }
+        }
+    ],
+    "pagination": {
+        "page": 2,
+        "per_page": 1,
+        "returned": 1,
+        "total": 5,
+        "total_pages": 5
+    },
+    "filters": {
+        "status": "published",
+        "orderby": "id",
+        "order": "asc",
+        "modified_after": "",
+        "include_html": false
+    }
+}
+```
+
+### Every field
+
+The answer has `ok`, and `post` for a single post, or `posts`, `pagination` and `filters` for the list.
+
+| Field | What it holds |
+| --- | --- |
+| `id` | The post's database ID. It doesn't change. |
+| `type` | `stream`. |
+| `title` | The title of the post's own page, without the site's name. |
+| `slug` | The last part of the post's address. |
+| `status` | `published`. |
+| `permalink` | The post's full address. |
+| `description` | The post's description. |
+| `category` | `id`, `name` and `slug`. A post with no category has `id` 0 and the name `Stream`. |
+| `tags` | A list, each with `id`, `name` and `slug`. |
+| `content.markdown` | The post's text as Markdown. |
+| `content.html` | The text as the site renders it. Only with `include_html=1`. |
+| `content_hash` | Changes when the post's text or front matter changes. Left out on a site without a usable security salt. |
+| `is_pinned`, `pinned_at` | Whether the post is pinned, and since when. `pinned_at` is empty when it isn't. |
+| `published_at`, `modified_at`, `created_at` | Times in UTC. |
+| `metadata.date_published` | The post's date, `YYYY-MM-DD`. |
+| `metadata.stream_created_at` | The time that places the post in the Stream, as the database stores it, without a time zone. |
+| `metadata.seo_title` | The search title. |
+| `metadata.robots` | The indexing setting, empty for the site's own. |
+| `metadata.featured_media` | The first photo's address under the site, or empty. |
+| `metadata.media_gallery` | The photos' addresses, the first one included. |
+| `metadata.link_preview_url`, `_title`, `_description`, `_image`, `_site_name` | The link card, empty where there is none. |
+| `metadata.location` | `mode` (`exact`, `area` or `city`), `primary` and `secondary`, as the post shows them. Left out when the post shows no place. |
+| `pagination` | `page`, `per_page`, `returned`, `total` and `total_pages`. The `X-Bonumark-Total` and `X-Bonumark-Total-Pages` headers repeat the last two. |
+| `filters` | `status`, `orderby`, `order`, `modified_after` (empty when not given) and `include_html`, as the request was understood. |
+
 ## Create stream post
 
 ```text
