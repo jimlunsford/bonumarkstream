@@ -55,7 +55,16 @@ function bms_autosave_offered(string $key): ?array
 
 try {
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-        echo json_encode(['ok' => true, 'autosave' => bms_autosave_offered((string)($_GET['key'] ?? '')), 'now' => bms_autosave_now()]);
+        $key = (string)($_GET['key'] ?? '');
+        $autosave = bms_autosave_offered($key);
+        // An editor that asks for its own copy says its name. Where that isn't
+        // here any more, it is told what the post holds now.
+        $editor = bms_request_text($_GET, 'editor');
+        $post = $editor !== '' && (string)($autosave['fields']['autosave_editor'] ?? '') !== $editor ? bms_autosave_post($key) : null;
+        if ($post !== null) {
+            bms_require_content_file_access((string)$post['section'], (string)$post['filename'], 'edit_content', $post);
+        }
+        echo json_encode(['ok' => true, 'autosave' => $autosave, 'now' => bms_autosave_now()] + ($post !== null ? ['stored' => ['markdown' => (string)($post['body'] ?? ''), 'saved_at' => bms_editor_autosave_saved_at($post)]] : []));
         exit;
     }
 
@@ -90,6 +99,7 @@ try {
     $postId = bms_request_content_id($_POST, 'post_id');
     $editor = bms_request_text($_POST, 'autosave_editor');
     $older = false;
+    $post = null;
     if ($postId > 0) {
         $post = bms_find_database_content_by_id($postId, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published']);
         $filename = $post !== null ? (string)$post['filename'] : '';
@@ -114,12 +124,25 @@ try {
         'description' => (string)($_POST['description'] ?? ''),
         'category' => 'Stream',
         'tags' => '',
-        // Whose text it is, and whether it was written over an older version.
+        // Whose text it is, whether it was written over an older version, and
+        // whether it was here before: its editor has it still.
         'autosave_editor' => $editor,
         'older' => $older,
+        'again' => bms_request_text($_POST, 'again') === '1',
     ];
     bms_autosave_require_existing_file_access((string)$fields['section'], (string)$fields['filename']);
-    bms_save_autosave($key, $fields, $markdown);
+    // An editor says which copy it was shown last, or that it was shown none.
+    // One that another editor has kept here since stays, and is the answer:
+    // this editor offers it, and keeps its own text in the browser. One from
+    // before the text was last saved is of no use any more, and one that was
+    // sent again gives way. An editor opened before an upgrade doesn't say, and
+    // writes over whatever is there.
+    $stays = isset($_POST['copy_time']) ? static fn(array $there): bool => empty($there['fields']['again']) && bms_autosave_is_unseen($there, $editor, bms_request_text($_POST, 'copy_time'), bms_request_text($_POST, 'copy_editor'))
+        && (string)$there['markdown'] !== $markdown && ($post === null || str_replace(' ', 'T', (string)$there['updated_at']) . 'Z' >= bms_editor_autosave_saved_at($post)) : null;
+    if (!bms_save_autosave($key, $fields, $markdown, $stays)) {
+        echo json_encode(['ok' => false, 'newer' => true, 'autosave' => bms_autosave_offered($key), 'now' => bms_autosave_now()]);
+        exit;
+    }
     echo json_encode(['ok' => true, 'saved_at' => date('c'), 'older' => $older, 'now' => bms_autosave_now()]);
 } catch (Throwable $e) {
     bms_log_admin_exception('autosave', $e);

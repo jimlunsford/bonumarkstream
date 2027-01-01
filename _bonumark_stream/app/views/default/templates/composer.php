@@ -18,6 +18,8 @@ $sharedNotice = trim((string)($data['shared_notice'] ?? ''));
 $sharedNoticeId = 'stream-compose-shared-notice';
 $keptNotice = is_array($data['kept_notice'] ?? null) ? $data['kept_notice'] : [];
 $locationPickerHtml = (string)($data['location_picker_html'] ?? '');
+$locationChosen = !empty($data['location_chosen']);
+$locationLabel = $locationChosen ? 'Change location' : 'Add location';
 $sectionLabel = trim((string)($data['section_label'] ?? '')) ?: 'Create a Stream Post';
 $textareaLabel = trim((string)($data['textarea_label'] ?? '')) ?: 'Write a stream post';
 $replyObjectUri = trim((string)($data['reply_object_uri'] ?? ''));
@@ -39,7 +41,7 @@ $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' 
         <div id="<?= htmlspecialchars($schedulePanelId, ENT_QUOTES, 'UTF-8') ?>" class="stream-compose-schedule-panel" data-stream-schedule-panel hidden>
           <div class="stream-compose-schedule-fields">
             <label class="stream-compose-schedule-label" for="<?= htmlspecialchars($scheduleInputId, ENT_QUOTES, 'UTF-8') ?>">Schedule for</label>
-            <input id="<?= htmlspecialchars($scheduleInputId, ENT_QUOTES, 'UTF-8') ?>" type="datetime-local" name="stream_scheduled_at" value="<?= $recovered('stream_scheduled_at') ?>" class="stream-compose-schedule-input" data-stream-scheduled-at>
+            <input id="<?= htmlspecialchars($scheduleInputId, ENT_QUOTES, 'UTF-8') ?>" type="datetime-local" name="stream_scheduled_at" value="<?= $recovered('stream_scheduled_at') ?>" class="stream-compose-schedule-input" data-stream-scheduled-at data-stream-now="<?= date('Y-m-d\TH:i') ?>">
             <p class="stream-compose-schedule-timezone">Timezone: <strong><?= htmlspecialchars($timezoneLabel, ENT_QUOTES, 'UTF-8') ?></strong></p>
           </div>
           <button type="button" class="stream-compose-schedule-cancel" data-stream-schedule-cancel>Cancel schedule</button>
@@ -101,9 +103,9 @@ $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' 
             </button>
           <?php endif; ?>
           <?php if ($locationPickerHtml !== ''): ?>
-            <button type="button" class="stream-compose-tool stream-compose-location-toggle" title="Add location" aria-label="Add location" aria-controls="local-places-front" aria-expanded="false" data-local-places-toggle>
+            <button type="button" class="stream-compose-tool stream-compose-location-toggle<?= $locationChosen ? ' is-active' : '' ?>" title="<?= $locationLabel ?>" aria-label="<?= $locationLabel ?>" aria-controls="local-places-front" aria-expanded="<?= $locationChosen ? 'true' : 'false' ?>" data-local-places-toggle>
               <span class="stream-compose-tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 21s7-5.35 7-12A7 7 0 1 0 5 9c0 6.65 7 12 7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg></span>
-              <span class="screen-reader-text">Add location</span>
+              <span class="screen-reader-text"><?= $locationLabel ?></span>
             </button>
           <?php endif; ?>
           <details class="stream-compose-more" data-stream-more-menu>
@@ -131,6 +133,8 @@ $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' 
       <div id="<?= htmlspecialchars($linkPreviewId, ENT_QUOTES, 'UTF-8') ?>" class="stream-link-preview-composer" role="status" aria-live="polite" aria-atomic="true" data-link-preview data-link-preview-endpoint="<?= htmlspecialchars($linkPreviewEndpoint, ENT_QUOTES, 'UTF-8') ?>" hidden></div>
     </div>
     <?php if ((string)($data['csrf'] ?? '') !== ''): ?><input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)$data['csrf'], ENT_QUOTES, 'UTF-8') ?>"><?php endif; ?>
+    <?= (string)($data['account_input'] ?? '') ?>
+
     <?php if ($replyObjectUri !== ''): ?><input type="hidden" name="activitypub_reply_object_uri" value="<?= htmlspecialchars($replyObjectUri, ENT_QUOTES, 'UTF-8') ?>"><?php endif; ?>
     <input type="hidden" name="composer_request_key" value="<?= htmlspecialchars((string)($data['request_key'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="composer_page" value="<?= htmlspecialchars((string)($data['page_name'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-composer-pages="<?= htmlspecialchars((string)($data['kept_pages'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
@@ -148,6 +152,8 @@ $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' 
   <?php if ($keptNotice !== []): ?>
     <form class="stream-compose-notice is-<?= htmlspecialchars((string)$keptNotice['type'], ENT_QUOTES, 'UTF-8') ?> stream-notice stream-notice-<?= htmlspecialchars((string)$keptNotice['type'], ENT_QUOTES, 'UTF-8') ?> stream-compose-kept" method="post" action="<?= htmlspecialchars((string)($data['action_url'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-stream-discard-form>
       <span class="stream-compose-kept-message"><?= htmlspecialchars((string)$keptNotice['message'], ENT_QUOTES, 'UTF-8') ?></span>
+      <?= (string)($data['account_input'] ?? '') ?>
+
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($data['csrf'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="return_to" value="<?= htmlspecialchars((string)($data['return_to'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="composer_discard" value="<?= htmlspecialchars((string)($data['request_key'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">

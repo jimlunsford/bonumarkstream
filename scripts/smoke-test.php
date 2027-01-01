@@ -535,6 +535,8 @@ if ($isRepositoryTree) {
         'Run editor recovery differential browser test' => ['browser', 'Editor Recovery against earlier editors'],
         'Run editor fidelity browser regression' => ['browser', 'fidelity'],
         'Run editor writing HTTP and browser regression' => ['browser', 'what is typed and pasted'],
+        'Run texts the editor keeps browser regression' => ['browser', 'the texts it keeps'],
+        'Run texts the composer keeps browser regression' => ['browser', 'the composer and Quick edit with the texts they keep'],
         'Run plain text from HTML regression test' => ['browser', 'plain text from HTML'],
         'Run sign-in lifetime text browser regression' => ['browser', 'sign-in lifetime text'],
         'Run browser copies of two installs regression' => ['browser', 'browser copies of two installs at one address'],

@@ -177,6 +177,15 @@
         if (selectedSecondary) selectedSecondary.textContent = labels.secondary;
       }
 
+      // The element that shows the chosen place says all of it, for the
+      // composer's script, which keeps it in the browser with a text.
+      function describe(place) {
+        if (!selected) return;
+        [['name', 'name'], ['area', 'area_label'], ['locality', 'locality'], ['region', 'region'], ['country', 'country']].forEach(function (part) {
+          if (place) { selected.setAttribute('data-place-' + part[0], place[part[1]] || ''); } else { selected.removeAttribute('data-place-' + part[0]); }
+        });
+      }
+
       // A place picked here: the post takes a new copy of it when saved, and
       // shows it as the place's own setting says until Show as changes it.
       function setSelected(place, mode) {
@@ -189,6 +198,7 @@
         if (modeInput) modeInput.value = mode;
         if (pickedInput) pickedInput.value = '1';
         current = place;
+        describe(place);
         showLabels(place, mode);
         if (showAs) showAs.hidden = false;
         if (selected) selected.classList.add('is-selected');
@@ -212,6 +222,7 @@
         if (modeInput) modeInput.value = 'exact';
         if (pickedInput) pickedInput.value = '0';
         current = null;
+        describe(null);
         if (showAs) showAs.hidden = true;
         if (select) select.value = '';
         if (selectedPrimary) selectedPrimary.textContent = '';
@@ -427,13 +438,20 @@
         requestPosition(saveWithCoordinates, true, done);
       }
 
+      function setOpen(isOpen) {
+        picker.hidden = !isOpen;
+        if (toggle) toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      }
       if (toggle) {
         toggle.addEventListener('click', function (event) {
           event.preventDefault();
-          picker.hidden = !picker.hidden;
-          toggle.setAttribute('aria-expanded', picker.hidden ? 'false' : 'true');
+          setOpen(picker.hidden);
         });
       }
+      picker.bonumarkChoose = function (place, mode) {
+        setSelected(place, mode);
+        setOpen(!!place);
+      };
       if (select) {
         select.addEventListener('change', function () {
           var place = optionToPlace(select.options[select.selectedIndex]);
@@ -500,7 +518,15 @@
     });
   }
 
-  window.BonumarkLocalPlaces = { setup: setupLocalPlaces };
+  // Chooses place in form's picker, shown as mode, or none.
+  function choosePlace(form, place, mode) {
+    var picker = form.querySelector('[data-local-places]');
+    if (picker && picker.bonumarkChoose) {
+      picker.bonumarkChoose(place, mode);
+    }
+  }
+
+  window.BonumarkLocalPlaces = { setup: setupLocalPlaces, choose: choosePlace };
 
   function setupDocument() {
     setupLocalPlaces(document);

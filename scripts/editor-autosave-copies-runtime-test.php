@@ -27,6 +27,7 @@
  *   public account page: offline, or refused by the server, keeps every
  *   copy; a successful sign-out deletes every copy on the page it lands on,
  *   which sets no cookie;
+ * - what the editor keeps of the pages a tab has left (Work 95) goes with them;
  * - a link that carries a sign-out code deletes nothing.
  *
  * What the browser remembers of the editor's cards doesn't hide the note at
@@ -155,6 +156,9 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
         bts_check($kept($way . '-offline') && ($points[$way . '-offline']['signedIn'] ?? false) === true, 'A sign-out from ' . $where . ' that never reaches the server (offline) keeps every editor copy and the owner signed in (' . copies_show($copies($way . '-offline')) . ')');
         bts_check(($points[$way . '-refused']['status'] ?? 0) === 403 && ($points[$way . '-refused']['signedIn'] ?? false) === true, 'The server refuses a sign-out from ' . $where . ' with a wrong request token (' . ($points[$way . '-refused']['status'] ?? '?') . ')');
         bts_check($kept($way . '-refused'), 'A refused sign-out from ' . $where . ' keeps every editor copy (' . copies_show($copies($way . '-refused')) . ')');
+        // What the editor keeps of the pages this tab has left goes with them.
+        $left = static fn(string $point): array => copies_in(is_array($points[$point]['session'] ?? null) ? $points[$point]['session'] : []);
+        bts_check(($way !== 'sidebar' || $left($way . '-refused') !== []) && $left($way . '-signed-out') === [], 'So it does what this tab keeps of the editors it left (' . count($left($way . '-refused')) . ' before)');
         $before = $points[$way . '-signed-out']['copiesBefore'] ?? [];
         bts_check(is_array($before) && count($before) >= 2 && $copies($way . '-signed-out') === [], 'Signing out from ' . $where . ' deletes every editor copy on the page it lands on (' . (is_array($before) ? count($before) : 0) . ' before, ' . copies_show($copies($way . '-signed-out')) . ' after)');
         bts_check(($points[$way . '-signed-out']['signedOut'] ?? false) === true, 'Signing out from ' . $where . ' signs the owner out');

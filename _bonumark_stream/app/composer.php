@@ -2,6 +2,7 @@
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/pwa.php';
+require_once __DIR__ . '/places.php';
 
 /** The most texts that weren't posted, and beside them the most shares, that the composer keeps for an account. */
 const BMS_COMPOSER_KEPT = 10;
@@ -12,7 +13,7 @@ const BMS_COMPOSER_RECORD = 'composer';
 /** A form that was sent for a text that was saved or discarded since it was opened (bms_composer_begin_request()). */
 final class BmsComposerTextGone extends InvalidArgumentException
 {
-    /** $key is the key those words go by from here on. $unchanged says that they are the ones that were saved or discarded. */
+    /** $key is the key those words go by from here on. $unchanged says that they are ones that were saved or discarded, and that no composer needs to keep them. */
     public function __construct(string $message, public readonly string $key, public readonly bool $unchanged)
     {
         parent::__construct($message);
@@ -221,6 +222,14 @@ function bms_composer_saved_beside(array $kept, string $key, string $words): arr
         : !empty($gone['unconfirmed']) && in_array($words, $gone['words'] ?? [], true));
 }
 
+/** Whether the words $words were saved by the form $key, or by one made beside it. */
+function bms_composer_was_saved(string $key, string $words): bool
+{
+    $gone = bms_composer_kept()['gone'] ?? [];
+    $gone = array_filter($gone, static fn(string $other): bool => $other === $key || bms_composer_keys_are_akin($key, $other), ARRAY_FILTER_USE_KEY);
+    return array_filter($gone, static fn(array $one): bool => !empty($one['saved']) && ($one['words'][0] ?? '') === $words) !== [];
+}
+
 /**
  * Hold the save that the form $key asks for, so that it is made once: in the
  * session, and, for a text the composer keeps, in the account's record, for
@@ -284,8 +293,11 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
     // That they may have been saved, as this page was told, isn't that they were.
     $untold = array_filter(bms_composer_saved_beside($kept ?? [], $key, $words), static fn(array $other, string $by): bool => ($page['told_of'][$by] ?? null) !== !empty($other['saved']), ARRAY_FILTER_USE_BOTH);
     $saved = array_filter($untold, static fn(array $other): bool => !empty($other['saved']));
-    if ($untold !== [] && ($gone === null || (empty($gone['saved']) && $saved !== []))) {
+    // Another page has posted these very words: that is what is said, also
+    // where this form saved others before.
+    if ($untold !== [] && ($gone === null || ($saved !== [] && (empty($gone['saved']) || !in_array($words, $gone['words'] ?? [], true))))) {
         $gone = ['sent' => 'by another key', 'words' => [$words]] + array_values($saved ?: $untold)[0];
+        $here = false;
     }
     if ($gone !== null) {
         if (!empty($gone['saved']) && ($sent === '' || in_array($gone['sent'] ?? '', ['', $sent], true))) {
@@ -302,7 +314,9 @@ function bms_composer_begin_request(string &$key, string $sent = '', string $wor
             // Also when its page emptied the box, and posted a photo.
             empty($gone['saved']) || (($gone['words'][0] ?? '') === bms_composer_words([]) && $words !== bms_composer_words([])) => 'This text was discarded in another tab or browser, so it was not posted. It is still here. Send it again to post it.',
             default => 'This text was saved already, from another tab or browser. What you sent now was not. It is still here. Send it again to save it too.',
-        }, $new, in_array($words, $gone['words'] ?? [], true));
+        // Words that this page itself posted others in place of weren't saved,
+        // as it is told, and are kept like any other refused text.
+        }, $new, in_array($words, $gone['words'] ?? [], true) && !(!empty($gone['saved']) && ($gone['page'] ?? '') === $page['page'] && ($gone['words'][0] ?? '') !== $words));
     }
     $held = $kept === null ? null : bms_composer_find($kept, $key);
     if ($entry === null && $held === null) {
@@ -380,17 +394,44 @@ function bms_composer_guard_request(string $key, string $sent, string $words): v
 }
 
 /**
- * The text of the form $key, when the composer keeps it, goes with the save
- * that was made of it: in the save's own transaction, so that every browser
- * sees both or neither. $returnTo is where the save leads, and $page the name
- * of the page that asked for it.
+ * Rolls back the save of a post that failed. Returns whether the database did
+ * so: where its connection is gone, what it hadn't confirmed went with it, and
+ * the text is kept all the same.
+ */
+function bms_composer_roll_back(): bool
+{
+    try {
+        return bms_db()->inTransaction() && bms_db()->rollBack();
+    } catch (Throwable $e) {
+        bms_log_admin_exception('quick-post', $e);
+        return false;
+    }
+}
+
+/**
+ * The form $key is saved: the account's record knows it from here on, in the
+ * save's own transaction, so that every browser sees both or neither, and a
+ * form whose answer was lost isn't saved again once its browser has another
+ * sign-in. A text the composer keeps goes with it. $returnTo is where the save
+ * leads, and $page the name of the page that asked for it.
  */
 function bms_composer_settle_request(string $key, string $sent, string $words, string $returnTo, string $page = ''): void
 {
+    $settle = static fn(): mixed => bms_composer_change(static function (array &$kept) use ($key, $sent, $words, $returnTo, $page): void {
+        bms_composer_let_go($kept, $key, ['saved' => true, 'sent' => $sent, 'to' => $returnTo, 'page' => $page], $words);
+    });
     if (!empty(bms_composer_request($key)['kept'])) {
-        bms_composer_change(static function (array &$kept) use ($key, $sent, $words, $returnTo, $page): void {
-            bms_composer_let_go($kept, $key, ['saved' => true, 'sent' => $sent, 'to' => $returnTo, 'page' => $page], $words);
-        });
+        $settle();
+        return;
+    }
+    // A new text is saved also where the record can't be written.
+    bms_db()->exec('SAVEPOINT bms_composer_record');
+    try {
+        $settle();
+    } catch (Throwable $e) {
+        // Where the save's transaction went with it, this fails, and the save.
+        bms_db()->exec('ROLLBACK TO SAVEPOINT bms_composer_record');
+        bms_log_admin_exception('composer', $e);
     }
 }
 
@@ -971,6 +1012,37 @@ function bms_composer_filled_in(array $text): bool
 }
 
 /**
+ * What was filled in beside the words of the kept text $text, as the composer
+ * names it: its title, place and time as they are, and the rest by name.
+ *
+ * @return list<string>
+ */
+function bms_composer_filled_in_names(array $text): array
+{
+    $has = static fn(string $field): string => trim((string)($text[$field] ?? ''));
+    $title = $has('stream_title');
+    $place = bms_place_from_page(['front_matter' => bms_composer_kept_place($text)]) ?? [];
+    $time = $has('stream_scheduled_at');
+    if ($time !== '') {
+        try {
+            $at = new DateTimeImmutable($time, bms_site_timezone());
+            $time = bms_format_scheduled_datetime($at->setTimezone(bms_utc_timezone())->format('Y-m-d H:i:s')) . ($at->getTimestamp() <= time() ? ', which has passed' : '');
+        } catch (Throwable) {
+            // As it was typed.
+        }
+    }
+    return array_values(array_filter([
+        $title !== '' ? 'the title “' . (bms_text_length($title) > 80 ? rtrim(bms_text_substr($title, 0, 80)) . '…' : $title) . '”' : '',
+        $place !== [] ? 'the place ' . ((string)$place['name'] !== '' ? $place['name'] : (string)current(array_filter([$place['area_label'] ?? '', bms_place_location_line($place), 'you chose']))) : '',
+        $time !== '' ? 'the time ' . $time : '',
+        $has('stream_slug') !== '' ? 'a slug' : '',
+        $has('stream_description') !== '' ? 'a description' : '',
+        $has('stream_seo_title') !== '' ? 'a search title' : '',
+        $has('stream_robots') !== '' ? 'a choice for search indexing' : '',
+    ]));
+}
+
+/**
  * What the composer says beside the text it brings back, $recovery, one of
  * $kept, where its Discard button is, and how: a message and a type. [] when
  * there is none. $justShared says that this is the first time a share is shown.
@@ -1007,7 +1079,11 @@ function bms_composer_kept_notice(array $kept, array $recovery, string $replyUri
         $others !== [] => ', and the next one comes up.',
         default => '.',
     };
-    return ['type' => 'warning', 'message' => $what . ' was not posted yet. Post it or discard it' . $next];
+    // It is in the form, some of it out of sight, and the next words are posted with it.
+    $names = $words ? [] : bms_composer_filled_in_names($recovery);
+    $last = array_pop($names);
+    $names = $last === null ? '' : ': ' . implode(', ', $names) . (count($names) > 1 ? ',' : '') . ($names !== [] ? ' and ' : '') . $last . '. It goes out with what you post here next';
+    return ['type' => 'warning', 'message' => $what . ' was not posted yet' . $names . '. Post it or discard it' . $next];
 }
 
 /**

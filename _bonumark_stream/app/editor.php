@@ -284,7 +284,7 @@ function bms_editor_version_inputs(array $page): string
     // The form comes back after the post changed elsewhere, to be saved over
     // it or not: until it is, it is still the older one (admin/autosave.php).
     $behind = !empty($page['typed_over_change']) || bms_editor_typed($page, 'editor_behind', '') === '1';
-    return $input('editor_key', bin2hex(random_bytes(8)))
+    return bms_form_account_input() . "\n" . $input('editor_key', bin2hex(random_bytes(8)))
         // Whose autosaves this editor's are, also when its form comes back.
         . $input('autosave_editor', bms_editor_typed($page, 'autosave_editor', bin2hex(random_bytes(8))))
         . $input('content_hash', bms_editor_typed($page, 'content_hash', bms_editor_content_hash($page)))

@@ -4,7 +4,8 @@
 //
 //   node editor-writing-browser-test.cjs <base URL> <JSON arguments> <report directory>
 //
-// Arguments: password; ids, the posts and Pages by name; photos, two files
+// Arguments: password; part, the steps to run, or '' for all (see the runtime
+// test); ids, the posts and Pages by name; photos, two files
 // that together pass what the server takes; addresses, texts and the address
 // the composer asks for a link card of. Writes results.json: checks, each
 // [passed, label, what was seen], and errors.
@@ -17,7 +18,7 @@ const [base, rawArguments, out] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A disposable loopback install is required.');
 }
-const {password, ids, photos, addresses} = JSON.parse(rawArguments);
+const {password, part, ids, photos, addresses} = JSON.parse(rawArguments);
 const result = {checks: [], errors: []};
 const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen) === JSON.stringify(expected), label, JSON.stringify(seen)]);
 
@@ -41,12 +42,17 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     return {context, page};
   };
   const {context, page} = await newContext();
+  // Which part of the test the steps are of, from each of these lines on.
+  let of = 'writing';
   const step = async (label, callback) => {
+    if (part && part !== of) { return; }
     process.stdout.write(new Date().toISOString() + ' ' + label + '\n');
     try {
       await callback();
     } catch (error) {
-      result.errors.push(label + ': ' + String(error.message || error).split('\n')[0]);
+      // Where in this file it stopped, too.
+      const at = String(error.stack || '').match(/editor-writing-browser-test\.cjs:(\d+)/);
+      result.errors.push(label + (at ? ', line ' + at[1] : '') + ': ' + String(error.message || error).split('\n')[0]);
     }
   };
   const open = async (url, on = page) => {
@@ -993,6 +999,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     });
   }
 
+  of = 'editor';
   await step('One post in two editors', async () => {
     const newer = await context.newPage();
     for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
@@ -1078,7 +1085,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       const state = (on, text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
       await open(url, own.page); await open(url, third); await open(url, other.page);
       await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved in the other browser.'); await save('.publish-main-button', other.page);
-      await other.page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+      await other.page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await other.page.waitForTimeout(2000);
       await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Going on there.'); await state(other.page, 'Autosaved to server');
       for (const [on, text] of [[own.page, 'The first tab.\n\nLonger.'], [third, 'The second tab.']]) {
         await on.bringToFront(); await mode('markdown', on); await on.fill('#body_markdown', text); await state(on, 'Your text is kept in this browser only.');
@@ -1194,7 +1201,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         same([await read(own.page), seen.startsWith('Autosave found a newer server copy.'), seen.includes('another text')], [last, true, false], name + ': ' + (saves ? 'its save refused and typed on' : 'it went out meanwhile, and typed on') + ', the last text is offered, and no other');
         // The server has it too, for another browser.
         same((await left(own.page))[0], last, name + ': the server keeps that text');
-        await state('Autosaved to server');
+        await own.page.waitForTimeout(1500);
         await own.page.goto('about:blank'); await open(url, own.page); await own.page.locator('[data-autosave-restore]').waitFor();
         const again = await banner(own.page);
         await own.page.click('[data-autosave-restore]');
@@ -1317,6 +1324,219 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await own.context.close(); await other.context.close();
   });
 
+  // Work 95: an editor that nobody typed in since its last autosave sends
+  // nothing, and none writes over a text another editor has kept since.
+  await step('One text on two devices', async () => {
+    const own = await newContext(); const other = await newContext();
+    for (const {context: at} of [own, other]) { await at.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); }); }
+    const [desk, phone] = [own.page, other.page];
+    const state = (on, text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+    // A copy from the second after a save is none that was typed since: an editor
+    // autosaves after 30 seconds, and here after one.
+    const saved = async (on) => { await save('.publish-main-button', on); await on.waitForTimeout(2300); };
+    const offers = async (on) => { await on.locator('[data-autosave-discard]').waitFor(); await on.waitForTimeout(300); };
+    let sent = 0;
+    desk.on('request', (request) => { if (request.method() === 'POST' && request.url().includes('/admin/autosave.php') && String(request.postData()).includes('\r\nsave\r\n')) { sent += 1; } });
+    const back = async (on) => { await on.waitForTimeout(5000); await on.evaluate(() => window.dispatchEvent(new Event('focus'))); await on.waitForTimeout(700); };
+    for (const [name, script] of [['post', 'edit'], ['Page', 'page-edit']]) {
+      const url = '/admin/' + script + '.php?id=' + ids[name === 'post' ? 'devices' : 'devicesPage'];
+      await open(url, desk); await mode('markdown', desk); await desk.fill('#body_markdown', 'A few words from the desk.'); await state(desk, 'Autosaved to server');
+      await open(url, phone); await offers(phone); await phone.click('[data-autosave-restore]'); await mode('markdown', phone);
+      await phone.fill('#body_markdown', 'A whole evening on the phone.'); await phone.waitForTimeout(1800);
+      const before = sent; await desk.waitForTimeout(3500);
+      same([sent - before, await left(desk)], [0, ['A whole evening on the phone.', ['A few words from the desk.']]], name + ': the editor that was left sends nothing, the text of the phone stays on the server, and its own in its browser');
+      await back(desk);
+      same([(await banner(desk)).startsWith('Autosave found a newer server copy. This server copy follows your account. You can restore it, or discard it and keep the text shown here.'), await field('#body_markdown', desk)], [true, 'A few words from the desk.'], name + ': back at the desk, that text is offered, and its own is there still');
+      // Typed on without a choice.
+      await desk.fill('#body_markdown', 'More words from the desk.'); await state(desk, 'A text of this ' + name + ' was kept elsewhere since you opened it. Your text is kept in this browser only, until you restore or discard that one.');
+      same(await left(desk), ['A whole evening on the phone.', ['More words from the desk.']], name + ': typed on, it doesn\'t write over it, and this browser keeps what was typed');
+      await desk.click('[data-autosave-restore]');
+      same([await field('#body_markdown', desk), /^Restored server autosave from [^.]+M\. What was here is kept in this browser\.$/.test(await desk.textContent('[data-editor-save-state]'))], ['A whole evening on the phone.', true], name + ': restored, it takes the place of what was typed, which this browser keeps');
+      await saved(desk);
+      await open(url, desk); await offers(desk);
+      same([await field('#body_markdown', desk), (await banner(desk)).startsWith('Autosave found a local browser backup.')], ['A whole evening on the phone.\n', true], name + ': and offers once the other one is saved');
+      await desk.click('[data-autosave-restore]');
+      same(await field('#body_markdown', desk), 'More words from the desk.', name + ': it comes back whole');
+      // Discarded, the other one makes room for it.
+      await state(desk, 'Autosaved to server'); await desk.goto('about:blank');
+      await open(url, phone); await open(url, desk); await offers(desk); await desk.click('[data-autosave-restore]'); await mode('markdown', desk);
+      await offers(phone); await phone.click('[data-autosave-discard]'); await mode('markdown', phone); await phone.fill('#body_markdown', 'The phone again.'); await state(phone, 'Autosaved to server');
+      await desk.fill('#body_markdown', 'The desk again.'); await state(desk, 'was kept elsewhere since you opened it'); await desk.click('[data-autosave-discard]'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200);
+      same([(await left(desk))[0], await desk.locator('[data-autosave-banner]').isVisible(), await field('#body_markdown', desk)], ['The desk again.', false, 'The desk again.'], name + ': discarded there, the text typed beside it is kept in its place');
+      // An offer that stood there before anything was typed says so too.
+      const third = await own.context.newPage(); third.setDefaultTimeout(15000); third.on('dialog', (dialog) => dialog.accept()); await open(url, third); await offers(third); await third.click('[data-autosave-discard]'); await third.waitForTimeout(300);
+      await phone.fill('#body_markdown', 'The phone, late.'); await state(phone, 'Autosaved to server'); await back(third); const first = await banner(third);
+      await mode('markdown', third); await third.fill('#body_markdown', 'Typed since.'); await state(third, 'was kept elsewhere since you opened it');
+      same([first.includes('You can restore it or keep the saved version.'), (await banner(third)).includes('You can restore it, or discard it and keep the text shown here.')], [true, true], name + ': an offer says that what was typed since stays');
+      await third.click('[data-autosave-discard]'); await third.goto('about:blank'); await third.close(); await desk.reload(); await desk.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await mode('markdown', desk); await desk.waitForTimeout(500); if (await desk.locator('[data-autosave-banner]').isVisible()) { await desk.click('[data-autosave-discard]'); } await desk.fill('#body_markdown', 'The desk again.'); await state(desk, 'Autosaved to server');
+      // The phone, which hasn't seen it, saves its own.
+      await phone.fill('#body_markdown', 'Saved on the phone.'); await saved(phone); await phone.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await offers(phone);
+      same([(await banner(phone)).startsWith('Autosave found a newer server copy.') && (await banner(phone)).includes('It was written over an older version than the one saved now.'), (await left(phone))[0]], [true, 'The desk again.'], name + ': a save on the phone leaves it too, and offers it');
+      // Reloaded, the desk has both: what is on the server, and what was in it.
+      await phone.click('[data-autosave-discard]'); await phone.waitForTimeout(500); await mode('markdown', phone); await phone.fill('#body_markdown', 'The last from the phone.'); await phone.waitForTimeout(1800);
+      await desk.reload(); await desk.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await offers(desk);
+      const seen = [];
+      for (let number = 0; number < 3 && await desk.locator('[data-autosave-banner]').isVisible(); number += 1) { await desk.click('[data-autosave-restore]'); seen.push(await field('#body_markdown', desk)); await desk.reload(); await desk.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await desk.waitForTimeout(700); if (number === 0) { await desk.click('[data-autosave-discard]'); await desk.waitForTimeout(500); } }
+      same([...new Set(seen)].sort(), ['The desk again.', 'The last from the phone.'], name + ': after a reload the desk offers both, one after the other');
+      const empty = async () => { for (const on of [desk, phone]) { await on.goto(base + '/admin/tools.php'); await on.evaluate(() => localStorage.clear()); await open(url, on); await on.waitForTimeout(500); if (await on.locator('[data-autosave-banner]').isVisible()) { await on.click('[data-autosave-discard]'); await on.waitForTimeout(500); } await on.goto('about:blank'); } };
+      const begin = async (text) => { await empty(); await open(url, desk); await mode('markdown', desk); await desk.fill('#body_markdown', text); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200); await open(url, phone); await offers(phone); };
+      const none = (route) => route.request().method() === 'POST' ? route.abort() : route.fallback();
+      // The phone is offered the text of the desk, goes on without it and saves.
+      // That text goes to the server once more, and stands in nobody's way.
+      await begin('Left at the desk.'); await mode('markdown', phone); await phone.fill('#body_markdown', 'Written on the phone instead.');
+      const away = (route) => route.abort(); await desk.route('**/admin/autosave.php*', away); await saved(phone); await desk.unroute('**/admin/autosave.php*', away);
+      await state(desk, 'This ' + name + ' changed elsewhere since you opened it.'); const twice = await left(desk);
+      await mode('markdown', phone); await phone.fill('#body_markdown', 'Written on the phone, and on.'); await state(phone, 'Autosaved to server'); await state(desk, 'was kept elsewhere since you opened it');
+      same([twice, await left(desk), await phone.locator('[data-autosave-banner]').isVisible()], [['Left at the desk.', ['Left at the desk.']], ['Written on the phone, and on.', ['Left at the desk.']], false], name + ': saved over on the phone, the text of the desk goes to the server once more, and gives way to what is typed on the phone');
+      // So it does after each save there, and not once it is discarded.
+      await desk.route('**/admin/autosave.php*', away); await saved(phone); await desk.unroute('**/admin/autosave.php*', away); await state(desk, 'This ' + name + ' changed elsewhere since you opened it.'); const thrice = (await left(desk))[0];
+      await open(url, phone); await offers(phone); await phone.click('[data-autosave-discard]'); await phone.waitForTimeout(500); await phone.goto('about:blank');
+      await state(desk, 'The server does not have your last autosave any more: it was saved over or discarded elsewhere. Your text is kept in this browser only.');
+      const still = await left(desk); await desk.goto('about:blank'); await open(url, desk); await offers(desk); const again = await banner(desk); await desk.click('[data-autosave-restore]');
+      same([thrice, still, again.startsWith('Autosave found a local browser backup.') && again.includes('It was written over an older version than the one saved now.'), await field('#body_markdown', desk)], ['Left at the desk.', ['', ['Left at the desk.']], true, 'Left at the desk.'], name + ': saved over again, it goes there again, and discarded there, it is kept in the browser of the desk, which says so and offers it');
+      await saved(desk); await open(url, desk); await desk.waitForTimeout(600);
+      same([await desk.locator('[data-autosave-banner]').isVisible(), (await left(desk))[1]], [false, []], name + ': and once it is saved, nothing of it is left');
+      // Taken up on the phone, saved there, and written on: the desk has nothing of its own left.
+      await begin('Begun at the desk.'); await phone.click('[data-autosave-restore]'); await saved(phone);
+      await state(desk, 'This ' + name + ' was saved elsewhere since you opened it, with your text in it.'); const nothing = (await left(desk))[1]; await desk.goto('about:blank');
+      await mode('markdown', phone); await phone.fill('#body_markdown', 'Ended on the phone.'); await saved(phone); await open(url, desk); await desk.waitForTimeout(700);
+      same([nothing, await desk.locator('[data-autosave-banner]').isVisible(), await left(desk)], [[], false, ['', []]], name + ': taken up on the phone and saved there, a text is not offered at the desk again');
+      // The rest is the same for a Page.
+      if (name === 'post') {
+        // Discarded on the phone, while the desk writes on.
+        const noSave = (route) => route.request().method() === 'POST' && route.request().postData().includes('\r\nsave\r\n') ? route.abort() : route.fallback();
+        await begin('One.'); await phone.route('**/admin/autosave.php', noSave); await mode('markdown', phone); await phone.fill('#body_markdown', 'From the phone.'); await desk.fill('#body_markdown', 'One. Two.'); await desk.waitForTimeout(2500); await desk.goto('about:blank');
+        await phone.click('[data-autosave-discard]'); await phone.waitForTimeout(500); await phone.unroute('**/admin/autosave.php', noSave); await phone.fill('#body_markdown', 'From the phone, and on.'); await state(phone, 'was kept elsewhere since you opened it');
+        same([(await left(phone))[0], await phone.locator('[data-autosave-banner]').isVisible()], ['One. Two.', true], name + ': discarded while its editor wrote on, what came since is offered, and stays until the owner has chosen');
+        // Cut at the desk, and written on at the phone: the post has each word of it, and not the cut.
+        await begin('Ended'); await mode('markdown', phone); await phone.fill('#body_markdown', 'Ended on the phone. And on.'); await saved(phone); await state(desk, 'This post changed elsewhere since you opened it.');
+        same(await left(desk), ['Ended', ['Ended']], 'post: a text that was only cut is kept as any other');
+        // One device, reloaded with more than its last autosave has.
+        await empty(); await open(url, desk); await mode('markdown', desk); await desk.fill('#body_markdown', 'First.'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200);
+        await desk.route('**/admin/autosave.php', none); await desk.fill('#body_markdown', 'First. Second.'); await state(desk, 'Autosave failed'); await desk.unroute('**/admin/autosave.php', none);
+        await desk.reload(); await desk.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await offers(desk); await desk.click('[data-autosave-restore]'); await mode('markdown', desk); await desk.fill('#body_markdown', 'First. Second. Third.'); await state(desk, 'Autosaved to server');
+        same([(await left(desk))[0], await desk.locator('[data-autosave-banner]').isVisible()], ['First. Second. Third.', false], name + ': reloaded and restored, an editor goes on autosaving over its own last one');
+        // Typed on the phone last, and not autosaved before the desk's was.
+        await empty(); await open(url, desk); await open(url, phone); await mode('markdown', phone); await mode('markdown', desk);
+        await phone.route('**/admin/autosave.php', none); await desk.fill('#body_markdown', 'Typed at the desk.'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200); await desk.goto('about:blank');
+        await phone.fill('#body_markdown', 'Typed on the phone, later.'); await state(phone, 'Autosave failed'); await phone.unroute('**/admin/autosave.php', none); await state(phone, 'was kept elsewhere since you opened it'); await phone.goto('about:blank');
+        await open(url, phone); await offers(phone); const first2 = await banner(phone); await phone.click('[data-autosave-restore]'); await mode('markdown', phone); const restored = await field('#body_markdown', phone);
+        await phone.fill('#body_markdown', 'Typed on the phone, and on.'); await state(phone, 'was kept elsewhere since you opened it');
+        const both = await left(phone);
+        same([first2.includes('discard it to see another text of this ' + name), restored, both[0], both[1].includes('Typed on the phone, and on.'), (await banner(phone)).startsWith('Autosave found a newer server copy.')], [true, 'Typed on the phone, later.', 'Typed at the desk.', true, true], name + ': of two texts the one typed last is offered first, and what is typed on in it doesn\'t write over the other one');
+      }
+      // What is offered until the owner chooses doesn't go on to the Page.
+      await empty();
+    }
+    await own.context.close(); await other.context.close();
+  });
+
+  // Work 95: Back shows the editor as it was left, also the Visual pane, which
+  // the browser does not put back, and nothing is written over what was typed.
+  await step('Back to the editor', async () => {
+    const own = await newContext(); const other = await newContext(); const off = await newContext();
+    await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
+    // Where the site's autosave is off.
+    await off.context.route(/\/admin\/(edit|page-edit|page-new)\.php/, async (route) => {
+      if (route.request().method() !== 'GET') { await route.fallback(); return; }
+      const response = await route.fetch(); await route.fulfill({response, body: (await response.text()).replace('data-autosave-enabled="1"', 'data-autosave-enabled="0"')});
+    });
+    let on = own.page; const state = (text) => on.locator('[data-editor-save-state]', {hasText: text}).waitFor();
+    const ready = async () => { await on.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await on.waitForTimeout(400); };
+    const back = async () => { await on.goto(base + '/admin/tools.php'); await on.goBack(); await ready(); };
+    const shown = async () => [(await on.innerText('#visual-editor')).trim(), (await on.inputValue('#body_markdown')).trim(), await on.locator('[data-autosave-banner]').isVisible(), await on.textContent('[data-editor-save-state]')];
+    const type = async (text) => { await on.click('#visual-editor'); await on.keyboard.press('Control+End'); await on.keyboard.type(text); };
+    for (const [name, script, title] of [['post', 'edit', '#stream_title'], ['Page', 'page-edit', '#page_title']]) {
+      const url = '/admin/' + script + '.php?id=' + ids[name === 'post' ? 'backed' : 'backedPage'];
+      const here = (text) => [text, text, false, 'Not saved. Your changes are here.'];
+      // Before any autosave: these two do it every half minute, and never.
+      for (const [when, at] of [['before any autosave', other.page], ['where autosave is off', off.page]]) {
+        on = at; await open(url, on); await mode('visual', on); await type(' And what I typed.'); await on.fill(title, 'A title of my own');
+        await back();
+        same([...await shown(), await field(title, on), (await left(on))[0]], [...here('Some text. And what I typed.'), 'A title of my own', ''], name + ': what was typed in the Visual pane is there after Back, ' + when);
+        if (at === other.page) { await on.goto('about:blank'); } else { await on.goto(base + '/admin/tools.php'); }
+      }
+      on = own.page; await open(url, on); await mode('visual', on); await type(' And what I typed.'); await back(); await type(' And on.'); await state('Autosaved to server'); await on.waitForTimeout(1500);
+      same((await left(on))[0].trim(), 'Some text. And what I typed. And on.', name + ': and is autosaved with what is typed after it');
+      // More than the autosave has.
+      const none = (route) => route.request().method() === 'POST' ? route.abort() : route.fallback();
+      await own.context.route('**/admin/autosave.php', none);
+      await type(' And more.'); await back();
+      same(await shown(), here('Some text. And what I typed. And on. And more.'), name + ': after an autosave too, with what was typed since');
+      await on.goto(base + '/admin/tools.php'); await on.goBack(); await ready(); await on.goBack(); await on.goForward(); await ready();
+      same(await shown(), here('Some text. And what I typed. And on. And more.'), name + ': also when it is left again, and with Forward');
+      await mode('markdown', on); await on.fill('#body_markdown', 'In the Markdown box.'); await back(); 
+      same([await shown(), await on.getAttribute('[data-bonumark-editor]', 'data-current-mode')], [here('In the Markdown box.'), 'markdown'], name + ': typed in the Markdown box, both have it');
+      // A reload offers it, as an autosave.
+      await on.reload(); await ready();
+      const offered = [await banner(on), (await on.inputValue('#body_markdown')).trim()];
+      same([offered[0].startsWith('Autosave found a local browser backup.'), offered[1]], [true, 'Some text.'], name + ': after a reload it is offered');
+      await on.click('[data-autosave-restore]');
+      same(await read(on), 'In the Markdown box.', name + ': and Restore brings it back');
+      await own.context.unroute('**/admin/autosave.php', none);
+      // The post was saved elsewhere meanwhile.
+      await on.goto(base + '/admin/tools.php');
+      await open(url, other.page); await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved elsewhere.'); await save('.publish-main-button', other.page); await other.page.goto('about:blank');
+      await on.goBack(); await ready();
+      same([(await shown()).slice(0, 3), (await banner(on)).includes('It was written over an older version than the one saved now.')], [['Saved elsewhere.', 'Saved elsewhere.', true], true], name + ': saved elsewhere since, Back shows the stored text and offers what was typed');
+      // Also where autosave is off, in a tab that was left with the same words before.
+      on = off.page; await on.goBack(); await ready(); await back();
+      const kept = await shown(); await type(' Typed past it.'); await back(); const past = await shown(); await on.click('[data-autosave-restore]');
+      same([kept.slice(0, 3), past, (await field('#body_markdown', on)).trim()], [['Saved elsewhere.', 'Saved elsewhere.', true], ['Saved elsewhere. Typed past it.', 'Saved elsewhere. Typed past it.', true, 'Not saved. Your changes are here.'], 'Some text. And what I typed.'], name + ': also where autosave is off, until the owner has chosen, and beside what is typed past the offer');
+      await on.goto(base + '/admin/tools.php'); await open(url, on); await ready(); const aside = await shown(); await on.click('[data-autosave-restore]');
+      same([aside.slice(0, 3), (await field('#body_markdown', on)).trim()], [['Saved elsewhere.', 'Saved elsewhere.', true], 'Saved elsewhere. Typed past it.'], name + ': and what the one restored took the place of is offered when the editor opens again');
+      await on.goto('about:blank'); on = own.page;
+      await on.click('[data-autosave-discard]'); await on.waitForTimeout(500); await back();
+      same((await shown()).slice(0, 3), ['Saved elsewhere.', 'Saved elsewhere.', false], name + ': once it is discarded, it does not come back');
+      // A save that went through, and one that was refused.
+      await mode('visual', on); await type(' Saved here.'); await save('.publish-main-button', on); await ready(); await on.goBack(); await ready();
+      same((await shown()).slice(0, 3), ['Saved elsewhere. Saved here.', 'Saved elsewhere. Saved here.', false], name + ': after a save, Back shows what is stored');
+      // The browser still has the fields of that page, with a text that is older by now.
+      await on.goForward(); await ready(); await type(' And again.'); await save('.publish-main-button', on); await ready(); await on.goBack(); await ready(); await on.goBack(); await ready(); await on.waitForTimeout(1300);
+      same([await shown(), (await left(on))[0]], [['Saved elsewhere. Saved here. And again.', 'Saved elsewhere. Saved here. And again.', false, 'Autosave ready. No unsaved changes.'], ''], name + ': and so it does further back, where nothing was left unsaved');
+      await open(url, on); await on.fill(title, ''); await type(' Refused.');
+      if (name === 'Page') {
+        await save('.publish-main-button', on); await ready();
+        same([/typed=/.test(on.url()), (await shown())[0]], [true, 'Saved elsewhere. Saved here. And again. Refused.'], name + ': a refused save comes back with what was sent');
+        await type(' And after it.'); await back();
+        same([/typed=/.test(on.url()), await shown()], [true, here('Saved elsewhere. Saved here. And again. Refused. And after it.')], name + ': and Back to it with what was typed after it');
+      }
+      await on.goto('about:blank');
+    }
+    // Autosaved by hand here, so that a page can be left before its next autosave.
+    const hand = await newContext(); await hand.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => { if (time === 30000) { window.autosaveNow = run; return 0; } return every(run, time); }; });
+    on = hand.page; const post = '/admin/edit.php?id=' + ids.backed; await open(post, on); await mode('visual', on); await type(' Autosaved.'); await on.evaluate(() => window.autosaveNow()); await state('Autosaved to server'); await on.waitForTimeout(1200); await type(' The last sentence.');
+    await on.goto(base + '/admin/tools.php'); await open(post, on); await on.locator('[data-autosave-restore]').waitFor(); await on.click('[data-autosave-restore]'); const without = (await shown())[0]; await on.goBack(); await on.goBack(); await ready();
+    same([without.endsWith(' Autosaved.'), (await shown())[0].endsWith(' Autosaved. The last sentence.'), (await shown())[3]], [true, true, 'Not saved. Your changes are here.'], 'Its last autosave restored on another page of the tab, Back shows what was typed after it');
+    // Sent, and lost on its way, before another device saved.
+    const gone = (route) => route.request().method() === 'POST' && route.request().isNavigationRequest() ? route.fulfill({status: 502, contentType: 'text/html', body: 'Bad gateway'}) : route.fallback();
+    await mode('markdown', on); await on.fill('#body_markdown', 'Sent, and lost.'); await hand.context.route('**/admin/edit.php*', gone); await save('.publish-main-button', on); await hand.context.unroute('**/admin/edit.php*', gone); await on.waitForTimeout(2200);
+    await open(post, other.page); await mode('markdown', other.page); await other.page.fill('#body_markdown', 'Saved elsewhere since.'); await save('.publish-main-button', other.page); await other.page.goto('about:blank'); await on.goBack(); await ready();
+    const lostOne = await shown(); await on.click('[data-autosave-restore]'); same([lostOne.slice(0, 3), (await shown())[1]], [['Saved elsewhere since.', 'Saved elsewhere since.', true], 'Sent, and lost.'], 'A text whose save never arrived is offered after Back, also where another device has saved since');
+    // More pages are left than the tab keeps the words of: the browser has the first one's.
+    await on.goto(base + '/admin/tools.php'); await on.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await open(post, on); await mode('markdown', on); await on.fill('#body_markdown', 'Left first.');
+    const others = [ids.code, ids.paste, ids.intent, ids.other, ids.copies, ids.typedon]; for (const id of others) { await open('/admin/edit.php?id=' + id, on); await mode('markdown', on); await on.fill('#body_markdown', 'Left as well.'); }
+    for (const id of others) { await on.goBack(); } await ready();
+    same([(await shown())[1], (await shown())[3], await on.evaluate(() => Object.values(sessionStorage).filter((kept) => kept.includes('Left')).length <= 5)], ['Left first.', 'Not saved. Your changes are here.', true], 'Left before five others in one tab, a text is there after Back too');
+    await hand.context.close(); on = own.page;
+    // New Page: left, it is there again; made, it is not.
+    await open('/admin/page-new.php', on); await on.fill('#page_title', 'A new one'); await mode('visual', on); await type('Its first words.'); await back();
+    same([(await shown()).slice(0, 2), await field('#page_title', on), await field('#page_slug', on)], [['Its first words.', 'Its first words.'], 'A new one', 'a-new-one'], 'New Page: what was typed is there after Back');
+    await on.click('#page_title'); await on.keyboard.press('End'); await on.keyboard.type(' too');
+    same(await field('#page_slug', on), 'a-new-one-too', 'New Page: and its Slug still follows the title');
+    await save('.publish-main-button', on); await ready(); await on.goBack(); await ready();
+    same([await shown(), await field('#page_title', on)], [['', '', false, 'Autosave ready. No unsaved changes.'], ''], 'New Page: once the Page is made, Back shows an empty one');
+    // Sent where autosave is off, so that no copy was kept, and lost on its way.
+    on = off.page; await open('/admin/page-new.php', on); await on.fill('#page_title', 'Lost on its way'); await mode('visual', on); await type('Sent once.');
+    const lost = (route) => route.request().method() === 'POST' ? route.fulfill({status: 502, contentType: 'text/html', body: 'Bad gateway'}) : route.fallback();
+    await off.context.route('**/admin/page-new.php', lost); await save('.publish-main-button', on); await off.context.unroute('**/admin/page-new.php', lost); await on.goBack(); await ready();
+    const sentOnce = await shown(); await on.click('[data-autosave-restore]');
+    same([sentOnce.slice(0, 3), (await shown())[0], await field('#page_title', on)], [['', '', true], 'Sent once.', 'Lost on its way'], 'New Page: a text whose save never arrived is offered after Back, also where autosave is off');
+    await save('.publish-main-button', on); await ready(); await on.goBack(); await ready();
+    same([(await shown()).slice(0, 3), await field('#page_title', on)], [['', '', false], ''], 'New Page: and once it is saved, Back offers nothing');
+    await own.context.close(); await other.context.close(); await off.context.close();
+  });
+
   await step('A refused save', async () => {
     await open('/admin/page-new.php'); await mode('markdown'); await page.fill('#body_markdown', 'A long new Page.');
     await page.evaluate(() => { document.querySelector('#page_description').value = 'Typed.'; });
@@ -1374,6 +1594,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
   });
 
   const menu = (card, action) => card.locator('details summary').first().click().then(() => card.locator(action).first().click());
+  of = 'composer';
   await step('Quick edit', async () => {
     await page.goto(base + '/stream/writing-quick/');
     const card = page.locator('[data-stream-card]').first();
@@ -1470,7 +1691,9 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       const field = (name) => (sent.match(new RegExp('name="' + name + '"\\r\\n\\r\\n([^\\r]*)')) || ['', ''])[1];
       return [field('stream_body'), field('link_preview_enabled') === '1' ? field('link_preview_url') : ''];
     };
-    const type = async (address) => { await compose(''); await composed.pressSequentially(address); };
+    // On a slow machine a page can ask for one more card as it is left: that
+    // request is no longer waited for.
+    const type = async (address) => { await compose(''); answers.length = 0; await composed.pressSequentially(address); };
     const erase = async (letters) => { for (let i = 0; i < letters; i += 1) { await composed.press('Backspace'); } };
     const come = async () => { while (answers.length === 0) { await page.waitForTimeout(20); } const answered = page.waitForResponse((response) => response.url().includes('link-preview.php')); answers.shift()(); await answered; };
     await type('https://example.com/one'); while (answers.length === 0) { await page.waitForTimeout(20); }
@@ -1591,19 +1814,19 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     // A text the site keeps, written on while signed out: it is one text.
     await box(third).fill('Tab two, and more.'); await own.clearCookies(); await press(third);
     await signIn(await open()); const fifth = await open('/');
-    same([await box(fifth).inputValue(), await line(fifth), await fifth.locator('.stream-compose-discard').count()], ['Tab two, and more.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What was written last takes the place of what the site keeps');
+    same([await box(fifth).inputValue(), await line(fifth), await fifth.locator('.stream-compose-discard').count()], ['Tab two, and more.', 'Restored what you wrote last, when you were signed out, with its advanced options. It has not been posted.', 1], 'What was written last takes the place of what the site keeps');
     await advanced(fifth, ''); await press(fifth);
     same([await box(fifth).inputValue(), await line(fifth), await kept(fifth, ':composer'), await inStream(fifth, 'Tab two')], ['', '', [], ['Tab two, and more.']], 'Posted, neither comes back');
     // Refused, written on in the same page, and signed out then: the site has the first words, and the browser the last.
     const written = await open('/'); await box(written).fill('We leave at six.\n\nBring a coat.'); await advanced(written, 'stream'); await press(written);
     await box(written).fill('We leave at six.\n\nBring a coat. No, at seven.'); await own.clearCookies(); await press(written);
     await signIn(await open()); const later = await open('/');
-    same([await box(later).inputValue(), await line(later), await later.locator('.stream-compose-discard').count()], ['We leave at six.\n\nBring a coat. No, at seven.', 'Restored what you wrote last, when you were signed out. It has not been posted.', 1], 'What is written on after a refused Post comes back as it was written last');
+    same([await box(later).inputValue(), await line(later), await later.locator('.stream-compose-discard').count()], ['We leave at six.\n\nBring a coat. No, at seven.', 'Restored what you wrote last, when you were signed out, with its advanced options. It has not been posted.', 1], 'What is written on after a refused Post comes back as it was written last');
     await advanced(later, ''); await press(later);
     same([await box(later).inputValue(), await line(later), await kept(later, ':composer'), (await inStream(later, 'We leave at six.')).length], ['', '', [], 1], 'and is posted once');
     // Brought back in the composer that Admin opens, which hasn't what the site keeps for Home, it goes on from that text all the same.
     for (const [what, act, there] of [
-      ['posted', async (tab) => press(tab), ''],
+      ['posted', async (tab) => { await advanced(tab, ''); return press(tab); }, ''],
       ['discarded', async (tab) => { await Promise.all([tab.waitForNavigation(), tab.locator('.stream-compose-discard').click()]); return (await tab.content()).includes('The text was discarded.') ? 'says so' : 'says nothing'; }, ''],
       ['refused', async (tab) => { await advanced(tab, 'stream'); return (await press(tab)).slice(0, 8); }, 'Friday, refused, at six.'],
     ]) {
@@ -1621,7 +1844,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     await box(twice).fill('Saturday, at six.'); await own.clearCookies(); await press(twice); await signIn(await open());
     const admin = await open('/?compose=1'); await admin.waitForTimeout(800); await box(admin).fill('Saturday, at six, by the pier.'); await own.clearCookies(); await press(admin); await signIn(await open());
     const lastly = await open('/');
-    same([await box(lastly).inputValue(), await line(lastly)], ['Saturday, at six, by the pier.', 'Restored what you wrote last, when you were signed out. It has not been posted.'], 'Written on in both, and signed out each time, it comes back on Home as it was written last');
+    same([await box(lastly).inputValue(), await line(lastly)], ['Saturday, at six, by the pier.', 'Restored what you wrote last, when you were signed out, with its advanced options. It has not been posted.'], 'Written on in both, and signed out each time, it comes back on Home as it was written last');
     await advanced(lastly, ''); await press(lastly);
     same([await box(lastly).inputValue(), await line(lastly), await kept(lastly, ':composer'), await inStream(lastly, 'Saturday')], ['', '', [], ['Saturday, at six, by the pier.']], 'and it is posted once');
     // The same, and the answer to the refusal never arrived.
@@ -1649,6 +1872,150 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     const next = await quick(sixth); await save(sixth); await sixth.reload(); await sixth.waitForTimeout(400);
     same([next, (await quick(sixth))[0], await kept(sixth, ':quick-edit:' + ids.quick)], [[false, 'Quick two.', restored], true, []], 'Canceled, the other one comes, and saved, nothing is left');
     await own.close();
+  });
+
+  // Work 95: a text that no answer accounts for is kept in the browser, which
+  // asks the site for it before it comes back.
+  await step('A site that does not answer', async () => {
+    const own = await newContext(); const tab = own.page; const box = tab.locator('[data-stream-body]').first();
+    const post = '**/admin/quick-post.php'; const said = tab.locator('[data-composer-error]:not(:empty)').first();
+    const line = async () => (await tab.locator('[data-composer-restored]').allTextContents()).join(' ');
+    const copies = () => tab.evaluate(() => [].concat(JSON.parse(localStorage.getItem(Object.keys(localStorage).filter((key) => key.endsWith(':composer'))[0]) || '[]')).map((copy) => copy.body));
+    const inStream = (text) => tab.evaluate(async (text) => { const page = new DOMParser().parseFromString(await (await fetch('/stream/')).text(), 'text/html'); return Array.from(page.querySelectorAll('[data-stream-quick-edit-content]')).filter((card) => card.textContent.trim() === text).length; }, text);
+    const keeps = ' This browser keeps your text too, until it is posted.'; const failed = 'The connection failed. Your text and attachments are preserved. Retry this submission to check its saved result.' + keeps;
+    const database = {ok: false, message: 'The site\'s database can\'t be read.'};
+    const answers = {status: 503, contentType: 'application/json', body: JSON.stringify(database)};
+    // Whether the site has it, what the page says then, and what the next one shows.
+    for (const [name, answer, says, shown, how] of [
+      ['its answer was lost', async (route) => { await route.fetch(); await route.abort(); }, failed, '', ''],
+      ['it was not reached', (route) => route.abort(), failed, 'text', 'Restored the text you were writing when this site did not answer. It has not been posted.Discard'],
+      ['its database was away', (route) => route.fulfill(answers), database.message + keeps, 'text', 'Restored the text you were writing when this site did not answer. It has not been posted.Discard'],
+    ]) {
+      const text = 'Sent as ' + name + '.';
+      await tab.goto(base + '/'); await box.fill(text); await tab.route(post, answer);
+      await tab.locator('[data-stream-primary-submit]').first().click(); await said.waitFor();
+      same([await said.textContent(), await copies(), await box.inputValue()], [says, [text], text], 'Sent as ' + name + ': the page says so, and this browser keeps the text');
+      await tab.unroute(post, answer); await tab.goto(base + '/'); await tab.waitForTimeout(900);
+      same([await box.inputValue(), await line(), await copies()], shown ? [text, how, [text]] : ['', '', []], 'Sent as ' + name + ': ' + (shown ? 'it comes back in the next composer, with Discard' : 'the next composer has asked, and brings back nothing'));
+      if (shown) { await Promise.all([tab.waitForNavigation(), tab.locator('[data-stream-primary-submit]').first().click()]); }
+      same([await inStream(text), await copies(), await box.inputValue()], [1, [], ''], 'Sent as ' + name + ': it is one post in the end');
+    }
+    // Saved, its answer lost, and the site can't be asked for it as the next page opens.
+    const lost = async (route) => { await route.fetch(); await route.abort(); }; const away = (route) => route.fulfill(answers);
+    await box.fill('Sent, and unknown.'); await tab.route(post, lost); await tab.locator('[data-stream-primary-submit]').first().click(); await said.waitFor(); await tab.unroute(post, lost);
+    await tab.route(post, away); await tab.goto(base + '/'); await tab.waitForTimeout(900); await tab.unroute(post, away);
+    same([await box.inputValue(), await line()], ['Sent, and unknown.', 'Restored the text you were writing when this site did not answer. It may be posted already: look at your Stream and Drafts first.Discard'], 'Where the site can\'t say either, the composer says that it may be posted');
+    await Promise.all([tab.waitForNavigation(), tab.locator('[data-stream-primary-submit]').first().click()]);
+    same([await inStream('Sent, and unknown.'), await copies(), await box.inputValue()], [1, [], ''], 'and sent again, it is one post still');
+    await own.context.close();
+  });
+
+  // Work 95: a text this browser keeps comes back with its title, its place and
+  // its time, and says what couldn't: a time that has passed, and photos.
+  await step('What stood beside a kept text', async () => {
+    const own = await newContext(); const tab = own.page; const box = tab.locator('[data-stream-body]').first();
+    const said = tab.locator('[data-composer-error]:not(:empty)').first(); const line = async () => (await tab.locator('[data-composer-restored]').allTextContents()).join(' ').replace(/\s/g, ' ');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const time = (Number(await tab.evaluate(() => new Date().getFullYear())) + 1) + '-03-05T09:30';
+    // Written with all of it, and Schedule pressed once the sign-in has ended.
+    const write = async (text, files) => {
+      await tab.goto(base + '/'); await box.click(); await box.fill(text);
+      await tab.locator('[data-stream-more-menu] summary').first().click(); await tab.locator('[data-stream-advanced-toggle]').first().click(); await tab.fill('#stream_title_front', 'Its title'); await tab.fill('#stream_seo_title_front', 'Its search title');
+      await tab.locator('[data-local-places-toggle]').first().click(); await tab.locator('[data-place-select]').first().selectOption(String(ids.place)); await tab.locator('[data-place-display-mode]').first().selectOption('city');
+      await tab.locator('[data-stream-schedule-toggle]').first().click(); await tab.fill('[data-stream-scheduled-at]', time);
+      await tab.setInputFiles('[data-stream-file]', Array.from({length: files}, (none, index) => ({name: 'photo-' + index + '.png', mimeType: 'image/png', buffer: png})));
+      await own.context.clearCookies(); await tab.locator('[data-stream-primary-submit]').first().click(); await said.waitFor();
+    };
+    const again = async (change) => { if (change) { await tab.evaluate(change); } const other = await own.context.newPage(); await signIn(other); await other.close(); await tab.goto(base + '/'); await tab.waitForTimeout(900); };
+    const holds = () => tab.evaluate(() => { const form = document.querySelector('[data-stream-form]'); const value = (name) => form.elements[name].value; return [value('stream_body'), value('stream_title'), value('stream_seo_title'), value('stream_scheduled_at'), value('location_place_id') !== '', value('location_display_mode'),
+      form.querySelector('[data-local-places]').offsetHeight > 0 ? form.querySelector('[data-place-selected-primary]').textContent : '', form.querySelector('[data-stream-primary-submit]').textContent.trim(), form.querySelector('[data-stream-file]').files.length]; });
+    const restored = 'Restored the text you were writing when you were signed out, with its title, place';
+    await write('Kept with all of it.', 2); await again();
+    same([await holds(), await line()], [['Kept with all of it.', 'Its title', 'Its search title', time, true, 'city', 'Columbus', 'Schedule', 0], restored + ', time and advanced options. It has not been posted. Its 2 photos could not be kept. Attach them again.Discard'], 'A text kept while signed out comes back with its title, place and time, and says that its photos could not be kept');
+    await Promise.all([tab.waitForNavigation(), tab.locator('[data-stream-primary-submit]').first().click()]);
+    same([(await tab.content()).includes('Stream post scheduled for'), await line(), await holds()], [true, '', ['', '', '', '', false, 'exact', '', 'Post', 0]], 'Sent then, it is scheduled for its time, and nothing of it is left');
+    // Its time has passed when it comes back.
+    await write('Kept past its time.', 1); await again(() => { const key = Object.keys(localStorage).filter((name) => name.endsWith(':composer'))[0]; localStorage.setItem(key, localStorage.getItem(key).replace(/"stream_scheduled_at":"[^"]*"/, '"stream_scheduled_at":"2026-01-05T09:30"')); });
+    same([await holds(), await line()], [['Kept past its time.', 'Its title', 'Its search title', '', true, 'city', 'Columbus', 'Schedule', 0], restored + ' and advanced options. It has not been posted. The time you had chosen, Jan 5, 2026, 9:30 AM, has passed. Choose another one, or cancel the schedule to post it now. Its photo could not be kept. Attach it again.Discard'], 'A time that has passed comes back empty, and the composer says so');
+    await tab.locator('[data-stream-primary-submit]').first().click(); await tab.waitForTimeout(700);
+    same([await box.inputValue(), await tab.evaluate(async () => (await (await fetch('/stream/')).text()).includes('Kept past its time.'))], ['Kept past its time.', false], 'and nothing goes out at once');
+    await tab.locator('.stream-compose-discard').click(); await tab.waitForTimeout(300);
+    same([await holds(), await line()], [['', '', '', '', false, 'exact', '', 'Post', 0], ''], 'Discarded, nothing beside it is left either');
+    // Refused, so the site keeps it too, and given another time on another device since.
+    const phone = await newContext(); const press = async (on) => { await on.evaluate(() => document.querySelectorAll('[data-composer-error]').forEach((said) => { said.textContent = ''; })); await on.locator('[data-stream-primary-submit]').first().click(); await on.locator('[data-composer-error]:not(:empty)').first().waitFor(); };
+    const menu = async (on) => { await on.locator('[data-stream-more-menu] summary').first().click(); await on.locator('[data-stream-advanced-toggle]').first().click(); };
+    await box.click(); await box.fill('Kept for the evening.'); await menu(tab); await tab.fill('#stream_slug_front', 'stream'); await tab.locator('[data-stream-schedule-toggle]').first().click(); await tab.fill('[data-stream-scheduled-at]', time); await press(tab);
+    await tab.fill('#stream_title_front', 'Its title'); await own.context.clearCookies(); await press(tab);
+    const later = time.replace('-03-05T09:30', '-03-05T19:30'); await phone.page.goto(base + '/'); await phone.page.fill('[data-stream-scheduled-at]', later); await press(phone.page); await phone.context.close();
+    await again();
+    same((await holds()).slice(0, 4), ['Kept for the evening.', 'Its title', '', later], 'Changed on another device since, a text has the time it was given there, and the title it was given here');
+    await tab.locator('.stream-compose-discard').click(); await tab.waitForLoadState(); await tab.waitForTimeout(500);
+    await own.context.close();
+  });
+
+  // Work 95: a page one account left open does nothing as another that signs in
+  // there, says who that is, and has its words still. What this browser keeps
+  // is shown to the account that wrote it.
+  await step('Two accounts in one browser', async () => {
+    const own = await newContext();
+    await own.context.addInitScript(() => { const every = window.setInterval; window.setInterval = (run, time) => every(run, time === 30000 ? 1000 : time); });
+    const open = async (address) => { const tab = await own.context.newPage(); tab.setDefaultTimeout(15000); tab.on('dialog', (dialog) => dialog.accept()); tab.on('pageerror', (error) => result.errors.push(tab.url() + ': ' + error.message)); await tab.goto(base + address); return tab; };
+    const signInAs = async (name) => { await own.context.clearCookies(); const tab = await open('/account.php'); await tab.fill('form:has([name=password]) [name=username]', name); await tab.fill('[name=password]', password); await Promise.all([tab.waitForNavigation(), tab.locator('form:has([name=password]) button[type=submit]').first().click()]); await tab.close(); };
+    const box = (tab) => tab.locator('[data-stream-body]').first();
+    // How many posts at an address hold a text alone.
+    const at = (tab, address, text) => tab.evaluate(async ([address, text]) => { const page = new DOMParser().parseFromString(await (await fetch(address)).text(), 'text/html'); return Array.from(page.querySelectorAll('.stream-card-content')).filter((card) => card.textContent.trim() === text).length; }, [address, text]);
+    const says = (name) => 'This browser is signed in as “' + name + '” now. Another account opened this page, so nothing was posted or saved. What you typed is still here. To go on, sign in again in another tab as the account that wrote it.';
+    const url = '/admin/edit.php?id=' + ids.stale;
+    const composer = await open('/'); const card = await open('/stream/writing-quick/'); const editor = await open(url);
+    await box(composer).fill('Written by the owner.');
+    await card.locator('[data-stream-card] details summary').first().click(); await card.locator('[data-stream-quick-edit-open]').first().click(); await card.locator('[data-stream-quick-edit-textarea]:focus').first().waitFor(); const quick = card.locator('[data-stream-quick-edit-textarea]').first(); const before = await quick.inputValue();
+    await quick.fill('Changed by the owner.');
+    await editor.click('#editor-tab-markdown'); const stored = await editor.inputValue('#body_markdown'); await editor.fill('#body_markdown', 'Typed by the owner.'); await editor.locator('[data-editor-save-state]', {hasText: 'Autosaved to server'}).waitFor();
+    // Left with words in it, an editor shows them to its account alone.
+    const left = await open(url); await left.click('#editor-tab-markdown'); await left.locator('[data-autosave-discard]').waitFor(); await left.fill('#body_markdown', 'Left by the owner.'); await left.goto(base + '/admin/tools.php');
+    const back = async () => { await left.goBack(); await left.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}); await left.waitForTimeout(700); const text = (await left.inputValue('#body_markdown')).trim(); await left.goto(base + '/admin/tools.php'); return text; };
+    const post = async (tab) => { const said = tab.locator('[data-composer-error]:not(:empty)').first(); await tab.locator('[data-stream-primary-submit]').first().click(); await said.waitFor(); return said.textContent(); };
+    for (const name of ['second', 'guest']) {
+      await signInAs(name);
+      const status = card.locator('[data-stream-quick-edit-status]').first();
+      const seen = [await post(composer), await box(composer).inputValue()];
+      await card.locator('[data-stream-quick-edit-save]').first().click(); await status.filter({hasText: 'This browser'}).waitFor();
+      seen.push(await status.textContent(), await quick.inputValue());
+      await editor.fill('#body_markdown', 'Typed by the owner, more for ' + name + '.'); const state = editor.locator('[data-editor-save-state]'); await state.filter({hasText: 'This browser is signed in as'}).waitFor();
+      // An autosave says it again, once the site has answered.
+      const told = state.filter({hasText: 'This browser is signed in as'});
+      seen.push(await told.textContent()); await editor.locator('.publish-main-button').first().click(); await editor.waitForTimeout(1200);
+      seen.push(await told.textContent(), await editor.inputValue('#body_markdown'), editor.url() === base + url);
+      same(seen, [says(name), 'Written by the owner.', says(name), 'Changed by the owner.', says(name), says(name), 'Typed by the owner, more for ' + name + '.', true], 'With ' + name + ' signed in, the composer, Quick edit, an autosave and a save each say so, and have what was typed');
+      const theirs = await open('/'); await theirs.waitForTimeout(600);
+      const shown = [await at(theirs, '/stream/', 'Written by the owner.'), await at(theirs, '/stream/writing-quick/', 'Changed by the owner.')];
+      if (name === 'second') {
+        same([await back()], [stored.trim()], 'Back to an editor the owner left shows ' + name + ' the stored text');
+        await theirs.waitForTimeout(400); shown.push(await box(theirs).inputValue()); await theirs.goto(base + url); await theirs.waitForTimeout(900);
+        shown.push(await theirs.locator('[data-autosave-banner]').isVisible(), (await theirs.inputValue('#body_markdown')).trim() === stored.trim());
+        // An autosave of theirs deletes no copy of the owner's.
+        await theirs.click('#editor-tab-markdown'); await theirs.fill('#body_markdown', 'Typed by second.'); await theirs.locator('[data-editor-save-state]', {hasText: 'Autosaved to server'}).waitFor();
+        shown.push(await theirs.evaluate(() => Object.keys(localStorage).some((key) => /\/edit\.php:/.test(key) && JSON.parse(localStorage.getItem(key)).markdown === 'Typed by the owner, more for second.')));
+      }
+      same(shown, name === 'second' ? [0, 0, '', false, true, true] : [0, 0], 'Nothing was posted or saved, and ' + name + ' is shown nothing of it');
+      await theirs.close();
+    }
+    // Signed out, this browser keeps the text for its account.
+    await own.context.clearCookies(); await post(composer); await signInAs('second');
+    const theirs = await open('/'); await theirs.waitForTimeout(600);
+    const shown = [await box(theirs).inputValue(), await theirs.locator('[data-composer-restored]').count()]; await theirs.close();
+    await signInAs('owner'); const mine = await open('/'); await mine.waitForTimeout(600);
+    same([shown, await box(mine).inputValue(), await mine.locator('[data-composer-restored]').count()], [['', 0], 'Written by the owner.', 1], 'A text this browser kept while the owner was signed out comes back for the owner, and not for another account');
+    await mine.close();
+    same(await back(), 'Left by the owner.', 'and the owner, signed in again, the words that were left there'); await left.close();
+    // The owner again: each page goes on.
+    await Promise.all([composer.waitForNavigation(), composer.locator('[data-stream-primary-submit]').first().click()]);
+    await card.locator('[data-stream-quick-edit-save]').first().click(); await card.locator('[data-stream-quick-edit-form]').first().waitFor({state: 'hidden'});
+    await save('.publish-main-button', editor); await editor.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+    same([await at(composer, '/stream/', 'Written by the owner.'), await at(composer, '/stream/writing-quick/', 'Changed by the owner.'), (await editor.inputValue('#body_markdown')).trim()], [1, 1, 'Typed by the owner, more for guest.'], 'Signed in again as the owner, each page posts and saves');
+    // As it was, for the steps after this one.
+    await card.goto(base + '/stream/writing-quick/'); await card.locator('[data-stream-card] details summary').first().click(); await card.locator('[data-stream-quick-edit-open]').first().click(); await quick.fill(before); await card.locator('[data-stream-quick-edit-save]').first().click(); await card.locator('[data-stream-quick-edit-form]').first().waitFor({state: 'hidden'});
+    await own.context.close();
   });
 
   // Work 94: what the composer keeps is with the account, in each of its

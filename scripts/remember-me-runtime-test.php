@@ -26,7 +26,8 @@
  * records the use, and retires the cookie it replaced: it signs nobody in,
  * and more than a minute later it forgets the device. Pages opened at once
  * by a browser whose sign-in has ended keep it remembered: one of them is
- * signed in, and the others leave the browser's cookies to it. On a site whose
+ * signed in, and the others leave the browser's cookies to it. The sign-in form
+ * of one of those, sent later, leads on as that account (Work 95). On a site whose
  * timezone is far from UTC, the device's expiry is stored on the UTC clock.
  * The Admin and Account sign-in forms offer "Remember this device" only
  * while remembered devices are on, and say it keeps the browser signed in
@@ -502,6 +503,38 @@ bts_section('Pages opened at once keep a device remembered', static function () 
     bts_expect($answer['status'] === 302 && ($older['bms_remember'] ?? '') !== '', 'The Commenter signs in on it with the password (HTTP ' . $answer['status'] . ')');
     bts_check(!in_array($selector, rm_selectors($site, $readerId), true) && in_array(rm_selector($older), rm_selectors($site, $readerId), true),
         'A sign-in with Remember this device in a browser that still has the earlier cookie takes the place of that device');
+
+    // The same, once the browser has the cookies of the first page, which
+    // signed it in: the form of the second leads on, as that account, and does
+    // what is ticked in it. It signs no other account in beside it.
+    $seen = [];
+    $form = static function () use ($site, $remembered): array {
+        [$jar] = $remembered();
+        $browser = $second = rm_device($jar);
+        bts_request($site, '/account.php', $browser);
+        $token = bts_token(bts_request($site, '/account.php', $second)['body'], 'login');
+        return [$browser, ['csrf_token' => $token, 'action' => 'login', 'return_to' => '/stream/', 'username' => 'Reader', 'password' => RM_READER_PASSWORD]];
+    };
+    foreach (['nothing ticked' => [], 'Remember this device ticked' => ['remember_me' => '1'], 'Sign out every other device ticked' => ['remember_me' => '1', 'sign_out_others' => '1'],
+        'a wrong password and a box ticked' => ['remember_me' => '1', 'password' => 'not the password'], 'another account' => ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD]] as $case => $with) {
+        [$browser, $fields] = $form();
+        $phone = bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php']);
+        $answer = bts_request($site, '/account.php', $browser, $with + $fields);
+        $page = bts_request($site, '/account.php', $browser);
+        $said = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(preg_match('#<div class="[^"]*account-notice[^"]*"[^>]*>(.*?)</div>#s', $answer['body'], $match) === 1 ? $match[1] : ''), ENT_QUOTES)) ?? '');
+        $seen[$case] = [$answer['status'], $answer['location'] ?? '', $said, $signedIn($page) && str_contains($page['body'], 'reader'), $signedIn(bts_request($site, '/account.php', $phone)), rm_remembered_signs_in($site, $browser, 'Bonumark Disposable Site Regression')];
+    }
+    bts_check_same($seen, [
+        'nothing ticked' => [302, '/stream/', '', true, true, true],
+        'Remember this device ticked' => [302, '/stream/', '', true, true, true],
+        'Sign out every other device ticked' => [302, '/stream/', '', true, false, true],
+        'a wrong password and a box ticked' => [200, '', 'Login failed. Check the username and password.', true, true, true],
+        'another account' => [403, '', 'You are signed in as “reader” already. To use another account, sign out first.', true, true, true],
+    ], 'The sign-in form of the page that came second works too, whatever is typed and ticked in it:');
+    // A form that another site sends is refused, as ever.
+    [$browser, $fields] = $form();
+    $answer = bts_request($site, '/account.php', $browser, $fields, ['headers' => ['Sec-Fetch-Site: cross-site', 'Origin: https://elsewhere.example']]);
+    bts_check($answer['status'] === 403, 'One that comes from another site is refused (HTTP ' . $answer['status'] . ')');
 
     // As browsers do: several pages, whichever comes first.
     $owner = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);

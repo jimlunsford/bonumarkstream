@@ -804,6 +804,7 @@ function bms_require_login(): void
     if (!bms_is_logged_in()) {
         bms_redirect(bms_login_url_for_request());
     }
+    bms_refuse_page_of_another_account();
     bms_enforce_admin_route_capability();
     bms_finish_upgrade_for_owner();
     bms_install_missing_server_rules_for_owner();

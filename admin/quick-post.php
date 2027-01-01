@@ -40,6 +40,14 @@ if ($discard !== '') {
     bms_composer_response(true, $returnTo);
 }
 
+// The composer's script asks whether the words of a text were saved, whose
+// answer never came, before it brings them back.
+if (isset($_POST['composer_saved'])) {
+    bms_json_headers('no-store', false, 'UTF-8');
+    echo json_encode(['ok' => true, 'saved' => bms_composer_was_saved(bms_request_text($_POST, 'composer_saved'), bms_composer_words($_POST))]);
+    exit;
+}
+
 $hiddenSubmitAction = strtolower(trim((string)($_POST['stream_submit_action'] ?? 'publish')));
 $buttonSubmitAction = strtolower(trim((string)($_POST['stream_submit_action_button'] ?? '')));
 $submitAction = $hiddenSubmitAction === 'schedule' ? 'schedule' : ($buttonSubmitAction !== '' ? $buttonSubmitAction : $hiddenSubmitAction);
@@ -224,11 +232,7 @@ try {
         bms_flash($replyObjectUri !== '' ? 'Reply posted.' : ($featuredMedia !== '' && $body === '' ? 'Media posted to the stream.' : 'Posted to the stream.'), 'success');
     }
 } catch (Throwable $e) {
-    $rolledBack = false;
-    if ($transactionStarted && bms_db()->inTransaction()) {
-        bms_db()->rollBack();
-        $rolledBack = true;
-    }
+    $rolledBack = $transactionStarted && bms_composer_roll_back();
     $safeToRetry = $requestStarted && (!$commitAttempted || $rolledBack);
     // Words that were saved or discarded elsewhere don't come back: the page
     // that has them keeps them. Others are kept, under the key they go by now.
@@ -246,7 +250,10 @@ try {
     if (!$safeToRetry && $requestStarted) {
         $message = 'The save result could not be confirmed. Check your Stream and Drafts before starting another post. Your text is preserved.';
     }
-    bms_composer_response(false, $returnTo, $message !== '' ? $message : 'The post could not be saved. Your text is preserved. Please try again.', 422, $requestKey, $kept);
+    // Without its session this site can't keep the text: the answer says
+    // nothing of it, and the composer's script keeps it in the browser.
+    $here = session_status() === PHP_SESSION_ACTIVE;
+    bms_composer_response(false, $returnTo, $message !== '' ? $message : 'The post could not be saved. Your text is preserved. Please try again.', $here ? 422 : 503, $here ? $requestKey : '', $kept);
 }
 
 bms_composer_response(true, $returnTo);

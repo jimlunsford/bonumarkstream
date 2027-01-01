@@ -536,7 +536,7 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
 
     ob_start();
     ?>
-    <div id="<?= htmlspecialchars($pickerId, ENT_QUOTES, 'UTF-8') ?>" class="local-places-picker local-places-picker-<?= htmlspecialchars($context, ENT_QUOTES, 'UTF-8') ?>" data-local-places data-nearby-endpoint="<?= htmlspecialchars($nearbyEndpoint, ENT_QUOTES, 'UTF-8') ?>" data-save-endpoint="<?= htmlspecialchars($saveEndpoint, ENT_QUOTES, 'UTF-8') ?>"<?= $context === 'front' ? ' data-local-places-script="' . htmlspecialchars(bms_admin_asset_url('assets/local-places.js'), ENT_QUOTES, 'UTF-8') . '" hidden' : '' ?>>
+    <div id="<?= htmlspecialchars($pickerId, ENT_QUOTES, 'UTF-8') ?>" class="local-places-picker local-places-picker-<?= htmlspecialchars($context, ENT_QUOTES, 'UTF-8') ?>" data-local-places data-nearby-endpoint="<?= htmlspecialchars($nearbyEndpoint, ENT_QUOTES, 'UTF-8') ?>" data-save-endpoint="<?= htmlspecialchars($saveEndpoint, ENT_QUOTES, 'UTF-8') ?>"<?= $context === 'front' ? ' data-local-places-script="' . htmlspecialchars(bms_admin_asset_url('assets/local-places.js'), ENT_QUOTES, 'UTF-8') . '"' . ($selected ? '' : ' hidden') : '' ?>>
       <input type="hidden" name="location_control_present" value="1">
       <input type="hidden" name="location_place_id" value="<?= $selected ? $selectedId : '' ?>" data-place-id>
       <input type="hidden" name="location_place_picked" value="<?= $picked ? '1' : '0' ?>" data-place-picked>

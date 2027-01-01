@@ -136,12 +136,15 @@
         var every = basePaths !== null && basePaths.some(function (path) {
           return window.localStorage.getItem(NOTE + path) !== null;
         });
-        for (var index = window.localStorage.length - 1; index >= 0; index -= 1) {
-          var key = window.localStorage.key(index);
-          if (isThisInstallsCopy(key, every)) {
-            window.localStorage.removeItem(key);
+        // What the editor keeps of the pages this tab left goes too.
+        [window.localStorage, window.sessionStorage].forEach(function (storage) {
+          for (var index = storage.length - 1; index >= 0; index -= 1) {
+            var key = storage.key(index);
+            if (isThisInstallsCopy(key, every)) {
+              storage.removeItem(key);
+            }
           }
-        }
+        });
         if (basePaths !== null) {
           basePaths.forEach(function (path) {
             window.localStorage.removeItem(NOTE + path);

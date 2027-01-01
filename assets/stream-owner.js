@@ -20,6 +20,16 @@
   var insideUserContent = shared.insideUserContent;
   var coreEndpoint = shared.coreEndpoint;
 
+  // Loads the picker's script, and sets up the picker in form. Resolves to
+  // window.BonumarkLocalPlaces.
+  function loadPlaces(form) {
+    var picker = form.querySelector('[data-local-places]');
+    return shared.loadScript(picker ? picker.getAttribute('data-local-places-script') : '', 'assets/local-places.js').then(function () {
+      window.BonumarkLocalPlaces.setup(form);
+      return window.BonumarkLocalPlaces;
+    });
+  }
+
   // The composer's Local Places picker. assets/local-places.js loads when
   // the composer opens, the first time focus or a press lands in the form,
   // from the address the picker names in data-local-places-script. Add
@@ -47,15 +57,12 @@
         return;
       }
       loading = true;
-      shared.loadScript(picker.getAttribute('data-local-places-script'), 'assets/local-places.js').then(function () {
+      loadPlaces(form).then(function () {
         form.removeEventListener('focusin', open);
         form.removeEventListener('pointerdown', open);
         if (toggle) {
           toggle.removeEventListener('click', holdToggle);
           toggle.removeEventListener('click', open);
-        }
-        if (window.BonumarkLocalPlaces) {
-          window.BonumarkLocalPlaces.setup(form);
         }
         if (toggle && toggled) {
           toggled = false;
@@ -158,23 +165,39 @@
     return new Date(time).toISOString();
   }
 
-  function composerCopies(key) {
-    return keptCopies(key).filter(function (copy) { return copy.body !== ''; });
+  // Whether a copy is of the account that opened form's page: one from an
+  // earlier version doesn't say whose it is.
+  function isOfThisAccount(form, copy) {
+    return !copy.account || copy.account === composerField(form, 'form_account');
+  }
+
+  // The texts this browser keeps for form's account.
+  function composerCopies(form) {
+    return keptCopies(composerCopyKey(form)).filter(function (copy) { return copy.body !== '' && isOfThisAccount(form, copy); });
   }
 
   // This composer's own copy, which it knows by the time it was kept
   // (data-composer-copy), or null.
   function ownComposerCopy(form) {
-    return composerCopies(composerCopyKey(form)).filter(function (copy) { return copy.savedAt === form.dataset.composerCopy; })[0] || null;
+    return composerCopies(form).filter(function (copy) { return copy.savedAt === form.dataset.composerCopy; })[0] || null;
+  }
+
+  // Whether a copy is not of this composer's text.
+  function isAnotherText(form, copy) {
+    var body = form.querySelector('[data-stream-body]');
+    var own = form.dataset.composerCopy;
+    return !(own && copy.savedAt === own) && !(body && copy.body === body.value);
   }
 
   // The copies that are not of this composer's text.
   function otherComposerCopies(form) {
-    var body = form.querySelector('[data-stream-body]');
-    var own = form.dataset.composerCopy;
-    return composerCopies(composerCopyKey(form)).filter(function (copy) {
-      return !(own && copy.savedAt === own) && !(body && copy.body === body.value);
-    });
+    return composerCopies(form).filter(function (copy) { return isAnotherText(form, copy); });
+  }
+
+  // All that is kept but the copies of this composer's text: another
+  // account's stay too.
+  function copiesToLeave(form) {
+    return keptCopies(composerCopyKey(form)).filter(function (copy) { return copy.body !== '' && (!isOfThisAccount(form, copy) || isAnotherText(form, copy)); });
   }
 
   function sameText(one, other) {
@@ -191,18 +214,74 @@
       || Boolean(copy.key && copy.key === requestKey(form) && (sameText(copy.from, textarea.defaultValue) || (copy.had && copy.had === composerField(form, 'composer_from'))));
   }
 
+  // What stands in a composer beside its words, for the copy this browser
+  // keeps: the fields that are filled in, by name, the chosen place as the
+  // picker shows it, and how many files are attached, which can't be kept.
+  function besideWords(form) {
+    var fields = {};
+    ['stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots', 'stream_scheduled_at', 'location_place_id', 'location_display_mode'].forEach(function (name) {
+      var field = form.querySelector('[name="' + name + '"]');
+      if (field && field.value !== '') { fields[name] = field.value; }
+    });
+    var chosen = form.querySelector('[data-place-selected]');
+    var place = null;
+    if (chosen && parseInt(fields.location_place_id, 10) > 0) {
+      var part = function (name) { return chosen.getAttribute('data-place-' + name) || ''; };
+      place = { id: parseInt(fields.location_place_id, 10), name: part('name'), area_label: part('area'), locality: part('locality'), region: part('region'), country: part('country') };
+    } else {
+      delete fields.location_display_mode;
+    }
+    var files = form.querySelector('[data-stream-file]');
+    files = files ? Array.prototype.slice.call(files.files || []) : [];
+    return { fields: fields, place: place, files: files.length, photos: files.length > 0 && files.every(function (file) { return /^image\//.test(file.type || ''); }) };
+  }
+
+  // What besideWords() found, but for files, as one text to compare it by.
+  function besideAsText(beside) {
+    return JSON.stringify(Object.keys(beside.fields).sort().map(function (name) { return [name, beside.fields[name]]; }));
+  }
+
+  // What the site can have beside the words of this form's text, as far as its
+  // page knows: what the form had as it opened, and has each time it is sent.
+  function siteBeside(form) {
+    return JSON.parse(form.dataset.composerSiteBeside || '[]');
+  }
+
+  function noteSiteBeside(form) {
+    form.dataset.composerSiteBeside = JSON.stringify(siteBeside(form).concat([besideAsText(besideWords(form))]));
+  }
+
+  // What comes back beside the words of copy, in a composer that the site has
+  // filled with that text. It is what the copy has, where the copy's page knew
+  // what the site has (siteBeside()). Otherwise another device has changed that
+  // since: it stays, such as the time it is meant for, and the copy only adds
+  // what it lacks.
+  function besideOfBoth(form, copy) {
+    var there = besideWords(form);
+    if (!copy.beside || (copy.site || []).indexOf(besideAsText(there)) !== -1) {
+      return copy.beside;
+    }
+    var fields = Object.assign({}, copy.beside.fields);
+    if (there.place) { delete fields.location_display_mode; }
+    return Object.assign({}, copy.beside, { fields: Object.assign(fields, there.fields), place: there.place || copy.beside.place });
+  }
+
   // Keeps the composer's text in this browser, with the name of its page, the
-  // key the site knows the form by, the text the composer opened with, and which
-  // text the site keeps of it (had, as composer_from says it).
-  function keepComposerCopy(form) {
+  // key the site knows the form by, the text the composer opened with, which
+  // text the site keeps of it (had, as composer_from says it), its account, and
+  // what stands beside the words (besideWords()), here and with the site
+  // (siteBeside()). unanswered says that no answer told what became of it: it
+  // can be posted all the same.
+  function keepComposerCopy(form, unanswered) {
     var body = form.querySelector('[data-stream-body]');
     var key = composerCopyKey(form);
     try {
       if (!key || !body || body.value.trim() === '') {
         return false;
       }
-      var others = otherComposerCopies(form);
-      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from') };
+      var others = copiesToLeave(form);
+      var before = ownComposerCopy(form);
+      var copy = { body: body.value, savedAt: copyTime(others), key: requestKey(form), from: body.defaultValue, page: composerField(form, 'composer_page'), had: composerField(form, 'composer_from'), account: composerField(form, 'form_account'), beside: besideWords(form), site: siteBeside(form), unanswered: unanswered === true || Boolean(before && before.unanswered) };
       storeCopies(key, others.concat([copy]));
       form.dataset.composerCopy = copy.savedAt;
       return true;
@@ -217,36 +296,75 @@
     var key = composerCopyKey(form);
     try {
       if (key) {
-        storeCopies(key, otherComposerCopies(form));
+        storeCopies(key, copiesToLeave(form));
       }
     } catch (error) {}
     delete form.dataset.composerCopy;
   }
 
-  // Puts the text kept while the browser was signed out back in an empty
-  // composer, and says so beside a Discard button. Where the site has filled
-  // the composer with the text that one was written on from, it takes its
-  // place: it is what was written last. The site can keep that text for the
-  // composer at another address too: this form then goes on from it, so nothing
-  // older is left there once this one is posted or discarded. A composer that
-  // holds another text says that one is kept.
-  function restoreComposerCopy(form, textarea) {
+  // Whether the site has saved the copy's text, whose answer never came.
+  // Resolves to null when it can't say.
+  function wasSaved(form, copy) {
+    var data = new FormData();
+    [['csrf_token', shared.csrfToken(form)], ['composer_saved', copy.key || ''], ['stream_body', copy.body]].forEach(function (field) { data.append(field[0], field[1]); });
+    return fetch(form.getAttribute('action'), { method: 'POST', body: data, credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'application/json' } }).then(function (response) {
+      return response.json();
+    }).then(function (answer) {
+      return answer && typeof answer.saved === 'boolean' ? answer.saved : null;
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  // Forgets the copies whose text the site has saved after all, and then calls
+  // done, at once where there is none to ask about.
+  function forgetSavedCopies(form, done) {
+    var key = composerCopyKey(form);
+    var unsure = composerCopies(form).filter(function (copy) { return copy.unanswered === true && copy.key; });
+    if (!unsure.length || !window.fetch) {
+      done();
+      return;
+    }
+    Promise.all(unsure.map(function (copy) { return wasSaved(form, copy); })).then(function (saved) {
+      var is = function (copy, answer) { return unsure.some(function (other, index) { return saved[index] === answer && other.savedAt === copy.savedAt && other.body === copy.body; }); };
+      try {
+        storeCopies(key, keptCopies(key).filter(function (copy) { return !is(copy, true); }));
+      } catch (error) {}
+      done(function (copy) { return is(copy, null); });
+    });
+  }
+
+  // Puts the text kept while the browser was signed out, or while the site
+  // didn't answer, back in an empty composer, and says so beside a Discard
+  // button. Where the site has filled the composer with the text that one was
+  // written on from, it takes its place: it is what was written last. The site
+  // can keep that text for the composer at another address too: this form then
+  // goes on from it, so nothing older is left there once this one is posted or
+  // discarded. A composer that holds another text says that one is kept.
+  // unknown tells of a copy that the site couldn't say whether it is posted.
+  // fill puts back what stood beside its words, and tells what to say of that.
+  function restoreComposerCopy(form, textarea, fill, unknown) {
     var key = composerCopyKey(form);
     adoptEarlierCopy(key, 'bonumark-autosave:' + composerCopyName(form));
     if (!textarea) {
       return;
     }
     var empty = textarea.value.trim() === '';
-    var copies = composerCopies(key);
+    var copies = composerCopies(form);
     // A composer that the site filled with a kept text has that copy as its own.
     var own = copies.filter(function (copy) { return copy.body === textarea.value; }).pop();
     var later = own || empty ? null : copies.filter(function (copy) { return isWrittenOnFrom(form, textarea, copy); }).pop();
+    if (own && !empty && own.beside && besideAsText(besideOfBoth(form, own)) !== besideAsText(besideWords(form))) {
+      // The same words, with another title, place or time since.
+      later = own;
+    }
     if (own || later) {
       form.dataset.composerCopy = (own || later).savedAt;
     }
     if (later) {
       textarea.value = later.body;
-      composerCopyLine(form, 'Restored what you wrote last, when you were signed out. It has not been posted.');
+      var had = fill(besideOfBoth(form, later));
+      composerCopyLine(form, 'Restored what you wrote last, ' + keptWhen(later) + had.what + '. ' + isPosted(later, unknown) + had.also);
     }
     var others = otherComposerCopies(form);
     if (!others.length) {
@@ -255,10 +373,11 @@
     if (empty) {
       var copy = others[0];
       textarea.value = copy.body;
+      var came = fill(copy.beside);
       form.dataset.composerCopy = copy.savedAt;
       setComposerFields(form, 'composer_from', 'composer_from', copy.had || '');
       shareCopyKey(form, copy);
-      composerCopyLine(form, 'Restored the text you were writing when you were signed out. It has not been posted.' + (others.length > 1 ? ' Another one comes next.' : ''), function () {
+      composerCopyLine(form, 'Restored the text you were writing ' + keptWhen(copy) + came.what + '. ' + isPosted(copy, unknown) + came.also + (others.length > 1 ? ' Another one comes next.' : ''), function () {
         if (!window.confirm(discardQuestion)) {
           return false;
         }
@@ -268,15 +387,25 @@
           return false;
         }
         textarea.value = '';
+        fill(null);
         setComposerFields(form, 'composer_from', 'composer_from', '');
-        restoreComposerCopy(form, textarea);
+        restoreComposerCopy(form, textarea, fill);
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
         textarea.focus();
         return true;
       });
     } else if (!later) {
-      composerCopyLine(form, 'This browser still keeps a text you wrote while you were signed out. It comes back once this one is posted or discarded.');
+      composerCopyLine(form, 'This browser still keeps a text you wrote ' + (others[0].unanswered ? keptWhen(others[0]) : 'while you were signed out') + '. It comes back once this one is posted or discarded.');
     }
+  }
+
+  function isPosted(copy, unknown) {
+    return unknown && unknown(copy) ? 'It may be posted already: look at your Stream and Drafts first.' : 'It has not been posted.';
+  }
+
+  // When the copy was kept, as the composer says it.
+  function keptWhen(copy) {
+    return copy.unanswered ? 'when this site did not answer' : 'when you were signed out';
   }
 
   // Discards the text of this form that the site keeps, as the button beside
@@ -286,7 +415,7 @@
     discard.method = 'post';
     discard.action = form.action;
     discard.hidden = true;
-    [['csrf_token', shared.csrfToken(form)], ['composer_discard', requestKey(form)]].concat(['return_to', 'composer_page', 'composer_from'].map(function (name) {
+    [['csrf_token', shared.csrfToken(form)], ['composer_discard', requestKey(form)]].concat(['form_account', 'return_to', 'composer_page', 'composer_from'].map(function (name) {
       return [name, composerField(form, name)];
     })).forEach(function (field) {
       var input = document.createElement('input');
@@ -380,22 +509,24 @@
   // Asks the composer endpoint for the composer as it opens now, for a form
   // that has key. Resolves to its form token and its request key, which is
   // key while the site knows it; to signedOut when the browser is signed out;
-  // and to null when it can't be told. Only the token and the key are read, so
-  // it asks with renew=1: shared text and notices stay for a composer that is
-  // shown.
+  // to what to say (shared.ofAnotherAccount()) when another account is signed
+  // in; and to null when it can't be told. Only the token and the key are read,
+  // so it asks with renew=1: shared text and notices stay for a composer that
+  // is shown.
   function askComposer(form, key) {
     var endpoint = coreEndpoint(form.getAttribute('data-stream-composer-endpoint'), ['admin/stream-composer.php']);
     var returnTo = form.querySelector('input[name="return_to"]');
     if (!endpoint || !window.fetch || !window.DOMParser) {
       return Promise.resolve(null);
     }
-    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1' + (key ? '&key=' + encodeURIComponent(key) : '') + '&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
+    var account = composerField(form, 'form_account');
+    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'renew=1' + (key ? '&key=' + encodeURIComponent(key) : '') + (account ? '&form_account=' + encodeURIComponent(account) : '') + '&return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
     return fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
       if (response.status === 204 || shared.isSignInPage(response)) {
         return { signedOut: true };
       }
       if (!response.ok) {
-        return null;
+        return shared.ofAnotherAccount(response);
       }
       return response.text().then(function (html) {
         var opened = new window.DOMParser().parseFromString(html, 'text/html').querySelector('[data-stream-form]');
@@ -410,7 +541,8 @@
   // the browser has been signed in again since this page opened, by a
   // remembered device or in another tab, with the new sign-in's form token
   // given to every form on the page and the form's request key replaced,
-  // unless the site knows it still; and to '' otherwise.
+  // unless the site knows it still; to what to say when that was another
+  // account; and to '' otherwise.
   function renewComposer(form) {
     var own = ownComposerCopy(form);
     return askComposer(form, own && own.key ? own.key : requestKey(form)).then(function (answer) {
@@ -419,6 +551,9 @@
       }
       if (answer.signedOut) {
         return 'signed-out';
+      }
+      if (answer.message) {
+        return answer;
       }
       if (answer.token === '' || answer.token === shared.csrfToken(form)) {
         return '';
@@ -483,6 +618,9 @@
     // answer be lost, it isn't older than what the site has.
     var own = ownComposerCopy(form);
     if (own && own.body !== form.querySelector('[data-stream-body]').value) { keepComposerCopy(form); }
+    noteSiteBeside(form);
+    // Whether an answer says what became of the text.
+    var told = false;
     return sendComposer(form).then(function (answer) {
       if (answer.result !== null) {
         return answer;
@@ -494,7 +632,12 @@
         if (state === 'renewed') {
           return sendComposer(form);
         }
+        if (state.message) {
+          told = true;
+          throw new Error(state.message);
+        }
         if (state === 'signed-out') {
+          told = true;
           var signedOut = new Error('You are signed out, so this was not posted. Your text and attachments are still here' + (keepComposerCopy(form) ? ', and this browser keeps your text' : '') + '. Sign in again in another tab, then try again.');
           signedOut.composerNotice = true;
           throw signedOut;
@@ -509,6 +652,7 @@
         failed.composerNotice = true;
         throw failed;
       }
+      told = !!result && (result.ok === true || typeof result.kept === 'boolean' || response.status < 500);
       if (!response.ok || !result || result.ok !== true) {
         // What this page has goes by another key from here on, when the text
         // it opened with was posted or discarded elsewhere. Once the site
@@ -528,7 +672,9 @@
       forgetComposerCopy(form);
       window.location.href = result.redirect;
     }).catch(function (error) {
-      notice.textContent = error && (error.composerNotice || (error.name !== 'SyntaxError' && error.name !== 'TypeError')) && error.message ? error.message : connectionFailed;
+      // Where the site can't have kept the text, or didn't say, this browser does.
+      notice.textContent = (error && (error.composerNotice || (error.name !== 'SyntaxError' && error.name !== 'TypeError')) && error.message ? error.message : connectionFailed)
+        + (!told && keepComposerCopy(form, true) ? ' This browser keeps your text too, until it is posted.' : '');
     }).finally(function () {
       form.dataset.composerSubmitting = '0';
       if (button) { button.disabled = false; button.textContent = readyLabel; button.classList.remove('is-busy'); }
@@ -1228,6 +1374,44 @@
         }
       }
 
+      // Puts back what stood beside the words of a kept copy, or takes it out
+      // again (null). A time that has passed comes back empty, and the text
+      // waits for another one. An earlier version's copy says nothing of it,
+      // and changes nothing. Returns what the composer says: what came back,
+      // and what could not.
+      function fillBeside(beside) {
+        if (beside === undefined) {
+          return { what: '', also: '' };
+        }
+        var fields = beside ? beside.fields || {} : {};
+        var also = '';
+        var advanced = ['stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots'];
+        ['stream_title'].concat(advanced).forEach(function (name) {
+          var field = form.querySelector('[name="' + name + '"]');
+          if (field) { field.value = fields[name] || ''; }
+        });
+        var time = scheduleInput ? fields.stream_scheduled_at || '' : '';
+        var passed = time !== '' && time <= (scheduleInput.getAttribute('data-stream-now') || '');
+        setScheduleActive(time !== '', false);
+        if (time !== '' && !passed) {
+          scheduleInput.value = time;
+        } else if (passed) {
+          also += ' The time you had chosen, ' + new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) + ', has passed. Choose another one, or cancel the schedule to post it now.';
+        }
+        var place = beside ? beside.place : null;
+        if (place || composerField(form, 'location_place_id') !== '') {
+          loadPlaces(form).then(function (places) { places.choose(form, place, fields.location_display_mode || ''); }).catch(function () {
+            if (place) { composerNotice(form, 'The place of this text, ' + place.name + ', could not be brought back. Choose it again before you post.'); }
+          });
+        }
+        if (beside && beside.files > 0) {
+          also += ' ' + (beside.files > 1 ? 'Its ' + beside.files + (beside.photos ? ' photos' : ' files') : 'Its ' + (beside.photos ? 'photo' : 'file')) + ' could not be kept. Attach ' + (beside.files > 1 ? 'them' : 'it') + ' again.';
+        }
+        var what = [fields.stream_title ? 'title' : '', place ? 'place' : '', time !== '' && !passed ? 'time' : '', advanced.some(function (name) { return fields[name]; }) ? 'advanced options' : ''].filter(Boolean);
+        var last = what.pop();
+        return { what: last ? ', with its ' + (what.length ? what.join(', ') + ' and ' : '') + last : '', also: also };
+      }
+
       if (scheduleToggle && schedulePanel) {
         scheduleToggle.addEventListener('click', function (event) {
           event.preventDefault();
@@ -1255,7 +1439,15 @@
       }
 
       if (textarea) {
-        restoreComposerCopy(form, textarea);
+        noteSiteBeside(form);
+        forgetSavedCopies(form, function (unknown) {
+          restoreComposerCopy(form, textarea, fillBeside, unknown);
+          // Once the site has answered; what is here before that is seen to below.
+          if (unknown) {
+            autoGrow();
+            scheduleLinkPreview();
+          }
+        });
         // Another tab has restored the copy of this one, and goes by its key.
         window.addEventListener('storage', function (event) {
           var own = event.key === composerCopyKey(form) ? ownComposerCopy(form) : null;
@@ -1376,7 +1568,8 @@
         return false;
       }
       var copies = keptCopies(key);
-      var copy = { body: textarea.value, contentHash: hashInput ? hashInput.value : '', changed: changed === true, savedAt: form.dataset.quickEditCopy || copyTime(copies) };
+      var account = form.querySelector('input[name="form_account"]');
+      var copy = { body: textarea.value, account: account ? account.value : '', contentHash: hashInput ? hashInput.value : '', changed: changed === true, savedAt: form.dataset.quickEditCopy || copyTime(copies) };
       storeCopies(key, copies.filter(function (other) { return other.savedAt !== copy.savedAt; }).concat([copy]));
       form.dataset.quickEditCopy = copy.savedAt;
       return true;
@@ -1402,12 +1595,14 @@
   function quickEditCopies(form, body) {
     var key = quickEditCopyKey(form);
     adoptEarlierCopy(key, 'bonumark-autosave:' + quickEditCopyName(form));
+    var account = form.querySelector('input[name="form_account"]');
+    var isOurs = function (copy) { return !copy.account || !account || copy.account === account.value; };
     var copies = keptCopies(key);
-    var left = copies.filter(function (copy) { return copy.body !== body; });
+    var left = copies.filter(function (copy) { return copy.body !== body || !isOurs(copy); });
     try {
       if (left.length !== copies.length) { storeCopies(key, left); }
     } catch (error) {}
-    return left.map(function (copy) {
+    return left.filter(isOurs).map(function (copy) {
       return { body: copy.body, contentHash: typeof copy.contentHash === 'string' ? copy.contentHash : '', changed: copy.changed === true, savedAt: copy.savedAt };
     });
   }
@@ -1417,7 +1612,8 @@
   // carries. Resolves to 'signed-out' when the browser is signed out; to
   // 'renewed' when the browser has been signed in again since this page
   // opened, by a remembered device or in another tab, with the new sign-in's
-  // form token given to every form on the page; and to '' otherwise.
+  // form token given to every form on the page; to what to say when that was
+  // another account; and to '' otherwise.
   function renewQuickEdit(form) {
     var endpoint = coreEndpoint(form.getAttribute('action'), ['admin/stream-quick-edit.php']);
     var id = form.querySelector('input[name="post_id"]');
@@ -1425,9 +1621,13 @@
       return Promise.resolve('');
     }
     var current = shared.csrfToken(form);
-    return shared.adminPageToken(new URL('quick-edit.php', endpoint).href + '?id=' + id.value).then(function (token) {
+    var account = form.querySelector('input[name="form_account"]');
+    return shared.adminPageToken(new URL('quick-edit.php', endpoint).href + '?id=' + id.value, account ? account.value : '').then(function (token) {
       if (token === '') {
         return 'signed-out';
+      }
+      if (token && token.message) {
+        return token;
       }
       if (token && token !== current) {
         shared.useToken(token);
@@ -1639,6 +1839,9 @@
           return renewQuickEdit(form).then(function (state) {
             if (state === 'renewed') {
               return sendQuickEdit(form);
+            }
+            if (state.message) {
+              throw new Error(state.message);
             }
             if (state === 'signed-out') {
               keepingCopy = keepQuickEditCopy(form, textarea, hashInput);

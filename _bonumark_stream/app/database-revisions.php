@@ -752,10 +752,23 @@ function bms_revision_original_author_id(array $revision): ?int
     return $revisionAuthorId > 0 ? $revisionAuthorId : null;
 }
 
-function bms_save_autosave(string $draftKey, array $fields, string $markdown): void
+/**
+ * Keeps $markdown as the signed-in user's autosave under $draftKey, in place
+ * of the copy that is there. With $stays, which is given that copy as
+ * bms_get_autosave() gives it, only where it doesn't answer true: the copy is
+ * held meanwhile, so two editors that autosave at once don't both write over
+ * what the other one kept. Returns whether it was kept.
+ */
+function bms_save_autosave(string $draftKey, array $fields, string $markdown, ?callable $stays = null): bool
 {
     if (!bms_is_installed()) {
-        return;
+        return false;
+    }
+    if ($stays !== null) {
+        return bms_retry_after_deadlock(static fn(): bool => bms_content_transaction(static function () use ($draftKey, $fields, $markdown, $stays): bool {
+            $there = bms_get_autosave($draftKey, true);
+            return ($there === null || !$stays($there)) && bms_save_autosave($draftKey, $fields, $markdown);
+        }));
     }
     $draftKey = substr(hash('sha256', trim($draftKey) !== '' ? $draftKey : 'editor'), 0, 64);
     $userId = bms_current_user_id();
@@ -780,15 +793,17 @@ function bms_save_autosave(string $draftKey, array $fields, string $markdown): v
         'markdown' => $markdown,
         'fields_json' => $fieldsJson ?: '{}',
     ]);
+    return true;
 }
 
-function bms_get_autosave(string $draftKey): ?array
+/** The signed-in user's autosave under $draftKey, or null. $hold holds it until the transaction that is open ends. */
+function bms_get_autosave(string $draftKey, bool $hold = false): ?array
 {
     if (!bms_is_installed()) {
         return null;
     }
     $draftKey = substr(hash('sha256', trim($draftKey) !== '' ? $draftKey : 'editor'), 0, 64);
-    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('autosaves') . ' WHERE draft_key = :draft_key AND user_id = :user_id LIMIT 1');
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('autosaves') . ' WHERE draft_key = :draft_key AND user_id = :user_id LIMIT 1' . ($hold ? ' FOR UPDATE' : ''));
     $stmt->execute(['draft_key' => $draftKey, 'user_id' => bms_current_user_id()]);
     $row = $stmt->fetch();
     if (!is_array($row)) {
@@ -800,6 +815,29 @@ function bms_get_autosave(string $draftKey): ?array
     }
     $row['fields'] = $fields;
     return $row;
+}
+
+/**
+ * Whether $autosave, as bms_get_autosave() gives it, is another editor's than
+ * $editor, and one $editor's owner wasn't shown: kept after the copy it was
+ * shown last, which its time and its editor name. Without a time it was shown
+ * none.
+ */
+function bms_autosave_is_unseen(array $autosave, string $editor, string $shownTime, string $shownEditor): bool
+{
+    $by = (string)($autosave['fields']['autosave_editor'] ?? '');
+    return $by !== $editor && ((string)$autosave['updated_at'] > $shownTime || ((string)$autosave['updated_at'] === $shownTime && $by !== $shownEditor));
+}
+
+/**
+ * Marks $autosave, which bms_get_autosave() gave, as written over an older
+ * version than the one that was just saved, and as kept after that save, so
+ * that the editor offers it. One that was kept in its place since stays as it is.
+ */
+function bms_keep_autosave_past_save(array $autosave): void
+{
+    bms_db()->prepare('UPDATE ' . bms_table('autosaves') . ' SET updated_at = NOW(), fields_json = ? WHERE id = ? AND updated_at = ? AND fields_json = ?')
+        ->execute([json_encode(['older' => true] + $autosave['fields'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), (int)$autosave['id'], (string)$autosave['updated_at'], (string)$autosave['fields_json']]);
 }
 
 /**
