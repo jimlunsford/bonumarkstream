@@ -5,7 +5,7 @@ An upgrade installs a release ZIP over your site. It keeps your settings, posts,
 Where to go:
 
 - **From v0.8.3, the last public release:** [the section below](#before-you-upgrade).
-- **From a development build, v0.8.7 to v0.8.13:** [Upgrading From a Development Build](#upgrading-from-a-development-build).
+- **From a development build, v0.8.4 to v0.8.13:** [Upgrading From a Development Build](#upgrading-from-a-development-build).
 - **From v0.8.2 or earlier:** [From v0.8.2 or Earlier](#from-v082-or-earlier).
 - **How to run it,** and what to do if it stops: [Upgrade paths](#upgrade-paths).
 
@@ -17,7 +17,7 @@ Bonumark Stream v0.8.13 is an unreleased development build only. This section is
 
 Every site:
 
-1. **Back up the database and the site files.** The upgrader saves a copy of the software only. An export is not a backup: Import brings back content, not accounts, comments or settings. A Database or Full export holds every account's email address and password hash, so keep it private.
+1. **Back up the database and the site files.** The upgrader saves a copy of the software only. An export is not a backup: Import brings back content, not accounts, comments or settings. A Database or Full export holds every account's email address and password hash, so keep it private, ones you made before too.
 2. **Copy out any text in an open editor or composer, then close those tabs** in every browser: the full editor, a Page's too, the Stream composer, Quick edit and Edit Profile. Close Admin's Settings pages too. The upgrade signs you out, and a tab opened before it can't save afterwards.
 3. **Finish or clear an import, and finish and download any export you need.** A preview made before the upgrade has to be made again, and an unfinished export is removed.
 4. **Copy older upgrade backups you want to keep** out of `_bonumark_stream/backups/upgrades/`. Finishing an upgrade keeps the three newest and removes the rest.
@@ -48,11 +48,11 @@ If you keep a PHP file of your own in `admin/` that uses Bonumark Stream's sign-
 
 15. **Move it out of `admin/`.** Admin opens only its own files.
 
-Then run the upgrade with Admin → System → Upgrade, or with the [owner-run script](#owner-run-cli-upgrade) where PHP may not change the site's files.
+Then run the upgrade. Where PHP may not change the site's files, use the [owner-run script](#owner-run-cli-upgrade): it finishes everything itself, and you sign in again afterwards. Otherwise, in Admin → System → Upgrade:
 
 - Upload the ZIP, press **Upload and Check Package**, then **Run Upgrade** once, and wait.
-- You are signed out. **Sign in again on that same page, in that same tab.** The page that follows finishes the upgrade and says **Upgrade complete**. If you close the tab or sign in somewhere else first, the site still runs the new version, but your own `.htaccess` lines and a few files are not finished: see step 9 of [After You Upgrade](#after-you-upgrade).
-- If v0.8.3 only says the upload failed, your server takes smaller files than the ZIP: see [Admin ZIP upgrade](#admin-zip-upgrade).
+- You are signed out. **Sign in again on that same page, in that same tab, straight away.** The page that follows finishes the upgrade and says **Upgrade complete**. If you closed the tab, open Admin again in the same browser: it goes to Upgrade and finishes. Until then the site runs the new version, but your own `.htaccess` lines and your own files in the software's folders are not back. Lines that keep visitors out, such as a password, don't work in that time. See step 9 of [After You Upgrade](#after-you-upgrade).
+- If v0.8.3 only says the upload failed, or "Invalid request token.", your server takes smaller files than the ZIP: see [Admin ZIP upgrade](#admin-zip-upgrade).
 - If an upgrade from v0.8.3 stops part way through copying files, finish it with the [manual deployment](server/MANUAL-DEPLOYMENT.md). See [An upgrade that was stopped](#an-upgrade-that-was-stopped).
 
 ### What Changes
@@ -104,8 +104,8 @@ The larger changes you will notice since v0.8.3. The release notes of each build
 
 Every site:
 
-1. **Sign in again.** Every session is signed out once, and a remembered device signs you back in. In the browser that ran the upgrade, see the last point of the run steps above.
-2. **Open Admin → System → System Check.** Confirm zero pending migrations and **Package integrity**, and that your theme is the one in use. If migrations are still pending, open an Admin page: they run then. Act on any row that warns or fails:
+1. **Sign in again.** Every session is signed out once, and a remembered device signs you back in. In the browser that ran the upgrade, sign in as the run steps above say.
+2. **Open Admin → System → System Check.** Confirm zero pending migrations and **Package integrity**, and that your theme is the one in use. If migrations are still pending, open an Admin page: they run then. If the site looks as it did before the upgrade, restart PHP or ask your host. Act on any row that warns or fails:
    - **Package integrity:** a file is missing or changed. Copy it from the release ZIP, as the row says.
    - **Private folder exposure:** your web server gives out Bonumark Stream's private folder. Fix the server rules, and on Nginx use the example.
    - **Server rules files**, **Media folder rules** or **Theme folder rules:** a rules file is missing or changed. Copy it from the release ZIP. Do the same for any file Upgrade says it could not write.
@@ -116,11 +116,11 @@ Every site:
    - **Account email addresses:** accounts that share an address. Change all but one.
 3. **Upload your profile picture and cover again, or remove them,** so that the files from before, with their location and camera data, are deleted.
 4. **Open Admin → System → Recovery,** its **Links** and **Editor** views, and restore the links and blocks you want back.
-5. **Check old titles and addresses.** Search Admin → Content, and Pages, for `\`, and correct a title or description that still has one; look at the Search title too. Look at the Meta Description and Slug of each Page, most of all drafts and Pages that were in Trash, and of drafts whose text you changed much, for words of an earlier text. Before you publish or rename a Page that is a draft now and was public once, check its Slug: its address may follow its title, so type the old Slug in the same save to keep it.
-6. **Check your check-ins.** Search Admin → Content for `Checked in at`. Fix each one whose place shows as City only or Approximate area, or whose place you hid after its first save: change Title, Search title and Meta description, and the Slug if it names the place. A new Slug gives the post a new address, and old links to it stop working.
+5. **Check old titles and addresses.** Search Admin → Content, and Pages, for `\`, and correct a title or description that still has one; look at the Search title too. Look at the Meta Description and Slug of each Page, most of all drafts and Pages that were in Trash, and of drafts whose text you changed much, for words of an earlier text. Before you publish or rename a Page that is a draft now and was public once, check its Slug: its address may follow its title, so type the old Slug in the same save to keep it. Then look at the scheduled posts in Admin → Content: one without a time never goes out, so give it one.
+6. **Check your check-ins.** Search Admin → Content for `Checked in at`. Fix each one whose place shows as City only or Approximate area, or whose place you hid after its first save: change Title, Search title and Meta description, and the Slug if it names the place. A new Slug gives the post a new address, and old links to it stop working. Look too at check-ins and photo posts you imported from a single Markdown file: one without text could show the file's settings as its text.
 7. **Open posts whose link you once took out.** Where the full editor shows a **Link Card** that stayed behind, tick **Remove this link card** and save.
 8. **Open Admin → Settings → Navigation.** An item marked **Not shown** points to a Page that isn't published, or to an address that no Page has.
-9. **If you added your own lines to the main `.htaccess`,** check they are there. If not, take them from the `.htaccess` in the newest folder of `_bonumark_stream/backups/upgrades/`, or, with shell access, run `php scripts/run-migrations.php --finish --upgrade-backup=/full/path/to/that/folder`, which puts them back. If your server runs no PHP at all without those lines, or one older than 8.1, put them back by FTP straight after the upgrade. See [Your own lines in .htaccess](INSTALL.md#your-own-lines-in-htaccess).
+9. **If you added your own lines to the main `.htaccess`, or files of your own in `assets/`, `docs/`, `admin/`, `api/` or `scripts/`,** check they are there. If not, the upgrade's last step didn't run. The lines are in the `.htaccess` in the newest folder of `_bonumark_stream/backups/upgrades/`, and the files in its `_removed-software/` folder. With shell access, `php scripts/run-migrations.php --finish --upgrade-backup=/full/path/to/that/folder` puts them back. A line you changed inside Bonumark Stream's own rules is never put back: copy it from that backup if you still need it. If your server runs no PHP at all without your lines, or one older than 8.1, put them back by FTP straight after the upgrade. See [Your own lines in .htaccess](INSTALL.md#your-own-lines-in-htaccess).
 10. **Check the public site, RSS, the sitemap** and, with ActivityPub on, WebFinger. With shell access, run `php scripts/deployment-check.php`.
 
 If you use a custom theme:
@@ -134,7 +134,7 @@ If you use ActivityPub:
 
 If you use the Remote API:
 
-14. **A client that embeds media uploaded in Admin, or uploaded before the upgrade, needs a new token** with the `media:read` scope. An image in a post's `content` or a caption is not limited this way: it can name any library file by its `/media/` address or stored file name, as before. A client that stores `content_hash` finds every post changed once.
+14. **A client that embeds media uploaded in Admin, or uploaded before the upgrade, needs a new token** with the `media:read` scope. An image in a post's `content` or a caption is not limited this way: it can name any library file by its `/media/` address or stored file name, as before. A client that stores `content_hash` finds every post changed once. Then test each client: the API now refuses a field of the wrong type (`invalid_field`), more than four media items in one post (`media_limit`), and an image named by the name it was uploaded with (`media_name_not_allowed`). See [Error responses](API.md#error-responses).
 15. **If a post shows a file the API sent where you meant your own,** name your file by its `/media/` address, or delete the API's file permanently in Admin → Media.
 
 If you think someone else may still be signed in to your account:
@@ -143,12 +143,12 @@ If you think someone else may still be signed in to your account:
 
 ## Upgrading From a Development Build
 
-For a site on v0.8.7 to v0.8.13. Run the upgrade as [Upgrade paths](#upgrade-paths) describes. A v0.8.4 or v0.8.5 build follows [the section for v0.8.3](#before-you-upgrade). Always do steps 1 to 4 of [Before You Upgrade](#before-you-upgrade), and steps 2 and 10 of [After You Upgrade](#after-you-upgrade). Then, by the version you have:
+For a site on v0.8.7 to v0.8.13. Run the upgrade as [Upgrade paths](#upgrade-paths) describes. A v0.8.4, v0.8.5 or v0.8.6 build follows [the section for v0.8.3](#before-you-upgrade). Always do steps 1 to 4 of [Before You Upgrade](#before-you-upgrade), and steps 2 and 10 of [After You Upgrade](#after-you-upgrade). Then, by the version you have:
 
 | Your version | Also do |
 | --- | --- |
 | v0.8.12 or v0.8.13 | Nothing else. A stopped upgrade is finished by running the same package again. |
-| v0.8.10 or v0.8.11 | Before: 5 and 9. After: 5, 6, 7, 8 and 12. A stopped upgrade needs the [manual deployment](server/MANUAL-DEPLOYMENT.md). If you restored links in Admin → System → Recovery before, check posts where several links share a text. |
+| v0.8.10 or v0.8.11 | Before: 5 and 9. After: 5, 6, 7, 8 and 12. A stopped upgrade needs the [manual deployment](server/MANUAL-DEPLOYMENT.md). If you restored links in Admin → System → Recovery before, check posts where several links share a text. If you use the Remote API, test each client as step 14 says. |
 | v0.8.8 or v0.8.9 | Everything for v0.8.10, and After: 13 and 15. |
 | v0.8.7 | Every step of the two lists for v0.8.3, except Before 8, 11 and 14, which v0.8.7 already asked for. |
 
