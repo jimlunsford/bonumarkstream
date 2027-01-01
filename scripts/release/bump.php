@@ -2,7 +2,7 @@
 /**
  * Move every version marker to a new version, then write the release manifest.
  *
- *   php scripts/release/bump.php [--dry-run] [--tree TREE] [--ledger FILE] VERSION
+ *   php scripts/release/bump.php [--dry-run] [--public YYYY-MM-DD] [--tree TREE] [--ledger FILE] VERSION
  *
  * TREE is this repository unless another folder is named, such as a worktree
  * of an earlier commit. FILE is the ledger of delivered builds, TREE's
@@ -11,6 +11,27 @@
  * VERSION must be greater than the last version in the ledger and than
  * TREE's VERSION, and no delivered build may have it: a number that was
  * delivered keeps its bytes forever.
+ *
+ * --public YYYY-MM-DD prepares a build that is to be the public release,
+ * published on that date. The lines and headings below then say what is
+ * true once it is out:
+ *
+ *   README.md          the "Latest public release" line names VERSION and
+ *                      the date, and the "Current development build" line
+ *                      is removed
+ *   docs/INSTALL.md    the opening names VERSION as the current public
+ *                      release
+ *   docs/UPGRADING.md  the heading is "## vVERSION public release"
+ *
+ * and the write-ups list the "**Publicly released <Month D, YYYY>.**" line
+ * the release notes need. Without --public the build is a development build.
+ *
+ * What the bump does with the version it moves from depends on the ledger. A
+ * version with a GitHub release keeps its section of docs/UPGRADING.md, and
+ * the new build gets a heading above it. Any other version's section moves to
+ * the new build, as a development build's does. A tree that was prepared as a
+ * public release the ledger does not record gets the ledger's latest public
+ * release back in README.md and docs/INSTALL.md.
  *
  * The markers are the lines that state the current version. Every one must
  * name TREE's VERSION before anything is written, so a marker that drifted
@@ -27,12 +48,13 @@
  *                                        "## Status", and the release line
  *                                        ("v0.8.x is the current development
  *                                        line") when it changes
- *   docs/INSTALL.md                      the development build line
+ *   docs/INSTALL.md                      the opening lines that name the
+ *                                        build and the public release
  *   docs/REMOTE-POSTING.md               "Current status in v...", and any
  *                                        "version" in its examples
- *   docs/UPGRADING.md                    the "## v... development build"
- *                                        heading and the headings in its
- *                                        section
+ *   docs/UPGRADING.md                    the "## v... development build" or
+ *                                        "## v... public release" heading and
+ *                                        the headings in its section
  *   SECURITY.md                          the supported versions table, when
  *                                        the release line changes: the new
  *                                        line is supported and the old one
@@ -63,9 +85,11 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/lib.php';
 
-const BMR_BUMP_USAGE = 'Usage: php scripts/release/bump.php [--dry-run] [--tree TREE] [--ledger FILE] VERSION';
+const BMR_BUMP_USAGE = 'Usage: php scripts/release/bump.php [--dry-run] [--public YYYY-MM-DD] [--tree TREE] [--ledger FILE] VERSION';
+const BMR_REPOSITORY_URL = 'https://github.com/jimlunsford/bonumarkstream';
 
 $dryRun = false;
+$publicDay = null;
 $tree = '';
 $ledgerPath = '';
 $new = '';
@@ -74,6 +98,13 @@ while ($arguments !== []) {
     $argument = (string)array_shift($arguments);
     if ($argument === '--dry-run') {
         $dryRun = true;
+    } elseif ($argument === '--public') {
+        $publicDay = (string)array_shift($arguments);
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $publicDay);
+        if ($parsed === false || $parsed->format('Y-m-d') !== $publicDay) {
+            bmr_fail(BMR_BUMP_USAGE . "\n--public takes the release date, such as 2027-01-05.", 2);
+        }
+        $publicDay = $parsed->format('F j, Y');
     } elseif ($argument === '--tree' || $argument === '--ledger') {
         $value = (string)array_shift($arguments);
         if ($value === '') {
@@ -137,10 +168,9 @@ $lineMarkers = [
     ['docs/API.md', '"version" in a status example', '/^ *"version": "{v}",?$/', 1, null],
     ['docs/openapi/bonumark-stream-api.json', 'info.version', '/^    "version": "{v}",$/', 1, 1],
     ['README.md', 'the "Current version" line', '/^- \*\*Current version:\*\* {v}/', 1, 1],
-    ['docs/INSTALL.md', 'the development build line', '/^Bonumark Stream v{v} is /', 1, 1],
     ['docs/REMOTE-POSTING.md', 'the "Current status in" heading', '/^## Current status in v{v}$/', 1, 1],
     ['docs/REMOTE-POSTING.md', '"version" in a status example', '/^ *"version": "{v}",?$/', 0, null],
-    ['docs/UPGRADING.md', 'the development build heading', '/^## v{v} development build$/', 1, 1],
+    ['docs/UPGRADING.md', 'the build\'s heading', '/^## v{v} (?:development build|public release)$/', 1, 1],
 ];
 
 $texts = [];
@@ -186,13 +216,53 @@ foreach ($lineMarkers as [$relative, $what, $pattern, $fewest, $most]) {
     }
 }
 
-// The headings in the build's section of docs/UPGRADING.md, such as
-// "### Before upgrading to v0.8.7", name the build too.
+// Whether the ledger records a GitHub release of a version.
+$onGitHub = static function (string $version) use ($builds): bool {
+    foreach ($builds as $build) {
+        if ((string)($build['version'] ?? '') === $version && in_array('GitHub release v' . $version, (array)($build['delivered_to'] ?? []), true)) {
+            return true;
+        }
+    }
+    return false;
+};
+// The latest public release the ledger records, and the date its release
+// notes give, for the lines that name it.
+$ledgerPublic = '';
+foreach ($builds as $build) {
+    $version = (string)($build['version'] ?? '');
+    if ($onGitHub($version) && ($ledgerPublic === '' || bmr_version_compare($version, $ledgerPublic) > 0)) {
+        $ledgerPublic = $version;
+    }
+}
+$ledgerPublicDay = '';
+if ($ledgerPublic !== '' && preg_match('/^\*\*Publicly released ([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})\.\*\*/m', (string)$read('docs/releases/v' . $ledgerPublic . '.md'), $match) === 1) {
+    $ledgerPublicDay = $match[1];
+}
+$latestLine = static fn(string $version, string $day): string => '- **Latest public release:** v' . $version . ', published ' . $day . '. [Download it]('
+    . BMR_REPOSITORY_URL . '/releases/tag/v' . $version . ') and read its [release notes](docs/releases/v' . $version . '.md).';
+$installPublic = static fn(string $version, string $day): string => 'Bonumark Stream v' . $version . ' is the current public release, published ' . $day
+    . '. Download the official, checksum-verified ZIP from [GitHub Releases](' . BMR_REPOSITORY_URL . '/releases/tag/v' . $version . ').';
+
+// The build's heading in docs/UPGRADING.md, and the headings in its section,
+// such as "### Before upgrading to v0.8.7", name the build too. A version
+// with a GitHub release keeps its section as it is, and the new build gets a
+// heading above it.
+$oldPrepared = false;
 $upgrading = $read('docs/UPGRADING.md');
+$newHeading = '## v' . $new . ' ' . ($publicDay === null ? 'development build' : 'public release');
 if ($upgrading !== null) {
     $lines = explode("\n", $upgrading);
-    $start = array_search('## v' . $old . ' development build', $lines, true);
-    if ($start !== false) {
+    foreach (['development build', 'public release'] as $kind) {
+        $start = array_search('## v' . $old . ' ' . $kind, $lines, true);
+        if ($start === false) {
+            continue;
+        }
+        $oldPrepared = $kind === 'public release';
+        if ($onGitHub($old)) {
+            $changes['docs/UPGRADING.md'] = [$start => $newHeading . "\n\n" . $lines[$start]];
+            continue;
+        }
+        $changes['docs/UPGRADING.md'][$start] = $newHeading;
         for ($index = $start + 1; $index < count($lines) && !str_starts_with($lines[$index], '## '); $index++) {
             if (str_starts_with($lines[$index], '###') && preg_match('/' . $oldPattern . '/', $lines[$index]) === 1) {
                 $changes['docs/UPGRADING.md'][$index] = (string)preg_replace('/' . $oldPattern . '/', $new, $lines[$index]);
@@ -201,11 +271,66 @@ if ($upgrading !== null) {
     }
 }
 
+// docs/INSTALL.md opens by naming the build, and the public release.
+$install = $read('docs/INSTALL.md');
+if ($install === null) {
+    $problems[] = 'docs/INSTALL.md is missing.';
+} else {
+    $lines = explode("\n", $install);
+    $opening = array_keys(preg_grep('/^Bonumark Stream v' . $anyVersion . ' is /', $lines) ?: []);
+    $own = array_keys(preg_grep('/^Bonumark Stream v' . $oldPattern . ' is /', $lines) ?: []);
+    if (count($own) !== 1) {
+        $problems[] = 'docs/INSTALL.md: one opening line should start "Bonumark Stream v' . $old . ' is "; found ' . count($own) . '.';
+    } elseif ($publicDay !== null) {
+        // One line, about the release this build is to be.
+        $changes['docs/INSTALL.md'][$own[0]] = $installPublic($new, $publicDay);
+        foreach (array_diff($opening, $own) as $index) {
+            $changes['docs/INSTALL.md'][$index] = null;
+        }
+    } elseif ($onGitHub($old) || $oldPrepared) {
+        // The one line names a release: write the development build's line
+        // above the latest public release's.
+        $release = $onGitHub($old) ? $old : $ledgerPublic;
+        $day = $onGitHub($old) && preg_match('/^\*\*Publicly released ([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})\.\*\*/m', (string)$read('docs/releases/v' . $old . '.md'), $match) === 1
+            ? $match[1] : $ledgerPublicDay;
+        if ($release === '' || $day === '') {
+            $problems[] = 'docs/INSTALL.md: no public release with a date in its release notes to name in the opening.';
+        } else {
+            $changes['docs/INSTALL.md'][$own[0]] = 'Bonumark Stream v' . $new . ' is a separate, unreleased development build, not the current public release. Its package and upgrade requirements are described in [the development notes](releases/v' . $new . '.md).'
+                . "\n" . $installPublic($release, $day);
+            foreach (array_diff($opening, $own) as $index) {
+                $changes['docs/INSTALL.md'][$index] = null;
+            }
+        }
+    } else {
+        $changes['docs/INSTALL.md'][$own[0]] = (string)preg_replace('/' . $oldPattern . '/', $new, $lines[$own[0]]);
+    }
+}
+
+// README.md's lines about the public release and the development build.
+$readme = $read('README.md');
+if ($readme !== null) {
+    $lines = explode("\n", $readme);
+    $latest = array_keys(preg_grep('/^- \*\*Latest public release:\*\* /', $lines) ?: []);
+    $developing = array_keys(preg_grep('/^- \*\*Current development build:\*\* /', $lines) ?: []);
+    if ($publicDay !== null) {
+        if (count($latest) !== 1) {
+            $problems[] = 'README.md: the "Latest public release" line should be there once; found ' . count($latest) . '.';
+        } else {
+            $changes['README.md'][$latest[0]] = $latestLine($new, $publicDay);
+            foreach ($developing as $index) {
+                $changes['README.md'][$index] = null;
+            }
+        }
+    } elseif ($oldPrepared && !$onGitHub($old) && $ledgerPublic !== '' && $ledgerPublicDay !== '' && count($latest) === 1) {
+        $changes['README.md'][$latest[0]] = $latestLine($ledgerPublic, $ledgerPublicDay);
+    }
+}
+
 // The release line: README.md names it, and SECURITY.md supports it. They
 // change only when the bump starts a new line, as 0.8.7 to 0.9.0 does.
 $oldLine = bmr_version_line($old);
 $newLine = bmr_version_line($new);
-$readme = $read('README.md');
 if ($readme !== null) {
     $lines = explode("\n", $readme);
     $named = [];
@@ -248,7 +373,7 @@ foreach ($changes as $relative => $changedLines) {
     foreach ($changedLines as $index => $line) {
         $lines[$index] = $line;
     }
-    $newTexts[$relative] = implode("\n", $lines);
+    $newTexts[$relative] = implode("\n", array_filter($lines, static fn(?string $line): bool => $line !== null));
 }
 foreach (['_bonumark_stream/PACKAGE.json' => ['version'], 'docs/openapi/bonumark-stream-api.json' => ['info', 'version']] as $relative => $path) {
     $before = json_decode((string)$texts[$relative], true);
@@ -280,7 +405,8 @@ foreach ($changes as $relative => $changedLines) {
     $oldLines = explode("\n", (string)$texts[$relative]);
     ksort($changedLines);
     foreach ($changedLines as $index => $line) {
-        fwrite(STDOUT, "\n" . $relative . ':' . ($index + 1) . "\n  - " . $oldLines[$index] . "\n  + " . str_replace("\n", "\n  + ", $line) . "\n");
+        fwrite(STDOUT, "\n" . $relative . ':' . ($index + 1) . "\n  - " . $oldLines[$index] . "\n"
+            . ($line === null ? '' : '  + ' . str_replace("\n", "\n  + ", $line) . "\n"));
     }
 }
 
@@ -292,14 +418,24 @@ if (!str_contains($after('CHANGELOG.md'), '## ' . $new . ' - ')) {
 if (!str_contains($after('_bonumark_stream/CHANGELOG.md'), '## ' . $new . ' - ')) {
     $writeUps[] = '_bonumark_stream/CHANGELOG.md: the "## ' . $new . ' - <name>" entry.';
 }
+$releasedLine = $publicDay === null ? '' : '**Publicly released ' . $publicDay . '.**';
 if (!is_file($tree . '/docs/releases/v' . $new . '.md')) {
-    $writeUps[] = 'docs/releases/v' . $new . '.md: the build notes, titled "# Bonumark Stream v' . $new . ': <name>". Stage the new file with git add.';
+    $writeUps[] = 'docs/releases/v' . $new . '.md: the build notes, titled "# Bonumark Stream v' . $new . ': <name>"' . ($publicDay === null ? '' : ', with the line "' . $releasedLine . '"') . '. Stage the new file with git add.';
+} elseif ($publicDay !== null && !str_contains((string)$read('docs/releases/v' . $new . '.md'), $releasedLine)) {
+    $writeUps[] = 'docs/releases/v' . $new . '.md: the line "' . $releasedLine . '".';
 }
-if (preg_match('/^- \*\*Current development build:\*\* (.*)$/m', $after('README.md'), $buildLine) !== 1 || !str_contains($buildLine[1], 'v' . $new)) {
+if ($publicDay === null && (preg_match('/^- \*\*Current development build:\*\* (.*)$/m', $after('README.md'), $buildLine) !== 1 || !str_contains($buildLine[1], 'v' . $new))) {
     $writeUps[] = 'README.md: the "Current development build" line under "## Status", for v' . $new . '.';
 }
+if ($publicDay !== null) {
+    $writeUps[] = 'README.md, docs/FEATURES.md and docs/INSTALL.md: the sentences that are only true before the release, such as "This describes `main`".';
+    $writeUps[] = 'CHANGELOG.md, _bonumark_stream/CHANGELOG.md and _bonumark_stream/PACKAGE.json: say nothing of an unreleased or development build for v' . $new . '.';
+}
 if (!str_contains($after('docs/UPGRADING.md'), 'Bonumark Stream v' . $new)) {
-    $writeUps[] = 'docs/UPGRADING.md: the text under "## v' . $new . ' development build", which says "Bonumark Stream v' . $new . '".';
+    $writeUps[] = 'docs/UPGRADING.md: the text under "' . $newHeading . '", which says "Bonumark Stream v' . $new . '".';
+}
+if ($oldPrepared && !$onGitHub($old) && str_contains((string)$read('docs/releases/v' . $old . '.md'), '**Publicly released ')) {
+    $writeUps[] = 'docs/releases/v' . $old . '.md says "Publicly released", and the ledger records no GitHub release of v' . $old . ': remove that line.';
 }
 if (preg_match_all('/^## .*\bafter v' . preg_quote($old, '/') . '\b.*not yet in a build.*$/m', $after('docs/UPGRADING.md'), $pending) > 0) {
     foreach ($pending[0] as $heading) {
