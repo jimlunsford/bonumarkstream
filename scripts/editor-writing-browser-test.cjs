@@ -701,7 +701,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
   });
   const pressAll = async (list) => {
     for (const one of list) {
-      if (Array.isArray(one)) { await putCaret(...one); } else if (/^\^/.test(one)) { await key('Control+' + one.slice(1)); } else if (/^(Shift\+)?Enter$/.test(one)) { await key(one); } else if (/^insert/.test(one)) { await page.click('[data-command="' + one + '"]'); } else { await page.keyboard.type(one); }
+      if (Array.isArray(one)) { await putCaret(...one); } else if (/^\^/.test(one)) { await key('Control+' + one.slice(1)); } else if (/^((Shift\+)?Enter|Backspace|Delete|Arrow\w+)$/.test(one)) { await key(one); } else if (/^insert/.test(one)) { await page.click('[data-command="' + one + '"]'); } else { await page.keyboard.type(one); }
     }
   };
 
@@ -755,7 +755,16 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     ]) {
       await fill(''); await page.click('#visual-editor'); await pressAll(keys);
       const seen = await markedLetters(); const stored = await read(); await mode('visual');
-      same([stored, await markedLetters(), await page.locator('#visual-editor a').evaluateAll((all) => all.map((link) => link.getAttribute('href')))], [expected, seen, [keys.find((one) => String(one).startsWith(u)) || u]], 'An address typed as ' + keys.map(String).join(' ') + ' is one link, with its marks');
+      same([stored, await markedLetters(), await page.locator('#visual-editor a').evaluateAll((all) => all.map((link) => link.getAttribute('href')))], [expected, seen, [keys.find((one) => String(one).startsWith('https://example.com/')) || u]], 'An address typed as ' + keys.map(String).join(' ') + ' is one link, with its marks');
+    }
+    // So they do in a line that something was taken out of, which the browser holds in pieces then.
+    for (const [start, keys, expected] of [
+      ['We had **fresh** coffee by the river.', [['fresh', 0, 5], 'Backspace', ['coffee', 0, 6], '^i'], 'We had *coffee* by the river.'],
+      ['- We had [fresh](/x) coffee.', [['fresh', 0, 5], 'Delete', ['coffee', 0, 6], '^b'], '- We had **coffee**.'],
+      ['We had coffee by the river.', [['coffee', 3], 'Shift+Enter', 'Backspace', ['river', 0, 5], '^b'], 'We had coffee by the **river**.'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await pressAll(keys);
+      same(await read(), expected, keys.map(String).join(' ') + ' in ' + start + ' marks the word');
     }
     // One undo takes back the press, and so does a second press.
     const stored = [];
@@ -770,6 +779,11 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       ['', ['^b', 'Before', 'Shift+Enter', '^b', 'after', bullets], '**Before**\n\n- after'],
       ['', ['One ', '^i', 'two', 'Shift+Enter', '^i', 'three', numbers], 'One *two*\n\n1. three'],
       ['Some **bold  \nafter** words  \nand more', [['after', 2], bullets], 'Some **bold**\n\n- **after** words\n\nand more'],
+      // Where Markdown has no way to write the mark in the address, all of it gets it.
+      [['See ', 'https://example.com/New_York_City', ' now', ['York', 0, 4], '^b'], 'See **https://example.com/New_York_City** now'],
+      [['See ', 'https://example.com/?a[]=rain', ' now', ['rain', 0, 4], '^b'], 'See **https://example.com/?a[]=rain** now'],
+      [['See ', 'https://example.com/__init__.py', ' now', ['init', 0, 4], '^i'], 'See *https://example.com/__init__.py* now'],
+      [['^b', 'https://example.com/list[2]', '^b', ' now', ['list', 0, 4], '^b'], 'https://example.com/list[2] now'],
       ['**_One  \ntwo_ three**', [['two', 1], numbers], '**_One_**\n\n1. **_two_ three**'],
     ]) {
       await fill(start); await page.click('#visual-editor'); await pressAll(keys.slice(0, -1));

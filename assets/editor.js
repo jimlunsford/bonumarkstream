@@ -1953,7 +1953,8 @@
   }
 
   // The addresses in a text that was typed, as Markdown reads them: where each
-  // begins and ends, and its link, which holds nothing yet. The last one comes
+  // begins and ends, its link, which holds nothing yet, and whether Markdown
+  // can write that with its address as its text (labels). The last one comes
   // first, so that a change at one leaves the places of the others.
   function mdTypedAddresses(text) {
     const found = [];
@@ -1962,10 +1963,10 @@
       template.innerHTML = mdRenderInline(address);
       const read = template.content.firstChild;
       const shown = read && read.nodeName === 'A' ? read.textContent : '';
-      if (shown === '' || address.indexOf(shown) !== 0 || !mdLinkWritten(read, '[' + shown + '](' + shown + ')')) { return address; }
+      if (shown === '' || address.indexOf(shown) !== 0) { return address; }
       const link = read.cloneNode(false);
       link.removeAttribute('data-md');
-      found.unshift({ from: offset, to: offset + shown.length, link: link });
+      found.unshift({ from: offset, to: offset + shown.length, link: link, labels: mdLinkWritten(read, '[' + shown + '](' + shown + ')') !== null });
       return address;
     });
     return found;
@@ -2004,7 +2005,7 @@
       mdTypedAddresses(texts.map(function (node) { return node.data; }).join('')).forEach(function (address) {
         const from = at(address.from);
         const to = at(address.to - 1);
-        if (from[0] === to[0]) { return; }
+        if (from[0] === to[0] || !address.labels) { return; }
         const range = document.createRange();
         range.setStart(from[0], from[1]);
         range.setEnd(to[0], to[1] + 1);
@@ -4151,17 +4152,42 @@
     return part.from > 0 ? part.node.splitText(part.from) : part.node;
   }
 
-  // Makes a link of an address that was typed, where range begins or ends in
-  // the middle of it: with bold or italics on a part of it, it stays one
-  // address. What is typed behind an address is no part of it.
-  function linkPartedAddresses(range) {
-    [range.startContainer, range.endContainer].forEach(function (node) { paneElement(node).normalize(); });
+  // An address that was typed stays one address where range begins or ends in
+  // the middle of it, to put mark on or to take it off there: it becomes a link,
+  // with the marks in its text. Where Markdown can't write that, as with "[" or
+  // with underscores beside the mark, range takes all of the address. What is
+  // typed behind an address is no part of it.
+  function keepAddressesWhole(range, mark, off) {
+    [range.startContainer, range.endContainer].map(paneElement).forEach(function (element) { element.normalize(); });
     ['start', 'end'].forEach(function (edge) {
       const text = range[edge + 'Container'];
       const offset = range[edge + 'Offset'];
-      if (text.nodeType !== Node.TEXT_NODE || text.parentElement.closest('a, code, pre, .editor-protected-block')) { return; }
+      if (text.nodeType !== Node.TEXT_NODE || hasPaneMark(text, mark) !== off || text.parentElement.closest('a, code, pre, .editor-protected-block')) { return; }
       const address = mdTypedAddresses(text.data).find(function (one) { return one.from < offset && offset < one.to; });
       if (!address) { return; }
+      const first = range.comparePoint(text, address.from) < 0;
+      const last = range.comparePoint(text, address.to) > 0;
+      const from = first ? range.startOffset : address.from;
+      const to = last ? range.endOffset : address.to;
+      // The link as it would be, in the other marks around it.
+      let whole = address.link.cloneNode(false);
+      [[address.from, from, off], [from, to, !off], [to, address.to, off]].forEach(function (part) {
+        if (part[0] === part[1]) { return; }
+        const letters = document.createTextNode(text.data.slice(part[0], part[1]));
+        whole.appendChild(part[2] ? document.createElement(PANE_MARKS[mark].tag) : letters);
+        if (part[2]) { whole.lastChild.appendChild(letters); }
+      });
+      Object.keys(PANE_MARKS).forEach(function (other) {
+        if (other === mark || !hasPaneMark(text, other)) { return; }
+        const around = document.createElement(PANE_MARKS[other].tag);
+        around.appendChild(whole);
+        whole = around;
+      });
+      if (!address.labels || mdShownOf(mdInlineText([whole], true)) !== mdShown([whole])) {
+        if (first) { range.setStart(text, address.from); }
+        if (last) { range.setEnd(text, address.to); }
+        return;
+      }
       if (address.to < text.length) { text.splitText(address.to); }
       const inside = address.from > 0 ? text.splitText(address.from) : text;
       // A text that moves takes no end of a range with it.
@@ -4237,7 +4263,7 @@
     const off = allMarked(covered, mark, true);
     if (!covered.some(function (part) { return part.shows && (!off || hasPaneMark(part.node, mark)); })) { return; }
     editPane(root, visual, function (pane, place) {
-      linkPartedAddresses(place);
+      keepAddressesWhole(place, mark, off);
       const parts = coveredLeaves(pane, place);
       // What else is selected, before and after what gets the mark: a line, a
       // block that stays as it is, or a part of code. It stays selected.
