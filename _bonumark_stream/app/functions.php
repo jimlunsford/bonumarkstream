@@ -186,7 +186,7 @@ function bms_default_settings(): array
 function bms_default_config(): array
 {
     return bms_default_settings() + [
-        'version' => '0.8.13',
+        'version' => '0.8.14',
         'mail_sendmail_path' => '/usr/sbin/sendmail',
         'security_salt' => '',
         // Reverse proxies whose X-Forwarded-For is used; see config.sample.php.

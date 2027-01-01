@@ -4,14 +4,14 @@ An upgrade installs a release ZIP over your site. It keeps your settings, posts,
 
 Where to go:
 
-- **From v0.8.3, the last public release:** [the section below](#before-you-upgrade).
+- **From v0.8.3, the public release before this one:** [the section below](#before-you-upgrade).
 - **From a development build, v0.8.4 to v0.8.13:** [Upgrading From a Development Build](#upgrading-from-a-development-build).
 - **From v0.8.2 or earlier:** [From v0.8.2 or Earlier](#from-v082-or-earlier).
 - **How to run it,** and what to do if it stops: [Upgrade paths](#upgrade-paths).
 
-## v0.8.13 development build
+## v0.8.14 public release
 
-Bonumark Stream v0.8.13 is an unreleased development build only. This section is for an owner who comes from v0.8.3, the last public release, and covers everything since, so you don't need the builds in between. The package is `bonumark-stream-v0.8.13.zip`. See the [development build notes](releases/v0.8.13.md).
+Bonumark Stream v0.8.14 is the current public release. This section is for an owner who comes from v0.8.3, the public release before it, and covers everything since, so you don't need the builds in between. The package is `bonumark-stream-v0.8.14.zip`. See the [release notes](releases/v0.8.14.md).
 
 ### Before You Upgrade
 
@@ -21,7 +21,7 @@ Every site:
 2. **Copy out any text in an open editor or composer, then close those tabs** in every browser: the full editor, a Page's too, the Stream composer, Quick edit and Edit Profile. Close Admin's Settings pages too. The upgrade signs you out, and a tab opened before it can't save afterwards.
 3. **Finish or clear an import, and finish and download any export you need.** A preview made before the upgrade has to be made again, and an unfinished export is removed.
 4. **Copy older upgrade backups you want to keep** out of `_bonumark_stream/backups/upgrades/`. Finishing an upgrade keeps the three newest and removes the rest.
-5. **Take away symbolic links of your own** in `admin/`, `api/`, `assets/`, `docs/`, `scripts/` and the software's other folders, for the time of the upgrade. v0.8.3 copies everything such a link leads to into its backup, which can need far more disk space than the upgrade.
+5. **Take away symbolic links of your own** in `admin/`, `api/`, `assets/`, `docs/`, `scripts/` and the software's other folders, for the time of the upgrade. v0.8.3 copies everything such a link leads to into its backup, which can need far more disk space than the upgrade. Put them back when the upgrade is done.
 6. **Check the free disk space.** An upgrade needs some 20 MB for a moment, and your hosting account's limit counts too.
 7. **Check that PHP's mbstring extension is on.** It is required now, and most hosts have it. Ask your host if you don't know.
 8. **Look at `_bonumark_stream/config.php`.** If a database port is written as `;port=`, change it to `host:port`, as in `'host' => '127.0.0.1:3307'`. A semicolon in the database host or name is refused. Keep `security_salt` unchanged.
@@ -117,12 +117,14 @@ Every site:
    - **Account email addresses:** accounts that share an address. Change all but one.
 3. **Upload your profile picture and cover again, or remove them,** so that the files from before, with their location and camera data, are deleted.
 4. **Open Admin → System → Recovery,** its **Links** and **Editor** views, and restore the links and blocks you want back.
-5. **Check old titles and addresses.** Search Admin → Content, and Pages, for `\`, and correct a title or description that still has one; look at the Search title too. Look at the Meta Description and Slug of each Page, most of all drafts and Pages that were in Trash, and of drafts whose text you changed much, for words of an earlier text. Before you publish or rename a Page that is a draft now and was public once, check its Slug: its address may follow its title, so type the old Slug in the same save to keep it. Then look at the scheduled posts in Admin → Content: one without a time never goes out, so give it one.
+5. **Check old titles and addresses.** If your tagline or footer text stops short at a `<`, such as `I` for `I <3 this`, type it again in Admin → Settings → General or Site identity. Search Admin → Content, and Pages, for `\`, and correct a title or description that still has one; look at the Search title too. Look at the Meta Description and Slug of each Page, most of all drafts and Pages that were in Trash, and of drafts whose text you changed much, for words of an earlier text. Clear such a field and save to have it made again; a new Slug changes a published Page's address. Before you publish or rename a Page that is a draft now and was public once, check its Slug: its address may follow its title, so type the old Slug in the same save to keep it. Then look at the scheduled posts in Admin → Content: one without a time never goes out, so give it one.
 6. **Check your check-ins.** Search Admin → Content for `Checked in at`. Fix each one whose place shows as City only or Approximate area, or whose place you hid after its first save: change Title, Search title and Meta description, and the Slug if it names the place. A new Slug gives the post a new address, and old links to it stop working. Look too at check-ins and photo posts you imported from a single Markdown file: one without text could show the file's settings as its text.
-7. **Open posts whose link you once took out.** Where the full editor shows a **Link Card** that stayed behind, tick **Remove this link card** and save.
+7. **Open posts whose link you once took out.** Where the full editor shows a **Link Card** that stayed behind, tick **Remove this link card** and save. Look too at imported posts that had tags and that you saved in the full editor since: that save could take the tags away. To get them back, open the post's revisions, use **Restore Over Current** on one from before that save, then put your newer text back and save.
 8. **Open Admin → Settings → Navigation.** An item marked **Not shown** points to a Page that isn't published, or to an address that no Page has.
 9. **If you added your own lines to the main `.htaccess`, or files of your own in `assets/`, `docs/`, `admin/`, `api/` or `scripts/`,** check they are there. If not, the upgrade's last step didn't run. The lines are in the `.htaccess` in the newest folder of `_bonumark_stream/backups/upgrades/`, and the files in its `_removed-software/` folder. With shell access, `php scripts/run-migrations.php --finish --upgrade-backup=/full/path/to/that/folder` puts them back. A line you changed inside Bonumark Stream's own rules is never put back: copy it from that backup if you still need it. If your server runs no PHP at all without your lines, or one older than 8.1, put them back by FTP straight after the upgrade. See [Your own lines in .htaccess](INSTALL.md#your-own-lines-in-htaccess).
 10. **Check the public site, RSS, the sitemap** and, with ActivityPub on, WebFinger. With shell access, run `php scripts/deployment-check.php`.
+
+When you are done with this whole list, clear out what older versions left behind. A Database or Full export made by v0.8.3 or earlier holds the SMTP password as you typed it: delete it, or keep it where only you can read it. Each folder in `_bonumark_stream/backups/upgrades/` holds a copy of `config.php`, and other accounts on the same server may be able to read those that v0.8.7 or earlier made, this upgrade's from v0.8.3 too: delete the folders you don't need, and give `_bonumark_stream/config.php` in the others the same permissions as your site's own.
 
 If you use a custom theme:
 
@@ -135,7 +137,7 @@ If you use ActivityPub:
 
 If you use the Remote API:
 
-14. **A client that embeds media uploaded in Admin, or uploaded before the upgrade, needs a new token** with the `media:read` scope. An image in a post's `content` or a caption is not limited this way: it can name any library file by its `/media/` address or stored file name, as before. A client that stores `content_hash` finds every post changed once. Then test each client: the API now refuses a field of the wrong type (`invalid_field`), more than four media items in one post (`media_limit`), and an image named by the name it was uploaded with (`media_name_not_allowed`). See [Error responses](API.md#error-responses).
+14. **A client that embeds media uploaded in Admin, or uploaded before the upgrade, needs a new token** with the `media:read` scope. An image in a post's `content` or a caption is not limited this way: it can name any library file by its `/media/` address or stored file name, as before. A client that stores `content_hash` finds every post changed once, and `metadata.location` no longer has a `category`. Then test each client: the API now refuses a field of the wrong type (`invalid_field`), more than four media items in one post (`media_limit`), and an image named by the name it was uploaded with (`media_name_not_allowed`). See [Error responses](API.md#error-responses).
 15. **If a post shows a file the API sent where you meant your own,** name your file by its `/media/` address, or delete the API's file permanently in Admin → Media.
 
 If you think someone else may still be signed in to your account:

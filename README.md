@@ -18,7 +18,7 @@ A test site with invented sample content and Midnight Ledger, the bundled theme.
 
 ## What It Does
 
-This describes `main`. Some of it is newer than the latest public release, and the [changelog](CHANGELOG.md) says what each build added.
+This describes the latest public release, v0.8.14. The [changelog](CHANGELOG.md) says what each release added.
 
 **Publishing.** The owner writes in the composer at the top of their own Stream: post now, schedule for later, save a draft, or continue in the full editor, which has a visual mode and a Markdown mode. A post can carry a gallery of up to four photos, a link preview, or a check-in at a place. Pinned posts stay above the timeline, Pages hold what isn't a post, and Stream Posts and Pages keep their revisions to compare and restore. What you type is kept when a save is refused or your sign-in ends, and the composer keeps a text that wasn't posted. Recovery puts back links and blocks that the editors of v0.5.0 to v0.8.7 rewrote. Details: the [Markdown reference](docs/MARKDOWN.md), [what is kept](docs/INSTALL.md#what-you-write-is-kept), [pinned posts](docs/INSTALL.md#pinned-posts), the [Page lifecycle](docs/PAGE-LIFECYCLE.md), and the [feature list](docs/FEATURES.md#publishing).
 
@@ -65,7 +65,7 @@ To install:
 
 1. Download the release ZIP from [GitHub Releases](https://github.com/jimlunsford/bonumarkstream/releases).
 2. Upload its contents to the web root or a subfolder.
-3. Open `install.php`. From v0.8.7 on, the installer asks for a one-time setup key, which it writes to `_bonumark_stream/setup-key.php`: open that file with your file manager or FTP and paste the key. v0.8.3 asks for none.
+3. Open `install.php`. The installer asks for a one-time setup key, which it writes to `_bonumark_stream/setup-key.php`: open that file with your file manager or FTP and paste the key.
 4. Confirm the server checks, enter the database details, and create the Admin account.
 5. Sign in at `/admin/`.
 
@@ -73,9 +73,8 @@ A new site starts empty, with no sample posts or Pages. The [install guide](docs
 
 ## Status
 
-- **Latest public release:** v0.8.3, published November 4, 2026. [Download it](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3) and read its [release notes](docs/releases/v0.8.3.md).
-- **Current development build:** v0.8.13, Kept Words, the Visual Editor, and Imports. It is not a public release, and v0.8.3 stays the official download. Read the owner actions in its [release notes](docs/releases/v0.8.13.md) before upgrading.
-- **Current version:** 0.8.13, the version `main` carries until the next build. A site should run a release, not `main`.
+- **Latest public release:** v0.8.14, published January 1, 2027. [Download it](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.14) and read its [release notes](docs/releases/v0.8.14.md).
+- **Current version:** 0.8.14, the version `main` carries until the next build. A site should run a release, not `main`.
 - **Pre-1.0:** Bonumark Stream is under active pre-1.0 development. v0.8.x is the current development line, so APIs, internals, installer behavior, and other pre-1.0 details may still change before 1.0. Back up and test before running it on a site that matters.
 - **Not done yet:** what is left before the next public release, and the backlog, are in the [roadmap](https://github.com/jimlunsford/bonumarkstream/blob/main/docs/development/ROADMAP.md).
 

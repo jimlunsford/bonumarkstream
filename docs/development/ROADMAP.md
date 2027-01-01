@@ -25,15 +25,15 @@ Other records:
 As of 2027-01-01:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
-- **Latest delivered build:** v0.8.13 (`d563b23`), a development build, delivered 2027-01-01. Not a public release. It packages Work 95.
+- **Latest delivered build:** v0.8.14 (`372a51c`), delivered 2027-01-01. It is v0.8.13's code with the docs and the README of Work 96, and it is the public release when the owner publishes it. Not published yet.
 - **`main`:** `VERSION` reads 0.8.13.
-- **Next build number:** 0.8.14, meant as the next public release, on the owner's go.
+- **Next build number:** 0.8.15.
 - **Active Work:** none. Work 96 made the docs and the README ready for a public release. v0.8.13 is built and delivered. Work 95 was the last round before it: the owner chose what is in it from what was still open after v0.8.12. It was done in four parts, one after another: 95-1, a leaner CI and what could fail a run by chance; 95-2, texts that are kept in the full editor and the composer; 95-3, the Visual editor and Admin's screens; 95-4, revisions, comments, imports, exports and ActivityPub. The area-by-area reviews are done, all twelve areas, and what they found is fixed in v0.8.12 or was decided. After v0.8.13 no further round of fixes is planned. A public release is the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
-**Version:** 0.8.14, meant as the next public release, on the owner's go. It is v0.8.13's code with the docs and the README of Work 96.
+**Version:** 0.8.14, built on 2027-01-01. It is v0.8.13's code with the docs and the README of Work 96, and it is the public release when the owner publishes it.
 
 **Scope:** everything since v0.8.3, the last public release.
 
@@ -173,7 +173,7 @@ These ship in v0.8.9, delivered as a development build on 2026-12-17.
 
 Details are in the Backlog.
 
-1. The owner's call on a public release, its notes, its tag and the "Latest" marker
+1. The owner's go to merge the build, and for the tag, the GitHub release and the "Latest" marker
 
 ### Gates
 
@@ -199,7 +199,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 11. **The build, 0.8.12.** Done: delivered on 2026-12-31 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 12. **The build, 0.8.13.** Done: delivered on 2027-01-01 as a development build. No further round of fixes is planned after it. A public release, its tag and the "Latest" marker each need the owner's go.
 13. **The docs and the README for the public release.** Done, in Work 96.
-14. **The build, 0.8.14.** Decided: the next build, meant as the public release on the owner's go.
+14. **The build, 0.8.14.** Done: delivered on 2027-01-01. It is the public release when the owner publishes it.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 

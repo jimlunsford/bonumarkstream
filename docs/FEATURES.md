@@ -1,6 +1,6 @@
 # Features
 
-Every feature of Bonumark Stream, by area. The [README](../README.md#what-it-does) sums them up, and each area here links the documents with the details. This list describes `main`; some of it is newer than the latest public release, and the [changelog](../CHANGELOG.md) says what each build added.
+Every feature of Bonumark Stream, by area. The [README](../README.md#what-it-does) sums them up, and each area here links the documents with the details. This list describes v0.8.14, and the [changelog](../CHANGELOG.md) says what each release added.
 
 ## Publishing
 
