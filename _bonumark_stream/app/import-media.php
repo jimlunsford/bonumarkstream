@@ -496,11 +496,15 @@ function bms_import_pictures_token(string $previewToken): string
 /**
  * The remote images an import copies into Media, fetched in steps. A step
  * fetches those of the item it has come to until its time is up, and keeps
- * each as it comes, in a private folder. The next step goes on with the next
- * one, also when the server ended the step while it waited. How often in a
- * row a server kept a step waiting and didn't answer counts for the whole
- * import: after SILENT times it isn't asked again. One that refuses at once,
- * as while it starts again, costs nothing, and is.
+ * each as it comes, in a private folder. It reads each there too, as Media
+ * keeps it (bms_media_read_ahead()), so many large ones take as many steps as
+ * they need, and the step that writes the item only stores them. The next
+ * step goes on with the next one, also when the server ended the step
+ * meanwhile. How often in a row a server kept a step waiting and didn't
+ * answer counts for the whole import: after SILENT times it isn't asked
+ * again. One that refuses at once, as while it starts again, costs nothing,
+ * and is. Where each was copied to is kept for the whole import, so one that
+ * a later item uses too isn't fetched again.
  */
 final class BMS_ImportPictures
 {
@@ -527,23 +531,26 @@ final class BMS_ImportPictures
     /**
      * The images $fetches names (bms_import_item_remote_image_fetches()) for
      * the item at $position, each as bms_import_download_remote_images()
-     * gives it, or null when $deadline (a microtime) came first and there are
-     * more to fetch. One is fetched in any case, so every step gets on. Throws
+     * gives it, with what bms_media_read_ahead() read in it as read, or null
+     * when $deadline (a microtime) came first and there is more to do. One is
+     * fetched or read in any case, so every step gets on. Throws
      * BMS_ImportPreviewGone when the preview was cleared meanwhile, and what
      * is kept with it.
      *
      * @param array<string,string> $fetches address => address to fetch
-     * @return array<string,array{path:string,mime:string,size:int,filename:string}|Throwable>|null
+     * @return array<string,array{path:string,mime:string,size:int,filename:string,read?:array<string,mixed>}|Throwable>|null
      */
     public function fetch(int $position, array $fetches, float $deadline): ?array
     {
         if ($this->state['asking'] !== []) {
-            // The server ended the request that waited for this one.
+            // The server ended the request that waited for this one, or read it.
             [$asked, $server] = $this->state['asking'];
-            $this->state['silent'][$server] = (int)($this->state['silent'][$server] ?? 0) + 1;
+            if ($server !== '') {
+                $this->state['silent'][$server] = (int)($this->state['silent'][$server] ?? 0) + 1;
+            }
             $this->state['ended'][$asked] = (int)($this->state['ended'][$asked] ?? 0) + 1;
             if ($this->state['ended'][$asked] > 1) {
-                $this->state['pictures'][$asked] = ['error' => 'Its server takes longer to send it than this one lets a request run.'];
+                $this->state['pictures'][$asked] = ['error' => $server !== '' ? 'Its server takes longer to send it than this one lets a request run.' : 'Reading it takes more time or memory than this server lets a request have.'];
             }
             $this->state['asking'] = [];
         }
@@ -552,46 +559,123 @@ final class BMS_ImportPictures
             $this->state['position'] = $position;
         }
         $images = [];
-        $asked = false;
+        $worked = false;
         $keeps = true;
         foreach ($fetches as $url => $href) {
             $key = hash('sha256', (string)$url);
-            $kept = $this->kept($key);
-            if ($kept !== null) {
-                $images[$url] = $kept;
-                continue;
+            $image = $this->kept($key);
+            if ($image === null) {
+                $server = strtolower((string)parse_url((string)$href, PHP_URL_HOST));
+                if ((int)($this->state['silent'][$server] ?? 0) >= self::SILENT) {
+                    $images[$url] = new RuntimeException($server . ' did not answer ' . self::SILENT . ' times in a row, so this import asks it no more.');
+                    continue;
+                }
+                // What can't be kept is fetched in one go, as the next step would
+                // start again.
+                if ($worked && $keeps && microtime(true) >= $deadline) {
+                    $this->waiting = ['position' => $position, 'done' => count($images), 'total' => count($fetches)];
+                    return null;
+                }
+                $worked = true;
+                $this->state['asking'] = [$key, $server];
+                $keeps = $this->save();
+                $began = microtime(true);
+                $image = bms_import_download_remote_images([$url => $href])[$url];
+                $waited = microtime(true) - $began >= self::WAITED;
+                if ($this->made && !is_dir($this->folder)) {
+                    bms_import_discard_remote_images([$image]);
+                    throw new BMS_ImportPreviewGone();
+                }
+                $this->state['asking'] = [];
+                if (!$image instanceof BMS_ImportServerSilent) {
+                    unset($this->state['silent'][$server]);
+                } elseif ($waited) {
+                    $this->state['silent'][$server] = (int)($this->state['silent'][$server] ?? 0) + 1;
+                }
+                unset($this->state['ended'][$key]);
+                $image = $this->keep($key, $image);
+                $keeps = $this->save() && $keeps && $this->kept($key) !== null;
             }
-            $server = strtolower((string)parse_url((string)$href, PHP_URL_HOST));
-            if ((int)($this->state['silent'][$server] ?? 0) >= self::SILENT) {
-                $images[$url] = new RuntimeException($server . ' did not answer ' . self::SILENT . ' times in a row, so this import asks it no more.');
-                continue;
+            // One that isn't kept is read as it is stored.
+            if ($keeps && is_array($image) && !isset($image['read'])) {
+                if ($worked && microtime(true) >= $deadline) {
+                    $this->waiting = ['position' => $position, 'done' => count($images), 'total' => count($fetches)];
+                    return null;
+                }
+                $worked = true;
+                $image = $this->read($key, $image);
             }
-            // What can't be kept is fetched in one go, as the next step would
-            // start again.
-            if ($asked && $keeps && microtime(true) >= $deadline) {
-                $this->waiting = ['position' => $position, 'done' => count($images), 'total' => count($fetches)];
-                return null;
-            }
-            $asked = true;
-            $this->state['asking'] = [$key, $server];
-            $keeps = $this->save();
-            $began = microtime(true);
-            $image = bms_import_download_remote_images([$url => $href])[$url];
-            $waited = microtime(true) - $began >= self::WAITED;
-            if ($this->made && !is_dir($this->folder)) {
-                bms_import_discard_remote_images([$image]);
-                throw new BMS_ImportPreviewGone();
-            }
-            $this->state['asking'] = [];
-            if (!$image instanceof BMS_ImportServerSilent) {
-                unset($this->state['silent'][$server]);
-            } elseif ($waited) {
-                $this->state['silent'][$server] = (int)($this->state['silent'][$server] ?? 0) + 1;
-            }
-            $images[$url] = $this->keep($key, $image);
-            $keeps = $this->save() && $keeps && $this->kept($key) !== null;
+            $images[$url] = $image;
         }
         return $images;
+    }
+
+    /**
+     * Read the image $image, kept under $key, as Media keeps it.
+     *
+     * @param array{path:string,mime:string,size:int,filename:string} $image
+     * @return array{path:string,mime:string,size:int,filename:string,read:array<string,mixed>}|Throwable
+     */
+    private function read(string $key, array $image): array|Throwable
+    {
+        $this->state['asking'] = [$key, ''];
+        $this->save();
+        $path = $this->folder . '/' . $key . '-read';
+        try {
+            $read = bms_media_read_ahead(bms_import_remote_image_file($image), $path);
+        } catch (Throwable $e) {
+            $read = $e;
+        }
+        if (!is_dir($this->folder)) {
+            throw new BMS_ImportPreviewGone();
+        }
+        $this->state['asking'] = [];
+        unset($this->state['ended'][$key]);
+        if ($read instanceof Throwable) {
+            $this->keep($key, $read);
+            @unlink($path);
+        } else {
+            @chmod($path, 0600);
+            $this->state['pictures'][$key]['read'] = $read;
+        }
+        $this->save();
+        @unlink($image['path']);
+        return $read instanceof Throwable ? $read : ['path' => $path, 'read' => $read] + $image;
+    }
+
+    /**
+     * Where this import has copied images to already, by the address each came
+     * from: those the Media Library still has.
+     *
+     * @return array<string,string>
+     */
+    public function copied(): array
+    {
+        $copied = [];
+        foreach (is_file($this->folder . '/copied') ? (array)@file($this->folder . '/copied', FILE_IGNORE_NEW_LINES) : [] as $line) {
+            $line = json_decode((string)$line, true);
+            if (is_array($line) && is_string($line[0] ?? null) && is_string($line[1] ?? null)) {
+                $copied[$line[0]] = $line[1];
+            }
+        }
+        $paths = array_map('bms_import_local_url_to_media_path', $copied);
+        $there = [];
+        foreach (array_chunk(array_values(array_unique($paths)), 500) as $chunk) {
+            $media = bms_db()->prepare('SELECT public_path FROM ' . bms_table('media') . " WHERE trashed_at IS NULL AND public_path IN (" . implode(', ', array_fill(0, count($chunk), '?')) . ')');
+            $media->execute($chunk);
+            $there += array_fill_keys($media->fetchAll(PDO::FETCH_COLUMN), true);
+        }
+        return array_filter($copied, static fn(string $url): bool => isset($there[$paths[$url]]) && bms_media_file_exists($paths[$url]), ARRAY_FILTER_USE_KEY);
+    }
+
+    /** Note where images are copied to, for copied(), as their item is written. @param array<string,string> $copied */
+    public function note(array $copied): void
+    {
+        $lines = implode('', array_map(static fn(string $url, string $local): string => json_encode([$url, $local], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n", array_keys($copied), $copied));
+        if ($lines !== '' && is_dir($this->folder)) {
+            @file_put_contents($this->folder . '/copied', $lines, FILE_APPEND);
+            @chmod($this->folder . '/copied', 0600);
+        }
     }
 
     /** The item fetch() returned null for, how many of its images are there, and how many it has. @return array{position:int,done:int,total:int} */
@@ -614,21 +698,23 @@ final class BMS_ImportPictures
         foreach ($this->state['pictures'] as $key => $kept) {
             if (!isset($kept['error'])) {
                 @unlink($this->folder . '/' . $key);
+                @unlink($this->folder . '/' . $key . '-read');
             }
         }
         $this->state['pictures'] = [];
         $this->state['ended'] = [];
     }
 
-    /** What was kept under $key, as bms_import_download_remote_images() gives it, or null. @return array{path:string,mime:string,size:int,filename:string}|RuntimeException|null */
+    /** What was kept under $key, as fetch() gives it, or null. @return array{path:string,mime:string,size:int,filename:string,read?:array<string,mixed>}|RuntimeException|null */
     private function kept(string $key): array|RuntimeException|null
     {
         $kept = $this->state['pictures'][$key] ?? null;
         if (isset($kept['error'])) {
             return new RuntimeException((string)$kept['error']);
         }
-        return is_array($kept) && is_file($this->folder . '/' . $key)
-            ? ['path' => $this->folder . '/' . $key, 'mime' => (string)$kept['mime'], 'size' => (int)$kept['size'], 'filename' => (string)$kept['filename']]
+        $path = $this->folder . '/' . $key . (isset($kept['read']) ? '-read' : '');
+        return is_array($kept) && is_file($path)
+            ? ['path' => $path, 'mime' => (string)$kept['mime'], 'size' => (int)$kept['size'], 'filename' => (string)$kept['filename']] + $kept
             : null;
     }
 
@@ -691,6 +777,12 @@ function bms_import_download_remote_images(array $fetches): array
         }
     }
     return $downloads;
+}
+
+/** The downloaded image $download as bms_media_upload() takes a file. @param array{path:string,mime:string,size:int,filename:string} $download */
+function bms_import_remote_image_file(array $download): array
+{
+    return ['name' => $download['filename'], 'type' => $download['mime'], 'tmp_name' => $download['path'], 'error' => UPLOAD_ERR_OK, 'size' => $download['size']];
 }
 
 /**
@@ -762,13 +854,7 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
                         throw $download;
                     }
                     try {
-                        $media = bms_media_upload([
-                            'name' => $download['filename'],
-                            'type' => $download['mime'],
-                            'tmp_name' => $download['path'],
-                            'error' => UPLOAD_ERR_OK,
-                            'size' => $download['size'],
-                        ], $alt !== '' ? $alt : 'Imported image', 'Imported from remote import', ['generate_derivatives' => false]);
+                        $media = bms_media_upload(bms_import_remote_image_file($download), $alt !== '' ? $alt : 'Imported image', 'Imported from remote import', ['generate_derivatives' => false, 'read' => $download['read'] ?? null]);
                     } catch (Throwable $e) {
                         $downloads[$url] = $e;
                         throw $e;

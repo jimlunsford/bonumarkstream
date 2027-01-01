@@ -37,7 +37,9 @@ require_once __DIR__ . '/portability.php';
 /**
  * Writes a ZIP archive an entry at a time, across requests. Entries are
  * written with their sizes and CRC in the local header; ZIP64 records are
- * added when an archive, an entry, or the number of entries needs them.
+ * added when an archive, an entry, or the number of entries needs them. An
+ * entry that another one of its name takes the place of (replaced()) is left
+ * out of the central directory, which is what the archive holds.
  */
 final class BMS_ZipWriter
 {
@@ -49,15 +51,18 @@ final class BMS_ZipWriter
     private int $offset;
     private int $entries;
     private int $centralBytes;
+    /** @var array<string,true> the names of which only the last entry counts */
+    private array $replaced;
 
-    /** @param resource $archive @param resource $central */
-    private function __construct($archive, $central, int $offset, int $entries, int $centralBytes)
+    /** @param resource $archive @param resource $central @param list<string> $replaced */
+    private function __construct($archive, $central, int $offset, int $entries, int $centralBytes, array $replaced)
     {
         $this->archive = $archive;
         $this->central = $central;
         $this->offset = $offset;
         $this->entries = $entries;
         $this->centralBytes = $centralBytes;
+        $this->replaced = array_fill_keys($replaced, true);
     }
 
     /**
@@ -65,7 +70,7 @@ final class BMS_ZipWriter
      * $centralPath, as $state left them. Bytes past the state, written by a
      * step that stopped part way, are cut off.
      *
-     * @param array{offset?:int,entries?:int,central_bytes?:int} $state
+     * @param array{offset?:int,entries?:int,central_bytes?:int,replaced?:list<string>} $state
      */
     public static function open(string $archivePath, string $centralPath, array $state): self
     {
@@ -81,7 +86,7 @@ final class BMS_ZipWriter
         }
         fseek($archive, $offset);
         fseek($central, $centralBytes);
-        return new self($archive, $central, $offset, max(0, (int)($state['entries'] ?? 0)), $centralBytes);
+        return new self($archive, $central, $offset, max(0, (int)($state['entries'] ?? 0)), $centralBytes, array_map('strval', (array)($state['replaced'] ?? [])));
     }
 
     /**
@@ -95,10 +100,16 @@ final class BMS_ZipWriter
         return defined('BMS_ZIP_WRITER_ZIP64_FROM') ? max(1, (int)BMS_ZIP_WRITER_ZIP64_FROM) : 0xFFFF0000;
     }
 
-    /** @return array{offset:int,entries:int,central_bytes:int} */
+    /** @return array{offset:int,entries:int,central_bytes:int,replaced?:list<string>} */
     public function state(): array
     {
-        return ['offset' => $this->offset, 'entries' => $this->entries, 'central_bytes' => $this->centralBytes];
+        return ['offset' => $this->offset, 'entries' => $this->entries, 'central_bytes' => $this->centralBytes] + ($this->replaced !== [] ? ['replaced' => array_map('strval', array_keys($this->replaced))] : []);
+    }
+
+    /** Of the entries named $name, only the last one counts from here on. */
+    public function replaced(string $name): void
+    {
+        $this->replaced[$name] = true;
     }
 
     /** Write what is buffered, so the state names only bytes on disk. */
@@ -234,11 +245,15 @@ final class BMS_ZipWriter
         $this->flush();
         $centralAt = $this->offset;
         fseek($this->central, 0);
-        $copied = stream_copy_to_stream($this->central, $this->archive);
-        if ($copied !== $this->centralBytes) {
-            throw new RuntimeException('Could not finish the export ZIP.');
+        if ($this->replaced !== []) {
+            $this->writeRecordsThatCount();
+        } else {
+            $copied = stream_copy_to_stream($this->central, $this->archive);
+            if ($copied !== $this->centralBytes) {
+                throw new RuntimeException('Could not finish the export ZIP.');
+            }
+            $this->offset += $copied;
         }
-        $this->offset += $copied;
         $needs64 = $this->entries >= 0xFFFF || $centralAt >= self::zip64From() || $this->centralBytes >= self::zip64From();
         if ($needs64) {
             // The ZIP64 end record holds the real values; the classic one
@@ -252,6 +267,41 @@ final class BMS_ZipWriter
             $needs64 ? 0xFFFF : $this->entries, $needs64 ? 0xFFFF : $this->entries,
             $needs64 ? 0xFFFFFFFF : $this->centralBytes, $needs64 ? 0xFFFFFFFF : $centralAt, 0));
         $this->flush();
+    }
+
+    /** Write the central directory without the entries that were replaced. */
+    private function writeRecordsThatCount(): void
+    {
+        $more = [];
+        foreach ($this->records() as $name => $record) {
+            if (isset($this->replaced[$name])) {
+                $more[$name] = ($more[$name] ?? 0) + 1;
+            }
+        }
+        $this->entries = 0;
+        $began = $this->offset;
+        foreach ($this->records() as $name => $record) {
+            if (!isset($more[$name]) || --$more[$name] === 0) {
+                $this->write($record);
+                $this->entries++;
+            }
+        }
+        $this->centralBytes = $this->offset - $began;
+    }
+
+    /** The records of the central directory, each by the name of its entry. @return Generator<string,string> */
+    private function records(): Generator
+    {
+        fseek($this->central, 0);
+        for ($read = 0, $bytes = $this->centralBytes; $read < $bytes; $read += strlen($record)) {
+            $record = (string)fread($this->central, 46);
+            $lengths = strlen($record) === 46 ? unpack('vname/vextra/vcomment', $record, 28) : false;
+            if ($lengths === false) {
+                throw new RuntimeException('Could not finish the export ZIP.');
+            }
+            $record .= (string)fread($this->central, max(1, array_sum($lengths)));
+            yield substr($record, 46, $lengths['name']) => $record;
+        }
     }
 
     /** Take the bytes from $offset on out of the archive: an entry that was not finished. */
@@ -385,7 +435,8 @@ function bms_export_kinds(): array
  * The work of each kind of export, in the order its entries are written. The
  * pages of the Stream Posts come before all that link them, so that a post
  * which is moved to Trash while those are written has its page there, and
- * those of the posts that went out meanwhile come after (static_late_posts).
+ * those of the posts that went out meanwhile, or took the address of another,
+ * come after (static_late_posts).
  */
 function bms_export_job_phases(string $kind): array
 {
@@ -414,7 +465,7 @@ function bms_export_step_seconds(): float
  */
 function bms_export_job_version(): int
 {
-    return 4;
+    return 5;
 }
 
 /** Seconds without a step after which an export the owner started is abandoned. */
@@ -1138,16 +1189,17 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
             return $address;
         };
         if ($phase === 'static_late_posts') {
-            return bms_export_static_late_posts($cursor, $directory, $write, $timeUp);
+            return bms_export_static_late_posts($cursor, $directory, $write, static fn(string $address) => $zip->replaced('static/' . $address . '/index.html'), $timeUp);
         }
 
         // static_posts. bytes: how much of static-posts.txt, which has the
-        // address of each page, the posts written so far fill.
+        // address of each page and the number of its post, the posts written
+        // so far fill.
         $cursor += ['bytes' => 0];
         $list = bms_export_job_file_open($directory . '/static-posts.txt', (int)$cursor['bytes'], 'Could not write the list of static pages.');
         try {
             return bms_export_each_post($cursor, "post_type = 'stream' AND status = 'published'", 'id', static function (array $row) use (&$cursor, $list, $write): void {
-                $cursor['bytes'] = bms_export_job_file_write($list, $write($row) . "\n", 'Could not write the list of static pages.');
+                $cursor['bytes'] = bms_export_job_file_write($list, $write($row) . ' ' . (int)$row['id'] . "\n", 'Could not write the list of static pages.');
             }, $timeUp);
         } finally {
             fclose($list);
@@ -1158,13 +1210,17 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
 }
 
 /**
- * Have $write write the page of each published Stream Post whose address has
- * none in the static copy yet: one that went out, or got another address,
- * since its turn. $cursor['late'] holds the addresses written here.
+ * Have $write write the page of each published Stream Post that the static
+ * copy hasn't at its address yet: one that went out, or got another address,
+ * since its turn. Where another post had that address before, its page goes
+ * ($replaced); one that nobody took keeps it, as pages written before link it.
+ * $cursor['late'] holds the addresses written here, each with the number of
+ * its post.
  *
  * @param callable(array<string,mixed>): string $write
+ * @param callable(string): void $replaced
  */
-function bms_export_static_late_posts(array &$cursor, string $directory, callable $write, callable $timeUp): bool
+function bms_export_static_late_posts(array &$cursor, string $directory, callable $write, callable $replaced, callable $timeUp): bool
 {
     $cursor += ['late' => []];
     $list = @file($directory . '/static-posts.txt', FILE_IGNORE_NEW_LINES);
@@ -1174,11 +1230,19 @@ function bms_export_static_late_posts(array &$cursor, string $directory, callabl
     if (!bms_export_has_posts()) {
         return true;
     }
-    $there = array_fill_keys(array_merge($list, (array)$cursor['late']), true);
+    $there = [];
+    foreach ($list as $line) {
+        [$address, $id] = explode(' ', $line, 2) + [1 => ''];
+        if (isset($there[$address])) {
+            $replaced($address);
+        }
+        $there[$address] = (int)$id;
+    }
+    $there = array_replace($there, (array)$cursor['late']);
     $published = ' FROM ' . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'published'";
     $read = bms_db()->prepare('SELECT *' . $published . ' AND id = ?');
     foreach (bms_db()->query('SELECT id, slug' . $published . ' ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR) as $id => $slug) {
-        if (isset($there[bms_stream_relative_directory_for_post(['slug' => bms_slug_before_trash((string)$slug)])])) {
+        if (($there[bms_stream_relative_directory_for_post(['slug' => bms_slug_before_trash((string)$slug)])] ?? 0) === (int)$id) {
             continue;
         }
         if ($timeUp()) {
@@ -1188,7 +1252,11 @@ function bms_export_static_late_posts(array &$cursor, string $directory, callabl
         $row = $read->fetch(PDO::FETCH_ASSOC);
         $read->closeCursor();
         if (is_array($row)) {
-            $cursor['late'][] = $write($row);
+            $address = $write($row);
+            if (isset($there[$address])) {
+                $replaced($address);
+            }
+            $there[$address] = $cursor['late'][$address] = (int)$id;
         }
     }
     return true;

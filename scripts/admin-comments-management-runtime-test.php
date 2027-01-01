@@ -609,6 +609,48 @@ bts_section('A comment on a post that is deleted for good', static function () u
     // Drafts or moved there. A comment from then can be of a post still here.
     $seed->execute(['passing-post', $goneId, $userIds['cedarhandle'], 'Words from long before.', 'approved', '2026-03-01 12:00:00', '2026-03-01 12:00:00', '2026-03-01 12:00:00']);
     bts_check_same([$about((int)$pdo->lastInsertId()), $profileCount()], [['On: passing-post (opens in a new tab)', ['/stream/passing-post/', '/stream/passing-post/']], $before + 2], 'One from before posts kept their ids is not said to be of a post that is gone, keeps its link, and counts');
+
+    // It is of the post from then that has the address, as v0.5.42 showed it
+    // (Work 95). One that was made since then had its id from the start.
+    $seen = static function (string $slug) use ($site): array {
+        $visitor = [];
+        $panel = bts_request($site, '/comments.php?slug=' . $slug, $visitor)['body'];
+        $card = bts_request($site, '/stream/' . $slug . '/', $visitor)['body'];
+        return [array_values(array_filter(['Words from long before.', 'Words on the passing post.', 'Words on the newer post.'], static fn(string $words): bool => str_contains($panel, $words))), preg_match('/([0-9]+) Comments?/', strip_tags($card), $count) === 1 ? (int)$count[1] : -1];
+    };
+    bts_check_same($seen('passing-post'), [['Words on the newer post.'], 1], 'A post that was made since then has none of those:');
+    $made = $pdo->prepare("UPDATE `{$prefix}posts` SET created_at = '2026-02-01 12:00:00' WHERE id = ?");
+    $made->execute([$newerId]);
+    bts_check_same($seen('passing-post'), [['Words from long before.', 'Words on the newer post.'], 2], 'One from then shows them, and counts them:');
+    $links = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/profiles-account.php';
+        $links = array_column(bms_account_recent_comments((int)$arguments['id'], 250), 'post_url', 'body');
+        bts_out([$links['Words from long before.'] ?? null, $links['Words on the passing post.'] ?? null]);
+        PHP, ['id' => $userIds['cedarhandle']]);
+    bts_check(str_ends_with((string)$links[0], '/stream/passing-post/#comments') && $links[1] === '', 'and on its writer\'s account such a comment links to that post (' . json_encode($links) . ')');
+    // They stay with that post, and nothing stored is changed for it. A draft
+    // from then has the address too, as one that was taken out of Trash can.
+    $pdo->prepare("UPDATE `{$prefix}posts` SET published_at = '2026-02-01 12:00:00' WHERE id = ?")->execute([$newerId]);
+    $columns = implode(', ', array_map(static fn(string $column): string => '`' . $column . '`', array_diff(array_column($pdo->query("SHOW COLUMNS FROM `{$prefix}posts`")->fetchAll(PDO::FETCH_ASSOC), 'Field'), ['id', 'status', 'published_at'])));
+    $pdo->prepare("INSERT INTO `{$prefix}posts` (status, published_at, $columns) SELECT 'draft', NULL, $columns FROM `{$prefix}posts` WHERE id = ?")->execute([$newerId]);
+    $draftId = (int)$pdo->lastInsertId();
+    $stored = static fn(): array => $pdo->query("SELECT id, post_id, post_slug, updated_at FROM `{$prefix}comments` WHERE post_id NOT IN (SELECT id FROM `{$prefix}posts`) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    $rows = $stored();
+    $move = static function (int $id, string $slug) use ($site, &$owner): void {
+        $fields = bts_form_fields(bts_request($site, '/admin/edit.php?id=' . $id, $owner)['body'], 'name="body_markdown"');
+        bts_request($site, '/admin/edit.php?id=' . $id, $owner, ['stream_slug' => $slug, 'confirm_slug_change' => '1'] + $fields);
+    };
+    $both = [['Words from long before.', 'Words on the newer post.'], 2];
+    $move($draftId, 'a-draft-from-then');
+    bts_request($site, '/admin/publish.php', $owner, ['csrf_token' => $token, 'type' => 'draft', 'post_id' => $draftId, 'file' => 'a-draft-from-then.md']);
+    bts_check_same([$seen('passing-post'), $seen('a-draft-from-then')], [$both, [[], 0]], 'A draft from then that had the address as well takes none of them along to another one:');
+    $move($newerId, 'moved-on');
+    $move($draftId, 'passing-post');
+    bts_check_same([$seen('moved-on'), $seen('passing-post')], [$both, [[], 0]], 'At another address the post has them still, and one that gets its old address has none:');
+    bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'type' => 'published', 'post_id' => $newerId]);
+    $inTrash = $seen('passing-post');
+    bts_request($site, '/admin/restore.php', $owner, ['csrf_token' => $token, 'trash_id' => (int)$pdo->query("SELECT id FROM `{$prefix}trash` WHERE post_id=" . $newerId)->fetchColumn()]);
+    bts_check_same([$inTrash, $seen('moved-on'), $stored()], [[[], 0], $both, $rows], 'nor while the post is in Trash, and back from there it has them. No row of theirs is changed:');
 });
 
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Comments and account management introduce no migrations');

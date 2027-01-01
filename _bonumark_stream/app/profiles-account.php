@@ -70,15 +70,22 @@ function bms_account_recent_comments(int $userId, int $limit = 10): array
     $limit = max(1, min(250, $limit));
     require_once __DIR__ . '/renderer.php';
     try {
-        $stmt = bms_db()->prepare('SELECT c.id, c.body, c.status, c.created_at, c.updated_at, p.id AS published_id FROM ' . bms_table('comments') . ' c LEFT JOIN ' . bms_table('posts') . " p ON p.id = c.post_id AND p.status = 'published' AND p.post_type = 'stream'" . ' WHERE c.user_id = :user_id AND c.status IN (\'approved\', \'pending\') ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $limit);
+        $stmt = bms_db()->prepare('SELECT c.id, c.post_slug, c.body, c.status, c.created_at, c.updated_at, p.id AS published_id FROM ' . bms_table('comments') . ' c LEFT JOIN ' . bms_table('posts') . " p ON p.id = c.post_id AND p.status = 'published' AND p.post_type = 'stream'" . ' WHERE c.user_id = :user_id AND c.status IN (\'approved\', \'pending\') ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $limit);
         $stmt->execute(['user_id' => $userId]);
+        $rows = $stmt->fetchAll() ?: [];
+        // One from before posts kept their ids is of the post that had its address.
+        $slugs = array_values(array_unique(array_column(array_filter($rows, static fn(array $row): bool => (int)$row['published_id'] < 1), 'post_slug')));
+        $since = $slugs === [] ? '' : bms_post_ids_last_since();
+        $earlier = [];
+        if ($since > '1970-01-01 00:00:00') {
+            foreach (bms_comments_from_earlier_ids(array_values(bms_stream_posts_that_had($slugs, $since))) as $id => $comments) {
+                $earlier += array_fill_keys($comments, $id);
+            }
+        }
         $items = [];
         $posts = [];
-        foreach (($stmt->fetchAll() ?: []) as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-            $postId = (int)($row['published_id'] ?? 0);
+        foreach ($rows as $row) {
+            $postId = (int)($row['published_id'] ?? 0) ?: (int)($earlier[(int)$row['id']] ?? 0);
             $post = $postId > 0 ? $posts[$postId] ??= bms_find_database_content_by_id($postId, ['published']) : null;
             $body = trim((string)($row['body'] ?? ''));
             $items[] = [

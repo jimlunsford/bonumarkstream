@@ -465,6 +465,22 @@ function bms_activitypub_retry_after_deadlock(callable $work): mixed
 }
 
 /**
+ * Run $statement, which changes rows, with $values, and return how many it
+ * changed. A delivery run and an action in Admin can change the same
+ * deliveries at the same moment, and the database then ends one of the two:
+ * that one runs again (bms_activitypub_retry_after_deadlock()). Inside a
+ * transaction, which ends whole, that is for the one who opened it to do.
+ */
+function bms_activitypub_execute(PDOStatement $statement, array $values): int
+{
+    $run = static function () use ($statement, $values): int {
+        $statement->execute($values);
+        return $statement->rowCount();
+    };
+    return bms_db()->inTransaction() ? $run() : bms_activitypub_retry_after_deadlock($run);
+}
+
+/**
  * Store what a change to a Stream Post sends followers
  * (bms_activitypub_store_publication_transition()). Two posts published at
  * the same moment can wait for each other here, and the database then ends
@@ -791,7 +807,7 @@ function bms_activitypub_activity_to_send(array $delivery, array $event, array $
     if (!in_array((string)($document['type'] ?? ''), ['Create', 'Update'], true)) {
         return $document;
     }
-    return bms_content_transaction(static function () use ($delivery, $event, $document): array|string {
+    return bms_retry_after_deadlock(static fn(): array|string => bms_content_transaction(static function () use ($delivery, $event, $document): array|string {
         $postId = (int)($event['post_id'] ?? 0);
         $hold = bms_db()->prepare('SELECT id FROM ' . bms_table('posts') . ' WHERE id = :id FOR UPDATE');
         $hold->execute(['id' => $postId]);
@@ -804,7 +820,7 @@ function bms_activitypub_activity_to_send(array $delivery, array $event, array $
         $supersede = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET attempt_count = CASE WHEN status = 'processing' AND attempt_count > 0 THEN attempt_count - 1 ELSE attempt_count END, status = 'superseded', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND status IN ('pending', 'retry', 'processing', 'dead')");
         $supersede->execute(['reason' => $reason, 'id' => (int)($delivery['id'] ?? 0)]);
         return $reason;
-    });
+    }));
 }
 
 /**
@@ -847,7 +863,7 @@ function bms_activitypub_require_sendable_delivery(int $deliveryId): void
 function bms_activitypub_supersede_delivery(array $delivery, string $reason): void
 {
     $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = 'superseded', last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('pending', 'retry', 'processing', 'dead')");
-    $update->execute(['reason' => $reason, 'id' => (int)$delivery['id']]);
+    bms_activitypub_execute($update, ['reason' => $reason, 'id' => (int)$delivery['id']]);
     bms_activitypub_sync_delivery_parent($delivery);
 }
 
@@ -858,8 +874,7 @@ function bms_activitypub_manual_retry_publication_delivery(int $deliveryId): boo
     }
     bms_activitypub_require_sendable_delivery($deliveryId);
     $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', attempt_count = 0, available_at = UTC_TIMESTAMP(), last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND event_id IS NOT NULL AND status IN ('retry', 'dead')");
-    $stmt->execute(['id' => $deliveryId]);
-    return $stmt->rowCount() > 0;
+    return bms_activitypub_execute($stmt, ['id' => $deliveryId]) > 0;
 }
 
 /**
@@ -1131,7 +1146,7 @@ function bms_activitypub_note_reached_recipients(array $delivery): void
         return;
     }
     $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = 'active', last_fetch_status = NULL, last_fetch_error = NULL, failure_count = 0, last_failed_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id IN (" . implode(',', array_fill(0, count($actorIds), '?')) . ") AND lifecycle_state = 'unavailable' AND inbox_url = ?");
-    $stmt->execute(array_merge($actorIds, [(string)$delivery['inbox_url']]));
+    bms_activitypub_execute($stmt, array_merge($actorIds, [(string)$delivery['inbox_url']]));
 }
 
 function bms_activitypub_deliver_publication_row(array $delivery, array $key, ?callable $transport = null, ?callable $resolver = null): array
@@ -1209,7 +1224,7 @@ function bms_activitypub_update_publication_event_status(int $eventId): void
     $active = array_sum(array_intersect_key($counts, array_flip(['pending', 'retry', 'processing'])));
     $status = $active > 0 ? 'queued' : (!empty($counts['dead']) ? 'dead' : 'completed');
     $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_publication_events') . ' SET status = :status, processed_at = CASE WHEN :processed_status = \'queued\' THEN NULL ELSE UTC_TIMESTAMP() END WHERE id = :id');
-    $update->execute(['status' => $status, 'processed_status' => $status, 'id' => $eventId]);
+    bms_activitypub_execute($update, ['status' => $status, 'processed_status' => $status, 'id' => $eventId]);
 }
 
 /**
@@ -1251,8 +1266,7 @@ function bms_activitypub_earlier_delivery(array $delivery): ?array
 function bms_activitypub_hold_edit(int $deliveryId, string $postIsDue): bool
 {
     $hold = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = 'retry', available_at = :until, last_error = :reason, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('pending', 'retry') AND available_at < :later");
-    $hold->execute(['until' => $postIsDue, 'reason' => BMS_ACTIVITYPUB_EDIT_WAITS, 'id' => $deliveryId, 'later' => $postIsDue]);
-    return $hold->rowCount() === 1;
+    return bms_activitypub_execute($hold, ['until' => $postIsDue, 'reason' => BMS_ACTIVITYPUB_EDIT_WAITS, 'id' => $deliveryId, 'later' => $postIsDue]) === 1;
 }
 
 /**
@@ -1265,7 +1279,7 @@ function bms_activitypub_release_edits(array $delivery): void
         return;
     }
     $release = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET available_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE delivery_type = 'publication' AND status = 'retry' AND available_at > UTC_TIMESTAMP() AND inbox_url = :inbox_url AND object_uri = :object_uri AND last_error = :reason");
-    $release->execute(['inbox_url' => (string)$delivery['inbox_url'], 'object_uri' => (string)$delivery['object_uri'], 'reason' => BMS_ACTIVITYPUB_EDIT_WAITS]);
+    bms_activitypub_execute($release, ['inbox_url' => (string)$delivery['inbox_url'], 'object_uri' => (string)$delivery['object_uri'], 'reason' => BMS_ACTIVITYPUB_EDIT_WAITS]);
 }
 
 /**
@@ -1316,8 +1330,7 @@ function bms_activitypub_claim_next_delivery(string $type, BmsActivityPubDeliver
             continue;
         }
         $claim = bms_db()->prepare('UPDATE ' . $table . " SET status = 'processing', attempt_count = attempt_count + 1, last_attempt_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND status IN ('pending', 'retry')");
-        $claim->execute(['id' => $id]);
-        if ($claim->rowCount() > 0) {
+        if (bms_activitypub_execute($claim, ['id' => $id]) > 0) {
             return ['status' => 'processing', 'attempt_count' => (int)$row['attempt_count'] + 1] + $row;
         }
     }
@@ -1347,7 +1360,7 @@ function bms_activitypub_store_failed_try(array $delivery, int $status, string $
         $delay = max($delay, bms_activitypub_retry_after_seconds($response, $delay));
     }
     $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . ' SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ' . $delay . " SECOND), http_status = :http_status, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'processing'");
-    $update->execute([
+    bms_activitypub_execute($update, [
         'status' => $transient && $attempts < BMS_ACTIVITYPUB_DELIVERY_TRIES ? 'retry' : 'dead',
         'http_status' => $status > 0 ? $status : null,
         'last_error' => bms_text_substr($error, 0, 1000),
@@ -1368,7 +1381,7 @@ function bms_activitypub_run_deliveries(string $type, int $limit, BmsActivityPub
 {
     $table = bms_table('activitypub_deliveries');
     $stale = bms_db()->prepare('UPDATE ' . $table . " SET status = 'retry', available_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE delivery_type = :delivery_type AND status = 'processing' AND last_attempt_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)");
-    $stale->execute(['delivery_type' => $type]);
+    bms_activitypub_execute($stale, ['delivery_type' => $type]);
     $delivered = 0;
     $taken = [];
     for ($number = 0; $number < max(1, min(100, $limit)) && $run->hasTime($seconds); $number++) {
@@ -1385,7 +1398,7 @@ function bms_activitypub_run_deliveries(string $type, int $limit, BmsActivityPub
                 $status = (int)($response['status'] ?? 0);
                 if ($status >= 200 && $status < 300) {
                     $update = bms_db()->prepare('UPDATE ' . $table . " SET status = 'delivered', delivered_at = UTC_TIMESTAMP(), http_status = :http_status, last_error = NULL, signature_mode = CASE WHEN :fallback = 'legacy' THEN 'legacy' ELSE signature_mode END, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'processing'");
-                    $update->execute(['http_status' => $status, 'fallback' => (string)($response['signature_fallback'] ?? ''), 'id' => (int)$row['id']]);
+                    bms_activitypub_execute($update, ['http_status' => $status, 'fallback' => (string)($response['signature_fallback'] ?? ''), 'id' => (int)$row['id']]);
                     bms_activitypub_note_reached_recipients($row);
                     bms_activitypub_release_edits($row);
                     $delivered++;

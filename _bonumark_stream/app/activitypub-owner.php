@@ -864,15 +864,27 @@ function bms_activitypub_remote_object_stored_with_long_identifier(string $objec
     return strlen((string)$object['object_uri']) > $maxBytes || strlen((string)$object['actor_uri']) > $maxBytes ? $object : null;
 }
 
+/** What the owner is told of a post that its server has deleted, and of one it can't be told of whether it has. */
+const BMS_ACTIVITYPUB_POST_GONE = 'This post is gone from its server.';
+const BMS_ACTIVITYPUB_POST_NOT_SHOWN = 'This post is gone from its server, or its server does not show it to this site.';
+
+/**
+ * The note $objectUri, for the owner to like, boost or answer: the site's
+ * copy of the last 15 minutes, but with $force, or as its server gives it out
+ * now. What stops that is said of the post: that it is gone from its server
+ * (410, or 404), or that it couldn't be read. A server answers 404 for one
+ * that isn't for everyone too, when it doesn't show it.
+ */
 function bms_activitypub_fetch_remote_object(string $objectUri, bool $force = false, ?callable $fetcher = null, ?callable $resolver = null): array
 {
     $objectUri = bms_activitypub_stored_identifier_uri($objectUri, false);
     bms_activitypub_validate_remote_url($objectUri, $resolver, false);
-    $known = bms_db()->prepare('SELECT lifecycle_state FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1');
+    $known = bms_db()->prepare('SELECT lifecycle_state, metadata_json FROM ' . bms_table('activitypub_remote_objects') . ' WHERE object_uri = :object_uri LIMIT 1');
     $known->execute(['object_uri' => $objectUri]);
-    $knownState = $known->fetchColumn();
+    $known = $known->fetch();
+    $knownState = is_array($known) ? $known['lifecycle_state'] : null;
     if ($knownState === 'deleted') {
-        throw new BmsActivityPubSecurityException('The remote object is permanently deleted in the local cache.', 410);
+        throw new BmsActivityPubSecurityException(BMS_ACTIVITYPUB_POST_GONE, 410);
     }
     if ($knownState === 'blocked') {
         throw new BmsActivityPubSecurityException('The remote object is blocked.', 403);
@@ -897,7 +909,16 @@ function bms_activitypub_fetch_remote_object(string $objectUri, bool $force = fa
             return $cached;
         }
     }
-    $fetched = $fetcher !== null ? $fetcher($objectUri) : bms_activitypub_fetch_json($objectUri, null, $resolver);
+    try {
+        $fetched = $fetcher !== null ? $fetcher($objectUri) : bms_activitypub_fetch_json($objectUri, null, $resolver);
+    } catch (BmsActivityPubSecurityException $e) {
+        $public = !is_array($known) || bms_activitypub_cached_note_visibility($known) === 'public';
+        throw new BmsActivityPubSecurityException(match (true) {
+            $e->httpStatus() === 410, $e->httpStatus() === 404 && $public => BMS_ACTIVITYPUB_POST_GONE,
+            $e->httpStatus() === 404 => BMS_ACTIVITYPUB_POST_NOT_SHOWN,
+            default => 'This post could not be read from its server. Try again later.',
+        }, $e->httpStatus(), $e->securityReason(), $e);
+    }
     $note = is_array($fetched) && is_array($fetched['document'] ?? null) ? $fetched['document'] : $fetched;
     if (!is_array($note) || array_is_list($note) || !hash_equals($objectUri, bms_activitypub_identifier_uri(bms_activitypub_text_field($note, 'id'), false))) {
         throw new BmsActivityPubSecurityException('The remote object document does not match the requested object.', 502);
@@ -1381,15 +1402,15 @@ function bms_activitypub_mark_owner_delivery_result(array $delivery, string $sta
                 : ($delivered < 1 && ($state === 'superseded' || (int)($aggregate['superseded_count'] ?? 0) > 0) ? 'superseded' : 'delivered')));
     $error = trim((string)($aggregate['terminal_error'] ?? $error));
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_owner_action_log') . ' SET state = :state, updated_at = UTC_TIMESTAMP() WHERE activity_uri = :activity_uri');
-    $stmt->execute(['state' => $state, 'activity_uri' => $activityUri]);
+    bms_activitypub_execute($stmt, ['state' => $state, 'activity_uri' => $activityUri]);
     $follow = bms_db()->prepare('UPDATE ' . bms_table('activitypub_follow_log') . ' SET state = :state, updated_at = UTC_TIMESTAMP() WHERE activity_uri = :activity_uri');
-    $follow->execute(['state' => $state, 'activity_uri' => $activityUri]);
+    bms_activitypub_execute($follow, ['state' => $state, 'activity_uri' => $activityUri]);
     $interaction = bms_db()->prepare('UPDATE ' . bms_table('activitypub_owner_interactions') . ' i INNER JOIN ' . bms_table('activitypub_owner_action_log') . ' l ON l.owner_interaction_id = i.id SET i.last_error = :last_error, i.updated_at = UTC_TIMESTAMP() WHERE l.activity_uri = :activity_uri');
-    $interaction->execute(['last_error' => in_array($state, ['failed', 'partial_failed', 'cancelled', 'partial_cancelled'], true) ? bms_text_substr($error, 0, 1000) : null, 'activity_uri' => $activityUri]);
+    bms_activitypub_execute($interaction, ['last_error' => in_array($state, ['failed', 'partial_failed', 'cancelled', 'partial_cancelled'], true) ? bms_text_substr($error, 0, 1000) : null, 'activity_uri' => $activityUri]);
     if (in_array($state, ['failed', 'cancelled'], true)) {
         // A follow that was answered, ended or made again since stays as it is.
         $following = bms_db()->prepare("UPDATE " . bms_table('activitypub_following') . " f INNER JOIN " . bms_table('activitypub_follow_log') . " l ON l.following_id = f.id SET f.state = CASE WHEN l.activity_type = 'Follow' THEN 'failed' ELSE f.state END, f.state_changed_at = CASE WHEN l.activity_type = 'Follow' THEN UTC_TIMESTAMP() ELSE f.state_changed_at END, f.last_error = :last_error, f.updated_at = UTC_TIMESTAMP() WHERE l.activity_uri = :activity_uri AND ((l.activity_type = 'Follow' AND f.follow_activity_uri = l.activity_uri AND f.state = 'pending') OR (l.activity_type = 'Undo' AND f.follow_activity_uri = l.object_activity_uri AND f.state = 'removed'))");
-        $following->execute(['last_error' => bms_text_substr($error, 0, 1000), 'activity_uri' => $activityUri]);
+        bms_activitypub_execute($following, ['last_error' => bms_text_substr($error, 0, 1000), 'activity_uri' => $activityUri]);
     }
 }
 

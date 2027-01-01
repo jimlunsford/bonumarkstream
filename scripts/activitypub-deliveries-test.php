@@ -30,7 +30,9 @@
  *   on working, and Admin's queue checks are quick with 10,000 of them;
  * - an answer to a follower supersedes only that follower's own earlier one;
  * - while a run waits for a server, the next run does its other tasks, and a
- *   run starts no delivery after 25 seconds.
+ *   run starts no delivery after 25 seconds;
+ * - a run and a press of Retry at the same moment both finish, and a server
+ *   gets a post once (Work 95).
  *
  * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
  * BMS_DB_DANGER_RESET=1. Only random bms_apdeliver_ci_* tables are created
@@ -740,6 +742,99 @@ bts_section('Deliveries hold nothing else up', static function (): void {
     bts_check(apd_sent() === [] && count(apd_sql('SELECT id FROM {p}activitypub_deliveries WHERE attempt_count = 0')) === 2, 'A run that is 25 seconds old starts no delivery, and counts no try');
     apd_run();
     bts_check(count(apd_sent()) === 2, 'The next one sends them');
+});
+
+/** A statement of the site's that keeps count of those the database ended because another one waited for them. */
+final class ApdStatement extends PDOStatement
+{
+    public function execute(?array $params = null): bool
+    {
+        try {
+            return parent::execute($params);
+        } catch (PDOException $e) {
+            $GLOBALS['apd_ended'] += (int)($e->errorInfo[1] ?? 0) === 1213 ? 1 : 0;
+            throw $e;
+        }
+    }
+}
+
+bts_section('A run and a press of Retry at the same moment', static function (): void {
+    // The database ends one of two changes that wait for each other. Another
+    // connection stands in for the second one here. It holds the place in the
+    // index of a delivery whose status is $to, and once the site's change of
+    // the delivery $id to that waits for it, it asks for this delivery. It has
+    // more to undo, so the site's is the one that is ended.
+    $other = <<<'PHP'
+        [, $prefix, $to, $id] = $argv;
+        $connect = static fn(): PDO => new PDO('mysql:host=' . getenv('BMS_DB_HOST') . ';dbname=' . getenv('BMS_DB_NAME') . ';charset=utf8mb4', (string)getenv('BMS_DB_USER'), (string)getenv('BMS_DB_PASS'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        [$pdo, $watch] = [$connect(), $connect()];
+        $pdo->beginTransaction();
+        $work = $pdo->prepare("INSERT INTO `{$prefix}analytics_daily` (report_date, page_path, page_views, updated_at) VALUES ('2026-01-01', ?, 1, UTC_TIMESTAMP())");
+        for ($number = 1; $number <= 400; $number++) {
+            $work->execute(['/at-once-' . $number]);
+        }
+        $pdo->query("SELECT id FROM `{$prefix}activitypub_deliveries` FORCE INDEX (status_available) WHERE status = '{$to}' FOR UPDATE")->fetchAll();
+        echo "holds\n";
+        for ($try = 0, $seen = 0; $try < 1000 && $seen < 5; $try++) {
+            usleep(20000);
+            $waits = array_filter($watch->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC), static fn(array $process): bool => str_contains((string)$process['Info'], "`{$prefix}activitypub_deliveries` SET status = '{$to}'"));
+            $seen = $waits !== [] ? $seen + 1 : 0;
+        }
+        $pdo->query("SELECT id FROM `{$prefix}activitypub_deliveries` WHERE id = {$id} FOR UPDATE")->fetchAll();
+        usleep(50000);
+        $pdo->rollBack();
+        PHP;
+    $meanwhile = static function (string $to, int $id, callable $do) use ($other): mixed {
+        $log = bts_temp_file('other-side', '.log');
+        $process = bts_start([PHP_BINARY, '-r', $other, '--', bms_table_prefix(), $to, (string)$id], $log);
+        for ($wait = 0; $wait < 1000 && !str_contains((string)file_get_contents($log), 'holds'); $wait++) {
+            usleep(20000);
+        }
+        $GLOBALS['apd_ended'] = 0;
+        bms_db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [ApdStatement::class]);
+        try {
+            return $do();
+        } catch (PDOException $e) {
+            return $e->getMessage();
+        } finally {
+            bms_db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PDOStatement::class]);
+            bts_expect(bts_wait($process, 30) === 0 && $GLOBALS['apd_ended'] === 1, 'The database ends the site\'s change of a delivery to ' . $to . ' once');
+        }
+    };
+    // The posts are due as they are, so nothing but the run changes them.
+    $run = static function (): string {
+        bms_activitypub_run_publication_deliveries(20, $GLOBALS['apd_transport'], $GLOBALS['apd_resolver'], $GLOBALS['apd_fetcher']);
+        return 'finished';
+    };
+    apd_clear();
+    apd_follower('masto.example', 'ann');
+
+    apd_publish('Taken by a run.');
+    $id = (int)apd_sql('SELECT id FROM {p}activitypub_deliveries')[0]['id'];
+    $answer = $meanwhile('processing', $id, $run);
+    bts_check_same([$answer, apd_sent(), apd_deliveries()], ['finished', ['Create https://masto.example/inbox'], ['Create https://masto.example/inbox delivered']], 'A run that is ended as it takes a delivery goes on and sends it:');
+
+    apd_sql('DELETE FROM {p}activitypub_deliveries');
+    apd_publish('Sent once.');
+    $id = (int)apd_sql('SELECT id FROM {p}activitypub_deliveries')[0]['id'];
+    $answer = $meanwhile('delivered', $id, $run);
+    apd_run();
+    bts_check_same([$answer, apd_sent(), apd_deliveries()], ['finished', ['Create https://masto.example/inbox'], ['Create https://masto.example/inbox delivered']], 'One that is ended as it notes that the server has the post notes it, and the server gets the post once:');
+
+    foreach (['Retry' => 'bms_activitypub_retry_delivery', 'Retry of a publication' => 'bms_activitypub_manual_retry_publication_delivery'] as $label => $retry) {
+        apd_sql('DELETE FROM {p}activitypub_deliveries');
+        $GLOBALS['apd_answers']['https://masto.example/inbox'] = 400;
+        apd_publish('Refused, then sent again: ' . $label);
+        apd_run();
+        bts_expect(apd_deliveries() === ['Create https://masto.example/inbox dead'], 'The server refuses the post');
+        unset($GLOBALS['apd_answers']['https://masto.example/inbox']);
+        $id = (int)apd_sql('SELECT id FROM {p}activitypub_deliveries')[0]['id'];
+        apd_sent();
+        $answer = $meanwhile('retry', $id, static fn(): bool => $retry($id));
+        $queued = apd_deliveries();
+        apd_run();
+        bts_check_same([$answer, $queued, apd_sent()], [true, ['Create https://masto.example/inbox retry'], ['Create https://masto.example/inbox']], 'A press of ' . $label . ' that is ended is done all the same, and the post is sent:');
+    }
 });
 
 bts_finish('ActivityPub deliveries test');

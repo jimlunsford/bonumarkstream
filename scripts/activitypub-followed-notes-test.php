@@ -462,8 +462,12 @@ bts_section('A note its server doesn\'t give out again is liked by the copy the 
     $account = $follow('https://quiet.example/users/uma', '198.51.100.91');
     $followers = ['to' => [$account . '/followers']];
     $id = static fn(int $number): string => $account . '/notes/quiet-' . $number;
-    // Its server answers 404 for each but one, for which it says 410.
-    $asked = static fn(string $url): array => $url === $id(4) ? throw new BmsActivityPubSecurityException('The remote document is gone.', 410) : $fetcher($url);
+    // Its server answers 404 for each but two: one of which it says 410, and one it can't give out just now.
+    $asked = static fn(string $url): array => match ($url) {
+        $id(4) => throw new BmsActivityPubSecurityException('The remote actor document was not available.', 410),
+        $id(6) => throw new BmsActivityPubSecurityException('The remote actor document was not available.', 502),
+        default => $fetcher($url),
+    };
     /** Like or boost a note: whom the activity is for, or why not. */
     $act = static function (string $type, string $objectUri) use ($asked, $resolver): string {
         try {
@@ -477,17 +481,19 @@ bts_section('A note its server doesn\'t give out again is liked by the copy the 
         return $result['interaction']['state'] . ', for ' . implode(' and ', array_merge((array)($sent['to'] ?? []), (array)($sent['cc'] ?? []))) . ', of ' . basename((string)($sent['object'] ?? ''));
     };
     $got = [];
-    foreach (['to its followers' => $followers, 'to the owner alone' => ['to' => ['https://example.test/activitypub/actor']], 'kept by an earlier version, which didn\'t say whom it was for' => $followers, 'to the public' => [], 'gone from its server' => $followers, 'deleted here' => $followers] as $what => $addresses) {
+    foreach (['to its followers' => $followers, 'to the owner alone' => ['to' => ['https://example.test/activitypub/actor']], 'kept by an earlier version, which didn\'t say whom it was for' => $followers, 'to the public' => [], 'gone from its server' => $followers, 'deleted here' => $followers, 'to the public, by a server that is away' => []] as $what => $addresses) {
         $number = count($got);
         $send($wrap('Create', $note($account, 'quiet-' . $number, $addresses), 'quiet-' . $number), '198.51.100.91');
         // The 15 minutes its copy is good for are over.
         bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_objects') . ' SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE)' . ($number === 2 ? ", metadata_json = '{}'" : '') . ($number === 5 ? ", lifecycle_state = 'deleted'" : '') . ' WHERE object_uri = ?')->execute([$id($number)]);
         $got[$what] = [$act('Like', $id($number)), $act('Announce', $id($number))];
     }
-    $missing = 'The remote document was not available.';
+    $missing = 'This post is gone from its server.';
+    // A server answers that it has none too where it doesn't show one that isn't for everyone.
+    $notShown = 'This post is gone from its server, or its server does not show it to this site.';
     $liked = static fn(int $number): string => 'active, for ' . $account . ', of quiet-' . $number;
-    bts_check_same($got, ['to its followers' => [$liked(0), $missing], 'to the owner alone' => [$liked(1), $missing], 'kept by an earlier version, which didn\'t say whom it was for' => [$liked(2), $missing], 'to the public' => [$missing, $missing],
-        'gone from its server' => array_fill(0, 2, 'The remote document is gone.'), 'deleted here' => array_fill(0, 2, 'The remote object is permanently deleted in the local cache.')], 'A like and a boost of one that was sent');
+    bts_check_same($got, ['to its followers' => [$liked(0), $notShown], 'to the owner alone' => [$liked(1), $notShown], 'kept by an earlier version, which didn\'t say whom it was for' => [$liked(2), $notShown], 'to the public' => [$missing, $missing],
+        'gone from its server' => [$missing, $missing], 'deleted here' => [$missing, $missing], 'to the public, by a server that is away' => array_fill(0, 2, 'This post could not be read from its server. Try again later.')], 'A like and a boost of one that was sent');
     bts_check(($fetches[$id(0)] ?? 0) === 2 && ($fetches[$id(5)] ?? 0) === 0, 'Its server is asked first, but for one that is deleted here');
     // Its server gives it out: that is what counts.
     $documents[$id(0)] = $note($account, 'quiet-0', $followers + ['content' => '<p>As it is now.</p>']);
@@ -500,7 +506,11 @@ bts_section('A note its server doesn\'t give out again is answered by the copy t
     $follow('https://friends.example/users/finn', '198.51.100.93');
     $followers = ['to' => [$account . '/followers']];
     $id = static fn(int $number): string => $account . '/notes/hushed-' . $number;
-    $asked = static fn(string $url): array => $url === $id(4) ? throw new BmsActivityPubSecurityException('The remote document is gone.', 410) : $fetcher($url);
+    $asked = static fn(string $url): array => match ($url) {
+        $id(4) => throw new BmsActivityPubSecurityException('The remote actor document was not available.', 410),
+        $id(6) => throw new BmsActivityPubSecurityException('The remote actor document was not available.', 502),
+        default => $fetcher($url),
+    };
     /** Answer a note, as Quick Post saves it: whom the answer is for, what it answers and the servers it goes to, or why not. */
     $answer = static function (string $objectUri, string $slug, string $section = 'published') use ($asked, $resolver): array {
         $page = bms_parse_markdown_string(bms_build_markdown_document([
@@ -521,7 +531,7 @@ bts_section('A note its server doesn\'t give out again is answered by the copy t
             'names' => array_column((array)($object['tag'] ?? []), 'href'), 'servers' => array_column($rows, 'inbox_url')];
     };
     $got = $within = [];
-    $kinds = ['to its followers' => $followers, 'to the owner alone' => ['to' => ['https://example.test/activitypub/actor']], 'kept by an earlier version, which didn\'t say whom it was for' => $followers, 'to the public' => [], 'gone from its server' => $followers, 'deleted here' => $followers];
+    $kinds = ['to its followers' => $followers, 'to the owner alone' => ['to' => ['https://example.test/activitypub/actor']], 'kept by an earlier version, which didn\'t say whom it was for' => $followers, 'to the public' => [], 'gone from its server' => $followers, 'deleted here' => $followers, 'to the public, by a server that is away' => []];
     foreach ($kinds as $what => $addresses) {
         $number = count($got);
         $response = $send($wrap('Create', $note($account, 'hushed-' . $number, $addresses), 'hushed-' . $number), '198.51.100.92');
@@ -533,7 +543,7 @@ bts_section('A note its server doesn\'t give out again is answered by the copy t
     }
     bts_check($within['to its followers']['answers'] === 'hushed-0' && $within['to its followers']['names'] === [$account] && in_array($account, (array)$within['to its followers']['cc'], true) && $within['to its followers']['servers'] !== [],
         'Within the 15 minutes, an answer names its writer, and goes to their server (' . bts_show($within['to its followers']) . ')');
-    $expected = array_replace($within, ['to the public' => ['The remote document was not available.'], 'gone from its server' => ['The remote document is gone.'], 'deleted here' => ['The remote object is permanently deleted in the local cache.']]);
+    $expected = array_replace($within, ['to the public' => ['This post is gone from its server.'], 'gone from its server' => ['This post is gone from its server.'], 'deleted here' => ['This post is gone from its server.'], 'to the public, by a server that is away' => ['This post could not be read from its server. Try again later.']]);
     bts_check_same($got, $expected, 'After them, an answer to one that was sent');
     bts_check($answer($id(0), 'later-draft', 'drafts')['answers'] === 'hushed-0', 'One saved as a draft answers it too');
     bms_activitypub_block_actor($account);

@@ -319,7 +319,9 @@ function bms_portability_revision_entry(int $id): string
 
 /**
  * One revision as a Full export carries it: a JSON document with every
- * value of its row, as stored, its creation time as a UTC instant, and the
+ * value of its row, as stored, its creation time as a UTC instant, the time
+ * its post was made with this site's UTC offset where the revision has that on
+ * this site's clock (stream_created_at, as a post's document has it), and the
  * export's Markdown entry of its post in post, or '' when the export does
  * not carry that post (it is in Trash or was deleted). Import gives the
  * revision to the post it restores from that entry.
@@ -357,6 +359,8 @@ function bms_portability_revision_document(array $row, ?string $written = null):
         $post = $written;
         $postSlug = basename($written, '.md');
     }
+    $values = json_decode($frontMatter, true);
+    $made = is_array($values) && ($values[BMS_REVISION_CLOCK] ?? '') === 'site' && is_string($values['stream_created_at'] ?? null) ? $values['stream_created_at'] : '';
     $document = [
         'format' => 'bonumark-revision',
         'version' => 1,
@@ -367,6 +371,7 @@ function bms_portability_revision_document(array $row, ?string $written = null):
         'title' => (string)($row['title'] ?? ''),
         'status' => (string)($row['status'] ?? ''),
         'created_at' => bms_portability_iso_from_utc((string)($row['created_at'] ?? '')),
+        ...($made !== '' ? ['stream_created_at' => bms_portability_local_time_with_offset($made)] : []),
         'original_filename' => (string)($row['original_filename'] ?? ''),
         'markdown_path' => (string)($row['markdown_path'] ?? ''),
         'content_source' => (string)($row['content_source'] ?? ''),
@@ -382,7 +387,9 @@ function bms_portability_revision_document(array $row, ?string $written = null):
 /**
  * Read one revision of a Full export (bms_portability_revision_document()),
  * checked and cleaned for storing, or null when it is not one. Its creation
- * time is a UTC 'Y-m-d H:i:s' value.
+ * time is a UTC 'Y-m-d H:i:s' value. A time on the clock of the site it came
+ * from is read on this site's (bms_portability_local_time_from_value()); an
+ * earlier version's export doesn't say on which that is, and it stays as it is.
  *
  * @return array{post_type:string,post:string,post_slug:string,slug:string,title:string,status:string,created_at:string,original_filename:string,markdown_path:?string,content_source:string,content_hash:?string,front_matter:string,body:?string}|null
  */
@@ -406,6 +413,14 @@ function bms_portability_read_revision_document(string $json): ?array
         $frontMatter = '{}';
     }
     $hash = $text('content_hash');
+    $values = json_decode($frontMatter, true);
+    $made = bms_portability_local_time_from_value($text('stream_created_at'));
+    if (is_array($values) && ($values[BMS_REVISION_CLOCK] ?? '') === 'site' && is_string($values['stream_created_at'] ?? null)
+        && $made !== $values['stream_created_at'] && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $made) === 1) {
+        $values['stream_created_at'] = $made;
+        $frontMatter = (string)json_encode($values, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $hash = hash('sha256', (string)$document['body'] . "\n" . $frontMatter);
+    }
     $path = $text('markdown_path');
     $source = $text('content_source');
     return [

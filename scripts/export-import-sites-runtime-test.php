@@ -378,6 +378,86 @@ bts_section('A post edited once it was out, and one its schedule published', sta
     bts_site_stop($sites['E']);
 });
 
+// Work 95: a version keeps the time its post was made on the site's clock, and
+// says so. It is that moment too on a site in another timezone.
+bts_section('The time a version keeps', static function () use (&$sites, $source, $zones): void {
+    $site = $sites['A'];
+    $owner = bts_login($site);
+    // Each version's own time, its clock, and that moment in UTC.
+    $versions = static function (string $site): array {
+        $found = [];
+        foreach ((array)bts_run($site, <<<'PHP'
+            $found = [];
+            foreach ($pdo->query('SELECT slug, title, content_body, content_front_matter, content_hash FROM `' . $prefix . "revisions` WHERE post_type = 'stream' ORDER BY slug, created_at, id")->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $values = (array)json_decode((string)$row['content_front_matter'], true);
+                $clock = (string)($values['stream_created_at_clock'] ?? '');
+                $made = (string)($values['stream_created_at'] ?? '');
+                $found[$row['slug'] . ' ' . $clock] = [$made, (new DateTimeImmutable($made, $clock === 'utc' ? bms_utc_timezone() : bms_site_timezone()))->setTimezone(bms_utc_timezone())->format('Y-m-d H:i:s'),
+                    $row['content_hash'] === hash('sha256', $row['content_body'] . "\n" . $row['content_front_matter'])];
+            }
+            bts_out($found);
+            PHP) as $name => $times) {
+            $found[$name] = $times;
+        }
+        return $found;
+    };
+    // A draft written late in the evening, changed, and the edited post once more: its version has the publish time, in UTC.
+    foreach (['late-draft' => 'Changed.', 'summer-note' => 'Changed once more.'] as $slug => $words) {
+        $path = '/admin/edit.php?id=' . (int)(bts_row($site, 'posts', 'slug = ?', [$slug])['id'] ?? 0);
+        bts_request($site, $path, $owner, ['body_markdown' => $words] + bts_form_fields(bts_request($site, $path, $owner)['body'], 'name="body_markdown"'));
+    }
+    // And one of a post that is gone.
+    $revisions = '`' . bts_site($site)['prefix'] . 'revisions`';
+    bts_pdo()->exec("INSERT INTO $revisions (post_id, post_type, slug, title, status, markdown_path, content_body, content_front_matter, content_source, content_hash, created_at) SELECT NULL, post_type, 'gone-draft', title, status, markdown_path, content_body, content_front_matter, content_source, content_hash, created_at FROM $revisions WHERE slug = 'late-draft' ORDER BY id LIMIT 1");
+    $before = $versions($site);
+    bts_expect(($before['late-draft site'] ?? null) === ['2026-01-05 23:45:00', '2026-01-06 06:45:00', true] && ($before['summer-note utc'][0] ?? '') === '2025-07-02 03:20:00', 'On A, a version of the draft has its own time, and one of the edited post its publish time in UTC (' . json_encode($before) . ')');
+    $zip = sites_export($site, $owner);
+    // As an earlier version wrote it, without the time and its offset.
+    $file = tempnam(sys_get_temp_dir(), 'bms-sites-');
+    file_put_contents($file, $zip);
+    $archive = new ZipArchive();
+    $archive->open($file);
+    $said = [];
+    for ($index = 0; $index < $archive->numFiles; $index++) {
+        $name = (string)$archive->getNameIndex($index);
+        $document = str_starts_with($name, 'revisions/') ? json_decode((string)$archive->getFromIndex($index), true) : null;
+        if (is_array($document)) {
+            $said[$document['slug'] . ' ' . (json_decode($document['front_matter'], true)['stream_created_at_clock'] ?? '')] = $document['stream_created_at'] ?? null;
+            unset($document['stream_created_at']);
+            $archive->addFromString($name, (string)json_encode($document));
+        }
+    }
+    $archive->close();
+    $earlier = (string)file_get_contents($file);
+    unlink($file);
+    bts_check_same([$said['late-draft site'] ?? null, $said['summer-note utc'] ?? null], ['2026-01-05T23:45:00-07:00', null], 'The export says that moment with its UTC offset, and nothing for one in UTC:');
+    foreach (['this version' => $zip, 'an earlier one' => $earlier] as $which => $bytes) {
+        $sites['F'] = bts_site_start(['source' => $source, 'timezone' => $zones['B']]);
+        $other = bts_login($sites['F']);
+        sites_import($sites['F'], $other, $bytes);
+        $after = $versions($sites['F']);
+        $expected = $which === 'this version' ? ['2026-01-06 12:15:00', '2026-01-06 06:45:00', true] : ['2026-01-05 23:45:00', '2026-01-05 18:15:00', true];
+        bts_check_same([$after['late-draft site'] ?? null, $after['summer-note utc'] ?? null], [$expected, $before['summer-note utc']], 'From an export of ' . $which . ', in Kolkata the version has ' . ($which === 'this version' ? 'the same moment' : 'the same clock value, as before') . ', and the other one its publish time:');
+        if ($which === 'this version') {
+            $revision = (int)bts_pdo()->query('SELECT id FROM `' . bts_site($sites['F'])['prefix'] . "revisions` WHERE slug = 'late-draft' ORDER BY id DESC LIMIT 1")->fetchColumn();
+            $page = bts_request($sites['F'], '/admin/revisions.php?view=' . $revision, $other);
+            bts_request($sites['F'], '/admin/restore-revision.php', $other, ['restore_mode' => 'current'] + bts_form_fields($page['body'], 'value="current"'));
+            $restored = json_decode((string)(bts_row($sites['F'], 'posts', 'slug = ?', ['late-draft'])['content_front_matter'] ?? ''), true)['stream_created_at'] ?? '';
+            bts_check_same($restored, '2026-01-06 12:15:00', 'Restored there, the post has it too:');
+        }
+        // Whichever comes first, and with another time zone here meanwhile, no version comes twice.
+        $count = static fn(): array => array_map(static fn(string $slug): int => (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($sites['F'])['prefix'] . "revisions` WHERE slug = '" . $slug . "'")->fetchColumn(), ['gone-draft', 'late-draft']);
+        $had = $count();
+        sites_import($sites['F'], $other, $which === 'this version' ? $earlier : $zip);
+        bts_run($sites['F'], "bms_set_setting('timezone', 'America/New_York');");
+        foreach ([$zip, $earlier] as $again) {
+            sites_import($sites['F'], $other, $again);
+        }
+        bts_check($had[0] === 1 && $count() === $had, 'Both exports imported again and again, from ' . $which . ' first: each version is there as often as before (' . bts_show($count()) . ')');
+        bts_site_stop($sites['F']);
+    }
+});
+
 if ($previous !== '') {
     bts_section('A Full export written by the earlier version at ' . $previous, static function () use ($previous, $source, $zones): void {
         $old = bts_site_start(['source' => $previous, 'timezone' => $zones['A']]);

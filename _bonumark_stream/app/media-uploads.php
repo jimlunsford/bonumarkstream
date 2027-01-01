@@ -250,6 +250,20 @@ function bms_media_hold_remove(string $folder): void
     @rmdir($folder);
 }
 
+/**
+ * What takes long in bms_media_upload(), for a caller that stores $file later:
+ * checks it as that does, and writes it to $destination as the Media Library
+ * keeps it, an image cleaned. bms_media_upload() then takes the result as its
+ * option 'read', and $destination as the file.
+ *
+ * @return array{valid:array<string,mixed>,privacy:array<string,string>}
+ */
+function bms_media_read_ahead(array $file, string $destination): array
+{
+    $valid = bms_media_validate_upload($file, true);
+    return ['valid' => array_diff_key($valid, ['tmp' => true]), 'privacy' => bms_media_privacy_store_upload($valid, $destination)];
+}
+
 function bms_media_upload(array $file, string $altText = '', string $caption = '', array $options = []): array
 {
     if (!bms_is_installed()) {
@@ -257,7 +271,12 @@ function bms_media_upload(array $file, string $altText = '', string $caption = '
     }
 
     $altText = bms_media_validate_alt_text($altText);
-    $valid = bms_media_validate_upload($file, true, !empty($options['image_only']));
+    $read = $options['read'] ?? null;
+    if ($read !== null && $read['privacy']['status'] === 'unconfirmed' && bms_media_privacy_mode() === 'strict') {
+        // The site takes only what can be cleaned now.
+        $read = null;
+    }
+    $valid = $read['valid'] ?? bms_media_validate_upload($file, true, !empty($options['image_only']));
     if (!empty($options['image_only']) && !str_starts_with((string)$valid['mime'], 'image/')) {
         throw new RuntimeException('This upload must be an image file.');
     }
@@ -273,8 +292,11 @@ function bms_media_upload(array $file, string $altText = '', string $caption = '
     $imageVariants = [];
     try {
         // One decode serves the cleaned file and its smaller sizes.
-        [$privacy, $imageVariants] = bms_media_decoding_once($destination, static function () use ($valid, $destination, $relative, $generateDerivatives): array {
-            $privacy = bms_media_privacy_store_upload($valid, $destination);
+        [$privacy, $imageVariants] = bms_media_decoding_once($destination, static function () use ($file, $read, $valid, $destination, $relative, $generateDerivatives): array {
+            if ($read !== null && !@rename((string)$file['tmp_name'], $destination) && !@copy((string)$file['tmp_name'], $destination)) {
+                throw new RuntimeException('Could not store the uploaded media file.');
+            }
+            $privacy = $read['privacy'] ?? bms_media_privacy_store_upload($valid, $destination);
             @chmod($destination, 0644);
             return [$privacy, $generateDerivatives && str_starts_with((string)$valid['mime'], 'image/') ? bms_media_generate_upload_derivatives('media/' . $relative) : []];
         });

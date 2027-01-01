@@ -97,9 +97,10 @@ function bms_revision_with_file_text(array $revision): array
 /**
  * Whether $revision has something to restore: its text, in the database or
  * in its file under content/revisions/ (bms_revision_with_file_text()), or,
- * for a Stream Post's revision, an image or a place, which a Stream Post
- * without text shows. A place counts by its ID, or, where the post has none
- * for it, as for one that an import brought, by its name or its town.
+ * for a Stream Post's revision, an image, a place or a link card, which a
+ * Stream Post without text shows. A place counts by its ID, or, where the post
+ * has none for it, as for one that an import brought, by its name or its town,
+ * and a card by the address it leads to.
  * Restoring a revision with none of them would save the post as the editor's
  * placeholder, so View, Compare and the Revisions list offer no Restore for
  * it, and both restores refuse it.
@@ -115,7 +116,7 @@ function bms_revision_has_content(array $revision): bool
     }
     $frontMatter = json_decode((string)($revision['content_front_matter'] ?? ''), true);
     $value = static fn(string $field): string => is_array($frontMatter) && is_scalar($frontMatter[$field] ?? null) ? trim((string)$frontMatter[$field]) : '';
-    return $value('featured_media') !== '' || (int)$value('location_place_id') > 0 || $value('location_name') . $value('location_locality') !== '';
+    return $value('featured_media') !== '' || (int)$value('location_place_id') > 0 || $value('location_name') . $value('location_locality') !== '' || $value('link_preview_url') !== '';
 }
 
 /**
