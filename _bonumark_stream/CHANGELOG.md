@@ -2,6 +2,12 @@
 
 Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up. The root [CHANGELOG.md](../CHANGELOG.md) lists the public releases.
 
+## 0.8.13 - Kept Words, the Visual Editor, and Imports Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `9d073aa66019e7da47001f3f82ede835d29a4479` with Work 95; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
+
+Covers Work 95: a post open on two devices keeps both texts, and Back to the full editor shows what was typed; the composer keeps a text whose answer was lost or whose save stopped half way, and posts it once; Bold, Italic, Bullets and web addresses in the Visual editor do what they show; comments from before v0.8.0 show again on a post that had moved; an import brings in a post with many large photos and stores a shared photo once. No database migration, and the upgrade changes nothing that is stored. Read the owner actions in the [v0.8.13 development build notes](../docs/releases/v0.8.13.md) before upgrading.
+
 ## 0.8.12 - Reliable Writing, ActivityPub, and Upgrades Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `6b2f551caab425476de6c2f419f6f9e4b538e81b` with Works 76 to 94; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
