@@ -2,6 +2,12 @@
 
 This file lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased. Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up.
 
+## 0.8.14 - Writing That Is Kept, a New Admin, and Easier Upgrades
+
+**Publicly released January 1, 2027.** This is the current public release. It has the code of v0.8.13, with the guides and the README brought up to date.
+
+The first public release since v0.8.3, with everything in the development builds from v0.8.4 to v0.8.13: a redesigned Admin, an editor and a composer that keep what you write, larger and more faithful imports and exports, a steadier ActivityPub, and upgrades that can be finished after a stop. Adds no database migration to v0.8.13's. Read the steps in the [upgrade guide](docs/UPGRADING.md#before-you-upgrade) first. See the [v0.8.14 release notes](docs/releases/v0.8.14.md).
+
 ## 0.8.13 - Kept Words, the Visual Editor, and Imports Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Includes everything in the unreleased v0.8.12 build.
@@ -62,7 +68,7 @@ Packages the dark-first Admin foundation and the Dashboard, Content, Media, Comm
 
 ## 0.8.3 - Timestamp Correction Hotfix
 
-**Publicly released November 4, 2026.** This is the current public release. Its approved source, tag, and ZIP remain immutable.
+**Publicly released November 4, 2026.** Superseded by v0.8.14 on January 1, 2027.
 
 Corrects RSS `pubDate` to the public post's publication instant, including scheduled posts, and interprets the sitemap's stored creation and modification times as UTC, without rewriting stored timestamps. Adds no database migration. See the [v0.8.3 release notes](docs/releases/v0.8.3.md) and the [public GitHub release](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3).
 

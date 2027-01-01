@@ -1,8 +1,7 @@
 # Install Bonumark Stream
 
 
-Bonumark Stream v0.8.13 is a separate, unreleased development build, not the current public release. Its package and upgrade requirements are described in [the development notes](releases/v0.8.13.md).
-Bonumark Stream v0.8.3 is the current public release, published November 4, 2026. Download the official, checksum-verified ZIP from [GitHub Releases](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3).
+Bonumark Stream v0.8.14 is the current public release, published January 1, 2027. Download the official, checksum-verified ZIP from [GitHub Releases](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.14).
 
 ## Runtime storage contract
 
@@ -86,9 +85,7 @@ Either way the PHP error log names the file and what is wrong with it, with the 
 
 ## Setup key
 
-The installer asks for a setup key from v0.8.7 on. Earlier releases, such as public v0.8.3, ask for none.
-
-The setup key proves that the person in the browser can open files on the server. Until the key is entered, the installer shows only the setup key screen: it accepts no settings, connects to no database, and runs no server checks. You only need the same file access you used to upload Bonumark Stream. No shell, SSH, or command line is needed.
+The installer asks for a setup key. It proves that the person in the browser can open files on the server. Until the key is entered, the installer shows only the setup key screen: it accepts no settings, connects to no database, and runs no server checks. You only need the same file access you used to upload Bonumark Stream. No shell, SSH, or command line is needed.
 
 - **Where it is:** `_bonumark_stream/setup-key.php`, inside the folder you uploaded. The file is plain text. Open it in your file manager's editor or download it with FTP. The key is the line that starts with `Setup key:`, six groups of four letters and numbers such as `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`. Dashes, spaces, and letter case do not matter when you paste it.
 - **It is never shown in the browser.** The `_bonumark_stream` folder is blocked from the web, and the key file itself shows nothing if it is opened over HTTP.

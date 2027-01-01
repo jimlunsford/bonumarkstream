@@ -2,6 +2,12 @@
 
 Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up. The root [CHANGELOG.md](../CHANGELOG.md) lists the public releases.
 
+## 0.8.14 - Writing That Is Kept, a New Admin, and Easier Upgrades
+
+**Publicly released January 1, 2027.** This is the current public release. It has the code of v0.8.13, with the guides and the README brought up to date.
+
+The first public release since v0.8.3, with everything in the development builds from v0.8.4 to v0.8.13: a redesigned Admin, an editor and a composer that keep what you write, larger and more faithful imports and exports, a steadier ActivityPub, and upgrades that can be finished after a stop. Adds no database migration to v0.8.13's. Read the steps in the [upgrade guide](../docs/UPGRADING.md#before-you-upgrade) first. See the [v0.8.14 release notes](../docs/releases/v0.8.14.md).
+
 ## 0.8.13 - Kept Words, the Visual Editor, and Imports Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `9d073aa66019e7da47001f3f82ede835d29a4479` with Work 95; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
