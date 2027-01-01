@@ -237,6 +237,16 @@
       "date": "2026-12-31",
       "delivered_to": [],
       "proof": "scripts/release/build.sh reproduces it from the build commit, and the delivered ZIP had the same SHA-256."
+    },
+    {
+      "version": "0.8.13",
+      "zip": "bonumark-stream-v0.8.13.zip",
+      "sha256": "57fb85cc444f8b56a12d2799c62e53c369fa80a429fece08a4ea7f27a0360ea9",
+      "size": 2085743,
+      "build_commit": "d563b236e274313e7fdc0a80fc951fdd4eda33b5",
+      "date": "2027-01-01",
+      "delivered_to": [],
+      "proof": "scripts/release/build.sh reproduces it from the build commit, and the delivered ZIP had the same SHA-256."
     }
   ]
 }
