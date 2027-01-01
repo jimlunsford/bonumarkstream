@@ -892,7 +892,7 @@ body.bonumark-admin.admin-screen-content .content-actions-menu-panel .danger-lin
 
 body.bonumark-admin.admin-screen-content .content-list-empty-state {
   border-bottom: 1px solid var(--admin-border);
-  padding: 32px 0;
+  padding: 32px 24px;
 }
 
 body.bonumark-admin.admin-screen-content .content-list-empty-state h2 {
@@ -1442,7 +1442,7 @@ body.bonumark-admin.admin-screen-pages .trash-empty-form p {
 
 body.bonumark-admin.admin-screen-pages .content-list-empty-state {
   border-bottom: 1px solid var(--admin-border);
-  padding: 32px 0;
+  padding: 32px 24px;
 }
 
 body.bonumark-admin.admin-screen-pages .content-list-empty-state h2 {

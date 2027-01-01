@@ -392,7 +392,7 @@ body.bonumark-admin.admin-screen-comments .comments-confirm-delete {
 
 body.bonumark-admin.admin-screen-comments .comments-empty-state {
   border-bottom: 1px solid var(--admin-border);
-  padding: 32px 0;
+  padding: 32px 24px;
 }
 
 body.bonumark-admin.admin-screen-comments .comments-delete-confirmation {

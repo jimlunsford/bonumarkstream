@@ -288,7 +288,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       ['One', [' ', '^b', 'two', 'Shift+Enter', '^b', 'three'], 'One **two**  \nthree'],
       ['One', [' ', '^b', 'two', 'Shift+Enter', 'three', '^b', ' four'], 'One **two  \nthree** four'],
       ['One', ['^b', '^i', 'Shift+Enter', 'two'], 'One  \n***two***'],
-      ['- One', ['^b', 'Shift+Enter', 'two'], '- One **two**'],
+      ['- One', ['^b', 'Shift+Enter', 'two'], '- One\n- **two**'],
     ]) {
       await fill(start); await page.click('#visual-editor'); await key('Control+End');
       for (const one of keys) {
@@ -311,7 +311,7 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       ['One **bold**', ['Shift+Enter', 'Shift+Enter', 'two'], 'One **bold**\n\n**two**'],
       ['One', ['Shift+Enter', 'Shift+Enter'], 'One'],
       ['> One', ['Shift+Enter', 'Shift+Enter', 'two'], '> One\n>\n> two'],
-      ['- One', ['Shift+Enter', 'Shift+Enter', 'two'], '- One  two'],
+      ['- One', ['Shift+Enter', 'Shift+Enter', 'two'], '- One\n\ntwo'],
       ['Before.\n\nOne', ['Shift+Enter', 'Shift+Enter', 'two', '^z', '^z', '^z', '^z', '^z', '^z'], 'Before.\n\nOne'],
     ]) {
       await fill(start); await page.click('#visual-editor'); await key('Control+End');
@@ -680,6 +680,183 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
     same([count >= 150, wrong], [true, []], 'Each of ' + count + ' presses on a random selection does what it says, and is stored so');
   });
 
+  // For Work 95's steps, on what the pane shows.
+  // The caret at a letter of a text in the pane, or from there to another.
+  const putCaret = (text, from, to = from) => page.evaluate(([text, from, to]) => {
+    const visual = document.querySelector('#visual-editor'); visual.focus();
+    const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode() && !walker.currentNode.data.includes(text)) { /* the next text */ }
+    const at = walker.currentNode.data.indexOf(text);
+    window.getSelection().setBaseAndExtent(walker.currentNode, at + from, walker.currentNode, at + to);
+  }, [text, from, to]);
+  const pressedMarks = () => page.evaluate(async () => { await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); return ['bold', 'italic'].filter((command) => document.querySelector('[data-command="' + command + '"]').getAttribute('aria-pressed') === 'true').join(' and '); });
+  // The pane's letters, each with its marks: b, i, and h in a heading.
+  const markedLetters = () => page.evaluate(() => {
+    const seen = []; const walker = document.createTreeWalker(document.querySelector('#visual-editor'), NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const around = walker.currentNode.parentElement; const marks = (around.closest('strong, b') ? 'b' : '') + (around.closest('em, i') ? 'i' : '') + (around.closest('h2') ? 'h' : '');
+      for (const letter of walker.currentNode.data.replace(/\s+/g, '')) { seen.push(letter + marks); }
+    }
+    return seen.join(' ');
+  });
+  const pressAll = async (list) => {
+    for (const one of list) {
+      if (Array.isArray(one)) { await putCaret(...one); } else if (/^\^/.test(one)) { await key('Control+' + one.slice(1)); } else if (/^((Shift\+)?Enter|Backspace|Delete|Arrow\w+)$/.test(one)) { await key(one); } else if (/^insert/.test(one)) { await page.click('[data-command="' + one + '"]'); } else { await page.keyboard.type(one); }
+    }
+  };
+
+  // Work 95: the buttons say what the next letter gets, the others keep what
+  // they have, and all are stored so.
+  await step('What the next letter gets', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const u = 'https://example.com/a';
+    for (const [start, keys, says, expected] of [
+      // Enter takes what was switched along, and what is on the new line keeps its own.
+      ['***two three***', [['three', 0], '^i', 'Enter'], 'bold', '***two***\n\n**x*****three***'],
+      ['***two three***', [['three', 0], '^b', 'Enter'], 'italic', '***two***\n\n*x**three***'],
+      ['*two three*', [['three', 0], '^i', 'Enter'], '', '*two*\n\nx*three*'],
+      ['*two three*', [['three', 0], '^i', 'Shift+Enter'], '', '*two*  \nx*three*'],
+      ['- ***two three***', [['three', 0], '^i', 'Enter', 'Enter'], 'bold', null],
+      // Beside a link, the letter is not in it.
+      ['So [**a link**](' + u + ') now', [['a link', 6]], '', 'So [**a link**](' + u + ')x now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], '^b'], 'bold', 'So [**a link**](' + u + ')**x** now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], '^b', '^b'], '', 'So [**a link**](' + u + ')x now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], '^i'], 'italic', 'So [**a link**](' + u + ')*x* now'],
+      ['[**a link**](' + u + ') now', [['a link', 0]], '', 'x[**a link**](' + u + ') now'],
+      ['[**a link**](' + u + ') now', [['a link', 0], '^b'], 'bold', '**x**[**a link**](' + u + ') now'],
+      ['One  \n[**a link**](' + u + ') now', [['a link', 0]], '', 'One  \nx[**a link**](' + u + ') now'],
+      ['One  \n[**a link**](' + u + ') now', [['a link', 0], '^b'], 'bold', 'One  \n**x**[**a link**](' + u + ') now'],
+      ['**So [a *link*](' + u + ') now**', [['link', 4]], 'bold', '**So [a *link*](' + u + ')x now**'],
+      ['**So [a *link*](' + u + ') now**', [['link', 4], '^b'], '', '**So [a *link*](' + u + ')**x **now**'],
+      ['See **[a link](' + u + ')** now', [['a link', 6]], 'bold', 'See **[a link](' + u + ')x** now'],
+      ['So [a **link** here](' + u + ')', [['link', 4]], 'bold', 'So [a **linkx** here](' + u + ')'],
+      ['So [**a link**](' + u + ') now', [['a link', 0], '^b', 'Enter'], 'bold', 'So\n\n**x**[**a link**](' + u + ') now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], '^i', 'Enter'], 'italic', 'So [**a link**](' + u + ')\n\n*x*now'],
+      ['- So [**a link**](' + u + ') now', [['a link', 6], '^i', 'Shift+Enter'], 'italic', '- So [**a link**](' + u + ')\n- *x*now'],
+      // Where something was taken out beside it, it gets what that had.
+      ['So [**a link**](' + u + ') now', [['a link', 6], 'Backspace'], 'bold', 'So [**a lin**](' + u + ')**x** now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], 'Backspace', 'Backspace'], 'bold', 'So [**a li**](' + u + ')**x** now'],
+      ['So [**a link**](' + u + ')', [['a link', 6], 'Backspace'], 'bold', 'So [**a lin**](' + u + ')**x**'],
+      ['So [**a link**](' + u + ') now', [['a link', 5], 'Delete'], 'bold', 'So [**a lin**](' + u + ')**x** now'],
+      ['So [**a link**](' + u + ') now', [['a link', 2, 6], 'Backspace'], 'bold', null],
+      ['So [**a link**](' + u + ') now', [['a link', 2, 6], '^x'], 'bold', null],
+      ['So [**a link**](' + u + ') now', [['a link', 6], 'Backspace', '^b'], '', 'So [**a lin**](' + u + ')x now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], 'Backspace', 'ArrowLeft', 'ArrowRight'], '', 'So [**a lin**](' + u + ')x now'],
+      ['So [*a link*](' + u + ') now', [['a link', 6], 'Backspace'], 'italic', 'So [*a lin*](' + u + ')*x* now'],
+      ['So [**a link**](' + u + ') now', [[' now', 4], 'Backspace', 'Backspace', 'Backspace', 'Backspace'], '', 'So [**a link**](' + u + ')x'],
+      ['So [**a link**](' + u + ') now', [[' now', 0], 'Delete'], '', 'So [**a link**](' + u + ')xnow'],
+      ['Some *slant* here\n\n## So [a link](' + u + ') now', [['slant', 5], 'Backspace', [' now', 0, 4], '^x'], '', 'Some *slan* here\n\n## So [a link](' + u + ')x'],
+      ['## So [**a link**](' + u + ') now', [['a link', 2, 6], '^x'], null, null],
+      // A list button can leave the caret before the link.
+      ['[**a link**](' + u + ') now', [['now', 2], 'insertUnorderedList'], null, null],
+      ['[**a link**](' + u + ') now', [['a link', 3], 'insertOrderedList'], null, null],
+      // After a line break in the link, it goes into it.
+      ['So [**a link**](' + u + ') now', [['a link', 2], 'Shift+Enter'], 'bold', null],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await pressAll(keys);
+      const before = await markedLetters(); const said = await pressedMarks(); await page.keyboard.type('x'); const after = await markedLetters(); const stored = await read(); await mode('visual');
+      const typed = after.split(' ').filter((letter) => /^x/.test(letter)).map((letter) => letter.slice(1).replace('h', '')).join();
+      same([said, typed, after.replace(/(^| )x[bih]*(?= |$)/, '').trim(), await markedLetters()], [says === null ? said : says, (said.includes('bold') ? 'b' : '') + (said.includes('italic') ? 'i' : ''), before, after], keys.map(String).join(' ') + ' in ' + start.replace(/\n+/g, ' / ') + ': the letter gets what the buttons say, and the others keep what they have');
+      if (expected !== null) { same(stored, expected, 'and it is stored so'); }
+    }
+  });
+
+  await step('An address that was typed, with a mark in it', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const u = 'https://example.com/a';
+    for (const [keys, expected] of [
+      [['^b', u, '^b', ['/a', 0, 2], '^i'], '**[https://example.com*/a*](' + u + ')**'],
+      [['^b', u, '^b', ['ple.com/a', 0, 9], '^i'], '**[https://exam*ple.com/a*](' + u + ')**'],
+      [['See ', u, ' now', ['example', 0, 7], '^b'], 'See [https://**example**.com/a](' + u + ') now'],
+      [['See ', '^i', u, '^i', ', now', ['https://example', 0, 15], '^b'], 'See *[**https://example**.com/a](' + u + ')*, now'],
+      [['See ', u + '_b_c', ' now', ['/a_b', 0, 4], '^b'], 'See [https://example.com**/a_b**_c](' + u + '_b_c) now'],
+      [['See ', u, ' now', ['See https', 0, 9], '^i'], '*See* [*https*://example.com/a](' + u + ') now'],
+      [['^b', 'https://', '^b', 'example.com/a', ' now'], '[**https://**example.com/a](' + u + ') now'],
+      // Where Markdown has no way to write the mark in the address, all of it gets it.
+      [['See ', 'https://example.com/New_York_City', ' now', ['York', 0, 4], '^b'], 'See **https://example.com/New_York_City** now'],
+      [['See ', 'https://example.com/?a[]=rain', ' now', ['rain', 0, 4], '^b'], 'See **https://example.com/?a[]=rain** now'],
+      [['See ', 'https://example.com/__init__.py', ' now', ['init', 0, 4], '^i'], 'See *https://example.com/__init__.py* now'],
+      [['^b', 'https://example.com/list[2]', '^b', ' now', ['list', 0, 4], '^b'], 'https://example.com/list[2] now'],
+    ]) {
+      await fill(''); await page.click('#visual-editor'); await pressAll(keys);
+      const seen = await markedLetters(); const stored = await read(); await mode('visual');
+      same([stored, await markedLetters(), await page.locator('#visual-editor a').evaluateAll((all) => all.map((link) => link.getAttribute('href')))], [expected, seen, [keys.find((one) => String(one).startsWith('https://example.com/')) || u]], 'An address typed as ' + keys.map(String).join(' ') + ' is one link, with its marks');
+    }
+    // So they do in a line that something was taken out of, which the browser holds in pieces then.
+    for (const [start, keys, expected] of [
+      ['We had **fresh** coffee by the river.', [['fresh', 0, 5], 'Backspace', ['coffee', 0, 6], '^i'], 'We had *coffee* by the river.'],
+      ['- We had [fresh](/x) coffee.', [['fresh', 0, 5], 'Delete', ['coffee', 0, 6], '^b'], '- We had **coffee**.'],
+      ['We had coffee by the river.', [['coffee', 3], 'Shift+Enter', 'Backspace', ['river', 0, 5], '^b'], 'We had coffee by the **river**.'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await pressAll(keys);
+      same(await read(), expected, keys.map(String).join(' ') + ' in ' + start + ' marks the word');
+    }
+    // One undo takes back the press, and so does a second press.
+    const stored = [];
+    for (const again of ['^z', '^b']) { await fill(''); await page.click('#visual-editor'); await pressAll(['See ', u, ' now', ['example', 0, 7], '^b', again]); stored.push(await read()); }
+    same(stored, ['See ' + u + ' now', 'See ' + u + ' now'], 'The address is as it was typed after one undo, and after a second press');
+  });
+
+  await step('Bullets and Numbers after a line break in bold or italics', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const [bullets, numbers] = ['insertUnorderedList', 'insertOrderedList'];
+    for (const [start, keys, expected] of [
+      ['', ['^b', 'Before', 'Shift+Enter', '^b', 'after', bullets], '**Before**\n\n- after'],
+      ['', ['One ', '^i', 'two', 'Shift+Enter', '^i', 'three', numbers], 'One *two*\n\n1. three'],
+      ['Some **bold  \nafter** words  \nand more', [['after', 2], bullets], 'Some **bold**\n\n- **after** words\n\nand more'],
+      ['**_One  \ntwo_ three**', [['two', 1], numbers], '**_One_**\n\n1. **_two_ three**'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await pressAll(keys.slice(0, -1));
+      const was = [await markedLetters(), await page.textContent('#visual-editor')];
+      await pressAll(keys.slice(-1));
+      const seen = [await markedLetters(), await page.locator('#visual-editor > ul, #visual-editor > ol').count()];
+      await page.keyboard.type('!');
+      const stored = await read(); await mode('visual');
+      same([seen, stored.replace('!', ''), stored.includes('!'), (await markedLetters()).replace(/ ?![bih]*/, '')], [[was[0], 1], expected, true, seen[0]], keys.map(String).join(' ') + (start === '' ? '' : ' in ' + start.replace(/\n/g, ' / ')) + ': each letter keeps what it had');
+      await fill(start); await page.click('#visual-editor'); await pressAll(keys); await key('Control+z');
+      same([await markedLetters(), await page.textContent('#visual-editor'), await page.locator('#visual-editor ul, #visual-editor ol').count()], was.concat([0]), 'and one Ctrl+Z takes the list back');
+      await key('Control+y');
+      same([await markedLetters(), await page.locator('#visual-editor > ul, #visual-editor > ol').count()], seen, 'and Ctrl+Y brings it again');
+    }
+  });
+
+  // A part of a heading is text where it is pasted, and a whole one a heading.
+  await step('Cut from a heading', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    const u = 'https://example.com/a';
+    const walk = '## A fine **morning** walk\n\nWe went out.';
+    for (const [start, cut, to, expected] of [
+      [walk, ['fine', 0, 4], ['out', 0], '## A **morning** walk\n\nWe went fineout.'],
+      [walk, ['morning', 0, 7], ['out', 0], '## A fine  walk\n\nWe went **morning**out.'],
+      ['## See [the docs](' + u + ') now\n\n- item', ['docs', 0, 4], ['item', 4], '## See [the](' + u + ') now\n\n- item[docs](' + u + ')'],
+      ['## One\n\n## Two words', ['words', 0, 5], ['One', 3], '## Onewords\n\n## Two'],
+      ['## A fine walk\n\nWe went out.', ['A fine walk', 0, 11], ['out', 0], 'We went\n\n## A fine walk\n\nout.'],
+    ]) {
+      await fill(start); await page.click('#visual-editor'); await putCaret(...cut); await key('Control+x'); await putCaret(...to); await key('Control+v'); await page.waitForTimeout(100);
+      same((await read()).replace(/  +(?=\S)/g, (spaces) => (expected.includes('fine  walk') ? '  ' : ' ')), expected, 'Cut from a heading, "' + cut[0] + '" is ' + (cut[2] === 11 ? 'the heading still' : 'text') + ' where it is pasted');
+    }
+    await fill(walk); await page.click('#visual-editor'); await putCaret('fine', 0, 4); await key('Control+x'); await key('Control+z');
+    same(await read(), walk, 'Ctrl+Z after the cut brings the word back');
+  });
+
+  // A heading and a list item are one line each.
+  await step('Shift+Enter', async () => {
+    await open('/admin/edit.php?id=' + ids.code);
+    for (const [start, at, expected] of [
+      ['## A fine morning', ['morning', 0], '## A fine\n\n## xmorning'],
+      ['## A fine morning\n\nMore', ['morning', 7], '## A fine morning\n\nx\n\nMore'],
+      ['- one two\n- three', ['two', 0], '- one\n- xtwo\n- three'],
+      ['1. one\n   1. two three', ['three', 0], '1. one\n   1. two\n   2. xthree'],
+      ['> - quoted item', ['item', 0], '> - quoted\n> - xitem'],
+      ['One two', ['two', 0], 'One  \nxtwo'],
+      ['> quoted words', ['words', 0], '> quoted  \n> xwords'],
+    ]) {
+      const stored = [];
+      for (const how of ['Shift+Enter', 'Enter']) { await fill(start); await page.click('#visual-editor'); await putCaret(...at); await pressAll([how, 'x']); stored.push(await read()); }
+      same(/^(One|> quoted)/.test(start) ? stored[0] : stored, /^(One|> quoted)/.test(start) ? expected : [expected, expected], 'Shift+Enter in ' + start.replace(/\n+/g, ' / ') + (/^(One|> quoted)/.test(start) ? ' is a line break' : ' does what Enter does'));
+    }
+  });
+
   await step('A mark right after a web address, and loose stars', async () => {
     await open('/admin/edit.php?id=' + ids.code);
     const link = '[https://example.com/a](https://example.com/a)';
@@ -964,6 +1141,26 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         same([away[0], (await seen(selector)).slice(0, 2)], [false, away], 'and what is read elsewhere in it stays, with the window a little lower');
         await page.setViewportSize({width, height});
       }
+      // The bar at the top of Admin covers neither the line that is typed on,
+      // once the owner has scrolled down to the Publish card, nor a control that
+      // Shift+Tab stops at.
+      const bar = () => page.evaluate(() => Array.from(document.querySelectorAll('.admin-mobile-bar, .admin-topbar')).find((one) => one.offsetHeight > 0).getBoundingClientRect().bottom);
+      await mode('markdown'); await page.click('#body_markdown'); await key('Control+Home');
+      await page.evaluate(() => window.scrollBy(0, document.querySelector('.editor-publish-card').getBoundingClientRect().top - 60)); await settle();
+      await page.keyboard.type('a'); await page.waitForTimeout(300);
+      const first = await page.evaluate(() => { const pane = document.querySelector('#body_markdown'); return pane.getBoundingClientRect().top + parseFloat(getComputedStyle(pane).paddingTop) - pane.scrollTop; });
+      same([first >= await bar() - 4, first < height - 100], [true, true], 'A letter typed after scrolling down to the Publish card is seen on ' + name);
+      await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); const all = Array.from(document.querySelectorAll('.editor-sidebar-column :is(a[href], button, input, select, textarea, summary)')).filter((one) => one.offsetWidth && !one.disabled && one.type !== 'hidden'); all[all.length - 1].focus(); });
+      const behind = []; let stops = 0;
+      while (stops < 60) {
+        await key('Shift+Tab'); await page.waitForTimeout(30);
+        const stop = await page.evaluate(() => { const one = document.activeElement; const box = one.getBoundingClientRect(); return one.closest('.admin-content') ? [box.top, box.height, (one.id || one.textContent).trim().slice(0, 30)] : null; });
+        if (!stop) { break; }
+        stops += 1;
+        // A field that is taller shows the line of its caret.
+        if (stop[1] < 300 && stop[0] < await bar() - 1) { behind.push(stop[2]); }
+      }
+      same([behind, stops > 15 || stops], [[], true], 'and so is each control that Shift+Tab stops at');
       await mode('preview');
       await page.evaluate(() => { document.querySelector('[data-editor-preview]').scrollTop = 700; }); await settle();
       await page.setViewportSize({width, height: height - 100}); await settle();

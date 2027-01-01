@@ -200,6 +200,9 @@ $claims = [
         ref_is("- a  \nb", "<ul><li>a</li></ul>\n<p>b</p>"),
         ref_lacks("| a | b |\n| --- | --- |\n| c  \nd | e |", '<br>'),
     ],
+    'In the Visual pane, Shift+Enter ends a heading or a list item, as Enter does.' => [
+        ref_see('scripts/editor-writing-browser-test.cjs', ' does what Enter does'),
+    ],
     'Where a line break falls inside code, a link\'s label, an image\'s alt text, or a title, it shows as a space.' => [
         ref_is("`a  \nb`", '<p><code>a b</code></p>'),
         ref_is("[a  \nb](/x)", '<p><a href="/x">a b</a></p>'),
