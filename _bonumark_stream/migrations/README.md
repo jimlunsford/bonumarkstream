@@ -11,11 +11,11 @@ Numbers run from 0001 without a gap across both folders, and each name, the file
 
 An upgrade runs the new release's migrations with the runner of the version it replaces, because that runner's code is what the upgrading process has loaded, and the new release's code cannot be loaded beside it. The runner of every version through v0.8.7 reads only the files in this folder, and stops at any file that returns something other than a list of statements; the upgrader of every version copies `php/` with the rest of the package. So SQL migrations run during the upgrade, and PHP steps wait for a process that runs the new release:
 
-- Admin runs them when the owner opens an Admin page, which Admin → System → Upgrade does at once when it redirects after the upgrade.
+- Admin runs them when the owner opens an Admin page, which Admin → Upgrade does at once when it redirects after the upgrade.
 - The deployment check that the owner-run helper loads at the end of an upgrade runs them, with `php scripts/run-migrations.php --finish`, in a new process.
 - `php scripts/run-migrations.php --run` and `--finish`, a fresh install, and the next upgrade's runner from this release on run them too.
 
-No PHP step runs while an upgrade recovery is recorded or an SQL migration is pending, and the migration lock keeps two runs apart. Admin → System → System Check and the deployment check list the PHP steps that are pending.
+No PHP step runs while an upgrade recovery is recorded or an SQL migration is pending, and the migration lock keeps two runs apart. Admin → System Check and the deployment check list the PHP steps that are pending.
 
 A new migration follows these rules:
 
