@@ -1388,10 +1388,12 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       await state(desk, 'This ' + name + ' changed elsewhere since you opened it.'); const twice = await left(desk);
       await mode('markdown', phone); await phone.fill('#body_markdown', 'Written on the phone, and on.'); await state(phone, 'Autosaved to server'); await state(desk, 'was kept elsewhere since you opened it');
       same([twice, await left(desk), await phone.locator('[data-autosave-banner]').isVisible()], [['Left at the desk.', ['Left at the desk.']], ['Written on the phone, and on.', ['Left at the desk.']], false], name + ': saved over on the phone, the text of the desk goes to the server once more, and gives way to what is typed on the phone');
-      await saved(phone); await phone.goto('about:blank');
+      // So it does after each save there, and not once it is discarded.
+      await desk.route('**/admin/autosave.php*', away); await saved(phone); await desk.unroute('**/admin/autosave.php*', away); await state(desk, 'This ' + name + ' changed elsewhere since you opened it.'); const thrice = (await left(desk))[0];
+      await open(url, phone); await offers(phone); await phone.click('[data-autosave-discard]'); await phone.waitForTimeout(500); await phone.goto('about:blank');
       await state(desk, 'The server does not have your last autosave any more: it was saved over or discarded elsewhere. Your text is kept in this browser only.');
       const still = await left(desk); await desk.goto('about:blank'); await open(url, desk); await offers(desk); const again = await banner(desk); await desk.click('[data-autosave-restore]');
-      same([still, again.startsWith('Autosave found a local browser backup.'), await field('#body_markdown', desk)], [['', ['Left at the desk.']], true, 'Left at the desk.'], name + ': saved over again, it is kept in the browser of the desk, which says so and offers it');
+      same([thrice, still, again.startsWith('Autosave found a local browser backup.') && again.includes('It was written over an older version than the one saved now.'), await field('#body_markdown', desk)], ['Left at the desk.', ['', ['Left at the desk.']], true, 'Left at the desk.'], name + ': saved over again, it goes there again, and discarded there, it is kept in the browser of the desk, which says so and offers it');
       await saved(desk); await open(url, desk); await desk.waitForTimeout(600);
       same([await desk.locator('[data-autosave-banner]').isVisible(), (await left(desk))[1]], [false, []], name + ': and once it is saved, nothing of it is left');
       // Taken up on the phone, saved there, and written on: the desk has nothing of its own left.
@@ -1406,6 +1408,9 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
         await begin('One.'); await phone.route('**/admin/autosave.php', noSave); await mode('markdown', phone); await phone.fill('#body_markdown', 'From the phone.'); await desk.fill('#body_markdown', 'One. Two.'); await desk.waitForTimeout(2500); await desk.goto('about:blank');
         await phone.click('[data-autosave-discard]'); await phone.waitForTimeout(500); await phone.unroute('**/admin/autosave.php', noSave); await phone.fill('#body_markdown', 'From the phone, and on.'); await state(phone, 'was kept elsewhere since you opened it');
         same([(await left(phone))[0], await phone.locator('[data-autosave-banner]').isVisible()], ['One. Two.', true], name + ': discarded while its editor wrote on, what came since is offered, and stays until the owner has chosen');
+        // Cut at the desk, and written on at the phone: the post has each word of it, and not the cut.
+        await begin('Ended'); await mode('markdown', phone); await phone.fill('#body_markdown', 'Ended on the phone. And on.'); await saved(phone); await state(desk, 'This post changed elsewhere since you opened it.');
+        same(await left(desk), ['Ended', ['Ended']], 'post: a text that was only cut is kept as any other');
         // One device, reloaded with more than its last autosave has.
         await empty(); await open(url, desk); await mode('markdown', desk); await desk.fill('#body_markdown', 'First.'); await state(desk, 'Autosaved to server'); await desk.waitForTimeout(1200);
         await desk.route('**/admin/autosave.php', none); await desk.fill('#body_markdown', 'First. Second.'); await state(desk, 'Autosave failed'); await desk.unroute('**/admin/autosave.php', none);

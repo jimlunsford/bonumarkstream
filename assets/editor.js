@@ -5680,8 +5680,18 @@
       // reload offers it. Until the owner has chosen, or typed (heldBack), this
       // form writes over no kept copy by itself. Its address names the form.
       const refused = form.hasAttribute('data-editor-unsaved');
-      // What the post held as this page was made: a refused form doesn't say.
-      const storedText = refused ? null : textarea.value;
+      // What the post held as this page was made, whatever the browser has put
+      // back by now. A refused form doesn't say.
+      const storedText = refused ? null : textarea.defaultValue;
+      // Whether an editor only cut something off what it opened with, and
+      // whether the post, or another editor, has the text of one: of a cut,
+      // only the same text is it.
+      function isCut(markdown) {
+        return storedText !== null && storedText.indexOf(markdown.trim()) !== -1;
+      }
+      function hasText(holds, markdown, cut) {
+        return cut ? holds.trim() === markdown.trim() : holds.indexOf(markdown.trim()) !== -1;
+      }
       const refusedAt = parseAutosaveTimestamp(form.getAttribute('data-editor-unsaved'));
       const refusedForm = refused ? new URLSearchParams(window.location.search).get('typed') || '' : '';
       let heldBack = refused;
@@ -5724,6 +5734,7 @@
           account: fieldValue('input[name="form_account"]'),
           editor: fieldValue('input[name="autosave_editor"]'),
           refusedForm: refusedForm,
+          cut: isCut(currentMarkdown()),
           savedAt: new Date(Date.now() + clockBehind).toISOString()
         };
       }
@@ -5897,7 +5908,7 @@
         try { keys = Object.keys(localStorage); } catch (error) {}
         return keys.filter(function (key) { return key.indexOf(autosaveOlderKeys) === 0; }).map(function (key) {
           const saved = browserCopyUnder(key);
-          if (!saved || refused || (autosaveIsNewerThanSaved(saved) && storedText.indexOf(String(saved.markdown || '').trim()) === -1)) { return saved; }
+          if (!saved || refused || (autosaveIsNewerThanSaved(saved) && !hasText(storedText, String(saved.markdown || ''), saved.cut === true))) { return saved; }
           try { localStorage.removeItem(key); } catch (error) {}
           return null;
         }).filter(Boolean);
@@ -6208,9 +6219,9 @@
         return offerCopies([there].concat(offeredCopy || [], copiesBehind));
       }
       // Keeps what is here in this browser until the owner has chosen, and says
-      // why. Says whether it could.
-      function keepHere(why, until) {
-        const kept = keepBrowserCopy({ stays: true });
+      // why. older says that the post was saved since. Says whether it could.
+      function keepHere(why, until, older) {
+        const kept = keepBrowserCopy({ stays: true, older: older === true });
         showSaveState(why + ' ' + (kept ? 'Your text is kept in this browser only' + until + '.' : 'This browser could not keep a copy of your text.'), 'warning');
         return kept;
       }
@@ -6227,11 +6238,11 @@
       // editor is offered, and what was typed here stays in it. An editor that
       // nobody typed in since its last autosave sends nothing while the server
       // has that one, or another editor's, or the post has it by now. Where the
-      // post was saved over it, it goes there once more, and gives way to any
-      // other. Else it stays in this browser until the owner restores or
-      // discards it.
+      // post was saved over it, it goes there again, once for each such save
+      // (sentAgain), and gives way to any other. Else it stays in this browser
+      // until the owner restores or discards it.
       let lookedAt = Date.now();
-      let sentAgain = false;
+      let sentAgain = null;
       function lookAtServer() {
         lookedAt = Date.now();
         const own = fieldValue('input[name="autosave_editor"]');
@@ -6240,19 +6251,21 @@
           if (there === undefined || (there && there.editor === own)) { return; }
           const offered = !!there && !isKnown(there) && offerLater(there);
           const here = currentMarkdown().trim();
-          if (!dirty || toAutosave || (there && there.markdown.indexOf(here) !== -1)) { return; }
+          const cut = isCut(here);
+          if (!dirty || toAutosave || here === '' || (there && hasText(there.markdown, here, cut))) { return; }
           const stored = data.stored ? String(data.stored.markdown).replace(/\r\n?/g, '\n') : null;
           const savedSince = stored === null || (storedText !== null && stored.trim() !== storedText.trim()) || parseAutosaveTimestamp(data.stored.saved_at) > savedBaselineTime;
-          if (stored !== null && stored.indexOf(here) !== -1) {
+          if (stored !== null && hasText(stored, here, cut)) {
             if (savedSince) { showSaveState('This ' + contentKind() + ' was saved elsewhere since you opened it, with your text in it.', 'saved'); }
             return;
           }
-          if (!there && savedSince && !sentAgain) {
-            sentAgain = true;
+          const version = stored === null ? '' : data.stored.saved_at + '\n' + stored;
+          if (!there && savedSince && sentAgain !== version) {
+            sentAgain = version;
             autosave(true);
             return;
           }
-          if (!keepHere(offered ? keptElsewhere() : 'The server does not have your last autosave any more: it was saved over or discarded elsewhere.', offered ? ', until you restore or discard that one' : '')) {
+          if (!keepHere(offered ? keptElsewhere() : 'The server does not have your last autosave any more: it was saved over or discarded elsewhere.', offered ? ', until you restore or discard that one' : '', stored !== null && savedSince)) {
             // Then it goes there again.
             toAutosave = true;
           }
@@ -6297,7 +6310,7 @@
       function autosave(again) {
         showSaveState('Autosaving to server...', 'saving');
         saveServerAutosave(false, again).then(function (result) {
-          if (again && result !== 'saved') { sentAgain = false; }
+          if (again && result !== 'saved') { sentAgain = null; }
           if (result === 'signed-out') {
             showSignedOut(keepBrowserCopy());
           } else if (result.message) {
