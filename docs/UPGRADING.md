@@ -188,7 +188,7 @@ The owner-run helper uses the same core upgrade engine as Admin → System → U
 
 Like Admin → System → Upgrade, it validates the package, creates the private software backup, applies the same preservation and rollback rules, runs the migrations, and removes obsolete package-managed files. It then runs the installed-site deployment check, `scripts/deployment-check.php`, by itself.
 
-When the release has database migrations to run, the helper asks you to confirm that a current database backup exists: type `BACKUP CONFIRMED` to go on. Run without a terminal, as from a script, it refuses instead; back up the database and run it again with `--confirm-db-backup`.
+The helper shows its plan and asks you to type `UPGRADE`. When the release has database migrations to run, it also asks you to confirm that a current database backup exists: type `BACKUP CONFIRMED`. Run without a terminal, as from a script, it refuses instead. Once you have read the plan and backed up the database, run it with `--yes` and `--confirm-db-backup`.
 
 ### First transition from an older locked-down release
 
