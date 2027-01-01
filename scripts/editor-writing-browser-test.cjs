@@ -732,11 +732,31 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       ['So [a **link** here](' + u + ')', [['link', 4]], 'bold', 'So [a **linkx** here](' + u + ')'],
       ['So [**a link**](' + u + ') now', [['a link', 0], '^b', 'Enter'], 'bold', 'So\n\n**x**[**a link**](' + u + ') now'],
       ['So [**a link**](' + u + ') now', [['a link', 6], '^i', 'Enter'], 'italic', 'So [**a link**](' + u + ')\n\n*x*now'],
+      ['- So [**a link**](' + u + ') now', [['a link', 6], '^i', 'Shift+Enter'], 'italic', '- So [**a link**](' + u + ')\n- *x*now'],
+      // Where something was taken out beside it, it gets what that had.
+      ['So [**a link**](' + u + ') now', [['a link', 6], 'Backspace'], 'bold', 'So [**a lin**](' + u + ')**x** now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], 'Backspace', 'Backspace'], 'bold', 'So [**a li**](' + u + ')**x** now'],
+      ['So [**a link**](' + u + ')', [['a link', 6], 'Backspace'], 'bold', 'So [**a lin**](' + u + ')**x**'],
+      ['So [**a link**](' + u + ') now', [['a link', 5], 'Delete'], 'bold', 'So [**a lin**](' + u + ')**x** now'],
+      ['So [**a link**](' + u + ') now', [['a link', 2, 6], 'Backspace'], 'bold', null],
+      ['So [**a link**](' + u + ') now', [['a link', 2, 6], '^x'], 'bold', null],
+      ['So [**a link**](' + u + ') now', [['a link', 6], 'Backspace', '^b'], '', 'So [**a lin**](' + u + ')x now'],
+      ['So [**a link**](' + u + ') now', [['a link', 6], 'Backspace', 'ArrowLeft', 'ArrowRight'], '', 'So [**a lin**](' + u + ')x now'],
+      ['So [*a link*](' + u + ') now', [['a link', 6], 'Backspace'], 'italic', 'So [*a lin*](' + u + ')*x* now'],
+      ['So [**a link**](' + u + ') now', [[' now', 4], 'Backspace', 'Backspace', 'Backspace', 'Backspace'], '', 'So [**a link**](' + u + ')x'],
+      ['So [**a link**](' + u + ') now', [[' now', 0], 'Delete'], '', 'So [**a link**](' + u + ')xnow'],
+      ['Some *slant* here\n\n## So [a link](' + u + ') now', [['slant', 5], 'Backspace', [' now', 0, 4], '^x'], '', 'Some *slan* here\n\n## So [a link](' + u + ')x'],
+      ['## So [**a link**](' + u + ') now', [['a link', 2, 6], '^x'], null, null],
+      // A list button can leave the caret before the link.
+      ['[**a link**](' + u + ') now', [['now', 2], 'insertUnorderedList'], null, null],
+      ['[**a link**](' + u + ') now', [['a link', 3], 'insertOrderedList'], null, null],
+      // After a line break in the link, it goes into it.
+      ['So [**a link**](' + u + ') now', [['a link', 2], 'Shift+Enter'], 'bold', null],
     ]) {
       await fill(start); await page.click('#visual-editor'); await pressAll(keys);
       const before = await markedLetters(); const said = await pressedMarks(); await page.keyboard.type('x'); const after = await markedLetters(); const stored = await read(); await mode('visual');
-      const typed = after.split(' ').filter((letter) => /^x/.test(letter)).map((letter) => letter.slice(1)).join();
-      same([said, typed, after.replace(/(^| )x[bi]*(?= |$)/, '').trim(), await markedLetters()], [says, (says.includes('bold') ? 'b' : '') + (says.includes('italic') ? 'i' : ''), before, after], keys.map(String).join(' ') + ' in ' + start + ': the letter gets what the buttons say, and the others keep what they have');
+      const typed = after.split(' ').filter((letter) => /^x/.test(letter)).map((letter) => letter.slice(1).replace('h', '')).join();
+      same([said, typed, after.replace(/(^| )x[bih]*(?= |$)/, '').trim(), await markedLetters()], [says === null ? said : says, (said.includes('bold') ? 'b' : '') + (said.includes('italic') ? 'i' : ''), before, after], keys.map(String).join(' ') + ' in ' + start.replace(/\n+/g, ' / ') + ': the letter gets what the buttons say, and the others keep what they have');
       if (expected !== null) { same(stored, expected, 'and it is stored so'); }
     }
   });
@@ -752,6 +772,11 @@ const same = (seen, expected, label) => result.checks.push([JSON.stringify(seen)
       [['See ', u + '_b_c', ' now', ['/a_b', 0, 4], '^b'], 'See [https://example.com**/a_b**_c](' + u + '_b_c) now'],
       [['See ', u, ' now', ['See https', 0, 9], '^i'], '*See* [*https*://example.com/a](' + u + ') now'],
       [['^b', 'https://', '^b', 'example.com/a', ' now'], '[**https://**example.com/a](' + u + ') now'],
+      // Where Markdown has no way to write the mark in the address, all of it gets it.
+      [['See ', 'https://example.com/New_York_City', ' now', ['York', 0, 4], '^b'], 'See **https://example.com/New_York_City** now'],
+      [['See ', 'https://example.com/?a[]=rain', ' now', ['rain', 0, 4], '^b'], 'See **https://example.com/?a[]=rain** now'],
+      [['See ', 'https://example.com/__init__.py', ' now', ['init', 0, 4], '^i'], 'See *https://example.com/__init__.py* now'],
+      [['^b', 'https://example.com/list[2]', '^b', ' now', ['list', 0, 4], '^b'], 'https://example.com/list[2] now'],
     ]) {
       await fill(''); await page.click('#visual-editor'); await pressAll(keys);
       const seen = await markedLetters(); const stored = await read(); await mode('visual');

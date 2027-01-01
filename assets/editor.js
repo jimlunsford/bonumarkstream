@@ -4230,21 +4230,73 @@
     if (after && range.comparePoint(after, 0) < 0) { return { text: after, link: null }; }
     const text = (before && before.nodeName !== 'BR' ? before : after) || range.startContainer;
     const link = paneElement(text).closest('a');
-    return { text: text, link: link && !(text === before && after && link.contains(after)) ? link : null };
+    return { text: text, link: link && !(before && after && link.contains(before) && link.contains(after)) ? link : null };
+  }
+
+  // Where the caret of a pane stands since something was taken out there, with
+  // what the browser said of each mark then (said), and whether what was taken
+  // out had it (had).
+  const takenAt = new WeakMap();
+  const takenMarks = new WeakMap();
+
+  // Notes the marks of what range holds, before it is taken out.
+  function noteMarks(visual, range) {
+    const taken = coveredLeaves(visual, range)[0];
+    takenMarks.delete(visual);
+    if (taken) { takenMarks.set(visual, Object.fromEntries(Object.keys(PANE_MARKS).map(function (mark) { return [mark, hasPaneMark(taken.node, mark)]; }))); }
+  }
+
+  // Notes what a deletion takes out, before it, and where the caret stands then.
+  function noteTaken(visual, event) {
+    if (!/^delete/.test(event.inputType || '') || !selectionInside(visual)) {
+      if (event.type === 'input') { takenAt.delete(visual); }
+      return;
+    }
+    if (event.type === 'beforeinput') {
+      const target = event.getTargetRanges ? event.getTargetRanges()[0] : null;
+      takenMarks.delete(visual);
+      if (!target || !visual.contains(target.startContainer) || !visual.contains(target.endContainer)) { return; }
+      const range = document.createRange();
+      range.setStart(target.startContainer, target.startOffset);
+      range.setEnd(target.endContainer, target.endOffset);
+      noteMarks(visual, range);
+      return;
+    }
+    const now = rangeInside(visual);
+    const marks = takenMarks.get(visual);
+    takenMarks.delete(visual);
+    if (!now.collapsed || !marks) { takenAt.delete(visual); return; }
+    takenAt.set(visual, { at: [now.startContainer, now.startOffset], marks: Object.fromEntries(Object.keys(marks).map(function (mark) {
+      return [mark, { said: document.queryCommandState(mark), had: marks[mark] }];
+    })) });
+  }
+
+  // What was taken out where the caret of a pane stands, or null. Once the
+  // caret has gone elsewhere it is forgotten.
+  function takenHere(visual, range) {
+    const taken = takenAt.get(visual);
+    if (taken && taken.at[0] === range.startContainer && taken.at[1] === range.startOffset) { return taken.marks; }
+    takenAt.delete(visual);
+    return null;
   }
 
   // Which marks what is typed at the caret gets (wanted), and which it has
   // where it goes (has). The browser knows what was switched on or off since
   // the caret came there. Beside a link it goes by the text in the link, while
-  // what is typed goes out of it.
+  // what is typed goes out of it: there it gets what the place has, or, where
+  // something was taken out, what that had. beside says that there is a link,
+  // and unlike that the text in it has other marks than the place.
   function caretMarks(visual, range) {
     const { text, link } = besideCaret(visual, range);
+    const taken = range.collapsed ? takenHere(visual, range) : null;
     const marks = {};
     Object.keys(PANE_MARKS).forEach(function (mark) {
       const asItIs = mark === 'bold' && paneElement(range.startContainer).closest(BOLD_AS_IT_IS) !== null;
       const has = hasPaneMark(link ? link.parentNode : asItIs ? text : range.startContainer, mark);
       const on = asItIs ? has : document.queryCommandState(mark);
-      marks[mark] = { has: has, wanted: link && !asItIs ? (on === hasPaneMark(text, mark)) === has : on, beside: link !== null };
+      const inLink = hasPaneMark(text, mark);
+      const gets = taken ? taken[mark].had : has;
+      marks[mark] = { has: has, wanted: link && !asItIs ? (on === (taken ? taken[mark].said : inLink) ? gets : !gets) : on, beside: link !== null, unlike: link !== null && inLink !== has };
     });
     return marks;
   }
@@ -4412,12 +4464,13 @@
   // mark that ends, a second one, or one beside a link. One mark in plain text
   // it can. switched says that Bold or Italic was pressed at this caret: beside
   // a link the browser goes by the text in it then, also once it was pressed
-  // again.
+  // again. So it does after a deletion or a list button, where that text has
+  // other marks than the place beside the link.
   function marksNeedHelp(marks, switched) {
     const kinds = Object.keys(marks);
     const has = kinds.filter(function (mark) { return marks[mark].has; });
     const wanted = kinds.filter(function (mark) { return marks[mark].wanted; });
-    return (switched && marks.bold.beside)
+    return (marks.bold.beside && (switched || kinds.some(function (mark) { return marks[mark].unlike; })))
       || (has.join() !== wanted.join() && (has.length > 0 || wanted.length > 1 || marks.bold.beside));
   }
 
@@ -4429,22 +4482,24 @@
     if (!range.collapsed || codeAround(range.startContainer, visual)) { return; }
     const marks = caretMarks(visual, range);
     const switched = wasSwitchedHere(visual, range);
-    // Without a switch, only where text that had both was taken out.
-    if (!marksNeedHelp(marks, switched) || (!switched && (marks.bold.has || marks.italic.has))) { return; }
+    // Without a switch, only beside a link, and where text that had both was
+    // taken out.
+    if (!marksNeedHelp(marks, switched) || (!switched && !marks.bold.beside && (marks.bold.has || marks.italic.has))) { return; }
     event.preventDefault();
     editPane(root, visual, function (pane, place) { insertMarked(pane, place, event.data, marks); });
   }
 
   // What an input method writes is the browser's to put in, letter by letter.
-  // Where a switch before it needs help, startComposing() keeps the block as
-  // it was, and once the text is there, endComposing() puts it in that block,
-  // if the browser's has other marks.
+  // Where a switch before it needs help, or a link beside it, startComposing()
+  // keeps the block as it was, and once the text is there, endComposing() puts
+  // it in that block, if the browser's has other marks.
   function startComposing(visual) {
     const range = rangeInside(visual);
-    if (!range.collapsed || !wasSwitchedHere(visual, range) || codeAround(range.startContainer, visual)) { return null; }
+    if (!range.collapsed || codeAround(range.startContainer, visual)) { return null; }
+    const switched = wasSwitchedHere(visual, range);
     const marks = caretMarks(visual, range);
     const block = Array.from(visual.childNodes).find(function (node) { return node.contains(range.startContainer); });
-    if (!block || !marksNeedHelp(marks, true)) { return null; }
+    if (!block || !marksNeedHelp(marks, switched) || (!switched && !marks.bold.beside)) { return null; }
     return { marks: marks, index: nodePath(visual, block)[0], blocks: visual.childNodes.length, was: block.cloneNode(true), path: nodePath(block, range.startContainer), offset: range.startOffset };
   }
 
@@ -5393,7 +5448,9 @@
     }
     document.addEventListener('selectionchange', function () {
       if (!selectionInside(visual)) { return; }
-      paneCarets.set(visual, window.getSelection().getRangeAt(0).cloneRange());
+      const range = window.getSelection().getRangeAt(0);
+      paneCarets.set(visual, range.cloneRange());
+      takenHere(visual, range);
       showMarksSoon();
     });
     // A key or a press that leaves the caret where it is, as End at the end of
@@ -5401,7 +5458,10 @@
     visual.addEventListener('keyup', showMarksSoon);
     visual.addEventListener('pointerup', showMarksSoon);
     textarea.addEventListener('focus', function () { fieldsWithCaret.add(textarea); });
+    // They place the caret anew, also where it stood.
+    visual.addEventListener('pointerdown', function () { takenAt.delete(visual); });
     visual.addEventListener('keydown', function (event) {
+      if (/^(Arrow|Home|End|Page)/.test(event.key)) { takenAt.delete(visual); }
       if ((!event.ctrlKey && !event.metaKey) || event.altKey) { return; }
       const pressed = (event.shiftKey ? 'shift ' : '') + String(event.key).toLowerCase();
       if ((pressed === 'z' && undoReplacedPane(visual)) || (/^(y|shift z)$/.test(pressed) && redoReplacedPane(visual))) { event.preventDefault(); }
@@ -5414,11 +5474,15 @@
       }
       tidyPaneHistory(visual, event);
       moveSwitch(visual, event);
+      noteTaken(visual, event);
       // A heading and a list item are one line each: Shift+Enter ends them, as
       // Enter does.
       if (event.inputType === 'insertLineBreak' && selectionInside(visual) && inOneLine(visual, rangeInside(visual).startContainer)) {
         event.preventDefault();
         document.execCommand('insertParagraph');
+        // The browser takes no command inside another one: what was switched
+        // comes along now.
+        moveSwitch(visual, { type: 'input', inputType: 'insertParagraph' });
         return;
       }
       // Bold and Italic of the browser's own menus, or of a phone's.
@@ -5438,6 +5502,7 @@
     visual.addEventListener('input', function (event) {
       tidyPaneHistory(visual, event);
       moveSwitch(visual, event);
+      noteTaken(visual, event);
       markVisualEdited(root);
     });
     // The browser keeps one row of steps for all fields of the page.
@@ -5715,7 +5780,10 @@
         event.preventDefault();
         event.clipboardData.setData('text/html', html);
         event.clipboardData.setData('text/plain', window.getSelection().toString());
-        if (name === 'cut') { document.execCommand('delete'); }
+        if (name === 'cut') {
+          noteMarks(visual, rangeInside(visual));
+          document.execCommand('delete');
+        }
       });
     });
 
