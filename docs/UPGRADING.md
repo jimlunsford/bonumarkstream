@@ -106,6 +106,7 @@ Every site:
 
 1. **Sign in again.** Every session is signed out once, and a remembered device signs you back in. In the browser that ran the upgrade, sign in as the run steps above say.
 2. **Open Admin → System → System Check.** Confirm zero pending migrations and **Package integrity**, and that your theme is the one in use. If migrations are still pending, open an Admin page: they run then. If the site looks as it did before the upgrade, restart PHP or ask your host. Act on any row that warns or fails:
+   - **HTTPS:** if your site was installed at an `http://` address and has HTTPS now, open Admin once at its `https://` address. From then on the links the site emails say `https`, and General offers to change the site's address. See [Moving a site to HTTPS](INSTALL.md#moving-a-site-to-https).
    - **Package integrity:** a file is missing or changed. Copy it from the release ZIP, as the row says.
    - **Private folder exposure:** your web server gives out Bonumark Stream's private folder. Fix the server rules, and on Nginx use the example.
    - **Server rules files**, **Media folder rules** or **Theme folder rules:** a rules file is missing or changed. Copy it from the release ZIP. Do the same for any file Upgrade says it could not write.
