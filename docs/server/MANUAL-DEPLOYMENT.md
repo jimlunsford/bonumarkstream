@@ -84,7 +84,7 @@ cp /path/to/extracted/bonumark-stream-vX.Y.Z/media/.htaccess /path/to/live/site/
 
 The overlay copies `assets/themes/.htaccess`, the theme folder's rules, with the other package files. If you edited it, keep your copy before the overlay and compare it with this release's afterwards; System Check reports an edited copy under **Theme folder rules**.
 
-The overlay also copies the main `.htaccess`, over any lines you or your hosting panel added to it, such as a redirect to `https` or the PHP version cPanel sets. Copy your lines out before the overlay, and put them back above or below Bonumark Stream's rules after it. Admin → Upgrade and the owner-run helper keep them by themselves. See [Your own lines in `.htaccess`](../INSTALL.md#your-own-lines-in-htaccess).
+The overlay also copies the main `.htaccess`, over any lines you or your hosting panel added to it, such as a redirect to `https` or the PHP version cPanel sets. Copy your lines out before the overlay, and put them back above or below Bonumark Stream's rules after it. Admin → System → Upgrade and the owner-run helper keep them by themselves. See [Your own lines in `.htaccess`](../INSTALL.md#your-own-lines-in-htaccess).
 
 Nginx does not read `.htaccess`. Nginx sites apply the same protection through the `/media/` and `/assets/themes/` locations in `docs/server/bonumark-stream-nginx.conf`.
 
@@ -125,7 +125,7 @@ The web server's PHP keeps the code it has compiled in its opcode cache (OPcache
 
 ## Verification
 
-From the live site root, SSH users can run the read-only deployment check. It verifies package/version/database state, reports pending migrations, and detects obsolete package-managed files as the current CLI identity; Admin → System Check remains authoritative for web/PHP permissions and HTTP protections:
+From the live site root, SSH users can run the read-only deployment check. It verifies package/version/database state, reports pending migrations, and detects obsolete package-managed files as the current CLI identity; Admin → System → System Check remains authoritative for web/PHP permissions and HTTP protections:
 
 ```sh
 php scripts/deployment-check.php
@@ -142,7 +142,7 @@ curl -sS -o /dev/null -w "Scripts: %{http_code}\n" https://example.com/scripts/d
 
 The home page and `/stream` should normally return HTTP 200. Private storage and `/scripts` must not return HTTP 200; a deliberate 403 or protected 404 is acceptable.
 
-Finally open **Admin → System Check**. Core failures should be resolved before the deployment is considered complete. Warnings for **Web-based software upgrades** or **Theme ZIP installation** can be intentional on a locked-down installation.
+Finally open **Admin → System → System Check**. Core failures should be resolved before the deployment is considered complete. Warnings for **Web-based software upgrades** or **Theme ZIP installation** can be intentional on a locked-down installation.
 
 ## Why there is no privileged deployment helper
 

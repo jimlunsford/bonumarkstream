@@ -50,13 +50,13 @@ Do not include a trailing slash.
 In Bonumark Stream, go to:
 
 ```text
-Admin → Settings → Remote Posting
+Admin → Settings → Remote posting
 ```
 
 Recommended safe setup:
 
 ```text
-Enable Remote Posting API: On
+Enable the Remote API: On
 Allow direct remote publishing: Off
 Default remote post status: Draft
 Require explicit publish confirmation: On
@@ -78,7 +78,7 @@ Direct publishing should only be enabled when you trust the workflow.
 Bonumark settings:
 
 ```text
-Enable Remote Posting API: On
+Enable the Remote API: On
 Allow direct remote publishing: On
 Default remote post status: Draft
 Require explicit publish confirmation: On
@@ -188,7 +188,7 @@ Expected result:
 Remote image uploads require this Bonumark setup:
 
 ```text
-Enable Remote Posting API: On
+Enable the Remote API: On
 Allow remote image uploads: On
 Token scopes: status:read, media:upload
 ```

@@ -12,13 +12,13 @@ Core compatibility targets:
 - PDO MySQL
 - mbstring
 
-For production, use PHP and database releases that still receive vendor security updates. Optional capabilities such as cURL, ZipArchive, GD/Imagick, and Fileinfo are reported separately by **Admin → System Check**. mbstring is required: the installer refuses to install without it, and **Admin → System Check** reports it.
+For production, use PHP and database releases that still receive vendor security updates. Optional capabilities such as cURL, ZipArchive, GD/Imagick, and Fileinfo are reported separately by **Admin → System → System Check**. mbstring is required: the installer refuses to install without it, and **Admin → System → System Check** reports it.
 
 MariaDB 11.6.2 and later turn `innodb_snapshot_isolation` on by default. Bonumark Stream turns it off for its own connections there, so two saves at the same moment are both stored, and the server's setting can stay as it is. On an earlier MariaDB, leave it off, as it is by default.
 
-Bonumark Stream works with PHP's session settings as the host sets them. Keep `session.auto_start` and `session.upload_progress.enabled` off, as PHP's current releases have them by default; see [PHP sessions](INSTALL.md#php-sessions). **Admin → System Check** warns while either is on.
+Bonumark Stream works with PHP's session settings as the host sets them. Keep `session.auto_start` and `session.upload_progress.enabled` off, as PHP's current releases have them by default; see [PHP sessions](INSTALL.md#php-sessions). **Admin → System → System Check** warns while either is on.
 
-Link previews, remote media imports, the Remote API's included, and ActivityPub's requests need PHP's cURL built with libcurl 7.49 or later, the first with the option that holds a request to the address its host was checked at. With an older libcurl each such request is refused with a message that says so, and the rest of Bonumark Stream works. **Admin → System Check** names the version in its **libcurl version** row, which warns below 7.49, and ActivityPub's outbound HTTP row then fails; the installer's requirements and a WordPress import with remote images say so too. A PHP built with libcurl 7.49 or later that runs with an older one can refuse that option: each request then checks that cURL took every option it sets, and is refused, with cURL's reason, when it did not.
+Link previews, remote media imports, the Remote API's included, and ActivityPub's requests need PHP's cURL built with libcurl 7.49 or later, the first with the option that holds a request to the address its host was checked at. With an older libcurl each such request is refused with a message that says so, and the rest of Bonumark Stream works. **Admin → System → System Check** names the version in its **libcurl version** row, which warns below 7.49, and ActivityPub's outbound HTTP row then fails; the installer's requirements and a WordPress import with remote images say so too. A PHP built with libcurl 7.49 or later that runs with an older one can refuse that option: each request then checks that cURL took every option it sets, and is refused, with cURL's reason, when it did not.
 
 Some builds of PHP 8.1 end their process as soon as a script uses up PHP's memory, before PHP runs its shutdown functions. This is PHP's own doing: a script of a few lines ends the same way. The PHP 8.1.34 that CI runs is such a build; Ubuntu 22.04's PHP 8.1.2 is not. A page that runs out of memory there, public or in Admin, is answered by the web server, with its own error page, instead of with the site's notice.
 
@@ -144,7 +144,7 @@ php scripts/deploy-update.php --check /path/to/bonumark-stream-vX.Y.Z.zip
 php scripts/deploy-update.php /path/to/bonumark-stream-vX.Y.Z.zip
 ```
 
-The helper uses the same core upgrade engine as Admin → Upgrade, does not elevate privileges, and automatically runs the installed-site deployment check after success. The lower-level `scripts/run-migrations.php` and `scripts/deployment-check.php` helpers remain available for manual/hosting-layer deployments and recovery work.
+The helper uses the same core upgrade engine as Admin → System → Upgrade, does not elevate privileges, and automatically runs the installed-site deployment check after success. The lower-level `scripts/run-migrations.php` and `scripts/deployment-check.php` helpers remain available for manual/hosting-layer deployments and recovery work.
 
 When a manual deployment introduces database migrations, back up the database and use the explicit owner-run migration command documented in `docs/server/MANUAL-DEPLOYMENT.md` before considering the deployment complete.
 

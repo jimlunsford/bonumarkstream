@@ -56,7 +56,7 @@ Bonumark records this in `posts.federation_withheld`, the field imports use. Upg
 
 ### Imported content
 
-Imports never federate by default. Admin → Import and Admin → Import → Markdown Folders send nothing to followers unless the owner turns on **Send imported posts to your fediverse followers** for that import. The option is off for every import and is offered only while ActivityPub is enabled and not paused; the server refuses it otherwise.
+Imports never federate by default. Admin → System → Import and Admin → System → Import → Markdown Folders send nothing to followers unless the owner turns on **Send imported posts to your fediverse followers** for that import. The option is off for every import and is offered only while ActivityPub is enabled and not paused; the server refuses it otherwise.
 
 The choice covers the Stream Posts that are already published when the import writes them. Without it, each of them is withheld from federation for good: no `Create`, `Update`, or `Delete` is recorded for it when it is imported, or later when it is edited, unpublished, republished, restored, or trashed, because it never receives a publication generation. With it, each of them is sent to followers as a new post dated the day it is sent, not its original date.
 
@@ -246,7 +246,7 @@ Do not give the web process ownership of package-managed application code. Only 
 
 Before enabling ActivityPub:
 
-1. Open **Admin → System Check** and resolve every ActivityPub requirement failure.
+1. Open **Admin → System → System Check** and resolve every ActivityPub requirement failure.
 2. Confirm the canonical site URL is the permanent root-level HTTPS identity you intend to federate.
 3. Confirm domain-root WebFinger reaches this Bonumark installation.
 4. Configure dependable server cron or protected web cron.
@@ -256,7 +256,7 @@ Changing the canonical domain after federation begins is not an automatic migrat
 
 ## Troubleshooting
 
-Start with **Admin → System Check** and **Admin → Settings → ActivityPub**.
+Start with **Admin → System → System Check** and **Admin → Settings → ActivityPub**.
 
 1. Confirm the canonical URL is HTTPS and has no path, query, fragment, or credentials.
 2. Confirm domain-root WebFinger reaches Bonumark.

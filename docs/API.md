@@ -1,6 +1,6 @@
 # Bonumark Stream API
 
-Bonumark Stream includes an optional API for trusted external clients. The API is disabled by default and must be enabled by the Admin under **Settings → Remote Posting**.
+Bonumark Stream includes an optional API for trusted external clients. The API is disabled by default and must be enabled by the Admin under **Settings → Remote posting**.
 
 This API is platform-neutral. It can be used by custom clients, automation tools, shortcuts, scripts, future apps, and ChatGPT Actions.
 
@@ -15,7 +15,7 @@ Authorization: Bearer YOUR_API_TOKEN_HERE
 Tokens are created in the admin area under:
 
 ```text
-Admin → Settings → Remote Posting
+Admin → Settings → Remote posting
 ```
 
 Bonumark Stream stores only token hashes. The full token is shown once when created.
@@ -39,7 +39,7 @@ Remote posting has these Admin settings:
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| Enable Remote API | Off | Master switch for authenticated API requests. |
+| Enable the Remote API | Off | Master switch for authenticated API requests. |
 | Allow direct remote publishing | Off | Allows API clients to create published and scheduled posts when they also have the publish scope. While it is off, a request to publish or schedule a post gets `403 remote_publish_disabled` and creates no post. |
 | Default remote post status | Draft | Used when a client does not send a `status` field. |
 | Require explicit publish confirmation | On | Requires `confirm_publish: true` or `confirmation: "publish"` for published requests. |
@@ -185,7 +185,7 @@ The catalog response includes `posts`, `pagination`, and normalized filters. Eac
 A category and each tag have an `id`, a `name` and a `slug`. The `name` tells two tags apart. The `slug` keeps the name's Latin letters and digits, with a number after it when another name has the same one: `C++` is `c`, and `C#` then `c-2`. For a name without a Latin letter or digit, it is made from the name.
 Local Places data is reduced to the public location labels selected for the post: `metadata.location` holds the display `mode` and the `primary` and `secondary` labels the post shows. Saved place IDs, coordinates, the place's category, and undisplayed location components are not returned.
 
-`content_hash` changes whenever the post's Markdown body or its front matter changes, so a client can keep it and compare it with the next value it reads to find posts that changed. It is an HMAC-SHA-256, in hexadecimal, of the hash the site stores for the post, keyed with a key made from the site's `security_salt`: compare it only with an earlier `content_hash` from the same site. Every value changes when `security_salt` changes. `content_hash` says nothing else about the post. A `security_salt` that is empty, still the placeholder from `config.sample.php`, or shorter than 32 characters makes no key, so the read API leaves `content_hash` out of each post; Admin → System Check warns about such a salt and says how to set one.
+`content_hash` changes whenever the post's Markdown body or its front matter changes, so a client can keep it and compare it with the next value it reads to find posts that changed. It is an HMAC-SHA-256, in hexadecimal, of the hash the site stores for the post, keyed with a key made from the site's `security_salt`: compare it only with an earlier `content_hash` from the same site. Every value changes when `security_salt` changes. `content_hash` says nothing else about the post. A `security_salt` that is empty, still the placeholder from `config.sample.php`, or shorter than 32 characters makes no key, so the read API leaves `content_hash` out of each post; Admin → System → System Check warns about such a salt and says how to set one.
 
 Example single-post request:
 

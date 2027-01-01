@@ -222,7 +222,7 @@ $nginxDocs = @file_get_contents($nginxDocsPath) ?: '';
 if (!is_file($nginxDocsPath) || !is_file($nginxConfigPath)) {
     bm_smoke_fail($failures, 'Nginx deployment documentation/configuration is missing.');
 } else {
-    if (!str_contains($nginxDocs, 'Admin → System Check') || !str_contains($nginxDocs, 'HTTP `403`')) {
+    if (!str_contains($nginxDocs, 'Admin → System → System Check') || !str_contains($nginxDocs, 'HTTP `403`')) {
         bm_smoke_fail($failures, 'Nginx documentation is missing live validation guidance.');
     }
 }
@@ -408,7 +408,7 @@ $requestIdShownCheck = ['scripts/api-request-handling-runtime-test.php', 'A clie
 $auditAgeCheck = ['scripts/api-request-handling-runtime-test.php', 'Until an entry is recorded, rows older than 90 days stay'];
 $docsClaims = [
     // An active theme that holds a file a theme cannot hold.
-    ['docs/THEMING.md', 'An active theme that holds such a file is not used while it does: public pages use Midnight Ledger, and Admin → Themes shows Midnight Ledger as the active theme and lists the file under the theme.', ['a theme that is already active keeps working'], $activeThemeCheck],
+    ['docs/THEMING.md', 'An active theme that holds such a file is not used while it does: public pages use Midnight Ledger, and Admin → Settings → Themes shows Midnight Ledger as the active theme and lists the file under the theme.', ['a theme that is already active keeps working'], $activeThemeCheck],
     ['docs/THEMING.md', 'The site keeps the theme as its choice, so once the file is renamed or removed, public pages use the theme again without activating it again.', [], ['scripts/script-names-runtime-test.php', 'Once the file is removed, public pages use the theme again, without activating it again']],
     ['docs/UPGRADING.md', 'An active theme that holds such a file is not used while it does: after the upgrade, public pages use Midnight Ledger until the file is renamed or removed, and then use the theme again, without activating it again.', ['a theme that is already active keeps working'], $activeThemeCheck],
     // The files a theme may hold.
