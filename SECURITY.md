@@ -13,6 +13,8 @@ Bonumark Stream is a self-hosted PHP/MySQL microblog CMS designed to run across 
 | 0.4.x | No: upgrade with the manual deployment |
 | 0.3.x and earlier development builds | No |
 
+Fixes go into the newest release, not into earlier ones. Run the newest release.
+
 ## Reporting a vulnerability
 
 Do not open a public issue for a suspected security vulnerability. Use [GitHub private vulnerability reporting](https://github.com/jimlunsford/bonumarkstream/security/advisories/new) for the Bonumark Stream repository. Include a clear reproduction path, affected version, impact, and any safe mitigation you identified.
@@ -82,7 +84,7 @@ Nginx deployments should start with `docs/server/NGINX.md` and the shipped confi
 
 ## Account model
 
-Bonumark Stream uses two account types: Admin, the sole publisher and site manager, and Commenter, for comment participation and profile/account features. Commenters cannot publish posts, upload media, or access the admin publishing system.
+Bonumark Stream uses two account types: Admin, the sole publisher and site manager, and Commenter, for comment participation and profile/account features. Commenters cannot publish posts, upload media, or publish from Admin.
 
 ## Remembered devices
 

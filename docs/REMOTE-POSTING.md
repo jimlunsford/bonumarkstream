@@ -237,7 +237,7 @@ Endpoint:
 POST /api/v1/media
 ```
 
-Remote media upload is image-only in this pass: JPG, PNG, GIF, or WebP, by what is in the file and not by its name. Bonumark Stream uses the existing media upload validation and upload-size setting. The response includes a media URL and a ready-to-use Markdown image embed.
+Remote media upload takes images only: JPG, PNG, GIF, or WebP, by what is in the file and not by its name. Bonumark Stream uses the existing media upload validation and upload-size setting. The response includes a media URL and a ready-to-use Markdown image embed.
 
 Example JSON request:
 

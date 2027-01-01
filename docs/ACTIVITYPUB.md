@@ -271,7 +271,7 @@ Start with **Admin → System → System Check** and **Admin → Settings → Ac
 
 ## Interoperability status
 
-Live publishing interoperability was accepted with Mastodon, GoToSocial, and Misskey.io for the behavior implemented through Stage 6. Stage 7 changes should be retested only where lifecycle behavior changed.
+Live publishing was tested with Mastodon, GoToSocial, and Misskey.io.
 
 Misskey.io accepted a correctly formed Update delivery during acceptance testing but did not apply the changed Note text. No Bonumark payload defect was found, so this remains a documented Misskey limitation. Sharkey.world connection failures observed during testing were server or connection specific and were not treated as a Bonumark protocol defect.
 

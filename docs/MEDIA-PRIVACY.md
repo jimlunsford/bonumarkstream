@@ -30,7 +30,7 @@ Pages never show the stored file of a profile picture, cover or photo. They show
 
 An account other than the owner's can store 20 pictures on its Profile in an hour. The owner has no such limit.
 
-A picture, cover or photo uploaded before this change keeps its file at its address, with whatever metadata it was uploaded with. Pages no longer name that address, but anyone who saved it can still open it. To delete the file, upload a new picture, cover or photo in its place, or remove it.
+A picture, cover or photo uploaded with v0.8.7 or earlier, such as v0.8.3, keeps its file at its address, with whatever metadata it was uploaded with. Pages no longer name that address, but anyone who saved it can still open it. To delete the file, upload a new picture, cover or photo in its place, or remove it.
 
 ## What this does not do
 

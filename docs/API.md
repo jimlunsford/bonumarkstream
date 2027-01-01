@@ -364,7 +364,7 @@ Notes:
 - Gallery mode accepts images only. The first gallery image also becomes `featured_media` for existing themes, feeds, and social metadata.
 - Content plus embedded media must be 5,000 characters or fewer.
 - Referenced media URLs must point to existing Bonumark media library items.
-- Without `media:read`, the reference fields, `media_id`, `media_ids`, `media_url`, `media_urls`, and `media_items`, name only media the token uploaded itself: through `POST /api/v1/media`, `POST /api/v1/media/import`, or a post's own uploads and imports. Any other item, by its ID or its address, is refused with `media_reference_not_found`, as an item that does not exist is. Media uploaded in Admin, and media a token stored before the upgrade that added `media:read`, can be referenced only with `media:read`. The rule is for the reference fields only: an image in `content` or in a caption can name any library file by its `/media/` address or stored file name, whoever uploaded it.
+- Without `media:read`, the reference fields, `media_id`, `media_ids`, `media_url`, `media_urls`, and `media_items`, name only media the token uploaded itself: through `POST /api/v1/media`, `POST /api/v1/media/import`, or a post's own uploads and imports. Any other item, by its ID or its address, is refused with `media_reference_not_found`, as an item that does not exist is. Media uploaded in Admin, and media a token stored with v0.8.7 or earlier, can be referenced only with `media:read`. The rule is for the reference fields only: an image in `content` or in a caption can name any library file by its `/media/` address or stored file name, whoever uploaded it.
 - One-step uploads and URL imports inside `POST /api/v1/stream/posts` only work when remote media uploads are enabled and the token also has the `media:upload` scope.
 - URL imports accept public HTTP/HTTPS image URLs only. Bonumark rejects local, private, reserved, unsafe, non-image, oversized, or unsupported remote files.
 - Known fake 1x1 placeholder uploads are rejected with `placeholder_media_rejected`.
@@ -460,7 +460,7 @@ Remote media uploads only work when all of these are true:
 - Remote image uploads are enabled by the Admin.
 - The token has the `media:upload` scope.
 - The uploaded file passes the existing Bonumark media validation rules.
-- The uploaded file is a JPG, PNG, GIF, or WebP image. What is in the file decides, not its name: a WebP named `photo.jpg`, or a photo named `IMG_4021`, is taken, and stored with its own ending. Non-image media remains admin-only in this pass.
+- The uploaded file is a JPG, PNG, GIF, or WebP image. What is in the file decides, not its name: a WebP named `photo.jpg`, or a photo named `IMG_4021`, is taken, and stored with its own ending. Other media can be added only in Admin.
 - The file fits the server: at most the site's own limit under **Admin → Settings → Writing**, and for a multipart form PHP's `upload_max_filesize` and `post_max_size`, which are 2 MB and 8 MB unless the host raised them. The answer names the size it takes. PHP's two limits don't apply to a JSON upload.
 - The file's name is UTF-8 text of at most 255 characters.
 - The image fits the memory the server has to process it: its width × height × 8 bytes is no more than the memory PHP has left. A larger one is refused with `media_upload_invalid` and a message that names the size to resize it to. See `docs/MEDIA-PRIVACY.md`.

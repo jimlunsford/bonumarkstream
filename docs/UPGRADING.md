@@ -254,6 +254,7 @@ The upgrader preserves user-owned data and generated files:
 - `_bonumark_stream/data/`
 - `_bonumark_stream/backups/`
 - `_bonumark_stream/tmp/`
+- `_bonumark_stream/imports/`
 - `media/`
 - `uploads/`
 - installed code-free theme packages and public theme assets that are not bundled with the release

@@ -16,7 +16,7 @@ Use the manual steps below for SFTP, hosting control panels, or external deploym
 6. Extract the new Bonumark release outside the live web root.
 7. Keep a terminal/control-panel session available until verification is complete.
 
-A file overlay is not a complete upgrade while database migrations are pending. v0.6.6 and newer include a generic owner-run migration helper for manual deployments; v0.6.7 and newer normally handle that migration phase automatically when `scripts/deploy-update.php` is used.
+A file overlay is not a complete upgrade while database migrations are pending: finish it with the migration helper, `scripts/run-migrations.php`, [as below](#database-migrations-after-the-file-overlay). The owner-run upgrade, `scripts/deploy-update.php`, runs the migrations by itself.
 
 ## Protected owner/runtime paths
 
@@ -29,8 +29,10 @@ A manual deployment must preserve the live installation's real data. Do not repl
 - `_bonumark_stream/backups/`
 - `_bonumark_stream/content/`
 - `_bonumark_stream/import-staging/`
+- `_bonumark_stream/imports/`, the folder you put large import files in
 - `media/`
-- custom owner themes or other owner-managed files that are not package-managed
+- `uploads/`, where a site has it
+- your own themes, in `_bonumark_stream/themes/` and `assets/themes/`, and your own files in `assets/`, `docs/`, `admin/`, `api/` and `scripts/`
 
 ## Unix-like hosts with rsync
 
@@ -47,7 +49,9 @@ rsync -avnc \
   --exclude='/_bonumark_stream/backups/' \
   --exclude='/_bonumark_stream/content/' \
   --exclude='/_bonumark_stream/import-staging/' \
+  --exclude='/_bonumark_stream/imports/' \
   --exclude='/media/' \
+  --exclude='/uploads/' \
   --exclude='/.github/' \
   /path/to/extracted/bonumark-stream-vX.Y.Z/ \
   /path/to/live/site/
@@ -64,7 +68,9 @@ rsync -avc \
   --exclude='/_bonumark_stream/backups/' \
   --exclude='/_bonumark_stream/content/' \
   --exclude='/_bonumark_stream/import-staging/' \
+  --exclude='/_bonumark_stream/imports/' \
   --exclude='/media/' \
+  --exclude='/uploads/' \
   --exclude='/.github/' \
   /path/to/extracted/bonumark-stream-vX.Y.Z/ \
   /path/to/live/site/
@@ -146,4 +152,4 @@ Finally open **Admin → System → System Check**. Core failures should be reso
 
 ## Why there is no privileged deployment helper
 
-Bonumark Stream v0.6.7 includes an owner-run deployment helper, but there is still **no privileged deployment helper**. `scripts/deploy-update.php` runs only with the permissions of the user who invoked it. Bonumark does not install a privileged daemon, sudo bridge, setuid executable, or self-elevating updater. The web/PHP process should not gain operating-system privileges merely to replace application code.
+Bonumark Stream includes an owner-run upgrade script, but **no privileged deployment helper**. `scripts/deploy-update.php` runs only with the permissions of the user who invoked it. Bonumark does not install a privileged daemon, sudo bridge, setuid executable, or self-elevating updater. The web/PHP process should not gain operating-system privileges merely to replace application code.
