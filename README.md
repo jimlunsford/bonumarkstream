@@ -104,7 +104,7 @@ Jim Lunsford builds and maintains web applications, browser games, and publishin
 
 Featured projects:
 
-- **[Free Country](https://github.com/jimlunsford/freecountry):** A free-to-play browser game for phones. Columbus, Indiana, has fallen to an invasion, and you stayed to fight to take it back. Each day you patrol, fight, and level up, working toward the bosses who hold the town. In development. Launching at [freecountrygame.com](https://freecountrygame.com/). [How it's built](https://jimlunsford.com/free-country-the-game-im-building/).
+- **[Free Country](https://github.com/jimlunsford/freecountry):** A free browser game about war and survival, told in text and pictures. They invaded the country. Take it back, town by town, starting in Columbus, Indiana. In development. Launching at [freecountrygame.com](https://freecountrygame.com/). [Build notes](https://jimlunsford.com/tag/free-country/).
 - **Bonumark Stream:** this project.
 - **[Legend of the Green Dragon: Resurrection](https://github.com/jimlunsford/legend-of-the-green-dragon-resurrection):** The preservation and modernization of a classic browser-based role-playing game. Updated for modern PHP and database environments, with substantial security improvements and a redesigned responsive interface. [Live website](https://legendofthegreendragon.com/).
 - **[Only Empowerment](https://github.com/jimlunsford/only-empowerment):** A free, privacy-focused interactive educational platform built around four original personal development frameworks. Developed with TypeScript, Preact, and Vite, with an emphasis on accessibility and user privacy. [Live website](https://onlyempowerment.com/).
